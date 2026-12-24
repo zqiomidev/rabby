@@ -499,7 +499,7 @@ GUI **不持有**：
 
 - IPC 仅本机、同用户、权限受限。
 
-- Profile 中禁止明文密码/token；只允许 `secret://`。
+- Profile 中禁止明文密码/token；只允许 `secret://`。密钥只存系统原生密钥库（Windows Credential Manager / macOS Keychain / Linux Secret Service），由 `crates/secrets` 的 `SecretStore` 经单一专用阻塞线程串行访问；mock/非持久化后端被自检拒绝（`BackendUnavailable`），禁止明文文件回退（见 `docs/04` §14）。
 
 - SSH known_hosts 默认 `strict` 或 `accept-new`，不允许静默接受变更。
 

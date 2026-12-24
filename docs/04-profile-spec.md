@@ -656,7 +656,9 @@ CLI 临时覆盖不写回文件。
 
 - 密钥库服务名固定为应用 ID（`dotterm`）；账户名使用 `<namespace>/<id>/<field>`，与 `secret://` 引用一一对应（跨平台保持一致，便于既有条目兼容）。
 
-- 平台后端（已拍板方案，实现见待办）：统一使用 Rust `keyring` crate，但必须启用各平台原生后端——Windows Credential Manager（`windows-native`）、macOS/iOS Keychain（`apple-native`）、Linux/BSD D-Bus Secret Service（`sync-secret-service`，评估 `crypto-rust`/`vendored`/`linux-native`）。禁止落到 keyring mock 内存后端；缺少可用后端时明确返回 `BackendUnavailable`，绝不静默“保存成功”。
+- 平台后端（已拍板方案，已实现）：统一使用 Rust `keyring` 3.6.x，并在 `crates/secrets` 中启用各平台原生后端——Windows Credential Manager（`windows-native`）、macOS/iOS Keychain（`apple-native`）、Linux/BSD D-Bus Secret Service（`sync-secret-service` + `crypto-rust` 纯 Rust 会话加密 + `vendored` 静态构建 libdbus，避免依赖系统 libdbus 头文件；不把内核易失的 `linux-native` keyutils 作为唯一持久化后端）。禁止落到 keyring mock 内存后端：`crates/secrets` 显式选择平台 credential builder（缺少特性会编译失败），并在启动/首次访问自检时校验 `CredentialPersistence::UntilDelete`，否则返回 `BackendUnavailable`（CLI 错误码 `secret_backend_unavailable`），绝不静默“保存成功”。
+
+- 实现抽象：`crate::SecretStore` 为稳定后端 trait（`SecretBackend` 标识 `windows-credential-manager` / `apple-keychain` / `secret-service` / `memory-mock` / `unsupported`）；默认 `KeyringStore` 包装原生 keyring；`SerializedSecretStore` 把所有键链调用投递到单一专用阻塞线程 `dotterm-keychain` 串行执行（FIFO），`SecretResolver` 保持既有同步公开 API（`resolve`/`set`/`delete`/`is_configured`）并额外提供 `backend()`/`self_check()`；异步调用方（如 `adapter-ssh`）通过 `spawn_blocking` 调用。
 
 - 所有 keyring 读写必须串行化并放在 blocking worker/专用线程（Windows Credential Manager 并发访问不保证顺序，Linux Secret Service 为同步 DBus 调用，不能阻塞 Tokio 运行时）；值的生命周期尽量短，继续使用 `SecretString`/`zeroize` 脱敏。
 
