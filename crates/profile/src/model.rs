@@ -898,6 +898,9 @@ pub struct Profile {
     pub favorite: bool,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Optional `#RRGGBB` / `#RRGGBBAA` color overriding the shell/profile badge color.
+    #[serde(default)]
+    pub icon_color: Option<String>,
     #[serde(default)]
     pub metadata: BTreeMap<String, serde_json::Value>,
 
@@ -957,6 +960,8 @@ struct ProfileDe {
     #[serde(default)]
     icon: Option<String>,
     #[serde(default)]
+    icon_color: Option<String>,
+    #[serde(default)]
     metadata: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     app: Option<AppConfig>,
@@ -1008,6 +1013,7 @@ impl<'de> Deserialize<'de> for Profile {
             tags: de.tags,
             favorite: de.favorite,
             icon: de.icon,
+            icon_color: de.icon_color,
             metadata: de.metadata,
             app: de.app,
             workspace: de.workspace,

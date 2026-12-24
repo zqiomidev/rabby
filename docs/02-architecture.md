@@ -501,6 +501,8 @@ GUI **不持有**：
 
 - Profile 中禁止明文密码/token；只允许 `secret://`。密钥只存系统原生密钥库（Windows Credential Manager / macOS Keychain / Linux Secret Service），由 `crates/secrets` 的 `SecretStore` 经单一专用阻塞线程串行访问；mock/非持久化后端被自检拒绝（`BackendUnavailable`），禁止明文文件回退（见 `docs/04` §14）。
 
+- 自定义 SVG 图标（`icon: custom:<name>`）只能由 Core 从该 Profile 所在目录的 `icons/<name>.svg` 读取并做路径/大小/内容安全校验后，经 `ProfileDocument.icon_svg` 下发；GUI 不直接读取任意文件，缺失/非法时回退默认图标（见 `docs/04` §4、`docs/09` §2.6）。主题外观与图标颜色只来自 `kind: theme` 的 `tokens`/`icons` 调色板与 Profile 显式 `icon_color`。
+
 - SSH known_hosts 默认 `strict` 或 `accept-new`，不允许静默接受变更。
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。

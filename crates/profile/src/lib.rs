@@ -1199,6 +1199,59 @@ mcp:
     }
 
     #[test]
+    fn icon_icon_color_and_appearance_ranges_validate() {
+        let valid = r##"
+schema_version: 1
+id: custom-icon
+kind: terminal
+name: Custom Icon
+icon: ubuntu
+icon_color: "#E95420"
+appearance:
+  opacity: 0.85
+  padding: 16
+"##;
+        let report = validate_text(valid, Format::Yaml, "icon.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        assert!(!report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.icon_unknown"));
+        let p = report.profile.unwrap();
+        assert_eq!(p.icon.as_deref(), Some("ubuntu"));
+        assert_eq!(p.icon_color.as_deref(), Some("#E95420"));
+        assert_eq!(p.appearance.as_ref().unwrap().padding, Some(16));
+
+        // Unknown semantic icons are warnings (old Profiles fall back safely).
+        let unknown_icon = r#"
+schema_version: 1
+id: legacy-icon
+kind: terminal
+icon: server-rack
+"#;
+        let report = validate_text(unknown_icon, Format::Yaml, "icon.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.icon_unknown" && d.severity == "warning"));
+
+        // Malformed icon_color / out-of-range padding are errors.
+        let invalid = r#"
+schema_version: 1
+id: bad-icon
+kind: terminal
+icon_color: "orange"
+appearance:
+  padding: 200
+"#;
+        let report = validate_text(invalid, Format::Yaml, "icon.yaml", &ctx());
+        let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert!(codes.contains(&"profile.semantic.icon_color_format"), "{codes:?}");
+        assert!(codes.contains(&"profile.semantic.padding_range"), "{codes:?}");
+    }
+
+    #[test]
     fn keymap_bindings_validate_actions_keys_and_duplicates() {
         let valid = r#"
 schema_version: 1

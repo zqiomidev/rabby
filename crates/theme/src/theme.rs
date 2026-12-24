@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{AnsiColor, Color, TokenKey};
+use crate::{AnsiColor, Color, IconKey, TokenKey};
 
 /// Built-in Graphite Dark theme, exact values from `docs/09-theme-design.md` §3.
 pub const GRAPHITE_DARK_YAML: &str = r##"
@@ -158,6 +158,8 @@ pub enum ThemeError {
     UnknownToken(String),
     #[error("unknown ANSI color `{0}`")]
     UnknownAnsiColor(String),
+    #[error("unknown icon palette key `{0}`")]
+    UnknownIconKey(String),
     #[error("missing required token `{0}`")]
     MissingToken(TokenKey),
     #[error("missing required ANSI color `{0}`")]
@@ -184,6 +186,10 @@ pub struct ThemeDef {
     pub tokens: BTreeMap<TokenKey, Color>,
     #[serde(default)]
     pub ansi: BTreeMap<AnsiColor, Color>,
+    /// Optional icon palette (shell badge / glyph colors); missing keys fall
+    /// back to the GUI built-in palette.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<IconKey, Color>,
 }
 
 impl ThemeDef {
@@ -208,6 +214,19 @@ impl ThemeDef {
                 if let Some(name) = key.as_str() {
                     if !AnsiColor::ALL.iter().any(|c| c.as_str() == name) {
                         return Err(ThemeError::UnknownAnsiColor(name.to_owned()));
+                    }
+                }
+                if let Some(color) = val.as_str() {
+                    color.parse::<Color>()?;
+                }
+            }
+        }
+
+        if let Some(icons) = value.get("icons").and_then(|v| v.as_mapping()) {
+            for (key, val) in icons {
+                if let Some(name) = key.as_str() {
+                    if IconKey::from_name(name).is_none() {
+                        return Err(ThemeError::UnknownIconKey(name.to_owned()));
                     }
                 }
                 if let Some(color) = val.as_str() {
@@ -330,6 +349,9 @@ pub struct ResolvedTheme {
     pub mode: ThemeMode,
     pub tokens: BTreeMap<TokenKey, Color>,
     pub ansi: AnsiPalette,
+    /// Optional icon palette resolved through the `extends` chain.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<IconKey, Color>,
 }
 
 impl ResolvedTheme {
@@ -426,9 +448,11 @@ impl ThemeRegistry {
 
         let mut tokens = BTreeMap::new();
         let mut ansi = BTreeMap::new();
+        let mut icons = BTreeMap::new();
         for def in chain.iter().rev() {
             tokens.extend(def.tokens.iter().map(|(k, v)| (*k, *v)));
             ansi.extend(def.ansi.iter().map(|(k, v)| (*k, *v)));
+            icons.extend(def.icons.iter().map(|(k, v)| (*k, *v)));
         }
 
         for key in TokenKey::ALL {
@@ -444,6 +468,7 @@ impl ThemeRegistry {
             mode: leaf.mode,
             tokens,
             ansi: AnsiPalette::from_map(&ansi)?,
+            icons,
         };
         resolved.validate_required()?;
         Ok(resolved)
@@ -531,6 +556,60 @@ ansi:
 "##;
         let err = ThemeDef::from_yaml(yaml).unwrap_err();
         assert!(matches!(err, ThemeError::UnknownAnsiColor(name) if name == "bright_purple"));
+    }
+
+    #[test]
+    fn icon_palette_is_optional_and_merges_through_extends() {
+        let mut registry = ThemeRegistry::with_builtins();
+        // Built-in themes need no `icons` section; old themes stay valid.
+        assert!(registry.resolve("graphite-dark").unwrap().icons.is_empty());
+
+        let base = r##"
+schema_version: 1
+id: icon-base
+kind: theme
+name: Icon Base
+mode: dark
+extends: graphite-dark
+icons:
+  shell.git_bash: "#AA1111"
+  shell.ssh: "#22AA22"
+  icon.foreground: "#FFFFFF"
+"##;
+        registry.register_yaml(base).unwrap();
+        let child = r##"
+schema_version: 1
+id: icon-child
+kind: theme
+name: Icon Child
+mode: dark
+extends: icon-base
+icons:
+  shell.ssh: "#00AAFF"
+  shell.cmd: "#123456"
+"##;
+        registry.register_yaml(child).unwrap();
+        let resolved = registry.resolve("icon-child").unwrap();
+        assert_eq!(resolved.icons[&IconKey::ShellGitBash], "#AA1111".parse().unwrap());
+        assert_eq!(resolved.icons[&IconKey::ShellSsh], "#00AAFF".parse().unwrap());
+        assert_eq!(resolved.icons[&IconKey::ShellCmd], "#123456".parse().unwrap());
+        assert_eq!(resolved.icons[&IconKey::IconForeground], "#FFFFFF".parse().unwrap());
+        assert_eq!(resolved.icons.len(), 4);
+    }
+
+    #[test]
+    fn unknown_icon_key_is_rejected() {
+        let yaml = r##"
+schema_version: 1
+id: bad
+kind: theme
+name: Bad
+mode: dark
+icons:
+  shell.unknown: "#123456"
+"##;
+        let err = ThemeDef::from_yaml(yaml).unwrap_err();
+        assert!(matches!(err, ThemeError::UnknownIconKey(name) if name == "shell.unknown"));
     }
 
     #[test]

@@ -17,6 +17,13 @@ pub struct ProfileMeta {
     pub kind: Option<String>,
     pub favorite: bool,
     pub tags: Vec<String>,
+    /// Explicit semantic icon name from the Profile root (`icon: ubuntu`).
+    pub icon: Option<String>,
+    /// Explicit `#RRGGBB` / `#RRGGBBAA` badge color from the Profile root.
+    pub icon_color: Option<String>,
+    /// Validated custom SVG delivered by Core for `icon: custom:<name>`
+    /// (loaded from `<profile_dir>/icons/<name>.svg`). Empty for semantic icons.
+    pub custom_icon_svg: Option<String>,
     pub connection_type: Option<String>,
     pub host: Option<String>,
     pub port: Option<u16>,
@@ -30,6 +37,10 @@ pub struct ProfileMeta {
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
     pub line_height: Option<f32>,
+    /// `appearance.opacity` (0.5–1.0): terminal surface background opacity.
+    pub opacity: Option<f32>,
+    /// `appearance.padding` (0–64 logical px): terminal inner padding.
+    pub padding: Option<f32>,
     pub quick_commands: Vec<QuickChip>,
     /// Declared `${arg}` parameter names per quick command id.
     pub quick_params: HashMap<String, Vec<String>>,
@@ -118,6 +129,12 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
     let font_family = appearance.and_then(|a| a.get("font_family")).and_then(Value::as_str).map(str::to_string);
     let font_size = appearance.and_then(|a| a.get("font_size")).and_then(Value::as_f64).map(|v| v as f32);
     let line_height = appearance.and_then(|a| a.get("line_height")).and_then(Value::as_f64).map(|v| v as f32);
+    let opacity = appearance.and_then(|a| a.get("opacity")).and_then(Value::as_f64).map(|v| v as f32);
+    let padding = appearance
+        .and_then(|a| a.get("padding"))
+        .and_then(Value::as_u64)
+        .and_then(|v| u16::try_from(v).ok())
+        .map(f32::from);
     let tags = value
         .get("tags")
         .and_then(Value::as_sequence)
@@ -129,6 +146,9 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         kind: get_str("kind"),
         favorite: value.get("favorite").and_then(Value::as_bool).unwrap_or(false),
         tags,
+        icon: get_str("icon"),
+        icon_color: get_str("icon_color"),
+        custom_icon_svg: None,
         connection_type,
         host,
         port,
@@ -140,6 +160,8 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         font_family,
         font_size,
         line_height,
+        opacity,
+        padding,
         quick_commands: parse_quick_chips(&value),
         quick_params: parse_quick_params(&value),
         has_mcp_server: value.get("mcp_server").is_some(),

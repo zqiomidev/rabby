@@ -205,6 +205,8 @@ pub struct TerminalElement {
     shape_cache: Option<Rc<RefCell<TerminalShapeCache>>>,
     shape_epoch: u64,
     row_versions: Vec<u64>,
+    /// Terminal background opacity from `appearance.opacity` (0.5–1.0; text stays opaque).
+    background_opacity: f32,
 }
 
 impl TerminalElement {
@@ -228,6 +230,7 @@ impl TerminalElement {
             shape_cache: None,
             shape_epoch: 0,
             row_versions: Vec::new(),
+            background_opacity: 1.0,
         }
     }
 
@@ -253,6 +256,13 @@ impl TerminalElement {
         session_id: impl Into<SharedString>,
     ) -> Self {
         self.probe = Some((probe, session_id.into()));
+        self
+    }
+
+    /// Paint the terminal background with the Profile's `appearance.opacity`
+    /// (0.5–1.0). Glyphs/selection remain fully opaque.
+    pub fn with_background_opacity(mut self, opacity: f32) -> Self {
+        self.background_opacity = opacity.clamp(0.5, 1.0);
         self
     }
 
@@ -707,7 +717,10 @@ impl Element for TerminalElement {
         cx: &mut App,
     ) {
         let paint_t0 = Instant::now();
-        window.paint_quad(fill(bounds, to_gpui(self.theme.token(TokenKey::BgTerminal))));
+        window.paint_quad(fill(
+            bounds,
+            to_gpui_alpha(self.theme.token(TokenKey::BgTerminal), self.background_opacity),
+        ));
         for quad in prepaint.background_quads.drain(..) {
             window.paint_quad(quad);
         }

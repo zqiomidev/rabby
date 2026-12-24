@@ -62,6 +62,43 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `syntax.invalid` | 非法语法 |
 | `syntax.secret` | `secret://` 引用 |
 
+### 2.6 图标调色板（可选）
+
+`kind: theme` 可声明可选 `icons:` 调色板，统一控制 Shell/Profile 徽标颜色；缺失的 key 回退 GUI 内置默认色，旧主题无需补写。继承规则与 `tokens`/`ansi` 相同：沿 `extends` 链深合并（子主题覆盖同名 key）。
+
+| Key | 用途 |
+| --- | --- |
+| `shell.git_bash` | Git Bash 徽标背景 |
+| `shell.bash` | Bash 徽标背景 |
+| `shell.cmd` | CMD 徽标背景 |
+| `shell.powershell` | Windows PowerShell 徽标背景 |
+| `shell.pwsh` | PowerShell 7（pwsh）徽标背景 |
+| `shell.local` | 通用本地终端徽标背景 |
+| `shell.wsl` | WSL 徽标背景 |
+| `shell.ubuntu` | Ubuntu 徽标背景 |
+| `shell.debian` | Debian 徽标背景 |
+| `shell.ssh` | SSH 徽标背景 |
+| `shell.serial` | 串口徽标背景 |
+| `shell.telnet` | Telnet 徽标背景 |
+| `icon.foreground` | 徽标内字形/自定义图标前景色（默认白色） |
+
+示例：
+
+  ```yaml
+  schema_version: 1
+  id: my-icons
+  kind: theme
+  name: My Icons
+  mode: dark
+  extends: graphite-dark
+  icons:
+    shell.ssh: "#2F855A"
+    shell.ubuntu: "#E95420"
+    icon.foreground: "#FFFFFF"
+  ```
+
+颜色优先级（docs/04 §4）：Profile 显式 `icon_color` > 主题 `icons.shell.*` > 内置默认色。自定义 SVG 图标（`icon: custom:<name>`）本身由 Core 从 `<profile_dir>/icons/<name>.svg` 安全加载后经 `ProfileDocument.icon_svg` 下发，GUI 以单色 alpha mask 绘制，前景色取 `icon_color` > `icons.icon.foreground` > `text.secondary`。
+
 ## 3. 内置主题：Graphite Dark
 
   ```yaml

@@ -8,8 +8,9 @@ use gpui::{
 };
 use std::rc::Rc;
 use dotterm_protocol::SessionState;
+use dotterm_theme::TokenKey;
 
-use super::util::{tip, Palette};
+use super::util::{tip, to_gpui_alpha, Palette};
 use super::{DragKind, GuiApp};
 use crate::terminal_element::TerminalElement;
 
@@ -54,6 +55,13 @@ impl GuiApp {
     fn render_terminal(&mut self, session_id: &str, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::from_theme(&self.theme);
         let theme = self.theme.clone();
+        let padding = self.active_terminal_padding();
+        let opacity = self.active_terminal_opacity();
+        let terminal_bg = if opacity >= 1.0 {
+            p.bg_terminal
+        } else {
+            to_gpui_alpha(self.theme.token(TokenKey::BgTerminal), opacity)
+        };
         // Compiled rules are cached by configuration fingerprint and only
         // recompiled when `logging.highlights` changes in the global Profile.
         let highlight_rules = self
@@ -114,6 +122,7 @@ impl GuiApp {
                 self.term_search.current_match(),
             )
             .with_highlights(highlight_rules)
+            .with_background_opacity(opacity)
             .with_cursor(true)
             .with_timing(Rc::clone(&self.frame_timing))
             .with_probe(std::sync::Arc::clone(&self.probe), session_id.to_string())
@@ -136,7 +145,7 @@ impl GuiApp {
             .min_h(px(0.))
             .flex()
             .flex_col()
-            .bg(p.bg_terminal)
+            .bg(terminal_bg)
             .on_mouse_down(MouseButton::Left, cx.listener(GuiApp::on_terminal_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(GuiApp::on_terminal_right_click))
             .on_mouse_move(cx.listener(GuiApp::on_terminal_mouse_move))
@@ -152,7 +161,7 @@ impl GuiApp {
             .min_h(px(0.))
             .min_w(px(0.))
             .flex()
-            .p(px(super::TERMINAL_PADDING))
+            .p(px(padding))
             .child(element);
 
         let mut overlays: Vec<AnyElement> = Vec::new();

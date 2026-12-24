@@ -12,4 +12,4 @@ pub use theme::{
     AnsiPalette, ResolvedTheme, ThemeDef, ThemeError, ThemeMode, ThemeRegistry,
     GRAPHITE_DARK_YAML, MAX_INHERITANCE_DEPTH, PAPER_LIGHT_YAML,
 };
-pub use tokens::{AnsiColor, TokenKey};
+pub use tokens::{AnsiColor, IconKey, TokenKey};

@@ -9,7 +9,7 @@ use gpui::{
 use dotterm_ui_kit::PickerGroup;
 
 use super::icons::icon;
-use super::profile_icons::{badge as shell_badge, kind_for};
+use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::util::{tip, Palette};
 use super::{GuiApp, TOP_BAR_HEIGHT};
 use crate::editor_logic::CONNECTION_TEMPLATES;
@@ -69,13 +69,10 @@ impl GuiApp {
             for (item, index) in items {
                 let is_selected = index == Some(selected);
                 let click_id = item.id.clone();
-                let icon_kind = kind_for(
-                    &item.id,
-                    &item.name,
-                    &item.badge,
-                    self.profile_meta.get(&item.id),
-                    None,
-                );
+                let meta = self.profile_meta.get(&item.id);
+                let icon_kind = kind_for(&item.id, &item.name, &item.badge, meta, None);
+                let icon_color = parse_icon_color(meta);
+                let custom_svg = meta.and_then(|m| m.custom_icon_svg.clone());
                 let description = self.picker_description(&item.id);
                 let row_tip = format!("{} · {}", item.name, item.badge);
                 let mut row = div()
@@ -101,7 +98,13 @@ impl GuiApp {
                             .w(px(20.))
                             .h(px(20.))
                             .flex_shrink_0()
-                            .child(shell_badge(icon_kind, 19.0)),
+                            .child(shell_badge(
+                                icon_kind,
+                                19.0,
+                                Some(&self.theme),
+                                icon_color,
+                                custom_svg.as_deref(),
+                            )),
                     )
                     .child(
                         div()
@@ -253,7 +256,7 @@ impl GuiApp {
                             .w(px(20.))
                             .h(px(20.))
                             .flex_shrink_0()
-                            .child(shell_badge(icon_kind, 19.0)),
+                            .child(shell_badge(icon_kind, 19.0, Some(&self.theme), None, None)),
                     )
                     .child(
                         div()

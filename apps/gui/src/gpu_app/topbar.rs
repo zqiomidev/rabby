@@ -12,7 +12,7 @@ use gpui::{
 use dotterm_ui_kit::{layout, TabBarState};
 
 use super::icons::icon;
-use super::profile_icons::{badge as shell_badge, kind_for};
+use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::util::{tip, type_label, DragGhost, Palette};
 use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
 use dotterm_protocol::ConnectionType;
@@ -151,6 +151,12 @@ impl GuiApp {
             let drop_id = session_id.clone();
             let drag_id = session_id.clone();
             let drag_label = name.clone();
+            let tab_meta = self
+                .sessions
+                .get(&session_id)
+                .and_then(|s| self.profile_meta.get(&s.info.profile_id));
+            let tab_icon_color = parse_icon_color(tab_meta);
+            let tab_custom_svg = tab_meta.and_then(|m| m.custom_icon_svg.clone());
             let tab_tip = format!("{name} · {}", type_label(&badge_label));
             let tab = div()
                 .id(SharedString::from(format!("tab-{session_id}")))
@@ -187,7 +193,13 @@ impl GuiApp {
                         cx.notify();
                     }
                 }))
-                .child(shell_badge(icon_kind, 15.0))
+                .child(shell_badge(
+                    icon_kind,
+                    15.0,
+                    Some(&self.theme),
+                    tab_icon_color,
+                    tab_custom_svg.as_deref(),
+                ))
                 .child(
                     div()
                         .flex_1()

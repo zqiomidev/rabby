@@ -250,3 +250,86 @@ mod tests {
         assert_eq!(AnsiColor::from_index(16), None);
     }
 }
+
+/// Optional theme-level icon palette keys (`kind: theme` → `icons:`).
+///
+/// Shell badge colors map to [`IconKey`] entries; themes may override any
+/// subset (missing entries fall back to the GUI built-in palette). `extends`
+/// deep-merges the map like `tokens`/`ansi`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum IconKey {
+    #[serde(rename = "shell.git_bash")]
+    ShellGitBash,
+    #[serde(rename = "shell.bash")]
+    ShellBash,
+    #[serde(rename = "shell.cmd")]
+    ShellCmd,
+    #[serde(rename = "shell.powershell")]
+    ShellPowerShell,
+    #[serde(rename = "shell.pwsh")]
+    ShellPwsh,
+    #[serde(rename = "shell.local")]
+    ShellLocal,
+    #[serde(rename = "shell.wsl")]
+    ShellWsl,
+    #[serde(rename = "shell.ubuntu")]
+    ShellUbuntu,
+    #[serde(rename = "shell.debian")]
+    ShellDebian,
+    #[serde(rename = "shell.ssh")]
+    ShellSsh,
+    #[serde(rename = "shell.serial")]
+    ShellSerial,
+    #[serde(rename = "shell.telnet")]
+    ShellTelnet,
+    /// Glyph color painted on top of shell/profile badges.
+    #[serde(rename = "icon.foreground")]
+    IconForeground,
+}
+
+impl IconKey {
+    /// All icon palette keys, in documented order.
+    pub const ALL: [Self; 13] = [
+        Self::ShellGitBash,
+        Self::ShellBash,
+        Self::ShellCmd,
+        Self::ShellPowerShell,
+        Self::ShellPwsh,
+        Self::ShellLocal,
+        Self::ShellWsl,
+        Self::ShellUbuntu,
+        Self::ShellDebian,
+        Self::ShellSsh,
+        Self::ShellSerial,
+        Self::ShellTelnet,
+        Self::IconForeground,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ShellGitBash => "shell.git_bash",
+            Self::ShellBash => "shell.bash",
+            Self::ShellCmd => "shell.cmd",
+            Self::ShellPowerShell => "shell.powershell",
+            Self::ShellPwsh => "shell.pwsh",
+            Self::ShellLocal => "shell.local",
+            Self::ShellWsl => "shell.wsl",
+            Self::ShellUbuntu => "shell.ubuntu",
+            Self::ShellDebian => "shell.debian",
+            Self::ShellSsh => "shell.ssh",
+            Self::ShellSerial => "shell.serial",
+            Self::ShellTelnet => "shell.telnet",
+            Self::IconForeground => "icon.foreground",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|k| k.as_str() == name)
+    }
+}
+
+impl fmt::Display for IconKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}

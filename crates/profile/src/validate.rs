@@ -15,6 +15,43 @@ use crate::{
     parse::parse,
 };
 
+/// Built-in semantic icon names (docs/04 §4, docs/09 §2.6) that override the
+/// GUI auto-detected shell/profile badge. `file:`/path values are intentionally
+/// not accepted; unknown names produce a warning and fall back to shell default.
+pub const SEMANTIC_ICON_NAMES: &[&str] = &[
+    "git-bash",
+    "bash",
+    "cmd",
+    "powershell",
+    "pwsh",
+    "wsl",
+    "ubuntu",
+    "debian",
+    "ssh",
+    "serial",
+    "telnet",
+    "terminal",
+    "local",
+    "server",
+];
+
+/// Validate `#RRGGBB` or `#RRGGBBAA` (theme color format, docs/09 §5).
+pub fn is_valid_hex_color(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix('#') else {
+        return false;
+    };
+    matches!(hex.len(), 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Safe custom icon pack file stem for `icon: custom:<name>`.
+pub fn is_valid_custom_icon_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 static VALIDATOR: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
 
 /// Compiled JSON Schema 2020-12 validator (compiled exactly once, reused).
@@ -320,6 +357,50 @@ fn semantic_checks(
             out,
         );
     }
+    // Semantic icon name + icon_color (docs/04 §4, docs/09 §2.6). Unknown icon
+    // names are a warning (GUI falls back to shell auto-detection) to keep old
+    // Profiles such as `icon: server` compatible.
+    if let Some(icon) = p.icon.as_deref() {
+        let normalized = icon.trim();
+        if let Some(name) = normalized.strip_prefix("custom:") {
+            if !is_valid_custom_icon_name(name) {
+                push(
+                    "profile.semantic.icon_custom_invalid",
+                    format!(
+                        "custom icon '{icon}' must be custom:<name> where name is 1–64 of [A-Za-z0-9_-]; SVG is loaded from <profile_dir>/icons/<name>.svg"
+                    ),
+                    "/icon",
+                    out,
+                );
+            }
+        } else if !SEMANTIC_ICON_NAMES
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(normalized))
+        {
+            out.push(diagnostic(
+                "warning",
+                "profile.semantic.icon_unknown",
+                format!(
+                    "unknown icon '{icon}'; built-in semantic icons: {} (or custom:<name> for <profile_dir>/icons/<name>.svg)",
+                    SEMANTIC_ICON_NAMES.join(", ")
+                ),
+                "l3-semantic",
+                file,
+                spans.range_for("/icon"),
+                "/icon",
+            ));
+        }
+    }
+    if let Some(color) = p.icon_color.as_deref() {
+        if !is_valid_hex_color(color) {
+            push(
+                "profile.semantic.icon_color_format",
+                format!("icon_color '{color}' must be #RRGGBB or #RRGGBBAA"),
+                "/icon_color",
+                out,
+            );
+        }
+    }
 
     // Registry-level secret:// syntax check over all string values.
     walk_strings(value, "", &mut |ptr, s| {
@@ -360,8 +441,8 @@ fn semantic_checks(
         );
     }
 
-    if let Some(app) = &p.appearance {
-        if let Some(opacity) = app.opacity {
+    if let Some(appearance) = &p.appearance {
+        if let Some(opacity) = appearance.opacity {
             if !(0.5..=1.0).contains(&opacity) {
                 push(
                     "profile.semantic.opacity_range",
@@ -371,7 +452,17 @@ fn semantic_checks(
                 );
             }
         }
-        if let (Some(themes), Some(theme)) = (ctx.known_themes, app.theme.as_deref()) {
+        if let Some(padding) = appearance.padding {
+            if padding > 64 {
+                push(
+                    "profile.semantic.padding_range",
+                    format!("padding {padding} is outside 0..=64 logical pixels"),
+                    "/appearance/padding",
+                    out,
+                );
+            }
+        }
+        if let (Some(themes), Some(theme)) = (ctx.known_themes, appearance.theme.as_deref()) {
             if !themes.contains(theme) {
                 push(
                     "profile.semantic.theme_missing",

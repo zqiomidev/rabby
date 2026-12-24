@@ -87,6 +87,10 @@ pub struct Appearance {
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
     pub line_height: Option<f32>,
+    /// Terminal surface background opacity (0.5–1.0, default 1.0).
+    pub opacity: Option<f32>,
+    /// Terminal inner padding in logical px (0–64, default 12).
+    pub padding: Option<f32>,
 }
 
 /// Parse the `global` Profile document.
@@ -260,7 +264,31 @@ pub fn parse_appearance(content: &str) -> Appearance {
             .map(str::to_string),
         font_size: appearance.get("font_size").and_then(Value::as_f64).map(|v| v as f32),
         line_height: appearance.get("line_height").and_then(Value::as_f64).map(|v| v as f32),
+        opacity: appearance.get("opacity").and_then(Value::as_f64).map(|v| v as f32),
+        padding: appearance
+            .get("padding")
+            .and_then(Value::as_u64)
+            .and_then(|v| u16::try_from(v).ok())
+            .map(f32::from),
     }
+}
+
+/// Effective terminal background opacity, clamped to the documented 0.5–1.0 range.
+pub fn effective_terminal_opacity(appearance: Option<&Appearance>) -> f32 {
+    appearance
+        .and_then(|a| a.opacity)
+        .filter(|o| o.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.5, 1.0)
+}
+
+/// Effective terminal inner padding in logical px (0–64, default from ui-kit).
+pub fn effective_terminal_padding(appearance: Option<&Appearance>) -> f32 {
+    appearance
+        .and_then(|a| a.padding)
+        .filter(|p| p.is_finite())
+        .unwrap_or(layout::TERMINAL_PADDING as f32)
+        .clamp(0.0, 64.0)
 }
 
 /// Clamp a parsed font size and line height for terminal metrics.
@@ -512,12 +540,22 @@ keymap:
 
     #[test]
     fn parses_appearance_from_yaml_only() {
-        let yaml = "appearance:\n  theme: paper-light\n  font_family: Consolas\n  font_size: 15\n  line_height: 1.3\n";
+        let yaml = "appearance:\n  theme: paper-light\n  font_family: Consolas\n  font_size: 15\n  line_height: 1.3\n  opacity: 0.8\n  padding: 20\n";
         let a = parse_appearance(yaml);
         assert_eq!(a.theme.as_deref(), Some("paper-light"));
         assert_eq!(a.font_family.as_deref(), Some("Consolas"));
         assert_eq!(a.font_size, Some(15.0));
         assert_eq!(a.line_height, Some(1.3));
+        assert_eq!(a.opacity, Some(0.8));
+        assert_eq!(a.padding, Some(20.0));
+        assert_eq!(effective_terminal_opacity(Some(&a)), 0.8);
+        assert_eq!(effective_terminal_padding(Some(&a)), 20.0);
+        // Out-of-range values clamp; missing values fall back to defaults.
+        let low = Appearance { opacity: Some(0.1), padding: Some(999.0), ..Default::default() };
+        assert_eq!(effective_terminal_opacity(Some(&low)), 0.5);
+        assert_eq!(effective_terminal_padding(Some(&low)), 64.0);
+        assert_eq!(effective_terminal_opacity(None), 1.0);
+        assert_eq!(effective_terminal_padding(None), layout::TERMINAL_PADDING as f32);
 
         // TOML is no longer supported on the GUI side: it parses as unknown.
         let toml_text = "id = \"dev\"\n[appearance]\ntheme = \"paper-light\"\nfont_size = 14\n";

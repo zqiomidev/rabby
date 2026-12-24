@@ -10,10 +10,11 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _,
     Styled as _,
 };
+use dotterm_theme::Color;
 use dotterm_ui_kit::layout;
 
 use super::icons::icon;
-use super::profile_icons::{badge, kind_for, ShellIconKind};
+use super::profile_icons::{badge, kind_for, parse_icon_color, ShellIconKind};
 use super::util::{tip, type_label, DragGhost, Palette};
 use super::{DragKind, GuiApp, ProfileDrag};
 
@@ -23,6 +24,8 @@ struct RowData {
     name: String,
     badge: String,
     icon_kind: ShellIconKind,
+    icon_color: Option<Color>,
+    custom_icon_svg: Option<String>,
     favorite: bool,
     group: Option<String>,
 }
@@ -58,6 +61,8 @@ impl GuiApp {
                     name: entry.summary.name.clone(),
                     badge: badge_text,
                     icon_kind,
+                    icon_color: parse_icon_color(meta),
+                    custom_icon_svg: meta.and_then(|m| m.custom_icon_svg.clone()),
                     favorite: entry.summary.favorite || self.profiles.favorites.contains(&entry.summary.id),
                     group: entry.group.clone(),
                 }
@@ -283,7 +288,13 @@ impl GuiApp {
                     .w(px(20.))
                     .h(px(20.))
                     .flex_shrink_0()
-                    .child(badge(row.icon_kind, 19.0)),
+                    .child(badge(
+                        row.icon_kind,
+                        19.0,
+                        Some(&self.theme),
+                        row.icon_color,
+                        row.custom_icon_svg.as_deref(),
+                    )),
             )
             .child(
                 div()

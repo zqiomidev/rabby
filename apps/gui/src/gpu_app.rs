@@ -74,8 +74,9 @@ use crate::quickbar_logic::{
 use crate::terminal_element::TerminalMetrics;
 use crate::terminal_layout::{cell_at, pixel_size, TerminalFontSpec};
 use crate::workspace_config::{
-    effective_terminal_font, parse_global_highlights, parse_global_settings, patch_global_theme,
-    patch_global_workspace, Appearance, GuiSettings,
+    effective_terminal_font, effective_terminal_opacity, effective_terminal_padding,
+    parse_global_highlights, parse_global_settings, patch_global_theme, patch_global_workspace,
+    Appearance, GuiSettings,
 };
 
 /// Internal helper used only by the sidebar/editor views to keep imports tidy.
@@ -85,7 +86,6 @@ fn command_id_from_draft_hint(draft: &str) -> String {
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
 pub(super) const SESSION_TOOLBAR_HEIGHT: f32 = 34.0;
-const TERMINAL_PADDING: f32 = layout::TERMINAL_PADDING as f32;
 /// Vertical gap above/below the floating command bar card and side margin.
 pub(super) const BOTTOM_CARD_GAP: f32 = 8.0;
 pub(super) const BOTTOM_CARD_SIDE_MARGIN: f32 = 10.0;
@@ -3363,7 +3363,8 @@ impl GuiApp {
     }
 
     fn handle_profile_document(&mut self, doc: ProfileDocument, pending: Pending, cx: &mut Context<Self>) {
-        let meta = parse_profile_meta(&doc.content);
+        let mut meta = parse_profile_meta(&doc.content);
+        meta.custom_icon_svg = doc.icon_svg.clone();
         let doc_id = doc.id.clone();
         if doc_id == "global" {
             let parsed = parse_global_settings(&doc.content);
@@ -3755,7 +3756,13 @@ impl GuiApp {
     fn active_appearance(&self) -> Option<Appearance> {
         let profile_id = self.active_profile_id()?;
         let meta = self.profile_meta.get(&profile_id)?;
-        if meta.theme.is_none() && meta.font_family.is_none() && meta.font_size.is_none() && meta.line_height.is_none() {
+        if meta.theme.is_none()
+            && meta.font_family.is_none()
+            && meta.font_size.is_none()
+            && meta.line_height.is_none()
+            && meta.opacity.is_none()
+            && meta.padding.is_none()
+        {
             return None;
         }
         Some(Appearance {
@@ -3763,7 +3770,19 @@ impl GuiApp {
             font_family: meta.font_family.clone(),
             font_size: meta.font_size,
             line_height: meta.line_height,
+            opacity: meta.opacity,
+            padding: meta.padding,
         })
+    }
+
+    /// Terminal inner padding for the active Profile (`appearance.padding`, 0–64 px).
+    pub(super) fn active_terminal_padding(&self) -> f32 {
+        effective_terminal_padding(self.active_appearance().as_ref())
+    }
+
+    /// Terminal surface background opacity for the active Profile (0.5–1.0).
+    pub(super) fn active_terminal_opacity(&self) -> f32 {
+        effective_terminal_opacity(self.active_appearance().as_ref())
     }
 
     pub(super) fn measure_metrics(&mut self, window: &mut Window) -> TerminalMetrics {
@@ -3813,12 +3832,13 @@ impl GuiApp {
         };
         let main_w = (vw - sidebar).max(1.0);
         let main_h = (vh - TOP_BAR_HEIGHT - toolbar - bottom).max(1.0);
-        let content_w = (main_w - TERMINAL_PADDING * 2.0).max(1.0);
-        let content_h = (main_h - TERMINAL_PADDING * 2.0).max(1.0);
+        let pad = self.active_terminal_padding();
+        let content_w = (main_w - pad * 2.0).max(1.0);
+        let content_h = (main_h - pad * 2.0).max(1.0);
         let (cols, rows) = metrics.grid_size_for(px(content_w), px(content_h));
         self.term_geometry = TermGeometry {
-            origin_x: sidebar + TERMINAL_PADDING,
-            origin_y: TOP_BAR_HEIGHT + toolbar + TERMINAL_PADDING,
+            origin_x: sidebar + pad,
+            origin_y: TOP_BAR_HEIGHT + toolbar + pad,
             cols,
             rows,
             cell_width: f32::from(metrics.cell_width),

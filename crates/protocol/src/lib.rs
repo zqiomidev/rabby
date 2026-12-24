@@ -82,6 +82,12 @@ pub struct ProfileDocument {
     pub format: String,
     pub content: String,
     pub revision: u64,
+    /// Validated inline SVG for a Profile `icon: custom:<name>` reference,
+    /// loaded by Core from `<profile_dir>/icons/<name>.svg` (safe subset,
+    /// ≤ 64 KiB). Omitted when the Profile uses a built-in semantic icon or
+    /// the custom icon is missing/invalid (GUI falls back to shell default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_svg: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

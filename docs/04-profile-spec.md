@@ -136,8 +136,13 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | `extends` | list | 否 | 按顺序继承，后者覆盖前者 |
 | `tags` | list | 否 | 分组与搜索 |
 | `favorite` | bool | 否 | 默认 false |
-| `icon` | string | 否 | 语义图标名，不使用 emoji |
+| `icon` | string | 否 | 语义图标名（见下表）或 `custom:<name>`；不使用 emoji |
+| `icon_color` | string | 否 | 可选徽标颜色 `#RRGGBB` / `#RRGGBBAA`，覆盖主题 `icons` 调色板与内置默认色 |
 | `metadata` | map | 否 | 用户自定义元数据，不参与执行 |
+
+语义图标名（大小写不敏感，`_` 等价 `-`）：`git-bash`、`bash`、`cmd`、`powershell`、`pwsh`（PowerShell 7）、`wsl`、`ubuntu`、`debian`、`ssh`/`server`、`serial`/`uart`、`telnet`、`terminal`/`local`。显式 `icon` 覆盖 GUI 自动识别的 Shell/连接徽标；未知名称产生 warning 诊断（`profile.semantic.icon_unknown`）并回退自动识别，保持旧 Profile（如 `icon: server`）兼容。
+
+自定义 SVG 图标：`icon: custom:<name>`，其中 `<name>` 仅允许 1–64 位 `[A-Za-z0-9_-]`。Core 只从**该 Profile 所在目录**的 `icons/<name>.svg` 读取（规范化路径必须仍位于 `icons/` 内、必须是普通文件、≤ 64 KiB、UTF-8，单一根 `<svg>`；禁止 `script`/`foreignObject`/`iframe`/`image`/`object`/`embed`/`style`、`href`/`xlink:`/`javascript:`/`data:`/`url(`、`<!DOCTYPE`/`<!ENTITY` 与 `on*=` 事件属性），校验通过后经 `ProfileDocument.icon_svg` 下发给 GUI；缺失或校验失败时不返回 SVG，GUI 回退默认 Shell 徽标。GUI 不直接读取任意文件。非法 `custom:` 名称报错 `profile.semantic.icon_custom_invalid`。
 
 ## 5. `kind: global`
 
@@ -465,7 +470,11 @@ Profile 可以覆盖全局外观：
 
 - 未指定字段继承全局 Profile。
 
-- 不透明度必须 0.5–1.0，避免不可读。
+- 不透明度必须 0.5–1.0（`profile.semantic.opacity_range`），避免不可读；GUI 将其应用于终端背景表面（文字、选区、光标保持不透明），值低于 1.0 时终端背景与窗口底色叠加，不改变实际终端文本颜色。
+
+- `padding` 为终端内边距逻辑像素，范围 0–64（`profile.semantic.padding_range`），默认 12；GUI 将其应用于终端内容区并按可用尺寸重新计算行列（`session.resize`）。
+
+- 未指定字段继承全局 Profile；主题的图标颜色由主题 `icons` 调色板控制（docs/09 §2.6）。
 
 - 字体回退由主题/全局字体配置提供。
 

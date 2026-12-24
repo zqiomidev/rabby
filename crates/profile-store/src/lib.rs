@@ -26,9 +26,111 @@ use dotterm_protocol::{ProfileDocument, ProfileSummary};
 use sha2::{Digest, Sha256};
 
 pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
+pub const MAX_CUSTOM_ICON_BYTES: u64 = 64 * 1024;
 pub const WATCH_DEBOUNCE_MS: u64 = 200;
 pub const USER_PROFILES_DIR: &str = ".config/dotterm/profiles";
 pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
+
+/// Whether `name` is a safe custom icon pack file stem (`[A-Za-z0-9_-]{1,64}`).
+pub fn is_valid_custom_icon_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Validate a custom SVG icon: bounded size, root `<svg>`, and no active content
+/// (scripts, event handlers, external references, foreignObject/iframe/image,
+/// doctype/entity, CSS style blocks, data: or javascript: URLs).
+pub fn is_safe_svg(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_CUSTOM_ICON_BYTES as usize {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("<svg") || lower.starts_with("<?xml")) {
+        return false;
+    }
+    if !lower.contains("<svg") || !lower.ends_with("</svg>") {
+        return false;
+    }
+    // Exactly one root <svg> document (reject trailing/duplicate roots).
+    if lower.matches("<svg").count() != 1 || lower.matches("</svg>").count() != 1 {
+        return false;
+    }
+    const FORBIDDEN: &[&str] = &[
+        "<!doctype",
+        "<!entity",
+        "<script",
+        "<foreignobject",
+        "<iframe",
+        "<embed",
+        "<object",
+        "<image",
+        "<style",
+        "javascript:",
+        "data:",
+        "href",
+        "xlink:",
+        "style=",
+        "url(",
+        "expression(",
+    ];
+    if FORBIDDEN.iter().any(|token| lower.contains(token)) {
+        return false;
+    }
+    // Reject inline event handlers (`onload=`, `onclick=`, ...), allowing
+    // whitespace around `=` and arbitrary attribute spacing.
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        let boundary = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'<' | b'>');
+        if boundary && bytes[i] == b'o' && bytes[i + 1] == b'n' {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            if j > i + 2 {
+                let mut k = j;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < bytes.len() && bytes[k] == b'=' {
+                    return false;
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Load `<profile_dir>/icons/<name>.svg` for `icon: custom:<name>`.
+///
+/// Only regular files directly inside the Profile's own `icons/` directory
+/// (after canonicalisation) are accepted; symlinks escaping that directory,
+/// oversized files, non-UTF-8 content and unsafe SVG markup return `None` so
+/// the GUI falls back to the default shell icon.
+fn load_custom_icon(profile_path: &Path, icon: &str) -> Option<String> {
+    let name = icon.trim().strip_prefix("custom:")?;
+    if !is_valid_custom_icon_name(name) {
+        return None;
+    }
+    let icons_dir = profile_path.parent()?.join("icons");
+    let icons_dir = fs::canonicalize(&icons_dir).ok()?;
+    let candidate = icons_dir.join(format!("{name}.svg"));
+    let meta = fs::symlink_metadata(&candidate).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_CUSTOM_ICON_BYTES {
+        return None;
+    }
+    let canonical = fs::canonicalize(&candidate).ok()?;
+    if !canonical.starts_with(&icons_dir) {
+        return None;
+    }
+    let text = fs::read_to_string(&canonical).ok()?;
+    is_safe_svg(&text).then_some(text)
+}
 
 /// Built-in Profiles available even without any user config files.
 pub const BUILTIN_PROFILES: &[(&str, &str)] = &[
@@ -629,12 +731,19 @@ impl ProfileStore {
     pub fn read_document(&self, id: &str) -> Result<ProfileDocument, StoreError> {
         let entries = self.entries.read().unwrap();
         let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
+        let icon_svg = e
+            .value
+            .as_ref()
+            .and_then(|v| v.get("icon"))
+            .and_then(|v| v.as_str())
+            .and_then(|icon| load_custom_icon(&e.path, icon));
         Ok(ProfileDocument {
             id: e.id.clone(),
             path: e.path.to_string_lossy().into_owned(),
             format: e.format.as_str().into(),
             content: e.content.clone(),
             revision: e.revision,
+            icon_svg,
         })
     }
 
@@ -1370,6 +1479,71 @@ quick_commands:
         let builtins = builtin_profile_ids();
         assert!(builtins.contains(&"global".to_string()));
         assert!(builtins.contains(&"local-default".to_string()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn custom_icons_load_only_safe_svgs_from_profile_icons_dir() {
+        let dir = temp_dir();
+        let icons = dir.join("icons");
+        fs::create_dir_all(&icons).unwrap();
+        let safe = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 2h12v12H2z" fill="none" stroke="black"/></svg>"#;
+        fs::write(icons.join("logo.svg"), safe).unwrap();
+        fs::write(icons.join("script.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#).unwrap();
+        fs::write(icons.join("handler.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" onload = "x()"><path d="M0 0"/></svg>"#).unwrap();
+        fs::write(icons.join("external.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///c:/secret.png"/></svg>"#).unwrap();
+        fs::write(icons.join("huge.svg"), format!("<svg>{}</svg>", "x".repeat(70 * 1024))).unwrap();
+        // A sibling outside `icons/` must never be reachable through the name.
+        fs::write(dir.join("outside.svg"), safe).unwrap();
+
+        for (id, icon) in [
+            ("custom-ok", "custom:logo"),
+            ("custom-missing", "custom:missing"),
+            ("custom-traversal", "custom:../outside"),
+            ("custom-script", "custom:script"),
+            ("custom-handler", "custom:handler"),
+            ("custom-external", "custom:external"),
+            ("custom-huge", "custom:huge"),
+            ("semantic", "ubuntu"),
+        ] {
+            fs::write(
+                dir.join(format!("{id}.yaml")),
+                format!("schema_version: 1\nid: {id}\nkind: terminal\nicon: {icon}\n"),
+            )
+            .unwrap();
+        }
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+
+        assert_eq!(store.read_document("custom-ok").unwrap().icon_svg.as_deref(), Some(safe));
+        for rejected in [
+            "custom-missing",
+            "custom-traversal",
+            "custom-script",
+            "custom-handler",
+            "custom-external",
+            "custom-huge",
+            "semantic",
+        ] {
+            assert!(
+                store.read_document(rejected).unwrap().icon_svg.is_none(),
+                "expected no icon_svg for {rejected}"
+            );
+        }
+
+        // Direct safety checks.
+        assert!(is_safe_svg(safe));
+        assert!(!is_safe_svg("<script>alert(1)</script>"));
+        assert!(!is_safe_svg(r#"<svg><a xlink:href="https://evil">x</a></svg>"#));
+        assert!(!is_safe_svg(r#"<svg><style>body{}</style></svg>"#));
+        assert!(!is_safe_svg(r#"<svg><path style="fill:red"/></svg>"#));
+        assert!(!is_safe_svg(r#"<svg><!DOCTYPE svg><path/></svg>"#));
+        assert!(!is_safe_svg(r#"<svg><path fill="url(#x)"/></svg>"#));
+        assert!(!is_safe_svg("<svg><path/></svg><svg></svg>"));
+        assert!(is_valid_custom_icon_name("logo-1_a"));
+        assert!(!is_valid_custom_icon_name(""));
+        assert!(!is_valid_custom_icon_name("../evil"));
+        assert!(!is_valid_custom_icon_name("a/b"));
+        assert!(!is_valid_custom_icon_name(&"x".repeat(65)));
         let _ = fs::remove_dir_all(dir);
     }
 

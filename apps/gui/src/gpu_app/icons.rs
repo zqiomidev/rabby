@@ -51,3 +51,14 @@ pub(super) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .flex_shrink_0()
         .text_color(color)
 }
+
+/// Render a validated custom SVG from Core (`icon: custom:<name>`), tinted
+/// `color` as a monochrome alpha mask like the built-in icons.
+pub(super) fn custom_svg(data: &str, size: f32, color: Rgba) -> Svg {
+    svg()
+        .data(data.as_bytes())
+        .w(px(size))
+        .h(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
