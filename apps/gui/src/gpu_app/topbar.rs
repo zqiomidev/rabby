@@ -15,6 +15,7 @@ use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::util::{tip, type_label, DragGhost, Palette};
 use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
+use crate::i18n::{t, t_args};
 use dotterm_protocol::ConnectionType;
 
 const TOP_ACTION_WIDTH: f32 = 36.0;
@@ -214,7 +215,7 @@ impl GuiApp {
                     div()
                         .id(SharedString::from(format!("tab-close-{session_id}")))
                         .role(Role::Button)
-                        .aria_label("关闭标签")
+                        .aria_label(t("topbar.close_tab"))
                         .absolute()
                         .right(px(6.))
                         .w(px(20.))
@@ -248,11 +249,11 @@ impl GuiApp {
                 .unwrap_or(&editor.id)
                 .to_string();
             let (state_label, state_text) = match &editor.save_state {
-                crate::editor_logic::SaveState::Saved => ("已保存", "已保存"),
-                crate::editor_logic::SaveState::Unsaved => ("未保存", "未保存"),
-                crate::editor_logic::SaveState::Saving => ("保存中", "保存中"),
-                crate::editor_logic::SaveState::Error(_) => ("保存失败", "保存失败"),
-                crate::editor_logic::SaveState::Conflict => ("保存冲突", "保存冲突"),
+                crate::editor_logic::SaveState::Saved => (t("state.saved"), t("state.saved")),
+                crate::editor_logic::SaveState::Unsaved => (t("state.unsaved"), t("state.unsaved")),
+                crate::editor_logic::SaveState::Saving => (t("state.saving"), t("state.saving")),
+                crate::editor_logic::SaveState::Error(_) => (t("state.save_failed"), t("state.save_failed")),
+                crate::editor_logic::SaveState::Conflict => (t("state.save_conflict"), t("state.save_conflict")),
             };
             let _ = state_label;
             let editor_tab = div()
@@ -326,7 +327,7 @@ impl GuiApp {
                     "tab-overflow",
                     "chevron-down",
                     &p,
-                    "更多标签",
+                    t("topbar.more_tabs"),
                     self.overflow_open || active_hidden,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
@@ -419,8 +420,13 @@ impl GuiApp {
         let bottom_visible = self.bottom_bar_visible();
         let new_terminal_tip = self
             .resolve_default_profile()
-            .map(|id| format!("新建默认终端：{}", self.profile_display_name(&id)))
-            .unwrap_or_else(|| "新建默认终端".to_string());
+            .map(|id| {
+                t_args(
+                    "topbar.new_default_terminal_named",
+                    &[("name", self.profile_display_name(&id))],
+                )
+            })
+            .unwrap_or_else(|| t("topbar.new_default_terminal"));
 
         let mut bar = div()
             .relative()
@@ -444,7 +450,7 @@ impl GuiApp {
                     "open-profile-picker",
                     "browsers",
                     &p,
-                    "选择 Profile",
+                    t("topbar.select_profile"),
                     picker_open,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
@@ -469,7 +475,7 @@ impl GuiApp {
                     "toggle-bottom-bar",
                     "panel-bottom",
                     &p,
-                    if bottom_visible { "隐藏命令栏" } else { "显示命令栏" },
+                    if bottom_visible { t("topbar.hide_command_bar") } else { t("topbar.show_command_bar") },
                     bottom_visible,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
@@ -482,7 +488,7 @@ impl GuiApp {
                     "toggle-sidebar",
                     "panel-left",
                     &p,
-                    if sidebar_hidden { "显示侧栏" } else { "隐藏侧栏" },
+                    if sidebar_hidden { t("topbar.show_sidebar") } else { t("topbar.hide_sidebar") },
                     !sidebar_hidden,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
@@ -498,7 +504,7 @@ impl GuiApp {
                     "open-global",
                     "gear",
                     &p,
-                    "全局配置",
+                    t("topbar.global_config"),
                     false,
                     GEAR_ACTION_WIDTH,
                     GEAR_ICON_SIZE,

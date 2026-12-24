@@ -156,16 +156,17 @@ mod tests {
         // Frameless Tabby title bar + searchable connection selector dropdown.
         assert!(app.contains("appears_transparent"));
         let picker = include_str!("gpu_app/picker.rs");
-        assert!(picker.contains("选择配置或输入地址") || app.contains("选择配置或输入地址"));
+        // UI copy now comes from embedded locale resources (docs/16-i18n.md).
+        assert!(app.contains("picker.placeholder"));
         assert!(picker.contains("BACKSPACE"));
         assert!(picker.contains("ENTER →"));
-        assert!(picker.contains("清除最近使用的配置"));
+        assert!(picker.contains("picker.clear_recent"));
         // Brand block / old top-bar controls are gone; bottom has no target selector.
         assert!(!topbar.contains("Dotterm"));
         assert!(!topbar.contains("theme_glyph"));
         assert!(!bottom.contains("target-selector"));
         // Quick command chips send directly (args/confirm fill input first).
-        assert!(app.contains("直接发送") || bottom.contains("点击直接发送"));
+        assert!(bottom.contains("bottom.click_send") && bottom.contains("bottom.click_fill"));
         // Bottom bar can be hidden and the state is persisted.
         assert!(bottom.contains("toggle_bottom_bar"));
         assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));
@@ -192,7 +193,14 @@ mod tests {
         assert!(sidebar.contains("profile_icons"));
         assert!(editor_view.contains("text_size(px(14.5))"));
         assert!(editor_view.contains("w(px(252.))"));
-        for hint in ["上一条", "下一条", "\"Enter\"", "\"发送\"", "Esc", "\"关闭\""] {
+        for hint in [
+            "bottom.hint_prev",
+            "bottom.hint_next",
+            "bottom.hint_send",
+            "bottom.hint_close",
+            "\"Enter\"",
+            "Esc",
+        ] {
             assert!(bottom.contains(hint), "missing bottom-bar hint {hint}");
         }
         assert!(bottom.contains("key_context(\"CommandBar\")"));

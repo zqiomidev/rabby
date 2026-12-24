@@ -14,6 +14,7 @@ use dotterm_ui_kit::layout;
 use super::icons::icon;
 use super::util::{status_dot, tip, DragGhost, Palette};
 use super::{DragKind, GuiApp, NoticeKind};
+use crate::i18n::{t, t_args};
 use crate::ipc_client::ConnectionStatus;
 use crate::quickbar_logic::draft_args_hint;
 
@@ -57,16 +58,17 @@ impl GuiApp {
             let id_for_click = chip_id.clone();
             let applied = self.applied_chip.as_deref() == Some(chip_id.as_str());
             let direct = !needs_args && !confirm && !template.contains("${");
+            let preview = template.lines().next().unwrap_or("").to_string();
             let mut chip_tip = if direct {
-                format!("点击直接发送：{}", template.lines().next().unwrap_or(""))
+                t_args("bottom.click_send", &[("cmd", preview)])
             } else {
-                format!("点击填入命令：{}", template.lines().next().unwrap_or(""))
+                t_args("bottom.click_fill", &[("cmd", preview)])
             };
             if needs_args || template.contains("${") {
-                chip_tip.push_str("（需先补全参数）");
+                chip_tip.push_str(&t("bottom.needs_args"));
             }
             if confirm {
-                chip_tip.push_str("（执行前确认）");
+                chip_tip.push_str(&t("bottom.needs_confirm"));
             }
             let chip = div()
                 .id(SharedString::from(format!("chip-{chip_id}")))
@@ -154,10 +156,10 @@ impl GuiApp {
             .justify_end()
             .gap(px(12.))
             .flex_shrink_0()
-            .child(hint_group(&p, "↑", "上一条"))
-            .child(hint_group(&p, "↓", "下一条"))
-            .child(hint_group(&p, "Enter", "发送"))
-            .child(hint_group(&p, "Esc", "关闭"));
+            .child(hint_group(&p, "↑", &t("bottom.hint_prev")))
+            .child(hint_group(&p, "↓", &t("bottom.hint_next")))
+            .child(hint_group(&p, "Enter", &t("bottom.hint_send")))
+            .child(hint_group(&p, "Esc", &t("bottom.hint_close")));
 
         let quick_row = div()
             .h(px(layout::QUICK_COMMANDS_ROW_HEIGHT as f32))
@@ -205,7 +207,7 @@ impl GuiApp {
                             cx.notify();
                         }))
                         .child(icon("plus", 16.0, p.text_secondary)),
-                    "将当前输入保存为快速命令",
+                    &t("bottom.save_input_as_quick"),
                     &p,
                 ),
             );
@@ -227,7 +229,7 @@ impl GuiApp {
                 this.send_command(false, window, cx);
             }))
             .child(icon("send", 17.0, send_color));
-        let send_button = tip(send_button, "发送", &p);
+        let send_button = tip(send_button, &t("bottom.send"), &p);
 
         // Floating rounded command-bar card (inset from main-column edges, with
         // border + shadow) above the always-present session status bar.
@@ -412,7 +414,7 @@ impl GuiApp {
                                     this.save_draft_as_quick_command(cx);
                                     cx.notify();
                                 }))
-                                .child(SharedString::from("存为快速命令")),
+                                .child(SharedString::from(t("bottom.save_as_quick"))),
                         ),
                 )
                 .into_any_element(),

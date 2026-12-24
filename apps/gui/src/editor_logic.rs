@@ -1148,7 +1148,13 @@ pub fn completion_entries(text: &str, cursor: usize, known: &KnownIds) -> Vec<Co
             }
             for value in value_candidates(&key, &path, known) {
                 if value.to_lowercase().starts_with(&lower) {
-                    out.push(CompletionEntry { label: value, detail: format!("{} 的建议值", key) });
+                    out.push(CompletionEntry {
+                        label: value,
+                        detail: crate::i18n::t_args(
+                            "editor.value_suggestion",
+                            &[("key", key.clone())],
+                        ),
+                    });
                 }
             }
         }
@@ -1160,7 +1166,13 @@ pub fn completion_entries(text: &str, cursor: usize, known: &KnownIds) -> Vec<Co
                 let key = path.last().cloned().unwrap_or_default();
                 for value in value_candidates(&key, &path, known) {
                     if value.to_lowercase().starts_with(&lower) {
-                        out.push(CompletionEntry { label: value, detail: format!("{} 的建议值", key) });
+                        out.push(CompletionEntry {
+                            label: value.clone(),
+                            detail: crate::i18n::t_args(
+                                "editor.value_suggestion",
+                                &[("key", key.clone())],
+                            ),
+                        });
                     }
                 }
                 out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
@@ -1172,7 +1184,7 @@ pub fn completion_entries(text: &str, cursor: usize, known: &KnownIds) -> Vec<Co
             }
             for field in fields_for_path(&path) {
                 if field.to_lowercase().starts_with(&lower) {
-                    let detail = lookup_doc(field, &path).map(|d| d.doc.to_string()).unwrap_or_default();
+                    let detail = lookup_doc(field, &path).map(localized_doc).unwrap_or_default();
                     out.push(CompletionEntry { label: field.to_string(), detail });
                 }
             }
@@ -1314,14 +1326,27 @@ pub fn hover_markdown(text: &str, cursor: usize) -> Option<String> {
         path.push("theme".into());
     }
     let doc = lookup_doc(&key, &path)?;
-    let mut out = format!("**{}** — {}", doc.key, doc.doc);
+    let mut out = format!("**{}** — {}", doc.key, localized_doc(doc));
     if let Some(default) = doc.default {
-        out.push_str(&format!("\n\n默认值：`{}`", default));
+        out.push_str(&format!("\n\n{}：`{}`", crate::i18n::t("editor.doc_default"), default));
     }
     if let Some(example) = doc.example {
-        out.push_str(&format!("\n\n示例：`{}`", example));
+        out.push_str(&format!("\n\n{}：`{}`", crate::i18n::t("editor.doc_example"), example));
     }
     Some(out)
+}
+
+/// Localized Profile editor field documentation via `editor.doc.<field>`
+/// resources; the static Chinese registry text remains the fallback for keys
+/// without a translation entry.
+pub fn localized_doc(doc: &FieldDoc) -> String {
+    let key = format!("editor.doc.{}", doc.key);
+    let translated = crate::i18n::t(&key);
+    if translated == key {
+        doc.doc.to_string()
+    } else {
+        translated
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1437,7 +1462,7 @@ pub fn format_document(text: &str) -> Result<String, String> {
     // Never "format" documents with local syntax errors: it could corrupt them.
     let diagnostics = local_diagnostics(text);
     if diagnostics.iter().any(|d| d.severity == "error") {
-        return Err("文档存在语法错误，已跳过格式化".into());
+        return Err(crate::i18n::t("editor.format_syntax_error"));
     }
     Ok(format_yaml(text))
 }
@@ -1560,7 +1585,10 @@ pub fn local_diagnostics(text: &str) -> Vec<LocalDiagnostic> {
                             out.push(LocalDiagnostic {
                                 severity: "warning",
                                 code: "duplicate_command_id",
-                                message: format!("快速命令 id '{id}' 重复"),
+                                message: crate::i18n::t_args(
+                                    "editor.duplicate_quick_command",
+                                    &[("id", id.to_string())],
+                                ),
                                 line: line as u32,
                                 column: 0,
                                 end_line: line as u32,
@@ -1897,12 +1925,23 @@ pub fn replace_profile_id(content: &str, new_id: &str) -> String {
 /// Built-in connection templates offered by the GUI connection selector.
 /// Each entry is `(kind, label, icon)`; selecting one creates a user Profile draft.
 pub const CONNECTION_TEMPLATES: &[(&str, &str, &str)] = &[
-    ("local", "本地终端", "›_"),
+    ("local", "Local", "›_"),
     ("ssh", "SSH", "↔"),
     ("wsl", "WSL", "▣"),
     ("telnet", "Telnet", "⊕"),
-    ("serial", "串口", "⌁"),
+    ("serial", "Serial", "⌁"),
 ];
+
+/// Localized connection templates for rendering (docs/16-i18n.md).
+pub fn connection_templates_localized() -> Vec<(&'static str, String, &'static str)> {
+    vec![
+        ("local", crate::i18n::t("common.local_terminal"), "›_"),
+        ("ssh", "SSH".to_string(), "↔"),
+        ("wsl", "WSL".to_string(), "▣"),
+        ("telnet", "Telnet".to_string(), "⊕"),
+        ("serial", crate::i18n::t("common.serial"), "⌁"),
+    ]
+}
 
 /// Default YAML template for a brand-new terminal Profile (local shell).
 pub fn new_profile_template(id: &str) -> String {
@@ -1943,7 +1982,7 @@ pub fn write_new_profile_file(dir: &Path, id: &str, content: &str) -> io::Result
     if !validate_profile_id(id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Profile id 只能包含字母、数字、'-' 和 '_'，且必须以字母或数字开头",
+            crate::i18n::t("editor.invalid_profile_id"),
         ));
     }
     std::fs::create_dir_all(dir)?;
@@ -2173,7 +2212,7 @@ appearance:
         let cursor = text.find("22").unwrap();
         let md = hover_markdown(text, cursor).unwrap();
         assert!(md.contains("port"));
-        assert!(md.contains("默认值"));
+        assert!(md.contains("默认值") || md.contains("Default"));
     }
 
     #[test]
@@ -2190,7 +2229,7 @@ appearance:
 
     #[test]
     fn format_document_skips_invalid_yaml() {
-        assert_eq!(format_document("a: [unclosed\n"), Err("文档存在语法错误，已跳过格式化".into()));
+        assert!(format_document("a: [unclosed\n").is_err());
         assert!(format_document(SAMPLE).is_ok());
     }
 

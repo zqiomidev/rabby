@@ -12,7 +12,8 @@ use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::util::{tip, Palette};
 use super::{GuiApp, TOP_BAR_HEIGHT};
-use crate::editor_logic::CONNECTION_TEMPLATES;
+use crate::editor_logic::connection_templates_localized;
+use crate::i18n::{t, t_args};
 
 const PICKER_WIDTH: f32 = 500.0;
 
@@ -192,7 +193,7 @@ impl GuiApp {
                                 .truncate()
                                 .text_size(px(13.))
                                 .text_color(p.text_primary)
-                                .child(SharedString::from("清除最近使用的配置")),
+                                .child(SharedString::from(t("picker.clear_recent"))),
                         )
                         .into_any_element(),
                 );
@@ -201,15 +202,14 @@ impl GuiApp {
 
         // Built-in connection templates (copyable YAML skeletons).
         let q = self.picker.query.trim().to_lowercase();
-        let templates: Vec<(&str, &str, &str)> = CONNECTION_TEMPLATES
-            .iter()
+        let templates: Vec<(&str, String, &str)> = connection_templates_localized()
+            .into_iter()
             .filter(|(kind, label, _)| {
                 q.is_empty()
                     || label.to_lowercase().contains(&q)
                     || kind.contains(&q)
                     || "built-in".contains(&q)
             })
-            .copied()
             .collect();
         if !templates.is_empty() {
             list.push(
@@ -232,7 +232,7 @@ impl GuiApp {
                     "serial" => "SERIAL",
                     _ => "LOCAL",
                 };
-                let icon_kind = kind_for(kind, label, template_badge, None, Some(kind));
+                let icon_kind = kind_for(kind, &label, template_badge, None, Some(kind));
                 let row = div()
                     .id(SharedString::from(format!("new-connection-{kind}")))
                     .flex()
@@ -264,7 +264,7 @@ impl GuiApp {
                             .text_size(px(13.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
-                            .child(SharedString::from(label)),
+                            .child(SharedString::from(label.clone())),
                     )
                     .child(
                         div()
@@ -275,7 +275,10 @@ impl GuiApp {
                             .text_color(p.text_muted)
                             .child(SharedString::from(kind.to_string())),
                     );
-                list.push(tip(row, format!("新建 {label} Profile"), &p).into_any_element());
+                list.push(
+                    tip(row, t_args("picker.new_profile", &[("label", label.to_string())]), &p)
+                        .into_any_element(),
+                );
             }
         }
 
@@ -286,7 +289,7 @@ impl GuiApp {
                     .py(px(16.))
                     .text_size(px(13.))
                     .text_color(p.text_muted)
-                    .child(SharedString::from("没有匹配的配置"))
+                    .child(SharedString::from(t("picker.no_matching")))
                     .into_any_element(),
             );
         }

@@ -12,6 +12,7 @@ use dotterm_theme::TokenKey;
 
 use super::util::{tip, to_gpui_alpha, Palette};
 use super::{DragKind, GuiApp};
+use crate::i18n::{t, t_args};
 use crate::terminal_element::TerminalElement;
 
 impl GuiApp {
@@ -97,12 +98,12 @@ impl GuiApp {
             .clone()
             .unwrap_or_else(|| session.name.clone());
         let state_label = match state {
-            SessionState::Connected => "已连接",
-            SessionState::Starting => "连接中",
-            SessionState::Disconnected => "已断开",
-            SessionState::Reconnecting => "重连中",
-            SessionState::Failed => "连接失败",
-            SessionState::Closed => "已关闭",
+            SessionState::Connected => t("common.connected"),
+            SessionState::Starting => t("common.connecting"),
+            SessionState::Disconnected => t("common.disconnected"),
+            SessionState::Reconnecting => t("common.reconnecting"),
+            SessionState::Failed => t("common.failed"),
+            SessionState::Closed => t("common.closed"),
         };
         let metrics = self
             .cached_metrics
@@ -129,8 +130,15 @@ impl GuiApp {
             .with_shape_cache(shape_cache, shape_epoch, row_versions)
             .with_a11y(
                 format!("terminal-{session_id}"),
-                format!("终端：{session_name}"),
-                format!("{state_label}，{scroll_offset} 行历史偏移，共 {history_len} 行本地历史"),
+                t_args("main.terminal_label", &[("name", session_name.clone())]),
+                t_args(
+                    "main.terminal_state",
+                    &[
+                        ("state", state_label.clone()),
+                        ("offset", scroll_offset.to_string()),
+                        ("total", history_len.to_string()),
+                    ],
+                ),
             )
             .with_preedit(preedit);
         if let Some(focus) = input_focus {
@@ -290,7 +298,10 @@ impl GuiApp {
                             .id("scrollback-indicator")
                             .text_size(px(13.))
                             .text_color(p.accent)
-                            .child(SharedString::from(format!("已回滚 {scroll_offset} 行"))),
+                            .child(SharedString::from(t_args(
+                                "main.rolled_back",
+                                &[("lines", scroll_offset.to_string())],
+                            ))),
                     )
                     .child(
                         div()
@@ -310,7 +321,7 @@ impl GuiApp {
                                 this.refresh_term_search_keep_query();
                                 cx.notify();
                             }))
-                            .child(SharedString::from("回到底部")),
+                            .child(SharedString::from(t("main.back_to_bottom"))),
                     )
                     .into_any_element(),
             );
@@ -387,7 +398,7 @@ impl GuiApp {
                         .text_size(px(18.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
-                        .child(SharedString::from("无法打开 Profile")),
+                        .child(SharedString::from(t("main.cannot_open_profile"))),
                 )
                 .child(
                     div()
@@ -402,10 +413,10 @@ impl GuiApp {
                         .items_center()
                         .gap(px(8.))
                         .mt(px(6.))
-                        .child(self.action_button(&p, "failed-retry", "重试", "", true, cx, move |this, _, _, cx| {
+                        .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _, _, cx| {
                             this.open_session_for_profile(&retry_id.clone(), cx);
                         }))
-                        .child(self.action_button(&p, "failed-edit", "编辑 Profile", "", false, cx, move |this, _, _, cx| {
+                        .child(self.action_button(&p, "failed-edit", &t("main.edit_profile"), "", false, cx, move |this, _, _, cx| {
                             this.open_profile_editor(&edit_id.clone(), cx);
                         })),
                 );
@@ -426,7 +437,7 @@ impl GuiApp {
                                 .text_size(px(18.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
-                                .child(SharedString::from("还没有 Profile")),
+                                .child(SharedString::from(t("main.no_profiles"))),
                         )
                         .child(
                             div()
@@ -434,10 +445,10 @@ impl GuiApp {
                                 .items_center()
                                 .gap(px(8.))
                                 .mt(px(6.))
-                                .child(self.action_button(&p, "first-new", "新建 Profile", "", true, cx, |this, _, window, cx| {
+                                .child(self.action_button(&p, "first-new", &t("main.new_profile"), "", true, cx, |this, _, window, cx| {
                                     this.open_new_profile_editor(window, cx);
                                 }))
-                                .child(self.action_button(&p, "first-local", "打开本地终端", "", false, cx, |this, _, window, cx| {
+                                .child(self.action_button(&p, "first-local", &t("main.open_local_terminal"), "", false, cx, |this, _, window, cx| {
                                     this.open_default_terminal(window, cx);
                                 })),
                         );
@@ -455,7 +466,7 @@ impl GuiApp {
                             .text_size(px(18.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
-                            .child(SharedString::from("未打开会话")),
+                            .child(SharedString::from(t("main.no_open_sessions"))),
                     )
                     .child(
                         div()
@@ -466,8 +477,8 @@ impl GuiApp {
                             .child(self.action_button(
                                 &p,
                                 "empty-picker",
-                                "打开连接",
-                                "连接 / 新建",
+                                &t("main.open_connection"),
+                                &t("main.connect_or_new"),
                                 true,
                                 cx,
                                 |this, _, window, cx| {
@@ -477,8 +488,8 @@ impl GuiApp {
                             .child(self.action_button(
                                 &p,
                                 "empty-local",
-                                "新建终端",
-                                "新建本地终端 (Ctrl+Shift+T)",
+                                &t("main.new_terminal"),
+                                &t("main.new_local_terminal"),
                                 false,
                                 cx,
                                 |this, _, window, cx| {

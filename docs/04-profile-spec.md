@@ -249,6 +249,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 详细字段/轮转/高亮规则见 [13-logging.md](13-logging.md)。
   ```
 
+`app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [16-i18n.md](16-i18n.md)。
+
 `workspace` 字段说明：
 
 - `sidebar_width`（默认 240，范围 180–480）、`sidebar_collapsed`（默认 `true`，新配置默认收起侧栏；用户展开/收起时显式写入 `false`/`true` 并在重启后恢复）、`bottom_bar_height`（默认 152，范围 96–320）、`bottom_bar_hidden`：GUI 布局持久化；双击分隔线可恢复默认尺寸。

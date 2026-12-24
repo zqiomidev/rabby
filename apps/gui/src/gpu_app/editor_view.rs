@@ -13,6 +13,7 @@ use gpui_kit::base::input::{Editor as BaseEditor, Position, RopeExt as _};
 use super::util::{status_dot, tip, Palette};
 use super::GuiApp;
 use crate::editor_logic::{DiagnosticView, FlatOutline, SaveState};
+use crate::i18n::{t, t_args};
 
 impl GuiApp {
     fn jump_editor_to(&mut self, line: u32, column: u32, window: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -61,11 +62,15 @@ impl GuiApp {
 
         // Save state: dot + normal-size short label (details in tooltip).
         let (state_label, state_color, state_tip) = match &save_state {
-            SaveState::Saved => ("已保存", p.success, "已与磁盘同步".to_string()),
-            SaveState::Unsaved => ("未保存", p.warning, "有未保存的修改".to_string()),
-            SaveState::Saving => ("保存中…", p.info, "正在写入磁盘".to_string()),
-            SaveState::Conflict => ("保存冲突", p.danger, "磁盘内容已被其他修改更新".to_string()),
-            SaveState::Error(message) => ("保存失败", p.danger, format!("保存失败：{message}")),
+            SaveState::Saved => (t("editor.saved"), p.success, t("editor.saved_detail")),
+            SaveState::Unsaved => (t("editor.unsaved"), p.warning, t("editor.unsaved_detail")),
+            SaveState::Saving => (t("editor.saving"), p.info, t("editor.saving_detail")),
+            SaveState::Conflict => (t("editor.conflict"), p.danger, t("editor.conflict_detail")),
+            SaveState::Error(message) => (
+                t("editor.error"),
+                p.danger,
+                t_args("editor.error_detail", &[("message", message.clone())]),
+            ),
         };
 
         let save_button = tip(
@@ -86,8 +91,8 @@ impl GuiApp {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.save_editor(false, window, cx);
                 }))
-                .child(SharedString::from("保存")),
-            "保存 (Ctrl+S)",
+                .child(SharedString::from(t("common.save"))),
+            t("editor.save_tooltip"),
             &p,
         );
         let save_connect_button = tip(
@@ -109,8 +114,8 @@ impl GuiApp {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.save_editor(true, window, cx);
                 }))
-                .child(SharedString::from("保存并连接")),
-            "保存并连接 (Ctrl+Enter)",
+                .child(SharedString::from(t("common.save_connect"))),
+            t("editor.save_connect_tooltip"),
             &p,
         );
 
@@ -140,7 +145,10 @@ impl GuiApp {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(display_name)),
-                            format!("{id}.yaml · rev {revision}{}", if is_new { " · 新草稿" } else { "" }),
+                            format!(
+                                "{id}.yaml · rev {revision}{}",
+                                if is_new { format!(" · {}", t("editor.draft_suffix")) } else { String::new() }
+                            ),
                             &p,
                         ),
                     )
@@ -187,7 +195,7 @@ impl GuiApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(SharedString::from("大纲")),
+                            .child(SharedString::from(t("editor.outline"))),
                     )
                     .child(
                         div()
@@ -212,9 +220,9 @@ impl GuiApp {
                                 cx.notify();
                             }))
                             .child(SharedString::from(if problems.is_empty() {
-                                "诊断".to_string()
+                                t("editor.diagnostics")
                             } else {
-                                format!("诊断 {}", problems.len())
+                                t_args("editor.diagnostics_count", &[("count", problems.len().to_string())])
                             })),
                     )
                     .child(div().w(px(4.)))
@@ -246,7 +254,7 @@ impl GuiApp {
                             div()
                                 .text_size(px(13.))
                                 .text_color(p.text_primary)
-                                .child(SharedString::from("保存冲突：磁盘内容已被修改，当前缓冲尚未覆盖磁盘。")),
+                                .child(SharedString::from(t("editor.conflict_banner"))),
                         ),
                 )
                 .child(
@@ -271,7 +279,7 @@ impl GuiApp {
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                     this.request_conflict_reload(cx);
                                 }))
-                                .child(SharedString::from("重新加载")),
+                                .child(SharedString::from(t("common.reload"))),
                         )
                         .child(
                             div()
@@ -289,7 +297,7 @@ impl GuiApp {
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                     this.request_conflict_merge(cx);
                                 }))
-                                .child(SharedString::from("合并")),
+                                .child(SharedString::from(t("common.merge"))),
                         )
                         .child(
                             div()
@@ -306,9 +314,9 @@ impl GuiApp {
                                     this.request_conflict_overwrite(cx);
                                 }))
                                 .child(SharedString::from(if overwrite_armed {
-                                    "确认覆盖"
+                                    t("editor.confirm_overwrite")
                                 } else {
-                                    "覆盖磁盘"
+                                    t("editor.overwrite_disk")
                                 })),
                         ),
                 )
@@ -331,7 +339,7 @@ impl GuiApp {
                     .text_size(px(13.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(p.text_muted)
-                    .child(SharedString::from("大纲"))
+                    .child(SharedString::from(t("editor.outline")))
                     .into_any_element(),
             );
             let mut outline_rows: Vec<AnyElement> = Vec::new();
@@ -396,7 +404,7 @@ impl GuiApp {
                         .py(px(8.))
                         .text_size(px(13.))
                         .text_color(p.text_muted)
-                        .child(SharedString::from("暂无大纲"))
+                        .child(SharedString::from(t("editor.no_outline")))
                         .into_any_element(),
                 );
             }
@@ -428,8 +436,8 @@ impl GuiApp {
                                     .text_size(px(13.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(p.text_muted)
-                                    .child(SharedString::from("密钥引用")),
-                                "仅显示 secret:// 引用；Keychain 状态请用 CLI `terminal secret status` 查询",
+                                    .child(SharedString::from(t("editor.secret_refs"))),
+                                t("editor.secret_refs_hint"),
                                 &p,
                             ),
                         )
@@ -471,9 +479,9 @@ impl GuiApp {
                                             this.clear_secret_ref_at(index, window, cx);
                                         }))
                                         .child(SharedString::from(if confirming {
-                                            "确认清除"
+                                            t("common.confirm_clear")
                                         } else {
-                                            "清除"
+                                            t("common.clear")
                                         })),
                                 )
                                 .into_any_element()
@@ -546,7 +554,7 @@ impl GuiApp {
                     .py(px(10.))
                     .text_size(px(13.))
                     .text_color(p.text_muted)
-                    .child(SharedString::from("没有诊断问题"))
+                    .child(SharedString::from(t("editor.no_diagnostics")))
                     .into_any_element(),
             );
         }
@@ -556,11 +564,17 @@ impl GuiApp {
             let count_label = if problems.is_empty() {
                 String::new()
             } else if errors > 0 && warnings > 0 {
-                format!("{errors} 错误 · {warnings} 警告")
+                t_args(
+                    "editor.errors_warnings",
+                    &[
+                        ("errors", errors.to_string()),
+                        ("warnings", warnings.to_string()),
+                    ],
+                )
             } else if errors > 0 {
-                format!("{errors} 错误")
+                t_args("editor.errors_only", &[("errors", errors.to_string())])
             } else {
-                format!("{warnings} 警告")
+                t_args("editor.warnings_only", &[("warnings", warnings.to_string())])
             };
             let mut panel = div()
                 .flex()
@@ -582,7 +596,7 @@ impl GuiApp {
                                 .text_size(px(13.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_muted)
-                                .child(SharedString::from("诊断")),
+                                .child(SharedString::from(t("editor.diagnostics"))),
                         )
                         .child(
                             div()

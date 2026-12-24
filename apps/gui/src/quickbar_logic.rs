@@ -50,10 +50,10 @@ pub fn resolve_target(all_splits: bool, selector: Option<&TargetSelector>) -> Ta
 }
 
 /// Human label for the target selector button.
-pub fn target_label(selector: Option<&TargetSelector>) -> &'static str {
+pub fn target_label(selector: Option<&TargetSelector>) -> String {
     match selector {
-        Some(TargetSelector::AllSplits) => "目标：所有分屏",
-        _ => "目标：当前会话",
+        Some(TargetSelector::AllSplits) => crate::i18n::t("notices.target_all_splits"),
+        _ => crate::i18n::t("notices.target_active"),
     }
 }
 
@@ -198,7 +198,17 @@ pub fn pending_args_hint(draft: &str) -> Option<String> {
     if names.is_empty() {
         None
     } else {
-        Some(format!("待填参数：{}", names.iter().map(|n| format!("${{{n}}}")).collect::<Vec<_>>().join(" ")))
+        Some(crate::i18n::t_args(
+            "notices.pending_args",
+            &[(
+                "names",
+                names
+                    .iter()
+                    .map(|n| format!("${{{n}}}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )],
+        ))
     }
 }
 
@@ -313,7 +323,10 @@ pub fn draft_args_hint(draft: &str, declared: &[String]) -> Option<String> {
             }
         })
         .collect();
-    Some(format!("参数：{}", rendered.join("  ")))
+    Some(crate::i18n::t_args(
+        "notices.params",
+        &[("params", rendered.join("  "))],
+    ))
 }
 
 #[cfg(test)]
@@ -371,8 +384,11 @@ mod tests {
             Target::Session("s-1".into())
         );
         assert_eq!(resolve_target(true, Some(&TargetSelector::Active)), Target::AllSplits);
-        assert_eq!(target_label(None), "目标：当前会话");
-        assert_eq!(target_label(Some(&TargetSelector::AllSplits)), "目标：所有分屏");
+        assert_eq!(target_label(None), crate::i18n::t("notices.target_active"));
+        assert_eq!(
+            target_label(Some(&TargetSelector::AllSplits)),
+            crate::i18n::t("notices.target_all_splits")
+        );
     }
 
     #[test]
@@ -417,7 +433,13 @@ mod tests {
             fill_placeholder(template, &active, "prod"),
             "kubectl logs -f ${deployment} -n prod"
         );
-        assert_eq!(pending_args_hint(template).unwrap(), "待填参数：${deployment} ${namespace}");
+        assert_eq!(
+            pending_args_hint(template).unwrap(),
+            crate::i18n::t_args(
+                "notices.pending_args",
+                &[("names", "${deployment} ${namespace}".to_string())]
+            )
+        );
         assert_eq!(pending_args_hint("ls -la"), None);
         assert!(template_placeholders("bad ${unclosed").is_empty());
         assert!(template_placeholders("bad ${not valid}").is_empty());

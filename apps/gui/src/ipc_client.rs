@@ -629,7 +629,7 @@ async fn serve_connected(
                 }
                 Some(ClientCommand::Reconnect) => {
                     let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline {
-                        reason: "手动重连…".into(),
+                        reason: crate::i18n::t("notices.manual_reconnect"),
                     }));
                     return true;
                 }

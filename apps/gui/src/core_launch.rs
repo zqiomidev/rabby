@@ -172,12 +172,12 @@ pub fn ensure_core_running(socket: &str, throttle: &mut LaunchThrottle) -> Launc
 }
 
 /// Human-readable hint appended to the offline status after an attempt.
-pub fn attempt_hint(attempt: &LaunchAttempt) -> Option<&'static str> {
+pub fn attempt_hint(attempt: &LaunchAttempt) -> Option<String> {
     match attempt {
-        LaunchAttempt::Spawned(_) => Some("正在启动 Core…"),
+        LaunchAttempt::Spawned(_) => Some(crate::i18n::t("notices.core_starting")),
         LaunchAttempt::Throttled => None,
-        LaunchAttempt::BinaryMissing => Some("未找到 core 可执行文件"),
-        LaunchAttempt::Failed(_) => Some("启动 Core 失败"),
+        LaunchAttempt::BinaryMissing => Some(crate::i18n::t("notices.core_binary_missing")),
+        LaunchAttempt::Failed(_) => Some(crate::i18n::t("notices.core_start_failed")),
     }
 }
 
@@ -193,12 +193,17 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
     let mut throttle = LaunchThrottle::default();
     match ensure_core_running(socket, &mut throttle) {
         LaunchAttempt::BinaryMissing => {
-            return Err(format!(
-                "未找到 Core 可执行文件（{}）；请设置 DOTTERM_CORE 或确认安装完整。",
-                core_file_name()
+            return Err(crate::i18n::t_args(
+                "notices.core_binary_missing_detail",
+                &[("path", core_file_name().to_string())],
             ));
         }
-        LaunchAttempt::Failed(err) => return Err(format!("启动 Core 失败：{err}")),
+        LaunchAttempt::Failed(err) => {
+            return Err(crate::i18n::t_args(
+                "notices.core_start_failed_detail",
+                &[("error", err)],
+            ));
+        }
         LaunchAttempt::Spawned(_) | LaunchAttempt::Throttled => {}
     }
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -207,7 +212,10 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
             Ok(_) => return Ok(()),
             Err(e) => {
                 if Instant::now() >= deadline {
-                    return Err(format!("等待 Core 就绪超时：{e}"));
+                    return Err(crate::i18n::t_args(
+                        "notices.core_ready_timeout",
+                        &[("error", e.to_string())],
+                    ));
                 }
             }
         }

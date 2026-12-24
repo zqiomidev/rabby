@@ -186,15 +186,15 @@ pub(super) fn status_dot(color: Rgba, size: f32) -> Div {
 }
 
 /// Human-readable connection type label used in tooltips.
-pub(super) fn type_label(badge: &str) -> &'static str {
+pub(super) fn type_label(badge: &str) -> String {
     match badge.to_ascii_uppercase().as_str() {
-        "SSH" => "SSH",
-        "WSL" => "WSL",
-        "SERIAL" => "串口",
-        "TELNET" => "Telnet",
-        "PWSH" | "POWERSHELL" => "PowerShell",
-        "LOCAL" => "本地终端",
-        "TERM" => "终端",
-        _ => "终端",
+        "SSH" => "SSH".to_string(),
+        "WSL" => "WSL".to_string(),
+        "SERIAL" => crate::i18n::t("common.serial"),
+        "TELNET" => "Telnet".to_string(),
+        "PWSH" | "POWERSHELL" => "PowerShell".to_string(),
+        "LOCAL" => crate::i18n::t("common.local_terminal"),
+        "TERM" => crate::i18n::t("common.terminal"),
+        _ => crate::i18n::t("common.terminal"),
     }
 }

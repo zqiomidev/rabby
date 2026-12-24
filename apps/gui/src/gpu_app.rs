@@ -57,6 +57,7 @@ use crate::editor_support::{
 use crate::frame_pipeline::{
     flush_delay, FrameCoalescer, FrameTiming, FRAME_FLUSH_INTERVAL,
 };
+use crate::i18n::{apply_locale, t, t_args};
 use crate::ime_composition::{
     is_text_input_key, ImeCommit, TerminalImeState,
 };
@@ -482,10 +483,12 @@ impl GuiApp {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(1, 3)
-                .placeholder("输入命令")
+                .placeholder(t("bottom.placeholder"))
         });
-        let picker_input = cx.new(|cx| InputState::new(window, cx).placeholder("选择配置或输入地址"));
-        let term_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索终端…"));
+        let picker_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("picker.placeholder")));
+        let term_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder")));
         let editor_state = {
             let initial_theme = app.theme.clone();
             cx.new(|cx| {
@@ -903,7 +906,7 @@ impl GuiApp {
                 if let Some(id) = self.selected_or_first_profile() {
                     self.open_profile_editor(&id, cx);
                 } else {
-                    self.notice_info("没有可编辑的 Profile");
+                    self.notice_info(t("notices.no_editable_profile"));
                 }
             }
             Shortcut::SaveProfile => {
@@ -952,9 +955,9 @@ impl GuiApp {
             Shortcut::ToggleFocusMode => {
                 self.focus_mode = !self.focus_mode;
                 self.notice_info(if self.focus_mode {
-                    "专注模式已开启"
+                    t("notices.focus_on")
                 } else {
-                    "专注模式已关闭"
+                    t("notices.focus_off")
                 });
             }
             Shortcut::ToggleTerminalSearch => self.open_terminal_search(window, cx),
@@ -1222,7 +1225,7 @@ impl GuiApp {
             .unwrap_or(0);
         if offset == 0 {
             self.notice = Some(Notice {
-                text: "已回到终端底部".into(),
+                text: t("notices.back_to_bottom").into(),
                 kind: NoticeKind::Info,
             });
         }
@@ -1304,38 +1307,38 @@ impl GuiApp {
             return false;
         };
         let Some(selection) = session.selection.filter(|s| !s.is_empty()) else {
-            self.notice_info("没有选区：拖拽选择终端文本后再复制");
+            self.notice_info(t("notices.copy_no_selection"));
             return false;
         };
         let frame = session.grid.frame();
         let text = selected_text(&frame, &selection);
         if text.is_empty() {
-            self.notice_info("选区为空");
+            self.notice_info(t("notices.copy_empty"));
             return false;
         }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.notice_success("已复制选区");
+        self.notice_success(t("notices.copy_done"));
         true
     }
 
     pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
-            self.notice_info("剪贴板为空");
+            self.notice_info(t("notices.clipboard_empty"));
             return;
         };
         let Some(text) = item.text() else {
-            self.notice_info("剪贴板中没有文本");
+            self.notice_info(t("notices.clipboard_no_text"));
             return;
         };
         if text.is_empty() {
             return;
         }
         let Some(session_id) = self.active_session_id() else {
-            self.notice_warning("没有活动会话，无法粘贴");
+            self.notice_warning(t("notices.no_active_session_paste"));
             return;
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法粘贴到终端");
+            self.notice_error(t("notices.core_offline_paste"));
             return;
         }
         if let Some(session) = self.sessions.get_mut(&session_id) {
@@ -1344,7 +1347,7 @@ impl GuiApp {
         let bytes = encode_paste(&text, false);
         let rid = self.ipc.session_input(&session_id, Target::Active, &bytes);
         self.track(rid, Pending::SessionInput { session_id });
-        self.notice_success("已粘贴到终端");
+        self.notice_success(t("notices.paste_done"));
     }
 
     pub(super) fn open_terminal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1462,12 +1465,12 @@ impl GuiApp {
             return;
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法发送命令");
+            self.notice_error(t("notices.core_offline_send"));
             cx.notify();
             return;
         }
         let Some(active_id) = self.active_session_id() else {
-            self.notice_warning("没有活动会话：先打开一个 Profile");
+            self.notice_warning(t("notices.no_active_session_open_profile"));
             cx.notify();
             return;
         };
@@ -1505,16 +1508,16 @@ impl GuiApp {
 
     pub(super) fn save_draft_as_quick_command(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法保存快速命令");
+            self.notice_error(t("notices.core_offline_save_quick"));
             return;
         }
         let draft = self.command_draft(cx);
         if draft.trim().is_empty() {
-            self.notice_info("先输入命令，再保存为快速命令");
+            self.notice_info(t("notices.quick_enter_first"));
             return;
         }
         let Some(profile_id) = self.active_profile_id().or_else(|| self.profiles.selected.clone()) else {
-            self.notice_warning("没有选中的 Profile");
+            self.notice_warning(t("notices.no_selected_profile"));
             return;
         };
         let base_id = command_id_from_draft_hint(&draft);
@@ -1550,7 +1553,7 @@ impl GuiApp {
 
     pub(super) fn open_session_for_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.failed_open = Some((profile_id.to_string(), "Core 离线，无法打开会话".into()));
+            self.failed_open = Some((profile_id.to_string(), t("notices.core_offline_open")));
             cx.notify();
             return;
         }
@@ -1580,7 +1583,7 @@ impl GuiApp {
                 editor.loading = false;
                 editor.save_state = SaveState::Error("Core offline".into());
             }
-            self.notice_error("Core 离线：无法读取 Profile");
+            self.notice_error(t("notices.core_offline_read_profile"));
         }
         cx.notify();
     }
@@ -1659,7 +1662,7 @@ impl GuiApp {
 
     pub(super) fn duplicate_profile(&mut self, source_id: &str, _cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法读取源 Profile");
+            self.notice_error(t("notices.core_offline_read_source"));
             return;
         }
         let rid = self.ipc.profile_read(source_id);
@@ -1678,9 +1681,20 @@ impl GuiApp {
         let local_errors = editor.diagnostics_local.iter().filter(|d| d.severity == "error").count();
         let local_warnings = editor.diagnostics_local.iter().filter(|d| d.severity == "warning").count();
         if is_new || !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_info(format!(
-                "本地检查：{local_errors} 个错误 · {local_warnings} 个警告{}",
-                if is_new { "（新 Profile 保存后由 Core 做 Schema/语义校验）" } else { "（Core 离线）" }
+            self.notice_info(t_args(
+                "editor.local_check",
+                &[
+                    ("errors", local_errors.to_string()),
+                    ("warnings", local_warnings.to_string()),
+                    (
+                        "suffix",
+                        if is_new {
+                            t("editor.new_profile_after_save")
+                        } else {
+                            t("editor.core_offline")
+                        },
+                    ),
+                ],
             ));
             cx.notify();
             return;
@@ -1712,9 +1726,9 @@ impl GuiApp {
                             editor.save_state = if editor.dirty { SaveState::Unsaved } else { SaveState::Saved };
                         }
                     }
-                    self.notice_success("已格式化（2 空格缩进 / 规范空格）");
+                    self.notice_success(t("notices.format_done"));
                 } else {
-                    self.notice_info("格式已是规范形式");
+                    self.notice_info(t("notices.format_already"));
                 }
             }
             Err(message) => self.notice_warning(message),
@@ -1740,7 +1754,7 @@ impl GuiApp {
             if let Some(editor) = &mut self.editor {
                 editor.save_state = SaveState::Error("Core offline".into());
             }
-            self.notice_error("Core 离线：无法保存 Profile");
+            self.notice_error(t("notices.core_offline_save_profile"));
             cx.notify();
             return;
         }
@@ -1750,9 +1764,9 @@ impl GuiApp {
             if let Some(editor) = &mut self.editor {
                 editor.diagnostics_local = local;
                 editor.diagnostics = merge_diagnostics(&editor.diagnostics_local, &editor.diagnostics_core);
-                editor.save_state = SaveState::Error("语法错误".into());
+                editor.save_state = SaveState::Error(t("editor.syntax_error").into());
             }
-            self.notice_error("存在语法错误，已阻止保存（查看 Problems 面板）");
+            self.notice_error(t("notices.syntax_error_block_save"));
             cx.notify();
             return;
         }
@@ -1796,7 +1810,7 @@ impl GuiApp {
         };
         if !editor.overwrite_armed {
             editor.overwrite_armed = true;
-            self.notice_warning("再次点击“确认覆盖”将用当前缓冲覆盖磁盘内容");
+            self.notice_warning(t("notices.overwrite_confirm"));
             cx.notify();
             return;
         }
@@ -1834,7 +1848,7 @@ impl GuiApp {
                 editor.save_state = if editor.dirty { SaveState::Unsaved } else { SaveState::Saved };
             }
         }
-        self.notice_info("已清除该 secret:// 引用（保存后生效；密钥本体由 CLI secret 管理）");
+        self.notice_info(t("notices.secret_cleared"));
         cx.notify();
     }
 
@@ -1897,7 +1911,7 @@ impl GuiApp {
         let known = self.editor_known_ids(&content);
         let entries = editor_logic::completion_entries(&content, cursor, &known);
         if entries.is_empty() {
-            self.notice_info("当前位置没有可用的补全建议");
+            self.notice_info(t("notices.no_completion"));
             return;
         }
         let (word_start, word) = editor_logic::word_at_cursor(&content, cursor);
@@ -2685,9 +2699,15 @@ impl GuiApp {
                 self.save_settings_now(cx);
                 let name = self.profile_display_name(&profile_id);
                 if already {
-                    self.notice_info(format!("默认终端：{name}"));
+                    self.notice_info(t_args(
+                        "notices.default_terminal_named",
+                        &[("name", name.clone())],
+                    ));
                 } else {
-                    self.notice_success(format!("已设为默认终端：{name}"));
+                    self.notice_success(t_args(
+                        "notices.set_default_terminal_named",
+                        &[("name", name)],
+                    ));
                 }
             }
         }
@@ -2721,12 +2741,12 @@ impl GuiApp {
         }
         // Plain quick command: send immediately (like pressing its chip).
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法发送命令");
+            self.notice_error(t("notices.core_offline_send"));
             cx.notify();
             return;
         }
         let Some(active_id) = self.active_session_id() else {
-            self.notice_warning("没有活动会话：先打开一个 Profile");
+            self.notice_warning(t("notices.no_active_session_open_profile"));
             cx.notify();
             return;
         };
@@ -2930,7 +2950,7 @@ impl GuiApp {
                 self.stats_last_poll = None;
                 crate::core_launch::fatal_error_dialog(
                     "Dotterm",
-                    &format!("Core 连接失败，程序将退出：\n{reason}"),
+                    &t_args("notices.core_connect_failed_exit", &[("reason", reason)]),
                 );
                 std::process::exit(1);
             }
@@ -3069,9 +3089,9 @@ impl GuiApp {
                         editor.loading = false;
                         editor.save_state = SaveState::Error(message.to_string());
                     }
-                    self.notice_error(format!("读取 Profile 失败：{message}"));
+                    self.notice_error(t_args("notices.profile_read_failed", &[("message", message.to_string())]));
                 } else {
-                    self.notice_warning(format!("Profile 尚未由 Core 加载：{message}"));
+                    self.notice_warning(t_args("notices.profile_not_loaded", &[("message", message.to_string())]));
                 }
             }
             Pending::EditorSave { id, content, connect, is_new } => {
@@ -3082,7 +3102,7 @@ impl GuiApp {
                             editor.overwrite_armed = false;
                         }
                     }
-                    self.notice_warning("保存冲突：磁盘内容已被修改，未覆盖磁盘");
+                    self.notice_warning(t("notices.save_conflict_global"));
                 } else if is_new && code == "not_found" {
                     // Core has no create RPC yet: write the new file into the
                     // user Profile directory (Core's watcher loads it).
@@ -3091,7 +3111,10 @@ impl GuiApp {
                     if editor.id == id {
                         editor.save_state = SaveState::Error(message.to_string());
                     }
-                    self.notice_error(format!("保存失败（{code}）：{message}"));
+                    self.notice_error(t_args(
+                        "notices.save_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ));
                 }
             }
             Pending::GlobalSave { .. } => {
@@ -3100,11 +3123,12 @@ impl GuiApp {
                     // No user global.yaml yet: degrade to in-memory settings
                     // instead of retrying forever.
                     self.settings_dirty = false;
-                    self.notice_info(
-                        "global 仍为内置只读：布局/主题仅在本次会话生效；创建 ~/.config/dotterm/profiles/global.yaml 后可持久化",
-                    );
+                    self.notice_info(t("notices.global_builtin_readonly"));
                 } else {
-                    self.notice_warning(format!("保存布局设置冲突：{message}（将重试）"));
+                    self.notice_warning(t_args(
+                        "notices.layout_save_conflict",
+                        &[("message", message.to_string())],
+                    ));
                     let rid = self.ipc.profile_read("global");
                     self.track(rid, Pending::GlobalRead);
                 }
@@ -3129,17 +3153,23 @@ impl GuiApp {
                 self.stats_in_flight = false;
             }
             Pending::QuickCommandFetch { profile_id, .. } => {
-                self.notice_error(format!("无法读取 {profile_id} 以保存快速命令：{message}"));
+                self.notice_error(t_args(
+                    "notices.read_profile_for_quick_failed",
+                    &[("profile", profile_id.clone()), ("message", message.to_string())],
+                ));
             }
             Pending::QuickCommandSave { .. } => {
-                self.notice_error(format!("保存快速命令失败：{message}"));
+                self.notice_error(t_args("notices.save_quick_failed", &[("message", message.to_string())]));
             }
             Pending::DuplicateFetch { .. } => {
-                self.notice_error(format!("复制 Profile 失败：{message}"));
+                self.notice_error(t_args("notices.duplicate_failed", &[("message", message.to_string())]));
             }
             Pending::EditorValidate { id } => {
                 let _ = id;
-                self.notice_warning(format!("校验请求失败（{code}）：{message}"));
+                self.notice_warning(t_args(
+                    "notices.validate_failed_code",
+                    &[("code", code.to_string()), ("message", message.to_string())],
+                ));
             }
             _ => {
                 self.notice_error(format!("{code}: {message}"));
@@ -3155,14 +3185,14 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         let Some(dir) = editor_logic::default_user_profiles_dir() else {
-            self.notice_error("无法定位用户 Profile 目录（HOME/USERPROFILE 未设置）");
+            self.notice_error(t("notices.no_home_dir"));
             return;
         };
         match editor_logic::write_new_profile_file(&dir, id, content) {
             Ok(path) => {
-                self.notice_success(format!(
-                    "已写入 {}；Core 文件监听将自动加载（新 Profile 新建暂由 GUI 写文件兜底）",
-                    path.display()
+                self.notice_success(t_args(
+                    "notices.new_profile_written",
+                    &[("path", path.display().to_string())],
                 ));
                 if let Some(editor) = &mut self.editor {
                     editor.is_new = false;
@@ -3196,7 +3226,10 @@ impl GuiApp {
                 if let Some(editor) = &mut self.editor {
                     editor.save_state = SaveState::Error(e.to_string());
                 }
-                self.notice_error(format!("写入新 Profile 失败：{e}"));
+                self.notice_error(t_args(
+                    "notices.write_new_profile_failed",
+                    &[("error", e.to_string())],
+                ));
             }
         }
     }
@@ -3368,6 +3401,8 @@ impl GuiApp {
         let doc_id = doc.id.clone();
         if doc_id == "global" {
             let parsed = parse_global_settings(&doc.content);
+            // Hot-switch UI language without restart (docs/16-i18n.md).
+            apply_locale(parsed.locale.as_deref());
             self.settings.highlights = parse_global_highlights(&doc.content);
             self.highlight_cache.invalidate();
             self.keymap_bindings = KeymapBindings::from_profile(&parsed.keymap_bindings);
@@ -3433,7 +3468,7 @@ impl GuiApp {
                 let dirty = self.editor.as_ref().map(|e| e.dirty).unwrap_or(false);
                 let should_load = if same {
                     if force && dirty {
-                        self.notice_warning("有未保存修改：已取消重载（先保存或处理冲突后再试）");
+                        self.notice_warning(t("notices.unsaved_cancel_reload"));
                         false
                     } else {
                         // Reload clean documents on explicit reload / external change.
@@ -3485,7 +3520,7 @@ impl GuiApp {
                             content: doc.content.clone(),
                             mark: EditorLoadMark::Fresh,
                         });
-                        self.notice_info("已重新加载磁盘内容");
+                        self.notice_info(t("notices.reloaded"));
                     }
                 }
             }
@@ -3510,11 +3545,12 @@ impl GuiApp {
                             mark: EditorLoadMark::Merge,
                         });
                         if conflicts > 0 {
-                            self.notice_warning(format!(
-                                "已合并，存在 {conflicts} 处冲突标记（<<<<<<< ours / ======= / >>>>>>> disk），请检查后保存"
+                            self.notice_warning(t_args(
+                                "notices.merged_conflicts",
+                                &[("count", conflicts.to_string())],
                             ));
                         } else {
-                            self.notice_success("已自动合并磁盘与本地修改，请检查后保存");
+                            self.notice_success(t("notices.merged_auto"));
                         }
                     }
                 }
@@ -3561,12 +3597,12 @@ impl GuiApp {
             Pending::QuickCommandFetch { profile_id, command_id, label, template } => {
                 let updated = append_quick_command(&doc.content, &command_id, &label, &template);
                 if updated == doc.content {
-                    self.notice_warning("当前 Profile 的 quick_commands 为行内写法，无法自动追加");
+                    self.notice_warning(t("notices.quick_inline_cannot_append"));
                 } else if matches!(self.connection, ConnectionStatus::Online { .. }) {
                     let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
                     self.track(rid, Pending::QuickCommandSave { profile_id, command_id });
                 } else {
-                    self.notice_error("Core 离线：无法保存快速命令");
+                    self.notice_error(t("notices.core_offline_save_quick"));
                 }
             }
             _ => {
@@ -3632,7 +3668,13 @@ impl GuiApp {
                 self.track(rid, Pending::ProfileMeta { id: id.clone() });
                 let rid = self.ipc.profile_list();
                 self.track(rid, Pending::Profiles);
-                self.notice_success(format!("已保存 {id}（revision {revision}）"));
+                self.notice_success(t_args(
+                    "notices.saved_id_revision",
+                    &[
+                        ("id", id.to_string()),
+                        ("revision", revision.to_string()),
+                    ],
+                ));
                 if connect {
                     let rid = self.ipc.session_open(&id);
                     self.track(rid, Pending::SessionOpen { profile_id: id });
@@ -3646,7 +3688,10 @@ impl GuiApp {
                 if self.active_profile_id().as_deref() == Some(profile_id.as_str()) {
                     self.quick_bar.set_chips(Vec::new());
                 }
-                self.notice_success(format!("已保存为快速命令 '{command_id}'"));
+                self.notice_success(t_args(
+                    "notices.saved_quick_command",
+                    &[("command", command_id.to_string())],
+                ));
             }
             _ => {}
         }
@@ -3702,7 +3747,7 @@ impl GuiApp {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.info.state = state.clone();
                     // No technical debug text in the UI; the status bar and
-                    // failure banner express the state itself.
+                    // session toolbar express the state itself.
                     session.last_error = None;
                 }
                 self.tab_bar.set_state(&session_id, state);
@@ -3732,7 +3777,7 @@ impl GuiApp {
             Event::TerminalDeltaShm { .. } => {}
             Event::McpRequested { .. } | Event::McpResult { .. } => {}
             Event::CoreShutdown => {
-                self.notice_warning("Core 正在关闭…");
+                self.notice_warning(t("notices.core_shutting_down"));
             }
         }
     }
@@ -4119,11 +4164,12 @@ impl Default for GuiApp {
 }
 
 pub fn run() {
+    crate::i18n::init();
     let socket = dotterm_ipc::resolve_socket_name(None);
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
         crate::core_launch::fatal_error_dialog(
-            "Dotterm 启动失败",
-            &format!("无法启动或连接 Core 服务：\n\n{err}"),
+            &t("notices.startup_failed_title"),
+            &t_args("notices.startup_failed_body", &[("error", err)]),
         );
         std::process::exit(1);
     }

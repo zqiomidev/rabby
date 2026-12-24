@@ -60,6 +60,8 @@ $script:Checks = 0
 $script:Failed = 0
 $script:ShotIndex = 0
 $script:ExitCode = 0
+$script:DiagLog = Join-Path $ArtifactDir "gui-e2e-diagnostics.log"
+$script:FocusRetries = 0
 
 Add-Type -TypeDefinition @"
 using System;
@@ -94,6 +96,14 @@ public static class DottermGuiE2E {
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")] public static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
+
+    public static string WindowTitle(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder(256);
+        GetWindowTextW(hWnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     public struct INPUT {
@@ -234,6 +244,16 @@ function Cleanup {
   }
 }
 
+function Write-Diag([string]$Message) {
+  try {
+    $fg = [DottermGuiE2E]::GetForegroundWindow()
+    $title = [DottermGuiE2E]::WindowTitle($fg)
+    $line = "{0} {1} [expected={2} foreground={3} title='{4}']" -f (Get-Date).ToUniversalTime().ToString("o"), $Message, $script:Hwnd, $fg, $title
+    Add-Content -Path $script:DiagLog -Value $line -Encoding UTF8
+    Write-Host "  diag: $Message (foreground=$fg title='$title')"
+  } catch { }
+}
+
 function Pass([string]$msg) {
   $script:Checks++
   Write-Host "  ok: $msg"
@@ -241,6 +261,10 @@ function Pass([string]$msg) {
 function Fail([string]$msg) {
   $script:Failed++
   Write-Host "  FAIL: $msg" -ForegroundColor Red
+  Write-Diag "FAIL: $msg"
+  try {
+    if ($script:Hwnd -ne [IntPtr]::Zero -and $script:Width -gt 0) { Shot "failure" }
+  } catch { }
   throw "GUI E2E failure: $msg"
 }
 function Check([bool]$cond, [string]$msg) {
@@ -289,24 +313,34 @@ function Shot([string]$name) {
 }
 
 function Focus-Gui {
-  [DottermGuiE2E]::ForceForeground($script:Hwnd)
-  Start-Sleep -Milliseconds 300
-  # Click a harmless background point inside the window so the OS delivers
-  # subsequent keyboard input to the GPUI window.
-  [DottermGuiE2E]::SetCursorPos($script:Left + 1200, $script:Top + 250) | Out-Null
-  Start-Sleep -Milliseconds 80
-  [DottermGuiE2E]::Mouse(0x0002)
-  Start-Sleep -Milliseconds 40
-  [DottermGuiE2E]::Mouse(0x0004)
   $fg2 = [IntPtr]::Zero
-  for ($i = 0; $i -lt 20; $i++) {
-    Start-Sleep -Milliseconds 100
-    $fg2 = [DottermGuiE2E]::GetForegroundWindow()
-    if ($fg2 -eq $script:Hwnd) { break }
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
     [DottermGuiE2E]::ForceForeground($script:Hwnd)
+    Start-Sleep -Milliseconds 250
+    # Click a harmless background point inside the window so the OS delivers
+    # subsequent keyboard input to the GPUI window.
+    [DottermGuiE2E]::SetCursorPos($script:Left + 1200, $script:Top + 250) | Out-Null
+    Start-Sleep -Milliseconds 80
+    [DottermGuiE2E]::Mouse(0x0002)
+    Start-Sleep -Milliseconds 40
+    [DottermGuiE2E]::Mouse(0x0004)
+    for ($i = 0; $i -lt 15; $i++) {
+      Start-Sleep -Milliseconds 100
+      $fg2 = [DottermGuiE2E]::GetForegroundWindow()
+      if ($fg2 -eq $script:Hwnd) { break }
+      [DottermGuiE2E]::ForceForeground($script:Hwnd)
+    }
+    if ($fg2 -eq $script:Hwnd) { break }
+    $script:FocusRetries++
+    Write-Diag "Focus-Gui attempt $($attempt + 1) missed foreground"
   }
   Start-Sleep -Milliseconds 400
   Write-Host "  focus check: hwnd=$($script:Hwnd) foreground=$fg2 matched=$($fg2 -eq $script:Hwnd)"
+  if ($fg2 -ne $script:Hwnd) {
+    Write-Diag "Focus-Gui could not acquire foreground"
+    try { Shot "focus-failure" } catch { }
+    throw "GUI focus lost: expected $($script:Hwnd), actual $fg2"
+  }
 }
 
 function Disable-Ime {
@@ -374,10 +408,19 @@ function Close-GuiWindow {
 }
 
 function Ensure-Foreground {
-  if ($script:Hwnd -ne [IntPtr]::Zero -and [DottermGuiE2E]::GetForegroundWindow() -ne $script:Hwnd) {
-    Write-Host "  refocusing GUI (foreground window changed)"
+  if ($script:Hwnd -eq [IntPtr]::Zero) { return }
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
+    if ([DottermGuiE2E]::GetForegroundWindow() -eq $script:Hwnd) { return }
+    $script:FocusRetries++
+    Write-Diag "foreground mismatch (attempt $($attempt + 1)); refocusing"
     [DottermGuiE2E]::ForceForeground($script:Hwnd)
-    Start-Sleep -Milliseconds 250
+    Start-Sleep -Milliseconds (180 + 90 * $attempt)
+  }
+  $fg = [DottermGuiE2E]::GetForegroundWindow()
+  if ($fg -ne $script:Hwnd) {
+    Write-Diag "unable to acquire foreground after 5 attempts"
+    try { Shot "focus-failure" } catch { }
+    throw "GUI focus lost: expected $($script:Hwnd), actual $fg"
   }
 }
 function Key([byte]$vk) {
@@ -426,17 +469,27 @@ function Type-Ascii([string]$text) {
 }
 
 function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
-  Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
-  [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
-  Start-Sleep -Milliseconds 120
-  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
-  if ($button -eq 0) {
-    [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0004)
-  } else {
-    [DottermGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0010)
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    Ensure-Foreground
+    [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
+    [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
+    Start-Sleep -Milliseconds 160
+    # Another window may steal focus while the cursor settles; re-check right
+    # before injecting the click instead of clicking into the wrong window.
+    if ([DottermGuiE2E]::GetForegroundWindow() -ne $script:Hwnd) {
+      $script:FocusRetries++
+      Write-Diag "foreground changed before click at $x,$y (attempt $attempt)"
+      continue
+    }
+    if ($button -eq 0) {
+      [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0004)
+    } else {
+      [DottermGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0010)
+    }
+    Start-Sleep -Milliseconds 150
+    return
   }
-  Start-Sleep -Milliseconds 150
+  Write-Diag "click at $x,$y skipped after focus retries"
 }
 function DoubleClick-Rel([int]$x, [int]$y) {
   Ensure-Foreground
@@ -444,6 +497,7 @@ function DoubleClick-Rel([int]$x, [int]$y) {
   [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
   Start-Sleep -Milliseconds 80
   for ($i = 0; $i -lt 2; $i++) {
+    Ensure-Foreground
     [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
     [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 25; [DottermGuiE2E]::Mouse(0x0004)
     Start-Sleep -Milliseconds 90
@@ -455,6 +509,7 @@ function Drag-Rel([int]$x1, [int]$y1, [int]$x2, [int]$y2) {
   [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::SetCursorPos($script:Left + $x1, $script:Top + $y1) | Out-Null
   Start-Sleep -Milliseconds 100
+  Ensure-Foreground
   [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::Mouse(0x0002)
   Start-Sleep -Milliseconds 80
@@ -1116,11 +1171,16 @@ logging:
   $script:CoreProc.Refresh()
   Check (-not $script:CoreProc.HasExited) "Core keeps running after GUI exits"
 
-  Write-Host "GUI E2E PASSED ($($script:Checks) checks; screenshots: $ArtifactDir)"
+  Write-Host "GUI E2E PASSED ($($script:Checks) checks; screenshots: $ArtifactDir; focus retries: $($script:FocusRetries))"
+  if (Test-Path $script:DiagLog) { Write-Host "  diagnostics: $($script:DiagLog)" }
   $script:ExitCode = 0
 }
 catch {
   Write-Host "GUI E2E FAILED: $_" -ForegroundColor Red
+  if (Test-Path $script:DiagLog) {
+    Write-Host "--- diagnostics tail ---"
+    Get-Content $script:DiagLog -Tail 10 -ErrorAction SilentlyContinue | Write-Host
+  }
   if ($script:CoreProc -and (Test-Path (Join-Path $Tmp "core.err.log"))) {
     Write-Host "--- core log tail ---"
     Get-Content (Join-Path $Tmp "core.err.log") -Tail 30 -ErrorAction SilentlyContinue | Write-Host

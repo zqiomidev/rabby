@@ -17,6 +17,7 @@ use super::icons::icon;
 use super::profile_icons::{badge, kind_for, parse_icon_color, ShellIconKind};
 use super::util::{tip, type_label, DragGhost, Palette};
 use super::{DragKind, GuiApp, ProfileDrag};
+use crate::i18n::t;
 
 #[derive(Clone)]
 struct RowData {
@@ -83,9 +84,9 @@ impl GuiApp {
         let mut list: Vec<AnyElement> = Vec::new();
         if rows.is_empty() {
             let message = if total == 0 {
-                "还没有 Profile"
+                t("sidebar.no_profiles")
             } else {
-                "没有匹配的 Profile"
+                t("sidebar.no_matching_profiles")
             };
             list.push(
                 div()
@@ -124,7 +125,7 @@ impl GuiApp {
                         }
                         cx.notify();
                     }))
-                    .child(SharedString::from("收藏"))
+                    .child(SharedString::from(t("sidebar.favorites")))
                     .into_any_element(),
             );
             for row in favorites {
@@ -340,7 +341,7 @@ impl GuiApp {
                                 cx.notify();
                             }))
                             .child(icon("play", 16.0, p.text_secondary)),
-                        "连接",
+                        t("common.connect"),
                         &p,
                     ))
                     .child(tip(
@@ -362,7 +363,7 @@ impl GuiApp {
                                 cx.notify();
                             }))
                             .child(icon("edit", 16.0, p.text_secondary)),
-                        "编辑",
+                        t("common.edit"),
                         &p,
                     ))
                     .child(tip(
@@ -384,7 +385,7 @@ impl GuiApp {
                                 cx.notify();
                             }))
                             .child(icon("copy", 16.0, p.text_secondary)),
-                        "复制",
+                        t("common.duplicate"),
                         &p,
                     )),
             );
@@ -412,16 +413,16 @@ impl GuiApp {
         for action in dotterm_ui_kit::ProfileMenuAction::ALL {
             let is_default = self.settings.layout.default_profile.as_deref() == Some(profile_id.as_str());
             let label: String = if action == dotterm_ui_kit::ProfileMenuAction::ToggleFavorite {
-                if favorite { "取消收藏" } else { "收藏" }.to_string()
+                if favorite { t("common.unfavorite") } else { t("common.favorite") }
             } else if action == dotterm_ui_kit::ProfileMenuAction::SetDefault && is_default {
-                "默认终端".to_string()
+                t("common.default_terminal")
             } else {
                 match action {
-                    dotterm_ui_kit::ProfileMenuAction::Connect => "连接".to_string(),
-                    dotterm_ui_kit::ProfileMenuAction::Edit => "编辑".to_string(),
-                    dotterm_ui_kit::ProfileMenuAction::Duplicate => "复制".to_string(),
+                    dotterm_ui_kit::ProfileMenuAction::Connect => t("common.connect"),
+                    dotterm_ui_kit::ProfileMenuAction::Edit => t("common.edit"),
+                    dotterm_ui_kit::ProfileMenuAction::Duplicate => t("common.duplicate"),
                     dotterm_ui_kit::ProfileMenuAction::ToggleFavorite => String::new(),
-                    dotterm_ui_kit::ProfileMenuAction::SetDefault => "设为默认终端".to_string(),
+                    dotterm_ui_kit::ProfileMenuAction::SetDefault => t("common.set_default_terminal"),
                 }
             };
             let id = profile_id.clone();

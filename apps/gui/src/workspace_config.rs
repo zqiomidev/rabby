@@ -23,6 +23,8 @@ pub const DEFAULT_CJK_FALLBACKS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub struct GuiSettings {
     pub theme: Option<String>,
+    /// `app.locale` (e.g. `zh-CN` / `en-US`); `None` lets the system locale decide.
+    pub locale: Option<String>,
     pub layout: WorkspaceLayout,
     pub restore_layout: bool,
     pub ui_font: String,
@@ -45,6 +47,7 @@ impl Default for GuiSettings {
     fn default() -> Self {
         Self {
             theme: None,
+            locale: None,
             layout: WorkspaceLayout::default(),
             restore_layout: true,
             ui_font: DEFAULT_UI_FONT.to_string(),
@@ -104,6 +107,12 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
     settings.theme = app
         .and_then(|a| a.get("theme"))
         .and_then(Value::as_str)
+        .map(str::to_string);
+    settings.locale = app
+        .and_then(|a| a.get("locale"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string);
     if let Some(font) = app.and_then(|a| a.get("font")) {
         if let Some(ui) = font.get("ui").and_then(Value::as_str) {
@@ -536,6 +545,19 @@ keymap:
         // Ligatures are opt-out via app.font.ligatures.
         let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
         assert!(!no_liga.ligatures);
+    }
+
+    #[test]
+    fn parses_app_locale_for_runtime_i18n() {
+        let parsed = parse_global_settings("app:\n  locale: en-US\n");
+        assert_eq!(parsed.locale.as_deref(), Some("en-US"));
+        let defaulted = parse_global_settings("app:\n  theme: graphite-dark\n");
+        assert_eq!(defaulted.locale, None);
+        assert_eq!(crate::i18n::resolve_locale(parsed.locale.as_deref()), "en-US");
+        assert_eq!(
+            crate::i18n::normalize_locale(parsed.locale.as_deref().unwrap()),
+            Some("en-US")
+        );
     }
 
     #[test]
