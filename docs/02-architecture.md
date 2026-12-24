@@ -491,7 +491,10 @@ GUI **不持有**：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；
   - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则 `local-default`/首个终端 Profile）。
   - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认侧栏/底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
-- 会话级 `runtime.restore`（Core `--state-dir`/`--restore-sessions`）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）按 ADR-0010 属阶段 3，当前不持久化/不回注历史内容；需要时再定义独立的 scrollback 快照格式与回注协议。
+- 会话级 `runtime.restore`（Core `--state-dir`/`--restore-sessions`）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
+  - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
+  - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
+  - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表），可见网格仍由 `session.snapshot` 提供。GUI 在收到 snapshot 后若本地滚动历史为空则拉取一次 `session.history` 填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）。旧 Core 不支持该能力时 GUI 静默跳过，不回退报错。
 
 - 若未来需要多客户端共享布局，再评估跨客户端同步方案；MVP 不做。
 

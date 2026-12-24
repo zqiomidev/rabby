@@ -85,6 +85,24 @@ pub enum ActorCommand {
     LoggingStatus {
         reply: oneshot::Sender<bool>,
     },
+    /// Scrollback history above the viewport (`session.history`).
+    History {
+        max_lines: usize,
+        reply: oneshot::Sender<dotterm_protocol::TerminalHistory>,
+    },
+    /// Plain-text scrollback snapshot for `runtime.restore.include_scrollback`.
+    ScrollbackText {
+        max_lines: usize,
+        max_bytes: usize,
+        reply: oneshot::Sender<(String, bool)>,
+    },
+    /// Seed restored scrollback into an empty terminal before/while it starts
+    /// (docs/02 §6 `runtime.restore.include_scrollback`). Plain text is fed as
+    /// CRLF lines into the terminal model; never echoed to the transport.
+    SeedScrollback {
+        text: String,
+        reply: oneshot::Sender<()>,
+    },
     Close(oneshot::Sender<()>),
 }
 
@@ -198,6 +216,54 @@ impl ActorHandle {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .send(ActorCommand::Stats { reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
+    /// Scrollback history above the visible viewport (newest `max_lines`;
+    /// `0` = all retained history).
+    pub async fn history(
+        &self,
+        max_lines: u32,
+    ) -> Result<dotterm_protocol::TerminalHistory, SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::History {
+                max_lines: max_lines as usize,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
+    /// Plain-text scrollback snapshot (bounded by bytes) for persistence.
+    pub async fn scrollback_text(
+        &self,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Result<(String, bool), SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::ScrollbackText {
+                max_lines,
+                max_bytes,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
+    /// Seed restored scrollback text into the terminal model.
+    pub async fn seed_scrollback(&self, text: String) -> Result<(), SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::SeedScrollback { text, reply: tx })
             .await
             .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
         rx.await
@@ -716,6 +782,17 @@ impl TerminalActor {
                 ActorCommand::LoggingStatus { reply } => {
                     let _ = reply.send(false);
                 }
+                ActorCommand::History { max_lines, reply } => {
+                    let history = self.state.terminal.history_snapshot(max_lines);
+                    let _ = reply.send(history);
+                }
+                ActorCommand::ScrollbackText { max_lines, max_bytes, reply } => {
+                    let result = self.state.terminal.scrollback_text(max_lines, max_bytes);
+                    let _ = reply.send(result);
+                }
+                ActorCommand::SeedScrollback { reply, .. } => {
+                    let _ = reply.send(());
+                }
                 _ => {}
             }
         }
@@ -930,13 +1007,44 @@ impl TerminalActor {
                     self.on_transport_lost().await;
                 }
             }
+            Some(ActorCommand::History { max_lines, reply }) => {
+                let drained = self.drain_if_active().await;
+                if !matches!(drained, Drained::Idle) {
+                    self.state.flush_delta();
+                }
+                let history = self.state.terminal.history_snapshot(max_lines);
+                let _ = reply.send(history);
+                if matches!(drained, Drained::Eof) {
+                    self.on_transport_lost().await;
+                }
+            }
+            Some(ActorCommand::ScrollbackText { max_lines, max_bytes, reply }) => {
+                let drained = self.drain_if_active().await;
+                if !matches!(drained, Drained::Idle) {
+                    self.state.flush_delta();
+                }
+                let result = self.state.terminal.scrollback_text(max_lines, max_bytes);
+                let _ = reply.send(result);
+                if matches!(drained, Drained::Eof) {
+                    self.on_transport_lost().await;
+                }
+            }
+            Some(ActorCommand::SeedScrollback { text, reply }) => {
+                if !text.is_empty() {
+                    let normalized = normalize_scrollback_bytes(&text);
+                    self.state.terminal.feed(&normalized);
+                    self.state.snapshot_cache = None;
+                    self.state.dirty = true;
+                    self.state.flush_delta();
+                }
+                let _ = reply.send(());
+            }
             Some(ActorCommand::DeltasSince { last_seq, reply }) => {
                 let drained = self.drain_if_active().await;
                 if !matches!(drained, Drained::Idle) {
                     // Make drained output visible to the replay.
                     self.state.flush_delta();
-                }
-                let state = &mut self.state;
+                }                let state = &mut self.state;
                 let needs_snapshot = state
                     .ring
                     .front()
@@ -1047,6 +1155,36 @@ impl TerminalActor {
         }
         false
     }
+}
+
+/// Normalize plain-text scrollback into CRLF-terminated terminal input so each
+/// restored line starts at column 0 (LF alone only moves the cursor down).
+fn normalize_scrollback_bytes(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 16);
+    let mut prev_cr = false;
+    for ch in text.chars() {
+        match ch {
+            '\r' => {
+                out.push(b'\r');
+                prev_cr = true;
+            }
+            '\n' => {
+                if !prev_cr {
+                    out.push(b'\r');
+                }
+                out.push(b'\n');
+                prev_cr = false;
+            }
+            c => {
+                out.extend_from_slice(c.to_string().as_bytes());
+                prev_cr = false;
+            }
+        }
+    }
+    if !out.ends_with(b"\n") {
+        out.extend_from_slice(b"\r\n");
+    }
+    out
 }
 
 /// Spawn a Terminal Actor for a session.

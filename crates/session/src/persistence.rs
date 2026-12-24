@@ -38,6 +38,19 @@ pub enum PersistenceError {
     UnsupportedVersion(u32),
 }
 
+/// Bounded scrollback text persisted for `runtime.restore.include_scrollback`.
+/// Plain rendered text only (no style table, no OSC/control sequences, no
+/// secret values injected from the keychain). Stored only when the Profile
+/// opts in (`runtime.restore.enabled` + `include_scrollback`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedScrollback {
+    #[serde(default)]
+    pub text: String,
+    /// True when older lines/stdout were omitted to honor `max_scrollback_mb`.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 /// One session descriptor captured in the runtime state file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistedSession {
@@ -46,6 +59,10 @@ pub struct PersistedSession {
     pub connection_type: ConnectionType,
     pub profile_revision: u64,
     pub state: SessionState,
+    /// Optional scrollback text captured on graceful shutdown
+    /// (`runtime.restore.include_scrollback`). Absent when not opted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrollback: Option<PersistedScrollback>,
 }
 
 impl PersistedSession {
@@ -56,6 +73,7 @@ impl PersistedSession {
             connection_type: info.connection_type,
             profile_revision: info.profile_revision,
             state: info.state.clone(),
+            scrollback: None,
         }
     }
 }
@@ -279,6 +297,40 @@ mod tests {
         store.clear().unwrap();
         store.clear().unwrap(); // idempotent
         assert!(store.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn scrollback_persists_only_when_set_and_is_optional_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RuntimeStateStore::new(dir.path());
+        let mut state = PersistedRuntimeState::capture(vec![
+            info("s-1", "local", ConnectionType::Local, SessionState::Connected),
+            info("s-2", "remote", ConnectionType::Ssh, SessionState::Connected),
+        ]);
+        state.sessions[0].scrollback = Some(PersistedScrollback {
+            text: "line-1\nline-2".into(),
+            truncated: false,
+        });
+        store.save(&state).unwrap();
+        let raw = fs::read_to_string(store.path()).unwrap();
+        assert!(raw.contains("\"scrollback\""));
+        assert!(!raw.contains("s-2") || !raw.contains("\"text\":\"\""));
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(
+            loaded.sessions[0].scrollback,
+            Some(PersistedScrollback { text: "line-1\nline-2".into(), truncated: false })
+        );
+        assert_eq!(loaded.sessions[1].scrollback, None);
+
+        // Legacy files without the new optional field still load.
+        fs::write(
+            store.path(),
+            br#"{"schema_version":1,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"local","profile_revision":1,"state":"Connected"}]}"#,
+        )
+        .unwrap();
+        let legacy = store.load().unwrap().unwrap();
+        assert_eq!(legacy.sessions[0].scrollback, None);
+        assert_eq!(legacy.sessions[0].id, "s-9");
     }
 
     #[test]

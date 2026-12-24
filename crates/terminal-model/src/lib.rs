@@ -13,7 +13,9 @@ use alacritty_terminal::{
     term::{point_to_viewport, Config, LineDamageBounds, Term, TermDamage},
     vte::ansi::Processor,
 };
-use dotterm_protocol::{GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalSnapshot};
+use dotterm_protocol::{
+    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalSnapshot,
+};
 
 pub use style::{pack_cell_style, CellStyle, StyleColor, StyleTable};
 
@@ -222,6 +224,104 @@ impl Terminal {
         }
     }
 
+    /// Scrollback lines currently retained above the visible viewport.
+    pub fn history_size(&self) -> usize {
+        self.term.grid().history_size()
+    }
+
+    /// Export history above the visible viewport for client scrollback restore
+    /// (docs/02 §6 `session.history`). `max_lines == 0` returns everything;
+    /// otherwise only the newest `max_lines` lines are returned (`truncated`
+    /// marks omitted older lines). Runs reference the full style table carried
+    /// in the response.
+    pub fn history_snapshot(&mut self, max_lines: usize) -> TerminalHistory {
+        let total = self.history_size();
+        let take = if max_lines == 0 { total } else { max_lines.min(total) };
+        let start = total - take;
+        let cols = self.cols() as usize;
+        let mut lines = Vec::with_capacity(take);
+        for (idx, line_idx) in (-(total as i32)..0).skip(start).enumerate() {
+            let runs = self.runs_for_grid_line(line_idx, 0, cols);
+            lines.push(LineDelta {
+                row: idx.min(u16::MAX as usize) as u16,
+                runs,
+            });
+        }
+        let styles = self.full_style_update();
+        TerminalHistory {
+            session_id: self.session_id.clone(),
+            seq: self.seq,
+            revision: self.revision,
+            cols: self.cols(),
+            lines,
+            styles,
+            total_lines: total,
+            truncated: take < total,
+        }
+    }
+
+    /// Render retained history plus the visible viewport as plain text (oldest
+    /// first, trailing blank lines trimmed, LF line endings). Used only for
+    /// opt-in `runtime.restore.include_scrollback` persistence: the output is
+    /// capped to at most `max_lines` lines and `max_bytes` UTF-8 bytes taken
+    /// from the newest end; `truncated` is true when older content was dropped.
+    /// Control characters are not re-emitted; only cell glyphs are rendered.
+    pub fn scrollback_text(&self, max_lines: usize, max_bytes: usize) -> (String, bool) {
+        if max_bytes == 0 {
+            return (String::new(), true);
+        }
+        use alacritty_terminal::index::{Column, Line};
+        let grid = self.term.grid();
+        let history = grid.history_size();
+        let rows = self.rows() as usize;
+        let cols = self.cols() as usize;
+        let total = history + rows;
+        let take = if max_lines == 0 { total } else { max_lines.min(total) };
+        let start = total - take;
+        let mut out_lines: Vec<String> = Vec::with_capacity(take);
+        for offset in start..total {
+            let line_idx = offset as i32 - history as i32;
+            let line = &grid[Line(line_idx)];
+            let mut text = String::new();
+            for col in 0..cols {
+                let cell = &line[Column(col)];
+                if cell
+                    .flags
+                    .contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                let ch = cell.c;
+                if ch == '\0' {
+                    continue;
+                }
+                text.push(ch);
+                if let Some(zerowidth) = cell.zerowidth() {
+                    text.extend(zerowidth.iter());
+                }
+            }
+            while text.ends_with(' ') {
+                text.pop();
+            }
+            out_lines.push(text);
+        }
+        while out_lines.last().is_some_and(|l| l.is_empty()) {
+            out_lines.pop();
+        }
+        let mut truncated = take < total;
+        let mut text = out_lines.join("\n");
+        if text.len() > max_bytes {
+            // Keep the newest bytes; advance to a UTF-8 char boundary.
+            let mut cut = text.len() - max_bytes;
+            while cut < text.len() && !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = text[cut..].to_string();
+            truncated = true;
+        }
+        (text, truncated)
+    }
+
     /// Extended styles interned since the last delta.
     fn take_style_update(&mut self) -> StyleTableUpdate {
         let start = self.delivered_styles.min(self.styles.len());
@@ -322,17 +422,30 @@ impl Terminal {
     /// Wide-character spacer cells are skipped; combining characters are appended to their base.
     fn runs_for_row(&mut self, row: usize, from_col: usize, to_col: usize) -> Vec<GlyphRun> {
         use alacritty_terminal::index::{Column, Point};
-        use alacritty_terminal::term::cell::Flags;
         use alacritty_terminal::term::viewport_to_point;
 
         let offset = self.term.grid().display_offset();
-        let line = viewport_to_point(offset, Point::new(row, Column(0))).line;
+        let line = viewport_to_point(offset, Point::new(row, Column(0))).line.0;
+        self.runs_for_grid_line(line, from_col, to_col)
+    }
+
+    /// Merge consecutive cells of one grid line (absolute line index; negative
+    /// values are scrollback history) into [`GlyphRun`]s.
+    fn runs_for_grid_line(&mut self, line_idx: i32, from_col: usize, to_col: usize) -> Vec<GlyphRun> {
+        use alacritty_terminal::index::{Column, Line};
+        use alacritty_terminal::term::cell::Flags;
+
         let cols = self.cols() as usize;
         let mut runs: Vec<GlyphRun> = Vec::new();
         let mut col = from_col.min(cols);
+        let grid = self.term.grid();
+        if line_idx < -(grid.history_size() as i32) || line_idx >= grid.screen_lines() as i32 {
+            return runs;
+        }
+        let line = &grid[Line(line_idx)];
 
         while col < to_col.min(cols) {
-            let cell = &self.term.grid()[line][Column(col)];
+            let cell = &line[Column(col)];
             if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 col += 1;
                 continue;
@@ -347,7 +460,7 @@ impl Terminal {
             let start_col = col as u16;
             col += 1;
             while col < to_col.min(cols) {
-                let next = &self.term.grid()[line][Column(col)];
+                let next = &line[Column(col)];
                 if next.flags.contains(Flags::WIDE_CHAR_SPACER) {
                     col += 1;
                     continue;
@@ -669,5 +782,66 @@ mod tests {
         // Narrow terminals can keep the full requested lines.
         let narrow = Terminal::with_history("s", 20, 4, 2_000);
         assert_eq!(narrow.history_lines(), 2_000);
+    }
+
+    #[test]
+    fn history_snapshot_exports_scrollback_only_and_honors_max_lines() {
+        let mut terminal = Terminal::with_history("s", 20, 4, 100);
+        for i in 0..40 {
+            terminal.feed(format!("line-{i}\r\n").as_bytes());
+        }
+        let full = terminal.history_snapshot(0);
+        assert_eq!(full.session_id, "s");
+        assert_eq!(full.total_lines, terminal.history_size());
+        assert!(full.total_lines >= 30, "expected scrollback history, got {}", full.total_lines);
+        assert!(!full.truncated);
+        assert_eq!(full.lines.len(), full.total_lines);
+        let rendered: Vec<String> = full.lines.iter().map(line_text).collect();
+        assert!(rendered.iter().any(|l| l.contains("line-0")), "{rendered:?}");
+        assert!(rendered.iter().any(|l| l.contains("line-36")), "{rendered:?}");
+        // Visible viewport rows (line-37..line-39) are not in history rows.
+        assert!(!rendered.iter().any(|l| l.contains("line-39")), "{rendered:?}");
+
+        let tail = terminal.history_snapshot(5);
+        assert_eq!(tail.lines.len(), 5);
+        assert!(tail.truncated);
+        assert_eq!(tail.total_lines, full.total_lines);
+        let tail_text: Vec<String> = tail.lines.iter().map(line_text).collect();
+        assert!(tail_text.iter().any(|l| l.contains("line-36")), "{tail_text:?}");
+        assert!(!tail_text.iter().any(|l| l.contains("line-0")), "{tail_text:?}");
+    }
+
+    #[test]
+    fn scrollback_text_includes_history_and_viewport_and_is_byte_bounded() {
+        let mut terminal = Terminal::with_history("s", 20, 4, 100);
+        for i in 0..20 {
+            terminal.feed(format!("restore-line-{i}\r\n").as_bytes());
+        }
+        let (text, truncated) = terminal.scrollback_text(0, 1024 * 1024);
+        assert!(!truncated);
+        assert!(text.contains("restore-line-0"), "{text}");
+        assert!(text.contains("restore-line-19"), "{text}");
+        assert!(!text.ends_with('\n'), "trailing blank lines trimmed");
+
+        // Byte cap keeps the newest content and marks truncation.
+        let (small, trunc_small) = terminal.scrollback_text(0, 64);
+        assert!(trunc_small);
+        assert!(small.len() <= 64, "size {} > 64", small.len());
+        assert!(small.contains("restore-line-19"), "{small}");
+
+        // Line cap keeps the newest lines.
+        let (five, trunc_five) = terminal.scrollback_text(5, 1024 * 1024);
+        assert!(trunc_five);
+        assert!(five.lines().count() <= 5 && five.lines().count() >= 4, "{five}");
+        assert!(five.contains("restore-line-19"), "{five}");
+        assert!(!five.contains("restore-line-0\n"), "{five}");
+
+        // Re-feeding the exported text restores the history in a fresh model.
+        let mut restored = Terminal::with_history("s2", 20, 4, 100);
+        let normalized = format!("{}\r\n", text.replace('\n', "\r\n"));
+        restored.feed(normalized.as_bytes());
+        let (restored_text, _) = restored.scrollback_text(0, 1024 * 1024);
+        assert!(restored_text.contains("restore-line-0"), "{restored_text}");
+        assert!(restored_text.contains("restore-line-19"), "{restored_text}");
     }
 }

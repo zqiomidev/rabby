@@ -123,7 +123,7 @@ pub struct SessionStats {
 }
 
 /// A contiguous run of cells sharing the same attributes, in a single line.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GlyphRun {
     pub column: u16,
     pub text: String,
@@ -175,7 +175,7 @@ impl StyleTableUpdate {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LineDelta {
     pub row: u16,
     pub runs: Vec<GlyphRun>,
@@ -234,6 +234,29 @@ pub struct TerminalSnapshotSlice {
     pub styles: StyleTableUpdate,
     /// True when this slice reaches `total_rows`.
     pub done: bool,
+}
+
+/// Scrollback history above the visible viewport. Rows are ordered oldest to
+/// newest (`lines[0]` is the oldest retained history line). `styles` carries
+/// the full extended style table (`start_id == 1`) so runs resolve on their own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TerminalHistory {
+    pub session_id: String,
+    /// Current terminal `seq` at capture time (matches a snapshot taken with no
+    /// intervening output).
+    pub seq: u64,
+    pub revision: u64,
+    pub cols: u16,
+    /// History lines, oldest first. Row indexes are 0-based order indexes, not
+    /// viewport coordinates.
+    pub lines: Vec<LineDelta>,
+    #[serde(default, skip_serializing_if = "StyleTableUpdate::is_empty")]
+    pub styles: StyleTableUpdate,
+    /// Total history lines retained in the terminal model before `max_lines`
+    /// truncation.
+    pub total_lines: usize,
+    /// True when older lines were omitted to satisfy `max_lines`.
+    pub truncated: bool,
 }
 
 /// Shared-memory data-plane segment allocated for one client-session
@@ -392,6 +415,15 @@ pub enum Request {
     },
     SessionSubscribe { session_id: String, last_seq: u64 },
     SessionSnapshot { session_id: String },
+    /// Scrollback history above the visible viewport (docs/02 §6 restore).
+    /// `max_lines: 0` requests the actor's full configured scrollback (capped
+    /// by the terminal model's memory budget). Visible viewport rows are still
+    /// delivered by `session.snapshot`, so clients combine both without gaps.
+    SessionHistory {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        max_lines: u32,
+    },
     /// Reconnect a session's transport in place, keeping the same session id,
     /// terminal model and scrollback history. Supported for local PTY, SSH,
     /// WSL, Serial and Telnet sessions; repeated calls while reconnecting are
@@ -478,6 +510,8 @@ pub enum Response {
     Delta(TerminalDelta),
     Snapshot(TerminalSnapshot),
     SnapshotSlice(TerminalSnapshotSlice),
+    /// Result of `Request::SessionHistory`.
+    History(TerminalHistory),
     Metrics(CoreMetrics),
     /// Per-server MCP status (docs/08 §9); replaces the former
     /// `unsupported_capability` error for `Request::McpStatus`.
@@ -515,6 +549,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 /// A framed message on the wire (one JSON object per length-prefixed frame).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -549,8 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn new_perf_p0_messages_roundtrip_and_legacy_defaults_hold() {
-        let slice = Response::SnapshotSlice(TerminalSnapshotSlice {
+    fn new_perf_p0_messages_roundtrip_and_legacy_defaults_hold() {        let slice = Response::SnapshotSlice(TerminalSnapshotSlice {
             session_id: "s1".into(),
             seq: 9,
             revision: 2,
@@ -970,5 +1007,44 @@ mod tests {
         let legacy = r#"{"id":"s1","profile_id":"p","state":"Connected","connection_type":"local","profile_revision":1}"#;
         let parsed: SessionInfo = serde_json::from_str(legacy).unwrap();
         assert!(!parsed.recording);
+    }
+
+    #[test]
+    fn session_history_request_and_response_roundtrip_with_defaults() {
+        let req = Request::SessionHistory { session_id: "s1".into(), max_lines: 0 };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains(r#""method":"sessionHistory""#), "{json}");
+        assert!(!json.contains("max_lines"), "zero max_lines is omitted: {json}");
+        let back: Request = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Request::SessionHistory { max_lines: 0, .. }));
+
+        let defaulted: Request =
+            serde_json::from_str(r#"{"method":"sessionHistory","params":{"session_id":"s1"}}"#).unwrap();
+        assert!(matches!(defaulted, Request::SessionHistory { max_lines: 0, .. }));
+
+        let resp = Response::History(TerminalHistory {
+            session_id: "s1".into(),
+            seq: 4,
+            revision: 1,
+            cols: 80,
+            lines: vec![LineDelta {
+                row: 0,
+                runs: vec![GlyphRun { column: 0, text: "hello".into(), style: 0 }],
+            }],
+            styles: StyleTableUpdate::default(),
+            total_lines: 1,
+            truncated: false,
+        });
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains(r#""result":"history""#), "{json}");
+        let back: Response = serde_json::from_str(&json).unwrap();
+        match back {
+            Response::History(h) => {
+                assert_eq!(h.session_id, "s1");
+                assert_eq!(h.lines.len(), 1);
+                assert_eq!(h.lines[0].runs[0].text, "hello");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 }

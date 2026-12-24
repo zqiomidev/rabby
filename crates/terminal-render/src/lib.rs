@@ -6,7 +6,8 @@
 //! [`ResolvedStyle`] (foreground/background colors and attribute flags).
 
 use dotterm_protocol::{
-    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalSnapshot, TerminalSnapshotSlice,
+    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalSnapshot,
+    TerminalSnapshotSlice,
 };
 use std::cell::RefCell;
 pub use dotterm_protocol::{CellStyle, StyleColor};
@@ -683,6 +684,56 @@ impl TerminalGrid {
     /// Lines captured in the local scrollback.
     pub fn history_len(&self) -> usize {
         self.history.len()
+    }
+
+    /// Take the local scrollback out of the grid (used when replacing the grid
+    /// on a snapshot so history survives reconnect/resize).
+    pub fn take_history(&mut self) -> Vec<DrawLine> {
+        self.history_offset = 0;
+        self.history.drain(..).collect()
+    }
+
+    /// Replace the local scrollback (trimmed to `max_history`), keeping the
+    /// most recent lines.
+    pub fn set_history(&mut self, lines: Vec<DrawLine>) {
+        self.history = lines.into();
+        while self.history.len() > self.max_history {
+            self.history.pop_front();
+        }
+        self.history_offset = self.history_offset.min(self.history.len());
+    }
+
+    /// Seed the local scrollback from Core's `session.history` response
+    /// (oldest-first rows). Used after a GUI/Core restart to recover scrollback
+    /// content that the visible-viewport snapshot does not carry. Existing
+    /// history is replaced; returns the number of lines loaded.
+    pub fn seed_history(&mut self, history: &TerminalHistory) -> usize {
+        let mut styles = StyleTable::new();
+        styles.apply_snapshot(&history.styles);
+        let cols = self.cols as usize;
+        let mut lines: Vec<DrawLine> = Vec::with_capacity(history.lines.len());
+        for line in &history.lines {
+            let mut slots = vec![CellSlot::default(); cols];
+            for run in &line.runs {
+                let _ = write_run(&mut slots, run);
+            }
+            // Trim trailing blank default cells so history lines stay compact.
+            let mut end = slots.len();
+            while end > 0
+                && slots[end - 1].ch == ' '
+                && slots[end - 1].style == 0
+                && slots[end - 1].combining.is_empty()
+            {
+                end -= 1;
+            }
+            lines.push(DrawLine {
+                row: line.row,
+                spans: build_spans(&slots[..end], &styles),
+            });
+        }
+        let count = lines.len();
+        self.set_history(lines);
+        count
     }
 
     /// Number of lines scrolled up from the live viewport (0 = bottom).
@@ -1884,5 +1935,70 @@ mod tests {
             .unwrap();
         let frame = grid.frame();
         assert_eq!(line_text(&frame.lines[0]), "after");
+    }
+
+    #[test]
+    fn seed_history_restores_scrollback_from_core_history_and_preserves_across_snapshot() {
+        // Build a Core-style history response (oldest first, extended style).
+        let history = TerminalHistory {
+            session_id: "s".into(),
+            seq: 7,
+            revision: 0,
+            cols: 20,
+            lines: vec![
+                LineDelta { row: 0, runs: vec![run(0, "oldest", 0)] },
+                LineDelta {
+                    row: 1,
+                    runs: vec![run(0, "styled", EXTENDED_STYLE_FLAG | 1)],
+                },
+                LineDelta { row: 2, runs: vec![run(0, "newest", 0)] },
+            ],
+            styles: StyleTableUpdate {
+                start_id: 1,
+                entries: vec![CellStyle { fg: StyleColor::Ansi(2), bg: StyleColor::Default, flags: 0x01 }],
+            },
+            total_lines: 3,
+            truncated: false,
+        };
+        let mut grid = TerminalGrid::new(20, 3);
+        grid.set_max_history(10);
+        assert_eq!(grid.seed_history(&history), 3);
+        assert_eq!(grid.history_len(), 3);
+        grid.scroll_lines(3);
+        let frame = grid.frame();
+        let texts: Vec<String> = frame.lines.iter().take(3).map(|l| line_text(l)).collect();
+        assert_eq!(texts, vec!["oldest", "styled", "newest"]);
+        assert_eq!(frame.lines[1].spans[0].resolved.fg, StyleColor::Ansi(2));
+
+        // Snapshot replacement preserves local history (reconnect/resize).
+        let mut live = TerminalGrid::new(20, 3);
+        let snap = snapshot(
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "a", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "b", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "c", 0)] },
+            ],
+            20,
+            3,
+        );
+        live.apply_snapshot(&snap).unwrap();
+        live.apply_delta(&delta(
+            11,
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "b", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "c", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "d", 0)] },
+            ],
+        ))
+        .unwrap();
+        assert!(live.history_len() >= 1);
+        let carried = live.take_history();
+        let mut next = TerminalGrid::new(20, 3);
+        next.set_max_history(10);
+        next.set_history(carried);
+        assert!(next.history_len() >= 1);
+        next.scroll_lines(1);
+        let frame = next.frame();
+        assert_eq!(line_text(&frame.lines[0]).trim_end(), "a");
     }
 }

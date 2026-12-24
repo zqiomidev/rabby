@@ -109,6 +109,7 @@ pub(super) enum Pending {
     SessionClose { session_id: String },
     SessionSubscribe { session_id: String },
     SessionSnapshot { session_id: String },
+    SessionHistory { session_id: String },
     SessionResize { session_id: String },
     SessionReconnect { session_id: String },
     SessionLogging { session_id: String },
@@ -142,6 +143,10 @@ pub(super) struct SessionView {
     pub has_snapshot: bool,
     pub subscribed: bool,
     pub snapshot_in_flight: bool,
+    /// True once scrollback history was fetched from Core (or the request
+    /// failed on an older Core that does not advertise `session.history`).
+    pub history_loaded: bool,
+    pub history_in_flight: bool,
     pub sent_size: Option<(u16, u16)>,
     pub selection: Option<Selection>,
     pub selecting: bool,
@@ -2504,6 +2509,8 @@ impl GuiApp {
                 has_snapshot: false,
                 subscribed: false,
                 snapshot_in_flight: false,
+                history_loaded: false,
+                history_in_flight: false,
                 sent_size: None,
                 selection: None,
                 selecting: false,
@@ -2618,24 +2625,57 @@ impl GuiApp {
 
     fn apply_snapshot(&mut self, snapshot: &TerminalSnapshot) {
         let mut applied = false;
+        let mut need_history = false;
         if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
+            // Preserve local scrollback across reconnect/resizes: the new grid
+            // starts with the previous history, then Core history (if any) is
+            // fetched when the local history is empty (e.g. after GUI restart).
+            let old_history = session.grid.take_history();
+            let old_len = old_history.len();
             let mut grid = TerminalGrid::new(snapshot.cols.max(1), snapshot.rows.max(1));
             if grid.apply_snapshot(snapshot).is_ok() {
-                // Keep local history across reconnects/resizes.
                 grid.set_max_history(TerminalGrid::DEFAULT_MAX_HISTORY);
+                if old_len > 0 {
+                    grid.set_history(old_history);
+                }
                 session.grid = grid;
                 session.has_snapshot = true;
                 applied = true;
+                if !session.history_loaded && !session.history_in_flight && session.grid.history_len() == 0 {
+                    session.history_in_flight = true;
+                    need_history = true;
+                }
             }
         }
         if applied {
             self.ipc.observe_delta(&snapshot.session_id, snapshot.seq);
+            if need_history {
+                let rid = self.ipc.session_history(&snapshot.session_id, 0);
+                self.track(
+                    rid,
+                    Pending::SessionHistory {
+                        session_id: snapshot.session_id.clone(),
+                    },
+                );
+            }
             if self.active_session_id().as_deref() == Some(snapshot.session_id.as_str()) {
                 // Snapshot replaced the grid; drop out-of-range selection.
                 if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
                     session.selection = None;
                 }
                 self.refresh_term_search_keep_query();
+            }
+        }
+    }
+
+    /// Seed a session's local scrollback from Core's `session.history`
+    /// response (only when local history is still empty).
+    fn apply_history(&mut self, history: dotterm_protocol::TerminalHistory) {
+        if let Some(session) = self.sessions.get_mut(&history.session_id) {
+            session.history_in_flight = false;
+            session.history_loaded = true;
+            if session.grid.history_len() == 0 && !history.lines.is_empty() {
+                let _ = session.grid.seed_history(&history);
             }
         }
     }
@@ -3355,6 +3395,7 @@ impl GuiApp {
                 }
                 self.apply_snapshot(&snapshot);
             }
+            Response::History(history) => self.apply_history(history),
             Response::McpStatus { .. } | Response::McpResult(_) => {}
             Response::DataPlane(_) => {}
             // P0: chunked snapshots are consumed by clients that opt into
@@ -3433,6 +3474,14 @@ impl GuiApp {
             Pending::SessionSnapshot { session_id } => {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.snapshot_in_flight = false;
+                }
+            }
+            Pending::SessionHistory { session_id } => {
+                // Older Core without `session.history`: stop retrying; local
+                // scrollback just stays empty.
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.history_in_flight = false;
+                    session.history_loaded = true;
                 }
             }
             Pending::SessionReconnect { .. } => {

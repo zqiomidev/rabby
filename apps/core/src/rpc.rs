@@ -22,8 +22,8 @@ use dotterm_protocol::{
     ClientSource, ConnectionType, Event, Message, Request, Response, Target, PROTOCOL_VERSION,
 };
 use dotterm_session::{
-    IoConnectFuture, PersistedRuntimeState, ReconnectPolicy, ReconnectSetup, RuntimeStateStore,
-    SessionSupervisor, SupervisorEvent, TerminalIo,
+    IoConnectFuture, PersistedRuntimeState, PersistedScrollback, ReconnectPolicy, ReconnectSetup,
+    RuntimeStateStore, SessionSupervisor, SupervisorEvent, TerminalIo,
 };
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
@@ -53,6 +53,7 @@ pub const CAPABILITIES: &[&str] = &[
     "session.subscribe",
     "session.visible",
     "session.snapshot.slice",
+    "session.history",
     "command.run",
     "terminal.snapshot",
     "system.metrics",
@@ -144,10 +145,77 @@ impl CoreState {
         }
     }
 
+    /// Effective scrollback persistence budget for a Profile: `max_scrollback_mb`
+    /// (defaults to 16 MiB when 0) hard-capped at 16 MiB.
+    fn restore_scrollback_limit_bytes(profile: &dotterm_profile::Profile) -> usize {
+        const HARD_CAP_MB: u32 = 16;
+        let requested = profile
+            .runtime
+            .as_ref()
+            .and_then(|r| r.restore.as_ref())
+            .map(|r| r.max_scrollback_mb)
+            .unwrap_or(0);
+        let mb = if requested == 0 { HARD_CAP_MB } else { requested.min(HARD_CAP_MB) };
+        (mb as usize) * 1024 * 1024
+    }
+
+    /// Graceful shutdown: capture session metadata *and* opt-in plain-text
+    /// scrollback for Profiles with `runtime.restore.enabled` +
+    /// `include_scrollback`, bounded by `max_scrollback_mb` (hard cap 16 MiB).
+    /// Scrollback is captured only at shutdown (not on every state change) so
+    /// normal operation never pays a per-event history scan; a crash restores
+    /// session metadata without scrollback.
+    async fn persist_runtime_state_with_scrollback(&self) {
+        let Some(store) = &self.runtime_state else {
+            return;
+        };
+        let mut document = PersistedRuntimeState::capture(self.supervisor.list());
+        for persisted in &mut document.sessions {
+            if persisted.state == dotterm_protocol::SessionState::Closed {
+                continue;
+            }
+            let Ok(resolved) = self.store.resolve(&persisted.profile_id) else {
+                continue;
+            };
+            let Some(cfg) = resolved
+                .profile
+                .runtime
+                .as_ref()
+                .and_then(|r| r.restore.as_ref())
+            else {
+                continue;
+            };
+            if !cfg.enabled || !cfg.include_scrollback {
+                continue;
+            }
+            let max_bytes = Self::restore_scrollback_limit_bytes(&resolved.profile);
+            match self.supervisor.scrollback_text(&persisted.id, 0, max_bytes).await {
+                Ok((text, truncated)) if !text.is_empty() => {
+                    persisted.scrollback = Some(PersistedScrollback {
+                        text,
+                        truncated,
+                    });
+                }
+                Ok(_) => {}
+                Err(e) => warn!(
+                    session = %persisted.id,
+                    error = %e,
+                    "failed to capture scrollback for runtime restore"
+                ),
+            }
+        }
+        if let Err(e) = store.save(&document) {
+            warn!(error = %e, path = %store.path().display(), "failed to persist runtime state");
+        }
+    }
+
     /// Conservative Core-side recovery (docs/04 §10 `runtime.restore`):
     /// re-open sessions recorded in the state file only when the Profile still
     /// resolves, its `runtime.restore.enabled` is true, and its connection type
-    /// is supported by `session.open`. Layout and scrollback are not restored.
+    /// is supported by `session.open`. When the Profile also opts into
+    /// `include_scrollback`, persisted plain-text scrollback is seeded into the
+    /// restored session's terminal history (bounded by `max_scrollback_mb`,
+    /// hard-capped at 16 MiB). Layout is never restored by Core.
     pub async fn restore_from_state_store(self: &Arc<Self>) -> RestoreSummary {
         let mut summary = RestoreSummary::default();
         let Some(store) = &self.runtime_state else {
@@ -174,20 +242,41 @@ impl CoreState {
                     continue;
                 }
             };
-            let restore_enabled = resolved
+            let restore_cfg = resolved
                 .profile
                 .runtime
                 .as_ref()
-                .and_then(|r| r.restore.as_ref())
-                .map(|r| r.enabled)
-                .unwrap_or(false);
+                .and_then(|r| r.restore.as_ref());
+            let restore_enabled = restore_cfg.map(|r| r.enabled).unwrap_or(false);
             if !restore_enabled {
                 info!(profile = %persisted.profile_id, "restore skipped: runtime.restore.enabled is false");
                 summary.skipped += 1;
                 continue;
             }
+            let scrollback_text = restore_cfg
+                .filter(|r| r.include_scrollback)
+                .and_then(|_| persisted.scrollback.as_ref())
+                .map(|s| s.text.clone())
+                .filter(|text| !text.is_empty());
             match self.session_open(&persisted.profile_id).await {
                 Response::Session(info) => {
+                    if let Some(text) = scrollback_text {
+                        let bytes = text.len();
+                        match self.supervisor.seed_scrollback(&info.id, text).await {
+                            Ok(()) => info!(
+                                profile = %persisted.profile_id,
+                                session = %info.id,
+                                bytes,
+                                "restored scrollback into session history"
+                            ),
+                            Err(e) => warn!(
+                                profile = %persisted.profile_id,
+                                session = %info.id,
+                                error = %e,
+                                "failed to seed restored scrollback"
+                            ),
+                        }
+                    }
                     info!(
                         profile = %persisted.profile_id,
                         session = %info.id,
@@ -219,9 +308,10 @@ impl CoreState {
             tokio::time::sleep(client_grace).await;
         }
         // Preserve the set of sessions that were open before graceful shutdown
-        // so an explicit `--restore-sessions` start can re-open them, then close
-        // all sessions (terminating PTY children/forwarders) before exiting.
-        self.persist_runtime_state_now();
+        // so an explicit `--restore-sessions` start can re-open them (and, when
+        // opted in, their scrollback), then close all sessions (terminating PTY
+        // children/forwarders) before exiting.
+        self.persist_runtime_state_with_scrollback().await;
         let closed = self.supervisor.close_all().await;
         info!(sessions_closed = closed, "Core shutdown complete");
         closed
@@ -441,6 +531,12 @@ impl CoreState {
                 Ok(snap) => Response::Snapshot(snap),
                 Err(e) => rpc_err(e),
             },
+            Request::SessionHistory { session_id, max_lines } => {
+                match self.supervisor.history(&session_id, max_lines).await {
+                    Ok(history) => Response::History(history),
+                    Err(e) => rpc_err(e),
+                }
+            }
             Request::SessionSnapshotSlice { session_id, start_row, max_rows } => {
                 match self.supervisor.snapshot_slice(&session_id, start_row, max_rows).await {
                     Ok(slice) => Response::SnapshotSlice(slice),
@@ -1238,8 +1334,11 @@ mod tests {
         assert_eq!(state.supervisor.session_count(), 0);
     }
 
-    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {
-        snap.lines
+    fn line_delta_text(line: &dotterm_protocol::LineDelta) -> String {
+        line.runs.iter().map(|r| r.text.as_str()).collect::<String>().trim_end().to_string()
+    }
+
+    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {        snap.lines
             .iter()
             .map(|line| {
                 line.runs
@@ -2114,6 +2213,157 @@ mod tests {
         .await;
         assert!(matches!(response, Response::Ok));
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn session_history_and_scrollback_restore_roundtrip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn spawn_banner_server(lines: usize, banner: &'static str) -> u16 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let mut payload = String::new();
+                    for i in 0..lines {
+                        payload.push_str(&format!("SCROLL-OLD-{i}\r\n"));
+                    }
+                    payload.push_str(banner);
+                    let _ = socket.write_all(payload.as_bytes()).await;
+                    let mut buf = [0u8; 64];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket.shutdown().await;
+                }
+            });
+            port
+        }
+
+        let port1 = spawn_banner_server(60, "END-OLD-MARKER\r\n").await;
+        let yaml1 = format!(
+            "schema_version: 1\nid: telnet-scroll\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port1}\n  connect_timeout_seconds: 5\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: true\n    max_scrollback_mb: 1\n"
+        );
+        let state_dir = tempfile::tempdir().unwrap();
+        let (_profiles1, state1) = core_state_with_runtime_state(
+            &[("telnet-scroll.yaml", yaml1.as_str())],
+            state_dir.path(),
+        );
+        let response = call(
+            &state1,
+            Request::SessionOpen { profile_id: "telnet-scroll".into(), background: false },
+        )
+        .await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("unexpected open response: {other:?}"),
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let snap = state1.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains("END-OLD-MARKER") {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "server output not rendered");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        // 1) `session.history` returns scrollback older than the viewport.
+        let response = call(
+            &state1,
+            Request::SessionHistory { session_id: info.id.clone(), max_lines: 0 },
+        )
+        .await;
+        let history = match response {
+            Response::History(h) => h,
+            other => panic!("unexpected history response: {other:?}"),
+        };
+        assert!(history.total_lines >= 30, "expected retained history, got {}", history.total_lines);
+        assert!(!history.truncated);
+        assert_eq!(history.lines.len(), history.total_lines);
+        let text: String = history
+            .lines
+            .iter()
+            .map(|l| line_delta_text(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("SCROLL-OLD-0"), "oldest history line missing: {text}");
+        assert!(text.contains("SCROLL-OLD-30"), "newer history line missing: {text}");
+
+        let response = call(
+            &state1,
+            Request::SessionHistory { session_id: info.id.clone(), max_lines: 5 },
+        )
+        .await;
+        match response {
+            Response::History(h) => {
+                assert_eq!(h.lines.len(), 5);
+                assert!(h.truncated);
+                let text: String = h
+                    .lines
+                    .iter()
+                    .map(|l| line_delta_text(l))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(!text.contains("SCROLL-OLD-0\n"));
+            }
+            other => panic!("unexpected history response: {other:?}"),
+        }
+
+        // 2) Graceful shutdown persists opt-in scrollback text.
+        let closed = state1.shutdown(std::time::Duration::ZERO).await;
+        assert_eq!(closed, 1);
+        let persisted = RuntimeStateStore::new(state_dir.path()).load().unwrap().unwrap();
+        let saved = persisted.sessions[0]
+            .scrollback
+            .as_ref()
+            .expect("include_scrollback profile must persist scrollback");
+        assert!(saved.text.contains("SCROLL-OLD-0"), "persisted text missing old line");
+        assert!(saved.text.contains("END-OLD-MARKER"), "persisted text missing marker");
+        assert!(saved.text.len() <= 1024 * 1024, "max_scrollback_mb bound exceeded");
+
+        // 3) Restore opens a fresh session and seeds the persisted scrollback.
+        let port2 = spawn_banner_server(0, "NEW-BANNER\r\n").await;
+        let yaml2 = format!(
+            "schema_version: 1\nid: telnet-scroll\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port2}\n  connect_timeout_seconds: 5\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: true\n    max_scrollback_mb: 1\n"
+        );
+        let (_profiles2, state2) = core_state_with_runtime_state(
+            &[("telnet-scroll.yaml", yaml2.as_str())],
+            state_dir.path(),
+        );
+        let summary = state2.restore_from_state_store().await;
+        assert_eq!(summary.restored, 1);
+        let restored = state2.supervisor.list();
+        assert_eq!(restored.len(), 1);
+        let sid = restored[0].id.clone();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let snap = state2.supervisor.snapshot(&sid).await.unwrap();
+            if snapshot_text(&snap).contains("NEW-BANNER") {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "new banner not rendered");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let snap_text = snapshot_text(&state2.supervisor.snapshot(&sid).await.unwrap());
+        let history = match call(
+            &state2,
+            Request::SessionHistory { session_id: sid.clone(), max_lines: 0 },
+        )
+        .await
+        {
+            Response::History(h) => h,
+            other => panic!("unexpected history response: {other:?}"),
+        };
+        let history_text: String = history
+            .lines
+            .iter()
+            .map(|l| line_delta_text(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let combined = format!("{snap_text}\n{history_text}");
+        assert!(combined.contains("SCROLL-OLD-0"), "restored scrollback missing old content: {combined}");
+        assert!(combined.contains("END-OLD-MARKER"), "restored scrollback missing marker: {combined}");
+        assert!(combined.contains("NEW-BANNER"), "new session output missing: {combined}");
+        let _ = call(&state2, Request::SessionClose { session_id: sid }).await;
     }
 
     fn rss_mib() -> f64 {

@@ -19,8 +19,8 @@ pub use actor::{
 };
 pub use io::{TerminalIo, TransportStatus};
 pub use persistence::{
-    PersistedRuntimeState, PersistedSession, PersistedWorkspace, PersistenceError,
-    RuntimeStateStore, RUNTIME_STATE_FILE_NAME, RUNTIME_STATE_SCHEMA_VERSION,
+    PersistedRuntimeState, PersistedScrollback, PersistedSession, PersistedWorkspace,
+    PersistenceError, RuntimeStateStore, RUNTIME_STATE_FILE_NAME, RUNTIME_STATE_SCHEMA_VERSION,
 };
 pub use reconnect::{
     IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback,

@@ -244,6 +244,15 @@ impl IpcClient {
         self.send_request(Request::SessionSnapshot { session_id: session_id.to_string() })
     }
 
+    /// Fetch scrollback history above the viewport (docs/02 §6 restore).
+    /// `max_lines == 0` requests the full retained history.
+    pub fn session_history(&self, session_id: &str, max_lines: u32) -> u64 {
+        self.send_request(Request::SessionHistory {
+            session_id: session_id.to_string(),
+            max_lines,
+        })
+    }
+
     pub fn session_reconnect(&self, session_id: &str) -> u64 {
         self.send_request(Request::SessionReconnect { session_id: session_id.to_string() })
     }

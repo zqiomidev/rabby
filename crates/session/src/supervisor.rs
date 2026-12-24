@@ -431,6 +431,33 @@ impl SessionSupervisor {
         actor.deltas_since(last_seq).await
     }
 
+    /// Scrollback history above the viewport (`session.history`).
+    pub async fn history(
+        &self,
+        session_id: &str,
+        max_lines: u32,
+    ) -> Result<dotterm_protocol::TerminalHistory, SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        actor.history(max_lines).await
+    }
+
+    /// Bounded plain-text scrollback snapshot for `runtime.restore`.
+    pub async fn scrollback_text(
+        &self,
+        session_id: &str,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Result<(String, bool), SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        actor.scrollback_text(max_lines, max_bytes).await
+    }
+
+    /// Seed restored scrollback text into a session's terminal model.
+    pub async fn seed_scrollback(&self, session_id: &str, text: String) -> Result<(), SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        actor.seed_scrollback(text).await
+    }
+
     pub fn subscribe_deltas(&self, session_id: &str) -> Result<broadcast::Receiver<dotterm_protocol::TerminalDelta>, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         Ok(actor.subscribe())
