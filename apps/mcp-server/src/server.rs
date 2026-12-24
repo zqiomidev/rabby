@@ -44,6 +44,27 @@ pub struct SessionFocusParams {
     pub session_id: Option<String>,
 }
 
+/// Parameters for `session_reconnect` (`session_id` optional with `--profile`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionReconnectParams {
+    /// Session id to reconnect in place; omit to use the --profile session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// Parameters for `session_logging` (`enabled` omitted = query live state).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionLoggingParams {
+    /// Session id whose recorder should be queried/toggled; omit to use the --profile session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// true = start recording, false = stop recording, omitted = query current state.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
 /// Parameters for `session_close` (`session_id` optional with `--profile`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -443,6 +464,24 @@ impl McpServer {
     }
 
     #[tool(
+        name = "session_reconnect",
+        description = "Reconnect a session's transport in place while keeping the same session_id, terminal output and scrollback history (supported for local PTY, SSH, WSL, Serial and Telnet). Repeated calls while connected/reconnecting are coalesced. On failure the session stays in state Failed and can be retried. Returns accepted and the updated session info.",
+        input_schema = schema_for::<SessionReconnectParams>()
+    )]
+    async fn session_reconnect(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_session_reconnect(args).await)
+    }
+
+    #[tool(
+        name = "session_logging",
+        description = "Query or toggle live session-log recording for a session (same safe log location as Profile logging.sessions). With enabled=true recording starts; enabled=false stops; omit enabled to query. Returns session_id and recording. Recorder never logs resolved secrets or keystrokes by default.",
+        input_schema = schema_for::<SessionLoggingParams>()
+    )]
+    async fn session_logging(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_session_logging(args).await)
+    }
+
+    #[tool(
         name = "session_close",
         description = "Close a terminal session by id. In --profile mode session_id may be omitted to close the default session.",
         input_schema = schema_for::<SessionCloseParams>()
@@ -579,6 +618,33 @@ impl McpServer {
             Some(id) if result.focused => self.ctx.set_default_session(id.clone()),
             _ => self.ctx.clear_default_session(),
         }
+        dto_value(&result)
+    }
+
+    async fn do_session_reconnect(&self, args: JsonObject) -> Result<Value, ToolError> {
+        self.authorize("session_reconnect").await?;
+        let params: SessionReconnectParams = parse_args(args)?;
+        let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let result = self
+            .ctx
+            .client()
+            .session_reconnect(dotterm_core_client::SessionReconnectParams { session_id })
+            .await?;
+        dto_value(&result)
+    }
+
+    async fn do_session_logging(&self, args: JsonObject) -> Result<Value, ToolError> {
+        self.authorize("session_logging").await?;
+        let params: SessionLoggingParams = parse_args(args)?;
+        let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let result = self
+            .ctx
+            .client()
+            .session_logging(dotterm_core_client::SessionLoggingParams {
+                session_id,
+                enabled: params.enabled,
+            })
+            .await?;
         dto_value(&result)
     }
 
@@ -735,7 +801,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn tool_router_exposes_all_fourteen_tools_with_strict_schemas() {
+    fn tool_router_exposes_all_sixteen_tools_with_strict_schemas() {
         let router = McpServer::tool_router();
         let tools = router.list_all();
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
@@ -748,6 +814,8 @@ mod tests {
             "session_open",
             "session_list",
             "session_focus",
+            "session_reconnect",
+            "session_logging",
             "session_close",
             "session_input",
             "session_resize",
@@ -757,7 +825,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "missing tool {expected}: {names:?}");
         }
-        assert_eq!(names.len(), 14, "only the 14 catalog tools may be exposed: {names:?}");
+        assert_eq!(names.len(), 16, "only the 16 catalog tools may be exposed: {names:?}");
 
         let tool = |name: &str| {
             tools
@@ -808,6 +876,13 @@ mod tests {
         let focus = &tool("session_focus").input_schema;
         assert!(required(focus).is_empty());
         assert!(focus["properties"].get("session_id").is_some());
+        let reconnect = &tool("session_reconnect").input_schema;
+        assert!(required(reconnect).is_empty());
+        assert!(reconnect["properties"].get("session_id").is_some());
+        let logging = &tool("session_logging").input_schema;
+        assert!(required(logging).is_empty());
+        assert!(logging["properties"].get("session_id").is_some());
+        assert!(logging["properties"].get("enabled").is_some());
         let snapshot = &tool("session_snapshot").input_schema;
         assert!(required(snapshot).is_empty());
 

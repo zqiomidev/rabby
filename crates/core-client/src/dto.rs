@@ -89,6 +89,20 @@ pub struct SessionCloseResult {
     pub session_id: String,
 }
 
+/// `session.reconnect` result.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionReconnectResult {
+    pub accepted: bool,
+    pub session: SessionInfo,
+}
+
+/// `session.logging` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLoggingResult {
+    pub session_id: String,
+    pub recording: bool,
+}
+
 /// `session.input` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInputResult {
@@ -161,6 +175,7 @@ mod tests {
             state: SessionState::Connected,
             connection_type: ConnectionType::Local,
             profile_revision: 3,
+            recording: false,
         };
         let result: SessionOpenResult = info.into();
         let value = serde_json::to_value(&result).unwrap();

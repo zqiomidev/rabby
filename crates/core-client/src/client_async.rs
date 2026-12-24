@@ -16,14 +16,14 @@ use tokio::time::Instant;
 use crate::dto::{
     source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
     ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
-    SessionListResult, SessionOpenResult, SessionResizeResult, SessionSnapshotResult,
-    SystemStatus, WaitMatch,
+    SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
+    SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
 };
 use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
 use crate::params::{
     CommandRunParams, ProfileIdParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams,
-    SessionInputParams, SessionOpenParams, SessionResizeParams, SessionSnapshotParams,
-    SessionWaitParams,
+    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReconnectParams,
+    SessionResizeParams, SessionSnapshotParams, SessionWaitParams,
 };
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
@@ -293,6 +293,47 @@ impl AsyncClient {
                 Ok(SessionFocusResult { focused, session_id, session })
             }
             other => Err(unexpected_response("sessionFocus", &other)),
+        }
+    }
+
+    /// Reconnect a session transport in place (same session id/history).
+    pub async fn session_reconnect(
+        &self,
+        params: SessionReconnectParams,
+    ) -> Result<SessionReconnectResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionReconnect {
+                session_id: params.session_id,
+            })
+            .await?
+        {
+            Response::SessionReconnect { accepted, session } => {
+                Ok(SessionReconnectResult { accepted, session })
+            }
+            other => Err(unexpected_response("sessionReconnect", &other)),
+        }
+    }
+
+    /// Query or toggle live session-log recording.
+    pub async fn session_logging(
+        &self,
+        params: SessionLoggingParams,
+    ) -> Result<SessionLoggingResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionLogging {
+                session_id: params.session_id,
+                enabled: params.enabled,
+            })
+            .await?
+        {
+            Response::SessionLogging { session_id, recording } => {
+                Ok(SessionLoggingResult { session_id, recording })
+            }
+            other => Err(unexpected_response("sessionLogging", &other)),
         }
     }
 

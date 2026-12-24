@@ -48,8 +48,10 @@ $Tmp = Join-Path $env:TEMP ("dotterm-gui-e2e-" + [System.Diagnostics.Process]::G
 $Profiles = Join-Path $Tmp "profiles"
 $HomeDir = Join-Path $Tmp "home"
 $WorkDir = Join-Path $Tmp "work"
-New-Item -ItemType Directory -Force -Path $Profiles, $HomeDir, $WorkDir | Out-Null
+$LogsDir = Join-Path $Tmp "logs"
+New-Item -ItemType Directory -Force -Path $Profiles, $HomeDir, $WorkDir, $LogsDir | Out-Null
 $WorkNative = $WorkDir -replace '\\', '/'
+$LogsNative = $LogsDir -replace '\\', '/'
 $Socket = "dotterm-gui-e2e-" + $PID + "-" + (Get-Random)
 
 $script:CoreProc = $null
@@ -179,9 +181,21 @@ public static class DottermGuiE2E {
             AttachThreadInput(curThread, fgThread, false);
         }
     }
-    public static void TypeText(string text) {
+    public static void EnsureForegroundFor(IntPtr hWnd) {
+        for (int i = 0; i < 6; i++) {
+            if (GetForegroundWindow() == hWnd) { return; }
+            ForceForeground(hWnd);
+            System.Threading.Thread.Sleep(80);
+        }
+    }
+    public static void UnicodeCharFocused(char ch, IntPtr hWnd) {
+        EnsureForegroundFor(hWnd);
+        UnicodeChar(ch);
+    }
+    public static void TypeText(string text, IntPtr hWnd) {
         bool capsLock = (GetKeyState(0x14) & 1) != 0;
         foreach (char ch in text) {
+            EnsureForegroundFor(hWnd);
             short mapped = VkKeyScan(ch);
             if (mapped == -1) continue;
             byte vk = (byte)(mapped & 0xff);
@@ -198,7 +212,7 @@ public static class DottermGuiE2E {
             if (alt) KeyUp(0x12);
             if (ctrl) KeyUp(0x11);
             if (shift) KeyUp(0x10);
-            System.Threading.Thread.Sleep(12);
+            System.Threading.Thread.Sleep(18);
         }
     }
 }
@@ -345,7 +359,7 @@ function Start-GuiWindow {
 }
 
 function Close-GuiWindow {
-  for ($attempt = 0; $attempt -lt 3; $attempt++) {
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
     $script:GuiProc.Refresh()
     if ($script:GuiProc.HasExited) { return $true }
     Click-Rel ($script:Width - 23) 19
@@ -366,14 +380,20 @@ function Ensure-Foreground {
     Start-Sleep -Milliseconds 250
   }
 }
-function Key([byte]$vk) { Ensure-Foreground; [DottermGuiE2E]::KeyTap($vk) }
+function Key([byte]$vk) {
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
+  [DottermGuiE2E]::KeyTap($vk)
+}
 function KeyExt([byte]$vk) {
   Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::TapVk([uint16]$vk, $true)
   Start-Sleep -Milliseconds 40
 }
 function Combo([byte[]]$mods, [byte]$vk) {
   Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::Combo($mods, $vk)
   [DottermGuiE2E]::KeyUp(0x11)
   [DottermGuiE2E]::KeyUp(0x10)
@@ -393,21 +413,24 @@ $VK = @{
 function Send-Text([string]$text) {
   Ensure-Foreground
   foreach ($ch in $text.ToCharArray()) {
-    [DottermGuiE2E]::UnicodeChar($ch)
-    Start-Sleep -Milliseconds 18
+    [DottermGuiE2E]::UnicodeCharFocused($ch, $script:Hwnd)
+    Start-Sleep -Milliseconds 20
   }
   Start-Sleep -Milliseconds 80
 }
 function Type-Ascii([string]$text) {
   Ensure-Foreground
-  [DottermGuiE2E]::TypeText($text)
-  Start-Sleep -Milliseconds 80
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
+  [DottermGuiE2E]::TypeText($text, $script:Hwnd)
+  Start-Sleep -Milliseconds 100
 }
 
 function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
   Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
-  Start-Sleep -Milliseconds 160
+  Start-Sleep -Milliseconds 120
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   if ($button -eq 0) {
     [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0004)
   } else {
@@ -417,9 +440,11 @@ function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
 }
 function DoubleClick-Rel([int]$x, [int]$y) {
   Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
   Start-Sleep -Milliseconds 80
   for ($i = 0; $i -lt 2; $i++) {
+    [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
     [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 25; [DottermGuiE2E]::Mouse(0x0004)
     Start-Sleep -Milliseconds 90
   }
@@ -427,8 +452,10 @@ function DoubleClick-Rel([int]$x, [int]$y) {
 }
 function Drag-Rel([int]$x1, [int]$y1, [int]$x2, [int]$y2) {
   Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::SetCursorPos($script:Left + $x1, $script:Top + $y1) | Out-Null
   Start-Sleep -Milliseconds 100
+  [DottermGuiE2E]::EnsureForegroundFor($script:Hwnd)
   [DottermGuiE2E]::Mouse(0x0002)
   Start-Sleep -Milliseconds 80
   $steps = 12
@@ -486,7 +513,20 @@ connection:
 "@
   Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $localYaml
   Write-Utf8NoBom (Join-Path $Profiles "gui-second.yaml") $secondYaml
-  Write-Utf8NoBom (Join-Path $Profiles "global.yaml") "schema_version: 1`nid: global`nkind: global`nname: Global`nworkspace:`n  default_profile: gui-local`n"
+  $globalYaml = @"
+schema_version: 1
+id: global
+kind: global
+name: Global
+workspace:
+  default_profile: gui-local
+logging:
+  sessions:
+    enabled: false
+    dir: '$LogsNative'
+    format: text
+"@
+  Write-Utf8NoBom (Join-Path $Profiles "global.yaml") $globalYaml
 
   $env:DOTTERM_SOCKET = $Socket
   $env:HOME = $HomeDir
@@ -510,8 +550,16 @@ connection:
   function Top-BottomToggleX { return $script:Width - 138 - 72 - 18 }
   function Top-SidebarToggleX { return $script:Width - 138 - 36 - 18 }
   function Top-GearX { return $script:Width - 138 - 18 }
+  # Bottom bar is a floating card (sidebar expanded = 240px): card top is
+  # Height - 28(status) - 8(bottom gap) - 152(card). Quick row center y =
+  # card top + 5(resizer) + 16; chip starts after 10(side margin)+12(padding).
   $DefaultBottomH = 152
   $DefaultSidebarW = 240
+  $StatusH = 28
+  $CardGap = 8
+  $CardTop = $script:Height - $StatusH - $CardGap - $DefaultBottomH
+  $QuickChipY = $CardTop + 5 + 16
+  $QuickChipX = $DefaultSidebarW + 10 + 12 + 24
 
   # -------------------------------------------------------------------------
   # 1. Startup auto-opens the configured default terminal (gui-local)
@@ -524,6 +572,23 @@ connection:
   Start-Sleep -Milliseconds 700
   Shot "startup-default"
 
+  # Sidebar is collapsed by default (workspace.sidebar_collapsed defaults true):
+  # a click where a profile row would be must not connect another session.
+  Click-Rel 120 97
+  Start-Sleep -Milliseconds 500
+  $collapsedCheck = Get-Sessions
+  Check ($collapsedCheck.data.Count -eq 1) "sidebar is collapsed by default (profile row click did not open a session)"
+  Shot "sidebar-default-collapsed"
+  # Expand it from the top-bar toggle for the remaining sidebar/status tests.
+  Click-Rel (Top-SidebarToggleX) 19
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "sidebar_collapsed:\s*false") { $p } else { $null }
+  } 5000 "sidebar expanded persisted false"
+  Pass "top-bar sidebar toggle expands sidebar and persists sidebar_collapsed=false"
+  Start-Sleep -Milliseconds 400
+  Shot "sidebar-expanded"
+
   # -------------------------------------------------------------------------
   # 2. Real keyboard input to terminal -> output in Core snapshot
   # -------------------------------------------------------------------------
@@ -531,6 +596,9 @@ connection:
   Release-Mods
   Disable-Ime
   Start-Sleep -Milliseconds 80
+  # Re-focus the terminal after top-bar/sidebar interactions.
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 150
   $ctrlState = [DottermGuiE2E]::GetAsyncKeyState(0x11)
   Write-Host ("  modifier state before typing: ctrl=0x{0:X4} shift=0x{1:X4} alt=0x{2:X4}" -f $ctrlState, [DottermGuiE2E]::GetAsyncKeyState(0x10), [DottermGuiE2E]::GetAsyncKeyState(0x12))
   Type-Ascii "set G=OKWIN"
@@ -547,9 +615,83 @@ connection:
   Shot "terminal-output"
 
   # -------------------------------------------------------------------------
+  # 2b. Terminal right-click context menu (select all -> copy, local clear)
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 2b. terminal right-click context menu"
+  $menuTop = 300
+  $menuX = 600
+  Click-Rel $menuX $menuTop 1
+  Start-Sleep -Milliseconds 300
+  Shot "term-context-menu"
+  # No selection: rows are 粘贴 / 全选 / 查找 / 清屏 (each 33px, first center +21).
+  Click-Rel ($menuX + 88) ($menuTop + 54)
+  Start-Sleep -Milliseconds 250
+  Shot "term-select-all"
+  # With a selection, 复制 is the first row (center +21).
+  Click-Rel $menuX $menuTop 1
+  Start-Sleep -Milliseconds 250
+  Click-Rel ($menuX + 88) ($menuTop + 21)
+  Start-Sleep -Milliseconds 350
+  $clip = Get-Clipboard -Raw
+  Check ($clip -match "OKWIN_9f3a") "right-click select-all + copy placed terminal text on clipboard"
+  # 清屏 is the 5th row when a selection exists (+21 + 4*33 = +153).
+  Click-Rel $menuX $menuTop 1
+  Start-Sleep -Milliseconds 250
+  Click-Rel ($menuX + 88) ($menuTop + 153)
+  Start-Sleep -Milliseconds 250
+  Shot "term-cleared-local"
+  $snapStill = Invoke-Cli @("session", "snapshot", $sid1)
+  Check ($snapStill.data.text -match "OKWIN_9f3a") "context-menu clear is local-only and keeps the Core session/output"
+
+  # -------------------------------------------------------------------------
+  # 2c. Status bar recording toggle (click start, click stop; real log file)
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 2c. status bar recording toggle"
+  # Sidebar is expanded (240px): main column starts at 240. Status bar left:
+  # 12px padding + dot/text(52) + 8px gap -> recording button center ~= +86.
+  $statusY = $script:Height - 14
+  $recX = 240 + 86
+  $recBefore = Invoke-Cli @("session", "logging", $sid1)
+  Check (-not $recBefore.data.recording) "recording is off before clicking status bar toggle"
+  Click-Rel $recX $statusY
+  $null = Wait-Until {
+    $r = Invoke-Cli @("session", "logging", $sid1)
+    if ($r.data.recording -eq $true) { $r } else { $null }
+  } 5000 "status bar recording on"
+  Pass "status bar recording toggle starts live recording"
+  Shot "recording-on"
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 150
+  $recMarker = "GUI_REC_MARKER_4c2a"
+  Type-Ascii "echo $recMarker"
+  Key $VK.Enter
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", $recMarker, "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "recorded marker rendered" | Out-Null
+  Click-Rel $recX $statusY
+  $null = Wait-Until {
+    $r = Invoke-Cli @("session", "logging", $sid1)
+    if ($r.data.recording -eq $false) { $r } else { $null }
+  } 5000 "status bar recording off"
+  Pass "status bar recording toggle stops live recording"
+  $null = Wait-Until {
+    $hit = $false
+    if (Test-Path $LogsDir) {
+      foreach ($f in Get-ChildItem $LogsDir -File -ErrorAction SilentlyContinue) {
+        if ((Get-Content $f.FullName -Raw -ErrorAction SilentlyContinue) -match $recMarker) { $hit = $true }
+      }
+    }
+    if ($hit) { $true } else { $null }
+  } 5000 "recorded marker written to session log"
+  Pass "recording toggle writes real session output to the safe log directory"
+  Shot "recording-off"
+
+  # -------------------------------------------------------------------------
   # 3. Bottom command bar: Ctrl+L focus, Enter sends
   # -------------------------------------------------------------------------
   Write-Host "[gui-e2e] 3. command bar send"
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 150
   Combo @($VK.Ctrl) ([byte][char]'L')
   Start-Sleep -Milliseconds 300
   Send-Text "set C=CMDBAR"
@@ -611,8 +753,8 @@ connection:
   Write-Host "[gui-e2e] 4. quick command chip direct send"
   $snapBefore = Invoke-Cli @("session", "snapshot", $sid1)
   Check (-not ($snapBefore.data.text -match "CHIP_RESULT_CHIP")) "chip marker absent before click"
-  # bottom bar default 152px (inside main column): quick row center y = height - 152 + 5 + 16
-  Click-Rel ($DefaultSidebarW + 36) ($script:Height - $DefaultBottomH + 21)
+  # bottom bar default 152px floating card inside main column.
+  Click-Rel ($QuickChipX) ($QuickChipY)
   Wait-Until {
     try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", "CHIP_RESULT_CHIP", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
   } 10000 "quick chip output CHIP_RESULT_CHIP" | Out-Null
@@ -640,7 +782,7 @@ connection:
   } 5000 "bottom_bar_hidden false"
   Pass "bottom bar restored persisted to global.yaml"
 
-  Click-Rel (Top-SidebarToggleX) 19   # sidebar toggle next to config on the right
+  Click-Rel (Top-SidebarToggleX) 19   # collapse sidebar (expanded earlier)
   Start-Sleep -Milliseconds 600
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")
@@ -676,7 +818,10 @@ connection:
   } 5000 "sidebar_width reset"
   Pass "sidebar double-click resizer restored default width"
 
-  Drag-Rel 700 ($script:Height - $DefaultBottomH + 2) 700 ($script:Height - 240)
+  # Drag the floating card's top edge down by ~72px then double-click its top
+  # edge to restore 152px.
+  $dragToY = $script:Height - $StatusH - $CardGap - 224
+  Drag-Rel 700 ($CardTop + 2) 700 $dragToY
   $bottomH = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")
     if ($p.data.content -match "bottom_bar_height:\s*(\d+)") {
@@ -686,7 +831,8 @@ connection:
   } 5000 "bottom_bar_height drag persisted"
   Pass "bottom bar drag resize persisted (height=$bottomH)"
   Shot "bottom-resized"
-  DoubleClick-Rel 700 ($script:Height - $bottomH + 2)
+  $resizedCardTop = $script:Height - $StatusH - $CardGap - $bottomH
+  DoubleClick-Rel 700 ($resizedCardTop + 2)
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")
     if ($p.data.content -match "bottom_bar_height:\s*152\b") { $p } else { $null }
@@ -736,6 +882,8 @@ connection:
   Shot "tab2-active"
 
   # command bar sends to focused tab 2 only
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 150
   Combo @($VK.Ctrl) ([byte][char]'L')
   Start-Sleep -Milliseconds 250
   Send-Text "set T=TAB2M"
@@ -813,6 +961,59 @@ connection:
   Check ($sidebarOpened.focused_session_id -eq $sidebarSid) "sidebar-opened session is focused"
   Start-Sleep -Milliseconds 300
   Shot "sidebar-opened"
+
+  # In-place reconnect from the status bar: same session id, old output kept.
+  Write-Host "[gui-e2e] 8b-reconnect. status bar reconnect preserves session id and history"
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 150
+  Type-Ascii "set R=RECONN"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 300
+  Type-Ascii "echo %R%_A7"
+  Key $VK.Enter
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sidebarSid, "--text", "RECONN_A7", "--timeout-ms", "1000", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "reconnect pre-marker" | Out-Null
+  Type-Ascii "exit"
+  Key $VK.Enter
+  $disc = Wait-Until {
+    $s = Get-Sessions
+    $hit = $s.data | Where-Object { $_.id -eq $sidebarSid -and $_.state -eq "Disconnected" }
+    if ($hit) { $s } else { $null }
+  } 10000 "session disconnected after exit"
+  Check ([bool]($disc.data | Where-Object { $_.id -eq $sidebarSid })) "local process exit shows Disconnected (session kept)"
+  Start-Sleep -Milliseconds 400
+  Shot "status-disconnected"
+  # Right-click menu offers 重新连接 while disconnected.
+  Click-Rel 620 320 1
+  Start-Sleep -Milliseconds 300
+  Shot "term-menu-disconnected"
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 250
+  # Status bar reconnect button: 12 + status(52) + gap(8) + half button(~44) = +116.
+  $reconnectX = 240 + 116
+  Click-Rel $reconnectX ($script:Height - 14)
+  $reconnected = Wait-Until {
+    $s = Get-Sessions
+    $hit = $s.data | Where-Object { $_.id -eq $sidebarSid -and $_.state -eq "Connected" }
+    if ($hit) { $s } else { $null }
+  } 12000 "session reconnected in place"
+  Check ($reconnected.data.Count -eq 1) "reconnect did not create a new session/tab"
+  Check ($reconnected.data[0].id -eq $sidebarSid) "reconnect kept the same session id $sidebarSid"
+  Start-Sleep -Milliseconds 500
+  Shot "status-reconnected"
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 150
+  Type-Ascii "echo AFTER_RECONNECT_9e"
+  Key $VK.Enter
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sidebarSid, "--text", "AFTER_RECONNECT_9e", "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "post-reconnect output" | Out-Null
+  $recSnap = Invoke-Cli @("session", "snapshot", $sidebarSid)
+  Check ($recSnap.data.text -match "RECONN_A7") "reconnect preserved previous terminal output"
+  Check ($recSnap.data.text -match "AFTER_RECONNECT_9e") "reconnected shell accepts input/output"
+  Pass "status bar reconnect reuses session id and keeps scrollback"
+
   Combo @($VK.Ctrl) ([byte][char]'W')
   $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "sidebar session closed"
   Pass "sidebar-opened session closed with Ctrl+W"

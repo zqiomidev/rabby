@@ -412,7 +412,7 @@ Windows 上通过：
 
 - 保留输出快照，避免用户丢失上下文。
 
-- 本地 PTY 与 WSL 无传输重连：进程退出即 `Closed`，由用户显式重建 Session。
+- 本地 PTY 与 WSL 无自动传输重连：进程退出进入 `Disconnected`（会话/终端模型/滚动历史保留，可再次手动重试），由用户显式重建或调用 `session.reconnect` 原地重连（保留同一 session id/标签/输出）。
 
 ### 10.2 清理
 

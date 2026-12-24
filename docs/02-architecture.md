@@ -107,7 +107,7 @@ GPUI 进程，负责：
 - 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、单实例锁、等 socket 就绪），已运行则直连；GUI 关闭不停止 Core/Session。
 - **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。
 
-- 会话标签、侧栏、状态栏、底部命令栏（侧栏与底部命令栏支持拖拽调整大小）；水平/垂直分屏暂缓。
+- 会话标签、侧栏、底部命令栏（悬浮卡片）与会话状态栏（侧栏与底部命令栏支持拖拽调整大小；状态栏显示活动会话连接状态/重新连接/录制开关/IO 统计）；水平/垂直分屏暂缓。
 
 - Profile 编辑器。
 
@@ -252,7 +252,10 @@ GUI **不持有**：
       Disconnected --> Reconnecting
       Reconnecting --> Connected
       Reconnecting --> Failed
+      Failed --> Reconnecting
       Connected --> Closed
+      Disconnected --> Closed
+      Reconnecting --> Closed
       Failed --> Closed
       Closed --> [*]
   ```
@@ -263,19 +266,20 @@ GUI **不持有**：
 | --- | --- |
 | `Starting` | 正在解析秘密、建立连接、启动 PTY |
 | `Connected` | 已建立传输，可以输入输出 |
-| `Disconnected` | 曾连接但当前不可用 |
-| `Reconnecting` | 按 Profile 的退避策略重连 |
-| `Failed` | 不可恢复或重试耗尽 |
-| `Closed` | 用户主动关闭或进程退出 |
+| `Disconnected` | 曾连接但当前不可用（会话/终端历史保留，可手动重连） |
+| `Reconnecting` | 正在自动（退避）或手动重连 |
+| `Failed` | 不可恢复或重试耗尽；会话与历史保留，可再次手动重试 |
+| `Closed` | 用户主动关闭或 Core 退出时关闭所有会话 |
 
-**两种“重连”必须区分，不可混用**：
+**三种“重连”必须区分，不可混用**：
 
 | 类型 | 参与方 | 触发 | 恢复机制 |
 | --- | --- | --- | --- |
 | 客户端重连 | GUI/CLI ↔ Core | 客户端进程退出/网络断开后重启 | 按 `last_seq + 1` 补事件，落后过多则请求完整 snapshot；Session 与 PTY 不受影响 |
 | 传输重连 | Core ↔ SSH/串口/Telnet | 远端断线或设备故障 | 按 `runtime.reconnect` 指数退避重建连接；仅适用于有独立传输层的适配器 |
+| 会话重连（手动） | GUI/CLI/MCP → Core → Transport | 用户点击“重新连接” / `session.reconnect` / `session_reconnect` | 同一 session id/actor 内重建传输连接，保留终端模型、滚动历史与 `seq`；适用于 Local/SSH/WSL/Serial/Telnet；并发/重复请求合并为一次尝试；失败进入 `Failed` 并可再次重试；重连/失败错误不含秘密 |
 
-本地 PTY 没有独立传输层：进程存活即 `Connected`，进程退出即 `Closed`，不适用 `Reconnecting`。GUI 重连只走客户端重连路径，不得重建本地 Shell。
+本地 PTY 与 WSL 没有自动传输重连：进程退出进入 `Disconnected`（不再直接销毁会话），可由 `session.reconnect` 手动重建（保留历史）；`runtime.reconnect` 仅控制 SSH/Serial/Telnet 的自动退避。GUI/CLI 与 Core 之间的客户端重连仍走 `last_seq` + snapshot 路径，不得重建本地 Shell。
 
 ### 4.2 Terminal Actor
 
@@ -364,6 +368,9 @@ GUI **不持有**：
 | `session.resize` | 修改 rows/cols/pixel size |
 | `session.subscribe` | 订阅终端 delta 与状态事件 |
 | `session.snapshot` | 请求可见网格与滚动历史 |
+| `session.reconnect` | 同会话原地重连（保留 session id/输出/滚动历史；Local/SSH/WSL/Serial/Telnet；重复请求合并；失败可重试） |
+| `session.stats` | 查询会话输入/输出/控制/带外计数（不含内容或秘密） |
+| `session.logging` | 查询或实时开关会话日志录制（安全日志目录；不记录秘密/默认不记录输入） |
 | `command.run` | 按 Profile 展开快速命令模板并写入 Session（Agent 自动化主入口） |
 
 **Agent 输入契约**：大模型 Agent 不经过 GUI 自由输入框，而是通过外部 MCP Host 连接本产品的 **MCP Server**（或脚本直接使用 CLI）调用 Core 的 `session.input` / `command.run`。CLI 与 MCP Server 共用 `core-client` 共享操作层，因此：
@@ -502,7 +509,7 @@ GUI **不持有**：
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。
 
-- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `13-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。
+- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `13-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
 

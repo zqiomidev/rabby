@@ -34,7 +34,15 @@ impl GuiApp {
             }
             DragKind::BottomBarResize => {
                 let vh = self.viewport.1;
-                let height = (vh - f32::from(pos.y)).round().max(0.0) as u32;
+                // Card top = vh - status_bar - bottom_gap - card_height.
+                let status_h = if self.status_bar_visible() {
+                    dotterm_ui_kit::layout::STATUS_BAR_HEIGHT as f32
+                } else {
+                    0.0
+                };
+                let height = (vh - status_h - super::BOTTOM_CARD_GAP - f32::from(pos.y))
+                    .round()
+                    .max(0.0) as u32;
                 self.settings.layout.set_bottom_bar_height(height);
                 self.sync_command_rows(cx);
                 self.mark_settings_dirty();
@@ -113,6 +121,7 @@ impl GuiApp {
             .flex_col()
             .bg(p.bg_terminal)
             .on_mouse_down(MouseButton::Left, cx.listener(GuiApp::on_terminal_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(GuiApp::on_terminal_right_click))
             .on_mouse_move(cx.listener(GuiApp::on_terminal_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(GuiApp::on_terminal_mouse_up))
             .on_scroll(cx.listener(GuiApp::on_terminal_scroll_wheel))
@@ -146,8 +155,69 @@ impl GuiApp {
                 Some(err) if state == SessionState::Failed => format!("{label}：{err}"),
                 _ => label.to_string(),
             };
-            let retry_id = profile_id.clone();
+            let retry_id = session_id.to_string();
             let edit_id = profile_id.clone();
+            let can_retry = matches!(state, SessionState::Disconnected | SessionState::Failed);
+            let mut banner = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .bg(p.bg_elevated)
+                .border_1()
+                .border_color(color)
+                .shadow_md()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(color))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(banner_text)),
+                );
+            if can_retry {
+                // In-place reconnect keeps the same session id/tab/history.
+                banner = banner.child(
+                    div()
+                        .id("session-retry")
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .bg(p.accent)
+                        .text_color(p.text_inverse)
+                        .text_size(px(13.))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.reconnect_session(&retry_id.clone(), cx);
+                        }))
+                        .child(super::icons::icon("rotate", 14.0, p.text_inverse))
+                        .child(SharedString::from("重新连接")),
+                );
+            }
+            banner = banner.child(
+                div()
+                    .id("session-edit-profile")
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(p.border_default)
+                    .bg(p.bg_surface)
+                    .text_color(p.text_secondary)
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.bg_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.open_profile_editor(&edit_id.clone(), cx);
+                    }))
+                    .child(SharedString::from("编辑")),
+            );
             overlays.push(
                 div()
                     .absolute()
@@ -156,61 +226,7 @@ impl GuiApp {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(12.))
-                            .py(px(6.))
-                            .rounded(px(8.))
-                            .bg(p.bg_elevated)
-                            .border_1()
-                            .border_color(color)
-                            .shadow_md()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(color))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from(banner_text)),
-                            )
-                            .child(
-                                div()
-                                    .id("session-retry")
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(5.))
-                                    .bg(p.accent)
-                                    .text_color(p.text_inverse)
-                                    .text_size(px(13.))
-                                    .cursor_pointer()
-                                    .hover(|s| s.opacity(0.9))
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                        this.open_session_for_profile(&retry_id.clone(), cx);
-                                    }))
-                                    .child(SharedString::from("重试")),
-                            )
-                            .child(
-                                div()
-                                    .id("session-edit-profile")
-                                    .px(px(8.))
-                                    .py(px(3.))
-                                    .rounded(px(5.))
-                                    .border_1()
-                                    .border_color(p.border_default)
-                                    .bg(p.bg_surface)
-                                    .text_color(p.text_secondary)
-                                    .text_size(px(13.))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(p.bg_hover))
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                        this.open_profile_editor(&edit_id.clone(), cx);
-                                    }))
-                                    .child(SharedString::from("编辑")),
-                            ),
-                    )
+                    .child(banner)
                     .into_any_element(),
             );
         }
@@ -573,6 +589,8 @@ impl Render for GuiApp {
         // P0: declare the visible session before drawing; newly visible
         // sessions request a catch-up snapshot.
         self.sync_visible_sessions(cx);
+        // Status bar I/O stats: poll the active session (~1s cadence).
+        self.poll_active_session_stats();
         let metrics = self.measure_metrics(window);
         let vp = window.viewport_size();
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
@@ -597,6 +615,11 @@ impl Render for GuiApp {
         } else {
             None
         };
+        let status_bar = if self.status_bar_visible() {
+            Some(self.render_status_bar(cx))
+        } else {
+            None
+        };
         let picker = if self.profile_picker_open {
             Some(self.render_picker_overlay(cx))
         } else {
@@ -604,12 +627,13 @@ impl Render for GuiApp {
         };
         let menu = self.render_sidebar_menu(cx);
         let bottom_menu = self.render_bottom_menu(cx);
+        let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let root_focus = self.root_focus.clone();
 
-        // Sidebar spans the full content height; the bottom command bar lives
-        // inside the right (main) column so it never covers/underlaps the
-        // sidebar and shrinks automatically when the sidebar is shown.
+        // Right main column: terminal body + floating command-bar card +
+        // bottom session status bar (status bar stays when the bar is hidden).
+        // Sidebar spans the full content height and is never covered.
         let right = div()
             .flex()
             .flex_1()
@@ -617,7 +641,8 @@ impl Render for GuiApp {
             .min_w(px(0.))
             .flex_col()
             .child(main)
-            .children(bottom);
+            .children(bottom)
+            .children(status_bar);
         let middle = div()
             .flex()
             .flex_1()
@@ -658,6 +683,6 @@ impl Render for GuiApp {
                 .track_focus(&handle)
                 .capture_key_down(cx.listener(GuiApp::on_global_key_down));
         }
-        root.children(picker).children(menu).children(bottom_menu).children(notice)
+        root.children(picker).children(menu).children(bottom_menu).children(term_menu).children(notice)
     }
 }

@@ -1,6 +1,6 @@
-//! Tabby-style frameless top bar: numbered tabs (index | name), overflow,
-//! connection selector (`+`), sidebar/bottom-bar toggles, global config gear and
-//! custom Windows caption buttons. Acts as the window title bar.
+//! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
+//! overflow, connection selector (`+`), sidebar/bottom-bar toggles, global
+//! config gear and custom Windows caption buttons. Acts as the window title bar.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, Context, Div, InteractiveElement as _,
@@ -84,6 +84,8 @@ impl GuiApp {
         let max_visible = TabBarState::max_visible_tabs(avail, layout::TAB_WIDTH as f32);
         let (visible_idx, hidden_idx) = self.tab_bar.overflow_split(max_visible);
 
+        // Tabs show only the colored shell badge + session/profile name
+        // (no numeric index/count prefix).
         let tabs_data: Vec<(usize, String, String, String, bool, super::profile_icons::ShellIconKind)> = self
             .tab_bar
             .tabs
@@ -110,7 +112,7 @@ impl GuiApp {
                     })
                     .unwrap_or(super::profile_icons::ShellIconKind::Local);
                 (
-                    idx + 1,
+                    idx,
                     tab.session_id.clone(),
                     tab.name.clone(),
                     tab.connection_badge().to_string(),
@@ -122,7 +124,7 @@ impl GuiApp {
 
         let mut tab_elements: Vec<AnyElement> = Vec::new();
         for idx in visible_idx {
-            let Some((number, session_id, name, badge_label, active, icon_kind)) = tabs_data.get(idx).cloned()
+            let Some((_idx, session_id, name, badge_label, active, icon_kind)) = tabs_data.get(idx).cloned()
             else {
                 continue;
             };
@@ -168,19 +170,6 @@ impl GuiApp {
                         cx.notify();
                     }
                 }))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(number.to_string())),
-                )
-                .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(12.))
-                        .flex_shrink_0()
-                        .bg(p.border_default),
-                )
                 .child(shell_badge(icon_kind, 15.0))
                 .child(
                     div()
@@ -220,10 +209,9 @@ impl GuiApp {
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
 
-        // Editor tab (same numbered style; YAML only).
+        // Editor tab (compact badge-less: name only; YAML only).
         if let Some(editor) = &self.editor {
             let active = self.show_editor;
-            let number = self.tab_bar.tabs.len() + 1;
             let label = editor
                 .id
                 .rsplit('/')
@@ -260,13 +248,6 @@ impl GuiApp {
                     this.refresh_theme(cx);
                     cx.notify();
                 }))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(number.to_string())),
-                )
-                .child(div().w(px(1.)).h(px(12.)).flex_shrink_0().bg(p.border_default))
                 .child(
                     div()
                         .flex_1()
@@ -330,7 +311,7 @@ impl GuiApp {
         let overflow_popup = if self.overflow_open && hidden_count > 0 {
             let mut rows: Vec<AnyElement> = Vec::new();
             for idx in hidden_idx.iter().copied() {
-                let Some((number, session_id, name, _badge, active, _icon_kind)) = tabs_data.get(idx).cloned()
+                let Some((_idx, session_id, name, _badge, active, _icon_kind)) = tabs_data.get(idx).cloned()
                 else {
                     continue;
                 };
@@ -351,13 +332,6 @@ impl GuiApp {
                             this.overflow_open = false;
                             this.on_tab_click(click_id.clone(), window, cx);
                         }))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(p.text_muted)
-                                .child(SharedString::from(number.to_string())),
-                        )
-                        .child(div().w(px(1.)).h(px(12.)).bg(p.border_default))
                         .child(
                             div()
                                 .flex_1()

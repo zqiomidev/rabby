@@ -788,7 +788,8 @@ pub struct WorkspaceConfig {
     pub restore_layout: bool,
     #[serde(default)]
     pub sidebar_width: Option<u32>,
-    #[serde(default)]
+    /// Whether the sidebar starts collapsed/hidden (default true).
+    #[serde(default = "default_sidebar_collapsed")]
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub bottom_bar_height: Option<u32>,
@@ -800,6 +801,10 @@ pub struct WorkspaceConfig {
     /// Profile ids of GUI sessions to restore/reconnect on startup.
     #[serde(default)]
     pub open_profiles: Vec<String>,
+}
+
+fn default_sidebar_collapsed() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

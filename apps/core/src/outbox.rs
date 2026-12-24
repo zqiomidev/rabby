@@ -239,6 +239,7 @@ mod tests {
             state: dotterm_protocol::SessionState::Connected,
             connection_type: dotterm_protocol::ConnectionType::Local,
             profile_revision: 1,
+            recording: false,
         }), Some(&visible));
         // Legacy clients (None) still get every delta.
         let legacy = ClientOutbox::new(8, Arc::new(MetricsStore::new()));

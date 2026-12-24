@@ -47,6 +47,9 @@ pub const CAPABILITIES: &[&str] = &[
     "profile.watch",
     "session.input",
     "session.focus",
+    "session.reconnect",
+    "session.stats",
+    "session.logging",
     "session.subscribe",
     "session.visible",
     "session.snapshot.slice",
@@ -360,6 +363,33 @@ impl CoreState {
                     Err(e) => rpc_err(e),
                 }
             }
+            Request::SessionReconnect { session_id } => {
+                match self.supervisor.reconnect(&session_id).await {
+                    Ok(session) => {
+                        info!(
+                            session = %session.id,
+                            profile = %session.profile_id,
+                            state = ?session.state,
+                            "session reconnect requested"
+                        );
+                        Response::SessionReconnect { accepted: true, session }
+                    }
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::SessionStats { session_id } => match self.supervisor.stats(&session_id).await {
+                Ok(stats) => Response::SessionStats { session_id, stats },
+                Err(e) => rpc_err(e),
+            },
+            Request::SessionLogging { session_id, enabled } => {
+                match self.session_logging(&session_id, enabled).await {
+                    Ok(recording) => {
+                        info!(session = %session_id, recording, "session logging updated");
+                        Response::SessionLogging { session_id, recording }
+                    }
+                    Err(response) => response,
+                }
+            }
             Request::SessionSubscribe { session_id, last_seq } => {
                 if last_seq == 0 {
                     return match self.supervisor.snapshot(&session_id).await {
@@ -432,40 +462,99 @@ impl CoreState {
         }
     }
 
-    /// Build a [`ReconnectSetup`] for adapters with an independent transport
-    /// layer (SSH / Serial / Telnet) from the resolved Profile's
-    /// `runtime.reconnect` section. Returns `None` when reconnect is disabled.
+    /// Build a manual-only reconnect setup (local PTY / WSL): the connect
+    /// factory supports `session.reconnect`, while automatic transport retry is
+    /// disabled regardless of `runtime.reconnect`.
+    fn manual_reconnect_setup(
+        make: impl Fn() -> IoConnectFuture + Send + Sync + 'static,
+    ) -> ReconnectSetup {
+        ReconnectSetup {
+            policy: ReconnectPolicy::disabled(),
+            factory: Arc::new(make),
+        }
+    }
+
+    /// Build a [`ReconnectSetup`] for any adapter. All sessions keep a connect
+    /// factory so `session.reconnect` works for local PTY, WSL, SSH, Serial and
+    /// Telnet; automatic transport reconnect still follows `runtime.reconnect`.
     fn reconnect_setup(
         profile: &dotterm_profile::Profile,
         make: impl Fn() -> IoConnectFuture + Send + Sync + 'static,
-    ) -> Option<ReconnectSetup> {
+    ) -> ReconnectSetup {
         let cfg = profile.runtime.as_ref().and_then(|r| r.reconnect.as_ref());
-        let policy = ReconnectPolicy::from_config(cfg);
-        if !policy.enabled {
-            return None;
-        }
-        Some(ReconnectSetup {
-            policy,
+        ReconnectSetup {
+            policy: ReconnectPolicy::from_config(cfg),
             factory: Arc::new(make),
-        })
+        }
     }
 
     /// Resolve the effective session log configuration for a terminal Profile:
     /// `global.logging` + `global.logging.sessions` overlaid with the Profile's
-    /// `runtime.logging` (docs/13 §4). Returns `None` when disabled (default).
-    fn session_log_config(&self, profile: &dotterm_profile::Profile) -> Option<dotterm_logging::ResolvedSessionLog> {
+    /// `runtime.logging` (docs/13 §4). `force_enabled` is used by the live
+    /// status-bar recording toggle: it enables output recording with input
+    /// recording forced off (never capture typed secrets).
+    fn resolve_session_log(
+        &self,
+        profile: Option<&dotterm_profile::Profile>,
+        force_enabled: bool,
+    ) -> dotterm_logging::ResolvedSessionLog {
         let global_logging = self
             .store
             .resolve("global")
             .ok()
             .and_then(|resolved| resolved.profile.logging)
             .unwrap_or_default();
-        let terminal_override = profile.runtime.as_ref().and_then(|r| r.logging.as_ref());
-        let resolved = global_logging.resolve_session_log(terminal_override);
+        let terminal_override = profile.and_then(|p| p.runtime.as_ref().and_then(|r| r.logging.as_ref()));
+        let mut resolved = global_logging.resolve_session_log(terminal_override);
+        if force_enabled {
+            resolved.enabled = true;
+            resolved.output = true;
+            resolved.input = false;
+        }
+        resolved
+    }
+
+    fn session_log_config(&self, profile: &dotterm_profile::Profile) -> Option<dotterm_logging::ResolvedSessionLog> {
+        let resolved = self.resolve_session_log(Some(profile), false);
         if resolved.enabled {
             Some(resolved)
         } else {
             None
+        }
+    }
+
+    async fn session_logging(
+        self: &Arc<Self>,
+        session_id: &str,
+        enabled: Option<bool>,
+    ) -> Result<bool, Response> {
+        let Some(info) = self.supervisor.get_info(session_id) else {
+            return Err(rpc_err(dotterm_session::SessionError::NotFound(session_id.to_string())));
+        };
+        match enabled {
+            None => self
+                .supervisor
+                .logging_status(session_id)
+                .await
+                .map_err(rpc_err),
+            Some(flag) => {
+                let profile = if flag {
+                    self.store.resolve(&info.profile_id).ok().map(|r| r.profile)
+                } else {
+                    None
+                };
+                if flag && profile.is_none() {
+                    return Err(error(
+                        "not_found",
+                        format!("profile '{}' not found", info.profile_id),
+                    ));
+                }
+                let config = self.resolve_session_log(profile.as_ref(), flag);
+                self.supervisor
+                    .set_logging(session_id, flag, &info.profile_id, config)
+                    .await
+                    .map_err(rpc_err)
+            }
         }
     }
 
@@ -476,6 +565,17 @@ impl CoreState {
         };
         let revision = self.profile_revision(profile_id);
         let session_log = self.session_log_config(profile);
+        let reconnect = {
+            let spec = spec.clone();
+            Self::manual_reconnect_setup(move || {
+                let spec = spec.clone();
+                Box::pin(async move {
+                    LocalPtyAdapter::spawn(&spec)
+                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
+                        .map_err(std::io::Error::other)
+                }) as IoConnectFuture
+            })
+        };
         let info = match self.supervisor.create_with_logging(
             profile_id,
             ConnectionType::Local,
@@ -485,7 +585,7 @@ impl CoreState {
             )),
             80,
             24,
-            None,
+            Some(reconnect),
             session_log,
         ) {
             Ok(i) => i,
@@ -542,13 +642,29 @@ impl CoreState {
             }
         };
         let revision = self.profile_revision(profile_id);
-        let info = match self.supervisor.create(
+        let session_log = self.session_log_config(profile);
+        let reconnect = {
+            let spec = spec.clone();
+            Self::manual_reconnect_setup(move || {
+                let spec = spec.clone();
+                Box::pin(async move {
+                    tokio::task::spawn_blocking(move || WslAdapter::spawn(&spec))
+                        .await
+                        .map_err(std::io::Error::other)?
+                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
+                        .map_err(std::io::Error::other)
+                }) as IoConnectFuture
+            })
+        };
+        let info = match self.supervisor.create_with_logging(
             profile_id,
             ConnectionType::Wsl,
             revision,
             || Ok(Box::new(adapter)),
             80,
             24,
+            Some(reconnect),
+            session_log,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -615,7 +731,7 @@ impl CoreState {
             || Ok(Box::new(adapter)),
             80,
             24,
-            reconnect,
+            Some(reconnect),
             session_log,
         ) {
             Ok(i) => i,
@@ -677,7 +793,7 @@ impl CoreState {
             || Ok(Box::new(adapter)),
             80,
             24,
-            reconnect,
+            Some(reconnect),
             session_log,
         ) {
             Ok(i) => i,
@@ -732,7 +848,7 @@ impl CoreState {
             || Ok(Box::new(adapter)),
             80,
             24,
-            reconnect,
+            Some(reconnect),
             session_log,
         ) {
             Ok(i) => i,
@@ -830,6 +946,8 @@ fn rpc_err<E: std::fmt::Display>(e: E) -> Response {
         "not_found"
     } else if text.contains("not connected") {
         "session_not_connected"
+    } else if text.contains("logging error") {
+        "session_log_error"
     } else if text.contains("read-only") {
         "builtin_read_only"
     } else if text.contains("extends") || text.contains("cyclic") {
@@ -1517,11 +1635,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_session_process_exit_reports_closed_not_reconnecting() {
+    async fn local_session_process_exit_disconnects_and_reconnects_in_place() {
         #[cfg(windows)]
-        let (program, args) = ("cmd.exe", "args: [\"/C\", \"exit 0\"]");
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
         #[cfg(not(windows))]
-        let (program, args) = ("/bin/sh", "args: [\"-c\", \"exit 0\"]");
+        let (program, args) = ("/bin/sh", "args: []");
         let yaml = format!(
             "schema_version: 1\nid: local-exit\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\nruntime:\n  reconnect:\n    enabled: true\n    max_retries: 5\n    initial_backoff_ms: 20\n    max_backoff_ms: 40\n"
         );
@@ -1531,23 +1649,256 @@ mod tests {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
         };
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        assert!(!info.recording, "recording is off by default");
+        let send = |text: String| {
+            let state = Arc::clone(&state);
+            let sid = info.id.clone();
+            async move {
+                match call(
+                    &state,
+                    Request::SessionInput {
+                        session_id: sid.clone(),
+                        target: Target::Session(sid),
+                        data_base64: BASE64.encode(text.as_bytes()),
+                        source: ClientSource::Cli,
+                    },
+                )
+                .await
+                {
+                    Response::Ok => {}
+                    other => panic!("unexpected input response: {other:?}"),
+                }
+            }
+        };
+        let wait_text = |needle: &'static str| {
+            let state = Arc::clone(&state);
+            let sid = info.id.clone();
+            async move {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+                loop {
+                    let snap = state.supervisor.snapshot(&sid).await.unwrap();
+                    if snapshot_text(&snap).contains(needle) {
+                        break;
+                    }
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "text '{needle}' never appeared; screen: {}",
+                        snapshot_text(&snap)
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                }
+            }
+        };
+        send("echo FIRST_MARKER_1\r".into()).await;
+        wait_text("FIRST_MARKER_1").await;
+
+        // Stats count real I/O bytes and never leak contents.
+        match call(&state, Request::SessionStats { session_id: info.id.clone() }).await {
+            Response::SessionStats { stats, .. } => {
+                assert!(stats.output_bytes > 0, "{stats:?}");
+                assert!(stats.input_bytes > 0, "{stats:?}");
+            }
+            other => panic!("unexpected stats response: {other:?}"),
+        }
+
+        // Local PTY process exit becomes Disconnected (never Reconnecting or
+        // Closed) so the session stays retryable while keeping its id/history.
+        send("exit\r".into()).await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         loop {
             let cur = state.supervisor.get_info(&info.id).unwrap().state;
-            if cur == dotterm_protocol::SessionState::Closed {
+            if cur == dotterm_protocol::SessionState::Disconnected {
                 break;
             }
-            assert_ne!(cur, dotterm_protocol::SessionState::Reconnecting, "local PTY must not reconnect");
+            assert_ne!(
+                cur,
+                dotterm_protocol::SessionState::Reconnecting,
+                "local PTY must not auto-reconnect even with runtime.reconnect.enabled"
+            );
+            assert_ne!(cur, dotterm_protocol::SessionState::Closed, "local session must stay retryable");
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "local session did not reach Closed (state={cur:?})"
+                "local session did not reach Disconnected (state={cur:?})"
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        assert_eq!(state.supervisor.get_info(&info.id).unwrap().state, dotterm_protocol::SessionState::Closed);
+
+        // Explicit reconnect keeps the same session id and reopens the shell.
+        let first = match call(&state, Request::SessionReconnect { session_id: info.id.clone() }).await {
+            Response::SessionReconnect { accepted, session } => {
+                assert!(accepted);
+                assert_eq!(session.id, info.id);
+                session
+            }
+            other => panic!("unexpected reconnect response: {other:?}"),
+        };
+        assert_ne!(first.state, dotterm_protocol::SessionState::Closed);
+        // A duplicate click while reconnecting/connected is coalesced.
+        let second = call(&state, Request::SessionReconnect { session_id: info.id.clone() }).await;
+        assert!(matches!(second, Response::SessionReconnect { accepted: true, .. }));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let cur = state.supervisor.get_info(&info.id).unwrap().state;
+            if cur == dotterm_protocol::SessionState::Connected {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "local session did not reconnect (state={cur:?})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(state.supervisor.session_count(), 1, "reconnect must not create a new session");
+        send("echo SECOND_MARKER_2\r".into()).await;
+        wait_text("FIRST_MARKER_1").await;
+        wait_text("SECOND_MARKER_2").await;
+
+        // Unknown session reports structured not_found.
+        match call(&state, Request::SessionReconnect { session_id: "s-missing".into() }).await {
+            Response::Error { code, .. } => assert_eq!(code, "not_found"),
+            other => panic!("unexpected reconnect error response: {other:?}"),
+        }
         let response = call(&state, Request::SessionClose { session_id: info.id }).await;
         assert!(matches!(response, Response::Ok));
         assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_logging_toggle_and_default_on_flag_record_output() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let yaml = format!(
+            "schema_version: 1\nid: local-log\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let logs = tempfile::tempdir().unwrap();
+        let log_dir = logs.path().display().to_string().replace('\\', "/");
+        let global = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
+        );
+        let (_dir, state) = core_state(&[("global.yaml", global.as_str()), ("local-log.yaml", yaml.as_str())]);
+        let info = match call(&state, Request::SessionOpen { profile_id: "local-log".into() }).await {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(!info.recording, "default config has recording off");
+        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: None }).await {
+            Response::SessionLogging { recording: false, .. } => {}
+            other => panic!("unexpected logging query: {other:?}"),
+        }
+        // Toggle live recording on through the same RPC the GUI status bar uses.
+        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: Some(true) }).await {
+            Response::SessionLogging { recording: true, .. } => {}
+            other => panic!("unexpected logging enable: {other:?}"),
+        }
+        match call(&state, Request::SessionList).await {
+            Response::Sessions(list) => {
+                let s = list.iter().find(|s| s.id == info.id).unwrap();
+                assert!(s.recording, "SessionInfo must reflect live recording state");
+            }
+            other => panic!("unexpected session list: {other:?}"),
+        }
+        let marker = "LOG_RECORD_MARKER_ABC";
+        let _ = call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(format!("echo {marker}\r").as_bytes()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains(marker) {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "marker never rendered");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: Some(false) }).await {
+            Response::SessionLogging { recording: false, .. } => {}
+            other => panic!("unexpected logging disable: {other:?}"),
+        }
+        call(&state, Request::SessionClose { session_id: info.id.clone() }).await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            let contents: Vec<String> = std::fs::read_dir(logs.path())
+                .map(|rd| {
+                    rd.flatten()
+                        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if contents.iter().any(|c| c.contains(marker)) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "manual recording did not write marker into {log_dir}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+
+        // Persistent default-on flag (`global.logging.sessions.enabled: true`):
+        // a new session starts recording automatically and reports it.
+        let logs2 = tempfile::tempdir().unwrap();
+        let log_dir2 = logs2.path().display().to_string().replace('\\', "/");
+        let global_on = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir2}'\n    format: text\n"
+        );
+        let (_dir2, state2) = core_state(&[("global.yaml", global_on.as_str()), ("local-log.yaml", yaml.as_str())]);
+        let info2 = match call(&state2, Request::SessionOpen { profile_id: "local-log".into() }).await {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(info2.recording, "default-on flag must start recording on open");
+        match call(&state2, Request::SessionLogging { session_id: info2.id.clone(), enabled: None }).await {
+            Response::SessionLogging { recording: true, .. } => {}
+            other => panic!("unexpected default-on logging query: {other:?}"),
+        }
+        let marker2 = "DEFAULT_ON_MARKER_XYZ";
+        let _ = call(
+            &state2,
+            Request::SessionInput {
+                session_id: info2.id.clone(),
+                target: Target::Session(info2.id.clone()),
+                data_base64: BASE64.encode(format!("echo {marker2}\r").as_bytes()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let snap = state2.supervisor.snapshot(&info2.id).await.unwrap();
+            if snapshot_text(&snap).contains(marker2) {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "default-on marker never rendered");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        call(&state2, Request::SessionClose { session_id: info2.id.clone() }).await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            let contents: Vec<String> = std::fs::read_dir(logs2.path())
+                .map(|rd| {
+                    rd.flatten()
+                        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if contents.iter().any(|c| c.contains(marker2)) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "default-on recording did not write marker into {log_dir2}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
     }
 
     #[tokio::test]
@@ -1673,6 +2024,7 @@ mod tests {
                     state: dotterm_protocol::SessionState::Connected,
                     connection_type: ConnectionType::Telnet,
                     profile_revision: 1,
+                    recording: false,
                 },
                 dotterm_protocol::SessionInfo {
                     id: "s-old-2".into(),
@@ -1680,6 +2032,7 @@ mod tests {
                     state: dotterm_protocol::SessionState::Connected,
                     connection_type: ConnectionType::Local,
                     profile_revision: 1,
+                    recording: false,
                 },
                 dotterm_protocol::SessionInfo {
                     id: "s-old-3".into(),
@@ -1687,6 +2040,7 @@ mod tests {
                     state: dotterm_protocol::SessionState::Connected,
                     connection_type: ConnectionType::Ssh,
                     profile_revision: 1,
+                    recording: false,
                 },
             ]))
             .unwrap();

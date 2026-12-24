@@ -414,7 +414,7 @@ pub fn patch_global_theme(yaml: &str, theme: &str) -> String {
 /// `global` Profile does not exist yet.
 pub fn global_template_with_theme(theme: &str) -> String {
     format!(
-        "schema_version: 1\nid: global\nkind: global\napp:\n  theme: {}\nworkspace:\n  restore_layout: true\n  sidebar_width: {}\n  sidebar_collapsed: false\n  bottom_bar_height: {}\n  bottom_bar_hidden: false\n",
+        "schema_version: 1\nid: global\nkind: global\napp:\n  theme: {}\nworkspace:\n  restore_layout: true\n  sidebar_width: {}\n  sidebar_collapsed: true\n  bottom_bar_height: {}\n  bottom_bar_hidden: false\n",
         theme,
         layout::SIDEBAR_WIDTH,
         layout::BOTTOM_BAR_DEFAULT_HEIGHT
@@ -471,7 +471,7 @@ keymap:
         assert!(s.ligatures);
         assert_eq!(s.layout.sidebar_width, 240);
         assert_eq!(s.layout.bottom_bar_height, 96);
-        assert!(!s.layout.sidebar_collapsed);
+        assert!(s.layout.sidebar_collapsed, "missing sidebar_collapsed defaults to collapsed");
         assert!(!s.layout.bottom_bar_hidden);
         assert!(s.restore_layout);
         assert_eq!(s.status_bar_fields, vec!["profile", "shell"]);
@@ -504,6 +504,7 @@ keymap:
         );
         assert_eq!(parsed.layout.sidebar_width, 240);
         assert_eq!(parsed.layout.bottom_bar_height, 152);
+        assert!(parsed.layout.sidebar_collapsed, "restore_layout:false uses default collapsed sidebar");
         // Ligatures are opt-out via app.font.ligatures.
         let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
         assert!(!no_liga.ligatures);
@@ -595,7 +596,8 @@ keymap:
         assert_eq!(parsed.layout.sidebar_width, 200);
         assert_eq!(parsed.layout.bottom_bar_height, 152);
         assert!(!parsed.layout.bottom_bar_hidden);
-        assert!(patched.contains("sidebar_collapsed: false"));
+        assert!(parsed.layout.sidebar_collapsed);
+        assert!(patched.contains("sidebar_collapsed: true"));
         assert!(patched.contains("bottom_bar_hidden: false"));
         assert!(patched.contains("other:\n  x: 1"));
     }

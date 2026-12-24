@@ -94,20 +94,49 @@ mod tests {
         // No permanent shortcut strings in chrome (tooltips/menus keep them).
         assert!(!bottom.contains("Ctrl+Shift+P 选择"));
         assert!(!topbar.contains("Ctrl+Shift+P") || topbar.contains("tooltip") || topbar.contains("icon_button"));
-        // Sidebar rows no longer render the type badge / second id-status line,
+        // Sidebar rows no longer render the type badge / status dot/status line,
         // and the search box + old controls are gone.
         assert!(!sidebar.contains("row.badge.clone(), p.bg_elevated"));
         assert!(!sidebar.contains("status_text"));
+        assert!(!sidebar.contains("status_dot"));
+        assert!(!sidebar.contains("status_label"));
         assert!(!sidebar.contains("搜索"));
         assert!(!sidebar.contains("sidebar-expand"));
+        // Tabs no longer render a numeric index / count prefix.
+        assert!(!topbar.contains("number.to_string"));
+        assert!(!topbar.contains("idx + 1"));
         // Empty state is short: no TOML option and no quick-connect profile grid.
         assert!(!main_panel.contains("first-toml"));
         assert!(!main_panel.contains("quick-connect"));
         assert!(!main_panel.contains("Ctrl+N"));
-        // Status bar is removed; layout never reserves space for it.
+        // Session status bar lives at the bottom of the main column (below the
+        // floating command card) and stays visible when the bottom bar hides.
+        let status_bar = include_str!("gpu_app/status_bar.rs");
+        let term_menu = include_str!("gpu_app/term_menu.rs");
         assert!(!app.contains("recompute_status_bar"));
-        assert!(!bottom.contains("render_status_bar"));
-        assert!(!main_panel.contains("render_status_bar"));
+        assert!(main_panel.contains("render_status_bar"));
+        assert!(status_bar.contains("render_status_bar"));
+        assert!(status_bar.contains("status-reconnect"));
+        assert!(status_bar.contains("status-recording"));
+        assert!(status_bar.contains("status-stats"));
+        assert!(status_bar.contains("重新连接"));
+        assert!(status_bar.contains("已连接"));
+        assert!(status_bar.contains("重连中"));
+        assert!(status_bar.contains("session-status-bar"));
+        // Floating bottom command card (rounded, bordered, shadowed) + resizer.
+        assert!(bottom.contains("bottom-shell"));
+        assert!(bottom.contains("rounded(px(12.))"));
+        assert!(bottom.contains("shadow_md"));
+        assert!(bottom.contains("border_1"));
+        // Right-click terminal context menu.
+        assert!(term_menu.contains("term-menu-backdrop"));
+        assert!(term_menu.contains("term-menu-copy"));
+        assert!(term_menu.contains("term-menu-paste"));
+        assert!(term_menu.contains("term-menu-select-all"));
+        assert!(term_menu.contains("term-menu-search"));
+        assert!(term_menu.contains("term-menu-clear"));
+        assert!(term_menu.contains("term-menu-reconnect"));
+        assert!(term_menu.contains("clear_screen_local"));
         assert!(!app.contains("sidebar_search"));
         // Frameless Tabby title bar + searchable connection selector dropdown.
         assert!(app.contains("appears_transparent"));

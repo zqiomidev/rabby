@@ -24,7 +24,7 @@ pub struct OperationInfo {
     pub kind: OperationKind,
 }
 
-/// All 14 canonical operations exposed by Core / CLI / MCP Server.
+/// All 16 canonical operations exposed by Core / CLI / MCP Server.
 pub const OPERATIONS: &[OperationInfo] = &[
     OperationInfo { canonical: "system.status", tool: "terminal_status", kind: OperationKind::Read },
     OperationInfo { canonical: "profile.list", tool: "profile_list", kind: OperationKind::Read },
@@ -35,6 +35,8 @@ pub const OPERATIONS: &[OperationInfo] = &[
     OperationInfo { canonical: "session.list", tool: "session_list", kind: OperationKind::Read },
     OperationInfo { canonical: "session.close", tool: "session_close", kind: OperationKind::Write },
     OperationInfo { canonical: "session.focus", tool: "session_focus", kind: OperationKind::Write },
+    OperationInfo { canonical: "session.reconnect", tool: "session_reconnect", kind: OperationKind::Write },
+    OperationInfo { canonical: "session.logging", tool: "session_logging", kind: OperationKind::Write },
     OperationInfo { canonical: "session.input", tool: "session_input", kind: OperationKind::Write },
     OperationInfo { canonical: "session.resize", tool: "session_resize", kind: OperationKind::Write },
     OperationInfo { canonical: "session.snapshot", tool: "session_snapshot", kind: OperationKind::Read },
@@ -89,16 +91,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_has_exactly_fourteen_unique_operations() {
-        assert_eq!(OPERATIONS.len(), 14);
+    fn catalog_has_exactly_sixteen_unique_operations() {
+        assert_eq!(OPERATIONS.len(), 16);
         let mut canon: Vec<&str> = OPERATIONS.iter().map(|o| o.canonical).collect();
         canon.sort_unstable();
         canon.dedup();
-        assert_eq!(canon.len(), 14);
+        assert_eq!(canon.len(), 16);
         let mut tools: Vec<&str> = OPERATIONS.iter().map(|o| o.tool).collect();
         tools.sort_unstable();
         tools.dedup();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 16);
     }
 
     #[test]
@@ -111,6 +113,9 @@ mod tests {
         assert_eq!(find_operation("system_status").unwrap().tool, "terminal_status");
         assert_eq!(find_operation("terminal_status").unwrap().canonical, "system.status");
         assert_eq!(find_operation("command.run").unwrap().kind, OperationKind::Write);
+        assert_eq!(find_operation("session_reconnect").unwrap().canonical, "session.reconnect");
+        assert_eq!(find_operation("session_logging").unwrap().canonical, "session.logging");
+        assert_eq!(find_operation("session.reconnect").unwrap().kind, OperationKind::Write);
         assert!(find_operation("").is_none());
         assert!(find_operation("session").is_none());
         assert!(find_operation("no_such_tool").is_none());

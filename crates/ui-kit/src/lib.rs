@@ -38,16 +38,19 @@ pub mod layout {
 
 /// Draggable, persisted workspace layout (`global.yaml` `workspace` section).
 ///
-/// Sidebar width is clamped to 180–480 logical px and hidden completely (0 px)
-/// via `sidebar_collapsed`; bottom command bar height is clamped to 96–320 px
-/// and can be hidden via `bottom_bar_hidden` (persisted as
-/// `global.workspace.bottom_bar_hidden`). `default_profile` selects the
-/// terminal opened on startup and by the `+` / new-terminal action.
-/// All setters clamp so out-of-range values (from disk or drags) can never
-/// leak into layout math.
+/// Sidebar width is clamped to 180–480 logical px and starts collapsed
+/// (hidden; 0 px) by default, expandable/legacy `sidebar_collapsed` persisted;
+/// bottom command bar height is clamped to 96–320 px and can be hidden via
+/// `bottom_bar_hidden` (persisted as `global.workspace.bottom_bar_hidden`).
+/// `default_profile` selects the terminal opened on startup and by the `+` /
+/// new-terminal action. All setters clamp so out-of-range values (from disk or
+/// drags) can never leak into layout math.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceLayout {
     pub sidebar_width: u32,
+    /// Whether the sidebar is collapsed/hidden. Defaults to `true` (new users
+    /// start with a clean terminal surface; the top-bar toggle expands it).
+    #[serde(default = "default_sidebar_collapsed")]
     pub sidebar_collapsed: bool,
     pub bottom_bar_height: u32,
     #[serde(default)]
@@ -61,11 +64,15 @@ pub struct WorkspaceLayout {
     pub open_profiles: Vec<String>,
 }
 
+fn default_sidebar_collapsed() -> bool {
+    true
+}
+
 impl Default for WorkspaceLayout {
     fn default() -> Self {
         Self {
             sidebar_width: layout::SIDEBAR_WIDTH,
-            sidebar_collapsed: false,
+            sidebar_collapsed: true,
             bottom_bar_height: layout::BOTTOM_BAR_DEFAULT_HEIGHT,
             bottom_bar_hidden: false,
             default_profile: None,
@@ -870,6 +877,10 @@ mod tests {
     fn workspace_layout_clamps_and_computes_effective_dimensions() {
         let mut layout = WorkspaceLayout::default();
         assert_eq!(layout.sidebar_width, 240);
+        assert!(layout.sidebar_collapsed, "sidebar is collapsed by default");
+        assert_eq!(layout.effective_sidebar_width(), 0);
+        layout.toggle_collapsed();
+        assert!(!layout.sidebar_collapsed);
         assert_eq!(layout.effective_sidebar_width(), 240);
         assert_eq!(layout.bottom_bar_height, 152);
         assert_eq!(layout.input_block_height(), 83);

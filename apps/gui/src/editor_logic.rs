@@ -1260,7 +1260,7 @@ const FIELD_DOCS: &[FieldDoc] = &[
     FieldDoc { key: "density", doc: "界面密度：compact / cozy / comfortable。", default: Some("compact"), example: None },
     FieldDoc { key: "workspace", doc: "GUI 布局持久化（侧栏宽度、折叠、底部命令栏高度、默认终端）。", default: None, example: None },
     FieldDoc { key: "sidebar_width", doc: "左侧 Profile 栏宽度，范围 180–480。", default: Some("240"), example: None },
-    FieldDoc { key: "sidebar_collapsed", doc: "侧栏是否完全隐藏（宽度 0）。", default: Some("false"), example: None },
+    FieldDoc { key: "sidebar_collapsed", doc: "侧栏是否完全隐藏（宽度 0）；默认 true（默认收起）。", default: Some("true"), example: None },
     FieldDoc { key: "bottom_bar_height", doc: "底部命令栏高度，范围 96–320。", default: Some("152"), example: None },
     FieldDoc { key: "default_profile", doc: "默认终端 Profile ID：启动时自动打开，顶部 + / 新建终端也使用它。", default: None, example: Some("local-default") },
     FieldDoc { key: "open_profiles", doc: "当前打开的会话 Profile 列表；重启 GUI 后按此列表重连恢复。", default: Some("[]"), example: Some("[gui-local, gui-second]") },

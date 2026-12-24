@@ -98,6 +98,9 @@ runtime:
 
 - `global.logging` 提供默认值；terminal Profile 的 `runtime.logging` 覆盖 enabled/input/output/format/rotation（继承与 `extends` 仍适用）。
 - 未显式配置时：调试日志开启、会话日志关闭、时间戳开启。
+- `global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：新建会话自动创建 SessionLogSink 并上报 `SessionInfo.recording: true`。
+- GUI 右下角会话状态栏的录制开关（及 CLI `session logging --on/--off`、MCP `session_logging`）通过 Core `session.logging` 对**当前会话**实时开始/停止录制，复用同一 `ResolvedSessionLog` 与安全日志目录（`logs/sessions` 或配置的 `dir`）；实时手动开启强制 `output=true` 且 `input=false`，避免记录交互式键入的密码/秘密；停止/关闭会话时异步 writer 刷新并归档。
+- 任何录制内容、错误、RPC 响应、界面都不得出现 keychain 值、SSH 密码/passphrase、`secret://` 解析值、MCP Token 等秘密。手动/默认录制均不写这些秘密值。
 - 路径支持 `~` 与变量展开；不可写路径在 Profile 校验/启动时给出明确诊断，不静默失败。
 - 配置变更热更新：仅影响新日志文件/后续写入，不追溯改写已写内容。
 
@@ -159,6 +162,6 @@ logging:
 
 1. **时间戳**：调试日志与会话日志每条/每块含正确时间戳；`timezone` 可切换；文件名时间戳不与内容混淆。
 2. **轮转**：时间轮转（模拟时钟/小周期）与大小轮转（小 max_size）均生成归档并新建活跃文件；`max_files`/`max_age_days` 正确清理；归档压缩不损坏内容；写入不跨行/字符截断。
-3. **非阻塞与安全**：慢磁盘/队列满不阻塞终端输出；日志/错误中不出现秘密明文；会话日志默认关闭，开启有提示。
+3. **非阻塞与安全**：慢磁盘/队列满不阻塞终端输出；日志/错误中不出现秘密明文；会话日志默认关闭，开启有提示；状态栏录制开关与持久化 `logging.sessions.enabled` 默认真实写入日志且不记录输入秘密。
 4. **高亮规则**：有效正则按样式高亮，优先级/多规则顺序正确；无效正则在 `profile.validate` 报告诊断且不崩溃；宽字符/CJK/emoji 映射无错位；仅可见行处理下无明显性能回退。
 5. **配置**：YAML 解析与继承覆盖；热更新只影响后续日志/显示；跨平台默认路径正确。

@@ -229,101 +229,116 @@ impl GuiApp {
             .child(icon("send", 17.0, send_color));
         let send_button = tip(send_button, "发送", &p);
 
+        // Floating rounded command-bar card (inset from main-column edges, with
+        // border + shadow) above the always-present session status bar.
         div()
-            .id("bottom-bar")
-            .key_context("CommandBar")
-            .flex()
-            .flex_col()
+            .id("bottom-shell")
+            .w_full()
             .flex_shrink_0()
-            .h(px(bottom_height))
-            .bg(p.bg_surface)
-            .border_t_1()
-            .border_color(p.border_subtle)
-            // Top resize handle (drag 96–320 px, double click resets to default).
+            .px(px(super::BOTTOM_CARD_SIDE_MARGIN))
+            .pt(px(super::BOTTOM_CARD_GAP))
+            .pb(px(super::BOTTOM_CARD_GAP))
             .child(
                 div()
-                    .id("bottom-resizer")
+                    .id("bottom-bar")
+                    .key_context("CommandBar")
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(5.))
-                    .w_full()
-                    .cursor_row_resize()
-                    .hover(|s| s.bg(p.accent))
-                    .on_drag(DragKind::BottomBarResize, |_drag, _offset, _window, cx| {
-                        cx.new(|_| DragGhost::resize())
-                    })
-                    .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
-                        if ev.click_count() >= 2 {
-                            this.settings
-                                .layout
-                                .set_bottom_bar_height(layout::BOTTOM_BAR_DEFAULT_HEIGHT);
-                            this.mark_settings_dirty();
-                            this.sync_command_rows(cx);
-                            this.save_settings_now(cx);
-                            cx.notify();
-                        }
-                    }))
+                    .flex_col()
+                    .flex_shrink_0()
+                    .h(px(bottom_height))
+                    .rounded(px(12.))
+                    .bg(p.bg_surface)
+                    .border_1()
+                    .border_color(p.border_default)
+                    .shadow_md()
+                    .overflow_hidden()
+                    // Top resize handle (drag 96–320 px, double click resets to default).
                     .child(
                         div()
-                            .w(px(36.))
-                            .h(px(1.5))
-                            .rounded_full()
-                            .bg(p.border_default),
-                    ),
-            )
-            .child(quick_row)
-            // Full-width multi-line command input block.
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .px(px(12.))
-                    .pb(px(8.))
-                    .pt(px(2.))
+                            .id("bottom-resizer")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(5.))
+                            .w_full()
+                            .cursor_row_resize()
+                            .hover(|s| s.bg(p.accent))
+                            .on_drag(DragKind::BottomBarResize, |_drag, _offset, _window, cx| {
+                                cx.new(|_| DragGhost::resize())
+                            })
+                            .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
+                                if ev.click_count() >= 2 {
+                                    this.settings
+                                        .layout
+                                        .set_bottom_bar_height(layout::BOTTOM_BAR_DEFAULT_HEIGHT);
+                                    this.mark_settings_dirty();
+                                    this.sync_command_rows(cx);
+                                    this.save_settings_now(cx);
+                                    cx.notify();
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .w(px(36.))
+                                    .h(px(1.5))
+                                    .rounded_full()
+                                    .bg(p.border_default),
+                            ),
+                    )
+                    .child(quick_row)
+                    // Full-width multi-line command input block.
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .w_full()
-                            .h(px(input_box_h))
-                            .bg(p.bg_canvas)
-                            .border_1()
-                            .border_color(p.border_default)
-                            .rounded(px(10.))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                                    this.bottom_menu_open = true;
-                                    this.sidebar_menu = None;
-                                    cx.notify();
-                                }),
-                            )
+                            .flex_1()
+                            .min_h(px(0.))
+                            .px(px(12.))
+                            .pb(px(8.))
+                            .pt(px(2.))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_1()
-                                    .min_h(px(0.))
-                                    .items_start()
-                                    .gap(px(8.))
-                                    .px(px(10.))
-                                    .pt(px(5.))
+                                    .flex_col()
+                                    .w_full()
+                                    .h(px(input_box_h))
+                                    .bg(p.bg_canvas)
+                                    .border_1()
+                                    .border_color(p.border_default)
+                                    .rounded(px(10.))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                                            this.bottom_menu_open = true;
+                                            this.sidebar_menu = None;
+                                            this.term_menu = None;
+                                            cx.notify();
+                                        }),
+                                    )
                                     .child(
                                         div()
+                                            .flex()
                                             .flex_1()
-                                            .min_w(px(0.))
-                                            .h_full()
-                                            .overflow_hidden()
-                                            .text_size(px(13.))
-                                            .text_color(p.text_primary)
-                                            .children(command_input.map(|input| {
-                                                super::util::textarea_widget(&input)
-                                            })),
+                                            .min_h(px(0.))
+                                            .items_start()
+                                            .gap(px(8.))
+                                            .px(px(10.))
+                                            .pt(px(5.))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.))
+                                                    .h_full()
+                                                    .overflow_hidden()
+                                                    .text_size(px(13.))
+                                                    .text_color(p.text_primary)
+                                                    .children(command_input.map(|input| {
+                                                        super::util::textarea_widget(&input)
+                                                    })),
+                                            )
+                                            .child(send_button),
                                     )
-                                    .child(send_button),
-                            )
-                            .child(hints_row),
+                                    .child(hints_row),
+                            ),
                     ),
             )
             .into_any_element()
@@ -335,11 +350,7 @@ impl GuiApp {
         }
         let p = Palette::from_theme(&self.theme);
         let (vw, vh) = self.viewport;
-        let bottom_h = if self.bottom_bar_visible() {
-            self.settings.layout.bottom_bar_height as f32
-        } else {
-            0.0
-        };
+        let bottom_h = self.bottom_chrome_height();
         let left = (vw - 196.0).max(8.0);
         let top = (vh - bottom_h - 54.0).max(8.0);
         let draft_empty = self
@@ -359,6 +370,7 @@ impl GuiApp {
                     MouseButton::Left,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
                         this.bottom_menu_open = false;
+                        this.term_menu = None;
                         cx.notify();
                     }),
                 )
@@ -366,6 +378,7 @@ impl GuiApp {
                     MouseButton::Right,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
                         this.bottom_menu_open = false;
+                        this.term_menu = None;
                         cx.notify();
                     }),
                 )
@@ -416,11 +429,7 @@ impl GuiApp {
             NoticeKind::Error => (p.danger, p.danger, p.bg_elevated),
         };
         let text = notice.text.clone();
-        let bottom_offset = if self.bottom_bar_visible() {
-            self.settings.layout.bottom_bar_height as f32 + 12.0
-        } else {
-            12.0
-        };
+        let bottom_offset = self.bottom_chrome_height() + 12.0;
         Some(
             div()
                 .id("notice-toast")

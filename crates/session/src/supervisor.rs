@@ -57,6 +57,8 @@ pub enum SessionError {
     ActorStopped(String),
     #[error("session '{0}' is not connected; input rejected")]
     NotConnected(String),
+    #[error("session logging error: {0}")]
+    Logging(String),
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -184,6 +186,7 @@ impl SessionSupervisor {
                 }
             }
         });
+        let recording = logger.is_some();
         let actor = spawn_actor_with_hooks_and_log(
             id.clone(),
             profile_revision,
@@ -200,6 +203,7 @@ impl SessionSupervisor {
             state: initial_state.to_protocol(),
             connection_type,
             profile_revision,
+            recording,
         };
         self.sessions.write().unwrap().insert(
             id.clone(),
@@ -430,6 +434,50 @@ impl SessionSupervisor {
     pub fn subscribe_deltas(&self, session_id: &str) -> Result<broadcast::Receiver<dotterm_protocol::TerminalDelta>, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         Ok(actor.subscribe())
+    }
+
+    /// Reconnect a session's transport in place, preserving the same session
+    /// id, terminal model, scrollback history and `seq`. Returns the latest
+    /// `SessionInfo` after the attempt has been accepted/started; state events
+    /// report Connected/Failed. Repeated calls while reconnecting coalesce.
+    pub async fn reconnect(&self, session_id: &str) -> Result<SessionInfo, SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        actor.reconnect().await?;
+        self.get_info(session_id)
+            .ok_or_else(|| SessionError::NotFound(session_id.into()))
+    }
+
+    /// Per-session I/O and control counters (no contents/secrets).
+    pub async fn stats(&self, session_id: &str) -> Result<dotterm_protocol::SessionStats, SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        actor.stats().await
+    }
+
+    /// Query or toggle live session-log recording; updates `SessionInfo::recording`.
+    pub async fn set_logging(
+        &self,
+        session_id: &str,
+        enabled: bool,
+        profile_id: &str,
+        config: dotterm_logging::ResolvedSessionLog,
+    ) -> Result<bool, SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        let recording = actor
+            .set_logging(enabled, profile_id.to_string(), config)
+            .await?;
+        if let Some(record) = self.sessions.write().unwrap().get_mut(session_id) {
+            record.info.recording = recording;
+        }
+        Ok(recording)
+    }
+
+    pub async fn logging_status(&self, session_id: &str) -> Result<bool, SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        let recording = actor.logging_status().await?;
+        if let Some(record) = self.sessions.write().unwrap().get_mut(session_id) {
+            record.info.recording = recording;
+        }
+        Ok(recording)
     }
 
     pub async fn close(&self, session_id: &str) -> Result<(), SessionError> {

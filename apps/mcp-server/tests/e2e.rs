@@ -441,6 +441,8 @@ const REQUIRED_TOOLS: &[&str] = &[
     "session_open",
     "session_list",
     "session_focus",
+    "session_reconnect",
+    "session_logging",
     "session_close",
     "session_input",
     "session_resize",
@@ -542,7 +544,7 @@ async fn stdio_e2e_terminal_flow() -> Result<()> {
             "tools/list missing '{required}': {names:?}"
         );
     }
-    assert_eq!(names.len(), 14, "only the 14 catalog tools: {names:?}");
+    assert_eq!(names.len(), 16, "only the 16 catalog tools: {names:?}");
     for name in &names {
         let lower = name.to_ascii_lowercase();
         assert!(
@@ -808,6 +810,39 @@ async fn stdio_e2e_terminal_flow() -> Result<()> {
         unknown_tool.is_err(),
         "unknown tool must fail, got {unknown_tool:?}"
     );
+
+    // -- session_reconnect / session_logging --------------------------------
+    // Reconnect while already connected is an accepted no-op keeping the id.
+    let reconnected = call_ok(&client, "session_reconnect", json!({"session_id": sid})).await?;
+    assert_eq!(reconnected["accepted"], true);
+    assert_eq!(reconnected["session"]["id"], sid.as_str());
+    assert_eq!(reconnected["session"]["state"], "Connected");
+    expect_tool_error(
+        &client,
+        "session_reconnect",
+        json!({"session_id": "s-does-not-exist"}),
+        "not_found",
+    )
+    .await?;
+
+    let logging0 = call_ok(&client, "session_logging", json!({"session_id": sid})).await?;
+    assert_eq!(logging0["recording"], false);
+    let logging_on =
+        call_ok(&client, "session_logging", json!({"session_id": sid, "enabled": true})).await?;
+    assert_eq!(logging_on["recording"], true);
+    assert_eq!(logging_on["session_id"], sid.as_str());
+    let logging_on_q = call_ok(&client, "session_logging", json!({"session_id": sid})).await?;
+    assert_eq!(logging_on_q["recording"], true);
+    let logging_off =
+        call_ok(&client, "session_logging", json!({"session_id": sid, "enabled": false})).await?;
+    assert_eq!(logging_off["recording"], false);
+    expect_tool_error(
+        &client,
+        "session_logging",
+        json!({"session_id": "s-does-not-exist", "enabled": true}),
+        "not_found",
+    )
+    .await?;
 
     // -- session_close ------------------------------------------------------
     let closed = call_ok(&client, "session_close", json!({"session_id": sid})).await?;

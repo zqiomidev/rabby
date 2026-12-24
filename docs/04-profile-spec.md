@@ -6,7 +6,7 @@
 
 Profile 是应用唯一配置入口。它描述四类内容：
 
-1. **全局应用配置**：主题、语言、字体、快捷键、工作区布局（底部状态栏已移除）。
+1. **全局应用配置**：主题、语言、字体、快捷键、工作区布局（含侧栏/命令栏/会话状态栏相关 GUI 设置）。
 
 1. **终端模板**：连接、Shell、环境变量、终端行为。
 
@@ -168,7 +168,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   workspace:
     restore_layout: true
     sidebar_width: 240
-    sidebar_collapsed: false   # true 表示侧栏完全隐藏（宽度 0）
+    sidebar_collapsed: true    # 默认 true（收起/宽度 0）；用户展开/收起后持久化为 false/true
     bottom_bar_height: 152     # 默认 152，范围 96–320（GUI 可拖拽并持久化）
     bottom_bar_hidden: false
     default_profile: local-default        # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
@@ -189,7 +189,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
 
-  status_bar:                 # GUI 已移除底部状态栏：字段保留解析但不再渲染
+  status_bar:                 # 旧状态栏字段：保留解析但不再渲染（新会话状态栏见 docs/03 §9）
     fields:
       - profile
       - session_state
@@ -225,7 +225,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         max_age_days: 14
         compress: false
     sessions:
-      enabled: false
+      enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
       format: raw
       timestamps: true
       rotation:
@@ -246,7 +246,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `workspace` 字段说明：
 
-- `sidebar_width`（默认 240，范围 180–480）、`sidebar_collapsed`、`bottom_bar_height`（默认 152，范围 96–320）、`bottom_bar_hidden`：GUI 布局持久化；双击分隔线可恢复默认尺寸。
+- `sidebar_width`（默认 240，范围 180–480）、`sidebar_collapsed`（默认 `true`，新配置默认收起侧栏；用户展开/收起时显式写入 `false`/`true` 并在重启后恢复）、`bottom_bar_height`（默认 152，范围 96–320）、`bottom_bar_hidden`：GUI 布局持久化；双击分隔线可恢复默认尺寸。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置侧栏/底栏等几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 右键侧栏 Profile 菜单中的“设为默认终端”会更新 `default_profile` 并持久化。
@@ -529,11 +529,11 @@ Profile 可以覆盖全局外观：
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。时间戳与轮转详见 [13-logging.md](13-logging.md)。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [13-logging.md](13-logging.md)。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 
-`runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无传输重连概念，GUI/CLI 与 Core 之间的客户端重连由 `last_seq` + snapshot 机制处理，不受此配置控制。`runtime.restore` 属于会话永久恢复（阶段 3），不进入 MVP。
+`runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。`runtime.restore` 属于会话永久恢复（阶段 3），不进入 MVP。
 
 ## 11. `kind: theme`
 

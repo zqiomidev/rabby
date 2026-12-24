@@ -173,6 +173,21 @@ connection:
 ${LOCAL_SHELL_YAML}
 EOF
 
+LOGS="$TMP/logs"
+mkdir -p "$LOGS"
+LOGS_NATIVE="$(to_native "$LOGS")"
+cat > "$PROFILES/global.yaml" <<EOF
+schema_version: 1
+id: global
+kind: global
+name: Global
+logging:
+  sessions:
+    enabled: false
+    dir: '${LOGS_NATIVE}'
+    format: text
+EOF
+
 cat > "$PROFILES/mcp-config-bad.yaml" <<'EOF'
 schema_version: 1
 id: mcp-config-bad
@@ -352,6 +367,38 @@ expect_rc 0 "session snapshot exits 0"
 expect_out '"result": "snapshot"' "snapshot response type"
 expect_out "$MARKER" "snapshot contains marker text"
 
+# Live session-log recording toggle: query -> on -> truly writes log -> off.
+run_cli session logging "$SID"
+expect_rc 0 "session logging query exits 0"
+expect_out '"recording": false' "session logging defaults to off"
+run_cli session logging "$SID" --on
+expect_rc 0 "session logging --on exits 0"
+expect_out '"recording": true' "session logging --on starts recording"
+run_cli session list
+expect_out '"recording": true' "session list reports live recording state"
+LOG_MARKER="LOG_E2E_MARKER_51c9"
+run_cli session input "$SID" --data "echo $LOG_MARKER"
+expect_rc 0 "session input while recording exits 0"
+run_cli session wait "$SID" --text "$LOG_MARKER" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "recorded marker rendered"
+run_cli session logging "$SID" --off
+expect_rc 0 "session logging --off exits 0"
+expect_out '"recording": false' "session logging --off stops recording"
+if grep -q "$LOG_MARKER" "$LOGS"/* 2>/dev/null; then
+  pass "session recorder wrote real session output to the safe log dir"
+else
+  fail "session recorder did not write output to $LOGS"
+fi
+run_cli session logging "$SID"
+expect_out '"recording": false' "session logging query after stop reports off"
+run_cli session reconnect "$SID"
+expect_rc 0 "session reconnect on connected session exits 0 (idempotent)"
+expect_out '"accepted": true' "session reconnect reports accepted"
+expect_out "\"id\": \"$SID\"" "session reconnect keeps the same session id"
+run_cli session reconnect s-does-not-exist
+[ "$CLI_RC" != "0" ] && pass "reconnect of unknown session exits non-zero" || fail "reconnect unknown session must fail"
+expect_out '"code": "not_found"' "reconnect unknown session returns not_found"
+
 # session stream: subscribe, send input, expect one TerminalDelta event.
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" session stream "$SID" --max-events 1 --timeout-ms 10000 \
   >"$TMP/stream.out" 2>"$TMP/stream.err" &
@@ -435,6 +482,70 @@ case "$CLI_OUT" in *"\"id\": \"$SID\""*) fail "closed session still listed" ;; *
 expect_out '"focused_session_id": null' "focus clears when the last session closes"
 run_cli session focus
 expect_out '"focused": false' "session focus query reports no focus after last close"
+
+# In-place reconnect after a local process exit: same session id, old output
+# preserved, new shell usable; failed/unknown cases return structured errors.
+echo "[3b] session reconnect in place"
+run_cli session open local-e2e
+expect_rc 0 "session open for reconnect exits 0"
+SID_R="$(json_str id)"
+if [ -n "$SID_R" ]; then pass "captured reconnect session id $SID_R"; else fail "could not parse reconnect session id"; fi
+RECONNECT_A="RECONNECT_A_2f4d"
+RECONNECT_B="RECONNECT_B_8a10"
+run_cli session input "$SID_R" --data "echo $RECONNECT_A"
+run_cli session wait "$SID_R" --text "$RECONNECT_A" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "reconnect test first marker rendered"
+run_cli session input "$SID_R" --data "exit"
+RECONNECT_STATE=""
+for ((i = 0; i < 80; i++)); do
+  run_cli session list
+  if printf '%s' "$CLI_OUT" | grep -q '"state": "Disconnected"'; then
+    RECONNECT_STATE="Disconnected"
+    break
+  fi
+  sleep 0.15
+done
+if [ "$RECONNECT_STATE" = "Disconnected" ]; then
+  pass "local process exit moves session to Disconnected (retryable, not Closed)"
+else
+  fail "session did not become Disconnected after process exit"
+fi
+run_cli session reconnect "$SID_R"
+expect_rc 0 "session reconnect exits 0"
+expect_out '"result": "sessionReconnect"' "session reconnect returns sessionReconnect"
+expect_out '"accepted": true' "session reconnect accepted"
+expect_out "\"id\": \"$SID_R\"" "session reconnect preserves session id"
+run_cli session reconnect "$SID_R"
+expect_rc 0 "duplicate reconnect click is coalesced"
+expect_out '"accepted": true' "duplicate reconnect accepted without error"
+RECONNECT_CONNECTED=0
+for ((i = 0; i < 100; i++)); do
+  run_cli session list
+  if printf '%s' "$CLI_OUT" | grep -q '"state": "Connected"'; then
+    RECONNECT_CONNECTED=1
+    break
+  fi
+  sleep 0.15
+done
+if [ "$RECONNECT_CONNECTED" = "1" ]; then
+  pass "reconnected session returned to Connected"
+else
+  fail "reconnected session never became Connected"
+fi
+run_cli session list
+if [ "$(printf '%s' "$CLI_OUT" | grep -c "\"id\": \"$SID_R\"")" = "1" ]; then
+  pass "reconnect did not create a duplicate session/tab"
+else
+  fail "reconnect created duplicate sessions"
+fi
+run_cli session input "$SID_R" --data "echo $RECONNECT_B"
+run_cli session wait "$SID_R" --text "$RECONNECT_B" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "reconnected shell accepts input"
+run_cli session snapshot "$SID_R"
+expect_out "$RECONNECT_A" "reconnect preserved prior output/scrollback"
+expect_out "$RECONNECT_B" "reconnect shows new output"
+run_cli session close "$SID_R"
+expect_rc 0 "reconnect session close exits 0"
 
 # ---------------------------------------------------------------------------
 # 4. attach: no-GUI streaming view + line input forwarding

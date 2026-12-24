@@ -237,6 +237,21 @@ impl IpcClient {
         self.send_request(Request::SessionSnapshot { session_id: session_id.to_string() })
     }
 
+    pub fn session_reconnect(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SessionReconnect { session_id: session_id.to_string() })
+    }
+
+    pub fn session_stats(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SessionStats { session_id: session_id.to_string() })
+    }
+
+    pub fn session_logging(&self, session_id: &str, enabled: Option<bool>) -> u64 {
+        self.send_request(Request::SessionLogging {
+            session_id: session_id.to_string(),
+            enabled,
+        })
+    }
+
     /// Declare which sessions are currently visible/active so Core stops
     /// pushing deltas for background tabs (docs/02 §5.6 P0).
     pub fn session_set_visible(&self, session_ids: &[String]) -> u64 {
@@ -600,6 +615,7 @@ mod tests {
                                 state: SessionState::Connected,
                                 connection_type: ConnectionType::Local,
                                 profile_revision: 1,
+                                recording: false,
                             }])
                         }
                         _ => Response::Ok,

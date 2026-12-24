@@ -14,7 +14,7 @@ use dotterm_ui_kit::layout;
 
 use super::icons::icon;
 use super::profile_icons::{badge, kind_for, ShellIconKind};
-use super::util::{status_dot, tip, type_label, DragGhost, Palette};
+use super::util::{tip, type_label, DragGhost, Palette};
 use super::{DragKind, GuiApp, ProfileDrag};
 
 #[derive(Clone)]
@@ -23,23 +23,8 @@ struct RowData {
     name: String,
     badge: String,
     icon_kind: ShellIconKind,
-    status: String,
     favorite: bool,
-    errors: usize,
-    warnings: usize,
     group: Option<String>,
-}
-
-impl RowData {
-    fn status_label(&self) -> String {
-        if self.errors > 0 {
-            format!("{} 个错误", self.errors)
-        } else if self.warnings > 0 {
-            format!("{} 个警告", self.warnings)
-        } else {
-            "正常".to_string()
-        }
-    }
 }
 
 impl GuiApp {
@@ -73,10 +58,7 @@ impl GuiApp {
                     name: entry.summary.name.clone(),
                     badge: badge_text,
                     icon_kind,
-                    status: entry.status().to_string(),
                     favorite: entry.summary.favorite || self.profiles.favorites.contains(&entry.summary.id),
-                    errors: entry.summary.diagnostic_error_count,
-                    warnings: entry.summary.diagnostic_warning_count,
                     group: entry.group.clone(),
                 }
             })
@@ -254,11 +236,6 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_selected = selected == Some(row.id.as_str());
-        let status_color = match row.status.as_str() {
-            "error" => p.danger,
-            "warning" => p.warning,
-            _ => p.success,
-        };
         let click_id = row.id.clone();
         let right_id = row.id.clone();
         let drag_id = row.id.clone();
@@ -266,12 +243,9 @@ impl GuiApp {
         let connect_id = row.id.clone();
         let edit_id = row.id.clone();
         let duplicate_id = row.id.clone();
-        let row_tip = format!(
-            "{} · {} · {}",
-            row.name,
-            type_label(&row.badge),
-            row.status_label()
-        );
+        // Profile rows are a configuration list only: no connection status dot
+        // or status text (live connection state lives in the session status bar).
+        let row_tip = format!("{} · {}", row.name, type_label(&row.badge));
         let element = div()
             .id(SharedString::from(format!("profile-{}", row.id)))
             .group("profile-row")
@@ -320,16 +294,6 @@ impl GuiApp {
                     .text_size(px(13.))
                     .text_color(if is_selected { p.text_primary } else { p.text_secondary })
                     .child(SharedString::from(row.name.clone())),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(10.))
-                    .top(px(0.))
-                    .bottom(px(0.))
-                    .flex()
-                    .items_center()
-                    .child(status_dot(status_color, 7.0)),
             )
             // Hover actions overlay the right edge so names keep full width.
             .child(

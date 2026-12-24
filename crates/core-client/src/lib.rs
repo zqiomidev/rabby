@@ -25,8 +25,8 @@ pub use client_blocking::BlockingClient;
 pub use dto::{
     source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
     ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
-    SessionListResult, SessionOpenResult, SessionResizeResult, SessionSnapshotResult,
-    SystemStatus, WaitMatch,
+    SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
+    SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
 };
 pub use error::{
     response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
@@ -39,8 +39,9 @@ pub use launch::{
 };
 pub use params::{
     require_non_empty, CommandRunParams, PreparedSessionInput, ProfileIdParams, ProfileSaveParams,
-    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionOpenParams,
-    SessionResizeParams, SessionSnapshotParams, SessionWaitParams, SnapshotFormat, WaitOptions,
+    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionLoggingParams,
+    SessionOpenParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
+    SessionWaitParams, SnapshotFormat, WaitOptions,
 };
 pub use permissions::{PermissionDenied, PermissionPolicy};
 pub use dotterm_profile::{

@@ -11,6 +11,8 @@ mod main_panel;
 mod picker;
 mod profile_icons;
 mod sidebar;
+mod status_bar;
+mod term_menu;
 mod topbar;
 mod util;
 
@@ -79,6 +81,9 @@ fn command_id_from_draft_hint(draft: &str) -> String {
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
 const TERMINAL_PADDING: f32 = layout::TERMINAL_PADDING as f32;
+/// Vertical gap above/below the floating command bar card and side margin.
+pub(super) const BOTTOM_CARD_GAP: f32 = 8.0;
+pub(super) const BOTTOM_CARD_SIDE_MARGIN: f32 = 10.0;
 
 gpui::actions!(
     dotterm_command_bar,
@@ -99,6 +104,9 @@ pub(super) enum Pending {
     SessionSubscribe { session_id: String },
     SessionSnapshot { session_id: String },
     SessionResize { session_id: String },
+    SessionReconnect { session_id: String },
+    SessionLogging { session_id: String },
+    SessionStats { session_id: String },
     SessionInput { session_id: String },
     CommandRun,
     ProfileMeta { id: String },
@@ -218,6 +226,13 @@ pub(super) struct SidebarMenu {
     pub y: f32,
 }
 
+/// Terminal right-click context menu anchor (window coordinates).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TermContextMenu {
+    pub x: f32,
+    pub y: f32,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum DragKind {
     SidebarResize,
@@ -295,7 +310,14 @@ pub struct GuiApp {
     pub(super) profile_picker_open: bool,
     pub(super) collapsed_groups: HashSet<String>,
     pub(super) sidebar_menu: Option<SidebarMenu>,
+    pub(super) term_menu: Option<TermContextMenu>,
     pub(super) bottom_menu_open: bool,
+    /// Per-session I/O stats sampled for the status bar (active session only).
+    pub(super) session_stats: HashMap<String, status_bar::StatsView>,
+    pub(super) stats_session: Option<String>,
+    pub(super) stats_last_poll: Option<Instant>,
+    pub(super) stats_in_flight: bool,
+    pub(super) stats_timer_started: bool,
     pub(super) profile_pending_click: Option<(String, u64)>,
     pub(super) profile_click_seq: u64,
 
@@ -390,7 +412,13 @@ impl GuiApp {
             profile_picker_open: false,
             collapsed_groups: HashSet::new(),
             sidebar_menu: None,
+            term_menu: None,
             bottom_menu_open: false,
+            session_stats: HashMap::new(),
+            stats_session: None,
+            stats_last_poll: None,
+            stats_in_flight: false,
+            stats_timer_started: false,
             profile_pending_click: None,
             profile_click_seq: 0,
             tab_bar,
@@ -491,6 +519,7 @@ impl GuiApp {
         app.editor_state = Some(editor_state.clone());
         app.editor_entity = Some(editor_state);
         app.pending_focus = Some(FocusTarget::Terminal);
+        app.ensure_stats_timer(cx);
 
         if let Some(mut rx) = app.ipc.take_event_receiver() {
             cx.spawn(async move |this, cx| {
@@ -745,6 +774,12 @@ impl GuiApp {
         }
         if key == "escape" && self.bottom_menu_open && !self.profile_picker_open {
             self.bottom_menu_open = false;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if key == "escape" && self.term_menu.is_some() && !self.profile_picker_open {
+            self.term_menu = None;
             cx.stop_propagation();
             cx.notify();
             return;
@@ -1019,6 +1054,28 @@ impl GuiApp {
             geom.cols.max(1),
             geom.rows.max(1),
         )
+    }
+
+    pub(super) fn on_terminal_right_click(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.show_editor || self.active_session_id().is_none() {
+            return;
+        }
+        // Right-click opens the terminal context menu without touching the
+        // existing selection (selection copy/paste keeps working unchanged).
+        self.focus_terminal(window, cx);
+        self.term_menu = Some(TermContextMenu {
+            x: f32::from(event.position.x),
+            y: f32::from(event.position.y),
+        });
+        self.sidebar_menu = None;
+        self.bottom_menu_open = false;
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub(super) fn on_terminal_mouse_down(
@@ -1878,6 +1935,131 @@ impl GuiApp {
             && self.active_session_id().is_some()
     }
 
+    /// Total vertical space occupied by the floating bottom card (card height
+    /// plus top/bottom gaps). Zero when the command bar is hidden.
+    pub(super) fn bottom_bar_outer_height(&self) -> f32 {
+        if self.bottom_bar_visible() {
+            self.settings.layout.bottom_bar_height as f32 + BOTTOM_CARD_GAP * 2.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Session status bar below the command bar (main column bottom). Stays
+    /// visible when the bottom command bar is hidden.
+    pub(super) fn status_bar_visible(&self) -> bool {
+        !self.focus_mode && !self.show_editor && self.active_session_id().is_some()
+    }
+
+    pub(super) fn status_bar_height(&self) -> f32 {
+        if self.status_bar_visible() {
+            layout::STATUS_BAR_HEIGHT as f32
+        } else {
+            0.0
+        }
+    }
+
+    pub(super) fn bottom_chrome_height(&self) -> f32 {
+        self.bottom_bar_outer_height() + self.status_bar_height()
+    }
+
+    /// Drive periodic status-bar stats polling even when the window is idle
+    /// (render notifications alone would stop once the last delta is drawn).
+    fn ensure_stats_timer(&mut self, cx: &mut Context<Self>) {
+        if self.stats_timer_started {
+            return;
+        }
+        self.stats_timer_started = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(900))
+                    .await;
+                let alive = this
+                    .update(cx, |app, cx| {
+                        app.poll_active_session_stats();
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Poll the active session's I/O/control counters about once per second
+    /// so the status bar can show up/down rates and cumulative/OOB stats.
+    pub(super) fn poll_active_session_stats(&mut self) {
+        let Some(session_id) = self.active_session_id() else {
+            return;
+        };
+        if self.stats_session.as_deref() != Some(session_id.as_str()) {
+            self.stats_session = Some(session_id.clone());
+            self.stats_last_poll = None;
+            self.stats_in_flight = false;
+        }
+        if self.stats_in_flight
+            || !matches!(self.connection, ConnectionStatus::Online { .. })
+            || !self.sessions.contains_key(&session_id)
+        {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .stats_last_poll
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(800))
+        {
+            return;
+        }
+        self.stats_last_poll = Some(now);
+        self.stats_in_flight = true;
+        let rid = self.ipc.session_stats(&session_id);
+        self.track(rid, Pending::SessionStats { session_id });
+    }
+
+    /// Request an in-place reconnect (same session id/tab/history).
+    pub(super) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error("Core 离线：无法重新连接");
+            return;
+        }
+        if !self.sessions.contains_key(session_id) {
+            return;
+        }
+        let rid = self.ipc.session_reconnect(session_id);
+        self.track(rid, Pending::SessionReconnect { session_id: session_id.to_string() });
+        cx.notify();
+    }
+
+    /// Toggle live session-log recording for a session.
+    pub(super) fn toggle_session_logging(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error("Core 离线：无法切换录制");
+            return;
+        }
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        let next = !session.info.recording;
+        let rid = self.ipc.session_logging(session_id, Some(next));
+        self.track(rid, Pending::SessionLogging { session_id: session_id.to_string() });
+        cx.notify();
+    }
+
+    fn apply_session_update(&mut self, session: SessionInfo, cx: &mut Context<Self>) {
+        let id = session.id.clone();
+        if let Some(view) = self.sessions.get_mut(&id) {
+            view.info = session.clone();
+            if !matches!(session.state, SessionState::Failed) {
+                view.last_error = None;
+            }
+        }
+        self.tab_bar.set_state(&id, session.state.clone());
+        self.refresh_theme(cx);
+    }
+
     pub(super) fn selected_or_first_profile(&self) -> Option<String> {
         self.profiles
             .selected
@@ -1898,6 +2080,8 @@ impl GuiApp {
         self.show_editor = false;
         self.profile_picker_open = false;
         self.overflow_open = false;
+        self.sidebar_menu = None;
+        self.term_menu = None;
         self.sidebar_menu = None;
         if self.tab_bar.activate(&session_id) {
             if let Some(session) = self.sessions.get(&session_id) {
@@ -2626,6 +2810,8 @@ impl GuiApp {
                 self.notice = None;
                 self.sessions_synced = false;
                 self.settings_save_in_flight = false;
+                self.stats_in_flight = false;
+                self.stats_last_poll = None;
                 // Re-declare visibility after (re)connect.
                 self.visible_initialized = false;
                 self.visible_sessions.clear();
@@ -2636,6 +2822,8 @@ impl GuiApp {
                 self.connection = status;
                 self.pending.clear();
                 self.settings_save_in_flight = false;
+                self.stats_in_flight = false;
+                self.stats_last_poll = None;
                 crate::core_launch::fatal_error_dialog(
                     "Dotterm",
                     &format!("Core 连接失败，程序将退出：\n{reason}"),
@@ -2646,6 +2834,8 @@ impl GuiApp {
                 self.connection = status;
                 self.pending.clear();
                 self.settings_save_in_flight = false;
+                self.stats_in_flight = false;
+                self.stats_last_poll = None;
             }
         }
         self.refresh_theme(cx);
@@ -2724,6 +2914,22 @@ impl GuiApp {
             }
             Response::Sessions(list) => self.sync_sessions(list, cx),
             Response::SessionFocus { .. } => {}
+            Response::SessionReconnect { accepted, session } => {
+                let _ = accepted;
+                self.apply_session_update(session, cx);
+            }
+            Response::SessionStats { session_id, stats } => {
+                self.stats_in_flight = false;
+                self.session_stats
+                    .entry(session_id)
+                    .or_default()
+                    .apply_sample(stats, Instant::now());
+            }
+            Response::SessionLogging { session_id, recording } => {
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.info.recording = recording;
+                }
+            }
             Response::Delta(delta) => self.apply_delta(&delta),
             Response::Snapshot(snapshot) => {
                 if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
@@ -2803,6 +3009,15 @@ impl GuiApp {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.snapshot_in_flight = false;
                 }
+            }
+            Pending::SessionReconnect { .. } => {
+                self.notice_error(format!("重新连接失败（{code}）：{message}"));
+            }
+            Pending::SessionLogging { .. } => {
+                self.notice_error(format!("录制切换失败（{code}）：{message}"));
+            }
+            Pending::SessionStats { .. } => {
+                self.stats_in_flight = false;
             }
             Pending::QuickCommandFetch { profile_id, .. } => {
                 self.notice_error(format!("无法读取 {profile_id} 以保存快速命令：{message}"));
@@ -3376,9 +3591,9 @@ impl GuiApp {
             Event::SessionStateChanged { session_id, state } => {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.info.state = state.clone();
-                    if !matches!(state, SessionState::Connected) && !matches!(state, SessionState::Starting) {
-                        session.last_error = Some(format!("会话状态：{state:?}"));
-                    }
+                    // No technical debug text in the UI; the status bar and
+                    // failure banner express the state itself.
+                    session.last_error = None;
                 }
                 self.tab_bar.set_state(&session_id, state);
             }
@@ -3478,11 +3693,7 @@ impl GuiApp {
         } else {
             self.settings.layout.effective_sidebar_width() as f32
         };
-        let bottom = if self.bottom_bar_visible() {
-            self.settings.layout.bottom_bar_height as f32
-        } else {
-            0.0
-        };
+        let bottom = self.bottom_chrome_height();
         let main_w = (vw - sidebar).max(1.0);
         let main_h = (vh - TOP_BAR_HEIGHT - bottom).max(1.0);
         let content_w = (main_w - TERMINAL_PADDING * 2.0).max(1.0);

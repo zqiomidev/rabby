@@ -31,6 +31,8 @@ impl SessionState {
                 | (Reconnecting, Connected)
                 | (Reconnecting, Failed)
                 | (Reconnecting, Closed)
+                // Explicit manual retry from Failed/Disconnected (session.reconnect).
+                | (Failed, Reconnecting)
                 | (Failed, Closed)
         )
     }

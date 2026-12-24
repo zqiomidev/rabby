@@ -18,8 +18,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use dotterm_core_client::{
     ensure_core_running, parse_target, recv_event, spawn_message_reader, stream_events,
     BlockingClient, ClientError, CommandRunParams, ProfileIdParams, ProfileSaveParams,
-    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionOpenParams,
-    SessionResizeParams, SessionSnapshotParams, SessionWaitParams, StreamOutcome,
+    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionLoggingParams,
+    SessionOpenParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
+    SessionWaitParams, StreamOutcome,
 };
 use dotterm_ipc::resolve_socket_name;
 use dotterm_protocol::{ClientSource, Event, SessionState};
@@ -158,6 +159,10 @@ enum SessionCommands {
     Close { session_id: String },
     /// Set or query the focused session (used by `target: active`)
     Focus { session_id: Option<String> },
+    /// Reconnect a session's transport in place (same session id and history)
+    Reconnect { session_id: String },
+    /// Query or toggle live session-log recording
+    Logging(LoggingArgs),
     /// Send raw input bytes into a session (unified Agent/GUI entry point)
     Input(InputArgs),
     /// Resize a session's terminal grid
@@ -168,6 +173,18 @@ enum SessionCommands {
     Wait(WaitArgs),
     /// Subscribe to a session and print TerminalDelta events as JSON lines
     Stream(StreamArgs),
+}
+
+#[derive(Debug, Args)]
+struct LoggingArgs {
+    /// Target session id
+    session_id: String,
+    /// Start recording session output
+    #[arg(long)]
+    on: bool,
+    /// Stop recording session output
+    #[arg(long, conflicts_with = "on")]
+    off: bool,
 }
 
 #[derive(Debug, Args)]
@@ -457,6 +474,24 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
             SessionCommands::Focus { session_id } => {
                 let result = client.session_focus(SessionFocusParams { session_id })?;
                 print_json(&json!({"result": "sessionFocus", "data": result}))
+            }
+            SessionCommands::Reconnect { session_id } => {
+                let result = client.session_reconnect(SessionReconnectParams { session_id })?;
+                print_json(&json!({"result": "sessionReconnect", "data": result}))
+            }
+            SessionCommands::Logging(args) => {
+                let enabled = if args.on {
+                    Some(true)
+                } else if args.off {
+                    Some(false)
+                } else {
+                    None
+                };
+                let result = client.session_logging(SessionLoggingParams {
+                    session_id: args.session_id,
+                    enabled,
+                })?;
+                print_json(&json!({"result": "sessionLogging", "data": result}))
             }
             SessionCommands::Input(args) => run_session_input(&mut client, args),
             SessionCommands::Resize(args) => {
@@ -1513,6 +1548,15 @@ mod tests {
             assert!(!sub_help.is_empty());
         }
         let mut cmd = Cli::command();
+        let session_help = cmd
+            .find_subcommand_mut("session")
+            .unwrap()
+            .render_help()
+            .to_string();
+        for needle in ["reconnect", "logging"] {
+            assert!(session_help.contains(needle), "session help missing {needle}: {session_help}");
+        }
+        let mut cmd = Cli::command();
         let mcp_help = cmd.find_subcommand_mut("mcp").unwrap().render_help().to_string();
         assert!(mcp_help.contains("--profile"));
         assert!(mcp_help.contains("--close-on-exit"));
@@ -1648,6 +1692,17 @@ mod tests {
         assert!(Cli::try_parse_from(["cli", "profile", "watch", "--max-events", "2", "--timeout-ms", "0"]).is_ok());
         assert!(Cli::try_parse_from(["cli", "session", "stream", "s-1", "--last-seq", "4", "--max-events", "3"]).is_ok());
         assert!(Cli::try_parse_from(["cli", "session", "focus", "s-1"]).is_ok());
+        assert!(Cli::try_parse_from(["cli", "session", "reconnect", "s-1"]).is_ok());
+        let log_on = Cli::try_parse_from(["cli", "session", "logging", "s-1", "--on"]).unwrap();
+        match log_on.command {
+            Commands::Session { command: SessionCommands::Logging(args) } => {
+                assert_eq!(args.session_id, "s-1");
+                assert!(args.on && !args.off);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["cli", "session", "logging", "s-1", "--off"]).is_ok());
+        assert!(Cli::try_parse_from(["cli", "session", "logging", "s-1", "--on", "--off"]).is_err());
         let cli = Cli::try_parse_from(["cli", "session", "focus"]).unwrap();
         match cli.command {
             Commands::Session { command: SessionCommands::Focus { session_id } } => {

@@ -14,11 +14,13 @@ use std::{
     time::Duration,
 };
 
-use dotterm_protocol::{TerminalDelta, TerminalSnapshot, TerminalSnapshotSlice};
+use dotterm_protocol::{
+    SessionStats, TerminalDelta, TerminalSnapshot, TerminalSnapshotSlice,
+};
 use dotterm_terminal_model::Terminal;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use dotterm_logging::{SessionLogSink, SESSION_CLOSE_TIMEOUT};
+use dotterm_logging::{ResolvedSessionLog, SessionLogSink, SESSION_CLOSE_TIMEOUT};
 
 use crate::{
     io::TerminalIo,
@@ -55,6 +57,26 @@ pub enum ActorCommand {
     DeltasSince {
         last_seq: u64,
         reply: oneshot::Sender<(Vec<TerminalDelta>, bool)>,
+    },
+    /// Reconnect the transport in place. Returns after the attempt has been
+    /// accepted/started (state events report the final outcome). Repeated
+    /// requests while already reconnecting are coalesced.
+    Reconnect {
+        reply: oneshot::Sender<Result<(), SessionError>>,
+    },
+    /// Per-session I/O/control counters.
+    Stats {
+        reply: oneshot::Sender<SessionStats>,
+    },
+    /// Query or toggle the live session-log recorder.
+    Logging {
+        enabled: bool,
+        profile_id: String,
+        config: ResolvedSessionLog,
+        reply: oneshot::Sender<Result<bool, String>>,
+    },
+    LoggingStatus {
+        reply: oneshot::Sender<bool>,
     },
     Close(oneshot::Sender<()>),
 }
@@ -152,6 +174,57 @@ impl ActorHandle {
         self.delta_tx.subscribe()
     }
 
+    /// Request an in-place reconnect of this session's transport. Keeps the
+    /// same session id, terminal model, scrollback and `seq`.
+    pub async fn reconnect(&self) -> Result<(), SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::Reconnect { reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?
+    }
+
+    /// Fetch per-session I/O/control counters.
+    pub async fn stats(&self) -> Result<SessionStats, SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::Stats { reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
+    /// Toggle the live session-log recorder for this session.
+    pub async fn set_logging(
+        &self,
+        enabled: bool,
+        profile_id: String,
+        config: ResolvedSessionLog,
+    ) -> Result<bool, SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::Logging { enabled, profile_id, config, reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?
+            .map_err(SessionError::Logging)
+    }
+
+    /// Whether the live session-log recorder is currently attached.
+    pub async fn logging_status(&self) -> Result<bool, SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::LoggingStatus { reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
     pub async fn close(&self) -> Result<(), SessionError> {
         let (tx, rx) = oneshot::channel();
         if self.cmd_tx.send(ActorCommand::Close(tx)).await.is_ok() {
@@ -175,6 +248,8 @@ struct ActorState {
     /// Cached full visible-grid snapshot backing paginated slices. Invalidated
     /// by any terminal mutation so all pages of one snapshot stay consistent.
     snapshot_cache: Option<TerminalSnapshot>,
+    /// Cumulative I/O/control counters (never contents or secrets).
+    stats: SessionStats,
 }
 
 impl ActorState {
@@ -256,6 +331,7 @@ impl ActorState {
     ) {
         self.dirty = true;
         self.snapshot_cache = None;
+        self.stats.output_bytes = self.stats.output_bytes.saturating_add(bytes.len() as u64);
         if let Some(log) = logger.as_mut() {
             log.log_output(bytes);
         }
@@ -264,6 +340,9 @@ impl ActorState {
             let (row, column) = self.terminal.cursor();
             let reply = format!("\x1b[{};{}R", row + 1, column + 1);
             let _ = io.write_bytes(reply.as_bytes()).await;
+            self.stats.control_events = self.stats.control_events.saturating_add(1);
+            self.stats.oob_events = self.stats.oob_events.saturating_add(1);
+            self.stats.oob_bytes = self.stats.oob_bytes.saturating_add(reply.len() as u64);
         }
     }
 }
@@ -332,6 +411,8 @@ async fn drain_ready(
 enum LinkStatus {
     Active,
     Reconnecting,
+    /// Transport is down but the session stays alive for manual reconnect.
+    Down,
     Failed,
     Closed,
 }
@@ -352,6 +433,10 @@ struct ReconnectState {
     phase: ReconnectPhase,
     resume_at: Option<tokio::time::Instant>,
     in_flight: Option<IoConnectFuture>,
+    /// True for explicit `session.reconnect`: one immediate attempt, then
+    /// either Connected or Failed (retryable). Automatic transport reconnect
+    /// keeps the configured exponential-retry policy.
+    manual: bool,
 }
 
 enum ReconnectEvent {
@@ -449,6 +534,7 @@ impl TerminalActor {
                 delta_tx: delta_tx.clone(),
                 dirty: false,
                 snapshot_cache: None,
+                stats: SessionStats::default(),
             },
             io: Some(io),
             link: LinkStatus::Active,
@@ -563,6 +649,20 @@ impl TerminalActor {
                 ActorCommand::Close(reply) => {
                     let _ = reply.send(());
                 }
+                ActorCommand::Reconnect { reply } => {
+                    let _ = reply.send(Err(SessionError::ActorStopped(
+                        self.state.session_id.clone(),
+                    )));
+                }
+                ActorCommand::Stats { reply } => {
+                    let _ = reply.send(self.state.stats);
+                }
+                ActorCommand::Logging { reply, .. } => {
+                    let _ = reply.send(Err("session actor stopped".into()));
+                }
+                ActorCommand::LoggingStatus { reply } => {
+                    let _ = reply.send(false);
+                }
                 _ => {}
             }
         }
@@ -604,46 +704,48 @@ impl TerminalActor {
         if let Some(mut io) = self.io.take() {
             let _ = io.close().await;
         }
-        let enabled = self
-            .reconnect
-            .as_ref()
-            .map(|r| r.policy.enabled)
-            .unwrap_or(false);
-        if !enabled {
-            // Local PTY / WSL: process exit is terminal `Closed` (docs/02 §4.1).
+        let Some(runtime) = self.reconnect.as_ref() else {
+            // No reconnect factory (bare test actors): process exit is terminal
+            // `Closed` (docs/02 §4.1).
             self.reconnect_state = None;
             self.link = LinkStatus::Closed;
             self.close_log();
             self.notify_state(SessionState::Closed);
             return;
-        }
-        self.notify_state(SessionState::Disconnected);
-        self.notify_state(SessionState::Reconnecting);
-        let Some(runtime) = self.reconnect.as_ref() else {
-            self.link = LinkStatus::Closed;
-            self.notify_state(SessionState::Failed);
-            return;
         };
-        if runtime.policy.max_retries == 0 {
+        let policy = runtime.policy;
+        // Session stays alive with its terminal history/scrollback; record it
+        // as Disconnected first so manual reconnect can start from there.
+        self.notify_state(SessionState::Disconnected);
+        if !policy.enabled {
+            // Local PTY / WSL / policy-disabled transports: stay unavailable
+            // (retryable via `session.reconnect`) instead of closing the session.
+            self.reconnect_state = None;
+            self.link = LinkStatus::Down;
+            return;
+        }
+        self.notify_state(SessionState::Reconnecting);
+        if policy.max_retries == 0 {
             self.reconnect_state = None;
             self.link = LinkStatus::Failed;
             self.notify_state(SessionState::Failed);
             return;
         }
-        let delay = runtime.policy.backoff(0);
+        let delay = policy.backoff(0);
         self.link = LinkStatus::Reconnecting;
         self.reconnect_state = Some(ReconnectState {
             attempts: 0,
             phase: ReconnectPhase::Backoff,
             resume_at: Some(tokio::time::Instant::now() + delay),
             in_flight: None,
+            manual: false,
         });
     }
 
     async fn on_reconnected(&mut self, mut io: Box<dyn TerminalIo>) {
-        let Some(rt) = self.reconnect.as_ref() else {
+        if self.reconnect.is_none() {
             return;
-        };
+        }
         tracing::info!(session = %self.state.session_id, "transport reconnected");
         if let Some((cols, rows, pixel_width, pixel_height)) = self.last_resize {
             if let Err(e) = io.resize(cols, rows, pixel_width, pixel_height).await {
@@ -653,7 +755,6 @@ impl TerminalActor {
         self.io = Some(io);
         self.link = LinkStatus::Active;
         self.reconnect_state = None;
-        let _ = rt;
         self.notify_state(SessionState::Connected);
         // Terminal resync (docs/07 §10.1): mark the whole viewport damaged so
         // the first delta after reconnect carries the full visible grid while
@@ -669,19 +770,21 @@ impl TerminalActor {
         let Some(runtime) = self.reconnect.as_ref() else {
             return;
         };
+        let max_retries = runtime.policy.max_retries;
         let Some(rs) = self.reconnect_state.as_mut() else {
             return;
         };
         rs.attempts += 1;
         rs.in_flight = None;
         let attempts = rs.attempts;
-        let max_retries = runtime.policy.max_retries;
-        tracing::warn!(session = %self.state.session_id, attempt = attempts, max_retries, error = %error, "transport reconnect attempt failed");
-        if attempts >= max_retries {
+        let manual = rs.manual;
+        tracing::warn!(session = %self.state.session_id, attempt = attempts, max_retries, manual, error = %error, "transport reconnect attempt failed");
+        if manual || attempts >= max_retries {
+            // Keep the session alive in Failed so a later retry can succeed.
             self.reconnect_state = None;
             self.link = LinkStatus::Failed;
             self.notify_state(SessionState::Failed);
-        } else {
+        } else if let Some(rs) = self.reconnect_state.as_mut() {
             let delay = runtime.policy.backoff(attempts);
             rs.phase = ReconnectPhase::Backoff;
             rs.resume_at = Some(tokio::time::Instant::now() + delay);
@@ -709,6 +812,8 @@ impl TerminalActor {
                 };
                 match result {
                     Ok(()) => {
+                        self.state.stats.input_bytes =
+                            self.state.stats.input_bytes.saturating_add(data.len() as u64);
                         if let Some(log) = self.logger.as_mut() {
                             log.log_input(&data);
                         }
@@ -730,6 +835,8 @@ impl TerminalActor {
                 pixel_height,
             }) => {
                 self.last_resize = Some((cols, rows, pixel_width, pixel_height));
+                self.state.stats.control_events =
+                    self.state.stats.control_events.saturating_add(1);
                 if self.link == LinkStatus::Active {
                     if let Some(io) = self.io.as_mut() {
                         if let Err(e) = io.resize(cols, rows, pixel_width, pixel_height).await {
@@ -792,6 +899,80 @@ impl TerminalActor {
                 if matches!(drained, Drained::Eof) {
                     self.on_transport_lost().await;
                 }
+            }
+            Some(ActorCommand::Reconnect { reply }) => {
+                if self.link == LinkStatus::Closed {
+                    let _ = reply.send(Err(SessionError::NotConnected(
+                        self.state.session_id.clone(),
+                    )));
+                    return false;
+                }
+                if self.link == LinkStatus::Active && self.io.is_some() {
+                    // Already connected: idempotent no-op.
+                    let _ = reply.send(Ok(()));
+                    return false;
+                }
+                if self.reconnect.is_none() {
+                    let _ = reply.send(Err(SessionError::NotConnected(
+                        self.state.session_id.clone(),
+                    )));
+                    return false;
+                }
+                if let Some(rs) = self.reconnect_state.as_mut() {
+                    // Coalesce repeated clicks: skip any backoff and let the
+                    // single in-flight/manual attempt continue.
+                    if rs.phase == ReconnectPhase::Backoff {
+                        rs.phase = ReconnectPhase::Connecting;
+                        rs.resume_at = None;
+                    }
+                    let _ = reply.send(Ok(()));
+                    return false;
+                }
+                // Start one immediate manual attempt. Success -> Connected,
+                // failure -> Failed (retryable) while keeping the session,
+                // terminal model and scrollback intact.
+                self.link = LinkStatus::Reconnecting;
+                self.reconnect_state = Some(ReconnectState {
+                    attempts: 0,
+                    phase: ReconnectPhase::Connecting,
+                    resume_at: None,
+                    in_flight: None,
+                    manual: true,
+                });
+                self.notify_state(SessionState::Reconnecting);
+                let _ = reply.send(Ok(()));
+            }
+            Some(ActorCommand::Stats { reply }) => {
+                let _ = reply.send(self.state.stats);
+            }
+            Some(ActorCommand::Logging { enabled, profile_id, config, reply }) => {
+                if enabled {
+                    if let Some(log) = self.logger.as_mut() {
+                        let _ = log.flush(std::time::Duration::from_millis(200));
+                        let _ = reply.send(Ok(true));
+                    } else {
+                        match SessionLogSink::new(&self.state.session_id, &profile_id, config) {
+                            Ok(sink) => {
+                                self.logger = Some(sink);
+                                let _ = reply.send(Ok(true));
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    session = %self.state.session_id,
+                                    error = %e,
+                                    "failed to open session log; recording not started"
+                                );
+                                let _ = reply.send(Err(e.to_string()));
+                            }
+                        }
+                    }
+                } else {
+                    self.close_log();
+                    let _ = reply.send(Ok(false));
+                }
+            }
+            Some(ActorCommand::LoggingStatus { reply }) => {
+                let _ = reply.send(self.logger.is_some());
             }
             Some(ActorCommand::Close(reply)) => {
                 if self.link == LinkStatus::Active {
@@ -1690,6 +1871,109 @@ mod tests {
         let snap = handle.snapshot().await.unwrap();
         assert_eq!(snap.session_id, "s-idle");
         assert!(snap.seq >= 1);
+        handle.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_reconnect_coalesces_fails_retryably_and_keeps_history() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let states: Arc<Mutex<Vec<SessionState>>> = Arc::new(Mutex::new(Vec::new()));
+        let cb_states = Arc::clone(&states);
+        let callback: StateCallback = Arc::new(move |s| cb_states.lock().unwrap().push(s));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let factory: ReconnectFactory = {
+            let calls = Arc::clone(&calls);
+            Arc::new(move || {
+                let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    if attempt == 0 {
+                        return Err(io::Error::other("simulated connect failure"));
+                    }
+                    // Keep the second attempt in flight briefly so repeated
+                    // reconnect clicks arrive while it is connecting.
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    Ok(Box::new(MockIo::new(vec![b"back-online\r\n".to_vec()]))
+                        as Box<dyn TerminalIo>)
+                }) as IoConnectFuture
+            })
+        };
+        let handle = spawn_actor_with_hooks(
+            "s-manual".into(),
+            1,
+            Box::new(MockIo::new(vec![b"start-banner\r\n".to_vec()]).with_eof()),
+            40,
+            8,
+            Some(ReconnectSetup {
+                policy: ReconnectPolicy::disabled(),
+                factory,
+            }),
+            Some(callback),
+        );
+        // Initial transport EOF -> Disconnected (policy disabled, retryable).
+        wait_for_state(&states, SessionState::Disconnected, Duration::from_secs(2)).await;
+        let snap = handle.snapshot().await.unwrap();
+        assert!(snapshot_text(&snap).contains("start-banner"));
+        assert!(handle.input(b"x".to_vec()).await.is_err());
+
+        // First manual reconnect fails -> Failed, session/history survive.
+        handle.reconnect().await.unwrap();
+        wait_for_state(&states, SessionState::Failed, Duration::from_secs(2)).await;
+        assert!(matches!(
+            handle.input(b"x".to_vec()).await,
+            Err(SessionError::NotConnected(_))
+        ));
+        let snap = handle.snapshot().await.unwrap();
+        assert!(snapshot_text(&snap).contains("start-banner"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Retry from Failed succeeds; duplicate clicks while connecting are
+        // coalesced into the single in-flight attempt.
+        handle.reconnect().await.unwrap();
+        handle.reconnect().await.unwrap();
+        wait_for_state(&states, SessionState::Connected, Duration::from_secs(3)).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let snap = handle.snapshot().await.unwrap();
+            if snapshot_text(&snap).contains("back-online") {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "reconnected output missing");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let snap = handle.snapshot().await.unwrap();
+        let text = snapshot_text(&snap);
+        assert!(text.contains("start-banner"), "history lost: {text}");
+        assert!(text.contains("back-online"), "new output missing: {text}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "duplicate clicks must not spawn extra attempts");
+        // While connected, reconnect is an idempotent no-op.
+        handle.reconnect().await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(handle.input(b"ok\r".to_vec()).await.is_ok());
+        handle.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stats_count_io_control_and_oob_replies() {
+        let handle = spawn_actor(
+            "s-stats".into(),
+            1,
+            Box::new(MockIo::new(vec![b"hello\x1b[6n".to_vec()])),
+            80,
+            24,
+        );
+        handle.resize(100, 30, 800, 600).await.unwrap();
+        handle.input(b"ls\r".to_vec()).await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let stats = handle.stats().await.unwrap();
+            if stats.output_bytes >= 9 && stats.oob_events >= 1 && stats.control_events >= 2 {
+                assert!(stats.input_bytes >= 3);
+                assert!(stats.oob_bytes > 0);
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "stats not updated: {stats:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         handle.close().await.unwrap();
     }
 

@@ -103,6 +103,37 @@ impl SessionFocusParams {
     }
 }
 
+/// Parameters for `session_reconnect`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionReconnectParams {
+    /// Session id to reconnect in place (same id, terminal history preserved).
+    pub session_id: String,
+}
+
+impl SessionReconnectParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)
+    }
+}
+
+/// Parameters for `session_logging` (omit `enabled` to query the live state).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionLoggingParams {
+    /// Session id whose live recorder should be queried/toggled.
+    pub session_id: String,
+    /// `Some(true)` start recording, `Some(false)` stop, `None` query.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+impl SessionLoggingParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)
+    }
+}
+
 /// Parameters for `session_input`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

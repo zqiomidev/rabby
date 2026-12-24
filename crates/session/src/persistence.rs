@@ -213,6 +213,7 @@ mod tests {
             state,
             connection_type: conn,
             profile_revision: 3,
+            recording: false,
         }
     }
 

@@ -703,6 +703,22 @@ impl TerminalGrid {
         self.history_offset = 0;
     }
 
+    /// Clear the local viewport and local scrollback (terminal context-menu
+    /// "清屏"). This is a client-side display reset only: it does not send
+    /// input to Core and does not modify the Core terminal model/session, so
+    /// output/scrollback recovery via a snapshot still works.
+    pub fn clear_screen_local(&mut self) {
+        self.clear();
+        self.history.clear();
+        self.history_offset = 0;
+        self.version_counter = self.version_counter.wrapping_add(1);
+        let counter = self.version_counter;
+        self.row_versions.fill(counter);
+        let mut cache = self.frame_cache.borrow_mut();
+        cache.lines.clear();
+        cache.versions.clear();
+    }
+
     pub fn cols(&self) -> u16 {
         self.cols
     }
@@ -1829,5 +1845,44 @@ mod tests {
         assert_eq!(hist.spans[0].style, EXTENDED_STYLE_FLAG | 1);
         assert_eq!(hist.spans[0].resolved.fg, StyleColor::Ansi(2));
         assert!(hist.spans[0].resolved.flags.contains(StyleFlags::BOLD));
+    }
+
+    #[test]
+    fn clear_screen_local_clears_viewport_and_scrollback_without_blocking_deltas() {
+        let mut grid = TerminalGrid::new(20, 3);
+        let snap = snapshot(
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "aaaa", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "bbbb", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "cccc", 0)] },
+            ],
+            20,
+            3,
+        );
+        grid.apply_snapshot(&snap).unwrap();
+        // Create local scrollback via a full-screen scroll delta.
+        grid.apply_delta(&delta(
+            11,
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "bbbb", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "cccc", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "dddd", 0)] },
+            ],
+        ))
+        .unwrap();
+        assert!(grid.history_len() >= 1, "scrollback should be captured");
+        let seq_before = grid.seq();
+        grid.scroll_lines(1);
+        grid.clear_screen_local();
+        assert_eq!(grid.history_len(), 0);
+        assert_eq!(grid.scroll_offset(), 0);
+        assert_eq!(grid.seq(), seq_before, "local clear must not reset seq");
+        let frame = grid.frame();
+        assert!(frame.lines.iter().all(|line| line_text(line).trim().is_empty()), "{:?}", frame.lines);
+        // Subsequent deltas still apply (same session/stream continues).
+        grid.apply_delta(&delta(12, vec![LineDelta { row: 0, runs: vec![run(0, "after", 0)] }]))
+            .unwrap();
+        let frame = grid.frame();
+        assert_eq!(line_text(&frame.lines[0]), "after");
     }
 }
