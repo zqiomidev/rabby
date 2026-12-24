@@ -1,20 +1,19 @@
-//! Session status bar at the bottom-right of the main column (below the
+//! Read-only session status bar at the bottom of the main column (below the
 //! floating command bar, always visible while a session is active).
 //!
-//! Left: connection state (dot + normal-size text), in-place "重新连接" action
-//! when disconnected/failed, and the live session-log recording toggle.
+//! Left: connection state (dot + normal-size text).
 //! Right: up/down rates, cumulative I/O bytes, control and out-of-band counts
-//! sampled from Core (`session.stats`). No duplicated status, no tiny text and
-//! no shortcut strings (tooltips only).
+//! sampled from Core (`session.stats`). Session actions (reconnect and log
+//! recording) live in the top bar's upper-right action group; this bar only
+//! reports state and never contains clickable buttons.
 
 use gpui::{
-    div, px, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    div, px, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Styled as _,
 };
 use dotterm_protocol::{SessionState, SessionStats};
 use dotterm_ui_kit::layout;
 
-use super::icons::icon;
 use super::util::{status_dot, tip, Palette};
 use super::GuiApp;
 
@@ -77,7 +76,7 @@ fn state_label(state: &SessionState) -> &'static str {
 }
 
 impl GuiApp {
-    pub(super) fn render_status_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_status_bar(&mut self, _cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::from_theme(&self.theme);
         let Some(session_id) = self.active_session_id() else {
             return div().into_any_element();
@@ -86,7 +85,6 @@ impl GuiApp {
             return div().into_any_element();
         };
         let state = session.info.state.clone();
-        let recording = session.info.recording;
         let label = state_label(&state);
         let state_color = match state {
             SessionState::Connected => p.success,
@@ -94,87 +92,18 @@ impl GuiApp {
             SessionState::Disconnected | SessionState::Failed => p.danger,
             SessionState::Closed => p.text_muted,
         };
-        let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
-
-        let mut left = div()
+        let left = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(6.))
             .flex_shrink_0()
+            .child(status_dot(state_color, 7.0))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(status_dot(state_color, 7.0))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(label)),
-                    ),
+                    .text_size(px(13.))
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(label)),
             );
-
-        if can_reconnect {
-            let sid = session_id.clone();
-            left = left.child(tip(
-                div()
-                    .id("status-reconnect")
-                    .role(Role::Button)
-                    .aria_label("重新连接")
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .h(px(24.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .bg(p.bg_elevated)
-                    .border_1()
-                    .border_color(p.border_default)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.reconnect_session(&sid.clone(), cx);
-                    }))
-                    .child(icon("rotate", 14.0, p.text_primary))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from("重新连接")),
-                    ),
-                "重新连接当前会话（保留标签与输出）",
-                &p,
-            ));
-        }
-
-        // Live session-log recording toggle: click starts, click again stops.
-        let rec_id = session_id.clone();
-        let (rec_icon, rec_color, rec_tip) = if recording {
-            ("record", p.danger, "录制中：点击停止录制")
-        } else {
-            ("record-ring", p.text_muted, "点击开始录制会话输出")
-        };
-        left = left.child(tip(
-            div()
-                .id("status-recording")
-                .role(Role::Button)
-                .aria_label(if recording { "停止录制" } else { "开始录制" })
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(28.))
-                .h(px(24.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.toggle_session_logging(&rec_id.clone(), cx);
-                }))
-                .child(icon(rec_icon, 15.0, rec_color)),
-            rec_tip,
-            &p,
-        ));
 
         let view = self.session_stats.get(&session_id);
         let stats = view.map(|v| v.stats).unwrap_or_default();

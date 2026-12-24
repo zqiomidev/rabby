@@ -544,12 +544,19 @@ logging:
 
   Start-GuiWindow
 
-  # Top-bar geometry helpers: [tabs...] [+] [picker] ... [bottom] [sidebar] [gear] [win controls]
+  # Top-bar geometry helpers: [tabs...] [+] [picker] ... [reconnect] [logging] [bottom] [sidebar] [gear] [win controls]
+  $TopWinControlsW = 138
+  $TopGearW = 42
+  $TopActionW = 36
+  $TopSessionW = 36
+  $TopReconnectW = 104
   function Top-PlusX([int]$tabCount) { return $tabCount * 190 + 18 }
   function Top-PickerX([int]$tabCount) { return $tabCount * 190 + 54 }
-  function Top-BottomToggleX { return $script:Width - 138 - 72 - 18 }
-  function Top-SidebarToggleX { return $script:Width - 138 - 36 - 18 }
-  function Top-GearX { return $script:Width - 138 - 18 }
+  function Top-GearX { return [int]($script:Width - $TopWinControlsW - ($TopGearW / 2)) }
+  function Top-SidebarToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - ($TopActionW / 2)) }
+  function Top-BottomToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - $TopActionW - ($TopActionW / 2)) }
+  function Top-LoggingX { return [int]($script:Width - $TopWinControlsW - $TopGearW - (2 * $TopActionW) - ($TopSessionW / 2)) }
+  function Top-ReconnectX { return [int]($script:Width - $TopWinControlsW - $TopGearW - (2 * $TopActionW) - $TopSessionW - ($TopReconnectW / 2)) }
   # Bottom bar is a floating card (sidebar expanded = 240px): card top is
   # Height - 28(status) - 8(bottom gap) - 152(card). Quick row center y =
   # card top + 5(resizer) + 16; chip starts after 10(side margin)+12(padding).
@@ -644,21 +651,20 @@ logging:
   Check ($snapStill.data.text -match "OKWIN_9f3a") "context-menu clear is local-only and keeps the Core session/output"
 
   # -------------------------------------------------------------------------
-  # 2c. Status bar recording toggle (click start, click stop; real log file)
+  # 2c. Top-bar recording toggle (click start, click stop; real log file)
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 2c. status bar recording toggle"
-  # Sidebar is expanded (240px): main column starts at 240. Status bar left:
-  # 12px padding + dot/text(52) + 8px gap -> recording button center ~= +86.
-  $statusY = $script:Height - 14
-  $recX = 240 + 86
+  Write-Host "[gui-e2e] 2c. top-bar recording toggle"
+  # Session actions live on the upper-right of the top bar (left of the
+  # bottom/sidebar/gear group); the bottom status bar is read-only.
+  $recX = Top-LoggingX
   $recBefore = Invoke-Cli @("session", "logging", $sid1)
-  Check (-not $recBefore.data.recording) "recording is off before clicking status bar toggle"
-  Click-Rel $recX $statusY
+  Check (-not $recBefore.data.recording) "recording is off before clicking top-bar toggle"
+  Click-Rel $recX 19
   $null = Wait-Until {
     $r = Invoke-Cli @("session", "logging", $sid1)
     if ($r.data.recording -eq $true) { $r } else { $null }
-  } 5000 "status bar recording on"
-  Pass "status bar recording toggle starts live recording"
+  } 5000 "top-bar recording on"
+  Pass "top-bar recording toggle starts live recording"
   Shot "recording-on"
   Click-Rel 620 320
   Start-Sleep -Milliseconds 150
@@ -668,12 +674,12 @@ logging:
   Wait-Until {
     try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", $recMarker, "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
   } 10000 "recorded marker rendered" | Out-Null
-  Click-Rel $recX $statusY
+  Click-Rel $recX 19
   $null = Wait-Until {
     $r = Invoke-Cli @("session", "logging", $sid1)
     if ($r.data.recording -eq $false) { $r } else { $null }
-  } 5000 "status bar recording off"
-  Pass "status bar recording toggle stops live recording"
+  } 5000 "top-bar recording off"
+  Pass "top-bar recording toggle stops live recording"
   $null = Wait-Until {
     $hit = $false
     if (Test-Path $LogsDir) {
@@ -962,8 +968,8 @@ logging:
   Start-Sleep -Milliseconds 300
   Shot "sidebar-opened"
 
-  # In-place reconnect from the status bar: same session id, old output kept.
-  Write-Host "[gui-e2e] 8b-reconnect. status bar reconnect preserves session id and history"
+  # In-place reconnect from the top bar: same session id, old output kept.
+  Write-Host "[gui-e2e] 8b-reconnect. top-bar reconnect preserves session id and history"
   Click-Rel 620 320
   Start-Sleep -Milliseconds 150
   Type-Ascii "set R=RECONN"
@@ -990,9 +996,9 @@ logging:
   Shot "term-menu-disconnected"
   Key $VK.Esc
   Start-Sleep -Milliseconds 250
-  # Status bar reconnect button: 12 + status(52) + gap(8) + half button(~44) = +116.
-  $reconnectX = 240 + 116
-  Click-Rel $reconnectX ($script:Height - 14)
+  # Reconnect button appears in the top bar's upper-right action group while disconnected.
+  $reconnectX = Top-ReconnectX
+  Click-Rel $reconnectX 19
   $reconnected = Wait-Until {
     $s = Get-Sessions
     $hit = $s.data | Where-Object { $_.id -eq $sidebarSid -and $_.state -eq "Connected" }
@@ -1012,7 +1018,7 @@ logging:
   $recSnap = Invoke-Cli @("session", "snapshot", $sidebarSid)
   Check ($recSnap.data.text -match "RECONN_A7") "reconnect preserved previous terminal output"
   Check ($recSnap.data.text -match "AFTER_RECONNECT_9e") "reconnected shell accepts input/output"
-  Pass "status bar reconnect reuses session id and keeps scrollback"
+  Pass "top-bar reconnect reuses session id and keeps scrollback"
 
   Combo @($VK.Ctrl) ([byte][char]'W')
   $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "sidebar session closed"

@@ -116,13 +116,22 @@ mod tests {
         assert!(!app.contains("recompute_status_bar"));
         assert!(main_panel.contains("render_status_bar"));
         assert!(status_bar.contains("render_status_bar"));
-        assert!(status_bar.contains("status-reconnect"));
-        assert!(status_bar.contains("status-recording"));
         assert!(status_bar.contains("status-stats"));
-        assert!(status_bar.contains("重新连接"));
         assert!(status_bar.contains("已连接"));
         assert!(status_bar.contains("重连中"));
         assert!(status_bar.contains("session-status-bar"));
+        // Session actions live in the top bar's upper-right group; the bottom
+        // status bar is read-only and must not contain clickable controls.
+        assert!(!status_bar.contains("status-reconnect"));
+        assert!(!status_bar.contains("status-recording"));
+        assert!(!status_bar.contains("on_click"));
+        assert!(topbar.contains("top-reconnect-session"));
+        assert!(topbar.contains("top-recording-toggle"));
+        assert!(topbar.contains("重新连接"));
+        assert!(topbar.contains("录制中：点击暂停录制"));
+        assert!(topbar.contains("GEAR_ICON_SIZE"));
+        let icons = include_str!("gpu_app/icons.rs");
+        assert!(icons.contains("\"pause\""));
         // Floating bottom command card (rounded, bordered, shadowed) + resizer.
         assert!(bottom.contains("bottom-shell"));
         assert!(bottom.contains("rounded(px(12.))"));

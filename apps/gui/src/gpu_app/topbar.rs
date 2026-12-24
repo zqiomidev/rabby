@@ -1,6 +1,7 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
-//! overflow, connection selector (`+`), sidebar/bottom-bar toggles, global
-//! config gear and custom Windows caption buttons. Acts as the window title bar.
+//! overflow, connection selector (`+`), session actions (reconnect / log
+//! recording) on the upper-right, sidebar/bottom-bar toggles, global config
+//! gear and custom Windows caption buttons. Acts as the window title bar.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, Context, Div, InteractiveElement as _,
@@ -13,17 +14,24 @@ use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for};
 use super::util::{tip, type_label, DragGhost, Palette};
 use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
-use dotterm_protocol::ConnectionType;
+use dotterm_protocol::{ConnectionType, SessionState};
 
 const TOP_ACTION_WIDTH: f32 = 36.0;
+const TOP_ICON_SIZE: f32 = 18.0;
+const GEAR_ACTION_WIDTH: f32 = 42.0;
+const GEAR_ICON_SIZE: f32 = 21.0;
+const SESSION_ACTION_WIDTH: f32 = 36.0;
+const RECONNECT_ACTION_WIDTH: f32 = 104.0;
 const WINDOW_CONTROL_WIDTH: f32 = 46.0;
 
-fn tab_action_button(
+fn action_button(
     id: &'static str,
     icon_name: &'static str,
     p: &Palette,
     tooltip: impl Into<gpui::SharedString>,
     active: bool,
+    width: f32,
+    icon_size: f32,
 ) -> Stateful<Div> {
     let color = if active { p.text_primary } else { p.text_secondary };
     tip(
@@ -32,15 +40,25 @@ fn tab_action_button(
             .flex()
             .items_center()
             .justify_center()
-            .w(px(TOP_ACTION_WIDTH))
+            .w(px(width))
             .h(px(TOP_BAR_HEIGHT))
             .flex_shrink_0()
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
-            .child(icon(icon_name, 18.0, color)),
+            .child(icon(icon_name, icon_size, color)),
         tooltip,
         p,
     )
+}
+
+fn tab_action_button(
+    id: &'static str,
+    icon_name: &'static str,
+    p: &Palette,
+    tooltip: impl Into<gpui::SharedString>,
+    active: bool,
+) -> Stateful<Div> {
+    action_button(id, icon_name, p, tooltip, active, TOP_ACTION_WIDTH, TOP_ICON_SIZE)
 }
 
 fn window_control_button(
@@ -78,8 +96,26 @@ impl GuiApp {
         } else {
             0.0
         };
+        let active_session = if self.show_editor {
+            None
+        } else {
+            self.active_session_id().and_then(|id| {
+                self.sessions
+                    .get(&id)
+                    .map(|s| (id, s.info.state.clone(), s.info.recording))
+            })
+        };
+        let reconnect_visible = active_session
+            .as_ref()
+            .is_some_and(|(_, state, _)| matches!(state, SessionState::Disconnected | SessionState::Failed));
+        let logging_visible = active_session.is_some();
+        let session_actions_width = if logging_visible { SESSION_ACTION_WIDTH } else { 0.0 }
+            + if reconnect_visible { RECONNECT_ACTION_WIDTH } else { 0.0 };
         let left_actions = TOP_ACTION_WIDTH * 2.0;
-        let right_actions = TOP_ACTION_WIDTH * 3.0 + windows_controls;
+        let right_actions = session_actions_width
+            + TOP_ACTION_WIDTH * 2.0
+            + GEAR_ACTION_WIDTH
+            + windows_controls;
         let avail = (vw - left_actions - right_actions).max(layout::TAB_WIDTH as f32);
         let max_visible = TabBarState::max_visible_tabs(avail, layout::TAB_WIDTH as f32);
         let (visible_idx, hidden_idx) = self.tab_bar.overflow_split(max_visible);
@@ -393,6 +429,76 @@ impl GuiApp {
             .map(|id| format!("新建默认终端：{}", self.profile_display_name(&id)))
             .unwrap_or_else(|| "新建默认终端".to_string());
 
+        // Session-level actions live in the top bar's upper-right action group
+        // (reconnect appears only when disconnected/failed; recording toggles
+        // between record and pause icons). The bottom status bar is read-only.
+        let mut session_actions: Vec<AnyElement> = Vec::new();
+        if let Some((session_id, state, recording)) = active_session {
+            if matches!(state, SessionState::Disconnected | SessionState::Failed) {
+                let sid = session_id.clone();
+                session_actions.push(
+                    tip(
+                        div()
+                            .id("top-reconnect-session")
+                            .role(Role::Button)
+                            .aria_label("重新连接")
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .h(px(28.))
+                            .px(px(9.))
+                            .rounded(px(6.))
+                            .bg(p.bg_elevated)
+                            .border_1()
+                            .border_color(p.border_default)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.bg_hover))
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _window, cx| {
+                                this.reconnect_session(&sid.clone(), cx);
+                            }))
+                            .child(icon("rotate", 15.0, p.text_primary))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(p.text_primary)
+                                    .child(SharedString::from("重新连接")),
+                            ),
+                        "重新连接当前会话（保留标签与输出）",
+                        &p,
+                    )
+                    .into_any_element(),
+                );
+            }
+
+            let rec_id = session_id.clone();
+            let (rec_icon, rec_color, rec_tip, rec_state_label) = if recording {
+                ("pause", p.danger, "录制中：点击暂停录制", "暂停录制")
+            } else {
+                ("play", p.text_secondary, "点击开始录制会话输出", "开始录制")
+            };
+            let mut rec_button = div()
+                .id("top-recording-toggle")
+                .role(Role::Button)
+                .aria_label(rec_state_label)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(SESSION_ACTION_WIDTH))
+                .h(px(28.))
+                .flex_shrink_0()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.bg_hover))
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _window, cx| {
+                    this.toggle_session_logging(&rec_id.clone(), cx);
+                }))
+                .child(icon(rec_icon, 17.0, rec_color));
+            if recording {
+                rec_button = rec_button.bg(p.danger_tint);
+            }
+            session_actions.push(tip(rec_button, rec_tip, &p).into_any_element());
+        }
+
         let mut bar = div()
             .relative()
             .h(px(TOP_BAR_HEIGHT))
@@ -435,6 +541,9 @@ impl GuiApp {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
+            // Session actions (reconnect / recording) sit on the upper-right,
+            // next to the panel toggles, config gear and caption buttons.
+            .children(session_actions)
             .child(
                 tab_action_button(
                     "toggle-bottom-bar",
@@ -465,10 +574,18 @@ impl GuiApp {
                 })),
             )
             .child(
-                tab_action_button("open-global", "gear", &p, "全局配置", false)
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                        this.open_profile_editor("global", cx);
-                    })),
+                action_button(
+                    "open-global",
+                    "gear",
+                    &p,
+                    "全局配置",
+                    false,
+                    GEAR_ACTION_WIDTH,
+                    GEAR_ICON_SIZE,
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
+                    this.open_profile_editor("global", cx);
+                })),
             );
 
         if cfg!(target_os = "windows") {
