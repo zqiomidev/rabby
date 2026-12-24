@@ -2,6 +2,11 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-24（仓库文档：README 与 Apache-2.0 LICENSE）
+
+- 新增根目录 `README.md`：项目定位、功能概览、架构、Windows 快速开始、配置/文档入口、验证命令、项目结构与许可证说明。
+- 新增根目录 `LICENSE`：标准 Apache License 2.0 全文，与根 `Cargo.toml` 的 `license = "Apache-2.0"` 及打包脚本保持一致。
+
 ### 2026-12-24（仓库发布：GitHub 初始提测与提交信息规范）
 
 - 统一提交信息约束：`<type>(<scope>): <中文摘要>`，摘要/正文统一中文，禁止整条英文或中英文混用；已写入 `AGENTS.md` §5 与 `CONTRIBUTING.md`。
