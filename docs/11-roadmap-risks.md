@@ -142,6 +142,7 @@
 | 热更新 | ≤ 300ms | 外部写文件到 Registry 更新 |
 | GUI 重连 | 1s 内恢复可见网格 | 断线重连计时 |
 | Core 关闭 | 3s 内客户端收到状态 | 强杀 Core 观察客户端 |
+| 终端输入延迟（`ll` 短键入） | 真实 GUI p50 首字可见 ≤ 16ms、全部可见 ≤ 50ms（持续改善目标） | `bash scripts/perf/run-input-latency.sh`：Core/PTY/JSON IPC 逐键 p50/p95/p99 + 真实 GUI SendInput 探针 + JSON vs SHM 对比（当前实测首字 p50 ~1ms、全部 ~21ms；详见 docs/02 §5.6） |
 
 ## 9. 发布策略
 

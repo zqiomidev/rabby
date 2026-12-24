@@ -464,6 +464,47 @@ expect_out '"target": "active"' "command run defaulted to active target"
 run_cli session wait "$SID" --text "hello" --timeout-ms 15000 --interval-ms 150
 expect_rc 0 "command run defaulted to focused session"
 
+# Background / non-focusing CLI mode: open/input/wait/snapshot/command/close
+# must leave Core's focused session (SID) untouched.
+run_cli --background session open local-e2e
+expect_rc 0 "background session open exits 0"
+SIDBG="$(json_str id)"
+if [ -n "$SIDBG" ]; then pass "captured background session id $SIDBG"; else fail "could not parse background session id"; fi
+if [ "$SIDBG" != "$SID" ]; then pass "background session is distinct from focused session"; else fail "background session id equals focused"; fi
+run_cli session list
+expect_out "\"focused_session_id\": \"$SID\"" "background open did not change focused_session_id"
+
+BG_MARKER="CLI_BG_MARK_4c9f"
+run_cli session input "$SIDBG" --background --data "echo $BG_MARKER"
+expect_rc 0 "background session input exits 0"
+run_cli session list
+expect_out "\"focused_session_id\": \"$SID\"" "background input did not change focused_session_id"
+run_cli --background session snapshot "$SIDBG"
+expect_rc 0 "background session snapshot exits 0"
+run_cli --background session wait "$SIDBG" --text "$BG_MARKER" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "background input reached background session"
+run_cli session snapshot "$SID"
+expect_out_not "$BG_MARKER" "background input did not leak into focused session"
+run_cli --background command run local-e2e greet --arg name=bob --session "$SIDBG"
+expect_rc 0 "background command run exits 0"
+expect_out "\"target\": \"session:$SIDBG\"" "background command run targeted explicit session"
+run_cli session wait "$SIDBG" --text "hello" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "background command run output reached background session"
+run_cli session list
+expect_out "\"focused_session_id\": \"$SID\"" "background command run did not change focused_session_id"
+run_cli --background session focus "$SIDBG"
+expect_rc 0 "explicit focus ignores background flag and still focuses"
+expect_out "\"session_id\": \"$SIDBG\"" "explicit focus in background mode selected target"
+run_cli session focus "$SID"
+expect_rc 0 "restore focused session exits 0"
+run_cli session close "$SIDBG"
+expect_rc 0 "background session close exits 0"
+run_cli session focus
+expect_out "\"session_id\": \"$SID\"" "closing background session kept focused session"
+run_cli --background session focus "s-does-not-exist-bg"
+[ "$CLI_RC" != "0" ] && pass "explicit focus of unknown session still fails in background mode" || fail "focus unknown in background mode must fail"
+expect_out '"code": "not_found"' "background explicit focus unknown returns not_found"
+
 # Closing the focused session falls back to the remaining session.
 run_cli session focus "$SID2"
 expect_rc 0 "session focus second exits 0"

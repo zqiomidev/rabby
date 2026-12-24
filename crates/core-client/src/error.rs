@@ -122,6 +122,7 @@ pub fn response_name(resp: &dotterm_protocol::Response) -> &'static str {
         Response::Metrics(_) => "metrics",
         Response::McpStatus { .. } => "mcpStatus",
         Response::McpResult(_) => "mcpResult",
+        Response::DataPlane(_) => "dataPlane",
     }
 }
 

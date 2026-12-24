@@ -67,6 +67,23 @@ impl GuiApp {
         let selection = session.selection;
         let scroll_offset = session.grid.scroll_offset();
         let history_len = session.grid.history_len();
+        let shape_cache = Rc::clone(&session.shape_cache);
+        let row_versions = if scroll_offset == 0 {
+            session.grid.row_versions().to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut epoch_hasher = std::collections::hash_map::DefaultHasher::new();
+        {
+            use std::hash::Hash;
+            theme.id.hash(&mut epoch_hasher);
+            self.cached_metrics
+                .as_ref()
+                .map(|c| c.key.as_str())
+                .hash(&mut epoch_hasher);
+            (std::sync::Arc::as_ptr(&highlight_rules) as usize).hash(&mut epoch_hasher);
+        }
+        let shape_epoch = std::hash::Hasher::finish(&epoch_hasher);
         let session_name = session
             .title
             .clone()
@@ -99,6 +116,8 @@ impl GuiApp {
             .with_highlights(highlight_rules)
             .with_cursor(true)
             .with_timing(Rc::clone(&self.frame_timing))
+            .with_probe(std::sync::Arc::clone(&self.probe), session_id.to_string())
+            .with_shape_cache(shape_cache, shape_epoch, row_versions)
             .with_a11y(
                 format!("terminal-{session_id}"),
                 format!("终端：{session_name}"),

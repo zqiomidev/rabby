@@ -245,3 +245,563 @@ async fn perf_ipc_p0_delta_metrics_and_backpressure() {
     assert!(bp_snap.deltas_dropped > 0, "bounded queue must drop intermediates on stall");
     assert!(resync_events >= 1, "stalled client receives a resync marker");
 }
+
+// ---------------------------------------------------------------------------
+// Input / echo latency benchmark (Core + real PTY + JSON IPC)
+// ---------------------------------------------------------------------------
+
+fn latency_percentile(sorted_ms: &[f64], p: f64) -> f64 {
+    if sorted_ms.is_empty() {
+        return 0.0;
+    }
+    let rank = ((p / 100.0 * sorted_ms.len() as f64).ceil() as usize).clamp(1, sorted_ms.len());
+    sorted_ms[rank - 1]
+}
+
+fn latency_stats(samples: &[f64]) -> (f64, f64, f64, f64, f64) {
+    let mut v: Vec<f64> = samples.to_vec();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let mean = if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 };
+    (
+        latency_percentile(&v, 50.0),
+        latency_percentile(&v, 95.0),
+        latency_percentile(&v, 99.0),
+        v.last().copied().unwrap_or(0.0),
+        mean,
+    )
+}
+
+/// Real end-to-end input latency through Core + local PTY (ConPTY) + JSON IPC,
+/// measured with a GUI-like IPC client (snapshot + `session.setVisible` +
+/// `session.input` per keystroke). Reports:
+///   - short `ll` typing: first keystroke send -> first char visible in a delta,
+///     first keystroke send -> last char visible, second keystroke -> all visible
+///   - input RPC round trip (send -> Response::Ok)
+/// Run with:
+///   cargo test -p dotterm-core --bin dotterm-core perf_input_latency -- --ignored --nocapture --test-threads=1
+#[tokio::test]
+#[ignore = "perf acceptance; run scripts/perf/run-input-latency.sh"]
+async fn perf_input_latency_short_typing_ll() {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+    use dotterm_ipc::{IpcConnection, IpcListener};
+    use dotterm_protocol::{
+        ClientSource, Event, Message, Request, Response, Target, TerminalDelta,
+    };
+    use std::time::Instant;
+    use tokio::sync::broadcast;
+
+    struct Client {
+        conn: IpcConnection,
+        next_id: u64,
+        events: Vec<(Instant, Event)>,
+    }
+
+    impl Client {
+        async fn connect(socket: &str) -> Self {
+            Self {
+                conn: IpcConnection::connect(socket).await.unwrap(),
+                next_id: 1,
+                events: Vec::new(),
+            }
+        }
+
+        async fn call(&mut self, body: Request) -> (Response, Duration) {
+            let id = self.next_id;
+            self.next_id += 1;
+            let started = Instant::now();
+            self.conn
+                .write_message(&Message::Request { id, body })
+                .await
+                .unwrap();
+            loop {
+                let msg = tokio::time::timeout(Duration::from_secs(10), self.conn.read_message())
+                    .await
+                    .expect("timed out waiting for response")
+                    .expect("read response");
+                match msg {
+                    Message::Response { id: rid, body } if rid == id => {
+                        return (body, started.elapsed());
+                    }
+                    Message::Event(ev) => self.events.push((Instant::now(), ev)),
+                    other => panic!("unexpected server message: {other:?}"),
+                }
+            }
+        }
+
+        async fn read_until<F>(&mut self, timeout: Duration, mut pred: F) -> Option<(Instant, Event)>
+        where
+            F: FnMut(&Event) -> bool,
+        {
+            if let Some((t, e)) = self.events.iter().find(|(_, e)| pred(e)) {
+                return Some((*t, e.clone()));
+            }
+            let deadline = Instant::now() + timeout;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return None;
+                }
+                match tokio::time::timeout(remaining, self.conn.read_message()).await {
+                    Ok(Ok(Message::Event(ev))) => {
+                        let at = Instant::now();
+                        let matched = pred(&ev);
+                        self.events.push((at, ev.clone()));
+                        if matched {
+                            return Some((at, ev));
+                        }
+                    }
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(_)) | Err(_) => return None,
+                }
+            }
+        }
+    }
+
+    fn cursor_row_matches(delta: &TerminalDelta, row: u16) -> bool {
+        delta.cursor_row == row
+    }
+
+    #[cfg(windows)]
+    let (program, args_yaml) = ("cmd.exe", "    args: [\"/Q\"]\n");
+    #[cfg(not(windows))]
+    let (program, args_yaml) = ("/bin/sh", "");
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let yaml = format!(
+        "schema_version: 1\nid: local-lat\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n{args_yaml}  cwd: '{}'\n",
+        work.display().to_string().replace('\\', "/")
+    );
+    std::fs::write(dir.path().join("local-lat.yaml"), yaml).unwrap();
+    let store = Arc::new(ProfileStore::with_dirs(vec![(
+        dir.path().to_path_buf(),
+        ProfileScope::Extra,
+    )]));
+    let supervisor = Arc::new(dotterm_session::SessionSupervisor::new());
+    let (events, _) = broadcast::channel::<Event>(1024);
+    let state = Arc::new(crate::rpc::CoreState::new(store, supervisor, events));
+    let socket = format!(
+        "pt-core-lat-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let listener = IpcListener::bind(&socket).await.unwrap();
+    let serve_state = Arc::clone(&state);
+    let accept_task = tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok(conn) => {
+                    let st = Arc::clone(&serve_state);
+                    tokio::spawn(async move {
+                        crate::serve_client(conn, st).await;
+                    });
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut client = Client::connect(&socket).await;
+    let (hello, _) = client
+        .call(Request::SystemHello {
+            client_name: "perf-gui-like".into(),
+            client_source: ClientSource::Gui,
+        })
+        .await;
+    assert!(matches!(hello, Response::Hello { .. }));
+
+    let sid = match client
+        .call(Request::SessionOpen { profile_id: "local-lat".into(), background: false })
+        .await
+        .0
+    {
+        Response::Session(info) => info.id,
+        other => panic!("unexpected open: {other:?}"),
+    };
+    assert!(matches!(
+        client
+            .call(Request::SessionSubscribe { session_id: sid.clone(), last_seq: 0 })
+            .await
+            .0,
+        Response::Snapshot(_)
+    ));
+    assert!(matches!(
+        client
+            .call(Request::SessionSetVisible { session_ids: vec![sid.clone()] })
+            .await
+            .0,
+        Response::Ok
+    ));
+
+    // Wait for the shell prompt to settle.
+    assert!(matches!(
+        client
+            .call(Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode("echo WARMUP\r"),
+                source: ClientSource::Gui,
+            })
+            .await
+            .0,
+        Response::Ok
+    ));
+    let _ = client
+        .read_until(Duration::from_secs(8), |e| {
+            matches!(e, Event::TerminalDelta(d) if d.session_id == sid && d.lines.iter().any(|l| l.runs.iter().any(|r| r.text.contains("WARMUP"))))
+        })
+        .await
+        .expect("warmup echo");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    client.events.clear();
+
+    const ITERATIONS: usize = 30;
+    let mut first_char_ms = Vec::with_capacity(ITERATIONS);
+    let mut all_chars_ms = Vec::with_capacity(ITERATIONS);
+    let mut last_key_to_all_ms = Vec::with_capacity(ITERATIONS);
+    let mut rpc_ms = Vec::with_capacity(ITERATIONS * 2);
+
+    for i in 0..ITERATIONS {
+        // Ctrl+C clears the current line and yields a fresh prompt; read the
+        // fresh cursor column from a snapshot as the per-iteration baseline.
+        let (resp, _) = client
+            .call(Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode("\x03"),
+                source: ClientSource::Gui,
+            })
+            .await;
+        assert!(matches!(resp, Response::Ok));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (base_row, base_col) = match client
+            .call(Request::SessionSnapshot { session_id: sid.clone() })
+            .await
+            .0
+        {
+            Response::Snapshot(snap) => (snap.cursor_row, snap.cursor_column),
+            other => panic!("unexpected snapshot: {other:?}"),
+        };
+        client.events.clear();
+
+        // Type "ll" as two separate keystroke requests (one character each).
+        let t_first = Instant::now();
+        let (resp, rtt1) = client
+            .call(Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode("l"),
+                source: ClientSource::Gui,
+            })
+            .await;
+        assert!(matches!(resp, Response::Ok));
+        rpc_ms.push(rtt1.as_secs_f64() * 1000.0);
+
+        let t_second = Instant::now();
+        let (resp, rtt2) = client
+            .call(Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode("l"),
+                source: ClientSource::Gui,
+            })
+            .await;
+        assert!(matches!(resp, Response::Ok));
+        rpc_ms.push(rtt2.as_secs_f64() * 1000.0);
+
+        // First character visible: cursor advances past the prompt baseline.
+        let (t_first_seen, _) = client
+            .read_until(Duration::from_secs(5), |e| {
+                matches!(e, Event::TerminalDelta(d) if d.session_id == sid && cursor_row_matches(d, base_row) && d.cursor_column >= base_col + 1)
+            })
+            .await
+            .unwrap_or_else(|| panic!("iteration {i}: first 'l' echo never arrived (base {base_row},{base_col})"));
+
+        // All characters visible: cursor is two columns past the baseline.
+        let (t_all_seen, _) = match client
+            .events
+            .iter()
+            .find(|(_, e)| matches!(e, Event::TerminalDelta(d) if d.session_id == sid && cursor_row_matches(d, base_row) && d.cursor_column >= base_col + 2))
+            .cloned()
+        {
+            Some(found) => found,
+            None => client
+                .read_until(Duration::from_secs(5), |e| {
+                    matches!(e, Event::TerminalDelta(d) if d.session_id == sid && cursor_row_matches(d, base_row) && d.cursor_column >= base_col + 2)
+                })
+                .await
+                .unwrap_or_else(|| panic!("iteration {i}: 'll' echo never arrived (base {base_row},{base_col})")),
+        };
+
+        first_char_ms.push(t_first_seen.saturating_duration_since(t_first).as_secs_f64() * 1000.0);
+        all_chars_ms.push(t_all_seen.saturating_duration_since(t_first).as_secs_f64() * 1000.0);
+        last_key_to_all_ms.push(t_all_seen.saturating_duration_since(t_second).as_secs_f64() * 1000.0);
+    }
+
+    let fv = latency_stats(&first_char_ms);
+    let av = latency_stats(&all_chars_ms);
+    let lv = latency_stats(&last_key_to_all_ms);
+    let rv = latency_stats(&rpc_ms);
+    let fmt = |v: (f64, f64, f64, f64, f64)| {
+        format!("p50={:.2} p95={:.2} p99={:.2} max={:.2} mean={:.2}", v.0, v.1, v.2, v.3, v.4)
+    };
+    println!(
+        "PERF input_latency: iterations={ITERATIONS} first_key_to_first_visible_ms[{}] first_key_to_all_visible_ms[{}] second_key_to_all_visible_ms[{}] input_rpc_ms[{}]",
+        fmt(fv),
+        fmt(av),
+        fmt(lv),
+        fmt(rv)
+    );
+    // Load-bearing sanity bounds (generous to avoid flaky CI, still catches regressions
+    // like a stuck 20ms+ coalescer or hung echo).
+    assert!(av.0 < 200.0, "p50 first-key->all-visible {:.2} ms is unexpectedly high", av.0);
+    assert!(rv.1 < 100.0, "input RPC p95 {:.2} ms is unexpectedly high", rv.1);
+
+    let _ = client.call(Request::SessionClose { session_id: sid }).await;
+    accept_task.abort();
+}
+
+/// Compare the default JSON delta stream against the optional shared-memory
+/// data plane for a high-throughput burst (1200-line `type` into the visible
+/// session). Reports wall time to last output line, delta count, IPC wire bytes
+/// and shared-memory payload bytes (Windows only: the SHM transport is
+/// Windows-first; other platforms fall back to JSON).
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "perf acceptance; run scripts/perf/run-input-latency.sh"]
+async fn perf_data_plane_json_vs_shm_bulk_output() {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+    use dotterm_ipc::data_plane::{ReadError, ShmReader};
+    use dotterm_ipc::{IpcConnection, IpcListener};
+    use dotterm_protocol::{ClientSource, Event, Message, Request, Response, Target, TerminalDelta};
+    use std::time::Instant;
+    use tokio::sync::broadcast;
+
+    struct Client {
+        conn: IpcConnection,
+        next_id: u64,
+        events: Vec<Event>,
+    }
+    impl Client {
+        async fn connect(socket: &str) -> Self {
+            Self { conn: IpcConnection::connect(socket).await.unwrap(), next_id: 1, events: Vec::new() }
+        }
+        async fn call(&mut self, body: Request) -> Response {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.conn.write_message(&Message::Request { id, body }).await.unwrap();
+            loop {
+                let msg = tokio::time::timeout(Duration::from_secs(10), self.conn.read_message())
+                    .await.expect("response timeout").expect("read");
+                match msg {
+                    Message::Response { id: rid, body } if rid == id => return body,
+                    Message::Event(ev) => self.events.push(ev),
+                    other => panic!("unexpected: {other:?}"),
+                }
+            }
+        }
+        async fn next_event(&mut self, timeout: Duration) -> Option<Event> {
+            if !self.events.is_empty() {
+                return Some(self.events.remove(0));
+            }
+            match tokio::time::timeout(timeout, self.conn.read_message()).await {
+                Ok(Ok(Message::Event(ev))) => Some(ev),
+                _ => None,
+            }
+        }
+    }
+
+    fn delta_text(delta: &TerminalDelta) -> String {
+        delta.lines.iter()
+            .map(|l| l.runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>().join("\n")
+    }
+
+    struct ModeResult {
+        elapsed_ms: f64,
+        deltas: u64,
+        ipc_frames: u64,
+        ipc_bytes: u64,
+        shm_frames: u64,
+        shm_bytes: u64,
+        shm_fallbacks: u64,
+    }
+
+    async fn run_mode(shm: bool, file_arg: &str) -> ModeResult {
+        let dir = tempfile::tempdir().unwrap();
+        let yaml = "schema_version: 1\nid: local-bulk\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n    args: [\"/Q\"]\n  cwd: \"~\"\n";
+        std::fs::write(dir.path().join("local-bulk.yaml"), yaml).unwrap();
+        let store = Arc::new(ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            ProfileScope::Extra,
+        )]));
+        let supervisor = Arc::new(dotterm_session::SessionSupervisor::new());
+        let (events, _) = broadcast::channel::<Event>(1024);
+        let state = Arc::new(
+            crate::rpc::CoreState::new(store, supervisor, events).with_data_plane_shm(shm),
+        );
+        let socket = format!(
+            "pt-core-bulk-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        );
+        let listener = IpcListener::bind(&socket).await.unwrap();
+        let serve_state = Arc::clone(&state);
+        let accept_task = tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok(conn) => {
+                        let st = Arc::clone(&serve_state);
+                        tokio::spawn(async move { crate::serve_client(conn, st).await; });
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let mut client = Client::connect(&socket).await;
+        assert!(matches!(
+            client.call(Request::SystemHello { client_name: "perf-bulk".into(), client_source: ClientSource::Gui }).await,
+            Response::Hello { .. }
+        ));
+        let sid = match client.call(Request::SessionOpen { profile_id: "local-bulk".into(), background: false }).await {
+            Response::Session(info) => info.id,
+            other => panic!("open: {other:?}"),
+        };
+        assert!(matches!(client.call(Request::SessionSubscribe { session_id: sid.clone(), last_seq: 0 }).await, Response::Snapshot(_)));
+        assert!(matches!(client.call(Request::SessionSetVisible { session_ids: vec![sid.clone()] }).await, Response::Ok));
+        // Warmup so the prompt is ready.
+        assert!(matches!(
+            client.call(Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode("echo READY\r"),
+                source: ClientSource::Gui,
+            }).await,
+            Response::Ok
+        ));
+        let wd = Instant::now();
+        loop {
+            let ev = client.next_event(Duration::from_secs(5)).await.expect("warmup event");
+            if let Event::TerminalDelta(d) = &ev {
+                if delta_text(d).contains("READY") { break; }
+            }
+            assert!(wd.elapsed() < Duration::from_secs(8));
+        }
+        let mut reader = if shm {
+            let info = match client.call(Request::DataPlaneAttach { session_id: sid.clone() }).await {
+                Response::DataPlane(info) => info,
+                other => panic!("attach: {other:?}"),
+            };
+            Some(ShmReader::open(&info.segment_name, info.slot_count, info.slot_size).expect("open shm"))
+        } else {
+            None
+        };
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let before = match client.call(Request::SystemMetrics).await {
+            Response::Metrics(m) => m,
+            other => panic!("metrics: {other:?}"),
+        };
+        client.events.clear();
+        let started = Instant::now();
+        assert!(matches!(
+            client.call(Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode(format!("type \"{file_arg}\"\r")),
+                source: ClientSource::Gui,
+            }).await,
+            Response::Ok
+        ));
+        let mut deltas = 0u64;
+        let mut done = false;
+        while !done {
+            let ev = client.next_event(Duration::from_secs(15)).await.expect("bulk output timeout");
+            match ev {
+                Event::TerminalDelta(d) => {
+                    deltas += 1;
+                    if delta_text(&d).contains("BULK_END_MARKER") { done = true; }
+                }
+                Event::TerminalDeltaShm { session_id, seq } => {
+                    assert_eq!(session_id, sid);
+                    let reader = reader.as_mut().expect("shm reader");
+                    let payload = match reader.read(seq) {
+                        Ok(p) => p,
+                        Err(ReadError::Gap) | Err(ReadError::NotReady) => {
+                            // Client fell behind; emulate the GUI fallback and
+                            // wait for the resync snapshot instead.
+                            panic!("ring gap during perf run at seq {seq}");
+                        }
+                    };
+                    let d: TerminalDelta = serde_json::from_slice(&payload).unwrap();
+                    if delta_text(&d).contains("BULK_END_MARKER") { done = true; }
+                }
+                Event::TerminalResync { .. } => panic!("unexpected resync during bulk perf"),
+                _ => {}
+            }
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let after = match client.call(Request::SystemMetrics).await {
+            Response::Metrics(m) => m,
+            other => panic!("metrics: {other:?}"),
+        };
+        let _ = client.call(Request::SessionClose { session_id: sid }).await;
+        drop(reader);
+        accept_task.abort();
+        ModeResult {
+            elapsed_ms,
+            deltas,
+            ipc_frames: after.frames_sent.saturating_sub(before.frames_sent),
+            ipc_bytes: after.bytes_sent.saturating_sub(before.bytes_sent),
+            shm_frames: after.shm_frames_sent.saturating_sub(before.shm_frames_sent),
+            shm_bytes: after.shm_bytes_sent.saturating_sub(before.shm_bytes_sent),
+            shm_fallbacks: after.shm_fallbacks.saturating_sub(before.shm_fallbacks),
+        }
+    }
+
+    // Build a ~90 KB output file whose last line is a unique marker.
+    let bulk_dir = tempfile::tempdir().unwrap();
+    let file_path = bulk_dir.path().join("bulk.txt");
+    let mut content = String::new();
+    for i in 0..1200 {
+        content.push_str(&format!("LINE-{i:04}-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n"));
+    }
+    content.push_str("BULK_END_MARKER\n");
+    std::fs::write(&file_path, &content).unwrap();
+    let file_arg = file_path.display().to_string();
+    let mut json_runs = Vec::new();
+    let mut shm_runs = Vec::new();
+    for _ in 0..3 {
+        json_runs.push(run_mode(false, &file_arg).await);
+        shm_runs.push(run_mode(true, &file_arg).await);
+    }
+    let median = |values: Vec<f64>| {
+        let mut v = values;
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[v.len() / 2]
+    };
+    let json_ms = median(json_runs.iter().map(|r| r.elapsed_ms).collect());
+    let shm_ms = median(shm_runs.iter().map(|r| r.elapsed_ms).collect());
+    let json_ipc_bytes = median(json_runs.iter().map(|r| r.ipc_bytes as f64).collect());
+    let shm_ipc_bytes = median(shm_runs.iter().map(|r| r.ipc_bytes as f64).collect());
+    let json_frames = median(json_runs.iter().map(|r| r.ipc_frames as f64).collect());
+    let shm_frames = median(shm_runs.iter().map(|r| r.ipc_frames as f64).collect());
+    let shm_payload_bytes = median(shm_runs.iter().map(|r| r.shm_bytes as f64).collect());
+    let shm_delta_frames = median(shm_runs.iter().map(|r| r.shm_frames as f64).collect());
+    let json_deltas = median(json_runs.iter().map(|r| r.deltas as f64).collect());
+    println!(
+        "PERF data_plane_bulk: input_bytes={} json_elapsed_ms={json_ms:.1} shm_elapsed_ms={shm_ms:.1} json_deltas={json_deltas:.0} shm_delta_frames={shm_delta_frames:.0} json_ipc_frames={json_frames:.0} json_ipc_bytes={json_ipc_bytes:.0} shm_ipc_frames={shm_frames:.0} shm_ipc_bytes={shm_ipc_bytes:.0} shm_payload_bytes={shm_payload_bytes:.0}",
+        content.len()
+    );
+    let shm_sample = &shm_runs[0];
+    assert_eq!(shm_sample.shm_fallbacks, 0, "shm run must not fall back to JSON");
+    assert!(shm_sample.shm_frames > 0, "shm frames must be used");
+    assert!(shm_sample.shm_bytes > 0, "shm payload bytes must be counted");
+    let json_sample = &json_runs[0];
+    assert_eq!(json_sample.shm_frames, 0, "JSON mode must not use shm");
+    assert!(json_sample.shm_bytes == 0);
+    assert!(shm_ipc_bytes < json_ipc_bytes, "shm must reduce IPC wire bytes for bulk output");
+    assert!(median(shm_runs.iter().map(|r| r.shm_fallbacks as f64).collect()) == 0.0);
+}

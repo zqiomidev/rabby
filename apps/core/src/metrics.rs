@@ -22,6 +22,9 @@ pub struct MetricsStore {
     resyncs: AtomicU64,
     snapshot_slices: AtomicU64,
     connected_clients: AtomicU64,
+    shm_frames_sent: AtomicU64,
+    shm_bytes_sent: AtomicU64,
+    shm_fallbacks: AtomicU64,
 }
 
 fn add(atom: &AtomicU64, value: u64) {
@@ -60,6 +63,7 @@ impl MetricsStore {
         match msg {
             Message::Event(Event::TerminalDelta(_)) => add(&self.deltas_sent, 1),
             Message::Event(Event::TerminalResync { .. }) => add(&self.resyncs, 1),
+            Message::Event(Event::TerminalDeltaShm { .. }) => add(&self.shm_frames_sent, 1),
             Message::Response { body: dotterm_protocol::Response::SnapshotSlice(_), .. } => {
                 add(&self.snapshot_slices, 1)
             }
@@ -70,6 +74,16 @@ impl MetricsStore {
     pub fn record_dropped(&self, deltas: u64, coalesced: u64) {
         add(&self.deltas_dropped, deltas);
         add(&self.deltas_coalesced, coalesced);
+    }
+
+    /// Count one delta payload transported through the shared-memory ring.
+    pub fn record_shm_sent(&self, bytes: usize) {
+        add(&self.shm_bytes_sent, bytes as u64);
+    }
+
+    /// Count one shared-memory publish failure that fell back to JSON/resync.
+    pub fn record_shm_fallback(&self) {
+        add(&self.shm_fallbacks, 1);
     }
 
     pub fn snapshot(&self) -> CoreMetrics {
@@ -87,6 +101,9 @@ impl MetricsStore {
             snapshot_slices: self.snapshot_slices.load(Ordering::Relaxed),
             connected_clients: self.connected_clients.load(Ordering::Relaxed),
             rss_bytes: current_rss_bytes(),
+            shm_frames_sent: self.shm_frames_sent.load(Ordering::Relaxed),
+            shm_bytes_sent: self.shm_bytes_sent.load(Ordering::Relaxed),
+            shm_fallbacks: self.shm_fallbacks.load(Ordering::Relaxed),
         }
     }
 }

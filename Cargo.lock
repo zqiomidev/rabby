@@ -1928,6 +1928,7 @@ dependencies = [
  "regex",
  "ropey",
  "serde",
+ "serde_json",
  "serde_yaml",
  "tokio",
  "windows-sys 0.59.0",
@@ -1945,6 +1946,7 @@ dependencies = [
  "tokio",
  "tracing",
  "widestring",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

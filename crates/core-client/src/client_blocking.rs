@@ -190,6 +190,7 @@ impl BlockingClient {
         params.validate()?;
         match self.call(Request::SessionOpen {
             profile_id: params.profile_id,
+            background: params.background,
         })? {
             Response::Session(info) => Ok(SessionOpenResult::from(info)),
             other => Err(unexpected_response("session", &other)),
@@ -435,6 +436,7 @@ mod tests {
             text: "READY".into(),
             timeout_ms: Some(50),
             interval_ms: None,
+            background: false,
         };
         let err = wait_timeout_error(&params, 50);
         assert_eq!(err.code, "wait_timeout");

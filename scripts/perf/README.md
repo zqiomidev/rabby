@@ -71,3 +71,56 @@ SSH STRESS CHECKS PASSED
 ## 真实设备/环境限制
 
 见 `docs/adr/0011-real-device-test-matrix.md`：Serial 无真实硬件、Telnet 仅本机 `inetutils-telnetd` + fixture、SSH agent/Pageant/真实 TTY/2FA 受限、GUI 帧率需实机；本脚本不覆盖这些项。
+
+---
+
+# 终端输入延迟与可选共享内存数据面基准（2026-12-24 第二轮）
+
+脚本：`bash scripts/perf/run-input-latency.sh`（Windows Git Bash；`RUN_GUI=0` 可跳过真实桌面 GUI 部分，`RUN_GUI_SHM=0` 跳过 SHM GUI 对照，`GUI_ITERATIONS=20` 可调样本数）。
+
+## 1. 测量方法
+
+- **Core + PTY + JSON IPC**（`apps/core/src/perf_tests.rs::perf_input_latency_short_typing_ll`，ignore 测试）：
+  真实 in-process CoreState + `serve_client` + 真实本地 ConPTY（`cmd.exe /Q`）+ 真实长度前缀 JSON IPC；GUI 式客户端先 `session.subscribe`/`session.setVisible`，然后向同一会话逐字符发送 `l`、`l`（每次一个 `session.input` 请求），统计：
+  - 首键发送 -> 首个包含首字符的 `terminalDelta` 到达（首字可见）
+  - 首键发送 -> 光标前进 2 列（全部字符可见）
+  - 第二键发送 -> 全部可见
+  - `session.input` 请求写入 -> `Response::Ok` 往返
+  30 次迭代，报告 p50/p95/p99/max/mean。
+- **JSON vs SHM 高吞吐**（`perf_data_plane_json_vs_shm_bulk_output`，Windows）：
+  真实 CoreState + PTY + IPC，向可见会话 `type` 一个约 99.6 KB / 1200 行的文件（最后一行唯一标记），分别以 JSON 与 `--data-plane shm` 运行 3 次取中位数，记录完成耗时、delta/帧数、IPC wire bytes、共享内存 payload bytes 与 fallback 次数。
+- **真实 GUI 窗口**（`scripts/perf/run-gui-input-latency.ps1`）：
+  隔离 Core（`--data-plane json` 或 `shm`）+ 真实 `dotterm-gui.exe` 窗口；通过 `SendInput`（`TapChar`/`kVK`）真实注入 `l`、`l` 两键；GUI 由 opt-in 探针（`DOTTERM_GUI_PROBE_REPORT`）写入 JSONL：`input`（GUI 收到输入）、`input_sent`、`delta_recv`、`delta_applied`、`paint`（GPUI 元素 prepaint+paint 完成及可见帧文本）。每次迭代前用 `Ctrl+C` 清行并读取探针确认提示符就绪；每次发送前 `GetForegroundWindow` 校验并重新聚焦 GUI；记录发送时 `GetSystemTimePreciseAsFileTime` 微秒时钟（跨进程噪声约 ±2ms）。`paint` 为 GPUI 提交绘制完成时间，**不包含 GPU present/DWM 合成延迟**（真机视觉延迟会更高且随刷新率变化）。脚本同时做后台模式 GUI 检查：`--background session open` + `session input` + `session wait` 前后校验 Core `focused_session_id` 不变、最近一次绘制帧的 active session 不变、OS 前台窗口仍为 GUI。
+- 所有数字来自 Windows 11 x64 debug 二进制（`target/debug`）；dev profile 对 GPUI 渲染热路径设置了 `opt-level=2`（见根 `Cargo.toml`），release 构建会进一步降低 glyph 绘制耗时。
+
+## 2. 实测结果（2026-12-24，Windows 11，rustc 1.98.1，debug + 渲染热路径 opt-level=2）
+
+命令：`bash scripts/perf/run-input-latency.sh`（GUI 20 次；Core 30 次；SHM 3 次中位数）
+
+优化前基线（同一机器/同一 debug 构建，探针与 Core 基准首轮采集；Actor 固定 20ms tick、无 shaping 缓存、固定 8ms 帧合并）：
+
+```text
+Core+PTY+JSON IPC：首键→首字可见 p50 ~31.8ms（p95 32.4ms）；首键→全部可见 p50 ~31.8ms（p95 32.4ms）；input RPC p50 0.31ms
+GUI 探针内部：input→首字绘制 p50 50.90ms；input→全部绘制 p50 80.75ms；TerminalElement prepaint+paint p50 9.20ms（p95 12.73ms）
+GUI 脚本时钟：首键→首字可见 p50 61.15ms；首键→全部可见 p50 92.98ms
+```
+
+优化后（最终复测）：
+
+```text
+PERF input_latency: iterations=30 first_key_to_first_visible_ms[p50=0.43 p95=14.99 p99=15.00 max=15.00 mean=5.62] first_key_to_all_visible_ms[p50=14.91 p95=30.80 p99=30.83 max=30.83 mean=17.40] second_key_to_all_visible_ms[p50=14.70 p95=30.59 p99=30.62 max=30.62 mean=17.16] input_rpc_ms[p50=0.23 p95=0.36 p99=0.51 max=0.51 mean=0.27]
+PERF data_plane_bulk: input_bytes=99616 json_elapsed_ms=70.0 shm_elapsed_ms=80.1 json_deltas=31 shm_delta_frames=35 json_ipc_frames=33 json_ipc_bytes=100394 shm_ipc_frames=37 shm_ipc_bytes=3383 shm_payload_bytes=111408
+PERF gui_input_latency (JSON, valid=20 skipped=0): first_key_to_first_visible_ms p50=1.13 p95=6.94 p99=22.24 max=22.24; first_key_to_all_visible_ms p50=21.46 p95=27.83 p99=41.11 max=41.11; gui_input_to_first_paint_ms p50=3.42 p95=6.12; gui_input_to_all_paint_ms p50=23.23 p95=28.47; paint_prepaint_paint_ms p50=0.92 p95=1.03; second_key_to_delta_applied_ms p50=13.97
+PERF gui_input_latency (SHM, valid=20 skipped=0):  first_key_to_first_visible_ms p50=1.41 p95=3.73 p99=12.62 max=12.62; first_key_to_all_visible_ms p50=20.54 p95=28.65 p99=36.77 max=36.77; gui_input_to_first_paint_ms p50=3.52 p95=5.39; gui_input_to_all_paint_ms p50=22.77 p95=28.72; paint_prepaint_paint_ms p50=0.97 p95=1.11; second_key_to_delta_applied_ms p50=14.25
+```
+
+- 后台模式检查在两次 GUI 运行中均通过：`focus=s-1 unchanged; GUI active tab=s-1 unchanged; OS foreground=GUI`。
+- SHM GUI 运行 Core metrics：`shm_frames_sent=85 shm_bytes_sent=49935 shm_fallbacks=0`，同期 IPC `frames_sent=171 bytes_sent=40783`（JSON GUI 运行 `ipc_frames=170 ipc_bytes=87773`，即小数据量交互下 IPC 字节约减半）；耗时与 JSON 持平（差异在噪声内）。
+- 注意：`ll` 逐键的 p95 存在 ConPTY/cmd 回显批处理导致的双峰（约 15/30ms），`first_key_to_first_visible` p50 已接近 0（首块输出立即 flush）；GUI 全部可见 p50 ~21ms 中包含 GPUI Windows vsync 刷新等待（约 0–16.7ms）和两次按键的绘制调度。
+
+## 3. 共享内存数据面启用与回退
+
+- 默认关闭：Core 不加参数时能力列表不含 `session.dataplane.shm`，全部终端输出走 JSON IPC。
+- 启用：`dotterm-core --data-plane shm`（或 `DOTTERM_DATA_PLANE=shm|1`）；GUI 自动对可见会话 `DataPlaneAttach`，收到 `terminalDeltaShm` 小通知后从共享内存 ring 读取 UTF-8 JSON delta。CLI/MCP/旧客户端不 opt-in，继续 JSON IPC。
+- 回退：Attach 被拒/映射失败/ring 满（不覆盖未读槽）/负载超过 64 KiB 单槽/读取 gap 时，Core 移除该会话 writer 并发 `terminalResync`（客户端请求 snapshot 恢复），后续 delta 自动回 JSON IPC；GUI 侧 `DataPlaneAttach` 失败静默回退且不影响渲染/输入。`dotterm core metrics` 提供 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`。
+- 结论：SHM 可将高吞吐输出的 IPC 字节从 ~100KB 降至 ~3.4KB（约 97%），但当前实测端到端耗时与 JSON 持平（瓶颈在 PTY/Actor/GPUI/GPU 光栅化与 vsync），因此保持默认 JSON IPC，SHM 作为多窗口/高吞吐/流式历史场景的可选加速（见 `docs/02` §5.6）。

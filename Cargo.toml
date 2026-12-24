@@ -89,3 +89,23 @@ zeroize = "1"
 # 测试
 proptest = "1"
 criterion = "0.5"
+
+# Performance: keep the GPU text/render hot path (GPUI glyph painting) optimized
+# even in `cargo build` dev binaries, so interactive input latency is not
+# dominated by unoptimized debug rendering in `target/debug/dotterm-gui.exe`.
+[profile.dev.package.gpui-pre]
+opt-level = 2
+[profile.dev.package.gpui-pre-windows]
+opt-level = 2
+[profile.dev.package.gpui-pre-wgpu]
+opt-level = 2
+[profile.dev.package.gpui-pre-scheduler]
+opt-level = 2
+[profile.dev.package.gpui-pre-platform]
+opt-level = 2
+[profile.dev.package.gpui-kit]
+opt-level = 2
+[profile.dev.package.gpui-base]
+opt-level = 2
+[profile.dev.package.dotterm-gui]
+opt-level = 2

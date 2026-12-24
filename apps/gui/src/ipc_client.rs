@@ -8,21 +8,25 @@
 //! consumed by a dedicated Tokio runtime thread, and responses/events are
 //! delivered back through an async channel that the UI can await in `cx.spawn`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::Engine as _;
 use crate::core_launch;
+use dotterm_ipc::data_plane::ShmReader;
 use dotterm_protocol::{
-    ClientSource, Event, Message, Request, Response, Target, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    ClientSource, Event, Message, Request, Response, Target, TerminalDelta, MAX_FRAME_BYTES,
+    PROTOCOL_VERSION,
 };
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 /// Internal request id reserved for the worker-owned `system.hello` handshake.
 const HANDSHAKE_ID: u64 = u64::MAX;
+/// Internal request id for worker-owned data-plane detach requests.
+const INTERNAL_DETACH_ID: u64 = u64::MAX - 1;
 
 /// Connection state surfaced to the UI. Never pretend to be online while
 /// disconnected.
@@ -183,7 +187,10 @@ impl IpcClient {
     }
 
     pub fn session_open(&self, profile_id: &str) -> u64 {
-        self.send_request(Request::SessionOpen { profile_id: profile_id.to_string() })
+        self.send_request(Request::SessionOpen {
+            profile_id: profile_id.to_string(),
+            background: false,
+        })
     }
 
     pub fn session_list(&self) -> u64 {
@@ -256,6 +263,20 @@ impl IpcClient {
     /// pushing deltas for background tabs (docs/02 §5.6 P0).
     pub fn session_set_visible(&self, session_ids: &[String]) -> u64 {
         self.send_request(Request::SessionSetVisible { session_ids: session_ids.to_vec() })
+    }
+
+    /// Opt in to the optional shared-memory data plane for one session.
+    pub fn data_plane_attach(&self, session_id: &str) -> u64 {
+        self.send_request(Request::DataPlaneAttach {
+            session_id: session_id.to_string(),
+        })
+    }
+
+    /// Detach from the shared-memory data plane (fallback to JSON deltas).
+    pub fn data_plane_detach(&self, session_id: &str) -> u64 {
+        self.send_request(Request::DataPlaneDetach {
+            session_id: session_id.to_string(),
+        })
     }
 
     pub fn command_run(
@@ -460,6 +481,22 @@ async fn serve_connected(
     let (mut reader, mut writer) = tokio::io::split(conn);
     let mut read_buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
+    let mut shm_readers: HashMap<String, ShmReader> = HashMap::new();
+    let mut shm_detaching: HashSet<String> = HashSet::new();
+
+    async fn send_detach(
+        writer: &mut tokio::io::WriteHalf<dotterm_ipc::IpcConnection>,
+        session_id: &str,
+    ) {
+        let msg = Message::Request {
+            id: INTERNAL_DETACH_ID,
+            body: Request::DataPlaneDetach {
+                session_id: session_id.to_string(),
+            },
+        };
+        let _ = dotterm_ipc::write_frame_async(writer, &msg).await;
+    }
+
     loop {
         tokio::select! {
             // `read` is cancel-safe: if a command wins the select, no bytes
@@ -478,7 +515,78 @@ async fn serve_connected(
                             match decode_buffered_frame(&mut read_buf) {
                                 None => break,
                                 Some(Ok(Message::Response { id, body })) => {
+                                    if id == INTERNAL_DETACH_ID {
+                                        // Internal detach acknowledgement: not for the UI.
+                                        continue;
+                                    }
+                                    if let Response::DataPlane(info) = &body {
+                                        let opened = ShmReader::open(
+                                            &info.segment_name,
+                                            info.slot_count,
+                                            info.slot_size,
+                                        );
+                                        match opened {
+                                            Ok(shm) => {
+                                                shm_readers.insert(info.session_id.clone(), shm);
+                                                shm_detaching.remove(&info.session_id);
+                                                let _ = event_tx.send(ClientEvent::Response { id, body });
+                                            }
+                                            Err(e) => {
+                                                let session_id = info.session_id.clone();
+                                                let _ = event_tx.send(ClientEvent::Response {
+                                                    id,
+                                                    body: Response::Error {
+                                                        code: "data_plane_unavailable".into(),
+                                                        message: format!("failed to open shared-memory segment: {e}"),
+                                                    },
+                                                });
+                                                if shm_detaching.insert(session_id.clone()) {
+                                                    send_detach(&mut writer, &session_id).await;
+                                                }
+                                            }
+                                        }
+                                        continue;
+                                    }
                                     let _ = event_tx.send(ClientEvent::Response { id, body });
+                                }
+                                Some(Ok(Message::Event(Event::TerminalDeltaShm { session_id, seq }))) => {
+                                    let read = match shm_readers.get_mut(&session_id) {
+                                        Some(reader) => reader.read(seq),
+                                        None => Err(dotterm_ipc::data_plane::ReadError::Gap),
+                                    };
+                                    match read {
+                                        Ok(payload) => match serde_json::from_slice::<TerminalDelta>(&payload) {
+                                            Ok(delta) => {
+                                                let _ = event_tx.send(ClientEvent::Event(
+                                                    Event::TerminalDelta(delta),
+                                                ));
+                                            }
+                                            Err(_) => {
+                                                shm_readers.remove(&session_id);
+                                                let _ = event_tx.send(ClientEvent::Event(
+                                                    Event::TerminalResync {
+                                                        session_id: session_id.clone(),
+                                                        latest_seq: seq,
+                                                    },
+                                                ));
+                                                if shm_detaching.insert(session_id.clone()) {
+                                                    send_detach(&mut writer, &session_id).await;
+                                                }
+                                            }
+                                        },
+                                        Err(_) => {
+                                            shm_readers.remove(&session_id);
+                                            let _ = event_tx.send(ClientEvent::Event(
+                                                Event::TerminalResync {
+                                                    session_id: session_id.clone(),
+                                                    latest_seq: seq,
+                                                },
+                                            ));
+                                            if shm_detaching.insert(session_id.clone()) {
+                                                send_detach(&mut writer, &session_id).await;
+                                            }
+                                        }
+                                    }
                                 }
                                 Some(Ok(Message::Event(event))) => {
                                     let _ = event_tx.send(ClientEvent::Event(event));

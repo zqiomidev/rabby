@@ -135,6 +135,55 @@ impl TerminalMetrics {
     }
 }
 
+/// Cached shaped glyph runs for unchanged terminal rows (P0 performance):
+/// a terminal delta only damages some rows, so re-shaping every visible row
+/// each frame wastes several milliseconds per paint. Entries are keyed by the
+/// grid row version and a style epoch (theme/font/highlight fingerprint);
+/// positions are stored relative to the row origin so layout moves only
+/// re-offset cached items.
+#[derive(Default)]
+pub struct TerminalShapeCache {
+    epoch: Option<u64>,
+    rows: Vec<Option<CachedShapedRow>>,
+}
+
+struct CachedShapedRow {
+    version: u64,
+    spans: Vec<CachedShapedSpan>,
+}
+
+struct CachedShapedSpan {
+    column: u16,
+    /// Background quad: (cell width in columns, color).
+    bg: Option<(u16, Rgba)>,
+    /// Double-underline quad: (cell width in columns, color).
+    double_underline: Option<(u16, Rgba)>,
+    /// Shaped glyph runs as (column offset inside span, shaped text).
+    items: Vec<(u16, ShapedLine)>,
+}
+
+impl TerminalShapeCache {
+    fn prepare(&mut self, epoch: u64, rows: usize) {
+        if self.epoch != Some(epoch) {
+            self.rows.clear();
+            self.epoch = Some(epoch);
+        }
+        if self.rows.len() != rows {
+            self.rows.resize_with(rows, || None);
+        }
+    }
+
+    fn get(&self, row: usize, version: u64) -> Option<&CachedShapedRow> {
+        self.rows.get(row).and_then(|slot| slot.as_ref()).filter(|entry| entry.version == version)
+    }
+
+    fn put(&mut self, row: usize, version: u64, spans: Vec<CachedShapedSpan>) {
+        if let Some(slot) = self.rows.get_mut(row) {
+            *slot = Some(CachedShapedRow { version, spans });
+        }
+    }
+}
+
 /// Everything the element needs to paint one frame.
 pub struct TerminalElement {
     frame: Frame,
@@ -152,6 +201,10 @@ pub struct TerminalElement {
     a11y_state: Option<SharedString>,
     preedit: Option<SharedString>,
     input_view: Option<(Entity<GuiApp>, FocusHandle)>,
+    probe: Option<(std::sync::Arc<crate::perf_probe::PerfProbe>, SharedString)>,
+    shape_cache: Option<Rc<RefCell<TerminalShapeCache>>>,
+    shape_epoch: u64,
+    row_versions: Vec<u64>,
 }
 
 impl TerminalElement {
@@ -171,7 +224,36 @@ impl TerminalElement {
             a11y_state: None,
             preedit: None,
             input_view: None,
+            probe: None,
+            shape_cache: None,
+            shape_epoch: 0,
+            row_versions: Vec::new(),
         }
+    }
+
+    /// Attach the per-session shaped-row cache plus the current style epoch
+    /// and row versions (`row_versions` empty disables caching, e.g. when
+    /// viewing local scrollback history).
+    pub fn with_shape_cache(
+        mut self,
+        cache: Rc<RefCell<TerminalShapeCache>>,
+        epoch: u64,
+        row_versions: Vec<u64>,
+    ) -> Self {
+        self.shape_cache = Some(cache);
+        self.shape_epoch = epoch;
+        self.row_versions = row_versions;
+        self
+    }
+
+    /// Attach the opt-in latency probe (records a `paint` row after each paint).
+    pub fn with_probe(
+        mut self,
+        probe: std::sync::Arc<crate::perf_probe::PerfProbe>,
+        session_id: impl Into<SharedString>,
+    ) -> Self {
+        self.probe = Some((probe, session_id.into()));
+        self
     }
 
     /// Apply display-layer log highlight rules (`scope: terminal_output` | `both`).
@@ -256,6 +338,7 @@ pub struct PrepaintState {
     preedit_line: Option<(Point<Pixels>, ShapedLine)>,
     cursor: Option<PaintQuad>,
     started: Instant,
+    prepaint_ms: f64,
 }
 
 impl IntoElement for TerminalElement {
@@ -371,6 +454,15 @@ impl Element for TerminalElement {
                 .collect::<Vec<_>>()
         });
 
+        let cache_enabled = self.shape_cache.is_some() && !self.row_versions.is_empty();
+        if cache_enabled {
+            if let Some(cache) = &self.shape_cache {
+                cache
+                    .borrow_mut()
+                    .prepare(self.shape_epoch, self.row_versions.len());
+            }
+        }
+
         for original_line in self.frame.lines.iter().take(visible_rows) {
             // Highlights are a paint-time overlay on visible rows only.
             let highlighted;
@@ -386,7 +478,52 @@ impl Element for TerminalElement {
                 continue;
             }
             let y = bounds.top() + line_height * (row as f32);
+            let version = if cache_enabled {
+                self.row_versions.get(row as usize).copied()
+            } else {
+                None
+            };
 
+            // Fast path: reuse shaped glyphs for an unchanged row.
+            let mut cache_hit = false;
+            if let (Some(cache), Some(version)) = (&self.shape_cache, version) {
+                let cache_ref = cache.borrow();
+                if let Some(cached) = cache_ref.get(row as usize, version) {
+                    cache_hit = true;
+                    for cs in &cached.spans {
+                        let x = bounds.left() + cell_width * (cs.column as f32);
+                        if let Some((width, bg)) = cs.bg {
+                            background_quads.push(fill(
+                                Bounds::new(
+                                    point(x, y),
+                                    size(cell_width * f32::from(width), line_height),
+                                ),
+                                bg,
+                            ));
+                        }
+                        if let Some((width, color)) = cs.double_underline {
+                            let w = cell_width * f32::from(width);
+                            let base_y = y + line_height - px(2.5);
+                            for offset in [px(0.0), px(2.0)] {
+                                double_underline_quads.push(fill(
+                                    Bounds::new(point(x, base_y + offset), size(w, px(1.0))),
+                                    color,
+                                ));
+                            }
+                        }
+                        for (offset, shaped) in &cs.items {
+                            let px_x = bounds.left()
+                                + cell_width * (cs.column as f32 + f32::from(*offset));
+                            lines.push((point(px_x, y), shaped.clone()));
+                        }
+                    }
+                }
+            }
+            if cache_hit {
+                continue;
+            }
+
+            let mut shaped_spans: Vec<CachedShapedSpan> = Vec::new();
             for span in &draw_line.spans {
                 if span.text.is_empty() {
                     continue;
@@ -447,6 +584,7 @@ impl Element for TerminalElement {
                         color: Some(fg),
                     }),
                 };
+                let mut cached_items: Vec<(u16, ShapedLine)> = Vec::new();
                 if span.text.is_ascii() {
                     let run = run_for(span.text.len(), run_font);
                     let shaped = window.text_system().shape_line(
@@ -455,7 +593,8 @@ impl Element for TerminalElement {
                         &[run],
                         None,
                     );
-                    lines.push((point(x, y), shaped));
+                    lines.push((point(x, y), shaped.clone()));
+                    cached_items.push((0, shaped));
                 } else {
                     // Wide (CJK/emoji) and combining clusters are placed by
                     // cell column so text never drifts from the model cursor.
@@ -471,9 +610,26 @@ impl Element for TerminalElement {
                             &[run],
                             None,
                         );
-                        lines.push((point(cluster_x, y), shaped));
+                        lines.push((point(cluster_x, y), shaped.clone()));
+                        cached_items.push((offset, shaped));
                     }
                 }
+                if cache_enabled && version.is_some() {
+                    let span_cols = span_width.round().max(1.0) as u16;
+                    shaped_spans.push(CachedShapedSpan {
+                        column: span.column,
+                        bg: paint.bg.map(|bg| (span_cols, to_gpui(bg))),
+                        double_underline: paint
+                            .double_underline
+                            .then(|| (span_cols, to_gpui(paint.fg))),
+                        items: cached_items,
+                    });
+                }
+            }
+            if let (Some(cache), Some(version)) = (&self.shape_cache, version) {
+                cache
+                    .borrow_mut()
+                    .put(row as usize, version, shaped_spans);
             }
         }
 
@@ -525,6 +681,7 @@ impl Element for TerminalElement {
             (point(px_x, px_y), shaped)
         });
 
+        let prepaint_ms = started.elapsed().as_secs_f64() * 1000.0;
         PrepaintState {
             background_quads,
             selection_quads,
@@ -535,6 +692,7 @@ impl Element for TerminalElement {
             preedit_line,
             cursor: cursor_quad,
             started,
+            prepaint_ms,
         }
     }
 
@@ -548,6 +706,7 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let paint_t0 = Instant::now();
         window.paint_quad(fill(bounds, to_gpui(self.theme.token(TokenKey::BgTerminal))));
         for quad in prepaint.background_quads.drain(..) {
             window.paint_quad(quad);
@@ -561,9 +720,13 @@ impl Element for TerminalElement {
         for quad in prepaint.current_search_quads.drain(..) {
             window.paint_quad(quad);
         }
+        let quads_ms = paint_t0.elapsed().as_secs_f64() * 1000.0;
+        let t_lines = Instant::now();
         for (pos, line) in prepaint.lines.drain(..) {
             let _ = line.paint(pos, self.metrics.line_height, TextAlign::Left, None, window, cx);
         }
+        let lines_ms = t_lines.elapsed().as_secs_f64() * 1000.0;
+        let t_rest = Instant::now();
         if let Some((pos, line)) = prepaint.preedit_line.take() {
             let _ = line.paint(pos, self.metrics.line_height, TextAlign::Left, None, window, cx);
         }
@@ -576,10 +739,31 @@ impl Element for TerminalElement {
         if let Some((view, focus)) = &self.input_view {
             window.handle_input(focus, ElementInputHandler::new(bounds, view.clone()), cx);
         }
+        let rest_ms = t_rest.elapsed().as_secs_f64() * 1000.0;
+        let paint_only_ms = (prepaint.started.elapsed().as_secs_f64() * 1000.0) - prepaint.prepaint_ms;
         if let Some(timing) = &self.timing {
             timing
                 .borrow_mut()
                 .record_ms(prepaint.started.elapsed().as_secs_f64() * 1000.0);
+        }
+        if let Some((probe, session_id)) = &self.probe {
+            if probe.enabled() {
+                let paint_ms = prepaint.started.elapsed().as_secs_f64() * 1000.0;
+                let text = dotterm_terminal_render::frame_text(&self.frame);
+                probe.paint(
+                    session_id.as_ref(),
+                    self.frame.seq,
+                    self.frame.cursor_row,
+                    self.frame.cursor_column,
+                    paint_ms,
+                    prepaint.prepaint_ms,
+                    paint_only_ms,
+                    quads_ms,
+                    lines_ms,
+                    rest_ms,
+                    &text,
+                );
+            }
         }
     }
 }

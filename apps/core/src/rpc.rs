@@ -58,12 +58,17 @@ pub const CAPABILITIES: &[&str] = &[
     "system.metrics",
 ];
 
+/// Advertised only when Core was started with `--data-plane shm`.
+pub const DATA_PLANE_CAPABILITY: &str = "session.dataplane.shm";
+
 pub struct CoreState {
     pub store: Arc<ProfileStore>,
     pub supervisor: Arc<SessionSupervisor>,
     pub events: broadcast::Sender<Event>,
     pub metrics: Arc<MetricsStore>,
     pub started_at: Instant,
+    /// Whether the optional shared-memory data plane is enabled (default off).
+    pub data_plane_shm: bool,
     /// Optional runtime-state persistence (docs/04 §10 `runtime.restore`
     /// foundation). Disabled unless a `--state-dir` / env state directory is
     /// configured, so Core never writes undeclared state files.
@@ -89,9 +94,26 @@ impl CoreState {
             events,
             metrics: Arc::new(MetricsStore::new()),
             started_at: Instant::now(),
+            data_plane_shm: false,
             runtime_state: None,
             shutting_down: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Enable the optional shared-memory data plane (default off; JSON IPC is
+    /// always the control plane and fallback).
+    pub fn with_data_plane_shm(mut self, enabled: bool) -> Self {
+        self.data_plane_shm = enabled;
+        self
+    }
+
+    /// Advertised capabilities (includes the optional data plane only when on).
+    pub fn capabilities(&self) -> Vec<String> {
+        let mut caps: Vec<String> = CAPABILITIES.iter().map(|s| (*s).to_string()).collect();
+        if self.data_plane_shm {
+            caps.push(DATA_PLANE_CAPABILITY.to_string());
+        }
+        caps
     }
 
     /// Attach runtime-state persistence (Core builder).
@@ -286,7 +308,7 @@ impl CoreState {
                 info!(client = %client_name, source = ?client_source, protocol_version = PROTOCOL_VERSION, "system.hello");
                 Response::Hello {
                     protocol_version: PROTOCOL_VERSION,
-                    capabilities: CAPABILITIES.iter().map(|s| (*s).to_string()).collect(),
+                    capabilities: self.capabilities(),
                 }
             }
             Request::SystemStatus => Response::Status {
@@ -310,11 +332,13 @@ impl CoreState {
                 }
             }
             Request::ProfileWatch => Response::Ok,
-            Request::SessionOpen { profile_id } => {
+            Request::SessionOpen { profile_id, background } => {
                 let response = self.session_open(&profile_id).await;
-                if let Response::Session(info) = &response {
-                    if let Err(e) = self.supervisor.focus(Some(&info.id)) {
-                        warn!(session = %info.id, error = %e, "failed to focus newly opened session");
+                if !background {
+                    if let Response::Session(info) = &response {
+                        if let Err(e) = self.supervisor.focus(Some(&info.id)) {
+                            warn!(session = %info.id, error = %e, "failed to focus newly opened session");
+                        }
                     }
                 }
                 response
@@ -425,6 +449,10 @@ impl CoreState {
             }
             Request::SessionSetVisible { .. } => Response::Ok,
             Request::SystemMetrics => Response::Metrics(self.metrics.snapshot()),
+            Request::DataPlaneAttach { .. } | Request::DataPlaneDetach { .. } => error(
+                "data_plane_unavailable",
+                "shared-memory data plane attach is only available on a client IPC connection",
+            ),
             Request::CommandRun { profile_id, command_id, args, target, source } => {
                 self.command_run(&profile_id, &command_id, &args, &target, source).await
             }
@@ -1130,7 +1158,7 @@ mod tests {
         std::fs::write(dir.path().join("ssh-bad-known.yaml"), &yaml).unwrap();
         // Reload to pick up files written after store creation.
         state.store.reload().unwrap();
-        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-bad-known".into() }).await);
+        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-bad-known".into(), background: false }).await);
         assert_eq!(code, "ssh_known_hosts_error");
         assert!(message.to_lowercase().contains("known_hosts"));
     }
@@ -1147,7 +1175,7 @@ mod tests {
                 "strict",
             ),
         )]);
-        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-plain".into() }).await);
+        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-plain".into(), background: false }).await);
         assert_eq!(code, "ssh_config_error");
         assert!(!message.contains("super-secret-plaintext"));
     }
@@ -1172,10 +1200,10 @@ mod tests {
             ("ssh-no-auth.yaml", no_auth.as_str()),
             ("ssh-missing-secret.yaml", missing_secret.as_str()),
         ]);
-        let (code, _) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-no-auth".into() }).await);
+        let (code, _) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-no-auth".into(), background: false }).await);
         assert_eq!(code, "ssh_config_error");
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "ssh-missing-secret".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "ssh-missing-secret".into(), background: false }).await,
         );
         assert_eq!(code, "ssh_secret_error");
         assert!(message.contains("secret://ssh/pt-test-core-missing/password"));
@@ -1203,7 +1231,7 @@ mod tests {
             "strict",
         );
         let (_guard, state) = core_state(&[("ssh-refused.yaml", yaml.as_str())]);
-        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-refused".into() }).await);
+        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-refused".into(), background: false }).await);
         assert_eq!(code, "ssh_connect_failed");
         assert!(message.contains(&port.to_string()));
         let _ = server.await;
@@ -1236,13 +1264,13 @@ mod tests {
             ),
         ]);
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "wsl-bad-distro".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "wsl-bad-distro".into(), background: false }).await,
         );
         assert_eq!(code, "wsl_config_error");
         assert!(message.contains("distro"), "unexpected message: {message}");
 
         let (code, _) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "wsl-bad-shell".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "wsl-bad-shell".into(), background: false }).await,
         );
         assert_eq!(code, "wsl_config_error");
         assert_eq!(state.supervisor.session_count(), 0);
@@ -1255,7 +1283,7 @@ mod tests {
             "schema_version: 1\nid: wsl-unknown\nkind: terminal\nconnection:\n  type: wsl\n  distro: PtNoSuchDistro-xyz\n",
         )]);
         let (code, _) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "wsl-unknown".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "wsl-unknown".into(), background: false }).await,
         );
         #[cfg(windows)]
         assert!(
@@ -1315,7 +1343,7 @@ mod tests {
         let (_dir, state) = core_state(&[("wsl-core-real.yaml", yaml.as_str())]);
         let response = call(
             &state,
-            Request::SessionOpen { profile_id: "wsl-core-real".into() },
+            Request::SessionOpen { profile_id: "wsl-core-real".into(), background: false },
         )
         .await;
         let info = match response {
@@ -1385,13 +1413,13 @@ mod tests {
             ("serial-bad.yaml", bad_cfg),
         ]);
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "serial-missing".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "serial-missing".into(), background: false }).await,
         );
         assert_eq!(code, "serial_open_failed");
         assert!(message.contains(device), "unexpected message: {message}");
 
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "serial-bad".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "serial-bad".into(), background: false }).await,
         );
         assert_eq!(code, "serial_config_error");
         assert!(message.contains("baud_rate"), "unexpected message: {message}");
@@ -1412,13 +1440,13 @@ mod tests {
             ("telnet-bad.yaml", bad),
         ]);
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "telnet-closed".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "telnet-closed".into(), background: false }).await,
         );
         assert_eq!(code, "telnet_connect_failed");
         assert!(message.contains(&port.to_string()), "unexpected message: {message}");
 
         let (code, _) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "telnet-bad".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "telnet-bad".into(), background: false }).await,
         );
         assert_eq!(code, "telnet_config_error");
         assert_eq!(state.supervisor.session_count(), 0);
@@ -1459,7 +1487,7 @@ mod tests {
         let (_dir, state) = core_state(&[("telnet-core-it.yaml", yaml.as_str())]);
         let response = call(
             &state,
-            Request::SessionOpen { profile_id: "telnet-core-it".into() },
+            Request::SessionOpen { profile_id: "telnet-core-it".into(), background: false },
         )
         .await;
         let info = match response {
@@ -1563,7 +1591,7 @@ mod tests {
         let mut events = state.supervisor.subscribe_events();
         let response = call(
             &state,
-            Request::SessionOpen { profile_id: "telnet-reconnect-it".into() },
+            Request::SessionOpen { profile_id: "telnet-reconnect-it".into(), background: false },
         )
         .await;
         let info = match response {
@@ -1644,7 +1672,7 @@ mod tests {
             "schema_version: 1\nid: local-exit\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\nruntime:\n  reconnect:\n    enabled: true\n    max_retries: 5\n    initial_backoff_ms: 20\n    max_backoff_ms: 40\n"
         );
         let (_dir, state) = core_state(&[("local-exit.yaml", yaml.as_str())]);
-        let response = call(&state, Request::SessionOpen { profile_id: "local-exit".into() }).await;
+        let response = call(&state, Request::SessionOpen { profile_id: "local-exit".into(), background: false }).await;
         let info = match response {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
@@ -1778,7 +1806,7 @@ mod tests {
             "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
         );
         let (_dir, state) = core_state(&[("global.yaml", global.as_str()), ("local-log.yaml", yaml.as_str())]);
-        let info = match call(&state, Request::SessionOpen { profile_id: "local-log".into() }).await {
+        let info = match call(&state, Request::SessionOpen { profile_id: "local-log".into(), background: false }).await {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
         };
@@ -1851,7 +1879,7 @@ mod tests {
             "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir2}'\n    format: text\n"
         );
         let (_dir2, state2) = core_state(&[("global.yaml", global_on.as_str()), ("local-log.yaml", yaml.as_str())]);
-        let info2 = match call(&state2, Request::SessionOpen { profile_id: "local-log".into() }).await {
+        let info2 = match call(&state2, Request::SessionOpen { profile_id: "local-log".into(), background: false }).await {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
         };
@@ -1912,7 +1940,7 @@ mod tests {
         );
         let (_dir, state) = core_state(&[("local-shutdown.yaml", yaml.as_str())]);
         let mut events = state.events.subscribe();
-        let response = call(&state, Request::SessionOpen { profile_id: "local-shutdown".into() }).await;
+        let response = call(&state, Request::SessionOpen { profile_id: "local-shutdown".into(), background: false }).await;
         assert!(matches!(response, Response::Session(_)), "unexpected open response: {response:?}");
         assert_eq!(state.supervisor.session_count(), 1);
         let closed = state.shutdown(std::time::Duration::from_millis(50)).await;
@@ -1939,7 +1967,7 @@ mod tests {
         );
         let (_profiles, state) =
             core_state_with_runtime_state(&[("local-persist.yaml", yaml.as_str())], state_dir.path());
-        let response = call(&state, Request::SessionOpen { profile_id: "local-persist".into() }).await;
+        let response = call(&state, Request::SessionOpen { profile_id: "local-persist".into(), background: false }).await;
         let info = match response {
             Response::Session(info) => info,
             other => panic!("unexpected open response: {other:?}"),
@@ -1976,7 +2004,7 @@ mod tests {
         );
         let response = call(
             &state,
-            Request::SessionOpen { profile_id: "local-restore-snap".into() },
+            Request::SessionOpen { profile_id: "local-restore-snap".into(), background: false },
         )
         .await;
         assert!(matches!(response, Response::Session(_)));
@@ -2213,6 +2241,7 @@ mod tests {
                 &state,
                 Request::SessionOpen {
                     profile_id: format!("ssh-stress-{i}"),
+                    background: false,
                 },
             )
             .await;
@@ -2454,7 +2483,7 @@ mod tests {
             "schema_version: 1\nid: local-focus\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
         );
         let (_dir, state) = core_state(&[("local-focus.yaml", yaml.as_str())]);
-        let first = match call(&state, Request::SessionOpen { profile_id: "local-focus".into() }).await {
+        let first = match call(&state, Request::SessionOpen { profile_id: "local-focus".into(), background: false }).await {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
         };
@@ -2465,7 +2494,7 @@ mod tests {
             }
             other => panic!("unexpected focus query: {other:?}"),
         }
-        let second = match call(&state, Request::SessionOpen { profile_id: "local-focus".into() }).await {
+        let second = match call(&state, Request::SessionOpen { profile_id: "local-focus".into(), background: false }).await {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
         };
@@ -2526,6 +2555,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn background_session_open_input_and_command_run_keep_focus() {
+        #[cfg(windows)]
+        let program = "cmd.exe";
+        #[cfg(not(windows))]
+        let program = "/bin/sh";
+        let yaml = format!(
+            "schema_version: 1\nid: local-bg\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\nquick_commands:\n  - id: ping\n    command: \"echo ${{name}}\"\n    parameters:\n      - name: name\n        required: true\n"
+        );
+        let (_dir, state) = core_state(&[("local-bg.yaml", yaml.as_str())]);
+        let focused = match call(&state, Request::SessionOpen { profile_id: "local-bg".into(), background: false }).await {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        // Background open creates a session without moving focus.
+        let background = match call(&state, Request::SessionOpen { profile_id: "local-bg".into(), background: true }).await {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert_ne!(focused.id, background.id);
+        match call(&state, Request::SessionFocus { session_id: None }).await {
+            Response::SessionFocus { focused: true, session_id, .. } => {
+                assert_eq!(session_id.as_deref(), Some(focused.id.as_str()), "background open must not change focus");
+            }
+            other => panic!("unexpected focus: {other:?}"),
+        }
+        // Input aimed at the background session does not move focus.
+        let marker = "BG_INPUT_MARK";
+        assert!(matches!(
+            call(
+                &state,
+                Request::SessionInput {
+                    session_id: background.id.clone(),
+                    target: Target::Session(background.id.clone()),
+                    data_base64: BASE64.encode(format!("echo {marker}\r").as_bytes()),
+                    source: ClientSource::Cli,
+                }
+            )
+            .await,
+            Response::Ok
+        ));
+        // command.run aimed at the background session does not move focus.
+        assert!(matches!(
+            call(
+                &state,
+                Request::CommandRun {
+                    profile_id: "local-bg".into(),
+                    command_id: "ping".into(),
+                    args: BTreeMap::from([("name".to_string(), "BG_OK".to_string())]),
+                    target: Target::Session(background.id.clone()),
+                    source: ClientSource::Mcp,
+                }
+            )
+            .await,
+            Response::Ok
+        ));
+        match call(&state, Request::SessionFocus { session_id: None }).await {
+            Response::SessionFocus { focused: true, session_id, .. } => {
+                assert_eq!(session_id.as_deref(), Some(focused.id.as_str()), "input/command must not change focus");
+            }
+            other => panic!("unexpected focus after input: {other:?}"),
+        }
+        // The background session actually received output.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let text = snapshot_text(&state.supervisor.snapshot(&background.id).await.unwrap());
+            if text.contains(marker) && text.contains("BG_OK") {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "background session did not receive input: {text}");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        // Explicit focus still works even from a background-oriented client.
+        match call(&state, Request::SessionFocus { session_id: Some(background.id.clone()) }).await {
+            Response::SessionFocus { focused: true, session_id, .. } => {
+                assert_eq!(session_id.as_deref(), Some(background.id.as_str()));
+            }
+            other => panic!("unexpected explicit focus: {other:?}"),
+        }
+        let _ = call(&state, Request::SessionClose { session_id: focused.id }).await;
+        let _ = call(&state, Request::SessionClose { session_id: background.id }).await;
+    }
+
+    #[tokio::test]
     async fn session_open_local_path_and_command_run_still_work() {
         #[cfg(windows)]
         let (program, id) = ("cmd.exe", "local-core-test");
@@ -2535,7 +2647,7 @@ mod tests {
             "schema_version: 1\nid: {id}\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\nquick_commands:\n  - id: greet\n    command: \"echo hello ${{name}}\"\n    parameters:\n      - name: name\n        required: true\n"
         );
         let (_dir, state) = core_state(&[("local-core-test.yaml", yaml.as_str())]);
-        let response = call(&state, Request::SessionOpen { profile_id: id.into() }).await;
+        let response = call(&state, Request::SessionOpen { profile_id: id.into(), background: false }).await;
         let dotterm_protocol::SessionInfo { id: session_id, connection_type, .. } = match response {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
@@ -2651,13 +2763,13 @@ mod tests {
             ("ssh-missing-jump.yaml", missing_jump.as_str()),
         ]);
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "ssh-bad-fwd".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "ssh-bad-fwd".into(), background: false }).await,
         );
         assert_eq!(code, "ssh_config_error");
         assert!(message.contains("forwards.local[0].bind"), "unexpected: {message}");
 
         let (code, message) = expect_error(
-            call(&state, Request::SessionOpen { profile_id: "ssh-missing-jump".into() }).await,
+            call(&state, Request::SessionOpen { profile_id: "ssh-missing-jump".into(), background: false }).await,
         );
         assert_eq!(code, "ssh_config_error");
         assert!(message.contains("no-such-bastion"), "unexpected: {message}");

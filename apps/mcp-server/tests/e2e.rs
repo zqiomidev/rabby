@@ -1039,6 +1039,117 @@ async fn stdio_e2e_focus_sessions_edit_profile_and_io_chain() -> Result<()> {
     Ok(())
 }
 
+
+#[tokio::test]
+async fn stdio_e2e_background_mode_never_changes_focus_or_default_session() -> Result<()> {
+    let Some(core) = setup_core().await? else {
+        return Ok(());
+    };
+    let socket = core.socket.clone();
+    let profile_id = core.profile_id.clone();
+    let client = connect_stdio(&socket).await?;
+
+    // Normal open A -> server default + Core focus are A.
+    let opened_a = call_ok(&client, "session_open", json!({"profile_id": profile_id})).await?;
+    let sid_a = opened_a["session_id"]
+        .as_str()
+        .ok_or_else(|| anyhow!("session_open A missing session_id: {opened_a}"))?
+        .to_string();
+    let focus_a = call_ok(&client, "session_focus", json!({})).await?;
+    assert_eq!(focus_a["session_id"], sid_a.as_str());
+
+    // Background open B must not move Core focus or this server's default.
+    let opened_b = call_ok(
+        &client,
+        "session_open",
+        json!({"profile_id": profile_id, "background": true}),
+    )
+    .await?;
+    let sid_b = opened_b["session_id"]
+        .as_str()
+        .ok_or_else(|| anyhow!("background session_open missing session_id: {opened_b}"))?
+        .to_string();
+    assert_ne!(sid_a, sid_b);
+    let focus_after_bg_open = call_ok(&client, "session_focus", json!({})).await?;
+    assert_eq!(
+        focus_after_bg_open["session_id"], sid_a.as_str(),
+        "background session_open must keep Core focus"
+    );
+    let listed = call_ok(&client, "session_list", json!({})).await?;
+    assert_eq!(listed["focused_session_id"], sid_a.as_str());
+
+    // Omitted session_id still targets the existing default A (not B).
+    let marker_a = "MCP_BG_DEFAULT_A_52d9";
+    call_ok(
+        &client,
+        "session_input",
+        json!({"data": format!("echo {marker_a}"), "background": true}),
+    )
+    .await?;
+    let waited_a = call_ok(
+        &client,
+        "session_wait",
+        json!({"text": marker_a, "timeout_ms": 15000, "interval_ms": 100, "background": true}),
+    )
+    .await?;
+    assert_eq!(waited_a["session_id"], sid_a.as_str());
+
+    // Background input, snapshot, wait and command_run with explicit B.
+    let marker_b = "MCP_BG_SESSION_B_52d9";
+    call_ok(
+        &client,
+        "session_input",
+        json!({"session_id": sid_b, "data": format!("echo {marker_b}"), "background": true}),
+    )
+    .await?;
+    let waited_b = call_ok(
+        &client,
+        "session_wait",
+        json!({"session_id": sid_b, "text": marker_b, "timeout_ms": 15000, "interval_ms": 100, "background": true}),
+    )
+    .await?;
+    assert_eq!(waited_b["session_id"], sid_b.as_str());
+    let snap_b = call_ok(
+        &client,
+        "session_snapshot",
+        json!({"session_id": sid_b, "background": true}),
+    )
+    .await?;
+    assert!(snap_b["text"].as_str().unwrap_or_default().contains(marker_b));
+
+    let cmd_marker = "MCP_BG_CMD_B_52d9";
+    call_ok(
+        &client,
+        "command_run",
+        json!({
+            "profile_id": profile_id,
+            "command_id": "greet",
+            "args": {"name": cmd_marker},
+            "session_id": sid_b,
+            "background": true
+        }),
+    )
+    .await?;
+    call_ok(
+        &client,
+        "session_wait",
+        json!({"session_id": sid_b, "text": cmd_marker, "timeout_ms": 15000, "interval_ms": 100}),
+    )
+    .await?;
+
+    // Focus stays A after all background operations; explicit session_focus B
+    // still honors the explicit user call.
+    let focus_after_ops = call_ok(&client, "session_focus", json!({})).await?;
+    assert_eq!(focus_after_ops["session_id"], sid_a.as_str());
+    let explicit = call_ok(&client, "session_focus", json!({"session_id": sid_b})).await?;
+    assert_eq!(explicit["session_id"], sid_b.as_str());
+
+    let _ = call_ok(&client, "session_close", json!({"session_id": sid_b})).await?;
+    let _ = call_ok(&client, "session_close", json!({"session_id": sid_a})).await?;
+    let _ = client.cancel().await;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Raw JSON-RPC interop over stdio
 // ---------------------------------------------------------------------------

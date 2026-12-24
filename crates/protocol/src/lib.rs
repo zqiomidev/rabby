@@ -230,6 +230,18 @@ pub struct TerminalSnapshotSlice {
     pub done: bool,
 }
 
+/// Shared-memory data-plane segment allocated for one client-session
+/// (docs/02 §5.6 optional acceleration; default disabled).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataPlaneInfo {
+    pub session_id: String,
+    /// Platform object name (Windows `Local\...` mapping) to open.
+    pub segment_name: String,
+    pub slot_count: u32,
+    pub slot_size: u32,
+    pub version: u32,
+}
+
 /// Aggregate performance counters exposed via `system.metrics` (docs/02 §5.6).
 /// Never contains session contents or secrets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +273,13 @@ pub struct CoreMetrics {
     /// Resident set size of the Core process, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rss_bytes: Option<u64>,
+    /// Optional shared-memory data-plane frames/bytes and fallback count.
+    #[serde(default)]
+    pub shm_frames_sent: u64,
+    #[serde(default)]
+    pub shm_bytes_sent: u64,
+    #[serde(default)]
+    pub shm_fallbacks: u64,
 }
 
 /// MCP server lifecycle state (docs/08 §9). `Degraded` is reserved for the
@@ -334,7 +353,14 @@ pub enum Request {
     ProfileSave { id: String, expected_revision: u64, content: String },
     ProfileWatch,
 
-    SessionOpen { profile_id: String },
+    /// Open a session from a Profile (default: the new session becomes the
+    /// focused session). `background: true` opens it without changing the
+    /// focused session or asking GUI clients to activate a tab.
+    SessionOpen {
+        profile_id: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        background: bool,
+    },
     SessionList,
     SessionClose { session_id: String },
     /// Set or query the focused (active) session. `Some(id)` validates the
@@ -387,6 +413,10 @@ pub enum Request {
     SessionSetVisible { session_ids: Vec<String> },
     /// Aggregate transport/performance counters (never session contents).
     SystemMetrics,
+    /// Opt-in attach to the optional shared-memory data plane for a session.
+    DataPlaneAttach { session_id: String },
+    /// Detach from the shared-memory data plane and resume JSON deltas.
+    DataPlaneDetach { session_id: String },
 
     /// Expand a Profile quick command template and write the result to a session.
     /// Primary automation entry point for Agents.
@@ -448,6 +478,8 @@ pub enum Response {
     McpStatus { servers: Vec<McpServerStatus> },
     /// Result of `Request::McpInvoke`.
     McpResult(McpCallResult),
+    /// Result of `Request::DataPlaneAttach`.
+    DataPlane(DataPlaneInfo),
 }
 
 /// Core -> Client asynchronous events.
@@ -465,9 +497,16 @@ pub enum Event {
     TerminalResync { session_id: String, latest_seq: u64 },
     TerminalTitleChanged { session_id: String, title: String },
     TerminalBell { session_id: String },
+    /// Tiny control notification: a `TerminalDelta` with `seq` was published
+    /// into the attached shared-memory data-plane segment (payload not in JSON).
+    TerminalDeltaShm { session_id: String, seq: u64 },
     McpRequested { request_id: String },
     McpResult { request_id: String, data_json: String },
     CoreShutdown,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A framed message on the wire (one JSON object per length-prefixed frame).
@@ -594,6 +633,63 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn data_plane_messages_roundtrip_and_legacy_session_open_defaults_to_focused() {
+        let info = DataPlaneInfo {
+            session_id: "s1".into(),
+            segment_name: "Local\\dotterm-shm-1-2-3".into(),
+            slot_count: 32,
+            slot_size: 65536,
+            version: 1,
+        };
+        let resp = Response::DataPlane(info.clone());
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains(r#""result":"dataPlane""#));
+        let back: Response = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Response::DataPlane(x) if x.segment_name == info.segment_name));
+
+        for req in [
+            Request::DataPlaneAttach { session_id: "s1".into() },
+            Request::DataPlaneDetach { session_id: "s1".into() },
+        ] {
+            let json = serde_json::to_string(&req).unwrap();
+            let back: Request = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&req).unwrap());
+        }
+
+        let notify = Event::TerminalDeltaShm { session_id: "s1".into(), seq: 9 };
+        let json = serde_json::to_string(&notify).unwrap();
+        assert!(json.contains(r#""event":"terminalDeltaShm""#));
+        let back: Event = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Event::TerminalDeltaShm { session_id, seq } if session_id == "s1" && seq == 9));
+
+        // Legacy SessionOpen without background still parses (default false) and
+        // serialization omits the field for unchanged wire compatibility.
+        let legacy: Request = serde_json::from_str(
+            r#"{"method":"sessionOpen","params":{"profile_id":"p"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(legacy, Request::SessionOpen { ref profile_id, background: false } if profile_id == "p"));
+        assert_eq!(
+            serde_json::to_value(&legacy).unwrap(),
+            serde_json::json!({"method":"sessionOpen","params":{"profile_id":"p"}})
+        );
+        let bg: Request = serde_json::from_str(
+            r#"{"method":"sessionOpen","params":{"profile_id":"p","background":true}}"#,
+        )
+        .unwrap();
+        assert!(matches!(bg, Request::SessionOpen { background: true, .. }));
+        assert_eq!(
+            serde_json::to_value(&bg).unwrap()["params"]["background"],
+            serde_json::json!(true)
+        );
+
+        // New CoreMetrics counters default to 0 for older Core payloads.
+        let metrics: CoreMetrics = serde_json::from_str(r#"{"frames_sent":1}"#).unwrap();
+        assert_eq!(metrics.shm_frames_sent, 0);
+        assert_eq!(metrics.shm_fallbacks, 0);
     }
 
     #[test]

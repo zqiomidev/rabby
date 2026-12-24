@@ -30,8 +30,15 @@ use crate::{
 #[cfg(test)]
 use crate::io::TransportStatus;
 
-/// Coalescing window (docs/02 §4.3: 16-32ms).
+/// Coalescing window (docs/02 §4.3: 16-32ms) for sustained high-throughput
+/// output. Interactive output is flushed sooner: when no delta was emitted in
+/// the last [`DELTA_IDLE_FLUSH_MS`], the first chunk is emitted immediately;
+/// trailing chunks of a burst are flushed after a short idle gap (or the
+/// coalescing tick, whichever comes first). This keeps keystroke latency low
+/// without giving up batching for floods of output.
 pub const DELTA_COALESCE_MS: u64 = 20;
+/// Idle-gap / low-latency flush threshold for the delta coalescer.
+pub const DELTA_IDLE_FLUSH_MS: u64 = 2;
 /// Default bounded ring buffer size for replay.
 pub const DEFAULT_DELTA_RING_CAPACITY: usize = 256;
 
@@ -250,6 +257,8 @@ struct ActorState {
     snapshot_cache: Option<TerminalSnapshot>,
     /// Cumulative I/O/control counters (never contents or secrets).
     stats: SessionStats,
+    /// Last time a delta was actually emitted (used for low-latency first flush).
+    last_emit: Option<tokio::time::Instant>,
 }
 
 impl ActorState {
@@ -269,8 +278,16 @@ impl ActorState {
         }
         self.dirty = false;
         if let Some(delta) = self.terminal.delta() {
+            self.last_emit = Some(tokio::time::Instant::now());
             self.push_delta(delta);
         }
+    }
+
+    /// True when no delta was emitted recently (interactive/idle path).
+    fn idle_for(&self, threshold: Duration) -> bool {
+        self.last_emit
+            .map(|at| at.elapsed() >= threshold)
+            .unwrap_or(true)
     }
 
     /// Feed pending changes, then take a full snapshot at a fresh `seq`.
@@ -503,6 +520,7 @@ struct TerminalActor {
     last_resize: Option<(u16, u16, u16, u16)>,
     cmd_rx: mpsc::Receiver<ActorCommand>,
     coalesce: Duration,
+    idle_flush: Duration,
 }
 
 impl TerminalActor {
@@ -535,6 +553,7 @@ impl TerminalActor {
                 dirty: false,
                 snapshot_cache: None,
                 stats: SessionStats::default(),
+                last_emit: None,
             },
             io: Some(io),
             link: LinkStatus::Active,
@@ -548,6 +567,7 @@ impl TerminalActor {
             last_resize: None,
             cmd_rx,
             coalesce: Duration::from_millis(coalesce_ms),
+            idle_flush: Duration::from_millis(coalesce_ms.min(DELTA_IDLE_FLUSH_MS).max(1)),
         };
         tokio::spawn(async move {
             actor.run().await;
@@ -575,7 +595,12 @@ impl TerminalActor {
             Read(io::Result<Option<Vec<u8>>>),
             Reconnect(ReconnectEvent),
             Tick,
+            IdleFlush,
         }
+
+        // Low-latency trailing flush after a burst of output ends (see
+        // `DELTA_IDLE_FLUSH_MS`); `None` = nothing pending.
+        let mut idle_deadline: Option<tokio::time::Instant> = None;
 
         loop {
             if self.link == LinkStatus::Closed {
@@ -587,11 +612,18 @@ impl TerminalActor {
                 let cfg = &self.reconnect;
                 let cmd_rx = &mut self.cmd_rx;
                 let tick_ref = &mut tick;
+                let idle_at = idle_deadline;
                 tokio::select! {
                     cmd = cmd_rx.recv() => Step::Cmd(cmd),
                     read = read_io(io) => Step::Read(read),
                     ev = reconnect_step(rs, cfg) => Step::Reconnect(ev),
                     _ = tick_ref.tick() => Step::Tick,
+                    _ = async move {
+                        match idle_at {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => Step::IdleFlush,
                 }
             };
             match step {
@@ -599,14 +631,29 @@ impl TerminalActor {
                     if self.handle_command(cmd).await {
                         break;
                     }
+                    // Command handlers flush synchronously; avoid a stale
+                    // idle timer firing for an already flushed mutation.
+                    if !self.state.dirty {
+                        idle_deadline = None;
+                    }
                 }
                 Step::Read(Ok(Some(bytes))) if !bytes.is_empty() => {
                     if let Some(io) = self.io.as_deref_mut() {
                         self.state.ingest(io, &bytes, &mut self.logger).await;
                     }
+                    if self.state.idle_for(self.idle_flush) {
+                        // Interactive path: first output after an idle gap is
+                        // visible immediately instead of waiting for the tick.
+                        self.state.flush_delta();
+                        idle_deadline = None;
+                    } else {
+                        // Trailing chunk of a burst: flush once it settles.
+                        idle_deadline = Some(tokio::time::Instant::now() + self.idle_flush);
+                    }
                 }
                 Step::Read(Ok(Some(_))) => {}
                 Step::Read(Ok(None)) | Step::Read(Err(_)) => {
+                    idle_deadline = None;
                     self.on_transport_lost().await;
                 }
                 Step::Reconnect(ReconnectEvent::StartAttempt) => {
@@ -616,6 +663,7 @@ impl TerminalActor {
                     }
                 }
                 Step::Reconnect(ReconnectEvent::Connected(io)) => {
+                    idle_deadline = None;
                     self.on_reconnected(io).await;
                 }
                 Step::Reconnect(ReconnectEvent::AttemptFailed(e)) => {
@@ -623,6 +671,11 @@ impl TerminalActor {
                 }
                 Step::Tick => {
                     self.state.flush_delta();
+                    idle_deadline = None;
+                }
+                Step::IdleFlush => {
+                    self.state.flush_delta();
+                    idle_deadline = None;
                 }
             }
         }

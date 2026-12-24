@@ -54,11 +54,14 @@ use crate::editor_support::{
     apply_editor_diagnostics, configure_editor_languages, editor_style, ProfileCompletionProvider,
     ProfileHoverProvider, ProfileHighlighter,
 };
-use crate::frame_pipeline::{FrameCoalescer, FrameTiming, FRAME_FLUSH_INTERVAL};
+use crate::frame_pipeline::{
+    flush_delay, FrameCoalescer, FrameTiming, FRAME_FLUSH_INTERVAL,
+};
 use crate::ime_composition::{
     is_text_input_key, ImeCommit, TerminalImeState,
 };
 use crate::ipc_client::{ClientEvent, ConnectionStatus, IpcClient};
+use crate::perf_probe::PerfProbe;
 use crate::keymap::{
     map_keystroke, resolve_shortcut_with_bindings, KeymapBindings, ModifierState, Shortcut,
     ShortcutContext,
@@ -121,6 +124,7 @@ pub(super) enum Pending {
     DuplicateFetch { source_id: String },
     QuickCommandFetch { profile_id: String, command_id: String, label: String, template: String },
     QuickCommandSave { profile_id: String, command_id: String },
+    DataPlaneAttach { session_id: String },
 }
 
 pub(super) struct SessionView {
@@ -135,6 +139,8 @@ pub(super) struct SessionView {
     pub selection: Option<Selection>,
     pub selecting: bool,
     pub last_error: Option<String>,
+    /// Cached GPUI shaped rows keyed by grid row version + style epoch.
+    pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
 }
 
 pub(super) struct EditorSurface {
@@ -295,6 +301,8 @@ pub struct GuiApp {
     /// P0: coalesce deltas between UI frames instead of notifying per delta.
     pub(super) delta_coalescer: FrameCoalescer,
     pub(super) delta_flush_scheduled: bool,
+    /// Time of the last coalesced delta flush (leading-edge throttle).
+    pub(super) delta_last_flush: Option<Instant>,
     pub(super) apply_timing: FrameTiming,
     /// P0: terminal element prepaint+paint durations (ms) for p95 metrics.
     pub(super) frame_timing: Rc<RefCell<FrameTiming>>,
@@ -362,6 +370,12 @@ pub struct GuiApp {
     pub(super) subscriptions: Vec<Subscription>,
     pub(super) input_config: EncodingConfig,
     pub(super) command_max_rows: usize,
+    /// Opt-in latency probe (disabled unless `DOTTERM_GUI_PROBE_REPORT` is set).
+    pub(super) probe: std::sync::Arc<PerfProbe>,
+    /// Optional shared-memory data plane: Core advertises the capability when
+    /// started with --data-plane shm; the GUI opts in per visible session.
+    pub(super) data_plane_supported: bool,
+    pub(super) data_plane_attached: HashSet<String>,
 }
 
 impl GuiApp {
@@ -402,6 +416,7 @@ impl GuiApp {
             visible_initialized: false,
             delta_coalescer: FrameCoalescer::new(),
             delta_flush_scheduled: false,
+            delta_last_flush: None,
             apply_timing: FrameTiming::new(),
             frame_timing: Rc::new(RefCell::new(FrameTiming::new())),
             profiles,
@@ -452,6 +467,9 @@ impl GuiApp {
             subscriptions: Vec::new(),
             input_config: EncodingConfig::default(),
             command_max_rows: 3,
+            probe: std::sync::Arc::new(PerfProbe::from_env()),
+            data_plane_supported: false,
+            data_plane_attached: HashSet::new(),
         }
     }
 
@@ -2194,6 +2212,9 @@ impl GuiApp {
                 selection: None,
                 selecting: false,
                 last_error: None,
+                shape_cache: Rc::new(RefCell::new(
+                    crate::terminal_element::TerminalShapeCache::default(),
+                )),
             };
             self.sessions.insert(id.clone(), session);
         }
@@ -2358,17 +2379,31 @@ impl GuiApp {
     }
 
     /// Queue an incoming delta and schedule one coalesced frame flush.
+    ///
+    /// Leading-edge throttle: if no flush happened within the refresh
+    /// interval, apply + notify immediately (isolated echo); otherwise batch
+    /// until the interval elapses so bursts still merge into one frame.
     fn queue_delta(&mut self, delta: TerminalDelta, cx: &mut Context<Self>) {
+        self.probe.delta_recv(&delta.session_id, delta.seq);
         let schedule = self.delta_coalescer.push(delta);
         if !schedule || self.delta_flush_scheduled {
             return;
         }
-        self.delta_flush_scheduled = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FRAME_FLUSH_INTERVAL).await;
-            this.update(cx, |app, cx| app.flush_coalesced_deltas(cx)).ok();
-        })
-        .detach();
+        let elapsed = self
+            .delta_last_flush
+            .map(|at| at.elapsed())
+            .unwrap_or(FRAME_FLUSH_INTERVAL);
+        match flush_delay(elapsed, FRAME_FLUSH_INTERVAL) {
+            None => self.flush_coalesced_deltas(cx),
+            Some(delay) => {
+                self.delta_flush_scheduled = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    this.update(cx, |app, cx| app.flush_coalesced_deltas(cx)).ok();
+                })
+                .detach();
+            }
+        }
     }
 
     /// Apply every delta buffered since the last frame in one pass and notify
@@ -2379,29 +2414,42 @@ impl GuiApp {
         if batches.is_empty() {
             return;
         }
+        self.delta_last_flush = Some(Instant::now());
         let started = Instant::now();
         let active = self.active_session_id();
-        let mut active_changed = false;
-        for (session_id, deltas) in batches {
-            let mut needs_snapshot = false;
-            for delta in &deltas {
-                match self.apply_delta_inner(delta) {
-                    DeltaOutcome::Applied => {
-                        if active.as_deref() == Some(session_id.as_str()) {
-                            active_changed = true;
+        let active_changed = {
+            let mut active_changed = false;
+            for (session_id, deltas) in batches {
+                let mut needs_snapshot = false;
+                let mut last_seq = 0u64;
+                for delta in &deltas {
+                    last_seq = delta.seq;
+                    match self.apply_delta_inner(delta) {
+                        DeltaOutcome::Applied => {
+                            if active.as_deref() == Some(session_id.as_str()) {
+                                active_changed = true;
+                            }
                         }
+                        DeltaOutcome::NeedSnapshot => {
+                            needs_snapshot = true;
+                            break;
+                        }
+                        DeltaOutcome::Skipped => {}
                     }
-                    DeltaOutcome::NeedSnapshot => {
-                        needs_snapshot = true;
-                        break;
-                    }
-                    DeltaOutcome::Skipped => {}
+                }
+                if needs_snapshot {
+                    self.request_snapshot(&session_id);
+                } else if last_seq > 0 {
+                    self.probe.delta_applied(
+                        &session_id,
+                        last_seq,
+                        deltas.len(),
+                        started.elapsed().as_secs_f64() * 1000.0,
+                    );
                 }
             }
-            if needs_snapshot {
-                self.request_snapshot(&session_id);
-            }
-        }
+            active_changed
+        };
         if active_changed {
             self.refresh_term_search_keep_query();
         }
@@ -2422,6 +2470,7 @@ impl GuiApp {
                 .collect()
         };
         if self.visible_initialized && desired == self.visible_sessions {
+            self.ensure_data_plane_attach(&desired);
             return;
         }
         let newly_visible: Vec<String> = desired
@@ -2439,7 +2488,31 @@ impl GuiApp {
         for session_id in newly_visible {
             self.request_snapshot(&session_id);
         }
+        self.ensure_data_plane_attach(&desired);
         let _ = cx;
+    }
+
+    /// Opt in to the optional shared-memory data plane for visible sessions
+    /// when Core advertises the capability. Failures are silent and fall back
+    /// to the JSON delta stream.
+    fn ensure_data_plane_attach(&mut self, desired: &[String]) {
+        if !self.data_plane_supported {
+            return;
+        }
+        for session_id in desired {
+            if self.sessions.contains_key(session_id)
+                && !self.data_plane_attached.contains(session_id)
+            {
+                self.data_plane_attached.insert(session_id.clone());
+                let rid = self.ipc.data_plane_attach(session_id);
+                self.track(
+                    rid,
+                    Pending::DataPlaneAttach {
+                        session_id: session_id.clone(),
+                    },
+                );
+            }
+        }
     }
 
     fn request_snapshot(&mut self, session_id: &str) {
@@ -2795,6 +2868,20 @@ impl GuiApp {
     }
 
     fn on_client_event(&mut self, event: ClientEvent, cx: &mut Context<Self>) {
+        // Responses that only acknowledge a side-effect-free request (input
+        // bytes, focus/visibility sync) do not change the UI; notifying here
+        // would schedule an extra pre-echo paint and double input latency.
+        let silent_ack = match &event {
+            ClientEvent::Response { id, body: Response::Ok } => matches!(
+                self.pending.get(id),
+                Some(Pending::SessionInput { .. }) | Some(Pending::Ignore)
+            ),
+            ClientEvent::Response { id, body: Response::DataPlane(_) } => matches!(
+                self.pending.get(id),
+                Some(Pending::DataPlaneAttach { .. }) | Some(Pending::Ignore)
+            ),
+            _ => false,
+        };
         match event {
             ClientEvent::Connection(status) => self.handle_connection(status, cx),
             ClientEvent::RequestError { id, message } => {
@@ -2807,13 +2894,20 @@ impl GuiApp {
             ClientEvent::Event(event) => self.handle_core_event(event, cx),
             ClientEvent::CoreLaunch(_) => {}
         }
+        if silent_ack {
+            return;
+        }
         self.sync_visible_sessions(cx);
         cx.notify();
     }
 
     fn handle_connection(&mut self, status: ConnectionStatus, cx: &mut Context<Self>) {
         match &status {
-            ConnectionStatus::Online { .. } => {
+            ConnectionStatus::Online { capabilities, .. } => {
+                self.data_plane_supported = capabilities
+                    .iter()
+                    .any(|c| c == "session.dataplane.shm");
+                self.data_plane_attached.clear();
                 self.connection = status;
                 self.notice = None;
                 self.sessions_synced = false;
@@ -2827,6 +2921,8 @@ impl GuiApp {
             }
             ConnectionStatus::Offline { reason } => {
                 let reason = reason.clone();
+                self.data_plane_supported = false;
+                self.data_plane_attached.clear();
                 self.connection = status;
                 self.pending.clear();
                 self.settings_save_in_flight = false;
@@ -2839,6 +2935,8 @@ impl GuiApp {
                 std::process::exit(1);
             }
             ConnectionStatus::Connecting => {
+                self.data_plane_supported = false;
+                self.data_plane_attached.clear();
                 self.connection = status;
                 self.pending.clear();
                 self.settings_save_in_flight = false;
@@ -2946,6 +3044,7 @@ impl GuiApp {
                 self.apply_snapshot(&snapshot);
             }
             Response::McpStatus { .. } | Response::McpResult(_) => {}
+            Response::DataPlane(_) => {}
             // P0: chunked snapshots are consumed by clients that opt into
             // `session.snapshotSlice`; the GUI currently asks for one snapshot.
             Response::SnapshotSlice(_) | Response::Metrics(_) => {}
@@ -2961,6 +3060,8 @@ impl GuiApp {
     ) {
         match pending {
             Pending::Ignore => {}
+            // Shared-memory attach failed: stay on JSON deltas silently.
+            Pending::DataPlaneAttach { .. } => {}
             Pending::OpenEditor { .. } => {
                 let still_loading = self.editor.as_ref().map(|e| e.loading).unwrap_or(false);
                 if still_loading {
@@ -3625,6 +3726,9 @@ impl GuiApp {
                 }
             }
             Event::TerminalBell { .. } => {}
+            // Converted to TerminalDelta by the IPC worker after reading the
+            // shared-memory ring; never expected directly on the UI thread.
+            Event::TerminalDeltaShm { .. } => {}
             Event::McpRequested { .. } | Event::McpResult { .. } => {}
             Event::CoreShutdown => {
                 self.notice_warning("Core 正在关闭…");
@@ -3848,12 +3952,23 @@ impl GuiApp {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             return;
         }
+        let mut needs_notify = false;
         if let Some(session) = self.sessions.get_mut(&session_id) {
-            session.grid.scroll_to_bottom();
+            if session.grid.scroll_offset() > 0 {
+                session.grid.scroll_to_bottom();
+                needs_notify = true;
+            }
         }
+        let probe_text = String::from_utf8_lossy(bytes).into_owned();
+        self.probe.input(&probe_text, &session_id);
         let rid = self.ipc.session_input(&session_id, Target::Active, bytes);
+        self.probe.input_sent(&probe_text, &session_id, rid);
         self.track(rid, Pending::SessionInput { session_id });
-        cx.notify();
+        // Typing does not change the local grid; the echo delta triggers the
+        // repaint. Avoid an extra pre-echo frame (and extra shaping cost).
+        if needs_notify {
+            cx.notify();
+        }
     }
 }
 

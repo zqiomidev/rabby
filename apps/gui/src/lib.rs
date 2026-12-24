@@ -7,6 +7,7 @@ pub mod frame_pipeline;
 pub mod ime_composition;
 pub mod ipc_client;
 pub mod keymap;
+pub mod perf_probe;
 pub mod profile_parse;
 pub mod quickbar_logic;
 pub mod terminal_layout;

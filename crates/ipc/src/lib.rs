@@ -28,6 +28,8 @@ use dotterm_protocol::{Message, Request, Response, MAX_FRAME_BYTES};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+pub mod data_plane;
+
 /// Environment variable that overrides the default local socket / pipe name.
 pub const SOCKET_ENV_VAR: &str = "DOTTERM_SOCKET";
 /// Base name of the local socket / named pipe.

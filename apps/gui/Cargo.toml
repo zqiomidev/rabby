@@ -31,6 +31,7 @@ dotterm-terminal-render = { workspace = true }
 dotterm-theme = { workspace = true }
 dotterm-ui-kit = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 serde_yaml = { workspace = true }
 tokio = { workspace = true }
 base64 = "0.21"
@@ -50,4 +51,8 @@ regex = { version = "1", optional = true }
 accesskit = { version = "0.24", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+] }

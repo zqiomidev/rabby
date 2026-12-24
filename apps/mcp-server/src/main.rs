@@ -49,6 +49,12 @@ struct Args {
     /// Close sessions opened by this server when it exits (default: leave running)
     #[arg(long)]
     close_on_exit: bool,
+
+    /// Background / non-focusing mode: do not change Core's focused session or
+    /// activate a GUI tab for --profile or tool calls unless a tool passes
+    /// background: false. Explicit session_focus calls still focus.
+    #[arg(long)]
+    background: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -82,6 +88,7 @@ async fn main() -> ExitCode {
         bind: args.bind,
         profile: args.profile,
         close_on_exit: args.close_on_exit,
+        background: args.background,
     };
     match run(options).await {
         Ok(()) => ExitCode::SUCCESS,

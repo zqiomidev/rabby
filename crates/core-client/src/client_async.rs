@@ -256,6 +256,7 @@ impl AsyncClient {
         match conn
             .call(Request::SessionOpen {
                 profile_id: params.profile_id,
+                background: params.background,
             })
             .await?
         {

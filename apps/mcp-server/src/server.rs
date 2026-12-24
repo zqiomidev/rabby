@@ -72,6 +72,10 @@ pub struct SessionCloseParams {
     /// Session id to close; omit to use the default session opened via `--profile`.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Background / non-focusing mode (default false): must not change Core's
+    /// focused session or activate a GUI tab (explicit session_focus still focuses).
+    #[serde(default)]
+    pub background: bool,
 }
 
 /// Parameters for `session_input`.
@@ -93,6 +97,10 @@ pub struct SessionInputParams {
     /// Append a trailing CR to `data` (default true). Ignored for `base64`.
     #[serde(default)]
     pub append_cr: Option<bool>,
+    /// Background / non-focusing mode (default false): must not change Core's
+    /// focused session or activate a GUI tab (explicit session_focus still focuses).
+    #[serde(default)]
+    pub background: bool,
 }
 
 /// Parameters for `session_resize`.
@@ -112,6 +120,10 @@ pub struct SessionResizeParams {
     /// Optional pixel height (default 0).
     #[serde(default)]
     pub pixel_height: Option<u16>,
+    /// Background / non-focusing mode (default false): must not change Core's
+    /// focused session or activate a GUI tab (explicit session_focus still focuses).
+    #[serde(default)]
+    pub background: bool,
 }
 
 /// Parameters for `session_snapshot`.
@@ -124,6 +136,10 @@ pub struct SessionSnapshotParams {
     /// `text` (default) or `json` (also returns raw `lines` / `styles`).
     #[serde(default)]
     pub format: Option<dotterm_core_client::SnapshotFormat>,
+    /// Background / non-focusing mode (default false): must not change Core's
+    /// focused session or activate a GUI tab (explicit session_focus still focuses).
+    #[serde(default)]
+    pub background: bool,
 }
 
 /// Parameters for `session_wait`.
@@ -141,6 +157,10 @@ pub struct SessionWaitParams {
     /// Poll interval in milliseconds (default 100, minimum 1).
     #[serde(default)]
     pub interval_ms: Option<u64>,
+    /// Background / non-focusing mode (default false): must not change Core's
+    /// focused session or activate a GUI tab (explicit session_focus still focuses).
+    #[serde(default)]
+    pub background: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +181,8 @@ pub struct ServerContext {
     default_session: RwLock<Option<String>>,
     opened_sessions: std::sync::Mutex<Vec<String>>,
     close_on_exit: bool,
+    /// Server-wide background default (false unless launched with --background).
+    background_default: bool,
 }
 
 impl std::fmt::Debug for ServerContext {
@@ -182,12 +204,25 @@ impl ServerContext {
             default_session: RwLock::new(None),
             opened_sessions: std::sync::Mutex::new(Vec::new()),
             close_on_exit: false,
+            background_default: false,
         }
     }
 
     pub fn with_close_on_exit(mut self, close_on_exit: bool) -> Self {
         self.close_on_exit = close_on_exit;
         self
+    }
+
+    /// Enable/disable server-wide background (non-focusing) mode.
+    pub fn with_background(mut self, background: bool) -> Self {
+        self.background_default = background;
+        self
+    }
+
+    /// Effective background mode for a tool call: the tool parameter or the
+    /// server-wide default (`--background`).
+    pub fn effective_background(&self, requested: bool) -> bool {
+        requested || self.background_default
     }
 
     pub fn client(&self) -> &AsyncClient {
@@ -240,24 +275,32 @@ impl ServerContext {
     }
 
     /// Open `profile_id` through Core, record it as opened and set it as the
-    /// default session (used by `--profile`). Never launches Core.
-    pub async fn open_default_profile(&self, profile_id: &str) -> Result<String, ClientError> {
+    /// default session (used by `--profile`). Never launches Core. In
+    /// background mode the session is opened without moving Core focus.
+    pub async fn open_default_profile(
+        &self,
+        profile_id: &str,
+        background: bool,
+    ) -> Result<String, ClientError> {
         let opened = self
             .client
             .session_open(SessionOpenParams {
                 profile_id: profile_id.to_string(),
+                background,
             })
             .await?;
         self.note_session_opened(opened.session_id.clone());
         self.set_default_session(opened.session_id.clone());
-        // Core focuses newly opened sessions; refresh our mirror explicitly so
-        // older Core versions and race conditions still agree.
-        let _ = self
-            .client
-            .session_focus(dotterm_core_client::SessionFocusParams {
-                session_id: Some(opened.session_id.clone()),
-            })
-            .await;
+        if !background {
+            // Core focuses newly opened sessions; refresh our mirror explicitly
+            // so older Core versions and race conditions still agree.
+            let _ = self
+                .client
+                .session_focus(dotterm_core_client::SessionFocusParams {
+                    session_id: Some(opened.session_id.clone()),
+                })
+                .await;
+        }
         Ok(opened.session_id)
     }
 
@@ -275,6 +318,7 @@ impl ServerContext {
                 .client
                 .session_close(dotterm_core_client::SessionCloseParams {
                     session_id: session_id.clone(),
+                    background: true,
                 })
                 .await
             {
@@ -439,7 +483,7 @@ impl McpServer {
 
     #[tool(
         name = "session_open",
-        description = "Open a terminal session from a Profile (local PTY, SSH, Telnet or Serial). Returns session_id, state and connection_type.",
+        description = "Open a terminal session from a Profile (local PTY, SSH, Telnet or Serial). Returns session_id, state and connection_type. background=true opens without changing Core's focused session, activating a GUI tab, or replacing this server's default session.",
         input_schema = schema_for::<SessionOpenParams>()
     )]
     async fn session_open(&self, args: JsonObject) -> CallToolResult {
@@ -492,7 +536,7 @@ impl McpServer {
 
     #[tool(
         name = "session_input",
-        description = "Write input bytes into a session through Core (source=mcp). Provide exactly one of 'data' (literal text, CR appended by default) or 'base64' (raw bytes verbatim). target: session (default) | active | all-splits | session:<id>. session_id defaults to the --profile session when omitted.",
+        description = "Write input bytes into a session through Core (source=mcp). Provide exactly one of 'data' (literal text, CR appended by default) or 'base64' (raw bytes verbatim). target: session (default) | active | all-splits | session:<id>. session_id defaults to the --profile session when omitted. background=true guarantees Core's focused session and GUI tabs are not changed (input never focuses; explicit session_id is recommended).",
         input_schema = schema_for::<SessionInputParams>()
     )]
     async fn session_input(&self, args: JsonObject) -> CallToolResult {
@@ -537,7 +581,7 @@ impl McpServer {
 
     #[tool(
         name = "command_run",
-        description = "Expand a Profile quick_commands template (parameter validation + shell escaping done by Core) and send it to a session with source=mcp. target defaults to 'active' (or the --profile default session when session_id is omitted); pass session_id (or target 'session' / 'session:<id>') to target a specific session.",
+        description = "Expand a Profile quick_commands template (parameter validation + shell escaping done by Core) and send it to a session with source=mcp. target defaults to 'active' (or the --profile default session when session_id is omitted); pass session_id (or target 'session' / 'session:<id>') to target a specific session. background=true guarantees the call does not change Core's focused session or GUI tabs.",
         input_schema = schema_for::<dotterm_core_client::CommandRunParams>()
     )]
     async fn command_run(&self, args: JsonObject) -> CallToolResult {
@@ -583,10 +627,14 @@ impl McpServer {
 
     async fn do_session_open(&self, args: JsonObject) -> Result<Value, ToolError> {
         self.authorize("session_open").await?;
-        let params: SessionOpenParams = parse_args(args)?;
+        let mut params: SessionOpenParams = parse_args(args)?;
+        params.background = self.ctx.effective_background(params.background);
+        let background = params.background;
         let result = self.ctx.client().session_open(params).await?;
         self.ctx.note_session_opened(result.session_id.clone());
-        self.ctx.set_default_session(result.session_id.clone());
+        if !background {
+            self.ctx.set_default_session(result.session_id.clone());
+        }
         dto_value(&result)
     }
 
@@ -652,11 +700,13 @@ impl McpServer {
         self.authorize("session_close").await?;
         let params: SessionCloseParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
             .session_close(dotterm_core_client::SessionCloseParams {
                 session_id: session_id.clone(),
+                background,
             })
             .await?;
         self.ctx.forget_session(&session_id);
@@ -670,6 +720,7 @@ impl McpServer {
         self.authorize("session_input").await?;
         let params: SessionInputParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
@@ -679,6 +730,7 @@ impl McpServer {
                 base64: params.base64,
                 target: params.target,
                 append_cr: params.append_cr,
+                background,
             })
             .await?;
         dto_value(&result)
@@ -688,6 +740,7 @@ impl McpServer {
         self.authorize("session_resize").await?;
         let params: SessionResizeParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
@@ -697,6 +750,7 @@ impl McpServer {
                 rows: params.rows,
                 pixel_width: params.pixel_width,
                 pixel_height: params.pixel_height,
+                background,
             })
             .await?;
         dto_value(&result)
@@ -709,12 +763,14 @@ impl McpServer {
         self.authorize("session_snapshot").await?;
         let params: SessionSnapshotParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
             .session_snapshot(dotterm_core_client::SessionSnapshotParams {
                 session_id,
                 format: params.format,
+                background,
             })
             .await?;
         let text = result.text.clone();
@@ -726,6 +782,7 @@ impl McpServer {
         self.authorize("session_wait").await?;
         let params: SessionWaitParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
@@ -734,6 +791,7 @@ impl McpServer {
                 text: params.text,
                 timeout_ms: params.timeout_ms,
                 interval_ms: params.interval_ms,
+                background,
             })
             .await?;
         dto_value(&result)
@@ -742,6 +800,7 @@ impl McpServer {
     async fn do_command_run(&self, args: JsonObject) -> Result<Value, ToolError> {
         self.authorize("command_run").await?;
         let mut params: dotterm_core_client::CommandRunParams = parse_args(args)?;
+        params.background = self.ctx.effective_background(params.background);
         // In --profile mode, a missing session hint defaults to the profile's
         // default session instead of Core's `active`.
         if params.session_id.is_none() && params.target.is_none() {
@@ -858,6 +917,7 @@ mod tests {
         assert_eq!(required(save), vec!["id", "expected_revision", "content"]);
         let open = &tool("session_open").input_schema;
         assert_eq!(required(open), vec!["profile_id"]);
+        assert!(open["properties"].get("background").is_some());
 
         // session_* tools keep session_id optional so --profile default works.
         let wait = &tool("session_wait").input_schema;
@@ -865,7 +925,7 @@ mod tests {
         assert!(wait["properties"].get("session_id").is_some());
         let input = &tool("session_input").input_schema;
         assert!(required(input).is_empty());
-        for field in ["session_id", "data", "base64", "target"] {
+        for field in ["session_id", "data", "base64", "target", "background"] {
             assert!(
                 input["properties"].get(field).is_some(),
                 "session_input schema missing {field}"
@@ -873,6 +933,7 @@ mod tests {
         }
         let close = &tool("session_close").input_schema;
         assert!(required(close).is_empty());
+        assert!(close["properties"].get("background").is_some());
         let focus = &tool("session_focus").input_schema;
         assert!(required(focus).is_empty());
         assert!(focus["properties"].get("session_id").is_some());
@@ -888,6 +949,7 @@ mod tests {
 
         let run = &tool("command_run").input_schema;
         assert_eq!(required(run), vec!["profile_id", "command_id"]);
+        assert!(run["properties"].get("background").is_some());
     }
 
     #[test]
@@ -921,6 +983,16 @@ mod tests {
         let parsed: dotterm_core_client::CommandRunParams = parse_args(args).unwrap();
         assert_eq!(parsed.args.unwrap_or_default().get("name").map(String::as_str), Some("world"));
         let _ = BTreeMap::<String, String>::new();
+    }
+
+    #[test]
+    fn server_context_background_default_is_inherited_by_tools() {
+        let ctx = ServerContext::new("sock", TransportMode::Stdio);
+        assert!(!ctx.effective_background(false));
+        assert!(ctx.effective_background(true));
+        let ctx = ctx.with_background(true);
+        assert!(ctx.effective_background(false));
+        assert!(ctx.effective_background(true));
     }
 
     #[test]

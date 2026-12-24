@@ -41,6 +41,12 @@ struct Cli {
     #[arg(long, global = true)]
     socket: Option<String>,
 
+    /// Background / non-focusing mode: never change Core's focused session or
+    /// activate a GUI tab (explicit `session focus` still focuses). Read-only
+    /// commands are always non-focusing.
+    #[arg(long, global = true)]
+    background: bool,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -359,7 +365,7 @@ fn main() {
 }
 
 fn run(cli: Cli) -> i32 {
-    let Cli { socket, command } = cli;
+    let Cli { socket, command, background } = cli;
     let socket = resolve_socket_name(socket.as_deref());
     match command {
         // Local commands: no Core required, and `mcp` must never launch Core.
@@ -367,7 +373,7 @@ fn run(cli: Cli) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
-        Commands::Mcp(args) => run_mcp(&socket, args),
+        Commands::Mcp(args) => run_mcp(&socket, args, background),
         Commands::Gui => match run_gui() {
             Ok(()) => 0,
             Err(error) => fail(&error),
@@ -378,7 +384,7 @@ fn run(cli: Cli) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
-        other => match run_core_command(&socket, other) {
+        other => match run_core_command(&socket, other, background) {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
@@ -402,13 +408,18 @@ fn print_json(value: &Value) -> Result<(), ClientError> {
 
 /// Ordinary CLI commands: ensure Core is running (auto-start when needed) and
 /// connect with the fixed `cli` audit source.
-fn run_core_command(socket: &str, command: Commands) -> Result<(), ClientError> {
+fn run_core_command(socket: &str, command: Commands, background: bool) -> Result<(), ClientError> {
     ensure_core_running(socket)?;
     let client = BlockingClient::connect(socket, ClientSource::Cli)?;
-    execute(client, socket, command)
+    execute(client, socket, command, background)
 }
 
-fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Result<(), ClientError> {
+fn execute(
+    mut client: BlockingClient,
+    socket: &str,
+    command: Commands,
+    background: bool,
+) -> Result<(), ClientError> {
     match command {
         Commands::Core { command } => match command {
             CoreCommands::Status => run_core_status(&mut client),
@@ -458,7 +469,9 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
             ProfileCommands::Import(_) => unreachable!("import is handled before connecting to Core"),
         },
         Commands::Session { command } => match command {
-            SessionCommands::Open { profile_id } => run_session_open(&mut client, &profile_id),
+            SessionCommands::Open { profile_id } => {
+                run_session_open(&mut client, &profile_id, background)
+            }
             SessionCommands::List => {
                 let result = client.session_list()?;
                 print_json(&json!({
@@ -468,7 +481,10 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
                 }))
             }
             SessionCommands::Close { session_id } => {
-                let result = client.session_close(SessionCloseParams { session_id })?;
+                let result = client.session_close(SessionCloseParams {
+                    session_id,
+                    background,
+                })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
             SessionCommands::Focus { session_id } => {
@@ -493,7 +509,7 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
                 })?;
                 print_json(&json!({"result": "sessionLogging", "data": result}))
             }
-            SessionCommands::Input(args) => run_session_input(&mut client, args),
+            SessionCommands::Input(args) => run_session_input(&mut client, args, background),
             SessionCommands::Resize(args) => {
                 let result = client.session_resize(SessionResizeParams {
                     session_id: args.session_id,
@@ -501,6 +517,7 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
                     rows: args.rows,
                     pixel_width: Some(args.pixel_width),
                     pixel_height: Some(args.pixel_height),
+                    background,
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
@@ -508,10 +525,11 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
                 let result = client.session_snapshot(SessionSnapshotParams {
                     session_id,
                     format: None,
+                    background,
                 })?;
                 print_json(&json!({"result": "snapshot", "data": result}))
             }
-            SessionCommands::Wait(args) => run_session_wait(&mut client, args),
+            SessionCommands::Wait(args) => run_session_wait(&mut client, args, background),
             SessionCommands::Stream(args) => run_session_stream(client, args),
         },
         Commands::Command { command } => match command {
@@ -536,11 +554,12 @@ fn execute(mut client: BlockingClient, socket: &str, command: Commands) -> Resul
                     args: Some(params),
                     target: args.target,
                     session_id,
+                    background,
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
         },
-        Commands::Attach(args) => run_attach(client, socket, args),
+        Commands::Attach(args) => run_attach(client, socket, args, background),
         Commands::Mcp(_) => unreachable!("mcp is handled before connecting to Core"),
         Commands::Gui => unreachable!("gui is handled before connecting to Core"),
         Commands::Secret { .. } => unreachable!("secret is handled before connecting to Core"),
@@ -631,7 +650,11 @@ fn run_session_stream(client: BlockingClient, args: StreamArgs) -> Result<(), Cl
 // session input / wait
 // ---------------------------------------------------------------------------
 
-fn run_session_input(client: &mut BlockingClient, args: InputArgs) -> Result<(), ClientError> {
+fn run_session_input(
+    client: &mut BlockingClient,
+    args: InputArgs,
+    background: bool,
+) -> Result<(), ClientError> {
     // `args.source` is accepted for backwards compatibility but ignored: the
     // audit source is fixed to `cli` by the shared operation layer.
     let _ = args.source;
@@ -656,16 +679,22 @@ fn run_session_input(client: &mut BlockingClient, args: InputArgs) -> Result<(),
         base64,
         target: Some(args.target),
         append_cr,
+        background,
     })?;
     print_json(&json!({"result": "ok", "data": result}))
 }
 
-fn run_session_wait(client: &mut BlockingClient, args: WaitArgs) -> Result<(), ClientError> {
+fn run_session_wait(
+    client: &mut BlockingClient,
+    args: WaitArgs,
+    background: bool,
+) -> Result<(), ClientError> {
     let result = client.session_wait(SessionWaitParams {
         session_id: args.session_id,
         text: args.text,
         timeout_ms: Some(args.timeout_ms),
         interval_ms: Some(args.interval_ms),
+        background,
     })?;
     let out = json!({
         "result": "waitMatched",
@@ -1149,9 +1178,14 @@ fn prompt_host_key_confirmation(
 /// interactive TTY the CLI shows the fingerprint, asks for confirmation, writes
 /// the key to known_hosts and retries the open. Non-interactive invocations
 /// keep the JSON error and exit non-zero (never auto-trust).
-fn run_session_open(client: &mut BlockingClient, profile_id: &str) -> Result<(), ClientError> {
+fn run_session_open(
+    client: &mut BlockingClient,
+    profile_id: &str,
+    background: bool,
+) -> Result<(), ClientError> {
     let response = match client.session_open(SessionOpenParams {
         profile_id: profile_id.to_string(),
+        background,
     }) {
         Ok(result) => {
             return print_session_open(&result);
@@ -1188,6 +1222,7 @@ fn run_session_open(client: &mut BlockingClient, profile_id: &str) -> Result<(),
     );
     let retry = client.session_open(SessionOpenParams {
         profile_id: profile_id.to_string(),
+        background,
     })?;
     print_session_open(&retry)
 }
@@ -1221,6 +1256,7 @@ fn run_attach(
     client: BlockingClient,
     socket: &str,
     args: AttachArgs,
+    background: bool,
 ) -> Result<(), ClientError> {
     let mut client = client;
     // Determine the session: an existing session id attaches directly, any
@@ -1231,6 +1267,7 @@ fn run_attach(
         None => {
             let opened = client.session_open(SessionOpenParams {
                 profile_id: args.target.clone(),
+                background,
             })?;
             opened.session_id
         }
@@ -1273,6 +1310,7 @@ fn run_attach(
                     base64: None,
                     target: None,
                     append_cr: Some(true),
+                    background,
                 };
                 if input_client.session_input(params).is_err() {
                     break;
@@ -1406,13 +1444,14 @@ fn run_gui() -> Result<(), ClientError> {
     Ok(())
 }
 
-fn run_mcp(socket: &str, args: McpArgs) -> i32 {
+fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
     let options = dotterm_mcp_server::ServerOptions {
         socket: socket.to_string(),
         transport: dotterm_mcp_server::TransportKind::Stdio,
         bind: None,
         profile: args.profile,
         close_on_exit: args.close_on_exit,
+        background,
     };
     match dotterm_mcp_server::run_stdio_blocking(options) {
         Ok(()) => 0,
@@ -1710,6 +1749,19 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+
+        // Global --background flag parses before or after the subcommand and
+        // defaults to false (backward compatible).
+        let cli = Cli::try_parse_from(["cli", "session", "open", "local-dev"]).unwrap();
+        assert!(!cli.background);
+        let cli = Cli::try_parse_from(["cli", "--background", "session", "open", "local-dev"]).unwrap();
+        assert!(cli.background);
+        let cli = Cli::try_parse_from(["cli", "session", "input", "s-1", "--data", "x", "--background"]).unwrap();
+        assert!(cli.background);
+        let cli = Cli::try_parse_from(["cli", "--background", "command", "run", "p", "c", "--session", "s-1"]).unwrap();
+        assert!(cli.background);
+        let cli = Cli::try_parse_from(["cli", "--background", "mcp", "--profile", "p"]).unwrap();
+        assert!(cli.background);
     }
 
     #[test]

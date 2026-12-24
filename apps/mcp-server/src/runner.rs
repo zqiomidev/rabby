@@ -43,6 +43,10 @@ pub struct ServerOptions {
     pub profile: Option<String>,
     /// Close sessions opened by this server when it exits.
     pub close_on_exit: bool,
+    /// Background / non-focusing mode: never change Core's focused session or
+    /// activate a GUI tab for this server's startup profile and tool calls
+    /// (an explicit `session_focus` call still focuses).
+    pub background: bool,
 }
 
 impl ServerOptions {
@@ -53,6 +57,7 @@ impl ServerOptions {
             bind: None,
             profile: None,
             close_on_exit: false,
+            background: false,
         }
     }
 }
@@ -67,7 +72,8 @@ pub async fn prepare_context(
 ) -> Result<Arc<ServerContext>, ClientError> {
     let ctx = Arc::new(
         ServerContext::new(options.socket.clone(), transport)
-            .with_close_on_exit(options.close_on_exit),
+            .with_close_on_exit(options.close_on_exit)
+            .with_background(options.background),
     );
     if let Some(profile_id) = options
         .profile
@@ -75,7 +81,7 @@ pub async fn prepare_context(
         .map(str::trim)
         .filter(|p| !p.is_empty())
     {
-        let session_id = ctx.open_default_profile(profile_id).await?;
+        let session_id = ctx.open_default_profile(profile_id, options.background).await?;
         tracing::info!(
             profile_id = %profile_id,
             session_id = %session_id,

@@ -14,6 +14,18 @@ use dotterm_protocol::TerminalDelta;
 /// Target UI refresh interval (~120 Hz) used to batch incoming deltas.
 pub const FRAME_FLUSH_INTERVAL: Duration = Duration::from_millis(8);
 
+/// Leading-edge throttle for the delta coalescer: flush immediately when the
+/// last flush is at least `interval` ago (`None`), otherwise schedule the
+/// remaining time so a burst still merges into one batch. Isolated keystroke
+/// echoes therefore render without the full refresh-interval delay.
+pub fn flush_delay(elapsed_since_last_flush: Duration, interval: Duration) -> Option<Duration> {
+    if elapsed_since_last_flush >= interval {
+        None
+    } else {
+        Some(interval - elapsed_since_last_flush)
+    }
+}
+
 /// Max frame-time samples retained for p95/p99 (ring buffer).
 pub const MAX_TIMING_SAMPLES: usize = 4096;
 
@@ -219,6 +231,21 @@ mod tests {
         assert!(c.push(delta("a", 4)));
         assert_eq!(c.drain().len(), 1);
         assert_eq!(c.metrics().batches_flushed, 3);
+    }
+
+    #[test]
+    fn leading_edge_flush_delay_flushes_immediately_when_idle_and_waits_in_burst() {
+        let interval = Duration::from_millis(8);
+        assert_eq!(flush_delay(Duration::from_millis(8), interval), None);
+        assert_eq!(flush_delay(Duration::from_millis(20), interval), None);
+        assert_eq!(
+            flush_delay(Duration::from_millis(0), interval),
+            Some(Duration::from_millis(8))
+        );
+        assert_eq!(
+            flush_delay(Duration::from_millis(3), interval),
+            Some(Duration::from_millis(5))
+        );
     }
 
     #[test]
