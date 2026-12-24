@@ -8,10 +8,10 @@
 | 项 | 值 |
 | --- | --- |
 | 更新时间 | 2026-12-24 |
-| 分支 / 提交 | `master`（第 16 轮已完成 `9a3d37a`；文档拆分/待办整理；并行分支 `feat/gui-status-reconnect` / `feat/perf-ipc-bg` 进行中，未合并） |
-| 本轮状态 | 修复终端光标漂移/IME 双发与宽字符对齐；底栏移到主列并内嵌键位提示（↑/↓ 历史、Enter 发送、Esc 关闭）；顶栏 `+` 新建默认终端 + 选择器按钮、侧栏/底栏/配置按钮集中在右侧；编辑器放大字号/缩进/大纲；侧栏/标签/选择器彩色 Shell 徽标；配置默认终端（右键设为默认）；记录并恢复打开的会话（GUI 重启附着、Core 重启后重连重建） |
-| 测试状态 | 非 GUI 全量测试通过；GUI 58+3（非 GPU）/59+4（GPU）测试通过；`cargo check/build` 无 warning；core e2e 192 断言、MCP e2e 20 项、GUI 实机 e2e 50 检查全部通过 |
-| 开发方式 | 单一事实来源 + 两个常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`，禁止反复新建/删除） |
+| 分支 / 提交 | `master`（已合并 GUI 状态栏/重连、性能/后台模式、跨平台密钥、主题图标、i18n；后续 P2 待办继续） |
+| 本轮状态 | GUI 会话工具栏/只读状态栏/重连/录制/右键菜单；性能延迟优化 + 可选 SHM + CLI/MCP 后台模式；keyring 原生持久后端 + 串行 worker；Profile 图标/主题调色板/opacity-padding；rust-i18n 中英文界面；资源评估脚本初版 |
+| 测试状态 | 非 GUI 全量测试通过；GUI 66+3（非 GPU）/73+4（GPU）；core e2e 244 断言、MCP e2e 21、GUI 实机 e2e 64 检查通过；资源脚本 smoke 通过 |
+| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`，禁止反复新建/删除） |
 
 ### 验证命令与当前结果
 
@@ -19,12 +19,12 @@
 | --- | --- |
 | `cargo check --workspace --exclude dotterm-gui` | 通过 |
 | `cargo test --workspace --exclude dotterm-gui` | 全部通过（0 failed） |
-| `cargo test -p dotterm-gui --no-default-features` | 58 + 3 通过（2 ignored） |
-| `cargo test -p dotterm-gui`（默认 `gpu`） | 59 + 4 通过（2 ignored） |
+| `cargo test -p dotterm-gui --no-default-features` | 66 + 3 通过（2 ignored） |
+| `cargo test -p dotterm-gui`（默认 `gpu`） | 73 + 4 通过（2 ignored） |
 | `cargo check -p dotterm-gui` / `cargo build -p dotterm-gui` | 通过（无 warning） |
-| `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (192 assertions)`（含会话焦点/切换/关闭回退与 CLI 全链路） |
-| `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：20/20（新增 `session_focus` 设置/查询、打开自动聚焦、省略 session_id/active 输入输出、profile_show→save→validate 编辑与 revision 冲突、关闭回退/清空；HTTP Token/权限/硬禁止等原有项） |
-| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1` | 通过：50 checks（真实窗口 + 真实键盘鼠标注入 + 真实 Core IPC/PTY；含启动默认终端、历史/提示/Esc、拖拽、彩色图标、编辑器、默认终端菜单、会话记录与 GUI/Core 重启恢复；截图 `target/gui-e2e`） |
+| `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (244 assertions)`（含会话焦点/重连/录制、后台模式、CLI 全链路） |
+| `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：21/21（含焦点/会话编辑/输入输出/关闭回退、`session_reconnect`/`session_logging`、后台非聚焦模式、HTTP Token/权限/硬禁止） |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1` | 通过：64 checks（真实窗口/键盘鼠标/IPC/PTY；侧栏默认收起、悬浮底栏、会话工具栏重连/录制、右键菜单、i18n 焦点加固、GUI/Core 重启恢复；截图 `target/gui-e2e`） |
 | `SKIP_BUILD=1 bash scripts/e2e/run-all-e2e.sh` | 通过：core + MCP + GUI 三套 e2e 全部通过 |
 | 真实 WSL sshd / telnetd（此前轮次实测） | 通过：private_key/password/keyboard-interactive/known_hosts/转发/重连；telnetd 登录/交互/快照 |
 
@@ -34,22 +34,21 @@
 
 ### P0：高优先，先收口
 
-1. **合入并验收两个并行分支（进行中）**
-   - `terminal-wt-1`（`feat/gui-status-reconnect`）：右下角状态栏、真实重连、日志录制开关、悬浮底部栏、侧栏默认收起、标签去序号、Profile 不再显示连接状态、终端右键菜单。
-   - `terminal-wt-2`（`feat/perf-ipc-bg`）：输入延迟基准与优化、JSON IPC/可选共享内存评估、CLI/MCP 后台非聚焦模式。
-2. **跨平台密钥存储修复（高优先 bug）**
-   - 现仅启用 `keyring` 的 `windows-native`，macOS/Linux 会落到 mock 内存后端导致密钥看似保存但退出即丢。
-   - 按已拍板方案：启用 `apple-native` / `sync-secret-service`（评估 `crypto-rust`/`vendored`/`linux-native`）、抽 `SecretStore`、自检拒绝 mock 并报 `BackendUnavailable`、串行化 blocking worker、禁止明文回退、补平台测试。
-3. **资源占用基准与发布体积评估**
-   - CPU（空闲/输入/高吞吐/多会话）、内存（Core/GUI、多终端、scrollback/泄漏）、Release 二进制/打包体积；需要真实脚本、区分 debug/release，并据此决定是否调整构建/打包选项。
+1. **合入并验收两个并行分支（已完成）**
+   - `terminal-wt-1`（`feat/gui-status-reconnect`）：会话状态栏、原地重连、日志录制、悬浮底部栏、侧栏默认收起、标签去序号、Profile 去连接状态、终端右键菜单；已按用户设计语言调整为终端顶部会话工具栏 + 只读底部状态栏。
+   - `terminal-wt-2`（`feat/perf-ipc-bg`）：输入延迟优化、JSON/可选共享内存数据面、CLI/MCP 后台非聚焦模式；已合入并完成 core/MCP/GUI e2e。
+2. **跨平台密钥存储修复（已完成）**
+   - 启用 `windows-native` / `apple-native` / `sync-secret-service` 原生后端，`SecretStore` 串行 blocking worker，拒绝 mock/非持久后端，禁止明文回退；补测试与 docs/04 同步。
+3. **资源占用基准与发布体积评估（脚本初版已完成，完整基线待补）**
+   - 新增 `scripts/perf/run-resources.ps1`（CPU/内存/多会话/Release 体积），精简 smoke 通过；待跑完整 debug/release 基线并输出最终报告。
 
 ### P1：下一轮核心体验/发布前
 
-4. **主题与图标个性化补全**：Profile `icon`/`icon_color`、主题 `icons` 调色板、自定义 SVG/图标包、`appearance.opacity/padding` GUI 接入。
-5. **国际化（i18n）**：当前仅预留 `global.app.locale`；补齐 `zh-CN`/`en-US` 资源、`rust-i18n`/GPUI Kit i18n、热切换、稳定错误码与缺 key 测试。
+4. **主题与图标个性化补全（已完成）**：Profile `icon`/`icon_color`/自定义 SVG 资源校验、主题 `icons` 调色板（`extends` 深合并）、内置语义图标覆盖、`appearance.opacity`/`padding` 接入；docs/09/docs/04 同步。
+5. **国际化（i18n）（已完成）**：接入 `rust-i18n`，嵌入 `zh-CN`/`en-US` 资源，`global.app.locale` > 系统 locale > zh-CN，Profile 热切换，GUI/菜单/通知/编辑器文档迁移，稳定错误码与缺失 key 测试；新增 docs/16-i18n.md。
 6. **GUI 体验收尾**：GUI scrollback 内容恢复、真实桌面/键鼠 e2e 稳定性、三平台/读屏人工复核（按环境分批）。
-   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮（重连/录制暂停）放入每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读，移除居中弹窗式连接提示条，优化播放/暂停图标并放大配置齿轮。
-   - 剩余：scrollback 恢复、e2e 稳定性、三平台/读屏人工复核。
+   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮置于每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读；移除居中弹窗式连接提示条；优化播放/暂停图标并放大配置齿轮；i18n 分支同步加固 e2e 焦点重试。
+   - 剩余：scrollback 恢复、三平台/读屏人工复核。
 
 ### P2：功能扩展与工程完善
 
@@ -74,7 +73,7 @@
 | `crates/ipc` | ✅ | 长度前缀 JSON IPC、阻塞/异步连接与事件读取；9 测试通过 |
 | `crates/profile` | ✅ | canonical operations 14 个（新增 `session.focus`）；Profile 解析容忍 UTF-8 BOM 且 Span 行列对齐；`AuthMethod`/known_hosts/ProxyJump/转发/2FA 模型；50 测试通过 |
 | `crates/profile-store` | ✅ | YAML-only 发现/校验/热更新/原子保存/冲突/extends 深合并；8 测试通过 |
-| `crates/secrets` | ✅ | keyring + `secret://`，CLI 可读写；不回显明文 |
+| `crates/secrets` | ✅ | keyring 原生持久后端（Windows Credential Manager / macOS Keychain / Linux Secret Service）+ 串行 blocking worker + 拒绝 mock 内存后端；`secret://` 明文不回显 |
 | `crates/terminal-model` / `crates/session` | ✅ | 基线/样式表；`runtime.reconnect` 重连、`runtime.restore` 持久化基础；Supervisor 聚焦会话（`Target::Active` 优先聚焦会话，关闭自动回退/清空）；34 测试通过 |
 | `crates/adapter-pty` | ✅ | 本地 PTY（ConPTY/forkpty）+ Windows Job Object `KILL_ON_JOB_CLOSE`；10 测试通过 |
 | `crates/adapter-ssh` | ✅ | ProxyJump、Local/Remote/Dynamic(SOCKS5 CONNECT) 转发、`@cert-authority` 主机证书校验、多轮 keyboard-interactive、传输重连、`ask` 确认详情；42 单测 + 真实 WSL sshd 实测；剩余环境受限项见「已知问题」 |

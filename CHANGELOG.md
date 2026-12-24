@@ -2,6 +2,14 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-24（合并性能优化、跨平台密钥、主题图标与国际化）
+
+- 合入性能/后台模式分支（`1373192`，源自 `cae1bb1`）：Session Actor 空闲首块立即 flush + 突发自适应合并、GUI shaped-row 缓存与 dev 热路径 opt-level=2、帧前缘合并、去除输入多余重绘；真实输入延迟大幅下降（GUI input→首字绘制 p50 约 3.4ms、全部绘制 p50 约 23ms，具体基准见 scripts/perf/README）。实现可选 Windows 共享内存数据面（默认 JSON IPC，`--data-plane shm` / `DOTTERM_DATA_PLANE=shm` 启用，ring 满/异常自动回退 snapshot+JSON）。CLI 全局 `--background` 与 MCP `background`/`--background` 后台非聚焦模式实现，不改变 Core 焦点/GUI 标签/系统焦点。
+- 合入跨平台密钥存储修复（`38f9271`）：启用 keyring 原生持久后端（Windows Credential Manager / macOS Keychain / Linux Secret Service），抽取 `SecretStore`/串行 blocking worker，自检拒绝 mock 内存后端并返回 `BackendUnavailable`，禁止明文回退；补充密钥脱敏与串行化测试。
+- 合入主题/图标个性化（`f221e59`）：Profile `icon`/`icon_color` 覆盖、主题 `icons` 调色板与 `extends` 合并、内置语义图标/自定义 SVG 资源校验；`appearance.opacity`/`padding` 接入终端背景与内边距；同步 docs/09、docs/04。
+- 合入国际化（`a3f764d`）：接入 `rust-i18n`，嵌入 `zh-CN`/`en-US` 资源，按 `global.app.locale` > 系统 locale > zh-CN 解析并支持 Profile 热切换；GUI/菜单/通知/编辑器文档迁移，错误码保持稳定；新增 docs/16-i18n.md；GUI e2e 增加焦点重试/诊断加固。
+- 新增资源占用基准脚本初版 `scripts/perf/run-resources.ps1`（CPU/内存/多会话/Release 体积），已通过精简 smoke（Core 基线与输入/10 万行/开关会话采样），完整 release 基线与报告待补。
+
 ### 2026-12-24（合并 GUI 状态栏/重连分支并调整操作区布局）
 
 - 合入 `feat/gui-status-reconnect`（`2f81e12` → master `ea2a81d`）：右下角会话状态栏、原地重连、日志录制开关、悬浮命令栏卡片、侧栏默认收起、标签去序号、Profile 去连接状态点、终端右键菜单、CLI/MCP `session reconnect` / `session logging`（共 16 个 MCP 工具）及对应测试文档。
