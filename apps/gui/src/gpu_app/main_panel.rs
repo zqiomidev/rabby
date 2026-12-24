@@ -155,9 +155,7 @@ impl GuiApp {
                 Some(err) if state == SessionState::Failed => format!("{label}：{err}"),
                 _ => label.to_string(),
             };
-            let retry_id = session_id.to_string();
             let edit_id = profile_id.clone();
-            let can_retry = matches!(state, SessionState::Disconnected | SessionState::Failed);
             let mut banner = div()
                 .flex()
                 .items_center()
@@ -177,29 +175,6 @@ impl GuiApp {
                         .text_color(p.text_primary)
                         .child(SharedString::from(banner_text)),
                 );
-            if can_retry {
-                // In-place reconnect keeps the same session id/tab/history.
-                banner = banner.child(
-                    div()
-                        .id("session-retry")
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(5.))
-                        .bg(p.accent)
-                        .text_color(p.text_inverse)
-                        .text_size(px(13.))
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.9))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.reconnect_session(&retry_id.clone(), cx);
-                        }))
-                        .child(super::icons::icon("rotate", 14.0, p.text_inverse))
-                        .child(SharedString::from("重新连接")),
-                );
-            }
             banner = banner.child(
                 div()
                     .id("session-edit-profile")
