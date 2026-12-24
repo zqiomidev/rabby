@@ -10,6 +10,7 @@ mod icons;
 mod main_panel;
 mod picker;
 mod profile_icons;
+mod session_toolbar;
 mod sidebar;
 mod status_bar;
 mod term_menu;
@@ -80,6 +81,7 @@ fn command_id_from_draft_hint(draft: &str) -> String {
 }
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
+pub(super) const SESSION_TOOLBAR_HEIGHT: f32 = 34.0;
 const TERMINAL_PADDING: f32 = layout::TERMINAL_PADDING as f32;
 /// Vertical gap above/below the floating command bar card and side margin.
 pub(super) const BOTTOM_CARD_GAP: f32 = 8.0;
@@ -1951,6 +1953,12 @@ impl GuiApp {
         !self.focus_mode && !self.show_editor && self.active_session_id().is_some()
     }
 
+    /// Per-session toolbar at the top of the terminal pane (below the window
+    /// top bar); hidden in editor/empty states.
+    pub(super) fn session_toolbar_visible(&self) -> bool {
+        !self.show_editor && self.active_session_id().is_some()
+    }
+
     pub(super) fn status_bar_height(&self) -> f32 {
         if self.status_bar_visible() {
             layout::STATUS_BAR_HEIGHT as f32
@@ -3694,14 +3702,19 @@ impl GuiApp {
             self.settings.layout.effective_sidebar_width() as f32
         };
         let bottom = self.bottom_chrome_height();
+        let toolbar = if self.session_toolbar_visible() {
+            SESSION_TOOLBAR_HEIGHT
+        } else {
+            0.0
+        };
         let main_w = (vw - sidebar).max(1.0);
-        let main_h = (vh - TOP_BAR_HEIGHT - bottom).max(1.0);
+        let main_h = (vh - TOP_BAR_HEIGHT - toolbar - bottom).max(1.0);
         let content_w = (main_w - TERMINAL_PADDING * 2.0).max(1.0);
         let content_h = (main_h - TERMINAL_PADDING * 2.0).max(1.0);
         let (cols, rows) = metrics.grid_size_for(px(content_w), px(content_h));
         self.term_geometry = TermGeometry {
             origin_x: sidebar + TERMINAL_PADDING,
-            origin_y: TOP_BAR_HEIGHT + TERMINAL_PADDING,
+            origin_y: TOP_BAR_HEIGHT + toolbar + TERMINAL_PADDING,
             cols,
             rows,
             cell_width: f32::from(metrics.cell_width),

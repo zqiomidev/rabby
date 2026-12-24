@@ -48,7 +48,7 @@
 4. **主题与图标个性化补全**：Profile `icon`/`icon_color`、主题 `icons` 调色板、自定义 SVG/图标包、`appearance.opacity/padding` GUI 接入。
 5. **国际化（i18n）**：当前仅预留 `global.app.locale`；补齐 `zh-CN`/`en-US` 资源、`rust-i18n`/GPUI Kit i18n、热切换、稳定错误码与缺 key 测试。
 6. **GUI 体验收尾**：GUI scrollback 内容恢复、真实桌面/键鼠 e2e 稳定性、三平台/读屏人工复核（按环境分批）。
-   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；操作按钮移至顶栏右上角、底部状态栏只读、录制/暂停图标优化、配置齿轮放大。
+   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮（重连/录制暂停）放入每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读，移除居中弹窗式连接提示条，优化播放/暂停图标并放大配置齿轮。
    - 剩余：scrollback 恢复、e2e 稳定性、三平台/读屏人工复核。
 
 ### P2：功能扩展与工程完善

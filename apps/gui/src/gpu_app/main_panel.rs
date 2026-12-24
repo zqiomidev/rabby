@@ -62,9 +62,7 @@ impl GuiApp {
         let Some(session) = self.sessions.get(session_id) else {
             return div().into_any_element();
         };
-        let profile_id = session.info.profile_id.clone();
         let state = session.info.state.clone();
-        let error = session.last_error.clone();
         let frame = session.grid.frame();
         let selection = session.selection;
         let scroll_offset = session.grid.scroll_offset();
@@ -139,72 +137,6 @@ impl GuiApp {
             .child(element);
 
         let mut overlays: Vec<AnyElement> = Vec::new();
-
-        // Session state banner (connecting / reconnecting / failed): dot + one
-        // short line + minimal actions, never a block of helper copy.
-        if !matches!(state, SessionState::Connected) {
-            let (label, color) = match state {
-                SessionState::Starting => ("正在连接…", p.warning),
-                SessionState::Reconnecting => ("连接中断，正在重连…", p.warning),
-                SessionState::Disconnected => ("连接已断开", p.warning),
-                SessionState::Failed => ("连接失败", p.danger),
-                SessionState::Closed => ("会话已关闭", p.text_muted),
-                SessionState::Connected => ("Connected", p.success),
-            };
-            let banner_text = match &error {
-                Some(err) if state == SessionState::Failed => format!("{label}：{err}"),
-                _ => label.to_string(),
-            };
-            let edit_id = profile_id.clone();
-            let mut banner = div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(6.))
-                .rounded(px(8.))
-                .bg(p.bg_elevated)
-                .border_1()
-                .border_color(color)
-                .shadow_md()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(color))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(banner_text)),
-                );
-            banner = banner.child(
-                div()
-                    .id("session-edit-profile")
-                    .px(px(8.))
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(p.border_default)
-                    .bg(p.bg_surface)
-                    .text_color(p.text_secondary)
-                    .text_size(px(13.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.open_profile_editor(&edit_id.clone(), cx);
-                    }))
-                    .child(SharedString::from("编辑")),
-            );
-            overlays.push(
-                div()
-                    .absolute()
-                    .top(px(10.))
-                    .left(px(0.))
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(banner)
-                    .into_any_element(),
-            );
-        }
 
         // Terminal search bar.
         if self.term_search.open {
@@ -537,7 +469,17 @@ impl GuiApp {
         }
         if let Some(session_id) = self.active_session_id() {
             if self.sessions.contains_key(&session_id) {
-                return self.render_terminal(&session_id, window, cx);
+                let toolbar = self.render_session_toolbar(&session_id, cx);
+                let terminal = self.render_terminal(&session_id, window, cx);
+                return div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .child(toolbar)
+                    .child(terminal)
+                    .into_any_element();
             }
         }
         self.render_empty_state(cx)

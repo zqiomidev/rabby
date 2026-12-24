@@ -112,23 +112,29 @@ mod tests {
         // Session status bar lives at the bottom of the main column (below the
         // floating command card) and stays visible when the bottom bar hides.
         let status_bar = include_str!("gpu_app/status_bar.rs");
+        let session_toolbar = include_str!("gpu_app/session_toolbar.rs");
         let term_menu = include_str!("gpu_app/term_menu.rs");
         assert!(!app.contains("recompute_status_bar"));
         assert!(main_panel.contains("render_status_bar"));
+        assert!(main_panel.contains("render_session_toolbar"));
         assert!(status_bar.contains("render_status_bar"));
         assert!(status_bar.contains("status-stats"));
         assert!(status_bar.contains("已连接"));
         assert!(status_bar.contains("重连中"));
         assert!(status_bar.contains("session-status-bar"));
-        // Session actions live in the top bar's upper-right group; the bottom
-        // status bar is read-only and must not contain clickable controls.
+        // Status bar is read-only; session actions live in the per-session
+        // toolbar directly below the window top bar.
         assert!(!status_bar.contains("status-reconnect"));
         assert!(!status_bar.contains("status-recording"));
         assert!(!status_bar.contains("on_click"));
-        assert!(topbar.contains("top-reconnect-session"));
-        assert!(topbar.contains("top-recording-toggle"));
-        assert!(topbar.contains("重新连接"));
-        assert!(topbar.contains("录制中：点击暂停录制"));
+        assert!(session_toolbar.contains("session-toolbar"));
+        assert!(session_toolbar.contains("session-toolbar-reconnect"));
+        assert!(session_toolbar.contains("session-toolbar-logging"));
+        assert!(session_toolbar.contains("重新连接"));
+        assert!(session_toolbar.contains("录制中：点击暂停录制"));
+        assert!(session_toolbar.contains("暂停"));
+        assert!(!topbar.contains("top-reconnect-session"));
+        assert!(!topbar.contains("top-recording-toggle"));
         assert!(topbar.contains("GEAR_ICON_SIZE"));
         let icons = include_str!("gpu_app/icons.rs");
         assert!(icons.contains("\"pause\""));
