@@ -1,0 +1,53 @@
+[package]
+name = "dotterm-mcp-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "MCP Server exposing dotterm Core terminal operations to external Agents (stdio + Streamable HTTP)"
+
+[dependencies]
+dotterm-core-client = { path = "../../crates/core-client" }
+dotterm-ipc.workspace = true
+dotterm-protocol.workspace = true
+dotterm-profile.workspace = true
+dotterm-secrets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["rt"] }
+clap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rmcp = { version = "3.17", default-features = false, features = [
+    "base64",
+    "macros",
+    "server",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+tempfile.workspace = true
+rmcp = { version = "3.17", default-features = false, features = [
+    "base64",
+    "client",
+    "macros",
+    "server",
+    "transport-io",
+    "transport-child-process",
+    "transport-streamable-http-client-reqwest",
+    "reqwest",
+] }
+tokio = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+
+[[bin]]
+name = "dotterm-mcp-server"
+path = "src/main.rs"

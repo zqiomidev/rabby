@@ -1,0 +1,332 @@
+//! Serial terminal adapter via `tokio-serial` (docs/07 §7).
+//!
+//! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor stays transport
+//! agnostic. Serial ports have no child process: `read_bytes` streams chunks
+//! until the device reports EOF / is unplugged, `write_bytes` applies the
+//! printable-text policy (UTF-8 with lossy replacement + line-ending
+//! normalisation), `resize` is a no-op (serial has no window size) and
+//! `close` releases the exclusive device handle idempotently.
+//!
+//! Phase-2 scope: printable text mode only (docs/07 §7.3). Raw reads are
+//! handed to the terminal model unchanged so multi-byte UTF-8 sequences split
+//! across reads are not corrupted; the model replaces invalid bytes.
+
+mod config;
+
+use std::io;
+
+use async_trait::async_trait;
+use dotterm_session::{TerminalIo, TransportStatus};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio_serial::SerialPortBuilderExt;
+
+pub use config::{
+    apply_line_ending, encode_outgoing, DataBits, FlowControl, LineEndingPolicy, Parity,
+    SerialEncoding, SerialSpawnSpec, StopBits, DEFAULT_DATA_BITS, DEFAULT_ENCODING,
+    DEFAULT_FLOW_CONTROL, DEFAULT_PARITY, DEFAULT_STOP_BITS,
+};
+
+/// Read buffer size for a single serial chunk.
+const READ_BUF_SIZE: usize = 4096;
+
+/// Errors produced while preparing or opening a serial session.
+#[derive(Debug, thiserror::Error)]
+pub enum AdapterError {
+    #[error("Profile has no serial connection")]
+    NotSerial,
+    #[error("invalid serial configuration: {0}")]
+    Config(String),
+    #[error("failed to open serial device '{device}': {detail}")]
+    Open { device: String, detail: String },
+}
+
+impl AdapterError {
+    /// Stable RPC error code surfaced by `apps/core` (`session.open`).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotSerial | Self::Config(_) => "serial_config_error",
+            Self::Open { .. } => "serial_open_failed",
+        }
+    }
+}
+
+/// Object-safe bundle of the async stream traits used by the adapter.
+trait SerialStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> SerialStream for T {}
+
+/// Serial adapter implementing [`TerminalIo`].
+pub struct SerialAdapter {
+    stream: Option<Box<dyn SerialStream>>,
+    encoding: SerialEncoding,
+    line_ending: LineEndingPolicy,
+    closed: bool,
+    status: TransportStatus,
+}
+
+impl SerialAdapter {
+    /// Open and configure a serial device from a resolved Profile spec.
+    ///
+    /// `open_native_async` uses the non-blocking OS handle owned by Tokio's
+    /// reactor, so it does not block the async runtime.
+    pub fn open(spec: &SerialSpawnSpec) -> Result<Self, AdapterError> {
+        let builder = tokio_serial::new(&spec.device, spec.baud_rate)
+            .data_bits(to_tokio_data_bits(spec.data_bits))
+            .parity(to_tokio_parity(spec.parity))
+            .stop_bits(to_tokio_stop_bits(spec.stop_bits))
+            .flow_control(to_tokio_flow_control(spec.flow_control));
+        let stream = builder.open_native_async().map_err(|e| AdapterError::Open {
+            device: spec.device.clone(),
+            detail: e.to_string(),
+        })?;
+        Ok(Self::from_stream(stream, spec))
+    }
+
+    fn from_stream<S>(stream: S, spec: &SerialSpawnSpec) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Self {
+            stream: Some(Box::new(stream)),
+            encoding: spec.encoding,
+            line_ending: spec.line_ending,
+            closed: false,
+            status: TransportStatus::Connected,
+        }
+    }
+
+    /// Whether a device handle is currently held.
+    pub fn is_open(&self) -> bool {
+        self.stream.is_some() && !self.closed
+    }
+}
+
+fn to_tokio_data_bits(bits: DataBits) -> tokio_serial::DataBits {
+    match bits {
+        DataBits::Five => tokio_serial::DataBits::Five,
+        DataBits::Six => tokio_serial::DataBits::Six,
+        DataBits::Seven => tokio_serial::DataBits::Seven,
+        DataBits::Eight => tokio_serial::DataBits::Eight,
+    }
+}
+
+fn to_tokio_parity(parity: Parity) -> tokio_serial::Parity {
+    match parity {
+        Parity::None => tokio_serial::Parity::None,
+        Parity::Odd => tokio_serial::Parity::Odd,
+        Parity::Even => tokio_serial::Parity::Even,
+    }
+}
+
+fn to_tokio_stop_bits(stop: StopBits) -> tokio_serial::StopBits {
+    match stop {
+        StopBits::One => tokio_serial::StopBits::One,
+        StopBits::Two => tokio_serial::StopBits::Two,
+    }
+}
+
+fn to_tokio_flow_control(flow: FlowControl) -> tokio_serial::FlowControl {
+    match flow {
+        FlowControl::None => tokio_serial::FlowControl::None,
+        FlowControl::Software => tokio_serial::FlowControl::Software,
+        FlowControl::Hardware => tokio_serial::FlowControl::Hardware,
+    }
+}
+
+#[async_trait]
+impl TerminalIo for SerialAdapter {
+    async fn read_bytes(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if self.closed {
+            return Ok(None);
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            self.status = TransportStatus::Closed;
+            return Ok(None);
+        };
+        let mut buf = vec![0u8; READ_BUF_SIZE];
+        match stream.read(&mut buf).await {
+            Ok(0) => {
+                // Zero-length read: device hangup / peer side EOF.
+                self.status = TransportStatus::Disconnected;
+                self.stream = None;
+                Ok(None)
+            }
+            Ok(n) => {
+                buf.truncate(n);
+                Ok(Some(buf))
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(Some(Vec::new())),
+            Err(e) => {
+                // Unplugged device / I/O failure: release the handle and let
+                // the actor terminate the session.
+                self.status = TransportStatus::Failed;
+                self.stream = None;
+                Err(e)
+            }
+        }
+    }
+
+    async fn write_bytes(&mut self, data: &[u8]) -> io::Result<()> {
+        if self.closed {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "serial port is closed",
+            ));
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "serial port is not open",
+            ));
+        };
+        let bytes = encode_outgoing(data, self.encoding, self.line_ending);
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if let Err(e) = stream.write_all(&bytes).await {
+            self.status = TransportStatus::Failed;
+            return Err(e);
+        }
+        if let Err(e) = stream.flush().await {
+            self.status = TransportStatus::Failed;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    async fn resize(
+        &mut self,
+        _cols: u16,
+        _rows: u16,
+        _pixel_width: u16,
+        _pixel_height: u16,
+    ) -> io::Result<()> {
+        // Serial links have no window size; resize is a no-op.
+        Ok(())
+    }
+
+    async fn close(&mut self) -> io::Result<()> {
+        if self.closed {
+            return Ok(());
+        }
+        self.closed = true;
+        self.status = TransportStatus::Closed;
+        // Dropping the stream releases the exclusive OS device handle.
+        self.stream = None;
+        Ok(())
+    }
+
+    fn status(&self) -> TransportStatus {
+        self.status
+    }
+}
+
+impl Drop for SerialAdapter {
+    fn drop(&mut self) {
+        self.stream = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> SerialSpawnSpec {
+        SerialSpawnSpec {
+            device: "/dev/ttyUSB0".into(),
+            baud_rate: 115_200,
+            data_bits: DataBits::Eight,
+            parity: Parity::None,
+            stop_bits: StopBits::One,
+            flow_control: FlowControl::None,
+            encoding: SerialEncoding::Utf8,
+            line_ending: LineEndingPolicy::Crlf,
+        }
+    }
+
+    #[test]
+    fn error_codes_are_stable() {
+        assert_eq!(AdapterError::NotSerial.code(), "serial_config_error");
+        assert_eq!(AdapterError::Config("x".into()).code(), "serial_config_error");
+        assert_eq!(
+            AdapterError::Open {
+                device: "COM3".into(),
+                detail: "missing".into()
+            }
+            .code(),
+            "serial_open_failed"
+        );
+        let text = AdapterError::Open {
+            device: "COM3".into(),
+            detail: "not found".into(),
+        }
+        .to_string();
+        assert!(text.contains("COM3"));
+    }
+
+    #[test]
+    fn open_missing_device_maps_to_open_failed() {
+        #[cfg(windows)]
+        let device = "COM_DOES_NOT_EXIST_999";
+        #[cfg(not(windows))]
+        let device = "/dev/pt_missing_serial_adapter_test";
+        let mut s = spec();
+        s.device = device.into();
+        let err = match SerialAdapter::open(&s) {
+            Ok(_) => panic!("expected serial open failure for {device}"),
+            Err(e) => e,
+        };
+        assert_eq!(err.code(), "serial_open_failed");
+        assert!(err.to_string().contains(device));
+    }
+
+    #[tokio::test]
+    async fn stream_read_write_line_ending_eof_close() {
+        let (adapter_side, mut device_side) = tokio::io::duplex(1024);
+        let mut s = spec();
+        s.line_ending = LineEndingPolicy::Crlf;
+        let mut adapter = SerialAdapter::from_stream(adapter_side, &s);
+        assert_eq!(adapter.status(), TransportStatus::Connected);
+        assert!(adapter.is_open());
+
+        // Device -> terminal: raw bytes are forwarded unchanged.
+        device_side.write_all(b"ready\r\n").await.unwrap();
+        let chunk = adapter.read_bytes().await.unwrap().unwrap();
+        assert_eq!(chunk, b"ready\r\n");
+
+        // Terminal -> device: Enter (CR) becomes CRLF under line_ending=crlf.
+        adapter.write_bytes(b"help\r").await.unwrap();
+        let mut buf = [0u8; 32];
+        let n = device_side.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"help\r\n");
+
+        // Resize is a no-op and never errors.
+        adapter.resize(120, 40, 0, 0).await.unwrap();
+
+        // Device hangup (EOF) surfaces as Ok(None) and updates status.
+        drop(device_side);
+        assert_eq!(adapter.read_bytes().await.unwrap(), None);
+        assert_eq!(adapter.status(), TransportStatus::Disconnected);
+        assert!(!adapter.is_open());
+
+        // Close is idempotent and rejects further writes.
+        adapter.close().await.unwrap();
+        adapter.close().await.unwrap();
+        assert_eq!(adapter.status(), TransportStatus::Closed);
+        let err = adapter.write_bytes(b"x").await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(adapter.read_bytes().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn write_applies_auto_and_lossy_policy() {
+        let (adapter_side, mut device_side) = tokio::io::duplex(1024);
+        let mut s = spec();
+        s.line_ending = LineEndingPolicy::Auto;
+        let mut adapter = SerialAdapter::from_stream(adapter_side, &s);
+        adapter.write_bytes(&[0xff, b'a', b'\r']).await.unwrap();
+        let mut buf = [0u8; 32];
+        let n = device_side.read(&mut buf).await.unwrap();
+        let received = std::str::from_utf8(&buf[..n]).unwrap();
+        assert_eq!(received, "\u{fffd}a\r");
+    }
+}

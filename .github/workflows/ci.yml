@@ -1,0 +1,64 @@
+name: CI
+
+# 三平台编译与测试矩阵（docs/11 §2 阶段 0 / §8）：
+#   - 强制：cargo check / cargo test --workspace --exclude dotterm-gui（Windows / macOS / Linux）
+#   - GUI 构建策略：
+#       * Windows：`cargo check -p dotterm-gui` 为强制项（当前主要开发/验证平台）
+#       * Linux / macOS：`cargo check -p dotterm-gui` 为 best-effort（continue-on-error），
+#         因为 GPUI 平台后端/系统图形依赖尚未在 CI 环境验证，不阻塞 Core/CLI 线；
+#         GUI 三平台实机验收仍按 ADR-0001 在阶段 0 单独跟踪。
+#   - 真实环境测试（WSL e2e、Windows 生命周期、SSH 压测、性能）依赖本机 WSL/桌面环境，
+#     不进托管 runner：本地执行 scripts/runtime/run-wsl-e2e.sh、
+#     scripts/runtime/run-windows-lifecycle.sh、scripts/runtime/run-ssh-stress.sh、
+#     scripts/perf/run-perf.sh。标记 #[ignore] 的 WSL/SSH 集成测试在 CI 中跳过。
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workspace:
+    name: check+test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check --workspace --exclude dotterm-gui
+        run: cargo check --workspace --exclude dotterm-gui
+      - name: cargo test --workspace --exclude dotterm-gui
+        run: cargo test --workspace --exclude dotterm-gui
+
+  gui-check:
+    name: gui check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Windows 强制；Linux/macOS 允许失败（见文件头 GUI 构建策略说明）。
+    continue-on-error: ${{ !matrix.required }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            required: true
+          - os: ubuntu-latest
+            required: false
+          - os: macos-latest
+            required: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check -p dotterm-gui
+        run: cargo check -p dotterm-gui

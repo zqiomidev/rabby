@@ -1,0 +1,751 @@
+# Profile 规范 v0.1
+
+> 范围说明：Profile 仅支持 YAML 单格式（TOML 支持已废弃/移除，降低双格式维护成本）。§6.3（SSH）等连接字段均已支持。
+
+## 1. 目标
+
+Profile 是应用唯一配置入口。它描述四类内容：
+
+1. **全局应用配置**：主题、语言、字体、快捷键、工作区布局（底部状态栏已移除）。
+
+1. **终端模板**：连接、Shell、环境变量、终端行为。
+
+1. **快速命令**：可参数化命令与发送策略。
+
+1. **MCP Server 配置**：对外 MCP Server 的传输、认证 Token 引用与工具权限策略。
+
+Profile 不描述运行状态。运行状态属于 Session。
+
+## 2. 文件组织
+
+推荐目录：
+
+  ```text
+  ~/.config/dotterm/profiles/
+    global.yaml
+    themes/
+      graphite-dark.yaml
+      paper-light.yaml
+    profiles/
+      dev-server.yaml
+      wsl-ubuntu.yaml
+      serial-board.yaml
+    mcp/
+      filesystem.yaml
+      github.yaml
+  ```
+
+Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护成本）：
+
+  ```text
+  profiles/
+    dev-server.yaml
+    wsl-ubuntu.yaml
+    serial-board.yaml
+    global.yaml
+  ```
+
+规则：
+
+- 一个文件一个 Profile。
+
+- `kind` 决定默认解释方式。
+
+- 文件名不必等于 `id`，但 `id` 必须唯一。
+
+- 目录可递归发现，忽略 `.git`、隐藏临时文件。
+
+- 同一 `id` 冲突时，项目级覆盖用户级，用户级覆盖内置级。
+
+## 3. 顶层结构
+
+  ```yaml
+  schema_version: 1
+  id: dev-server
+  kind: terminal
+  name: 开发服务器
+  description: SSH 到主要开发环境
+
+  extends:
+    - base-ssh
+
+  tags:
+    - work
+    - linux
+
+  favorite: true
+  icon: server
+
+  metadata:
+    owner: infra
+    environment: staging
+
+  connection:
+    type: ssh
+    host: example.com
+    port: 22
+    username: deploy
+    auth:
+      method: password
+      password_secret: secret://ssh/dev-server/password
+
+  terminal:
+    cwd: ~/projects/app
+    env:
+      EDITOR: nvim
+    scrollback_lines: 10000
+    encoding: utf-8
+
+  appearance:
+    theme: graphite-dark
+    font_family: JetBrains Mono
+    font_size: 13
+    opacity: 1.0
+
+  quick_commands:
+    - id: logs
+      name: 查看日志
+      command: kubectl logs -f deployment/app
+      shortcut: Ctrl+Alt+L
+    - id: git-status
+      name: Git 状态
+      command: git status --short --branch
+
+  runtime:
+    restart_on_profile_change: prompt
+    reconnect:
+      enabled: true
+      max_retries: 5
+      initial_backoff_ms: 1000
+      max_backoff_ms: 30000
+
+  secrets:
+    ssh_password: secret://ssh/dev-server/password
+    github_token: secret://mcp/github/token
+  ```
+
+## 4. 通用字段
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `schema_version` | integer | 是 | 当前为 `1` |
+| `id` | string | 是 | 稳定 ID，建议 kebab-case |
+| `kind` | enum | 是 | `global` / `terminal` / `theme` / `mcp` |
+| `name` | string | 否 | 显示名称，默认使用 `id` |
+| `description` | string | 否 | 说明 |
+| `extends` | list | 否 | 按顺序继承，后者覆盖前者 |
+| `tags` | list | 否 | 分组与搜索 |
+| `favorite` | bool | 否 | 默认 false |
+| `icon` | string | 否 | 语义图标名，不使用 emoji |
+| `metadata` | map | 否 | 用户自定义元数据，不参与执行 |
+
+## 5. `kind: global`
+
+全局 Profile 控制 GUI、应用默认值以及对外 MCP Server 的传输/认证/工具权限（`mcp_server` 段）；`workspace` 持久化侧栏与底部命令栏等可拖拽尺寸：
+
+  ```yaml
+  schema_version: 1
+  id: global
+  kind: global
+
+  app:
+    locale: zh-CN
+    theme: graphite-dark
+    font:
+      ui: Inter
+      mono: JetBrains Mono
+      cjk_fallback:
+        - PingFang SC
+        - Microsoft YaHei
+        - Noto Sans CJK SC
+      ui_size: 13
+      mono_size: 13
+      line_height: 1.25
+      ligatures: true
+    density: compact
+    reduce_motion: false
+
+  workspace:
+    restore_layout: true
+    sidebar_width: 240
+    sidebar_collapsed: false   # true 表示侧栏完全隐藏（宽度 0）
+    bottom_bar_height: 152     # 默认 152，范围 96–320（GUI 可拖拽并持久化）
+    bottom_bar_hidden: false
+    default_profile: local-default        # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
+    open_profiles: [local-default]        # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
+
+  mcp_server:
+    enabled: true
+    transports:
+      - stdio
+      - streamable-http
+    http:
+      bind: 127.0.0.1:8787
+      auth:
+        token_secret: secret://mcp/server/token
+    permissions:
+      default: allow          # allow | deny；默认允许全部读写工具
+      tools:
+        allow: []             # 非空时仅允许列出的工具
+        deny: []              # 永远拒绝，优先级高于 allow
+
+  status_bar:                 # GUI 已移除底部状态栏：字段保留解析但不再渲染
+    fields:
+      - profile
+      - session_state
+      - transport
+      - shell
+      - encoding
+      - cwd
+      - latency
+
+  keymap:
+    preset: default
+    bindings:
+      - action: profile.open
+        keys: Ctrl+Shift+P
+      - action: session.new_local
+        keys: Ctrl+Shift+T
+      - action: profile.edit
+        keys: Ctrl+E
+      - action: profile.save
+        keys: Ctrl+S
+
+  logging:
+    level: info
+    terminal_input: false
+    environment: false
+    timezone: local
+    app:
+      enabled: true
+      rotation:
+        schedule: daily
+        max_size_mb: 20
+        max_files: 10
+        max_age_days: 14
+        compress: false
+    sessions:
+      enabled: false
+      format: raw
+      timestamps: true
+      rotation:
+        schedule: daily
+        max_size_mb: 50
+        max_files: 20
+        max_age_days: 30
+        compress: false
+    highlights:
+      - id: errors
+        pattern: '(?i)\b(ERROR|FATAL|panic)\b'
+        scope: terminal_output
+        style: { fg: "#FF6B6B", bold: true }
+        priority: 100
+
+详细字段/轮转/高亮规则见 [13-logging.md](13-logging.md)。
+  ```
+
+`workspace` 字段说明：
+
+- `sidebar_width`（默认 240，范围 180–480）、`sidebar_collapsed`、`bottom_bar_height`（默认 152，范围 96–320）、`bottom_bar_hidden`：GUI 布局持久化；双击分隔线可恢复默认尺寸。
+- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。
+- `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置侧栏/底栏等几何尺寸，不丢弃 `default_profile`/`open_profiles`。
+- 右键侧栏 Profile 菜单中的“设为默认终端”会更新 `default_profile` 并持久化。
+
+`keymap` 规则（docs/03 §11）：
+
+- `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
+- `bindings[].action` 必须是 GUI 支持的规范动作名：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
+- `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键为 `Ctrl`/`Alt`/`Shift`/`Super`（兼容 `Control`/`Option`/`Cmd`/`Meta`/`Platform`），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
+- GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效）；未覆盖的动作沿用内置默认。Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。
+
+## 6. `kind: terminal`
+
+### 6.1 本地 Shell
+
+PowerShell、pwsh、Git Bash 是 Shell 模板，不是独立连接类型：
+
+  ```yaml
+  schema_version: 1
+  id: windows-pwsh
+  kind: terminal
+  name: PowerShell 7
+
+  connection:
+    type: local
+    shell:
+      preset: pwsh
+      args: ["-NoLogo"]
+    cwd: C:\Work
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+  ```
+
+可用 `preset`：
+
+| preset | 行为 |
+| --- | --- |
+| `auto` | 使用系统默认 Shell |
+| `powershell` | Windows PowerShell |
+| `pwsh` | PowerShell 7 |
+| `git-bash` | Git Bash |
+| `bash` | Bash |
+| `zsh` | Zsh |
+| `fish` | Fish |
+| `cmd` | CMD |
+
+也可直接指定：
+
+  ```yaml
+  connection:
+    type: local
+    shell:
+      program: /usr/bin/fish
+      args: ["--interactive"]
+  ```
+
+### 6.2 WSL
+
+  ```yaml
+  schema_version: 1
+  id: wsl-ubuntu
+  kind: terminal
+  name: Ubuntu WSL
+
+  connection:
+    type: wsl
+    distro: Ubuntu-24.04
+    username: dev
+    shell:
+      preset: zsh
+    cwd: ~/projects/app
+    env:
+      EDITOR: nvim
+  ```
+
+WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版与用户。
+
+### 6.3 SSH
+
+  ```yaml
+  schema_version: 1
+  id: dev-server
+  kind: terminal
+  name: 开发服务器
+
+  connection:
+    type: ssh
+    host: example.com
+    port: 22
+    username: deploy
+    auth:
+      method: agent
+      private_key: ~/.ssh/id_ed25519
+      password_secret: secret://ssh/dev-server/password
+    known_hosts:
+      policy: accept-new
+      path: ~/.ssh/known_hosts
+    jump_hosts:
+      - id: bastion
+    keepalive:
+      interval_seconds: 30
+      count: 3
+    forwards:
+      local:
+        - bind: 127.0.0.1:8080
+          destination: 127.0.0.1:3000
+      remote: []
+    connect_timeout_seconds: 15
+  ```
+
+`auth.method`：`agent` / `private_key` / `password` / `keyboard-interactive`。
+
+安全要求：
+
+- 密码只通过 `secret://` 引用。
+
+- 私钥 passphrase 不落 Profile。
+
+- `known_hosts.policy` 不允许 `insecure`。
+
+- 主机密钥变更必须明确确认，不能自动接受。
+
+### 6.4 Serial
+
+  ```yaml
+  schema_version: 1
+  id: serial-board
+  kind: terminal
+  name: STM32 开发板
+
+  connection:
+    type: serial
+    device: /dev/ttyUSB0
+    baud_rate: 115200
+    data_bits: 8
+    parity: none
+    stop_bits: one
+    flow_control: none
+    encoding: utf-8
+    line_ending: crlf
+
+  terminal:
+    local_echo: false
+    scrollback_lines: 20000
+  ```
+
+Windows 示例设备：`COM3`。
+
+### 6.5 Telnet
+
+  ```yaml
+  schema_version: 1
+  id: core-switch
+  kind: terminal
+  name: 交换机
+
+  connection:
+    type: telnet
+    host: 10.0.0.2
+    port: 23
+    connect_timeout_seconds: 10
+    negotiation:
+      binary: false
+      terminal_type: xterm-256color
+      naws: true
+    encoding: utf-8
+  ```
+
+### 6.6 内置连接模板（GUI 连接选择器）
+
+顶部栏连接选择器提供“新建连接”内置模板，选中后生成可编辑的用户 Profile 草稿（保存后写入 `~/.config/dotterm/profiles/<id>.yaml`）：
+
+| 模板 | `connection.type` | 初始字段 |
+| --- | --- | --- |
+| 本地终端 | `local` | `shell.preset: auto` |
+| SSH | `ssh` | `host`、`port: 22`、`auth.method: agent`、`known_hosts.policy: accept-new` |
+| WSL | `wsl` | `distro`、`shell.preset: auto`（Windows） |
+| Telnet | `telnet` | `host`、`port: 23` |
+| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控 |
+
+内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
+
+## 7. `terminal` 公共配置
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `cwd` | 用户主目录 | 初始工作目录 |
+| `env` | `{}` | 显式环境变量 |
+| `scrollback_lines` | 10000 | 滚动历史行数（实际容量按单会话 12 MiB 内存预算封顶，80 列约 6144 行；超出部分自动截断以守住 ≤16 MiB 目标） |
+| `encoding` | utf-8 | 显示编码 |
+| `local_echo` | false | 主要用于串口/Telnet |
+| `line_ending` | auto | `lf` / `crlf` / `cr` |
+| `cursor_shape` | block | block / beam / underline |
+| `cursor_blink` | true | 光标闪烁 |
+| `bracketed_paste` | true | 括号粘贴 |
+| `mouse_reporting` | auto | auto / always / never |
+| `bell` | visual | visual / audible / none |
+| `copy_on_select` | false | 选择即复制 |
+
+## 8. `appearance`
+
+Profile 可以覆盖全局外观：
+
+  ```yaml
+  appearance:
+    theme: graphite-dark
+    font_family: JetBrains Mono
+    font_size: 13
+    line_height: 1.2
+    opacity: 1.0
+    padding: 12
+  ```
+
+规则：
+
+- `theme` 引用一个 `kind: theme` Profile。
+
+- 未指定字段继承全局 Profile。
+
+- 不透明度必须 0.5–1.0，避免不可读。
+
+- 字体回退由主题/全局字体配置提供。
+
+## 9. `quick_commands`
+
+  ```yaml
+  quick_commands:
+    - id: deploy
+      name: 部署服务
+      command: |
+        make build &&
+        ./deploy.sh ${environment}
+      parameters:
+        - name: environment
+          description: 目标环境
+          required: true
+          choices: [staging, production]
+      confirm: true
+      target: active
+  ```
+
+字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 稳定 ID |
+| `name` | 显示名称 |
+| `command` | 命令模板，支持 `${name}` |
+| `parameters` | 参数定义与校验 |
+| `confirm` | 执行前是否确认 |
+| `target` | `active` / `all-splits` / `ask` |
+| `shortcut` | 可选快捷键 |
+
+安全：
+
+- 快速命令的落点是**把展开后的字节写入目标 Session 的输入流**，交由远端交互式 Shell 解释；因此不存在“交给 `sh -c` 拼接”这一步，真正的风险是参数值注入。
+- 先按 `parameters` 校验参数类型与 `choices`，再按**目标 Shell 语法**对每个 `${name}` 参数值做正确转义（POSIX sh/bash/zsh 与 PowerShell 的转义规则不同，须按 Session 的 Shell 类型选择），最后拼入命令模板发送。
+- 禁止把未转义的用户输入直接拼进命令模板；`choices` 与 `required` 是防止误注入的第一道约束。
+- `confirm: true` 仅用于**防误触**（执行前让用户确认目标会话与展开结果），不构成安全边界，不能替代权限控制或参数转义。
+
+## 10. `runtime`
+
+  ```yaml
+  runtime:
+    restart_on_profile_change: prompt
+    reconnect:
+      enabled: true
+      max_retries: 5
+      initial_backoff_ms: 1000
+      max_backoff_ms: 30000
+    restore:
+      enabled: true
+      include_scrollback: true
+      max_scrollback_mb: 16
+    logging:
+      input: false
+      output: true
+      format: text
+      rotation:
+        schedule: daily
+        max_size_mb: 50
+  ```
+
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。时间戳与轮转详见 [13-logging.md](13-logging.md)。
+
+`restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
+
+`runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无传输重连概念，GUI/CLI 与 Core 之间的客户端重连由 `last_seq` + snapshot 机制处理，不受此配置控制。`runtime.restore` 属于会话永久恢复（阶段 3），不进入 MVP。
+
+## 11. `kind: theme`
+
+主题是 Profile，详见 [09-theme-design.md](09-theme-design.md)。
+
+  ```yaml
+  schema_version: 1
+  id: graphite-dark
+  kind: theme
+  name: Graphite Dark
+
+  tokens:
+    bg.canvas: "#101114"
+    bg.surface: "#17191d"
+    bg.elevated: "#1e2126"
+    text.primary: "#E6E8EB"
+    text.secondary: "#A8ADB5"
+    accent.primary: "#3794FF"
+
+  ansi:
+    black: "#3B4252"
+    red: "#BF616A"
+    green: "#A3BE8C"
+    yellow: "#EBCB8B"
+    blue: "#81A1C1"
+    magenta: "#B48EAD"
+    cyan: "#88C0D0"
+    white: "#E5E9F0"
+    bright_black: "#4C566A"
+    bright_red: "#D08770"
+    bright_green: "#A3BE8C"
+    bright_yellow: "#EBCB8B"
+    bright_blue: "#81A1C1"
+    bright_magenta: "#B48EAD"
+    bright_cyan: "#8FBCBB"
+    bright_white: "#ECEFF4"
+  ```
+
+## 12. `kind: mcp`（已废弃）与 MCP Server 配置
+
+旧设计中 `kind: mcp` 用于声明外部 **MCP Client** 连接的外部 MCP Server 列表，已废弃。本产品改为 **MCP Server**（供外部 Agent 调用本终端，见 `08-mcp-server.md`），配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5），避免多份配置冲突：
+
+  ```yaml
+  schema_version: 1
+  id: global
+  kind: global
+
+  mcp_server:
+    enabled: true
+    transports: [stdio, streamable-http]
+    http:
+      bind: 127.0.0.1:8787
+      auth:
+        token_secret: secret://mcp/server/token
+    permissions:
+      default: allow
+      tools:
+        allow: [session_open, session_input, session_snapshot, session_wait, command_run]
+        deny: [profile_save]
+  ```
+
+规则：
+
+- 旧 `kind: mcp` 与 `mcp.servers` 字段仅为兼容保留，不产生新功能，后续版本移除；新配置不再使用。
+
+- MCP Server 默认允许全部读写工具；通过 `permissions.tools.allow`（非空白名单）/`deny` 与 `default` 进一步限制，`deny` 优先。
+
+- **密钥读取类能力永远硬禁止**：无论权限如何配置，MCP 都不能读取 keychain/`secret://` 明文、密码、passphrase、HTTP Token；`profile_show` 只返回含 `secret://` 引用的原文。
+
+- Streamable HTTP 传输必须配置 `http.auth.token_secret`；未配置时 HTTP 不可用（拒绝启动），stdin/stdout 为本地受信传输。
+
+- `http.bind` 默认只允许 loopback；非 loopback 需显式 Token 并提示风险。
+
+- 秘密值不写入 Profile 文本，只写引用。
+
+## 13. 继承与合并
+
+  ```yaml
+  extends:
+    - base-ssh
+    - team-defaults
+  ```
+
+合并规则：
+
+- 标量：后者覆盖前者。
+
+- Map：深度合并。
+
+- List：默认替换；`quick_commands` 可按 `id` 合并。
+
+- `connection` 是 discriminated union，必须整体合法。
+
+- 循环继承直接报错。
+
+- 继承链最大深度 16。
+
+优先级：
+
+  ```text
+  内置默认 < 用户全局 < 用户 Profile < 项目 Profile < CLI 临时覆盖
+  ```
+
+CLI 临时覆盖不写回文件。
+
+## 14. 秘密引用
+
+  ```text
+  secret://<namespace>/<id>/<field>
+  ```
+
+示例：
+
+  ```yaml
+  secrets:
+    ssh_password: secret://ssh/dev-server/password
+  ```
+
+要求：
+
+- 密钥库服务名固定为应用 ID（`dotterm`）；账户名使用 `<namespace>/<id>/<field>`，与 `secret://` 引用一一对应（跨平台保持一致，便于既有条目兼容）。
+
+- 平台后端（已拍板方案，实现见待办）：统一使用 Rust `keyring` crate，但必须启用各平台原生后端——Windows Credential Manager（`windows-native`）、macOS/iOS Keychain（`apple-native`）、Linux/BSD D-Bus Secret Service（`sync-secret-service`，评估 `crypto-rust`/`vendored`/`linux-native`）。禁止落到 keyring mock 内存后端；缺少可用后端时明确返回 `BackendUnavailable`，绝不静默“保存成功”。
+
+- 所有 keyring 读写必须串行化并放在 blocking worker/专用线程（Windows Credential Manager 并发访问不保证顺序，Linux Secret Service 为同步 DBus 调用，不能阻塞 Tokio 运行时）；值的生命周期尽量短，继续使用 `SecretString`/`zeroize` 脱敏。
+
+- Profile 保存与日志中永远不出现秘密明文；`secret://` 解析值绝不出现在错误、MCP 响应、日志或 SDK/插件事件中。
+
+- GUI 只显示“已配置 / 未配置”，不读取秘密值。
+
+- CLI 的 `secret set/delete/status` 负责密钥库读写（明文从 stdin/env 读取，不回显，拒绝从 argv 读取）；MCP Server **不得**暴露任何秘密读取能力（包括 `secret://` 解析结果、SSH 密码/passphrase、HTTP Token），且该限制为硬编码，不可被权限配置覆盖。
+
+- Linux 无 Secret Service 时明确报错，不回退明文文件。
+
+## 15. 变量展开
+
+支持：
+
+  ```text
+  ${HOME}
+  ${USER}
+  ${env:NAME}
+  ${secret://namespace/id/field}
+  ```
+
+规则：
+
+- 只展开明确允许的上下文。
+
+- 未定义变量默认报错，避免静默连错环境。
+
+- 展开后的值不进入诊断与日志。
+
+- 命令参数与 Shell 转义分开处理。
+
+## 16. 校验层级
+
+### L1 语法
+
+- YAML 是否可解析。
+
+- 保留精确行列与字节范围。
+
+### L2 Schema
+
+- 类型、必填、枚举、数值范围、未知字段。
+
+- JSON Schema 2020-12。
+
+### L3 语义
+
+- `id` 唯一。
+
+- `extends` 无环。
+
+- SSH 字段组合合法。
+
+- WSL 仅在 Windows 启用。
+
+- 主题引用存在。
+
+- 快速命令参数与模板匹配。
+
+- MCP Tool 权限不与 deny 冲突。
+
+- Secret 引用格式正确。
+
+### L4 能力
+
+- Shell 可执行文件存在。
+
+- 串口设备存在。
+
+- SSH 算法与服务器兼容。
+
+- MCP Server 可启动。
+
+L4 是连接前检查，不应阻止用户保存 Profile。
+
+## 17. 格式支持策略（YAML only）
+
+Profile 仅支持 YAML 单格式，**不再支持 TOML**：
+
+- 原因：Profile 存在深层嵌套（连接联合类型、`quick_commands` 数组、`permissions`、`logging.rotation` 等），YAML 更简洁自然；TOML 的 `[[...]]`/嵌套表冗余且易错；维护两套解析/诊断/存储/编辑器/测试会持续增加复杂度。
+- `.toml` 文件不再被 Profile 发现/加载；历史实验性 TOML 支持将被移除（如需从旧 `.toml` 迁移，后续可提供一次性 CLI 转换到 YAML，不进入主路径）。
+
+## 18. 迁移策略
+
+- 首版支持从 Alacritty、WezTerm、Windows Terminal 导入颜色、字体、Shell 启动命令。
+
+- 不承诺无损导入所有配置。
+
+- 导入结果生成普通 Profile，用户可继续编辑。
+
+- 每次迁移生成导入报告与未识别字段清单。

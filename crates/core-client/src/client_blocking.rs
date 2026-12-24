@@ -1,0 +1,435 @@
+//! Synchronous shared-operation client used by the CLI.
+
+use std::time::{Duration, Instant};
+
+use dotterm_ipc::BlockingConnection;
+use dotterm_protocol::{
+    ClientSource, CoreMetrics, Request, Response, TerminalSnapshot, TerminalSnapshotSlice,
+};
+use serde_json::json;
+
+use crate::dto::{
+    source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
+    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
+    SessionListResult, SessionOpenResult, SessionResizeResult, SessionSnapshotResult,
+    SystemStatus, WaitMatch,
+};
+use crate::error::{unexpected_response, ClientError};
+use crate::params::{
+    CommandRunParams, ProfileIdParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams,
+    SessionInputParams, SessionOpenParams, SessionResizeParams, SessionSnapshotParams,
+    SessionWaitParams,
+};
+use crate::snapshot::{snapshot_payload, snapshot_text};
+use crate::target::target_to_string;
+
+/// Blocking client over one persistent IPC connection.
+///
+/// `source` is fixed at construction (`ClientSource::Cli` for the CLI
+/// adapter); operation parameters have no `source` field so callers cannot
+/// forge the audit origin.
+pub struct BlockingClient {
+    conn: BlockingConnection,
+    socket: String,
+    source: ClientSource,
+}
+
+impl BlockingClient {
+    /// Connect to Core on `socket`. Never launches Core.
+    pub fn connect(socket: &str, source: ClientSource) -> Result<Self, ClientError> {
+        let conn = BlockingConnection::connect(socket)
+            .map_err(|e| ClientError::core_unavailable(socket, e))?;
+        Ok(Self {
+            conn,
+            socket: socket.to_string(),
+            source,
+        })
+    }
+
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    pub fn source(&self) -> ClientSource {
+        self.source
+    }
+
+    /// Consume the client and return the underlying connection (for event
+    /// streaming after a subscribe / watch request).
+    pub fn into_connection(self) -> BlockingConnection {
+        self.conn
+    }
+
+    fn call(&mut self, body: Request) -> Result<Response, ClientError> {
+        match self.conn.call(body).map_err(ClientError::ipc_error)? {
+            Response::Error { code, message } => Err(ClientError::from_core(code, message)),
+            other => Ok(other),
+        }
+    }
+
+    /// Handshake + status (`system.status`).
+    pub fn system_status(&mut self) -> Result<SystemStatus, ClientError> {
+        let hello = self.call(Request::SystemHello {
+            client_name: source_name(self.source).to_string(),
+            client_source: self.source,
+        })?;
+        let (protocol_version, capabilities) = match hello {
+            Response::Hello {
+                protocol_version,
+                capabilities,
+            } => (protocol_version, capabilities),
+            other => return Err(unexpected_response("hello", &other)),
+        };
+        match self.call(Request::SystemStatus)? {
+            Response::Status {
+                version,
+                uptime_seconds,
+                session_count,
+            } => Ok(SystemStatus {
+                version,
+                uptime_seconds,
+                session_count,
+                protocol_version,
+                capabilities,
+            }),
+            other => Err(unexpected_response("status", &other)),
+        }
+    }
+
+    /// Aggregate Core performance/transport counters (`system.metrics`).
+    pub fn system_metrics(&mut self) -> Result<CoreMetrics, ClientError> {
+        match self.call(Request::SystemMetrics)? {
+            Response::Metrics(metrics) => Ok(metrics),
+            other => Err(unexpected_response("metrics", &other)),
+        }
+    }
+
+    /// Declare visible/active sessions for delta push filtering.
+    pub fn session_set_visible(&mut self, session_ids: &[String]) -> Result<(), ClientError> {
+        match self.call(Request::SessionSetVisible { session_ids: session_ids.to_vec() })? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Fetch one paginated visible-grid snapshot slice.
+    pub fn session_snapshot_slice(
+        &mut self,
+        session_id: &str,
+        start_row: u16,
+        max_rows: u16,
+    ) -> Result<TerminalSnapshotSlice, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self.call(Request::SessionSnapshotSlice {
+            session_id: session_id.to_string(),
+            start_row,
+            max_rows,
+        })? {
+            Response::SnapshotSlice(slice) => Ok(slice),
+            other => Err(unexpected_response("snapshotSlice", &other)),
+        }
+    }
+
+    pub fn profile_list(&mut self) -> Result<ProfileListResult, ClientError> {
+        match self.call(Request::ProfileList)? {
+            Response::Profiles(profiles) => Ok(ProfileListResult { profiles }),
+            other => Err(unexpected_response("profiles", &other)),
+        }
+    }
+
+    pub fn profile_show(&mut self, params: ProfileIdParams) -> Result<ProfileShowResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::ProfileRead { id: params.id })? {
+            Response::Profile(profile) => Ok(ProfileShowResult { profile }),
+            other => Err(unexpected_response("profile", &other)),
+        }
+    }
+
+    pub fn profile_validate(
+        &mut self,
+        params: ProfileIdParams,
+    ) -> Result<ProfileValidateResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::ProfileValidate { id: params.id })? {
+            Response::Diagnostics(diagnostics) => Ok(ProfileValidateResult { diagnostics }),
+            other => Err(unexpected_response("diagnostics", &other)),
+        }
+    }
+
+    pub fn profile_save(
+        &mut self,
+        params: ProfileSaveParams,
+    ) -> Result<ProfileSaveResult, ClientError> {
+        params.validate()?;
+        let id = params.id;
+        match self.call(Request::ProfileSave {
+            id: id.clone(),
+            expected_revision: params.expected_revision,
+            content: params.content,
+        })? {
+            Response::Saved { revision } => Ok(ProfileSaveResult {
+                saved: true,
+                id,
+                revision,
+            }),
+            other => Err(unexpected_response("saved", &other)),
+        }
+    }
+
+    pub fn profile_watch(&mut self) -> Result<(), ClientError> {
+        match self.call(Request::ProfileWatch)? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn session_open(
+        &mut self,
+        params: SessionOpenParams,
+    ) -> Result<SessionOpenResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionOpen {
+            profile_id: params.profile_id,
+        })? {
+            Response::Session(info) => Ok(SessionOpenResult::from(info)),
+            other => Err(unexpected_response("session", &other)),
+        }
+    }
+
+    pub fn session_list(&mut self) -> Result<SessionListResult, ClientError> {
+        let sessions = match self.call(Request::SessionList)? {
+            Response::Sessions(sessions) => sessions,
+            other => return Err(unexpected_response("sessions", &other)),
+        };
+        let focused_session_id = match self.call(Request::SessionFocus { session_id: None })? {
+            Response::SessionFocus { focused: true, session_id, .. } => session_id,
+            Response::SessionFocus { .. } => None,
+            other => return Err(unexpected_response("sessionFocus", &other)),
+        };
+        Ok(SessionListResult { sessions, focused_session_id })
+    }
+
+    /// Set or query Core's focused session (`session.focus`).
+    pub fn session_focus(
+        &mut self,
+        params: SessionFocusParams,
+    ) -> Result<SessionFocusResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionFocus { session_id: params.session_id })? {
+            Response::SessionFocus { focused, session_id, session } => {
+                Ok(SessionFocusResult { focused, session_id, session })
+            }
+            other => Err(unexpected_response("sessionFocus", &other)),
+        }
+    }
+
+    pub fn session_close(
+        &mut self,
+        params: SessionCloseParams,
+    ) -> Result<SessionCloseResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionClose {
+            session_id: params.session_id.clone(),
+        })? {
+            Response::Ok => Ok(SessionCloseResult {
+                closed: true,
+                session_id: params.session_id,
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn session_input(
+        &mut self,
+        params: SessionInputParams,
+    ) -> Result<SessionInputResult, ClientError> {
+        let prepared = params.prepare()?;
+        match self.call(Request::SessionInput {
+            session_id: prepared.session_id.clone(),
+            target: prepared.target.clone(),
+            data_base64: crate::input::encode_base64(&prepared.bytes),
+            source: self.source,
+        })? {
+            Response::Ok => Ok(SessionInputResult {
+                sent: true,
+                session_id: prepared.session_id,
+                target: target_to_string(&prepared.target),
+                bytes: prepared.bytes.len(),
+                source: source_name(self.source).to_string(),
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn session_resize(
+        &mut self,
+        params: SessionResizeParams,
+    ) -> Result<SessionResizeResult, ClientError> {
+        params.validate()?;
+        let pixel_width = params.pixel_width();
+        let pixel_height = params.pixel_height();
+        match self.call(Request::SessionResize {
+            session_id: params.session_id.clone(),
+            cols: params.cols,
+            rows: params.rows,
+            pixel_width,
+            pixel_height,
+        })? {
+            Response::Ok => Ok(SessionResizeResult {
+                resized: true,
+                session_id: params.session_id,
+                cols: params.cols,
+                rows: params.rows,
+                pixel_width,
+                pixel_height,
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn session_snapshot(
+        &mut self,
+        params: SessionSnapshotParams,
+    ) -> Result<SessionSnapshotResult, ClientError> {
+        params.validate()?;
+        let include_lines = params.include_lines();
+        match self.call(Request::SessionSnapshot {
+            session_id: params.session_id,
+        })? {
+            Response::Snapshot(snapshot) => Ok(snapshot_payload(&snapshot, include_lines)),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    pub fn session_wait(&mut self, params: SessionWaitParams) -> Result<WaitMatch, ClientError> {
+        let options = params.resolve()?;
+        let interval = Duration::from_millis(options.interval_ms);
+        let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
+        loop {
+            match self.call(Request::SessionSnapshot {
+                session_id: params.session_id.clone(),
+            })? {
+                Response::Snapshot(snapshot) => {
+                    if snapshot_text(&snapshot).contains(&params.text) {
+                        return Ok(WaitMatch {
+                            matched: true,
+                            session_id: snapshot.session_id,
+                            seq: snapshot.seq,
+                            revision: snapshot.revision,
+                            text: params.text,
+                        });
+                    }
+                }
+                other => return Err(unexpected_response("snapshot", &other)),
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            std::thread::sleep(interval.min(deadline.saturating_duration_since(now)));
+        }
+        Err(wait_timeout_error(&params, options.timeout_ms))
+    }
+
+    pub fn command_run(
+        &mut self,
+        params: CommandRunParams,
+    ) -> Result<CommandRunResult, ClientError> {
+        let target = params.resolve_target()?;
+        let args = params.args_or_default();
+        match self.call(Request::CommandRun {
+            profile_id: params.profile_id.clone(),
+            command_id: params.command_id.clone(),
+            args,
+            target: target.clone(),
+            source: self.source,
+        })? {
+            Response::Ok => Ok(CommandRunResult {
+                sent: true,
+                profile_id: params.profile_id,
+                command_id: params.command_id,
+                target: target_to_string(&target),
+                source: source_name(self.source).to_string(),
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// `session.subscribe` handshake for `session stream` / `attach`.
+    /// Returns the initial snapshot when `last_seq == 0` (or when replay fell
+    /// behind the delta window).
+    pub fn session_subscribe(
+        &mut self,
+        session_id: &str,
+        last_seq: u64,
+    ) -> Result<Option<TerminalSnapshot>, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self.call(Request::SessionSubscribe {
+            session_id: session_id.to_string(),
+            last_seq,
+        })? {
+            Response::Snapshot(snapshot) => Ok(Some(snapshot)),
+            Response::Ok => Ok(None),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+}
+
+pub(crate) fn wait_timeout_error(params: &SessionWaitParams, timeout_ms: u64) -> ClientError {
+    ClientError::with_extra(
+        "wait_timeout",
+        format!(
+            "text {:?} not found in session '{}' within {} ms",
+            params.text, params.session_id, timeout_ms
+        ),
+        json!({
+            "session_id": params.session_id,
+            "text": params.text,
+            "timeout_ms": timeout_ms,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::SessionWaitParams;
+
+    #[test]
+    fn wait_timeout_error_carries_structured_details() {
+        let params = SessionWaitParams {
+            session_id: "s-1".into(),
+            text: "READY".into(),
+            timeout_ms: Some(50),
+            interval_ms: None,
+        };
+        let err = wait_timeout_error(&params, 50);
+        assert_eq!(err.code, "wait_timeout");
+        assert!(err.message.contains("s-1"));
+        assert!(err.message.contains("50 ms"));
+        let value = err.to_value();
+        assert_eq!(value["code"], "wait_timeout");
+        assert_eq!(value["session_id"], "s-1");
+        assert_eq!(value["text"], "READY");
+        assert_eq!(value["timeout_ms"], 50);
+    }
+
+    #[tokio::test]
+    async fn async_client_reports_core_unavailable_for_missing_socket() {
+        let socket = format!(
+            "pt-cc-async-missing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let client = crate::AsyncClient::new(socket.clone(), ClientSource::Mcp);
+        let err = client.system_status().await.unwrap_err();
+        assert_eq!(err.code, "core_unavailable");
+        assert!(err.message.contains(&socket));
+        // No launch attempted: missing binary env is irrelevant to this client.
+        let err = client.profile_list().await.unwrap_err();
+        assert_eq!(err.code, "core_unavailable");
+    }
+}

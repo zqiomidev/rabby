@@ -1,0 +1,31 @@
+//! Session Supervisor, state machine (docs/02 §4.1) and per-session Terminal Actor
+//! (docs/02 §4.2-4.3). Depends on `profile` and `protocol`, never on concrete
+//! PTY/SSH implementations.
+
+pub mod actor;
+pub mod io;
+pub mod persistence;
+pub mod reconnect;
+pub mod state;
+pub mod supervisor;
+
+#[cfg(test)]
+mod actor_logging_tests;
+
+pub use actor::{
+    spawn_actor, spawn_actor_with_hooks, spawn_actor_with_hooks_and_log, spawn_actor_with_options,
+    spawn_actor_with_reconnect, ActorCommand, ActorHandle, DELTA_COALESCE_MS,
+    DEFAULT_DELTA_RING_CAPACITY,
+};
+pub use io::{TerminalIo, TransportStatus};
+pub use persistence::{
+    PersistedRuntimeState, PersistedSession, PersistedWorkspace, PersistenceError,
+    RuntimeStateStore, RUNTIME_STATE_FILE_NAME, RUNTIME_STATE_SCHEMA_VERSION,
+};
+pub use reconnect::{
+    IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback,
+};
+pub use state::{SessionState, StateMachine, StateTransitionError};
+pub use supervisor::{
+    InputAudit, SessionError, SessionRecord, SessionSupervisor, SupervisorEvent,
+};

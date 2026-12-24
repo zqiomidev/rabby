@@ -1,0 +1,53 @@
+//! Shared operation layer between the CLI and the MCP Server (docs/02 §2.5).
+//!
+//! - Canonical operation catalog, parameter validation, `target` parsing,
+//!   snapshot text rendering, input encoding, wait polling and result DTOs.
+//! - Fixed audit `source` per adapter (CLI = `cli`, MCP = `mcp`).
+//! - Blocking client (CLI) and Tokio client (MCP Server) over `crates/ipc`.
+//! - `ensure_core_running` auto-start helper for ordinary CLI / GUI commands
+//!   (MCP Server must never call it).
+//! - Permission policy evaluation shared with `mcp-server`.
+
+pub mod client_async;
+pub mod client_blocking;
+pub mod dto;
+pub mod error;
+pub mod input;
+pub mod launch;
+pub mod params;
+pub mod permissions;
+pub mod snapshot;
+pub mod stream;
+pub mod target;
+
+pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT};
+pub use client_blocking::BlockingClient;
+pub use dto::{
+    source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
+    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
+    SessionListResult, SessionOpenResult, SessionResizeResult, SessionSnapshotResult,
+    SystemStatus, WaitMatch,
+};
+pub use error::{
+    response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
+    IPC_TIMEOUT, MCP_TOOL_NOT_ALLOWED,
+};
+pub use input::{encode_base64, encode_session_input};
+pub use launch::{
+    ensure_core_running, ensure_core_running_with, locate_core_binary, probe_core,
+    CoreStartOutcome, EnsureOptions, CORE_ENV_VAR, DEFAULT_START_POLL_MS, DEFAULT_START_TIMEOUT_MS,
+};
+pub use params::{
+    require_non_empty, CommandRunParams, PreparedSessionInput, ProfileIdParams, ProfileSaveParams,
+    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionOpenParams,
+    SessionResizeParams, SessionSnapshotParams, SessionWaitParams, SnapshotFormat, WaitOptions,
+};
+pub use permissions::{PermissionDenied, PermissionPolicy};
+pub use dotterm_profile::{
+    find_operation, is_hard_forbidden, is_secret_like, OperationInfo, OperationKind, OPERATIONS,
+};
+pub use snapshot::{
+    line_text, snapshot_payload, snapshot_text, CursorPosition, Screen, SessionSnapshotPayload,
+};
+pub use stream::{recv_event, spawn_message_reader, stream_events, StreamOutcome};
+pub use target::{parse_target, resolve_command_target, target_to_string};

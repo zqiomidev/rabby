@@ -1,0 +1,156 @@
+//! Pure terminal geometry helpers: cell rounding for high-DPI, grid sizing
+//! and mouse-to-cell mapping. Shared by the GPUI `TerminalElement` and tests.
+
+use dotterm_terminal_render::CellPos;
+
+/// Font configuration for terminal metrics (`app.font` + Profile appearance).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerminalFontSpec {
+    pub family: String,
+    pub fallbacks: Vec<String>,
+    pub size: f32,
+    pub line_height_ratio: f32,
+    pub ligatures: bool,
+}
+
+impl Default for TerminalFontSpec {
+    fn default() -> Self {
+        Self {
+            family: "JetBrains Mono".into(),
+            fallbacks: vec![
+                "Cascadia Code".into(),
+                "Consolas".into(),
+                "Microsoft YaHei UI".into(),
+                "Segoe UI Emoji".into(),
+            ],
+            size: 13.0,
+            line_height_ratio: 1.25,
+            ligatures: true,
+        }
+    }
+}
+
+/// Compute logical cell width/height from the shaped advance of 'M'.
+///
+/// The cell width keeps the exact measured advance (no integer snapping):
+/// GPUI shapes glyph advances at that fractional width, so rounding the grid
+/// cell up/down would make the cursor drift away from the end of long lines
+/// (e.g. a 7.8px advance rounded to 8px floats the cursor ~10px right of a
+/// shell prompt). The line height is still snapped to whole device pixels so
+/// vertical rhythm stays crisp on fractional DPI scales.
+pub fn cell_metrics(measured_m: f32, spec: &TerminalFontSpec, scale_factor: f32) -> (f32, f32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
+    let raw_width = if measured_m.is_finite() && measured_m > 0.5 {
+        measured_m
+    } else {
+        spec.size * 0.6
+    };
+    let snap = |value: f32| -> f32 {
+        let device = (value * scale).round().max(1.0);
+        device / scale
+    };
+    let cell_width = raw_width;
+    let line_height = snap(spec.size * spec.line_height_ratio.max(0.8));
+    (cell_width, line_height)
+}
+
+/// Like [`cell_metrics`], but guarantees the line height can contain the
+/// font's actual ascent+descent so GPUI's line paint bounds never clip the top
+/// of the first row (e.g. shell prompts). `font_extent` is in logical px.
+pub fn cell_metrics_with_font_extent(
+    measured_m: f32,
+    spec: &TerminalFontSpec,
+    scale_factor: f32,
+    font_extent: f32,
+) -> (f32, f32) {
+    let (cell_width, line_height) = cell_metrics(measured_m, spec, scale_factor);
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
+    let extent = if font_extent.is_finite() && font_extent > 0.0 { font_extent } else { 0.0 };
+    let min_line = ((extent * scale).ceil() / scale).max(line_height);
+    (cell_width, min_line)
+}
+
+/// Number of full cells visible in a logical-pixel area.
+pub fn grid_size(width: f32, height: f32, cell_width: f32, line_height: f32) -> (u16, u16) {
+    let cols = (width.max(0.0) / cell_width.max(1.0)).floor();
+    let rows = (height.max(0.0) / line_height.max(1.0)).floor();
+    (
+        cols.clamp(1.0, u16::MAX as f32) as u16,
+        rows.clamp(1.0, u16::MAX as f32) as u16,
+    )
+}
+
+/// Map a point relative to the terminal content origin to a clamped cell.
+pub fn cell_at(
+    x: f32,
+    y: f32,
+    cell_width: f32,
+    line_height: f32,
+    cols: u16,
+    rows: u16,
+) -> CellPos {
+    let col = (x.max(0.0) / cell_width.max(1.0)).floor() as u32;
+    let row = (y.max(0.0) / line_height.max(1.0)).floor() as u32;
+    CellPos {
+        row: row.min(rows.saturating_sub(1) as u32) as u16,
+        col: col.min(cols.saturating_sub(1) as u32) as u16,
+    }
+}
+
+/// Pixel size reported to Core for a grid (device-independent logical px
+/// rounded to whole pixels, clamped to u16).
+pub fn pixel_size(cols: u16, rows: u16, cell_width: f32, line_height: f32) -> (u16, u16) {
+    let w = (cols as f32 * cell_width).round().clamp(1.0, u16::MAX as f32) as u16;
+    let h = (rows as f32 * line_height).round().clamp(1.0, u16::MAX as f32) as u16;
+    (w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_width_matches_glyph_advance_and_line_height_snaps() {
+        let spec = TerminalFontSpec { size: 13.0, line_height_ratio: 1.25, ..Default::default() };
+        // The cell width must stay equal to the measured advance so the shaped
+        // text and cursor column never drift apart on long lines.
+        let (w, h) = cell_metrics(7.8, &spec, 1.25);
+        assert!((w - 7.8).abs() < 1e-4, "w={w}");
+        // 16.25 * 1.25 = 20.3125 => 20 device px => 16.0 logical.
+        assert!((h - 16.0).abs() < 1e-4, "h={h}");
+        let (w, h) = cell_metrics(8.14, &spec, 1.0);
+        assert!((w - 8.14).abs() < 1e-4);
+        assert!((h - 16.0).abs() < 1e-4);
+        // Invalid measurements fall back to 0.6 * font size.
+        let (w, _) = cell_metrics(f32::NAN, &spec, 1.0);
+        assert!((w - 7.8).abs() < 1e-4);
+        let (w2, _) = cell_metrics(8.0, &spec, 0.0);
+        assert!((w2 - 8.0).abs() < 1e-4);
+        // The line height must fit the real font ascent+descent (17.2px here)
+        // so the first terminal row's glyph tops are not clipped.
+        let (_, h) = cell_metrics_with_font_extent(7.8, &spec, 1.0, 17.2);
+        assert!((h - 18.0).abs() < 1e-4, "h={h}");
+        let (_, h) = cell_metrics_with_font_extent(7.8, &spec, 1.25, 17.2);
+        assert!((h - 17.6).abs() < 1e-4, "h={h}");
+        let (_, h) = cell_metrics_with_font_extent(7.8, &spec, 1.0, 0.0);
+        assert!((h - 16.0).abs() < 1e-4, "h={h}");
+    }
+
+    #[test]
+    fn grid_size_and_cell_mapping_clamp_to_bounds() {
+        assert_eq!(grid_size(800.0, 400.0, 8.0, 16.0), (100, 25));
+        assert_eq!(grid_size(0.0, 0.0, 8.0, 16.0), (1, 1));
+        assert_eq!(grid_size(7.9, 15.9, 8.0, 16.0), (1, 1));
+
+        let pos = cell_at(0.0, 0.0, 8.0, 16.0, 80, 24);
+        assert_eq!(pos, CellPos::new(0, 0));
+        let pos = cell_at(8.0 * 5.5, 16.0 * 2.9, 8.0, 16.0, 80, 24);
+        assert_eq!(pos, CellPos::new(2, 5));
+        // Beyond the grid clamps to the last cell; negative clamps to zero.
+        let pos = cell_at(9999.0, 9999.0, 8.0, 16.0, 80, 24);
+        assert_eq!(pos, CellPos::new(23, 79));
+        let pos = cell_at(-50.0, -50.0, 8.0, 16.0, 80, 24);
+        assert_eq!(pos, CellPos::new(0, 0));
+        assert_eq!(pixel_size(80, 24, 8.0, 16.0), (640, 384));
+    }
+}

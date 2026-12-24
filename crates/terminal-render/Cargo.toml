@@ -1,0 +1,14 @@
+[package]
+name = "dotterm-terminal-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+dotterm-protocol = { workspace = true }
+dotterm-logging = { workspace = true }
+thiserror = { workspace = true }
+unicode-width = { workspace = true }

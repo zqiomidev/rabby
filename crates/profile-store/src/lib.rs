@@ -1,0 +1,1391 @@
+//! Profile file discovery, hot reload, atomic save, content hash and revision.
+//!
+//! Discovery order (docs/05 §3): built-in < user `~/.config/dotterm/profiles/`
+//! < project `.dotterm/profiles` < explicit extra directories. Later scopes
+//! override earlier ones on id collision.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, RwLock,
+    },
+    thread,
+    time::{Duration, SystemTime},
+};
+
+use notify::{RecursiveMode, Watcher};
+use dotterm_profile::{
+    format_from_path, validate_value, Diagnostic, Format, InheritError, Profile, ProfileKind,
+    ProfileNode, ResolvedProfile, SpanMap,
+};
+use dotterm_protocol::{ProfileDocument, ProfileSummary};
+use sha2::{Digest, Sha256};
+
+pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
+pub const WATCH_DEBOUNCE_MS: u64 = 200;
+pub const USER_PROFILES_DIR: &str = ".config/dotterm/profiles";
+pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
+
+/// Built-in Profiles available even without any user config files.
+pub const BUILTIN_PROFILES: &[(&str, &str)] = &[
+    (
+        "global.yaml",
+        r#"
+schema_version: 1
+id: global
+kind: global
+app:
+  locale: zh-CN
+  theme: graphite-dark
+  density: compact
+workspace:
+  restore_layout: true
+  sidebar_width: 240
+status_bar:
+  fields: [profile, session_state, transport, shell, cwd]
+logging:
+  level: info
+"#,
+    ),
+    (
+        "local-default.yaml",
+        r#"
+schema_version: 1
+id: local-default
+kind: terminal
+name: Local Shell (Auto)
+connection:
+  type: local
+  shell:
+    preset: auto
+terminal:
+  scrollback_lines: 10000
+  encoding: utf-8
+"#,
+    ),
+    (
+        "windows-pwsh.yaml",
+        r#"
+schema_version: 1
+id: windows-pwsh
+kind: terminal
+name: PowerShell 7
+connection:
+  type: local
+  shell:
+    preset: pwsh
+    args: ["-NoLogo"]
+terminal:
+  scrollback_lines: 10000
+"#,
+    ),
+    (
+        "git-bash.yaml",
+        r#"
+schema_version: 1
+id: git-bash
+kind: terminal
+name: Git Bash
+connection:
+  type: local
+  shell:
+    preset: git-bash
+terminal:
+  scrollback_lines: 10000
+"#,
+    ),
+    (
+        "local-bash.yaml",
+        r#"
+schema_version: 1
+id: local-bash
+kind: terminal
+name: Bash
+connection:
+  type: local
+  shell:
+    preset: bash
+terminal:
+  scrollback_lines: 10000
+"#,
+    ),
+    (
+        "graphite-dark.yaml",
+        r##"
+schema_version: 1
+id: graphite-dark
+kind: theme
+name: Graphite Dark
+tokens:
+  bg.canvas: "#0D0D0D"
+  bg.surface: "#121212"
+  text.primary: "#D6D6D6"
+  accent.primary: "#3794FF"
+ansi:
+  black: "#3B4252"
+  red: "#BF616A"
+  green: "#A3BE8C"
+"##,
+    ),
+    (
+        "paper-light.yaml",
+        r##"
+schema_version: 1
+id: paper-light
+kind: theme
+name: Paper Light
+tokens:
+  bg.canvas: "#FAFAFA"
+  bg.surface: "#F0F0F0"
+  text.primary: "#1A1A1A"
+  accent.primary: "#3B6FE0"
+ansi:
+  black: "#3B4252"
+  red: "#BF616A"
+  green: "#A3BE8C"
+"##,
+    ),
+    (
+        "mcp-default.yaml",
+        r#"
+schema_version: 1
+id: mcp-default
+kind: mcp
+name: MCP (default)
+mcp:
+  enabled: true
+  servers: []
+"#,
+    ),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProfileScope {
+    Builtin = 0,
+    User = 1,
+    Project = 2,
+    Extra = 3,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProfileEntry {
+    pub id: String,
+    pub path: PathBuf,
+    pub format: Format,
+    pub scope: ProfileScope,
+    pub content: String,
+    pub content_hash: String,
+    pub mtime: SystemTime,
+    pub revision: u64,
+    pub diagnostics: Vec<Diagnostic>,
+    pub value: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WatchChange {
+    pub id: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+    #[error("notify error: {0}")]
+    Notify(#[from] notify::Error),
+    #[error("Profile '{id}' not found")]
+    NotFound { id: String },
+    #[error("Profile '{id}' is built-in and read-only")]
+    BuiltinReadOnly { id: String },
+    #[error("revision conflict for '{id}': expected {expected_revision}, current {current_revision}")]
+    RevisionConflict {
+        id: String,
+        expected_revision: u64,
+        current_revision: u64,
+    },
+    #[error("Profile file '{path}' exceeds 1 MiB limit ({size} bytes)")]
+    TooLarge { path: PathBuf, size: u64 },
+    #[error("cannot resolve Profile: {0}")]
+    Resolve(#[from] InheritError),
+    #[error("invalid Profile content: {0}")]
+    Invalid(String),
+}
+
+/// Shared Profile Registry backed by disk files.
+pub struct ProfileStore {
+    dirs: Vec<(PathBuf, ProfileScope)>,
+    entries: RwLock<BTreeMap<String, ProfileEntry>>,
+    reported_oversized: Mutex<Vec<PathBuf>>,
+}
+
+impl ProfileStore {
+    /// Create a store with built-in, user, project and optional extra directories.
+    pub fn new(extra_dirs: Vec<PathBuf>) -> Self {
+        let mut dirs = Vec::new();
+        if let Some(home) = dirs_home() {
+            dirs.push((home.join(USER_PROFILES_DIR), ProfileScope::User));
+        }
+        dirs.push((PathBuf::from(PROJECT_PROFILES_DIR), ProfileScope::Project));
+        for dir in extra_dirs {
+            dirs.push((dir, ProfileScope::Extra));
+        }
+        let store = Self {
+            dirs,
+            entries: RwLock::new(BTreeMap::new()),
+            reported_oversized: Mutex::new(Vec::new()),
+        };
+        store.reload().expect("initial profile discovery must not fail");
+        store
+    }
+
+    /// Create a store restricted to specific directories (used by tests).
+    pub fn with_dirs(dirs: Vec<(PathBuf, ProfileScope)>) -> Self {
+        let store = Self {
+            dirs,
+            entries: RwLock::new(BTreeMap::new()),
+            reported_oversized: Mutex::new(Vec::new()),
+        };
+        store.reload().expect("initial profile discovery must not fail");
+        store
+    }
+
+    /// Directories currently monitored / searched.
+    pub fn directories(&self) -> &[(PathBuf, ProfileScope)] {
+        &self.dirs
+    }
+
+    /// Re-scan all directories and detect added / modified / deleted Profiles.
+    ///
+    /// Diagnostics are registry-aware: `extends` targets, theme references and
+    /// duplicate ids are checked across files, and a merged (`extends`) Profile
+    /// gets its diagnostics attributed back to the source file (and its line /
+    /// column) that defines each field.
+    pub fn reload(&self) -> Result<Vec<WatchChange>, StoreError> {
+        struct RawFile {
+            display_path: PathBuf,
+            path: PathBuf,
+            format: Format,
+            scope: ProfileScope,
+            content: String,
+            mtime: SystemTime,
+        }
+        struct ParsedFile {
+            raw: RawFile,
+            id: String,
+            value: serde_json::Value,
+            spans: SpanMap,
+        }
+
+        let mut raw_files: Vec<RawFile> = Vec::new();
+
+        // 1. Built-ins (lowest priority).
+        for (filename, content) in BUILTIN_PROFILES {
+            raw_files.push(RawFile {
+                display_path: PathBuf::from(filename),
+                path: PathBuf::from(format!("builtin://{filename}")),
+                format: format_from_path(Path::new(filename)),
+                scope: ProfileScope::Builtin,
+                content: (*content).to_string(),
+                mtime: SystemTime::UNIX_EPOCH,
+            });
+        }
+
+        // 2. Disk directories in ascending priority order.
+        let mut oversized = self.reported_oversized.lock().unwrap();
+        oversized.clear();
+        for (dir, scope) in &self.dirs {
+            if !dir.exists() {
+                continue;
+            }
+            let mut paths = Vec::new();
+            collect_files(dir, &mut paths)?;
+            paths.sort();
+            for path in paths {
+                if !is_allowed_file(&path) {
+                    continue;
+                }
+                let meta = match fs::metadata(&path) {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+                if meta.len() > MAX_PROFILE_FILE_BYTES {
+                    oversized.push(path.clone());
+                    continue;
+                }
+                let content = match fs::read_to_string(&path) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!(path = %path.display(), error = %e, "failed to read Profile");
+                        continue;
+                    }
+                };
+                let format = format_from_path(&path);
+                raw_files.push(RawFile {
+                    display_path: path.clone(),
+                    path,
+                    format,
+                    scope: *scope,
+                    content,
+                    mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                });
+            }
+        }
+        drop(oversized);
+
+        // Parse every document once; unparseable files are not listed.
+        let mut parsed_files: Vec<ParsedFile> = Vec::new();
+        for raw in raw_files {
+            let file = raw.display_path.to_string_lossy().into_owned();
+            if let Ok(parsed) = dotterm_profile::parse::parse(&raw.content, raw.format, &file) {
+                let id = parsed
+                    .value
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                parsed_files.push(ParsedFile {
+                    raw,
+                    id,
+                    value: parsed.value,
+                    spans: parsed.spans,
+                });
+            }
+        }
+
+        // Later files override earlier ones on id collision (scope priority).
+        let mut winners: BTreeMap<String, ParsedFile> = BTreeMap::new();
+        let mut same_scope_duplicate: BTreeMap<String, String> = BTreeMap::new();
+        for parsed in parsed_files {
+            if let Some(prev) = winners.get(&parsed.id) {
+                if prev.raw.scope == parsed.raw.scope {
+                    same_scope_duplicate.insert(
+                        parsed.id.clone(),
+                        prev.raw.display_path.to_string_lossy().into_owned(),
+                    );
+                }
+            }
+            winners.insert(parsed.id.clone(), parsed);
+        }
+
+        let known_ids: HashSet<String> = winners.keys().cloned().collect();
+        let known_themes: HashSet<String> = winners
+            .iter()
+            .filter(|(_, p)| dotterm_profile::kind_of(&p.value) == Some(ProfileKind::Theme))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let id_owner: BTreeMap<String, String> = winners
+            .iter()
+            .map(|(id, p)| (id.clone(), p.raw.display_path.to_string_lossy().into_owned()))
+            .collect();
+        let spans_by_file: BTreeMap<String, SpanMap> = winners
+            .iter()
+            .map(|(_, p)| (p.raw.display_path.to_string_lossy().into_owned(), p.spans.clone()))
+            .collect();
+        let nodes: HashMap<String, ProfileNode> = winners
+            .iter()
+            .map(|(id, p)| {
+                (
+                    id.clone(),
+                    ProfileNode {
+                        id: id.clone(),
+                        file: p.raw.display_path.to_string_lossy().into_owned(),
+                        value: p.value.clone(),
+                    },
+                )
+            })
+            .collect();
+        let ctx = dotterm_profile::SemanticContext {
+            known_ids: Some(&known_ids),
+            known_themes: Some(&known_themes),
+            id_owner: Some(&id_owner),
+        };
+
+        let mut discovered: BTreeMap<String, ProfileEntry> = BTreeMap::new();
+        for (id, parsed) in winners {
+            let file = parsed.raw.display_path.to_string_lossy().into_owned();
+            let (_, mut diagnostics) = validate_value(&parsed.value, &parsed.spans, &file, &ctx);
+            if let Some(owner) = same_scope_duplicate.get(&id) {
+                if owner != &file {
+                    diagnostics.push(dotterm_profile::diagnostic(
+                        "error",
+                        "profile.semantic.duplicate_id",
+                        format!("duplicate Profile id '{id}' (already defined in {owner})"),
+                        "l3-semantic",
+                        &file,
+                        parsed.spans.range_for("/id"),
+                        "/id",
+                    ));
+                }
+            }
+            let has_extends = parsed
+                .value
+                .get("extends")
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            if has_extends {
+                match dotterm_profile::resolve(&id, &nodes) {
+                    Ok(resolved) => {
+                        for diag in dotterm_profile::validate_resolved(&resolved, &spans_by_file, &ctx) {
+                            let duplicate = diagnostics.iter().any(|existing| {
+                                existing.code == diag.code
+                                    && existing.file == diag.file
+                                    && existing.pointer == diag.pointer
+                                    && existing.message == diag.message
+                            });
+                            if !duplicate {
+                                diagnostics.push(diag);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let (code, message, pointer) = match &error {
+                            InheritError::Cycle(_) => (
+                                "profile.semantic.extends_cycle",
+                                error.to_string(),
+                                "/extends",
+                            ),
+                            InheritError::Missing(parent) => (
+                                "profile.semantic.extends_missing",
+                                format!("extends target '{parent}' not found"),
+                                "/extends",
+                            ),
+                            InheritError::TooDeep(_) => (
+                                "profile.semantic.extends_too_deep",
+                                error.to_string(),
+                                "/extends",
+                            ),
+                            InheritError::Model(_) => {
+                                ("profile.semantic.deserialize", error.to_string(), "")
+                            }
+                        };
+                        // Per-file L3 may already report missing targets; keep
+                        // one diagnostic per code for the same document.
+                        if !diagnostics.iter().any(|d| d.code == code) {
+                            diagnostics.push(dotterm_profile::diagnostic(
+                                "error",
+                                code,
+                                message,
+                                "l3-semantic",
+                                &file,
+                                parsed.spans.range_for(pointer),
+                                pointer,
+                            ));
+                        }
+                    }
+                }
+            }
+            let entry = ProfileEntry {
+                id: id.clone(),
+                path: parsed.raw.path,
+                format: parsed.raw.format,
+                scope: parsed.raw.scope,
+                content_hash: content_hash(&parsed.raw.content),
+                content: parsed.raw.content,
+                mtime: parsed.raw.mtime,
+                revision: 1,
+                diagnostics,
+                value: Some(parsed.value),
+            };
+            discovered.insert(id, entry);
+        }
+
+        let mut current = self.entries.write().unwrap();
+        let mut changes = Vec::new();
+        for (id, new_entry) in &discovered {
+            match current.get(id) {
+                Some(old) if old.content_hash == new_entry.content_hash
+                    && old.path == new_entry.path =>
+                {
+                    // Content unchanged: keep revision stable.
+                    let mut kept = new_entry.clone();
+                    kept.revision = old.revision;
+                    current.insert(id.clone(), kept);
+                }
+                Some(old) => {
+                    let revision = if old.path == new_entry.path && old.content_hash != new_entry.content_hash {
+                        old.revision.saturating_add(1)
+                    } else {
+                        1
+                    };
+                    let mut updated = new_entry.clone();
+                    updated.revision = revision;
+                    current.insert(id.clone(), updated.clone());
+                    changes.push(WatchChange { id: id.clone(), revision });
+                }
+                None => {
+                    current.insert(id.clone(), new_entry.clone());
+                    changes.push(WatchChange { id: id.clone(), revision: new_entry.revision });
+                }
+            }
+        }
+        let removed: Vec<String> = current
+            .keys()
+            .filter(|id| !discovered.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in removed {
+            current.remove(&id);
+        }
+        Ok(changes)
+    }
+
+    /// Start a debounced `notify` watcher on all disk directories.
+    /// Dropping the returned handle stops the watcher thread.
+    pub fn watch(self: Arc<Self>, tx: mpsc::Sender<Vec<WatchChange>>) -> Result<WatcherHandle, StoreError> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (raw_tx, raw_rx) = mpsc::channel::<()>();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            match res {
+                Ok(event) => {
+                    if event.kind.is_create()
+                        || event.kind.is_modify()
+                        || event.kind.is_remove()
+                    {
+                        let _ = raw_tx.send(());
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "profile watch error"),
+            }
+        })?;
+        for (dir, _) in &self.dirs {
+            if dir.exists() {
+                watcher.watch(dir, RecursiveMode::Recursive)?;
+            }
+        }
+        let stop_flag = stop.clone();
+        let handle = thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                let Ok(()) = raw_rx.recv_timeout(Duration::from_secs(1)) else {
+                    continue;
+                };
+                // Debounce: drain until quiet for WATCH_DEBOUNCE_MS.
+                loop {
+                    match raw_rx.recv_timeout(Duration::from_millis(WATCH_DEBOUNCE_MS)) {
+                        Ok(()) => continue,
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                match self.reload() {
+                    Ok(changes) if !changes.is_empty() => {
+                        let _ = tx.send(changes);
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::error!(error = %e, "profile reload failed"),
+                }
+            }
+        });
+        Ok(WatcherHandle {
+            _watcher: watcher,
+            stop,
+            thread: Some(handle),
+        })
+    }
+
+    /// List all discovered Profiles in id order.
+    pub fn list_summaries(&self) -> Vec<ProfileSummary> {
+        let entries = self.entries.read().unwrap();
+        entries
+            .values()
+            .map(|e| {
+                let (kind, favorite) = e
+                    .value
+                    .as_ref()
+                    .and_then(|v| dotterm_profile::kind_of(v))
+                    .map(|k| (format!("{k:?}").to_lowercase(), v_bool(e.value.as_ref(), "favorite")))
+                    .unwrap_or_else(|| ("unknown".into(), false));
+                ProfileSummary {
+                    id: e.id.clone(),
+                    name: e
+                        .value
+                        .as_ref()
+                        .and_then(|v| v.get("name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&e.id)
+                        .to_string(),
+                    kind,
+                    favorite,
+                    diagnostic_error_count: e.diagnostics.iter().filter(|d| d.severity == "error").count(),
+                    diagnostic_warning_count: e.diagnostics.iter().filter(|d| d.severity == "warning").count(),
+                }
+            })
+            .collect()
+    }
+
+    /// Clone the full metadata entry for a Profile.
+    pub fn entry(&self, id: &str) -> Option<ProfileEntry> {
+        self.entries.read().unwrap().get(id).cloned()
+    }
+
+    /// Read the raw document of a Profile.
+    pub fn read_document(&self, id: &str) -> Result<ProfileDocument, StoreError> {
+        let entries = self.entries.read().unwrap();
+        let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
+        Ok(ProfileDocument {
+            id: e.id.clone(),
+            path: e.path.to_string_lossy().into_owned(),
+            format: e.format.as_str().into(),
+            content: e.content.clone(),
+            revision: e.revision,
+        })
+    }
+
+    /// Diagnostics for a single Profile.
+    pub fn diagnostics(&self, id: &str) -> Result<Vec<Diagnostic>, StoreError> {
+        let entries = self.entries.read().unwrap();
+        let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
+        Ok(e.diagnostics.clone())
+    }
+
+    /// All diagnostics across the registry.
+    pub fn all_diagnostics(&self) -> Vec<Diagnostic> {
+        let entries = self.entries.read().unwrap();
+        entries.values().flat_map(|e| e.diagnostics.iter().cloned()).collect()
+    }
+
+    /// Resolve `extends` inheritance and variable expansion for `id`.
+    pub fn resolve(&self, id: &str) -> Result<ResolvedProfile, StoreError> {
+        let entries = self.entries.read().unwrap();
+        let nodes: HashMap<String, ProfileNode> = entries
+            .values()
+            .filter_map(|e| {
+                e.value.as_ref().map(|v| {
+                    (
+                        e.id.clone(),
+                        ProfileNode {
+                            id: e.id.clone(),
+                            file: e.path.to_string_lossy().into_owned(),
+                            value: v.clone(),
+                        },
+                    )
+                })
+            })
+            .collect();
+        let mut resolved = dotterm_profile::resolve(id, &nodes)?;
+        dotterm_profile::expand_profile(&mut resolved.profile, &dotterm_profile::std_env).map_err(|e| {
+            StoreError::Invalid(format!("variable expansion failed for '{id}': {e}"))
+        })?;
+        Ok(resolved)
+    }
+
+    /// Atomically save Profile content with optimistic locking on `expected_revision`.
+    pub fn save(&self, id: &str, expected_revision: u64, content: &str) -> Result<u64, StoreError> {
+        let (path, old_revision, scope, old_hash, known_themes) = {
+            let entries = self.entries.read().unwrap();
+            let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
+            if e.scope == ProfileScope::Builtin {
+                return Err(StoreError::BuiltinReadOnly { id: id.into() });
+            }
+            if e.revision != expected_revision {
+                return Err(StoreError::RevisionConflict {
+                    id: id.into(),
+                    expected_revision,
+                    current_revision: e.revision,
+                });
+            }
+            let themes = entries
+                .values()
+                .filter(|x| {
+                    x.value.as_ref().and_then(|v| dotterm_profile::kind_of(v)) == Some(dotterm_profile::ProfileKind::Theme)
+                })
+                .map(|x| x.id.clone())
+                .collect::<std::collections::HashSet<_>>();
+            (e.path.clone(), e.revision, e.scope, e.content_hash.clone(), themes)
+        };
+        let hash = content_hash(content);
+        if hash == old_hash {
+            return Ok(old_revision);
+        }
+        atomic_write(&path, content)?;
+        let meta = fs::metadata(&path)?;
+        let format = format_from_path(&path);
+        let new_ctx = dotterm_profile::SemanticContext {
+            known_themes: Some(&known_themes),
+            ..Default::default()
+        };
+        let (value, diagnostics) = match dotterm_profile::parse::parse(content, format, &path.to_string_lossy()) {
+            Ok(parsed) => {
+                let (_, diags) = validate_value(&parsed.value, &parsed.spans, &path.to_string_lossy(), &new_ctx);
+                (Some(parsed.value), diags)
+            }
+            Err(diags) => (None, diags),
+        };
+        let new_revision = old_revision.saturating_add(1);
+        let entry = ProfileEntry {
+            id: id.to_string(),
+            path: path.clone(),
+            format,
+            scope,
+            content: content.to_string(),
+            content_hash: hash,
+            mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            revision: new_revision,
+            diagnostics,
+            value,
+        };
+        self.entries.write().unwrap().insert(id.to_string(), entry);
+        tracing::info!(id = %id, revision = new_revision, scope = ?scope, "Profile saved");
+        Ok(new_revision)
+    }
+
+    /// Compute the SHA-256 hex content hash of a string.
+    pub fn hash_content(content: &str) -> String {
+        content_hash(content)
+    }
+}
+
+/// Write to a sibling temp file, fsync, then atomically rename into place.
+pub fn atomic_write(path: &Path, content: &str) -> Result<(), StoreError> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(content.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| io::Error::other(format!("atomic rename failed: {e}")))?;
+    Ok(())
+}
+
+/// SHA-256 hex digest of file content.
+pub fn content_hash(content: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(content.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Guard keeping the notify watcher alive.
+pub struct WatcherHandle {
+    _watcher: notify::RecommendedWatcher,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for WatcherHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// User Profile directory (`~/.config/dotterm/profiles`), used by imports.
+pub fn user_profiles_dir() -> Option<PathBuf> {
+    dirs_home().map(|home| home.join(USER_PROFILES_DIR))
+}
+
+/// Ids of built-in Profiles (imported user Profiles must not shadow them).
+pub fn builtin_profile_ids() -> Vec<String> {
+    BUILTIN_PROFILES
+        .iter()
+        .filter_map(|(filename, content)| {
+            let format = format_from_path(Path::new(filename));
+            dotterm_profile::parse::parse(content, format, filename).ok().and_then(|parsed| {
+                parsed
+                    .value
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+        })
+        .collect()
+}
+
+fn dirs_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), StoreError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n == ".git" || n.starts_with('.'))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            collect_files(&path, out)?;
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn is_allowed_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') || name.ends_with('~') || name.ends_with(".tmp") || name.ends_with(".bak") {
+        return false;
+    }
+    if path.components().any(|c| c.as_os_str() == ".git") {
+        return false;
+    }
+    // Only explicit `.yaml` / `.yml` files are Profile documents (YAML-only);
+    // `format_from_path` defaults unknown extensions to YAML, so match the
+    // extension directly here to avoid loading unrelated files (e.g. `.toml`).
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    matches!(ext.as_str(), "yaml" | "yml")
+}
+
+fn v_bool(value: Option<&serde_json::Value>, key: &str) -> bool {
+    value.and_then(|v| v.get(key)).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// Convenience helper: parse a `Profile` typed model from an entry's value.
+pub fn entry_profile(entry: &ProfileEntry) -> Option<Profile> {
+    entry.value.as_ref().and_then(|v| dotterm_profile::from_value(v.clone()).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "pt-store-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn discovery_priority_ignore_rules_and_size_limit() {
+        let base = temp_dir();
+        let user = base.join("user");
+        let project = base.join("project");
+        fs::create_dir_all(user.join(".git")).unwrap();
+        fs::create_dir_all(&project).unwrap();
+
+        let base_profile = "schema_version: 1\nid: shared\nkind: terminal\nname: FromUser\n";
+        fs::write(user.join("shared.yaml"), base_profile).unwrap();
+        fs::write(project.join("shared.yaml"), "schema_version: 1\nid: shared\nkind: terminal\nname: FromProject\n").unwrap();
+        fs::write(user.join(".git").join("ignored.yaml"), "schema_version: 1\nid: git-ignored\nkind: terminal\n").unwrap();
+        fs::write(user.join("skip.tmp"), "schema_version: 1\nid: tmp-ignored\nkind: terminal\n").unwrap();
+        fs::write(user.join("skip.bak"), "schema_version: 1\nid: bak-ignored\nkind: terminal\n").unwrap();
+        fs::write(user.join(".hidden.yaml"), "schema_version: 1\nid: hidden-ignored\nkind: terminal\n").unwrap();
+        fs::write(user.join("huge.yaml"), format!("schema_version: 1\nid: huge\nkind: terminal\ndescription: {}\n", "x".repeat(1_100_000))).unwrap();
+
+        let store = ProfileStore::with_dirs(vec![
+            (user.clone(), ProfileScope::User),
+            (project.clone(), ProfileScope::Project),
+        ]);
+        let doc = store.read_document("shared").unwrap();
+        assert!(doc.content.contains("FromProject"));
+        assert_eq!(doc.revision, 1);
+        assert!(store.read_document("git-ignored").is_err());
+        assert!(store.read_document("tmp-ignored").is_err());
+        assert!(store.read_document("bak-ignored").is_err());
+        assert!(store.read_document("hidden-ignored").is_err());
+        assert!(store.read_document("huge").is_err());
+        assert!(store.list_summaries().iter().any(|s| s.id == "global"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn atomic_save_and_optimistic_lock_conflict() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("demo.yaml");
+        let v1 = "schema_version: 1\nid: demo\nkind: terminal\nname: V1\n";
+        fs::write(&path, v1).unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        assert_eq!(store.read_document("demo").unwrap().revision, 1);
+
+        let v2 = "schema_version: 1\nid: demo\nkind: terminal\nname: V2\n";
+        let rev2 = store.save("demo", 1, v2).unwrap();
+        assert_eq!(rev2, 2);
+        assert_eq!(fs::read_to_string(&path).unwrap(), v2);
+        assert_eq!(ProfileStore::hash_content(v2), store.entry("demo").unwrap().content_hash);
+        assert_eq!(ProfileStore::hash_content(v2).len(), 64);
+
+        // External edit bumps disk content but store still has revision 2 until reload.
+        let external = "schema_version: 1\nid: demo\nkind: terminal\nname: External\n";
+        fs::write(&path, external).unwrap();
+        let changes = store.reload().unwrap();
+        assert!(changes.iter().any(|c| c.id == "demo" && c.revision == 3));
+
+        let conflict = store.save("demo", 2, "schema_version: 1\nid: demo\nkind: terminal\nname: Mine\n");
+        assert!(matches!(conflict, Err(StoreError::RevisionConflict { expected_revision: 2, current_revision: 3, .. })));
+        assert_eq!(fs::read_to_string(&path).unwrap(), external, "conflict must not overwrite newer disk content");
+
+        // Saving with correct revision succeeds.
+        let v4 = "schema_version: 1\nid: demo\nkind: terminal\nname: V4\n";
+        assert_eq!(store.save("demo", 3, v4).unwrap(), 4);
+        assert_eq!(fs::read_to_string(&path).unwrap(), v4);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn atomic_write_failure_keeps_original_intact() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("orig.yaml");
+        let original = "schema_version: 1\nid: orig\nkind: terminal\n";
+        fs::write(&path, original).unwrap();
+        // Parent is a regular file: directory creation fails before any replacement.
+        let bad_target = path.join("target.yaml");
+        assert!(atomic_write(&bad_target, "broken").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolve_inherits_builtin_and_user_profile() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("child.yaml"),
+            "schema_version: 1\nid: child\nkind: terminal\nextends: [local-default]\nname: Custom Local\n",
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        let resolved = store.resolve("child").unwrap();
+        assert_eq!(resolved.chain, vec!["local-default", "child"]);
+        assert_eq!(resolved.profile.display_name(), "Custom Local");
+        assert!(matches!(
+            resolved.profile.connection,
+            Some(dotterm_profile::ConnectionConfig::Local { .. })
+        ));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    const YAML_BASE: &str = r#"schema_version: 1
+id: base-yaml
+kind: terminal
+name: Base YAML
+connection:
+  type: ssh
+  host: example.com
+  port: 22
+  username: deploy
+  auth:
+    method: private_key
+    private_key: ~/.ssh/id_ed25519
+terminal:
+  cwd: ~/projects/base
+  scrollback_lines: 2000
+quick_commands:
+  - id: logs
+    command: tail -f app.log
+"#;
+
+    #[test]
+    fn yaml_profile_is_discovered_validated_and_saved() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let yaml_path = dir.join("dev-server.yaml");
+        fs::write(&yaml_path, YAML_BASE).unwrap();
+        // `.yml` is also discovered.
+        fs::write(
+            dir.join("short.yml"),
+            "schema_version: 1\nid: short-yml\nkind: terminal\n",
+        )
+        .unwrap();
+        // Non-profile files (including legacy .toml) must be ignored even if
+        // their content looks like a Profile.
+        fs::write(
+            dir.join("notes.txt"),
+            "schema_version: 1\nid: notes\nkind: terminal\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("legacy.toml"),
+            "schema_version = 1\nid = \"toml-ignored\"\nkind = \"terminal\"\n",
+        )
+        .unwrap();
+
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        let entry = store.entry("base-yaml").expect("yaml profile discovered");
+        assert_eq!(entry.format, Format::Yaml);
+        assert_eq!(entry.scope, ProfileScope::User);
+        assert!(entry.diagnostics.is_empty(), "{:?}", entry.diagnostics);
+        assert!(store.entry("short-yml").is_some(), ".yml files are Profiles");
+        assert!(store.entry("notes").is_none(), ".txt files are not Profiles");
+        assert!(store.entry("toml-ignored").is_none(), ".toml files are not Profiles");
+
+        let doc = store.read_document("base-yaml").unwrap();
+        assert_eq!(doc.format, "yaml");
+        assert_eq!(doc.revision, 1);
+        assert!(doc.path.ends_with("dev-server.yaml"));
+        assert!(store.diagnostics("base-yaml").unwrap().is_empty());
+
+        // Summary reflects kind/name from the typed YAML document.
+        let summary = store
+            .list_summaries()
+            .into_iter()
+            .find(|s| s.id == "base-yaml")
+            .expect("summary");
+        assert_eq!(summary.kind, "terminal");
+        assert_eq!(summary.name, "Base YAML");
+        assert_eq!(summary.diagnostic_error_count, 0);
+
+        // Resolved typed model keeps YAML values.
+        let resolved = store.resolve("base-yaml").unwrap();
+        match resolved.profile.connection.unwrap() {
+            dotterm_profile::ConnectionConfig::Ssh { host, auth, .. } => {
+                assert_eq!(host, "example.com");
+                assert_eq!(auth.unwrap().method, dotterm_profile::AuthMethod::PrivateKey);
+            }
+            other => panic!("unexpected connection: {other:?}"),
+        }
+        let term = resolved.profile.terminal.unwrap();
+        assert_eq!(term.scrollback_lines, 2000);
+        assert_eq!(resolved.profile.quick_commands.len(), 1);
+
+        // Atomic save bumps the revision and re-parses.
+        let updated = YAML_BASE.replace("Base YAML", "Saved YAML").replace("2000", "4000");
+        let rev = store.save("base-yaml", 1, &updated).unwrap();
+        assert_eq!(rev, 2);
+        assert_eq!(fs::read_to_string(&yaml_path).unwrap(), updated);
+        assert_eq!(store.entry("base-yaml").unwrap().format, Format::Yaml);
+        assert_eq!(
+            store.entry("base-yaml").unwrap().value.as_ref().unwrap()["terminal"]["scrollback_lines"],
+            4000
+        );
+        assert_eq!(store.resolve("base-yaml").unwrap().profile.display_name(), "Saved YAML");
+
+        // Stale revision is rejected without touching disk.
+        let conflict = store.save("base-yaml", 1, "schema_version: 1\nid: base-yaml\nkind: terminal\n");
+        assert!(matches!(conflict, Err(StoreError::RevisionConflict { expected_revision: 1, current_revision: 2, .. })));
+        assert_eq!(fs::read_to_string(&yaml_path).unwrap(), updated);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn yaml_profile_diagnostics_point_to_yaml_lines() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("broken.yaml"),
+            "schema_version: 1\nid: broken\nkind: terminal\n\nconnection:\n  type: ssh\n  host: example.com\n  port: 70000\n",
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        assert!(store.entry("broken").is_some(), "invalid profile is still listed");
+        let diags = store.diagnostics("broken").unwrap();
+        let port = diags.iter().find(|d| d.pointer == "/connection/port").expect("port diag");
+        assert_eq!(port.file, dir.join("broken.yaml").to_string_lossy());
+        assert_eq!(port.start_line, 8);
+        assert_eq!(port.start_column, 9);
+        assert!(port.code == "profile.schema.port_range" || port.code == "profile.schema.invalid_value");
+
+        // Syntax errors in YAML are reported as L1 diagnostics with a range.
+        let dir2 = temp_dir();
+        fs::create_dir_all(&dir2).unwrap();
+        fs::write(dir2.join("syntax.yaml"), "id: bad\nconnection: [\nport: 1\n").unwrap();
+        let store2 = ProfileStore::with_dirs(vec![(dir2.clone(), ProfileScope::User)]);
+        // Unparseable file has no id -> not listed, but reload succeeds.
+        assert!(store2.list_summaries().iter().all(|s| s.id != "bad"));
+        let _ = fs::remove_dir_all(dir2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn yaml_profile_extends_yaml_profile_across_files() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("base.yaml"), YAML_BASE).unwrap();
+        fs::write(
+            dir.join("child.yaml"),
+            "schema_version: 1\nid: child\nkind: terminal\nextends: [base-yaml]\nname: Child YAML\nterminal:\n  scrollback_lines: 500\n",
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        let resolved = store.resolve("child").unwrap();
+        assert_eq!(resolved.chain, vec!["base-yaml", "child"]);
+        let p = resolved.profile;
+        assert_eq!(p.display_name(), "Child YAML");
+        let term = p.terminal.unwrap();
+        assert_eq!(term.cwd.as_deref(), Some("~/projects/base"));
+        assert_eq!(term.scrollback_lines, 500);
+        assert_eq!(p.quick_commands.len(), 1);
+        assert!(matches!(p.connection, Some(dotterm_profile::ConnectionConfig::Ssh { .. })));
+        // Field origins point back to the file that defined them.
+        assert!(resolved.sources.get("/connection/host").unwrap().ends_with("base.yaml"));
+        assert!(resolved
+            .sources
+            .get("/terminal/scrollback_lines")
+            .unwrap()
+            .ends_with("child.yaml"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn yaml_profile_hot_reload_via_watcher() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]));
+        let (tx, rx) = mpsc::channel();
+        let _watcher = store.clone().watch(tx).expect("watcher");
+
+        // Create a new YAML Profile on disk after the watcher started.
+        let path = dir.join("hot.yaml");
+        fs::write(
+            &path,
+            "schema_version: 1\nid: hot\nkind: terminal\nname: Hot V1\n",
+        )
+        .unwrap();
+        let changes = recv_until(&rx, Duration::from_secs(8), |c| c.iter().any(|x| x.id == "hot"))
+            .expect("watcher reports new YAML profile");
+        let first = changes.iter().find(|c| c.id == "hot").unwrap().clone();
+        assert_eq!(first.revision, 1);
+
+        // Modify it: revision increments and content is re-parsed.
+        fs::write(
+            &path,
+            "schema_version: 1\nid: hot\nkind: terminal\nname: Hot V2\nterminal:\n  scrollback_lines: 1234\n",
+        )
+        .unwrap();
+        let changes = recv_until(&rx, Duration::from_secs(8), |c| {
+            c.iter().any(|x| x.id == "hot" && x.revision == 2)
+        })
+        .expect("watcher reports YAML modification");
+        assert!(changes.iter().any(|c| c.id == "hot" && c.revision == 2));
+        let entry = store.entry("hot").unwrap();
+        assert_eq!(entry.format, Format::Yaml);
+        assert_eq!(entry.revision, 2);
+        assert_eq!(
+            entries_name(&entry),
+            "Hot V2".to_string(),
+            "reloaded content must reflect the edited YAML"
+        );
+        assert_eq!(store.resolve("hot").unwrap().profile.terminal.unwrap().scrollback_lines, 1234);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn entries_name(entry: &ProfileEntry) -> String {
+        entry.value.as_ref().and_then(|v| v.get("name")).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn registry_aware_diagnostics_cover_missing_extends_and_cycles() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("ok-child.yaml"),
+            "schema_version: 1\nid: ok-child\nkind: terminal\nextends: [local-default]\nname: OK\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("missing-child.yaml"),
+            "schema_version: 1\nid: missing-child\nkind: terminal\nextends: [no-such-base]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("a.yaml"),
+            "schema_version: 1\nid: a\nkind: terminal\nextends: [b]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("b.yaml"),
+            "schema_version: 1\nid: b\nkind: terminal\nextends: [a]\n",
+        )
+        .unwrap();
+        // Same-scope duplicate id (two files in one directory).
+        fs::write(dir.join("dup1.yaml"), "schema_version: 1\nid: dup\nkind: terminal\nname: First\n")
+            .unwrap();
+        fs::write(dir.join("dup2.yaml"), "schema_version: 1\nid: dup\nkind: terminal\nname: Second\n")
+            .unwrap();
+
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        // Valid built-in extends target resolves without diagnostics.
+        assert!(store.diagnostics("ok-child").unwrap().is_empty());
+        // Missing target is reported and points at the extends entry.
+        let missing = store.diagnostics("missing-child").unwrap();
+        assert!(
+            missing.iter().any(|d| d.code == "profile.semantic.extends_missing"
+                && d.pointer.starts_with("/extends")),
+            "missing extends diagnostics: {missing:?}"
+        );
+        // Cycle is reported on both members.
+        for id in ["a", "b"] {
+            let diags = store.diagnostics(id).unwrap();
+            assert!(
+                diags.iter().any(|d| d.code == "profile.semantic.extends_cycle"),
+                "{id} cycle diagnostics: {diags:?}"
+            );
+            // Resolution fails cleanly rather than panicking.
+            assert!(store.resolve(id).is_err());
+        }
+        // Duplicate id within the same scope is flagged; higher-priority winner stays listed.
+        let dup_diags = store.diagnostics("dup").unwrap();
+        assert!(
+            dup_diags.iter().any(|d| d.code == "profile.semantic.duplicate_id"),
+            "duplicate diagnostics: {dup_diags:?}"
+        );
+        assert_eq!(store.resolve("dup").unwrap().profile.display_name(), "Second");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn inherited_semantic_error_is_attributed_to_defining_file_and_line() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        // Base YAML: ssh port 0 on line 8 (schema-valid u16, L3 semantic error).
+        let base_path = dir.join("base-bad.yaml");
+        fs::write(
+            &base_path,
+            "schema_version: 1\nid: base-bad\nkind: terminal\n\nconnection:\n  type: ssh\n  host: example.com\n  port: 0\n",
+        )
+        .unwrap();
+        let child_path = dir.join("child.yaml");
+        fs::write(
+            &child_path,
+            "schema_version: 1\nid: child\nkind: terminal\nextends: [base-bad]\nname: Child\n",
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        let base_diags = store.diagnostics("base-bad").unwrap();
+        assert!(base_diags.iter().any(|d| d.code == "profile.semantic.port_range"));
+        let child_diags = store.diagnostics("child").unwrap();
+        let inherited = child_diags
+            .iter()
+            .find(|d| d.code == "profile.semantic.port_range")
+            .expect("child validate must surface inherited error");
+        assert_eq!(inherited.file, base_path.to_string_lossy());
+        assert_eq!(inherited.pointer, "/connection/port");
+        assert_eq!(inherited.start_line, 8);
+        assert!(inherited.start_column > 1);
+        // The child's own file is only the origin for its own fields.
+        let resolved = store.resolve("child").unwrap();
+        assert_eq!(
+            resolved.origin_of("/connection/port"),
+            Some(base_path.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            resolved.origin_of("/name"),
+            Some(child_path.to_string_lossy().as_ref())
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn multi_level_yaml_extends_tracks_winning_sources() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("base.yaml"),
+            r#"schema_version: 1
+id: base-ml
+kind: terminal
+name: Base
+terminal:
+  cwd: /base
+  scrollback_lines: 2000
+quick_commands:
+  - id: logs
+    command: tail base.log
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("mid.yaml"),
+            r#"schema_version: 1
+id: mid-ml
+kind: terminal
+extends: [base-ml]
+name: Mid
+terminal:
+  cwd: /mid
+quick_commands:
+  - id: logs
+    command: tail mid.log
+  - id: deploy
+    command: ./deploy-mid.sh
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("child.yaml"),
+            r#"schema_version: 1
+id: child-ml
+kind: terminal
+extends: [mid-ml]
+name: Child
+quick_commands:
+  - id: logs
+    command: tail child.log
+"#,
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        let resolved = store.resolve("child-ml").unwrap();
+        assert_eq!(resolved.chain, vec!["base-ml", "mid-ml", "child-ml"]);
+        let p = &resolved.profile;
+        assert_eq!(p.display_name(), "Child");
+        let term = p.terminal.as_ref().unwrap();
+        assert_eq!(term.cwd.as_deref(), Some("/mid"));
+        assert_eq!(term.scrollback_lines, 2000);
+        let ids: Vec<&str> = p.quick_commands.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(ids, vec!["logs", "deploy"]);
+        assert_eq!(p.quick_commands[0].command, "tail child.log");
+        assert_eq!(p.quick_commands[1].command, "./deploy-mid.sh");
+        // Sources for winning values (multi-level YAML by-id merge).
+        let base_file = dir.join("base.yaml").to_string_lossy().into_owned();
+        let mid_file = dir.join("mid.yaml").to_string_lossy().into_owned();
+        let child_file = dir.join("child.yaml").to_string_lossy().into_owned();
+        assert_eq!(resolved.sources.get("/terminal/cwd").cloned(), Some(mid_file.clone()));
+        assert_eq!(
+            resolved.sources.get("/terminal/scrollback_lines").cloned(),
+            Some(base_file.clone())
+        );
+        assert_eq!(resolved.sources.get("/name").cloned(), Some(child_file.clone()));
+        assert_eq!(
+            resolved.sources.get("/quick_commands/0/command").cloned(),
+            Some(child_file)
+        );
+        assert_eq!(
+            resolved.sources.get("/quick_commands/1/command").cloned(),
+            Some(mid_file)
+        );
+        assert_eq!(
+            resolved.sources.get("/quick_commands/1/id").cloned(),
+            Some(store.resolve("mid-ml").unwrap().sources["/quick_commands/1/id"].clone())
+        );
+        assert!(store.diagnostics("child-ml").unwrap().is_empty());
+        // Builtin helper exposes the built-in ids for import conflict checks.
+        let builtins = builtin_profile_ids();
+        assert!(builtins.contains(&"global".to_string()));
+        assert!(builtins.contains(&"local-default".to_string()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn recv_until(
+        rx: &mpsc::Receiver<Vec<WatchChange>>,
+        timeout: Duration,
+        mut pred: impl FnMut(&[WatchChange]) -> bool,
+    ) -> Option<Vec<WatchChange>> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
+            match rx.recv_timeout(remaining) {
+                Ok(changes) if pred(&changes) => return Some(changes),
+                Ok(_) => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+}

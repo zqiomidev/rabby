@@ -1,0 +1,26 @@
+# ADR-0007：MCP Server 认证、工具权限与审计
+
+- 状态：已接受（Token/权限部分实现中，见 `docs/PROGRESS.md`）
+- 相关：`docs/08-mcp-server.md`、`apps/mcp-server`、`crates/core-client`
+
+## 背景
+
+产品对外只做 **MCP Server**（供外部 Agent 驱动终端），不做 MCP Client。MCP Server 是独立进程，本质是 Core 的薄客户端；若被未授权访问或工具权限配置错误，可能造成任意命令执行或密钥泄露。
+
+## 决策
+
+1. 方向：Core 不再内置 MCP Client 运行时；旧协议方法 `Request::McpInvoke`/`McpStatus` 保留反序列化兼容但返回 `unsupported_capability`。`apps/mcp-server` 基于 `rmcp` 提供 stdio 与 Streamable HTTP。
+2. 单一操作层：MCP Tool 与 CLI 都薄适配 `crates/core-client` 的 canonical operations（参数、默认值、校验、结果、错误码一致）；`source` 由适配器固定（CLI=`cli`、MCP=`mcp`），不可伪造。
+3. 认证：stdio 视为本地宿主信任边界；Streamable HTTP 默认仅绑定 `127.0.0.1`，**必须**配置 `global.mcp_server.http.auth.token_secret`（`secret://`），请求携带 `Authorization: Bearer <token>`，常量时间比较，缺失/错误返回 401 且不泄露细节；非 loopback 必须显式配置并提示风险（首版不做 TLS 终结）。
+4. 工具权限：默认允许全部读写工具；优先级 **硬禁止（密钥读取）> deny > allow 白名单 > default(allow/deny)**；`allow` 非空时仅允许列出的 Tool；拒绝返回结构化 `mcp_tool_not_allowed`。任何配置都不能经 MCP 读取 `secret://` 明文、Token 或密钥。
+5. 进程边界：MCP Server 不直接读盘、不访问 PTY/文件、不启动 Core；Core 未运行时返回 `core_unavailable`。MCP 退出默认不关闭 Session（`--close-on-exit` 可选）。
+6. 审计：`session.input`/`command.run` 经 Core 单一入口并记录 `source=mcp`、目标、字节数与结果；日志不含秘密与 Token。
+
+## 后果
+
+- MCP 与 CLI 行为一致、错误码统一；权限矩阵必须由单元测试覆盖。
+- 需要持续维护 HTTP 认证、Body 上限、超时/取消语义与审计脱敏测试。
+
+## 验证
+
+- `cargo test -p dotterm-mcp-server` 与 `scripts/e2e/run-mcp-server-e2e.sh`（真实 rmcp 客户端握手/调用）；Core `unsupported_capability` 测试。Token/权限/共享操作层为待完成项。

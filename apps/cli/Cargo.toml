@@ -1,0 +1,28 @@
+[package]
+name = "dotterm-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Agent-friendly CLI client for dotterm Core (shared operation layer adapter)"
+
+[[bin]]
+name = "dotterm"
+path = "src/main.rs"
+
+[dependencies]
+dotterm-core-client = { path = "../../crates/core-client" }
+dotterm-mcp-server = { path = "../mcp-server" }
+dotterm-ipc.workspace = true
+dotterm-profile.workspace = true
+dotterm-profile-store.workspace = true
+dotterm-secrets.workspace = true
+dotterm-protocol.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

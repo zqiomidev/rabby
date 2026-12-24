@@ -1,0 +1,2340 @@
+//! Core RPC routing: system.*, profile.*, session.* and command.run.
+//!
+//! Terminal exposes an MCP **Server** (`apps/mcp-server`) that proxies Core
+//! RPCs; the legacy in-Core MCP Client runtime was removed, so the old
+//! `mcp.invoke` / `mcp.status` protocol methods answer `unsupported_capability`.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use dotterm_adapter_pty::{LocalPtyAdapter, PtySpawnSpec};
+use dotterm_adapter_serial::{AdapterError as SerialAdapterError, SerialAdapter, SerialSpawnSpec};
+use dotterm_adapter_ssh::{AdapterError as SshAdapterError, SshAdapter, SshSpawnSpec};
+use dotterm_adapter_telnet::{AdapterError as TelnetAdapterError, TelnetAdapter, TelnetSpawnSpec};
+use dotterm_adapter_wsl::{AdapterError as WslAdapterError, WslAdapter, WslSpawnSpec};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use dotterm_profile::{ConnectionConfig, QuickCommand, ShellPreset};
+use dotterm_profile_store::ProfileStore;
+use dotterm_protocol::{
+    ClientSource, ConnectionType, Event, Message, Request, Response, Target, PROTOCOL_VERSION,
+};
+use dotterm_session::{
+    IoConnectFuture, PersistedRuntimeState, ReconnectPolicy, ReconnectSetup, RuntimeStateStore,
+    SessionSupervisor, SupervisorEvent, TerminalIo,
+};
+use tokio::sync::{broadcast, mpsc};
+use tracing::{info, warn};
+
+use crate::metrics::MetricsStore;
+
+/// Shell escaping dialect for `command.run` (docs/04 §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellFamily {
+    Posix,
+    Fish,
+    PowerShell,
+    Cmd,
+}
+
+pub const CAPABILITIES: &[&str] = &[
+    "profile.list",
+    "profile.read",
+    "profile.validate",
+    "profile.save",
+    "profile.watch",
+    "session.input",
+    "session.focus",
+    "session.subscribe",
+    "session.visible",
+    "session.snapshot.slice",
+    "command.run",
+    "terminal.snapshot",
+    "system.metrics",
+];
+
+pub struct CoreState {
+    pub store: Arc<ProfileStore>,
+    pub supervisor: Arc<SessionSupervisor>,
+    pub events: broadcast::Sender<Event>,
+    pub metrics: Arc<MetricsStore>,
+    pub started_at: Instant,
+    /// Optional runtime-state persistence (docs/04 §10 `runtime.restore`
+    /// foundation). Disabled unless a `--state-dir` / env state directory is
+    /// configured, so Core never writes undeclared state files.
+    pub runtime_state: Option<Arc<RuntimeStateStore>>,
+    /// Suppresses per-event persistence once graceful shutdown has captured the
+    /// final session set (so `close_all` does not overwrite it with an empty list).
+    shutting_down: std::sync::atomic::AtomicBool,
+}
+
+/// Outcome of restoring persisted sessions after a Core restart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RestoreSummary {
+    pub restored: usize,
+    pub skipped: usize,
+    pub failed: usize,
+}
+
+impl CoreState {
+    pub fn new(store: Arc<ProfileStore>, supervisor: Arc<SessionSupervisor>, events: broadcast::Sender<Event>) -> Self {
+        Self {
+            store,
+            supervisor,
+            events,
+            metrics: Arc::new(MetricsStore::new()),
+            started_at: Instant::now(),
+            runtime_state: None,
+            shutting_down: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Attach runtime-state persistence (Core builder).
+    pub fn with_runtime_state(mut self, store: Arc<RuntimeStateStore>) -> Self {
+        self.runtime_state = Some(store);
+        self
+    }
+
+    /// Capture current session metadata and atomically persist it (no-op when
+    /// persistence is not configured or graceful shutdown already froze it).
+    pub fn persist_runtime_state(&self) {
+        if self
+            .shutting_down
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        self.persist_runtime_state_now();
+    }
+
+    fn persist_runtime_state_now(&self) {
+        let Some(store) = &self.runtime_state else {
+            return;
+        };
+        let document = PersistedRuntimeState::capture(self.supervisor.list());
+        if let Err(e) = store.save(&document) {
+            warn!(error = %e, path = %store.path().display(), "failed to persist runtime state");
+        }
+    }
+
+    /// Conservative Core-side recovery (docs/04 §10 `runtime.restore`):
+    /// re-open sessions recorded in the state file only when the Profile still
+    /// resolves, its `runtime.restore.enabled` is true, and its connection type
+    /// is supported by `session.open`. Layout and scrollback are not restored.
+    pub async fn restore_from_state_store(self: &Arc<Self>) -> RestoreSummary {
+        let mut summary = RestoreSummary::default();
+        let Some(store) = &self.runtime_state else {
+            return summary;
+        };
+        let state = match store.load() {
+            Ok(Some(state)) => state,
+            Ok(None) => return summary,
+            Err(e) => {
+                warn!(error = %e, "runtime state file unreadable; skipping session restore");
+                return summary;
+            }
+        };
+        for persisted in state.sessions {
+            if persisted.state == dotterm_protocol::SessionState::Closed {
+                summary.skipped += 1;
+                continue;
+            }
+            let resolved = match self.store.resolve(&persisted.profile_id) {
+                Ok(r) => r,
+                Err(e) => {
+                    warn!(profile = %persisted.profile_id, error = %e, "restore skipped: profile unavailable");
+                    summary.skipped += 1;
+                    continue;
+                }
+            };
+            let restore_enabled = resolved
+                .profile
+                .runtime
+                .as_ref()
+                .and_then(|r| r.restore.as_ref())
+                .map(|r| r.enabled)
+                .unwrap_or(false);
+            if !restore_enabled {
+                info!(profile = %persisted.profile_id, "restore skipped: runtime.restore.enabled is false");
+                summary.skipped += 1;
+                continue;
+            }
+            match self.session_open(&persisted.profile_id).await {
+                Response::Session(info) => {
+                    info!(
+                        profile = %persisted.profile_id,
+                        session = %info.id,
+                        previous_session = %persisted.id,
+                        "restored session metadata"
+                    );
+                    summary.restored += 1;
+                }
+                other => {
+                    warn!(profile = %persisted.profile_id, response = ?other, "restore failed to open session");
+                    summary.failed += 1;
+                }
+            }
+        }
+        self.persist_runtime_state();
+        summary
+    }
+
+    /// Graceful shutdown: announce `core.shutdown`, give clients a short
+    /// window to receive it, then close every session (terminating PTY children
+    /// / forwarding resources via adapter `close()`) before the process exits.
+    pub async fn shutdown(&self, client_grace: Duration) -> usize {
+        // Freeze per-event persistence first; close_all below removes sessions
+        // and must not overwrite the restore snapshot captured here.
+        self.shutting_down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.events.send(Event::CoreShutdown);
+        if !client_grace.is_zero() {
+            tokio::time::sleep(client_grace).await;
+        }
+        // Preserve the set of sessions that were open before graceful shutdown
+        // so an explicit `--restore-sessions` start can re-open them, then close
+        // all sessions (terminating PTY children/forwarders) before exiting.
+        self.persist_runtime_state_now();
+        let closed = self.supervisor.close_all().await;
+        info!(sessions_closed = closed, "Core shutdown complete");
+        closed
+    }
+
+    /// Forward Profile watch events and Session/Actor events into the global Event bus.
+    pub fn start_event_forwarders(self: &Arc<Self>, watch_rx: std::sync::mpsc::Receiver<Vec<dotterm_profile_store::WatchChange>>) {
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            let (tx, mut rx) = mpsc::unbounded_channel::<Vec<dotterm_profile_store::WatchChange>>();
+            let _ = tokio::task::spawn_blocking(move || {
+                while let Ok(changes) = watch_rx.recv() {
+                    if tx.send(changes).is_err() {
+                        break;
+                    }
+                }
+            });
+            while let Some(changes) = rx.recv().await {
+                for change in changes {
+                    let diagnostics = state.store.diagnostics(&change.id).unwrap_or_default();
+                    let _ = state.events.send(Event::ProfileChanged {
+                        id: change.id.clone(),
+                        revision: change.revision,
+                    });
+                    let _ = state.events.send(Event::ProfileDiagnostics {
+                        id: change.id,
+                        diagnostics,
+                    });
+                }
+            }
+        });
+
+        let core = Arc::clone(self);
+        let mut sup_rx = core.supervisor.subscribe_events();
+        tokio::spawn(async move {
+            loop {
+                match sup_rx.recv().await {
+                    Ok(SupervisorEvent::StateChanged { session_id, state }) => {
+                        let _ = core.events.send(Event::SessionStateChanged { session_id, state });
+                        core.persist_runtime_state();
+                    }
+                    Ok(SupervisorEvent::Closed { .. }) => {
+                        core.persist_runtime_state();
+                    }
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        warn!(skipped = n, "session event forwarder lagged");
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    fn forward_session_deltas(self: &Arc<Self>, session_id: &str) {
+        let Ok(mut rx) = self.supervisor.subscribe_deltas(session_id) else {
+            return;
+        };
+        let events = self.events.clone();
+        let sid = session_id.to_string();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(delta) => {
+                        let _ = events.send(Event::TerminalDelta(delta));
+                    }
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        warn!(session = %sid, skipped = n, "terminal delta forwarder lagged");
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    /// Handle one RPC request and return its response plus any immediate sidecar messages.
+    pub async fn handle(
+        self: &Arc<Self>,
+        _id: u64,
+        request: Request,
+        outbound: &mpsc::UnboundedSender<Message>,
+    ) -> Response {
+        match request {
+            Request::SystemHello { client_name, client_source } => {
+                info!(client = %client_name, source = ?client_source, protocol_version = PROTOCOL_VERSION, "system.hello");
+                Response::Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    capabilities: CAPABILITIES.iter().map(|s| (*s).to_string()).collect(),
+                }
+            }
+            Request::SystemStatus => Response::Status {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                uptime_seconds: self.started_at.elapsed().as_secs(),
+                session_count: self.supervisor.session_count(),
+            },
+            Request::ProfileList => Response::Profiles(self.store.list_summaries()),
+            Request::ProfileRead { id: pid } => match self.store.read_document(&pid) {
+                Ok(doc) => Response::Profile(doc),
+                Err(e) => rpc_err(e),
+            },
+            Request::ProfileValidate { id: pid } => match self.store.diagnostics(&pid) {
+                Ok(diags) => Response::Diagnostics(diags),
+                Err(e) => rpc_err(e),
+            },
+            Request::ProfileSave { id: pid, expected_revision, content } => {
+                match self.store.save(&pid, expected_revision, &content) {
+                    Ok(revision) => Response::Saved { revision },
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::ProfileWatch => Response::Ok,
+            Request::SessionOpen { profile_id } => {
+                let response = self.session_open(&profile_id).await;
+                if let Response::Session(info) = &response {
+                    if let Err(e) = self.supervisor.focus(Some(&info.id)) {
+                        warn!(session = %info.id, error = %e, "failed to focus newly opened session");
+                    }
+                }
+                response
+            }
+            Request::SessionList => Response::Sessions(self.supervisor.list()),
+            Request::SessionClose { session_id } => match self.supervisor.close(&session_id).await {
+                Ok(()) => {
+                    self.persist_runtime_state();
+                    Response::Ok
+                }
+                Err(e) => rpc_err(e),
+            },
+            Request::SessionFocus { session_id } => match self.supervisor.focus(session_id.as_deref()) {
+                Ok(Some(id)) => match self.supervisor.get_info(&id) {
+                    Some(session) => Response::SessionFocus {
+                        focused: true,
+                        session_id: Some(id),
+                        session: Some(session),
+                    },
+                    None => Response::SessionFocus {
+                        focused: false,
+                        session_id: None,
+                        session: None,
+                    },
+                },
+                Ok(None) => Response::SessionFocus {
+                    focused: false,
+                    session_id: None,
+                    session: None,
+                },
+                Err(e) => rpc_err(e),
+            },
+            Request::SessionInput { session_id, target, data_base64, source } => {
+                let bytes = match BASE64.decode(data_base64.as_bytes()) {
+                    Ok(b) => b,
+                    Err(e) => return error("invalid_base64", format!("invalid base64 input: {e}")),
+                };
+                match self.supervisor.input(&session_id, &target, bytes, source).await {
+                    Ok(_audit) => Response::Ok,
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::SessionResize { session_id, cols, rows, pixel_width, pixel_height } => {
+                match self.supervisor.resize(&session_id, cols, rows, pixel_width, pixel_height).await {
+                    Ok(()) => Response::Ok,
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::SessionSubscribe { session_id, last_seq } => {
+                if last_seq == 0 {
+                    return match self.supervisor.snapshot(&session_id).await {
+                        Ok(snap) => Response::Snapshot(snap),
+                        Err(e) => rpc_err(e),
+                    };
+                }
+                match self.supervisor.deltas_since(&session_id, last_seq).await {
+                    Ok((deltas, needs_snapshot)) => {
+                        if needs_snapshot {
+                            match self.supervisor.snapshot(&session_id).await {
+                                Ok(snap) => return Response::Snapshot(snap),
+                                Err(e) => return rpc_err(e),
+                            }
+                        }
+                        for d in deltas {
+                            let _ = outbound.send(Message::Event(Event::TerminalDelta(d)));
+                        }
+                        Response::Ok
+                    }
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::SessionSnapshot { session_id } => match self.supervisor.snapshot(&session_id).await {
+                Ok(snap) => Response::Snapshot(snap),
+                Err(e) => rpc_err(e),
+            },
+            Request::SessionSnapshotSlice { session_id, start_row, max_rows } => {
+                match self.supervisor.snapshot_slice(&session_id, start_row, max_rows).await {
+                    Ok(slice) => Response::SnapshotSlice(slice),
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::SessionSetVisible { .. } => Response::Ok,
+            Request::SystemMetrics => Response::Metrics(self.metrics.snapshot()),
+            Request::CommandRun { profile_id, command_id, args, target, source } => {
+                self.command_run(&profile_id, &command_id, &args, &target, source).await
+            }
+            // Legacy MCP Client DTOs stay deserializable for compatibility, but
+            // Core no longer runs an MCP Client runtime (docs/08: the product
+            // exposes an MCP Server via `apps/mcp-server`).
+            Request::McpInvoke { .. } | Request::McpStatus => error(
+                "unsupported_capability",
+                "MCP Client removed; terminal exposes MCP Server via apps/mcp-server",
+            ),
+        }
+    }
+
+    async fn session_open(self: &Arc<Self>, profile_id: &str) -> Response {
+        let resolved = match self.store.resolve(profile_id) {
+            Ok(r) => r,
+            Err(e) => return rpc_err(e),
+        };
+        let connection_type = match resolved.profile.connection.as_ref() {
+            Some(ConnectionConfig::Local { .. }) => ConnectionType::Local,
+            Some(ConnectionConfig::Ssh { .. }) => ConnectionType::Ssh,
+            Some(ConnectionConfig::Wsl { .. }) => ConnectionType::Wsl,
+            Some(ConnectionConfig::Serial { .. }) => ConnectionType::Serial,
+            Some(ConnectionConfig::Telnet { .. }) => ConnectionType::Telnet,
+            None => {
+                return error("unsupported_connection", "Profile has no connection section");
+            }
+        };
+        match connection_type {
+            ConnectionType::Local => self.open_local_session(profile_id, &resolved.profile),
+            ConnectionType::Ssh => self.open_ssh_session(profile_id, &resolved.profile).await,
+            ConnectionType::Wsl => self.open_wsl_session(profile_id, &resolved.profile).await,
+            ConnectionType::Serial => self.open_serial_session(profile_id, &resolved.profile).await,
+            ConnectionType::Telnet => self.open_telnet_session(profile_id, &resolved.profile).await,
+        }
+    }
+
+    /// Build a [`ReconnectSetup`] for adapters with an independent transport
+    /// layer (SSH / Serial / Telnet) from the resolved Profile's
+    /// `runtime.reconnect` section. Returns `None` when reconnect is disabled.
+    fn reconnect_setup(
+        profile: &dotterm_profile::Profile,
+        make: impl Fn() -> IoConnectFuture + Send + Sync + 'static,
+    ) -> Option<ReconnectSetup> {
+        let cfg = profile.runtime.as_ref().and_then(|r| r.reconnect.as_ref());
+        let policy = ReconnectPolicy::from_config(cfg);
+        if !policy.enabled {
+            return None;
+        }
+        Some(ReconnectSetup {
+            policy,
+            factory: Arc::new(make),
+        })
+    }
+
+    /// Resolve the effective session log configuration for a terminal Profile:
+    /// `global.logging` + `global.logging.sessions` overlaid with the Profile's
+    /// `runtime.logging` (docs/13 §4). Returns `None` when disabled (default).
+    fn session_log_config(&self, profile: &dotterm_profile::Profile) -> Option<dotterm_logging::ResolvedSessionLog> {
+        let global_logging = self
+            .store
+            .resolve("global")
+            .ok()
+            .and_then(|resolved| resolved.profile.logging)
+            .unwrap_or_default();
+        let terminal_override = profile.runtime.as_ref().and_then(|r| r.logging.as_ref());
+        let resolved = global_logging.resolve_session_log(terminal_override);
+        if resolved.enabled {
+            Some(resolved)
+        } else {
+            None
+        }
+    }
+
+    fn open_local_session(self: &Arc<Self>, profile_id: &str, profile: &dotterm_profile::Profile) -> Response {
+        let spec = match PtySpawnSpec::from_profile(profile, 80, 24) {
+            Ok(s) => s,
+            Err(e) => return rpc_err(e),
+        };
+        let revision = self.profile_revision(profile_id);
+        let session_log = self.session_log_config(profile);
+        let info = match self.supervisor.create_with_logging(
+            profile_id,
+            ConnectionType::Local,
+            revision,
+            || Ok(Box::new(
+                LocalPtyAdapter::spawn(&spec).map_err(std::io::Error::other)?,
+            )),
+            80,
+            24,
+            None,
+            session_log,
+        ) {
+            Ok(i) => i,
+            Err(e) => return rpc_err(e),
+        };
+        self.finish_session_open(&info, profile_id);
+        Response::Session(info)
+    }
+
+    /// Open a WSL session (Windows-only): `wsl.exe` runs inside a ConPTY.
+    /// WSL has no independent transport layer, so no reconnect factory is
+    /// wired (docs/04 §10, docs/07 §10.1): process exit => `Closed`.
+    async fn open_wsl_session(
+        self: &Arc<Self>,
+        profile_id: &str,
+        profile: &dotterm_profile::Profile,
+    ) -> Response {
+        let spec = match WslSpawnSpec::from_profile(profile, 80, 24) {
+            Ok(s) => s,
+            Err(e) => return wsl_error(e),
+        };
+        // Preflight through `wsl.exe --list --quiet` (docs/07 §5.2) so an
+        // unknown distribution is reported as `wsl_open_failed` before a PTY
+        // is allocated.
+        if let Some(distro) = spec.distro.clone() {
+            match tokio::task::spawn_blocking(move || dotterm_adapter_wsl::ensure_distro_exists(&distro)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return wsl_error(e),
+                Err(join_err) => {
+                    return error(
+                        "wsl_open_failed",
+                        format!("WSL preflight task failed: {join_err}"),
+                    );
+                }
+            }
+        }
+        let spawn_spec = spec.clone();
+        let adapter = match tokio::task::spawn_blocking(move || WslAdapter::spawn(&spawn_spec)).await {
+            Ok(Ok(a)) => a,
+            Ok(Err(e)) => {
+                warn!(
+                    profile = %profile_id,
+                    code = e.code(),
+                    distro = ?spec.distro,
+                    "WSL session open failed: {e}"
+                );
+                return wsl_error(e);
+            }
+            Err(join_err) => {
+                return error(
+                    "wsl_open_failed",
+                    format!("WSL spawn task failed: {join_err}"),
+                );
+            }
+        };
+        let revision = self.profile_revision(profile_id);
+        let info = match self.supervisor.create(
+            profile_id,
+            ConnectionType::Wsl,
+            revision,
+            || Ok(Box::new(adapter)),
+            80,
+            24,
+        ) {
+            Ok(i) => i,
+            Err(e) => return rpc_err(e),
+        };
+        self.finish_session_open(&info, profile_id);
+        Response::Session(info)
+    }
+
+    /// Open an SSH session. The network handshake is async, while
+    /// `SessionSupervisor::create` takes a synchronous factory: connect here on
+    /// the async runtime and hand the already-connected adapter to the factory
+    /// (no `block_on` inside a runtime).
+    async fn open_ssh_session(
+        self: &Arc<Self>,
+        profile_id: &str,
+        profile: &dotterm_profile::Profile,
+    ) -> Response {
+        let resolve_profile = |id: &str| -> Result<dotterm_profile::Profile, String> {
+            self.store
+                .resolve(id)
+                .map(|resolved| resolved.profile)
+                .map_err(|e| e.to_string())
+        };
+        let spec = match SshSpawnSpec::from_profile_with_resolver(
+            profile,
+            80,
+            24,
+            &resolve_profile,
+        ) {
+            Ok(s) => s,
+            Err(e) => return ssh_error(e),
+        };
+        let adapter = match SshAdapter::connect(&spec).await {
+            Ok(a) => a,
+            Err(e) => {
+                warn!(
+                    profile = %profile_id,
+                    code = e.code(),
+                    host = %spec.host,
+                    port = spec.port,
+                    "SSH session open failed: {e}"
+                );
+                return ssh_error(e);
+            }
+        };
+        let revision = self.profile_revision(profile_id);
+        let reconnect = {
+            let spec = spec.clone();
+            Self::reconnect_setup(profile, move || {
+                let spec = spec.clone();
+                Box::pin(async move {
+                    SshAdapter::connect(&spec)
+                        .await
+                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
+                        .map_err(std::io::Error::other)
+                }) as IoConnectFuture
+            })
+        };
+        let session_log = self.session_log_config(profile);
+        let info = match self.supervisor.create_with_logging(
+            profile_id,
+            ConnectionType::Ssh,
+            revision,
+            || Ok(Box::new(adapter)),
+            80,
+            24,
+            reconnect,
+            session_log,
+        ) {
+            Ok(i) => i,
+            Err(e) => return rpc_err(e),
+        };
+        self.finish_session_open(&info, profile_id);
+        Response::Session(info)
+    }
+
+    /// Open a Serial session. Device opening runs on the blocking pool (the
+    /// serial builder API is synchronous), then the opened adapter is handed
+    /// to the synchronous supervisor factory like SSH.
+    async fn open_serial_session(
+        self: &Arc<Self>,
+        profile_id: &str,
+        profile: &dotterm_profile::Profile,
+    ) -> Response {
+        let spec = match SerialSpawnSpec::from_profile(profile) {
+            Ok(s) => s,
+            Err(e) => return serial_error(e),
+        };
+        let device = spec.device.clone();
+        let open_spec = spec.clone();
+        let adapter = match tokio::task::spawn_blocking(move || SerialAdapter::open(&open_spec)).await {
+            Ok(Ok(a)) => a,
+            Ok(Err(e)) => {
+                warn!(
+                    profile = %profile_id,
+                    code = e.code(),
+                    device = %device,
+                    "serial session open failed: {e}"
+                );
+                return serial_error(e);
+            }
+            Err(join_err) => {
+                return error(
+                    "serial_open_failed",
+                    format!("serial open task failed: {join_err}"),
+                );
+            }
+        };
+        let revision = self.profile_revision(profile_id);
+        let reconnect = {
+            let spec = spec.clone();
+            Self::reconnect_setup(profile, move || {
+                let spec = spec.clone();
+                Box::pin(async move {
+                    SerialAdapter::open(&spec)
+                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
+                        .map_err(std::io::Error::other)
+                }) as IoConnectFuture
+            })
+        };
+        let session_log = self.session_log_config(profile);
+        let info = match self.supervisor.create_with_logging(
+            profile_id,
+            ConnectionType::Serial,
+            revision,
+            || Ok(Box::new(adapter)),
+            80,
+            24,
+            reconnect,
+            session_log,
+        ) {
+            Ok(i) => i,
+            Err(e) => return rpc_err(e),
+        };
+        self.finish_session_open(&info, profile_id);
+        Response::Session(info)
+    }
+
+    /// Open a Telnet session: TCP connect + initial negotiation are async,
+    /// then the connected adapter is handed to the supervisor factory.
+    async fn open_telnet_session(
+        self: &Arc<Self>,
+        profile_id: &str,
+        profile: &dotterm_profile::Profile,
+    ) -> Response {
+        let spec = match TelnetSpawnSpec::from_profile(profile, 80, 24) {
+            Ok(s) => s,
+            Err(e) => return telnet_error(e),
+        };
+        let adapter = match TelnetAdapter::connect(&spec).await {
+            Ok(a) => a,
+            Err(e) => {
+                warn!(
+                    profile = %profile_id,
+                    code = e.code(),
+                    host = %spec.host,
+                    port = spec.port,
+                    "telnet session open failed: {e}"
+                );
+                return telnet_error(e);
+            }
+        };
+        let revision = self.profile_revision(profile_id);
+        let reconnect = {
+            let spec = spec.clone();
+            Self::reconnect_setup(profile, move || {
+                let spec = spec.clone();
+                Box::pin(async move {
+                    TelnetAdapter::connect(&spec)
+                        .await
+                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
+                        .map_err(std::io::Error::other)
+                }) as IoConnectFuture
+            })
+        };
+        let session_log = self.session_log_config(profile);
+        let info = match self.supervisor.create_with_logging(
+            profile_id,
+            ConnectionType::Telnet,
+            revision,
+            || Ok(Box::new(adapter)),
+            80,
+            24,
+            reconnect,
+            session_log,
+        ) {
+            Ok(i) => i,
+            Err(e) => return rpc_err(e),
+        };
+        self.finish_session_open(&info, profile_id);
+        Response::Session(info)
+    }
+
+    fn profile_revision(&self, profile_id: &str) -> u64 {
+        self.store.entry(profile_id).map(|e| e.revision).unwrap_or(1)
+    }
+
+    fn finish_session_open(self: &Arc<Self>, info: &dotterm_protocol::SessionInfo, profile_id: &str) {
+        self.forward_session_deltas(&info.id);
+        let _ = self.events.send(Event::SessionCreated(info.clone()));
+        self.persist_runtime_state();
+        info!(
+            session = %info.id,
+            profile = %profile_id,
+            connection = ?info.connection_type,
+            "session opened"
+        );
+    }
+
+    /// Unified Agent entry point: validate quick command parameters, escape per
+    /// target shell, write bytes through `session.input` and emit an audit record.
+    async fn command_run(
+        self: &Arc<Self>,
+        profile_id: &str,
+        command_id: &str,
+        args: &BTreeMap<String, String>,
+        target: &Target,
+        source: ClientSource,
+    ) -> Response {
+        let resolved = match self.store.resolve(profile_id) {
+            Ok(r) => r,
+            Err(e) => return rpc_err(e),
+        };
+        let Some(qc) = resolved.profile.quick_commands.iter().find(|q| q.id == command_id) else {
+            return error("unknown_command", format!("quick command '{command_id}' not found in '{profile_id}'"));
+        };
+        let expanded = match expand_command(qc, args, self.shell_family_for(profile_id)) {
+            Ok(cmd) => cmd,
+            Err(e) => return e,
+        };
+        match self
+            .supervisor
+            .input(profile_id, target, expanded.into_bytes(), source)
+            .await
+        {
+            Ok(audit) => {
+                info!(
+                    command_id = %command_id,
+                    source = ?audit.source,
+                    target = ?audit.target,
+                    session_id = %audit.session_id,
+                    byte_len = audit.byte_len,
+                    "command.run audit"
+                );
+                Response::Ok
+            }
+            Err(e) => rpc_err(e),
+        }
+    }
+
+    fn shell_family_for(&self, profile_id: &str) -> ShellFamily {
+        let Ok(resolved) = self.store.resolve(profile_id) else {
+            return ShellFamily::Posix;
+        };
+        match &resolved.profile.connection {
+            Some(ConnectionConfig::Local { shell: Some(cfg), .. }) => match cfg.preset {
+                Some(ShellPreset::Powershell) | Some(ShellPreset::Pwsh) => ShellFamily::PowerShell,
+                Some(ShellPreset::Cmd) => ShellFamily::Cmd,
+                Some(ShellPreset::Fish) => ShellFamily::Fish,
+                _ => ShellFamily::Posix,
+            },
+            _ => ShellFamily::Posix,
+        }
+    }
+}
+
+fn error(code: impl Into<String>, message: impl Into<String>) -> Response {
+    Response::Error {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn rpc_err<E: std::fmt::Display>(e: E) -> Response {
+    let text = e.to_string();
+    let code = if text.contains("revision conflict") {
+        "revision_conflict"
+    } else if text.contains("not found") {
+        "not_found"
+    } else if text.contains("not connected") {
+        "session_not_connected"
+    } else if text.contains("read-only") {
+        "builtin_read_only"
+    } else if text.contains("extends") || text.contains("cyclic") {
+        "extends_error"
+    } else {
+        "internal_error"
+    };
+    error(code, text)
+}
+
+fn ssh_error(e: SshAdapterError) -> Response {
+    // `ask` policy: carry structured host key details for the CLI prompt in a
+    // single machine-readable trailer line (backward compatible: existing
+    // callers only look at `code` and the human-readable prefix).
+    if let SshAdapterError::HostKeyConfirmationRequired {
+        host,
+        port,
+        fingerprint,
+        known_hosts_path,
+        key_type,
+        key_base64,
+    } = &e
+    {
+        let details = serde_json::json!({
+            "host": host,
+            "port": port,
+            "fingerprint": fingerprint,
+            "known_hosts_path": known_hosts_path,
+            "key_type": key_type,
+            "key_base64": key_base64,
+        });
+        return error(e.code(), format!("{}\nssh_confirmation={details}", e));
+    }
+    error(e.code(), e.to_string())
+}
+
+fn serial_error(e: SerialAdapterError) -> Response {
+    error(e.code(), e.to_string())
+}
+
+fn telnet_error(e: TelnetAdapterError) -> Response {
+    error(e.code(), e.to_string())
+}
+
+fn wsl_error(e: WslAdapterError) -> Response {
+    error(e.code(), e.to_string())
+}
+
+/// Validate quick command parameters and expand `${name}` with shell-specific escaping.
+pub fn expand_command(
+    qc: &QuickCommand,
+    args: &BTreeMap<String, String>,
+    family: ShellFamily,
+) -> Result<String, Response> {
+    let declared: HashSet<&str> = qc.parameters.iter().map(|p| p.name.as_str()).collect();
+    for key in args.keys() {
+        if !declared.contains(key.as_str()) {
+            return Err(error("unknown_parameter", format!("unknown parameter '{key}' for command '{}'", qc.id)));
+        }
+    }
+    let mut values: BTreeMap<&str, String> = BTreeMap::new();
+    for param in &qc.parameters {
+        let value = match args.get(&param.name) {
+            Some(v) => v.clone(),
+            None if param.required => {
+                return Err(error("missing_parameter", format!("required parameter '{}' is missing", param.name)));
+            }
+            None => param.default.clone().unwrap_or_default(),
+        };
+        if !param.choices.is_empty() && !param.choices.contains(&value) {
+            return Err(error(
+                "invalid_choice",
+                format!("value '{value}' for '{}' is not in allowed choices {:?}", param.name, param.choices),
+            ));
+        }
+        values.insert(param.name.as_str(), value);
+    }
+
+    let mut out = String::with_capacity(qc.command.len() + 16);
+    let mut rest = qc.command.as_str();
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let name = &after[..end];
+        let raw = values.get(name).map(String::as_str).unwrap_or("");
+        out.push_str(&escape_shell_arg(raw, family));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out.push('\r');
+    Ok(out)
+}
+
+/// Escape a single parameter value for the target interactive shell (docs/04 §9).
+pub fn escape_shell_arg(value: &str, family: ShellFamily) -> String {
+    match family {
+        ShellFamily::Posix => format!("'{}'", value.replace('\'', "'\\''")),
+        ShellFamily::Fish => format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'")),
+        ShellFamily::PowerShell => format!("'{}'", value.replace('\'', "''")),
+        ShellFamily::Cmd => format!("\"{}\"", value.replace('"', "\"\"").replace('%', "")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dotterm_profile::QuickCommandParam;
+
+    fn core_state(profiles: &[(&str, &str)]) -> (tempfile::TempDir, Arc<CoreState>) {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in profiles {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        let store = Arc::new(ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            dotterm_profile_store::ProfileScope::Extra,
+        )]));
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel(256);
+        let state = Arc::new(CoreState::new(store, supervisor, events));
+        (dir, state)
+    }
+
+    async fn call(state: &Arc<CoreState>, request: Request) -> Response {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        state.handle(1, request, &tx).await
+    }
+
+    fn core_state_with_runtime_state(
+        profiles: &[(&str, &str)],
+        state_dir: &std::path::Path,
+    ) -> (tempfile::TempDir, Arc<CoreState>) {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in profiles {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        let store = Arc::new(ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            dotterm_profile_store::ProfileScope::Extra,
+        )]));
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel(256);
+        let state = Arc::new(
+            CoreState::new(store, supervisor, events)
+                .with_runtime_state(Arc::new(RuntimeStateStore::new(state_dir))),
+        );
+        (dir, state)
+    }
+
+    fn expect_error(response: Response) -> (String, String) {
+        match response {
+            Response::Error { code, message } => (code, message),
+            other => panic!("expected error response, got {other:?}"),
+        }
+    }
+
+    fn ssh_profile_yaml(id: &str, port: u16, auth: &str, known_hosts_path: &str, policy: &str) -> String {
+        format!(
+            "schema_version: 1\nid: {id}\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n{auth}  known_hosts:\n    policy: {policy}\n    path: '{known_hosts_path}'\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn session_open_ssh_corrupt_known_hosts_returns_known_hosts_error() {
+        let (dir, state) = core_state(&[]);
+        let known = dir.path().join("known_hosts");
+        std::fs::write(&known, "garbage_without_key_fields\n").unwrap();
+        let yaml = ssh_profile_yaml(
+            "ssh-bad-known",
+            22,
+            "    method: agent\n",
+            &known.display().to_string(),
+            "strict",
+        );
+        std::fs::write(dir.path().join("ssh-bad-known.yaml"), &yaml).unwrap();
+        // Reload to pick up files written after store creation.
+        state.store.reload().unwrap();
+        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-bad-known".into() }).await);
+        assert_eq!(code, "ssh_known_hosts_error");
+        assert!(message.to_lowercase().contains("known_hosts"));
+    }
+
+    #[tokio::test]
+    async fn session_open_ssh_rejects_plaintext_password_reference() {
+        let (_dir, state) = core_state(&[(
+            "ssh-plain.yaml",
+            &ssh_profile_yaml(
+                "ssh-plain",
+                2222,
+                "    method: password\n    password_secret: super-secret-plaintext\n",
+                "~/known_hosts_unused",
+                "strict",
+            ),
+        )]);
+        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-plain".into() }).await);
+        assert_eq!(code, "ssh_config_error");
+        assert!(!message.contains("super-secret-plaintext"));
+    }
+
+    #[tokio::test]
+    async fn session_open_ssh_missing_auth_and_secret_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(&known, "").unwrap();
+        let no_auth = format!(
+            "schema_version: 1\nid: ssh-no-auth\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  username: dev\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
+            known.display()
+        );
+        let missing_secret = ssh_profile_yaml(
+            "ssh-missing-secret",
+            2222,
+            "    method: password\n    password_secret: secret://ssh/pt-test-core-missing/password\n",
+            &known.display().to_string(),
+            "accept-new",
+        );
+        let (_guard, state) = core_state(&[
+            ("ssh-no-auth.yaml", no_auth.as_str()),
+            ("ssh-missing-secret.yaml", missing_secret.as_str()),
+        ]);
+        let (code, _) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-no-auth".into() }).await);
+        assert_eq!(code, "ssh_config_error");
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "ssh-missing-secret".into() }).await,
+        );
+        assert_eq!(code, "ssh_secret_error");
+        assert!(message.contains("secret://ssh/pt-test-core-missing/password"));
+    }
+
+    #[tokio::test]
+    async fn session_open_ssh_handshake_failure_maps_to_connect_failed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                use tokio::io::AsyncWriteExt;
+                let _ = socket.write_all(b"NOT-SSH\r\n").await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(&known, "").unwrap();
+        let yaml = ssh_profile_yaml(
+            "ssh-refused",
+            port,
+            "    method: agent\n",
+            &known.display().to_string(),
+            "strict",
+        );
+        let (_guard, state) = core_state(&[("ssh-refused.yaml", yaml.as_str())]);
+        let (code, message) = expect_error(call(&state, Request::SessionOpen { profile_id: "ssh-refused".into() }).await);
+        assert_eq!(code, "ssh_connect_failed");
+        assert!(message.contains(&port.to_string()));
+        let _ = server.await;
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {
+        snap.lines
+            .iter()
+            .map(|line| {
+                line.runs
+                    .iter()
+                    .map(|run| run.text.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[tokio::test]
+    async fn session_open_wsl_invalid_config_returns_wsl_config_error() {
+        let (_dir, state) = core_state(&[
+            (
+                "wsl-bad-distro.yaml",
+                "schema_version: 1\nid: wsl-bad-distro\nkind: terminal\nconnection:\n  type: wsl\n  distro: \"Ubuntu; rm -rf /\"\n",
+            ),
+            (
+                "wsl-bad-shell.yaml",
+                "schema_version: 1\nid: wsl-bad-shell\nkind: terminal\nconnection:\n  type: wsl\n  shell:\n    preset: powershell\n",
+            ),
+        ]);
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "wsl-bad-distro".into() }).await,
+        );
+        assert_eq!(code, "wsl_config_error");
+        assert!(message.contains("distro"), "unexpected message: {message}");
+
+        let (code, _) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "wsl-bad-shell".into() }).await,
+        );
+        assert_eq!(code, "wsl_config_error");
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_open_wsl_unknown_distro_or_unavailable_leaves_no_session() {
+        let (_dir, state) = core_state(&[(
+            "wsl-unknown.yaml",
+            "schema_version: 1\nid: wsl-unknown\nkind: terminal\nconnection:\n  type: wsl\n  distro: PtNoSuchDistro-xyz\n",
+        )]);
+        let (code, _) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "wsl-unknown".into() }).await,
+        );
+        #[cfg(windows)]
+        assert!(
+            matches!(code.as_str(), "wsl_open_failed" | "wsl_unavailable"),
+            "unexpected WSL open error code: {code}"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(code, "wsl_unavailable");
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn legacy_mcp_requests_return_unsupported_capability() {
+        let (_dir, state) = core_state(&[]);
+        let (code, message) = expect_error(call(&state, Request::McpStatus).await);
+        assert_eq!(code, "unsupported_capability");
+        assert!(message.contains("apps/mcp-server"), "unexpected message: {message}");
+        let (code, _) = expect_error(
+            call(
+                &state,
+                Request::McpInvoke {
+                    server_id: "docs".into(),
+                    tool: "echo".into(),
+                    args_json: "{}".into(),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "unsupported_capability");
+        let hello = call(
+            &state,
+            Request::SystemHello {
+                client_name: "test".into(),
+                client_source: ClientSource::Cli,
+            },
+        )
+        .await;
+        match hello {
+            Response::Hello { capabilities, .. } => {
+                assert!(!capabilities.iter().any(|c| c.starts_with("mcp.")), "{capabilities:?}");
+            }
+            other => panic!("unexpected hello response: {other:?}"),
+        }
+    }
+
+    /// Real WSL acceptance through Core's session.open/input/snapshot/resize/
+    /// close path. Requires a WSL distribution (`PT_WSL_TEST_DISTRO`, default
+    /// Ubuntu-24.04) and root access; run scripts/runtime/run-wsl-e2e.sh.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires WSL (PT_WSL_TEST_DISTRO); run scripts/runtime/run-wsl-e2e.sh"]
+    async fn session_open_wsl_real_distro_input_snapshot_resize_close() {
+        let distro = std::env::var("PT_WSL_TEST_DISTRO").unwrap_or_else(|_| "Ubuntu-24.04".into());
+        let yaml = format!(
+            "schema_version: 1\nid: wsl-core-real\nkind: terminal\nconnection:\n  type: wsl\n  distro: {distro}\n  username: root\n  shell:\n    program: bash\n    args: [\"-l\"]\n  cwd: \"~\"\n  env:\n    PT_WSL_CORE_ENV: core-wsl-env\n"
+        );
+        let (_dir, state) = core_state(&[("wsl-core-real.yaml", yaml.as_str())]);
+        let response = call(
+            &state,
+            Request::SessionOpen { profile_id: "wsl-core-real".into() },
+        )
+        .await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("expected WSL session, got {other:?}"),
+        };
+        assert_eq!(info.connection_type, ConnectionType::Wsl);
+        assert_eq!(state.supervisor.session_count(), 1);
+
+        let response = call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(b"uname -a; echo \"WSL_CORE_OK $PT_WSL_CORE_ENV\"; pwd\r"),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "unexpected input response: {response:?}");
+
+        let mut matched = false;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        while tokio::time::Instant::now() < deadline {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            let text = snapshot_text(&snap);
+            if text.contains("WSL_CORE_OK core-wsl-env") && text.contains("Linux") {
+                matched = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(matched, "WSL output not rendered in terminal snapshot");
+
+        let response = call(
+            &state,
+            Request::SessionResize {
+                session_id: info.id.clone(),
+                cols: 120,
+                rows: 40,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "unexpected resize response: {response:?}");
+        let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+        assert_eq!((snap.cols, snap.rows), (120, 40));
+
+        let response = call(&state, Request::SessionClose { session_id: info.id }).await;
+        assert!(matches!(response, Response::Ok), "unexpected close response: {response:?}");
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_open_serial_missing_device_and_config_errors() {
+        #[cfg(windows)]
+        let device = "COM_DOES_NOT_EXIST_999";
+        #[cfg(not(windows))]
+        let device = "/dev/pt_missing_core_serial";
+        let missing = format!(
+            "schema_version: 1\nid: serial-missing\nkind: terminal\nconnection:\n  type: serial\n  device: {device}\n  baud_rate: 115200\n"
+        );
+        let bad_cfg = "schema_version: 1\nid: serial-bad\nkind: terminal\nconnection:\n  type: serial\n  device: COM3\n  baud_rate: 0\n";
+        let (_dir, state) = core_state(&[
+            ("serial-missing.yaml", missing.as_str()),
+            ("serial-bad.yaml", bad_cfg),
+        ]);
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "serial-missing".into() }).await,
+        );
+        assert_eq!(code, "serial_open_failed");
+        assert!(message.contains(device), "unexpected message: {message}");
+
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "serial-bad".into() }).await,
+        );
+        assert_eq!(code, "serial_config_error");
+        assert!(message.contains("baud_rate"), "unexpected message: {message}");
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_open_telnet_connect_and_config_errors() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let closed = format!(
+            "schema_version: 1\nid: telnet-closed\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port}\n  connect_timeout_seconds: 1\n"
+        );
+        let bad = "schema_version: 1\nid: telnet-bad\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: 0\n";
+        let (_dir, state) = core_state(&[
+            ("telnet-closed.yaml", closed.as_str()),
+            ("telnet-bad.yaml", bad),
+        ]);
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "telnet-closed".into() }).await,
+        );
+        assert_eq!(code, "telnet_connect_failed");
+        assert!(message.contains(&port.to_string()), "unexpected message: {message}");
+
+        let (code, _) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "telnet-bad".into() }).await,
+        );
+        assert_eq!(code, "telnet_config_error");
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_open_telnet_local_server_input_snapshot_close() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            // Telnet negotiation (WILL ECHO, DO NAWS) mixed with banner data.
+            let banner: &[u8] = &[
+                255, 251, 1, b'w', b'e', b'l', b'c', b'o', b'm', b'e', b'\r', b'\n', 255, 253, 31,
+            ];
+            let _ = socket.write_all(banner).await;
+            let mut buf = [0u8; 512];
+            loop {
+                match socket.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let got_ping = buf[..n].windows(4).any(|w| w == b"ping");
+                        if got_ping {
+                            let _ = socket.write_all(b"pong\r\n").await;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let yaml = format!(
+            "schema_version: 1\nid: telnet-core-it\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port}\n  connect_timeout_seconds: 5\n"
+        );
+        let (_dir, state) = core_state(&[("telnet-core-it.yaml", yaml.as_str())]);
+        let response = call(
+            &state,
+            Request::SessionOpen { profile_id: "telnet-core-it".into() },
+        )
+        .await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("expected telnet session, got {other:?}"),
+        };
+        assert_eq!(info.connection_type, ConnectionType::Telnet);
+        assert_eq!(state.supervisor.session_count(), 1);
+
+        // Banner (with IAC bytes stripped) reaches the terminal snapshot.
+        let mut saw_welcome = false;
+        for _ in 0..100 {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains("welcome") {
+                saw_welcome = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(saw_welcome, "telnet banner not rendered in terminal snapshot");
+
+        // session.input -> telnet write -> server reply -> snapshot.
+        let response = call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(b"ping\r"),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "unexpected input response: {response:?}");
+
+        let mut saw_pong = false;
+        for _ in 0..150 {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains("pong") {
+                saw_pong = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(saw_pong, "telnet reply not rendered in terminal snapshot");
+
+        let response = call(
+            &state,
+            Request::SessionSnapshot { session_id: info.id.clone() },
+        )
+        .await;
+        match response {
+            Response::Snapshot(snap) => assert!(snapshot_text(&snap).contains("pong")),
+            other => panic!("expected snapshot, got {other:?}"),
+        }
+
+        let response = call(&state, Request::SessionClose { session_id: info.id }).await;
+        assert!(matches!(response, Response::Ok), "unexpected close response: {response:?}");
+        assert_eq!(state.supervisor.session_count(), 0);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn telnet_session_reconnects_after_transport_eof_via_core() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            // First connection: send a banner then drop to simulate a link failure.
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket.write_all(b"first-banner\r\n").await;
+                let _ = socket.shutdown().await;
+                drop(socket);
+            }
+            // Second connection: stays up, answers ping.
+            if let Ok((mut socket, _)) = listener.accept().await {
+                if socket.write_all(b"second-banner\r\n").await.is_err() {
+                    return;
+                }
+                let mut buf = [0u8; 512];
+                loop {
+                    match socket.read(&mut buf).await {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if buf[..n].windows(4).any(|w| w == b"ping") {
+                                if socket.write_all(b"pong\r\n").await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
+
+        let yaml = format!(
+            "schema_version: 1\nid: telnet-reconnect-it\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port}\n  connect_timeout_seconds: 5\nruntime:\n  reconnect:\n    enabled: true\n    max_retries: 3\n    initial_backoff_ms: 30\n    max_backoff_ms: 60\n"
+        );
+        let (_dir, state) = core_state(&[("telnet-reconnect-it.yaml", yaml.as_str())]);
+        let mut events = state.supervisor.subscribe_events();
+        let response = call(
+            &state,
+            Request::SessionOpen { profile_id: "telnet-reconnect-it".into() },
+        )
+        .await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert_eq!(info.connection_type, ConnectionType::Telnet);
+
+        let mut saw_states = Vec::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_millis(100), events.recv()).await {
+                Ok(Ok(dotterm_session::SupervisorEvent::StateChanged { session_id, state: st }))
+                    if session_id == info.id =>
+                {
+                    saw_states.push(st);
+                }
+                _ => {}
+            }
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            let text = snapshot_text(&snap);
+            let cur = state.supervisor.get_info(&info.id).unwrap().state;
+            if text.contains("second-banner") && cur == dotterm_protocol::SessionState::Connected {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                panic!("telnet session did not reconnect: state={cur:?} text={text:?} states={saw_states:?}");
+            }
+        }
+        assert!(
+            saw_states.contains(&dotterm_protocol::SessionState::Disconnected),
+            "missing Disconnected transition: {saw_states:?}"
+        );
+        assert!(
+            saw_states.contains(&dotterm_protocol::SessionState::Reconnecting),
+            "missing Reconnecting transition: {saw_states:?}"
+        );
+        let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+        let text = snapshot_text(&snap);
+        assert!(text.contains("first-banner"), "history lost after reconnect: {text}");
+        assert!(text.contains("second-banner"), "new output missing: {text}");
+
+        // Input works on the rebuilt transport.
+        let response = call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(b"ping\r"),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "unexpected input response: {response:?}");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains("pong") {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "pong not rendered after reconnect");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        let response = call(&state, Request::SessionClose { session_id: info.id }).await;
+        assert!(matches!(response, Response::Ok));
+        assert_eq!(state.supervisor.session_count(), 0);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn local_session_process_exit_reports_closed_not_reconnecting() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/C\", \"exit 0\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: [\"-c\", \"exit 0\"]");
+        let yaml = format!(
+            "schema_version: 1\nid: local-exit\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\nruntime:\n  reconnect:\n    enabled: true\n    max_retries: 5\n    initial_backoff_ms: 20\n    max_backoff_ms: 40\n"
+        );
+        let (_dir, state) = core_state(&[("local-exit.yaml", yaml.as_str())]);
+        let response = call(&state, Request::SessionOpen { profile_id: "local-exit".into() }).await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let cur = state.supervisor.get_info(&info.id).unwrap().state;
+            if cur == dotterm_protocol::SessionState::Closed {
+                break;
+            }
+            assert_ne!(cur, dotterm_protocol::SessionState::Reconnecting, "local PTY must not reconnect");
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "local session did not reach Closed (state={cur:?})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(state.supervisor.get_info(&info.id).unwrap().state, dotterm_protocol::SessionState::Closed);
+        let response = call(&state, Request::SessionClose { session_id: info.id }).await;
+        assert!(matches!(response, Response::Ok));
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn graceful_shutdown_emits_core_shutdown_and_closes_sessions() {
+        #[cfg(windows)]
+        let program = "cmd.exe";
+        #[cfg(not(windows))]
+        let program = "/bin/sh";
+        let yaml = format!(
+            "schema_version: 1\nid: local-shutdown\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
+        );
+        let (_dir, state) = core_state(&[("local-shutdown.yaml", yaml.as_str())]);
+        let mut events = state.events.subscribe();
+        let response = call(&state, Request::SessionOpen { profile_id: "local-shutdown".into() }).await;
+        assert!(matches!(response, Response::Session(_)), "unexpected open response: {response:?}");
+        assert_eq!(state.supervisor.session_count(), 1);
+        let closed = state.shutdown(std::time::Duration::from_millis(50)).await;
+        assert_eq!(closed, 1);
+        assert_eq!(state.supervisor.session_count(), 0);
+        let mut saw_shutdown = false;
+        while let Ok(ev) = events.try_recv() {
+            if matches!(ev, Event::CoreShutdown) {
+                saw_shutdown = true;
+            }
+        }
+        assert!(saw_shutdown, "core.shutdown event was not emitted before closing sessions");
+    }
+
+    #[tokio::test]
+    async fn runtime_state_persists_session_metadata_and_updates_on_close() {
+        #[cfg(windows)]
+        let program = "cmd.exe";
+        #[cfg(not(windows))]
+        let program = "/bin/sh";
+        let state_dir = tempfile::tempdir().unwrap();
+        let yaml = format!(
+            "schema_version: 1\nid: local-persist\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
+        );
+        let (_profiles, state) =
+            core_state_with_runtime_state(&[("local-persist.yaml", yaml.as_str())], state_dir.path());
+        let response = call(&state, Request::SessionOpen { profile_id: "local-persist".into() }).await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("unexpected open response: {other:?}"),
+        };
+        let store = RuntimeStateStore::new(state_dir.path());
+        let persisted = store.load().unwrap().expect("state file written on session open");
+        assert_eq!(persisted.schema_version, dotterm_session::RUNTIME_STATE_SCHEMA_VERSION);
+        assert_eq!(persisted.sessions.len(), 1);
+        assert_eq!(persisted.sessions[0].id, info.id);
+        assert_eq!(persisted.sessions[0].profile_id, "local-persist");
+        assert_eq!(persisted.sessions[0].connection_type, ConnectionType::Local);
+        assert_eq!(persisted.workspace.active_session_ids, vec![info.id.clone()]);
+
+        let response = call(&state, Request::SessionClose { session_id: info.id.clone() }).await;
+        assert!(matches!(response, Response::Ok));
+        let after_close = store.load().unwrap().expect("state file still present");
+        assert!(after_close.sessions.is_empty(), "closed session should be removed");
+        assert!(after_close.workspace.active_session_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn graceful_shutdown_preserves_restore_snapshot_in_state_file() {
+        #[cfg(windows)]
+        let program = "cmd.exe";
+        #[cfg(not(windows))]
+        let program = "/bin/sh";
+        let state_dir = tempfile::tempdir().unwrap();
+        let yaml = format!(
+            "schema_version: 1\nid: local-restore-snap\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
+        );
+        let (_profiles, state) = core_state_with_runtime_state(
+            &[("local-restore-snap.yaml", yaml.as_str())],
+            state_dir.path(),
+        );
+        let response = call(
+            &state,
+            Request::SessionOpen { profile_id: "local-restore-snap".into() },
+        )
+        .await;
+        assert!(matches!(response, Response::Session(_)));
+        assert_eq!(state.supervisor.session_count(), 1);
+        let closed = state.shutdown(std::time::Duration::ZERO).await;
+        assert_eq!(closed, 1);
+        assert_eq!(state.supervisor.session_count(), 0);
+        let persisted = RuntimeStateStore::new(state_dir.path()).load().unwrap().unwrap();
+        assert_eq!(
+            persisted.sessions.len(),
+            1,
+            "graceful shutdown must keep the pre-shutdown restore snapshot"
+        );
+        assert_eq!(persisted.sessions[0].profile_id, "local-restore-snap");
+        assert_eq!(persisted.workspace.active_session_ids.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restore_reopens_only_profiles_with_restore_enabled() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accepted_srv = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                accepted_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = socket.write_all(b"restored-banner\r\n").await;
+                let mut buf = [0u8; 64];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let restore_yaml = format!(
+            "schema_version: 1\nid: telnet-restore\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port}\n  connect_timeout_seconds: 5\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: false\n    max_scrollback_mb: 16\n"
+        );
+        let no_restore_yaml = "schema_version: 1\nid: local-no-restore\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n";
+        let state_dir = tempfile::tempdir().unwrap();
+        let store = RuntimeStateStore::new(state_dir.path());
+        store
+            .save(&PersistedRuntimeState::capture(vec![
+                dotterm_protocol::SessionInfo {
+                    id: "s-old-1".into(),
+                    profile_id: "telnet-restore".into(),
+                    state: dotterm_protocol::SessionState::Connected,
+                    connection_type: ConnectionType::Telnet,
+                    profile_revision: 1,
+                },
+                dotterm_protocol::SessionInfo {
+                    id: "s-old-2".into(),
+                    profile_id: "local-no-restore".into(),
+                    state: dotterm_protocol::SessionState::Connected,
+                    connection_type: ConnectionType::Local,
+                    profile_revision: 1,
+                },
+                dotterm_protocol::SessionInfo {
+                    id: "s-old-3".into(),
+                    profile_id: "missing-profile".into(),
+                    state: dotterm_protocol::SessionState::Connected,
+                    connection_type: ConnectionType::Ssh,
+                    profile_revision: 1,
+                },
+            ]))
+            .unwrap();
+        let (_profiles, state) = core_state_with_runtime_state(
+            &[
+                ("telnet-restore.yaml", restore_yaml.as_str()),
+                ("local-no-restore.yaml", no_restore_yaml),
+            ],
+            state_dir.path(),
+        );
+        let summary = state.restore_from_state_store().await;
+        assert_eq!(
+            summary,
+            RestoreSummary {
+                restored: 1,
+                skipped: 2,
+                failed: 0
+            }
+        );
+        assert_eq!(state.supervisor.session_count(), 1);
+        let sessions = state.supervisor.list();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].profile_id, "telnet-restore");
+        assert_ne!(sessions[0].id, "s-old-1", "restore opens a fresh session id");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let snap = state.supervisor.snapshot(&sessions[0].id).await.unwrap();
+            if snapshot_text(&snap).contains("restored-banner") {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "restored session did not receive banner");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // State file now reflects the newly restored session metadata.
+        let persisted = store.load().unwrap().unwrap();
+        assert_eq!(persisted.sessions.len(), 1);
+        assert_eq!(persisted.sessions[0].profile_id, "telnet-restore");
+        let response = call(
+            &state,
+            Request::SessionClose { session_id: sessions[0].id.clone() },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok));
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
+    }
+
+    fn rss_mib() -> f64 {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::ProcessStatus::{
+                GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+            };
+            use windows_sys::Win32::System::Threading::GetCurrentProcess;
+            let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+            counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let ok = unsafe {
+                GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb)
+            };
+            if ok != 0 {
+                return counters.WorkingSetSize as f64 / (1024.0 * 1024.0);
+            }
+            0.0
+        }
+        #[cfg(not(windows))]
+        {
+            let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+            let pages: f64 = statm
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            pages * 4096.0 / (1024.0 * 1024.0)
+        }
+    }
+
+    fn delta_text_all(delta: &dotterm_protocol::TerminalDelta) -> String {
+        delta
+            .lines
+            .iter()
+            .map(|l| l.runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Ten concurrent SSH sessions with heavy output + bounded ring/backpressure
+    /// acceptance. Requires the WSL sshd environment from
+    /// `scripts/runtime/run-ssh-stress.sh` (ignored by default).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "requires WSL sshd env (PT_STRESS_SSH_KEY); run scripts/runtime/run-ssh-stress.sh"]
+    async fn stress_ten_ssh_sessions_concurrent_output_and_backpressure() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        let port: u16 = std::env::var("PT_STRESS_SSH_PORT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2223);
+        let user = std::env::var("PT_STRESS_SSH_USER").unwrap_or_else(|_| "ptcore".into());
+        let key_spec = std::env::var("PT_STRESS_SSH_KEY")
+            .expect("PT_STRESS_SSH_KEY must point to the private key file");
+        let key_path = std::path::PathBuf::from(&key_spec);
+        assert!(key_path.is_file(), "missing SSH key at {}", key_path.display());
+        let sessions_n: usize = std::env::var("PT_STRESS_SESSIONS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10);
+        let lines: usize = std::env::var("PT_STRESS_LINES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30_000);
+        let rounds: usize = std::env::var("PT_STRESS_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2);
+        let bp_lines: usize = std::env::var("PT_STRESS_BP_LINES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(360);
+        let key_yaml = key_path.to_string_lossy().replace('\\', "/");
+        let line_payload = "PT_STRESS_DATA_LINE_0123456789"; // 29 chars + CRLF = 30 bytes
+        let line_bytes = (line_payload.len() + 1) as f64;
+
+        let dir = tempfile::tempdir().unwrap();
+        let known_hosts = dir.path().join("known_hosts");
+        let known_yaml = known_hosts.to_string_lossy().replace('\\', "/");
+        for i in 0..sessions_n {
+            let yaml = format!(
+                "schema_version: 1\nid: ssh-stress-{i}\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: {user}\n  connect_timeout_seconds: 10\n  auth:\n    method: privatekey\n    private_key: '{key_yaml}'\n  known_hosts:\n    policy: accept-new\n    path: '{known_yaml}'\n"
+            );
+            std::fs::write(dir.path().join(format!("ssh-stress-{i}.yaml")), yaml).unwrap();
+        }
+        let store = Arc::new(ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            dotterm_profile_store::ProfileScope::Extra,
+        )]));
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel::<Event>(1024);
+        let state = Arc::new(CoreState::new(store, supervisor, events.clone()));
+
+        // Global Core event bus consumer (like a connected GUI): must keep up /
+        // handle lag without crashing.
+        let bus_deltas = Arc::new(AtomicU64::new(0));
+        let bus_lagged = Arc::new(AtomicU64::new(0));
+        let bus_task = {
+            let mut rx = events.subscribe();
+            let deltas = Arc::clone(&bus_deltas);
+            let lagged = Arc::clone(&bus_lagged);
+            tokio::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(Event::TerminalDelta(_)) => {
+                            deltas.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Ok(_) => {}
+                        Err(broadcast::error::RecvError::Lagged(n)) => {
+                            lagged.fetch_add(n, Ordering::Relaxed);
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+        };
+
+        let rss_start = rss_mib();
+        let open_start = std::time::Instant::now();
+        let mut session_ids = Vec::new();
+        for i in 0..sessions_n {
+            let response = call(
+                &state,
+                Request::SessionOpen {
+                    profile_id: format!("ssh-stress-{i}"),
+                },
+            )
+            .await;
+            match response {
+                Response::Session(info) => session_ids.push(info.id),
+                other => panic!("session open {i} failed: {other:?}"),
+            }
+        }
+        let open_ms = open_start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(session_ids.len(), sessions_n);
+        let rss_open = rss_mib();
+        println!(
+            "STRESS open: sessions={sessions_n} open_total_ms={open_ms:.1} rss_start={rss_start:.1}MiB rss_after_open={rss_open:.1}MiB"
+        );
+
+        let token_base = format!("{:x}", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis());
+        let mut rss_rounds = Vec::new();
+        let mut total_deltas_fast = 0u64;
+        let mut total_lag_fast = 0u64;
+        let mut total_bytes = 0.0f64;
+
+        for round in 0..rounds {
+            let round_start = std::time::Instant::now();
+            let mut collectors = Vec::new();
+            for (i, sid) in session_ids.iter().enumerate() {
+                let mut rx = state.supervisor.subscribe_deltas(sid).unwrap();
+                let done_marker = format!("STRESS_DONE_{round}_{i}_{token_base}");
+                collectors.push(tokio::spawn(async move {
+                    let started = std::time::Instant::now();
+                    let mut deltas = 0u64;
+                    let mut lagged = 0u64;
+                    let mut last_seq = 0u64;
+                    let mut monotonic = true;
+                    let mut got_done = false;
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+                    loop {
+                        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        match tokio::time::timeout(remaining, rx.recv()).await {
+                            Ok(Ok(delta)) => {
+                                if delta.seq <= last_seq {
+                                    monotonic = false;
+                                }
+                                last_seq = delta.seq;
+                                deltas += 1;
+                                if delta_text_all(&delta).contains(&done_marker) {
+                                    got_done = true;
+                                    break;
+                                }
+                            }
+                            Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
+                                lagged += n;
+                            }
+                            Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                            Err(_) => break,
+                        }
+                    }
+                    (i, deltas, lagged, monotonic, got_done, last_seq, started.elapsed().as_secs_f64() * 1000.0)
+                }));
+            }
+            // Fire all inputs concurrently.
+            let mut senders = Vec::new();
+            for (i, sid) in session_ids.iter().enumerate() {
+                let sup = Arc::clone(&state.supervisor);
+                let sid = sid.clone();
+                let done_prefix = format!("STRESS_DONE_{round}_{i}_");
+                // Build the marker remotely with shell string concatenation so
+                // the command echo does not contain the completed marker.
+                let cmd = format!(
+                    "yes '{line_payload}' | head -n {lines}; echo '{done_prefix}'\"{token_base}\"\r"
+                );
+                senders.push(tokio::spawn(async move {
+                    sup.input(&sid, &Target::Session(sid.clone()), cmd.into_bytes(), ClientSource::Cli)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }));
+            }
+            let mut results = Vec::new();
+            for h in collectors {
+                results.push(h.await.expect("collector task panicked"));
+            }
+            for h in senders {
+                h.await.expect("input task panicked").expect("input failed");
+            }
+            let wall = round_start.elapsed();
+            let mut latencies_ms = Vec::new();
+            let mut round_deltas = 0u64;
+            let mut round_lag = 0u64;
+            for (i, deltas, lagged, monotonic, got_done, _last_seq, elapsed_ms) in results {
+                assert!(got_done, "round {round} session {i} never reached done marker");
+                assert!(monotonic, "round {round} session {i} delta seq not monotonic");
+                assert_eq!(lagged, 0, "round {round} session {i} fast consumer lagged {lagged}");
+                round_deltas += deltas;
+                round_lag += lagged;
+                latencies_ms.push(elapsed_ms);
+            }
+            total_deltas_fast += round_deltas;
+            total_lag_fast += round_lag;
+            let bytes = sessions_n as f64 * lines as f64 * line_bytes;
+            total_bytes += bytes;
+            let mib = bytes / (1024.0 * 1024.0);
+            let mib_s = mib / wall.as_secs_f64();
+            let lines_s = (sessions_n * lines) as f64 / wall.as_secs_f64();
+            let rss_now = rss_mib();
+            rss_rounds.push(rss_now);
+            let mut sorted = latencies_ms.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let p50 = sorted[sorted.len() / 2];
+            println!(
+                "STRESS round {round}: sessions={sessions_n} lines/session={lines} wall={:.2}s lines_per_s={lines_s:.0} throughput={mib_s:.2}MiB/s deltas={round_deltas} fast_lag=0 rss={rss_now:.1}MiB latency_ms(min/p50/max)={:.1}/{:.1}/{:.1}",
+                wall.as_secs_f64(),
+                sorted.first().copied().unwrap_or(0.0),
+                p50,
+                sorted.last().copied().unwrap_or(0.0),
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let rss_after_rounds = *rss_rounds.last().unwrap();
+        let rss_growth_rounds = if rss_rounds.len() >= 2 {
+            rss_rounds[rss_rounds.len() - 1] - rss_rounds[rss_rounds.len() - 2]
+        } else {
+            rss_after_rounds - rss_open
+        };
+        assert!(
+            rss_growth_rounds < 96.0,
+            "RSS kept growing between stress rounds by {rss_growth_rounds:.1} MiB (bounded scrollback expected)"
+        );
+
+        // Bounded ring / backpressure: one session produces >256 coalesced
+        // deltas while no slow consumer drains; ring must stay bounded and the
+        // caller must be told to snapshot, which still shows the final marker.
+        let sid0 = session_ids[0].clone();
+        let mut slow_rx = state.supervisor.subscribe_deltas(&sid0).unwrap();
+        let mut fast_rx = state.supervisor.subscribe_deltas(&sid0).unwrap();
+        let bp_done = format!("BP_DONE_{token_base}");
+        let bp_cmd = format!(
+            "for i in $(seq 1 {bp_lines}); do echo BP_LINE_$i; sleep 0.021; done; echo 'BP_DONE_'\"{token_base}\"\r"
+        );
+        state
+            .supervisor
+            .input(&sid0, &Target::Session(sid0.clone()), bp_cmd.into_bytes(), ClientSource::Cli)
+            .await
+            .unwrap();
+        let bp_start = std::time::Instant::now();
+        let mut bp_fast_deltas = 0u64;
+        let mut bp_last_seq = 0u64;
+        let mut bp_monotonic = true;
+        let mut bp_saw_done = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        while !bp_saw_done {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(!remaining.is_zero(), "backpressure marker never arrived");
+            match tokio::time::timeout(remaining, fast_rx.recv()).await {
+                Ok(Ok(delta)) => {
+                    if delta.seq <= bp_last_seq {
+                        bp_monotonic = false;
+                    }
+                    bp_last_seq = delta.seq;
+                    bp_fast_deltas += 1;
+                    if delta_text_all(&delta).contains(&bp_done) {
+                        bp_saw_done = true;
+                    }
+                }
+                Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
+                    panic!("fast receiver lagged by {n} during backpressure test");
+                }
+                Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                Err(_) => panic!("timed out waiting for backpressure marker"),
+            }
+        }
+        assert!(bp_saw_done);
+        assert!(bp_monotonic, "delta seq must stay monotonic during backpressure");
+        let bp_wall = bp_start.elapsed();
+        let (replay, needs_snapshot) = state.supervisor.deltas_since(&sid0, 0).await.unwrap();
+        assert!(
+            needs_snapshot,
+            "ring should overflow after {bp_fast_deltas} deltas and request snapshot"
+        );
+        assert!(
+            replay.len() <= dotterm_session::DEFAULT_DELTA_RING_CAPACITY,
+            "ring exceeded bound: {} > {}",
+            replay.len(),
+            dotterm_session::DEFAULT_DELTA_RING_CAPACITY
+        );
+        let snap = state.supervisor.snapshot(&sid0).await.unwrap();
+        assert!(snapshot_text(&snap).contains(&bp_done));
+        let rss_after_bp = rss_mib();
+        // Slow subscriber (never polled) must have hit bounded-channel lag or
+        // still have queued deltas; either way it must not block the actor.
+        let mut slow_lag = 0u64;
+        loop {
+            match slow_rx.try_recv() {
+                Ok(_) => continue,
+                Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                    slow_lag += n;
+                    break;
+                }
+                Err(broadcast::error::TryRecvError::Empty) => break,
+                Err(broadcast::error::TryRecvError::Closed) => break,
+            }
+        }
+        println!(
+            "STRESS backpressure: bp_lines={bp_lines} bp_wall={:.2}s fast_deltas={bp_fast_deltas} ring_replay={} needs_snapshot={} snapshot_recovered=true slow_lag={slow_lag} rss_after_bp={rss_after_bp:.1}MiB",
+            bp_wall.as_secs_f64(),
+            replay.len(),
+            needs_snapshot,
+        );
+
+        println!(
+            "STRESS memory: rss_start={rss_start:.1}MiB rss_after_open={rss_open:.1}MiB rss_rounds={:?}MiB growth_last_round={rss_growth_rounds:.1}MiB rss_after_bp={rss_after_bp:.1}MiB",
+            rss_rounds.iter().map(|v| (*v * 10.0).round() / 10.0).collect::<Vec<_>>()
+        );
+        println!(
+            "STRESS summary: total_output={:.1}MiB total_fast_deltas={total_deltas_fast} fast_lag={total_lag_fast} core_bus_deltas={} core_bus_lagged={}",
+            total_bytes / (1024.0 * 1024.0),
+            bus_deltas.load(Ordering::Relaxed),
+            bus_lagged.load(Ordering::Relaxed),
+        );
+
+        let closed = state.supervisor.close_all().await;
+        assert_eq!(closed, sessions_n);
+        assert_eq!(state.supervisor.session_count(), 0);
+        bus_task.abort();
+    }
+
+    #[tokio::test]
+    async fn session_open_focus_query_switch_and_close_fallback() {
+        #[cfg(windows)]
+        let program = "cmd.exe";
+        #[cfg(not(windows))]
+        let program = "/bin/sh";
+        let yaml = format!(
+            "schema_version: 1\nid: local-focus\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
+        );
+        let (_dir, state) = core_state(&[("local-focus.yaml", yaml.as_str())]);
+        let first = match call(&state, Request::SessionOpen { profile_id: "local-focus".into() }).await {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        // Opening a session focuses it automatically.
+        match call(&state, Request::SessionFocus { session_id: None }).await {
+            Response::SessionFocus { focused: true, session_id, .. } => {
+                assert_eq!(session_id.as_deref(), Some(first.id.as_str()));
+            }
+            other => panic!("unexpected focus query: {other:?}"),
+        }
+        let second = match call(&state, Request::SessionOpen { profile_id: "local-focus".into() }).await {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        match call(&state, Request::SessionFocus { session_id: Some(second.id.clone()) }).await {
+            Response::SessionFocus { focused: true, session_id, session } => {
+                assert_eq!(session_id.as_deref(), Some(second.id.as_str()));
+                assert_eq!(session.as_ref().map(|s| s.id.as_str()), Some(second.id.as_str()));
+            }
+            other => panic!("unexpected focus set: {other:?}"),
+        }
+        // Switch focus back to the first session and send through `active` with
+        // the second session id as a hint; the focused session wins.
+        match call(&state, Request::SessionFocus { session_id: Some(first.id.clone()) }).await {
+            Response::SessionFocus { focused: true, .. } => {}
+            other => panic!("unexpected focus switch: {other:?}"),
+        }
+        let marker = "CORE_FOCUS_ACTIVE_OK";
+        let response = call(
+            &state,
+            Request::SessionInput {
+                session_id: second.id.clone(),
+                target: Target::Active,
+                data_base64: BASE64.encode(format!("echo {marker}\r").as_bytes()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "unexpected input response: {response:?}");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let first_text = snapshot_text(&state.supervisor.snapshot(&first.id).await.unwrap());
+            let second_text = snapshot_text(&state.supervisor.snapshot(&second.id).await.unwrap());
+            if first_text.contains(marker) {
+                assert!(!second_text.contains(marker), "active input leaked to non-focused session");
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "focused session did not receive active input");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        // Unknown session focus is rejected with a structured error.
+        let (code, _) = expect_error(
+            call(&state, Request::SessionFocus { session_id: Some("s-missing".into()) }).await,
+        );
+        assert_eq!(code, "not_found");
+        // Closing the focused session falls back to the remaining session.
+        assert!(matches!(call(&state, Request::SessionClose { session_id: first.id }).await, Response::Ok));
+        match call(&state, Request::SessionFocus { session_id: None }).await {
+            Response::SessionFocus { focused: true, session_id, .. } => {
+                assert_eq!(session_id.as_deref(), Some(second.id.as_str()));
+            }
+            other => panic!("unexpected focus fallback: {other:?}"),
+        }
+        assert!(matches!(call(&state, Request::SessionClose { session_id: second.id }).await, Response::Ok));
+        match call(&state, Request::SessionFocus { session_id: None }).await {
+            Response::SessionFocus { focused: false, session_id: None, session: None } => {}
+            other => panic!("unexpected empty focus: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn session_open_local_path_and_command_run_still_work() {
+        #[cfg(windows)]
+        let (program, id) = ("cmd.exe", "local-core-test");
+        #[cfg(not(windows))]
+        let (program, id) = ("/bin/sh", "local-core-test");
+        let yaml = format!(
+            "schema_version: 1\nid: {id}\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\nquick_commands:\n  - id: greet\n    command: \"echo hello ${{name}}\"\n    parameters:\n      - name: name\n        required: true\n"
+        );
+        let (_dir, state) = core_state(&[("local-core-test.yaml", yaml.as_str())]);
+        let response = call(&state, Request::SessionOpen { profile_id: id.into() }).await;
+        let dotterm_protocol::SessionInfo { id: session_id, connection_type, .. } = match response {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert_eq!(connection_type, ConnectionType::Local);
+        assert_eq!(state.supervisor.session_count(), 1);
+
+        // command.run still routes to the local session.
+        let response = call(
+            &state,
+            Request::CommandRun {
+                profile_id: id.into(),
+                command_id: "greet".into(),
+                args: BTreeMap::from([("name".to_string(), "world".to_string())]),
+                target: Target::Session(session_id.clone()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "unexpected response: {response:?}");
+
+        let response = call(&state, Request::SessionClose { session_id }).await;
+        assert!(matches!(response, Response::Ok), "unexpected response: {response:?}");
+        assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    fn qc() -> QuickCommand {
+        QuickCommand {
+            id: "deploy".into(),
+            name: None,
+            command: "./deploy.sh ${environment} ${tag}".into(),
+            parameters: vec![
+                QuickCommandParam {
+                    name: "environment".into(),
+                    description: None,
+                    required: true,
+                    choices: vec!["staging".into(), "production".into()],
+                    default: None,
+                },
+                QuickCommandParam {
+                    name: "tag".into(),
+                    description: None,
+                    required: false,
+                    choices: vec![],
+                    default: Some("latest".into()),
+                },
+            ],
+            confirm: false,
+            target: None,
+            shortcut: None,
+        }
+    }
+
+    #[test]
+    fn parameter_validation_and_choices() {
+        let ok = expand_command(
+            &qc(),
+            &BTreeMap::from([("environment".into(), "staging".into())]),
+            ShellFamily::Posix,
+        )
+        .unwrap();
+        assert_eq!(ok, "./deploy.sh 'staging' 'latest'\r");
+
+        assert!(matches!(
+            expand_command(&qc(), &BTreeMap::new(), ShellFamily::Posix),
+            Err(Response::Error { code, .. }) if code == "missing_parameter"
+        ));
+        assert!(matches!(
+            expand_command(
+                &qc(),
+                &BTreeMap::from([("environment".into(), "evil".into())]),
+                ShellFamily::Posix
+            ),
+            Err(Response::Error { code, .. }) if code == "invalid_choice"
+        ));
+        assert!(matches!(
+            expand_command(
+                &qc(),
+                &BTreeMap::from([
+                    ("environment".into(), "staging".into()),
+                    ("extra".into(), "x".into()),
+                ]),
+                ShellFamily::Posix
+            ),
+            Err(Response::Error { code, .. }) if code == "unknown_parameter"
+        ));
+    }
+
+    #[test]
+    fn shell_specific_escaping_prevents_injection() {
+        let attack = "staging'; rm -rf / #";
+        let posix = escape_shell_arg(attack, ShellFamily::Posix);
+        assert_eq!(posix, "'staging'\\''; rm -rf / #'");
+        let ps = escape_shell_arg("prod'; Invoke-Expression 'evil", ShellFamily::PowerShell);
+        assert_eq!(ps, "'prod''; Invoke-Expression ''evil'");
+    }
+
+    #[tokio::test]
+    async fn session_open_ssh_extended_config_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(&known, "").unwrap();
+        let bad_forward = format!(
+            "schema_version: 1\nid: ssh-bad-fwd\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  username: dev\n  auth:\n    method: agent\n  known_hosts:\n    policy: strict\n    path: '{}'\n  forwards:\n    local:\n      - bind: 127.0.0.1\n        destination: 127.0.0.1:80\n",
+            known.display()
+        );
+        let missing_jump = format!(
+            "schema_version: 1\nid: ssh-missing-jump\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  username: dev\n  auth:\n    method: agent\n  known_hosts:\n    policy: strict\n    path: '{}'\n  jump_hosts:\n    - id: no-such-bastion\n",
+            known.display()
+        );
+        let (_guard, state) = core_state(&[
+            ("ssh-bad-fwd.yaml", bad_forward.as_str()),
+            ("ssh-missing-jump.yaml", missing_jump.as_str()),
+        ]);
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "ssh-bad-fwd".into() }).await,
+        );
+        assert_eq!(code, "ssh_config_error");
+        assert!(message.contains("forwards.local[0].bind"), "unexpected: {message}");
+
+        let (code, message) = expect_error(
+            call(&state, Request::SessionOpen { profile_id: "ssh-missing-jump".into() }).await,
+        );
+        assert_eq!(code, "ssh_config_error");
+        assert!(message.contains("no-such-bastion"), "unexpected: {message}");
+    }
+
+    #[test]
+    fn ssh_host_key_confirmation_error_carries_machine_readable_details() {
+        let response = ssh_error(SshAdapterError::HostKeyConfirmationRequired {
+            host: "example.com".into(),
+            port: 2222,
+            fingerprint: "SHA256:abc".into(),
+            known_hosts_path: "/home/dev/.ssh/known_hosts".into(),
+            key_type: "ssh-ed25519".into(),
+            key_base64: "AAAAC3NzaC1lZDI1NTE5AAAAIAAA".into(),
+        });
+        let Response::Error { code, message } = response else {
+            panic!("expected error response");
+        };
+        assert_eq!(code, "ssh_host_key_confirmation_required");
+        assert!(message.contains("example.com:2222"));
+        assert!(message.contains("SHA256:abc"));
+        let trailer = message
+            .lines()
+            .find_map(|line| line.strip_prefix("ssh_confirmation="))
+            .expect("structured trailer");
+        let details: serde_json::Value = serde_json::from_str(trailer).unwrap();
+        assert_eq!(details["host"], "example.com");
+        assert_eq!(details["port"], 2222);
+        assert_eq!(details["fingerprint"], "SHA256:abc");
+        assert_eq!(details["known_hosts_path"], "/home/dev/.ssh/known_hosts");
+        assert_eq!(details["key_type"], "ssh-ed25519");
+        assert_eq!(details["key_base64"], "AAAAC3NzaC1lZDI1NTE5AAAAIAAA");
+    }
+}

@@ -1,0 +1,91 @@
+# ============================================================================
+# 项目元信息唯一事实来源（Single Source of Truth）
+# ----------------------------------------------------------------------------
+# 项目名字、版本、仓库、许可证、作者、Rust 版本等全部在此维护。
+# 所有 crate 通过 `*.workspace = true` 继承，禁止在各子 crate 重复写死。
+# 后续改名/升版/换仓库，只需修改本文件的 [workspace.package]。
+# ============================================================================
+[workspace]
+resolver = "2"
+members = [
+    "crates/*",
+    "apps/core",
+    "apps/cli",
+    "apps/mcp-server",
+    "apps/gui",
+]
+default-members = ["crates/*", "apps/core", "apps/cli", "apps/mcp-server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+authors = ["Dotterm Contributors"]
+repository = "https://github.com/dotterm/dotterm"
+homepage = "https://github.com/dotterm/dotterm"
+description = "Dotterm — a lightweight, file-centric terminal workspace driven by Profile manifests"
+keywords = ["dotterm", "terminal", "profile", "pty", "ssh", "mcp"]
+categories = ["command-line-utilities"]
+
+[workspace.metadata]
+brand = "Dotterm"
+
+[workspace.dependencies]
+# 内部 crate
+dotterm-protocol = { path = "crates/protocol" }
+dotterm-ipc = { path = "crates/ipc" }
+dotterm-profile = { path = "crates/profile" }
+dotterm-profile-store = { path = "crates/profile-store" }
+dotterm-logging = { path = "crates/logging" }
+dotterm-session = { path = "crates/session" }
+dotterm-secrets = { path = "crates/secrets" }
+dotterm-terminal-model = { path = "crates/terminal-model" }
+dotterm-terminal-input = { path = "crates/terminal-input" }
+dotterm-terminal-render = { path = "crates/terminal-render" }
+dotterm-theme = { path = "crates/theme" }
+dotterm-ui-kit = { path = "crates/ui-kit" }
+dotterm-adapter-pty = { path = "crates/adapter-pty" }
+dotterm-adapter-ssh = { path = "crates/adapter-ssh" }
+
+# 序列化与配置
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+schemars = "1"
+jsonschema = { version = "0.18", default-features = false }
+
+# 异步与运行时
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+async-trait = "0.1"
+
+# IPC / CLI / 错误 / 日志
+interprocess = "2"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# 终端核心
+vte = "0.14"
+alacritty_terminal = "0.24"
+portable-pty = "0.9"
+unicode-width = "0.2"
+unicode-segmentation = "1"
+# Linear-time regex engine for log highlight rules (docs/13 §5; no backtracking engine).
+regex = "1"
+
+# 文件系统与秘密
+notify = "8"
+tempfile = "3"
+fs2 = "0.4"
+globset = "0.4"
+keyring = "3"
+secrecy = "0.10"
+zeroize = "1"
+
+# 测试
+proptest = "1"
+criterion = "0.5"

@@ -1,0 +1,1079 @@
+//! Profile → SSH connection parameters (pure, no network or keychain access).
+//!
+//! `secret://` references are only validated and canonicalised here; they are
+//! resolved at connect time by [`crate::SshAdapter`] through `secrets`.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    env as std_env,
+    path::PathBuf,
+    time::Duration,
+};
+
+use dotterm_profile::{AuthMethod, ConnectionConfig, KnownHostsPolicy, Profile};
+use dotterm_secrets::SecretRef;
+
+use crate::AdapterError;
+
+pub const DEFAULT_SSH_PORT: u16 = 22;
+/// Default connection setup timeout when the Profile leaves it unset. Covers
+/// auth resolution, TCP connect, SSH handshake, authentication and session/PTY
+/// setup as one end-to-end budget.
+pub const DEFAULT_CONNECT_TIMEOUT_SECONDS: u32 = 15;
+/// Terminal type requested from the remote sshd.
+pub const DEFAULT_TERM: &str = "xterm-256color";
+/// Default keepalive interval (docs/04 §6.3 example uses 30s).
+pub const DEFAULT_KEEPALIVE_INTERVAL_SECONDS: u32 = 30;
+/// Default number of missed keepalives before the transport is failed.
+pub const DEFAULT_KEEPALIVE_COUNT: u32 = 3;
+/// Maximum ProxyJump chain depth (guards against cycles and runaway configs).
+pub const MAX_JUMP_DEPTH: usize = 5;
+
+/// Authentication method with `secret://` references validated but unresolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SshAuthSpec {
+    Agent,
+    Password {
+        /// Canonical `secret://<namespace>/<id>/<field>` URI.
+        password_secret: String,
+    },
+    PrivateKey {
+        /// Local path (already `~`-expanded).
+        path: PathBuf,
+        /// Optional canonical `secret://` URI holding the key passphrase.
+        passphrase_secret: Option<String>,
+    },
+    KeyboardInteractive {
+        /// Optional canonical `secret://` URI used to answer prompts.
+        password_secret: Option<String>,
+    },
+}
+
+impl SshAuthSpec {
+    /// Human-readable method name for error messages (never a secret value).
+    pub fn method_name(&self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Password { .. } => "password",
+            Self::PrivateKey { .. } => "private_key",
+            Self::KeyboardInteractive { .. } => "keyboard-interactive",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownHostsSpec {
+    pub policy: KnownHostsPolicy,
+    pub path: PathBuf,
+}
+
+/// Keepalive settings for the SSH transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepaliveSpec {
+    /// `None` disables keepalives.
+    pub interval: Option<Duration>,
+    /// Missed keepalives before the connection is considered dead.
+    pub max_missed: usize,
+}
+
+impl Default for KeepaliveSpec {
+    fn default() -> Self {
+        Self {
+            interval: Some(Duration::from_secs(u64::from(DEFAULT_KEEPALIVE_INTERVAL_SECONDS))),
+            max_missed: DEFAULT_KEEPALIVE_COUNT as usize,
+        }
+    }
+}
+
+/// One endpoint plus the parameters needed to open an SSH connection to it.
+/// Used both for the target host and for each ProxyJump bastion.
+#[derive(Debug, Clone)]
+pub struct SshEndpointSpec {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth: SshAuthSpec,
+    pub known_hosts: KnownHostsSpec,
+    pub connect_timeout: Duration,
+    pub keepalive: KeepaliveSpec,
+}
+
+/// A resolved ProxyJump hop (`jump_hosts[].id` references another SSH Profile).
+#[derive(Debug, Clone)]
+pub struct SshJumpSpec {
+    pub id: String,
+    pub endpoint: SshEndpointSpec,
+}
+
+/// A resolved TCP forward: `bind` on the local (local/dynamic) or remote
+/// (remote) side and `destination` (for local/remote forwards).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortForwardSpec {
+    pub bind_host: String,
+    pub bind_port: u16,
+    pub destination_host: String,
+    pub destination_port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicForwardSpec {
+    pub bind_host: String,
+    pub bind_port: u16,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SshForwardsSpec {
+    pub local: Vec<PortForwardSpec>,
+    pub remote: Vec<PortForwardSpec>,
+    pub dynamic: Vec<DynamicForwardSpec>,
+}
+
+/// Transport reconnect policy (`runtime.reconnect`, docs/04 §10). Only SSH
+/// has a transport layer to reconnect; scrollback retention is owned by the
+/// session actor, not this adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReconnectPolicy {
+    pub enabled: bool,
+    pub max_retries: u32,
+    pub initial_backoff: Duration,
+    pub max_backoff: Duration,
+}
+
+impl ReconnectPolicy {
+    /// Exponential backoff before retry `attempt` (0-based), capped at
+    /// `max_backoff`; `2^attempt` is clamped to avoid overflow.
+    pub fn backoff(&self, attempt: u32) -> Duration {
+        let factor = 1u32.checked_shl(attempt.min(30)).unwrap_or(u32::MAX);
+        let millis = (self.initial_backoff.as_millis() as u64)
+            .saturating_mul(u64::from(factor))
+            .min(self.max_backoff.as_millis() as u64);
+        Duration::from_millis(millis)
+    }
+}
+
+fn parse_reconnect(profile: &Profile) -> Option<ReconnectPolicy> {
+    let cfg = profile.runtime.as_ref()?.reconnect.as_ref()?;
+    let initial_backoff = Duration::from_millis(cfg.initial_backoff_ms);
+    let max_backoff = Duration::from_millis(cfg.max_backoff_ms.max(cfg.initial_backoff_ms));
+    Some(ReconnectPolicy {
+        enabled: cfg.enabled,
+        max_retries: cfg.max_retries,
+        initial_backoff,
+        max_backoff,
+    })
+}
+
+/// Resolved parameters for opening an SSH terminal session.
+#[derive(Debug, Clone)]
+pub struct SshSpawnSpec {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth: SshAuthSpec,
+    pub known_hosts: KnownHostsSpec,
+    /// Remote working directory (`cd` command after the shell starts).
+    pub cwd: Option<String>,
+    /// Environment variables requested with `env` channel requests.
+    pub env: BTreeMap<String, String>,
+    pub connect_timeout: Duration,
+    pub term: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub keepalive: KeepaliveSpec,
+    pub jump_hosts: Vec<SshJumpSpec>,
+    pub forwards: SshForwardsSpec,
+    pub reconnect: Option<ReconnectPolicy>,
+}
+
+/// Source of Profiles for resolving `jump_hosts[].id` references.
+///
+/// Implemented as a closure so `adapter-ssh` stays independent of
+/// `profile-store`; Core passes a resolver backed by its Profile store.
+pub trait ProfileResolver {
+    fn resolve_profile(&self, id: &str) -> Result<Profile, String>;
+}
+
+impl<F> ProfileResolver for F
+where
+    F: Fn(&str) -> Result<Profile, String>,
+{
+    fn resolve_profile(&self, id: &str) -> Result<Profile, String> {
+        self(id)
+    }
+}
+
+struct RejectJumps;
+
+impl ProfileResolver for RejectJumps {
+    fn resolve_profile(&self, id: &str) -> Result<Profile, String> {
+        Err(format!(
+            "jump host '{id}' cannot be resolved without a Profile store"
+        ))
+    }
+}
+
+impl SshSpawnSpec {
+    /// Derive connection parameters from a resolved `kind: terminal` SSH Profile.
+    ///
+    /// Profiles without `jump_hosts` work without a resolver; Profiles that
+    /// reference jump hosts should use [`Self::from_profile_with_resolver`].
+    pub fn from_profile(profile: &Profile, cols: u16, rows: u16) -> Result<Self, AdapterError> {
+        Self::from_profile_with_resolver(profile, cols, rows, &RejectJumps)
+    }
+
+    /// Derive connection parameters and resolve `jump_hosts[].id` through
+    /// `resolver` (recursively following each bastion's own `jump_hosts`).
+    pub fn from_profile_with_resolver<R: ProfileResolver + ?Sized>(
+        profile: &Profile,
+        cols: u16,
+        rows: u16,
+        resolver: &R,
+    ) -> Result<Self, AdapterError> {
+        let Some(ConnectionConfig::Ssh {
+            host,
+            port,
+            username,
+            auth,
+            known_hosts,
+            jump_hosts,
+            keepalive,
+            forwards,
+            cwd,
+            env,
+            connect_timeout_seconds,
+        }) = &profile.connection
+        else {
+            return Err(AdapterError::NotSsh);
+        };
+
+        let endpoint = parse_endpoint(
+            host,
+            *port,
+            username.as_deref(),
+            auth.as_ref(),
+            known_hosts.as_ref(),
+            *connect_timeout_seconds,
+            keepalive.as_ref(),
+        )?;
+
+        let mut jumps = Vec::new();
+        let mut visited = HashSet::new();
+        if !jump_hosts.is_empty() {
+            visited.insert(profile.id.clone());
+            resolve_jump_hosts(jump_hosts, resolver, &mut visited, 0, &mut jumps)?;
+        }
+
+        let terminal = profile.terminal.clone().unwrap_or_default();
+        let cwd = cwd
+            .clone()
+            .or(terminal.cwd)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let mut merged_env = terminal.env;
+        if !env.is_empty() {
+            merged_env.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+
+        let forwards = parse_forwards(forwards.as_ref())?;
+
+        Ok(Self {
+            host: endpoint.host,
+            port: endpoint.port,
+            username: endpoint.username,
+            auth: endpoint.auth,
+            known_hosts: endpoint.known_hosts,
+            cwd,
+            env: merged_env,
+            connect_timeout: endpoint.connect_timeout,
+            term: DEFAULT_TERM.to_string(),
+            cols: cols.max(1),
+            rows: rows.max(1),
+            keepalive: endpoint.keepalive,
+            jump_hosts: jumps,
+            forwards,
+            reconnect: parse_reconnect(profile),
+        })
+    }
+}
+
+fn resolve_jump_hosts<R: ProfileResolver + ?Sized>(
+    jump_hosts: &[dotterm_profile::JumpHostConfig],
+    resolver: &R,
+    visited: &mut HashSet<String>,
+    depth: usize,
+    out: &mut Vec<SshJumpSpec>,
+) -> Result<(), AdapterError> {
+    if depth >= MAX_JUMP_DEPTH {
+        return Err(AdapterError::Config(format!(
+            "ProxyJump chain exceeds the maximum depth of {MAX_JUMP_DEPTH}"
+        )));
+    }
+    for jump in jump_hosts {
+        let id = jump.id.trim();
+        if id.is_empty() || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(AdapterError::Config(
+                "jump_hosts entries require a non-empty Profile id without whitespace".into(),
+            ));
+        }
+        if !visited.insert(id.to_string()) {
+            return Err(AdapterError::Config(format!(
+                "ProxyJump cycle detected at jump host '{id}'"
+            )));
+        }
+        let jump_profile = resolver.resolve_profile(id).map_err(|detail| {
+            AdapterError::Config(format!("cannot resolve jump host Profile '{id}': {detail}"))
+        })?;
+        let Some(ConnectionConfig::Ssh {
+            host,
+            port,
+            username,
+            auth,
+            known_hosts,
+            jump_hosts: nested_jumps,
+            keepalive,
+            connect_timeout_seconds,
+            ..
+        }) = &jump_profile.connection
+        else {
+            return Err(AdapterError::Config(format!(
+                "jump host Profile '{id}' must have a `type: ssh` connection"
+            )));
+        };
+        let endpoint = parse_endpoint(
+            host,
+            *port,
+            username.as_deref(),
+            auth.as_ref(),
+            known_hosts.as_ref(),
+            *connect_timeout_seconds,
+            keepalive.as_ref(),
+        )
+        .map_err(|e| {
+            AdapterError::Config(format!("invalid jump host Profile '{id}': {e}"))
+        })?;
+        // A bastion's own jump hosts are hopped through first.
+        if !nested_jumps.is_empty() {
+            resolve_jump_hosts(nested_jumps, resolver, visited, depth + 1, out)?;
+        }
+        out.push(SshJumpSpec {
+            id: id.to_string(),
+            endpoint,
+        });
+    }
+    Ok(())
+}
+
+fn parse_endpoint(
+    host: &str,
+    port: Option<u16>,
+    username: Option<&str>,
+    auth: Option<&dotterm_profile::model::SshAuthConfig>,
+    known_hosts: Option<&dotterm_profile::KnownHostsConfig>,
+    connect_timeout_seconds: Option<u32>,
+    keepalive: Option<&dotterm_profile::model::KeepaliveConfig>,
+) -> Result<SshEndpointSpec, AdapterError> {
+    let host = host.trim();
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AdapterError::Config(
+            "SSH host must be a non-empty hostname or address".into(),
+        ));
+    }
+    if host.starts_with('-') {
+        return Err(AdapterError::Config(
+            "SSH host must not start with '-'".into(),
+        ));
+    }
+    let port = port.unwrap_or(DEFAULT_SSH_PORT);
+    if port == 0 {
+        return Err(AdapterError::Config(
+            "SSH port must be between 1 and 65535".into(),
+        ));
+    }
+    let username = match username.map(str::trim) {
+        Some(u) if !u.is_empty() => {
+            if u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(AdapterError::Config(
+                    "SSH username must not contain whitespace or control characters".into(),
+                ));
+            }
+            u.to_string()
+        }
+        Some(_) => {
+            return Err(AdapterError::Config(
+                "SSH username must not be empty".into(),
+            ))
+        }
+        None => default_username().ok_or_else(|| {
+            AdapterError::Config(
+                "SSH username is not set and no local username could be determined".into(),
+            )
+        })?,
+    };
+
+    let auth = parse_auth(auth)?;
+    let known_hosts = parse_known_hosts(known_hosts)?;
+
+    let connect_timeout_seconds = match connect_timeout_seconds {
+        Some(0) => {
+            return Err(AdapterError::Config(
+                "connect_timeout_seconds must be at least 1".into(),
+            ))
+        }
+        Some(secs) => secs,
+        None => DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    };
+
+    let keepalive = match keepalive {
+        None => KeepaliveSpec::default(),
+        Some(k) => {
+            if k.interval_seconds == 0 {
+                return Err(AdapterError::Config(
+                    "keepalive.interval_seconds must be at least 1".into(),
+                ));
+            }
+            if k.count == 0 {
+                return Err(AdapterError::Config(
+                    "keepalive.count must be at least 1".into(),
+                ));
+            }
+            KeepaliveSpec {
+                interval: Some(Duration::from_secs(u64::from(k.interval_seconds))),
+                max_missed: k.count as usize,
+            }
+        }
+    };
+
+    Ok(SshEndpointSpec {
+        host: host.to_string(),
+        port,
+        username,
+        auth,
+        known_hosts,
+        connect_timeout: Duration::from_secs(u64::from(connect_timeout_seconds)),
+        keepalive,
+    })
+}
+
+fn parse_forwards(
+    forwards: Option<&dotterm_profile::SshForwardsConfig>,
+) -> Result<SshForwardsSpec, AdapterError> {
+    let Some(forwards) = forwards else {
+        return Ok(SshForwardsSpec::default());
+    };
+    let parse_port_forward = |kind: &str, index: usize, fwd: &dotterm_profile::PortForwardConfig| {
+        let (bind_host, bind_port) = parse_host_port(&fwd.bind).map_err(|e| {
+            AdapterError::Config(format!(
+                "forwards.{kind}[{index}].bind '{}' is invalid: {e}",
+                fwd.bind
+            ))
+        })?;
+        let (destination_host, destination_port) =
+            parse_host_port(&fwd.destination).map_err(|e| {
+                AdapterError::Config(format!(
+                    "forwards.{kind}[{index}].destination '{}' is invalid: {e}",
+                    fwd.destination
+                ))
+            })?;
+        Ok::<PortForwardSpec, AdapterError>(PortForwardSpec {
+            bind_host,
+            bind_port,
+            destination_host,
+            destination_port,
+        })
+    };
+    let mut local = Vec::new();
+    for (i, fwd) in forwards.local.iter().enumerate() {
+        local.push(parse_port_forward("local", i, fwd)?);
+    }
+    let mut remote = Vec::new();
+    for (i, fwd) in forwards.remote.iter().enumerate() {
+        remote.push(parse_port_forward("remote", i, fwd)?);
+    }
+    let mut dynamic = Vec::new();
+    for (i, fwd) in forwards.dynamic.iter().enumerate() {
+        let (bind_host, bind_port) = parse_host_port(&fwd.bind).map_err(|e| {
+            AdapterError::Config(format!(
+                "forwards.dynamic[{i}].bind '{}' is invalid: {e}",
+                fwd.bind
+            ))
+        })?;
+        dynamic.push(DynamicForwardSpec {
+            bind_host,
+            bind_port,
+        });
+    }
+    Ok(SshForwardsSpec {
+        local,
+        remote,
+        dynamic,
+    })
+}
+
+/// Parse a `host:port` or `[ipv6]:port` endpoint string.
+pub fn parse_host_port(raw: &str) -> Result<(String, u16), String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("must not be empty".into());
+    }
+    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("must not contain whitespace or control characters".into());
+    }
+    let (host, port_str) = if let Some(rest) = raw.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            return Err("has an unterminated '[' bracket".into());
+        };
+        let Some(port) = tail.strip_prefix(':') else {
+            return Err("missing ':port' after ']'".into());
+        };
+        (host, port)
+    } else {
+        let Some((host, port)) = raw.rsplit_once(':') else {
+            return Err("must be host:port".into());
+        };
+        if host.contains(':') {
+            return Err("IPv6 addresses must be enclosed in brackets".into());
+        }
+        (host, port)
+    };
+    if host.is_empty() {
+        return Err("host must not be empty".into());
+    }
+    if host.len() > 255 || host.starts_with('-') {
+        return Err("host is not valid".into());
+    }
+    let port: u32 = port_str
+        .parse()
+        .map_err(|_| format!("invalid port '{port_str}'"))?;
+    if !(1..=65535).contains(&port) {
+        return Err("port must be between 1 and 65535".into());
+    }
+    Ok((host.to_string(), port as u16))
+}
+
+fn parse_auth(auth: Option<&dotterm_profile::model::SshAuthConfig>) -> Result<SshAuthSpec, AdapterError> {
+    let auth = auth.ok_or_else(|| {
+        AdapterError::Config(
+            "SSH connection requires an auth section (agent, private_key, password, or keyboard-interactive)".into(),
+        )
+    })?;
+    match auth.method {
+        AuthMethod::Agent => Ok(SshAuthSpec::Agent),
+        AuthMethod::Password => {
+            let secret = require_secret_uri(auth.password_secret.as_deref(), "password auth requires password_secret: secret://...")?;
+            Ok(SshAuthSpec::Password { password_secret: secret })
+        }
+        AuthMethod::PrivateKey => {
+            let raw = auth
+                .private_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| AdapterError::Config("private_key auth requires private_key path".into()))?;
+            let path = expand_local_path(raw).ok_or_else(|| {
+                AdapterError::Config(format!(
+                    "cannot expand private_key path '{raw}': home directory is unknown"
+                ))
+            })?;
+            // Prefer the dedicated passphrase_secret field; keep the legacy
+            // generic password_secret field working for private_key auth.
+            let passphrase_raw = auth
+                .passphrase_secret
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| auth.password_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+            let passphrase_secret = match passphrase_raw {
+                Some(raw) => Some(validate_secret_uri(raw)?),
+                None => None,
+            };
+            Ok(SshAuthSpec::PrivateKey {
+                path,
+                passphrase_secret,
+            })
+        }
+        AuthMethod::KeyboardInteractive => {
+            let password_secret = match auth.password_secret.as_deref() {
+                Some(raw) if !raw.trim().is_empty() => Some(validate_secret_uri(raw.trim())?),
+                _ => None,
+            };
+            Ok(SshAuthSpec::KeyboardInteractive { password_secret })
+        }
+    }
+}
+
+fn require_secret_uri(raw: Option<&str>, missing_msg: &str) -> Result<String, AdapterError> {
+    let raw = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AdapterError::Config(missing_msg.to_string()))?;
+    validate_secret_uri(raw)
+}
+
+fn validate_secret_uri(raw: &str) -> Result<String, AdapterError> {
+    let reference = SecretRef::parse(raw).map_err(|_| {
+        // Never echo the raw value: a misconfigured field may hold a plaintext
+        // password which must not end up in an error message or log.
+        AdapterError::Config(
+            "invalid secret reference: expected secret://<namespace>/<id>/<field>".into(),
+        )
+    })?;
+    Ok(reference.uri())
+}
+
+fn parse_known_hosts(config: Option<&dotterm_profile::KnownHostsConfig>) -> Result<KnownHostsSpec, AdapterError> {
+    // Default: record first-seen keys, reject any change (docs/02 §8, docs/07 §6.4).
+    let policy = config.map(|c| c.policy).unwrap_or(KnownHostsPolicy::AcceptNew);
+    let path = match config.and_then(|c| c.path.as_deref()).map(str::trim) {
+        Some(raw) if !raw.is_empty() => expand_local_path(raw).ok_or_else(|| {
+            AdapterError::Config(format!(
+                "cannot expand known_hosts path '{raw}': home directory is unknown"
+            ))
+        })?,
+        _ => default_known_hosts_path().ok_or_else(|| {
+            AdapterError::Config(
+                "known_hosts path is not set and the user home directory could not be determined".into(),
+            )
+        })?,
+    };
+    Ok(KnownHostsSpec { policy, path })
+}
+
+/// User home directory from `HOME` (Unix) or `USERPROFILE` (Windows).
+pub fn home_dir() -> Option<PathBuf> {
+    std_env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std_env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// Default known_hosts location: `~/.ssh/known_hosts`.
+pub fn default_known_hosts_path() -> Option<PathBuf> {
+    home_dir().map(|home| home.join(".ssh").join("known_hosts"))
+}
+
+fn default_username() -> Option<String> {
+    for key in ["USER", "USERNAME"] {
+        if let Ok(value) = std_env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Expand a leading `~`, `~/...` or `~\...` against the local home directory.
+pub fn expand_local_path(raw: &str) -> Option<PathBuf> {
+    let raw = raw.trim();
+    if raw == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home_dir().map(|home| home.join(rest));
+    }
+    Some(PathBuf::from(raw))
+}
+
+/// Build the initial command that changes the remote shell's directory.
+///
+/// The remote shell is unknown, so a POSIX-compatible `cd` is sent after the
+/// shell starts: `~` prefixes are kept unquoted so the remote shell expands
+/// them, the rest is single-quoted to prevent injection. Returns `None` when
+/// there is no cwd to send.
+///
+/// Note: this command is echoed by the remote PTY and recorded in the remote
+/// shell history. There is no portable way to pre-set the cwd of an
+/// interactive SSH shell (OpenSSH `exec` is non-interactive, `SetEnv` only
+/// accepts server-allowed variables, and disabling PTY echo risks leaving the
+/// terminal echo-less on non-POSIX remote shells), so this remains the
+/// documented behaviour.
+pub fn remote_cd_command(cwd: Option<&str>) -> Option<String> {
+    let cwd = cwd?.trim();
+    if cwd.is_empty() {
+        return None;
+    }
+    if cwd == "~" {
+        return Some("cd -- ~\r".to_string());
+    }
+    let command = if let Some(rest) = cwd.strip_prefix("~/") {
+        format!("cd -- ~/{}", single_quote(rest))
+    } else if let Some(rest) = cwd.strip_prefix("~\\") {
+        format!("cd -- ~/{}", single_quote(&rest.replace('\\', "/")))
+    } else {
+        format!("cd -- {}", single_quote(cwd))
+    };
+    Some(format!("{command}\r"))
+}
+
+fn single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dotterm_profile::Profile;
+
+    fn ssh_profile(connection_yaml: &str) -> Profile {
+        let yaml = format!(
+            "schema_version: 1\nid: dev-server\nkind: terminal\nconnection:\n  type: ssh\n{connection_yaml}"
+        );
+        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "dev-server.yaml").unwrap();
+        dotterm_profile::from_value(parsed.value).unwrap()
+    }
+
+    #[test]
+    fn parses_password_profile_with_defaults() {
+        let profile = ssh_profile(
+            "  host: example.com\n  username: deploy\n  auth:\n    method: password\n    password_secret: secret://ssh/dev-server/password\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&profile, 100, 30).unwrap();
+        assert_eq!(spec.host, "example.com");
+        assert_eq!(spec.port, 22);
+        assert_eq!(spec.username, "deploy");
+        assert_eq!(spec.term, DEFAULT_TERM);
+        assert_eq!(spec.cols, 100);
+        assert_eq!(spec.rows, 30);
+        assert_eq!(
+            spec.connect_timeout,
+            Duration::from_secs(u64::from(DEFAULT_CONNECT_TIMEOUT_SECONDS))
+        );
+        assert_eq!(spec.known_hosts.policy, KnownHostsPolicy::AcceptNew);
+        assert_eq!(spec.known_hosts.path, default_known_hosts_path().unwrap());
+        assert_eq!(
+            spec.auth,
+            SshAuthSpec::Password {
+                password_secret: "secret://ssh/dev-server/password".into()
+            }
+        );
+        assert!(spec.cwd.is_none());
+        assert_eq!(spec.keepalive, KeepaliveSpec::default());
+        assert_eq!(spec.keepalive.max_missed, 3);
+        assert_eq!(
+            spec.keepalive.interval,
+            Some(Duration::from_secs(30))
+        );
+        assert!(spec.jump_hosts.is_empty());
+        assert_eq!(spec.forwards, SshForwardsSpec::default());
+    }
+
+    #[test]
+    fn parses_private_key_with_passphrase_generic_fields() {
+        // NOTE: dotterm_profile::AuthMethod derives canonical `private_key` and keeps
+        // the legacy `privatekey` alias; both parse through the model.
+        let profile = ssh_profile(
+            "  host: 10.0.0.5\n  port: 2222\n  username: root\n  cwd: \"~/projects/app\"\n  env:\n    EDITOR: nvim\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: ~/.ssh/id_ed25519\n    password_secret: secret://ssh/dev-server/passphrase\n  known_hosts:\n    policy: strict\n    path: ~/.ssh/known_hosts_custom\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        assert_eq!(spec.host, "10.0.0.5");
+        assert_eq!(spec.port, 2222);
+        assert_eq!(spec.cwd.as_deref(), Some("~/projects/app"));
+        assert_eq!(spec.env.get("EDITOR").map(String::as_str), Some("nvim"));
+        assert_eq!(spec.connect_timeout, Duration::from_secs(5));
+        assert_eq!(spec.known_hosts.policy, KnownHostsPolicy::Strict);
+        assert_eq!(spec.known_hosts.path, home_dir().unwrap().join(".ssh/known_hosts_custom"));
+        let SshAuthSpec::PrivateKey { path, passphrase_secret } = spec.auth else {
+            panic!("expected private key auth");
+        };
+        assert!(path.ends_with("id_ed25519"));
+        assert_eq!(
+            passphrase_secret.as_deref(),
+            Some("secret://ssh/dev-server/passphrase")
+        );
+
+        // Dedicated passphrase_secret takes precedence.
+        let dedicated = ssh_profile(
+            "  host: 10.0.0.5\n  username: root\n  auth:\n    method: private_key\n    private_key: ~/.ssh/id_ed25519\n    passphrase_secret: secret://ssh/dev-server/new-passphrase\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&dedicated, 80, 24).unwrap();
+        let SshAuthSpec::PrivateKey { passphrase_secret, .. } = spec.auth else {
+            panic!("expected private key auth");
+        };
+        assert_eq!(
+            passphrase_secret.as_deref(),
+            Some("secret://ssh/dev-server/new-passphrase")
+        );
+    }
+
+    #[test]
+    fn parses_keepalive_and_forwards() {
+        let profile = ssh_profile(
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  keepalive:\n    interval_seconds: 10\n    count: 5\n  forwards:\n    local:\n      - bind: 127.0.0.1:8080\n        destination: 127.0.0.1:3000\n      - bind: \"[::1]:8443\"\n        destination: \"[::1]:443\"\n    remote:\n      - bind: 127.0.0.1:9000\n        destination: 127.0.0.1:3000\n    dynamic:\n      - bind: 127.0.0.1:1080\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        assert_eq!(spec.keepalive.interval, Some(Duration::from_secs(10)));
+        assert_eq!(spec.keepalive.max_missed, 5);
+        assert_eq!(
+            spec.forwards.local,
+            vec![
+                PortForwardSpec {
+                    bind_host: "127.0.0.1".into(),
+                    bind_port: 8080,
+                    destination_host: "127.0.0.1".into(),
+                    destination_port: 3000,
+                },
+                PortForwardSpec {
+                    bind_host: "::1".into(),
+                    bind_port: 8443,
+                    destination_host: "::1".into(),
+                    destination_port: 443,
+                },
+            ]
+        );
+        assert_eq!(spec.forwards.remote.len(), 1);
+        assert_eq!(
+            spec.forwards.dynamic,
+            vec![DynamicForwardSpec {
+                bind_host: "127.0.0.1".into(),
+                bind_port: 1080,
+            }]
+        );
+    }
+
+    #[test]
+    fn resolves_jump_hosts_through_profile_resolver() {
+        let bastion = ssh_profile(
+            "  host: bastion.example.com\n  port: 2200\n  username: jumpuser\n  auth:\n    method: private_key\n    private_key: ~/.ssh/id_bastion\n  known_hosts:\n    policy: strict\n    path: ~/.ssh/known_hosts_bastion\n",
+        );
+        let target = ssh_profile(
+            "  host: target.internal\n  port: 22\n  username: dev\n  auth:\n    method: agent\n  jump_hosts:\n    - id: bastion\n  forwards:\n    local:\n      - bind: 127.0.0.1:8080\n        destination: 127.0.0.1:3000\n",
+        );
+        let resolver = |id: &str| -> Result<Profile, String> {
+            if id == "bastion" {
+                Ok(bastion.clone())
+            } else {
+                Err(format!("profile '{id}' not found"))
+            }
+        };
+        let spec =
+            SshSpawnSpec::from_profile_with_resolver(&target, 80, 24, &resolver).unwrap();
+        assert_eq!(spec.jump_hosts.len(), 1);
+        assert_eq!(spec.jump_hosts[0].id, "bastion");
+        assert_eq!(spec.jump_hosts[0].endpoint.host, "bastion.example.com");
+        assert_eq!(spec.jump_hosts[0].endpoint.port, 2200);
+        assert_eq!(spec.jump_hosts[0].endpoint.username, "jumpuser");
+        assert_eq!(spec.jump_hosts[0].endpoint.known_hosts.policy, KnownHostsPolicy::Strict);
+
+        // Without a resolver the same profile fails clearly.
+        let err = SshSpawnSpec::from_profile(&target, 80, 24).unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+        assert!(err.to_string().contains("bastion"));
+
+        // Missing jump host profile.
+        let missing = ssh_profile(
+            "  host: target.internal\n  username: dev\n  auth:\n    method: agent\n  jump_hosts:\n    - id: nope\n",
+        );
+        let err =
+            SshSpawnSpec::from_profile_with_resolver(&missing, 80, 24, &resolver).unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+        assert!(err.to_string().contains("nope"));
+    }
+
+    #[test]
+    fn jump_host_cycle_and_depth_are_rejected() {
+        // Self-reference.
+        let self_ref = ssh_profile(
+            "  host: loop\n  username: dev\n  auth:\n    method: agent\n  jump_hosts:\n    - id: dev-server\n",
+        );
+        let resolver = |_: &str| Ok(self_ref.clone());
+        let err =
+            SshSpawnSpec::from_profile_with_resolver(&self_ref, 80, 24, &resolver).unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+        assert!(err.to_string().contains("cycle"));
+
+        // Chain deeper than MAX_JUMP_DEPTH.
+        let mut profiles: Vec<Profile> = Vec::new();
+        for i in 0..=(MAX_JUMP_DEPTH + 1) {
+            let yaml = format!(
+                "schema_version: 1\nid: hop{i}\nkind: terminal\nconnection:\n  type: ssh\n  host: h{i}\n  username: dev\n  auth:\n    method: agent\n  jump_hosts:\n    - id: hop{}\n",
+                i + 1
+            );
+            profiles.push(dotterm_profile::from_value(
+                dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "hop.yaml").unwrap().value,
+            ).unwrap());
+        }
+        let resolver_fn = |id: &str| -> Result<Profile, String> {
+            let idx: usize = id.strip_prefix("hop").unwrap().parse().unwrap();
+            if idx < profiles.len() {
+                Ok(profiles[idx].clone())
+            } else {
+                Err("out of range".into())
+            }
+        };
+        let err = SshSpawnSpec::from_profile_with_resolver(
+            &profiles[0],
+            80,
+            24,
+            &resolver_fn,
+        );
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn parses_agent_and_keyboard_interactive() {
+        let agent = SshSpawnSpec::from_profile(
+            &ssh_profile("  host: example.com\n  username: dev\n  auth:\n    method: agent\n"),
+            80,
+            24,
+        )
+        .unwrap();
+        assert_eq!(agent.auth, SshAuthSpec::Agent);
+
+        let ki = SshSpawnSpec::from_profile(
+            &ssh_profile(
+                "  host: example.com\n  username: dev\n  auth:\n    method: keyboardinteractive\n    password_secret: secret://ssh/dev-server/password\n",
+            ),
+            80,
+            24,
+        )
+        .unwrap();
+        assert_eq!(
+            ki.auth,
+            SshAuthSpec::KeyboardInteractive {
+                password_secret: Some("secret://ssh/dev-server/password".into())
+            }
+        );
+    }
+
+    #[test]
+    fn config_errors_are_explicit_and_do_not_leak_secrets() {
+        // Missing auth section.
+        let err = SshSpawnSpec::from_profile(
+            &ssh_profile("  host: example.com\n  username: dev\n"),
+            80,
+            24,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+
+        // Password auth without a secret reference.
+        let err = SshSpawnSpec::from_profile(
+            &ssh_profile("  host: example.com\n  username: dev\n  auth:\n    method: password\n"),
+            80,
+            24,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+
+        // Plaintext password is not a valid secret:// reference.
+        let err = SshSpawnSpec::from_profile(
+            &ssh_profile(
+                "  host: example.com\n  username: dev\n  auth:\n    method: password\n    password_secret: hunter2\n",
+            ),
+            80,
+            24,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+        assert!(!err.to_string().contains("hunter2"));
+
+        // Empty host, invalid port, zero timeout.
+        assert_eq!(
+            SshSpawnSpec::from_profile(&ssh_profile("  host: \" \"\n  username: dev\n  auth:\n    method: agent\n"), 80, 24)
+                .unwrap_err()
+                .code(),
+            "ssh_config_error"
+        );
+        assert_eq!(
+            SshSpawnSpec::from_profile(&ssh_profile("  host: example.com\n  port: 0\n  username: dev\n  auth:\n    method: agent\n"), 80, 24)
+                .unwrap_err()
+                .code(),
+            "ssh_config_error"
+        );
+        assert_eq!(
+            SshSpawnSpec::from_profile(
+                &ssh_profile("  host: example.com\n  username: dev\n  connect_timeout_seconds: 0\n  auth:\n    method: agent\n"),
+                80,
+                24
+            )
+            .unwrap_err()
+            .code(),
+            "ssh_config_error"
+        );
+
+        // private_key without a key path.
+        let err = SshSpawnSpec::from_profile(
+            &ssh_profile("  host: example.com\n  username: dev\n  auth:\n    method: privatekey\n"),
+            80,
+            24,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+
+        // Keepalive and forward validation errors.
+        for bad in [
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  keepalive:\n    interval_seconds: 0\n    count: 1\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  keepalive:\n    interval_seconds: 10\n    count: 0\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  forwards:\n    local:\n      - bind: 127.0.0.1\n        destination: 127.0.0.1:80\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  forwards:\n    remote:\n      - bind: 127.0.0.1:90\n        destination: 127.0.0.1:70000\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  forwards:\n    dynamic:\n      - bind: \"[::1:1080\"\n",
+        ] {
+            let err = SshSpawnSpec::from_profile(&ssh_profile(bad), 80, 24).unwrap_err();
+            assert_eq!(err.code(), "ssh_config_error", "input: {bad}");
+        }
+
+        // Passphrase secret must be secret:// and is never echoed.
+        let err = SshSpawnSpec::from_profile(
+            &ssh_profile(
+                "  host: example.com\n  username: dev\n  auth:\n    method: private_key\n    private_key: ~/.ssh/id_ed25519\n    passphrase_secret: correct-horse\n",
+            ),
+            80,
+            24,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "ssh_config_error");
+        assert!(!err.to_string().contains("correct-horse"));
+    }
+
+    #[test]
+    fn non_ssh_profile_is_rejected() {
+        let yaml = "schema_version: 1\nid: local\nkind: terminal\nconnection:\n  type: local\n";
+        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "local.yaml").unwrap();
+        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        assert!(matches!(
+            SshSpawnSpec::from_profile(&profile, 80, 24),
+            Err(AdapterError::NotSsh)
+        ));
+    }
+
+    #[test]
+    fn remote_cd_command_quotes_safely() {
+        assert_eq!(remote_cd_command(None), None);
+        assert_eq!(remote_cd_command(Some("  ")), None);
+        assert_eq!(remote_cd_command(Some("~")).as_deref(), Some("cd -- ~\r"));
+        assert_eq!(
+            remote_cd_command(Some("~/my dir")).as_deref(),
+            Some("cd -- ~/'my dir'\r")
+        );
+        assert_eq!(
+            remote_cd_command(Some("/srv/app")).as_deref(),
+            Some("cd -- '/srv/app'\r")
+        );
+        assert_eq!(
+            remote_cd_command(Some("/srv/it's; rm -rf /")).as_deref(),
+            Some("cd -- '/srv/it'\\''s; rm -rf /'\r")
+        );
+    }
+
+    #[test]
+    fn path_expansion() {
+        let home = home_dir().unwrap();
+        assert_eq!(expand_local_path("~").unwrap(), home);
+        assert_eq!(expand_local_path("~/x/y").unwrap(), home.join("x/y"));
+        assert_eq!(expand_local_path("/etc/ssh/known_hosts").unwrap(), PathBuf::from("/etc/ssh/known_hosts"));
+    }
+
+    #[test]
+    fn host_port_parsing() {
+        assert_eq!(parse_host_port("127.0.0.1:8080").unwrap(), ("127.0.0.1".into(), 8080));
+        assert_eq!(parse_host_port("[::1]:1080").unwrap(), ("::1".into(), 1080));
+        assert_eq!(parse_host_port("example.com:443").unwrap(), ("example.com".into(), 443));
+        assert!(parse_host_port("127.0.0.1").is_err());
+        assert!(parse_host_port("::1:1080").is_err());
+        assert!(parse_host_port("host:0").is_err());
+        assert!(parse_host_port("host:65536").is_err());
+        assert!(parse_host_port("[::1]").is_err());
+        assert!(parse_host_port("").is_err());
+    }
+}

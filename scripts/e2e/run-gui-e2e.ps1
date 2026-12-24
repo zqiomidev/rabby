@@ -1,0 +1,921 @@
+# Dotterm GUI end-to-end test (Windows, real window + real IPC + real PTY).
+#
+# Launches an isolated Core daemon and the real `dotterm-gui.exe`, drives the
+# GUI with real keyboard/mouse input (SendInput/keybd_event), and asserts the
+# results through Core/CLI (session focus, input/output, quick commands,
+# profile editing, tab switching/closing, workspace persistence) plus
+# screenshots saved for visual inspection.
+#
+# Usage:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -ArtifactDir target/gui-e2e
+#
+# Env:
+#   GUI_E2E_BIN_DIR  override binary dir (default: <repo>/target/debug)
+#   GUI_E2E_KEEP=1   keep temp profile/core logs on success
+
+param(
+  [string]$BinDir = "",
+  [string]$ArtifactDir = "",
+  [switch]$Keep
+)
+
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ([string]::IsNullOrWhiteSpace($BinDir)) {
+  if ($env:GUI_E2E_BIN_DIR) { $BinDir = $env:GUI_E2E_BIN_DIR } else { $BinDir = Join-Path $Root "target\debug" }
+}
+$Core = Join-Path $BinDir "dotterm-core.exe"
+$Cli = Join-Path $BinDir "dotterm.exe"
+$Gui = Join-Path $BinDir "dotterm-gui.exe"
+foreach ($bin in @($Core, $Cli, $Gui)) {
+  if (-not (Test-Path -LiteralPath $bin)) {
+    Write-Error "missing binary: $bin (build with: cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui)"
+    exit 2
+  }
+}
+
+if ([string]::IsNullOrWhiteSpace($ArtifactDir)) {
+  $ArtifactDir = Join-Path $Root "target\gui-e2e"
+}
+$ArtifactDir = [System.IO.Path]::GetFullPath($ArtifactDir)
+New-Item -ItemType Directory -Force -Path $ArtifactDir | Out-Null
+
+$Tmp = Join-Path $env:TEMP ("dotterm-gui-e2e-" + [System.Diagnostics.Process]::GetCurrentProcess().Id + "-" + (Get-Random))
+$Profiles = Join-Path $Tmp "profiles"
+$HomeDir = Join-Path $Tmp "home"
+$WorkDir = Join-Path $Tmp "work"
+New-Item -ItemType Directory -Force -Path $Profiles, $HomeDir, $WorkDir | Out-Null
+$WorkNative = $WorkDir -replace '\\', '/'
+$Socket = "dotterm-gui-e2e-" + $PID + "-" + (Get-Random)
+
+$script:CoreProc = $null
+$script:GuiProc = $null
+$script:Checks = 0
+$script:Failed = 0
+$script:ShotIndex = 0
+$script:ExitCode = 0
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class DottermGuiE2E {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extraInfo);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "VkKeyScanW")] public static extern short VkKeyScan(char ch);
+    [DllImport("imm32.dll")] public static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
+    [DllImport("imm32.dll")] public static extern bool ImmAssociateContextEx(IntPtr hWnd, IntPtr hIMC, uint flags);
+    [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public struct INPUT {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public ushort wVk;
+        [FieldOffset(10)] public ushort wScan;
+        [FieldOffset(12)] public uint dwFlags;
+        [FieldOffset(16)] public uint time;
+        [FieldOffset(24)] public IntPtr dwExtraInfo;
+    }
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    public static bool IsExtended(byte vk) {
+        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E;
+    }
+    public static void KeyDown(byte vk) {
+        uint flags = IsExtended(vk) ? 0x0001u : 0u;
+        keybd_event(vk, (byte)MapVirtualKey(vk, 0), flags, UIntPtr.Zero);
+    }
+    public static void KeyUp(byte vk) {
+        uint flags = (IsExtended(vk) ? 0x0001u : 0u) | 0x0002u;
+        keybd_event(vk, (byte)MapVirtualKey(vk, 0), flags, UIntPtr.Zero);
+    }
+    public static void KeyTap(byte vk) {
+        KeyDown(vk);
+        System.Threading.Thread.Sleep(25);
+        KeyUp(vk);
+        System.Threading.Thread.Sleep(25);
+    }
+    public static void Combo(byte[] mods, byte vk) {
+        foreach (var m in mods) { KeyDown(m); System.Threading.Thread.Sleep(15); }
+        KeyDown(vk);
+        System.Threading.Thread.Sleep(30);
+        KeyUp(vk);
+        for (int i = mods.Length - 1; i >= 0; i--) { KeyUp(mods[i]); System.Threading.Thread.Sleep(15); }
+    }
+    public static void UnicodeChar(char ch) {
+        var inputs = new INPUT[2];
+        inputs[0].type = 1;
+        inputs[0].wVk = 0;
+        inputs[0].wScan = ch;
+        inputs[0].dwFlags = 0x0004;
+        inputs[1].type = 1;
+        inputs[1].wVk = 0;
+        inputs[1].wScan = ch;
+        inputs[1].dwFlags = 0x0004 | 0x0002;
+        SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static void TapVk(ushort vk, bool extended) {
+        var inputs = new INPUT[2];
+        inputs[0].type = 1;
+        inputs[0].wVk = vk;
+        inputs[0].wScan = (ushort)MapVirtualKey(vk, 0);
+        inputs[0].dwFlags = extended ? 0x0001u : 0u;
+        inputs[1] = inputs[0];
+        inputs[1].dwFlags |= 0x0002u;
+        SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static void Mouse(uint flags) {
+        mouse_event(flags, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    // Real virtual-key typing (VK + shift) so terminal key handlers see
+    // proper keydown/keyup events (unlike unicode text injection).
+    public static void ForceForeground(IntPtr hWnd) {
+        // Bring our own test window to the top and steal foreground without
+        // relying on Windows' foreground-lock heuristics.
+        SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040); // TOPMOST|NOSIZE|NOSIZE? (NOSIZE=1, NOMOVE=2, SHOWWINDOW=0x40)
+        IntPtr fg = GetForegroundWindow();
+        uint pid = 0;
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out pid) : 0;
+        uint curThread = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != curThread) {
+            AttachThreadInput(curThread, fgThread, true);
+        }
+        // Alt tap unlocks SetForegroundWindow for background processes.
+        keybd_event(0x12, 0, 0, UIntPtr.Zero);
+        keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        ShowWindow(hWnd, 9);
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+        SetFocus(hWnd);
+        if (fgThread != 0 && fgThread != curThread) {
+            AttachThreadInput(curThread, fgThread, false);
+        }
+    }
+    public static void TypeText(string text) {
+        bool capsLock = (GetKeyState(0x14) & 1) != 0;
+        foreach (char ch in text) {
+            short mapped = VkKeyScan(ch);
+            if (mapped == -1) continue;
+            byte vk = (byte)(mapped & 0xff);
+            byte mods = (byte)((mapped >> 8) & 0xff);
+            bool shift = (mods & 1) != 0;
+            bool ctrl = (mods & 2) != 0;
+            bool alt = (mods & 4) != 0;
+            // CapsLock only inverts letter case; symbols keep their Shift state.
+            if (capsLock && vk >= 0x41 && vk <= 0x5A) { shift = !shift; }
+            if (shift) KeyDown(0x10);
+            if (ctrl) KeyDown(0x11);
+            if (alt) KeyDown(0x12);
+            KeyTap(vk);
+            if (alt) KeyUp(0x12);
+            if (ctrl) KeyUp(0x11);
+            if (shift) KeyUp(0x10);
+            System.Threading.Thread.Sleep(12);
+        }
+    }
+}
+"@
+
+function Cleanup {
+  if ($script:GuiProc -and -not $script:GuiProc.HasExited) {
+    Stop-Process -Id $script:GuiProc.Id -Force -ErrorAction SilentlyContinue
+  }
+  if ($script:CoreProc -and -not $script:CoreProc.HasExited) {
+    Stop-Process -Id $script:CoreProc.Id -Force -ErrorAction SilentlyContinue
+  }
+  Start-Sleep -Milliseconds 150
+  $keepTmp = $Keep -or ($env:GUI_E2E_KEEP -eq "1")
+  if ($keepTmp) {
+    Write-Host "kept temp dir: $Tmp"
+  } else {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $Tmp
+  }
+}
+
+function Pass([string]$msg) {
+  $script:Checks++
+  Write-Host "  ok: $msg"
+}
+function Fail([string]$msg) {
+  $script:Failed++
+  Write-Host "  FAIL: $msg" -ForegroundColor Red
+  throw "GUI E2E failure: $msg"
+}
+function Check([bool]$cond, [string]$msg) {
+  if ($cond) { Pass $msg } else { Fail $msg }
+}
+
+function Invoke-Cli([string[]]$CliArgs, [switch]$AllowFail) {
+  $out = & $Cli --socket $Socket @CliArgs 2>$null
+  $rc = $LASTEXITCODE
+  $text = ($out -join "`n")
+  if ($rc -ne 0 -and -not $AllowFail) {
+    throw "cli $($CliArgs -join ' ') failed (rc=$rc): $text"
+  }
+  if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+  try { return ($text | ConvertFrom-Json) } catch { return $text }
+}
+
+function Get-Sessions {
+  $r = Invoke-Cli @("session", "list")
+  return $r
+}
+function Wait-Until([scriptblock]$Cond, [int]$TimeoutMs = 12000, [string]$What = "condition") {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $value = & $Cond
+      if ($value) { return $value }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  Fail "timed out waiting for $What"
+}
+
+function Shot([string]$name) {
+  $script:ShotIndex++
+  $file = Join-Path $ArtifactDir ("{0:d2}-{1}.png" -f $script:ShotIndex, $name)
+  $w = $script:Width
+  $h = $script:Height
+  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($script:Left, $script:Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+  $g.Dispose()
+  $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  Write-Host "  screenshot: $file"
+}
+
+function Focus-Gui {
+  [DottermGuiE2E]::ForceForeground($script:Hwnd)
+  Start-Sleep -Milliseconds 300
+  # Click a harmless background point inside the window so the OS delivers
+  # subsequent keyboard input to the GPUI window.
+  [DottermGuiE2E]::SetCursorPos($script:Left + 1200, $script:Top + 250) | Out-Null
+  Start-Sleep -Milliseconds 80
+  [DottermGuiE2E]::Mouse(0x0002)
+  Start-Sleep -Milliseconds 40
+  [DottermGuiE2E]::Mouse(0x0004)
+  $fg2 = [IntPtr]::Zero
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 100
+    $fg2 = [DottermGuiE2E]::GetForegroundWindow()
+    if ($fg2 -eq $script:Hwnd) { break }
+    [DottermGuiE2E]::ForceForeground($script:Hwnd)
+  }
+  Start-Sleep -Milliseconds 400
+  Write-Host "  focus check: hwnd=$($script:Hwnd) foreground=$fg2 matched=$($fg2 -eq $script:Hwnd)"
+}
+
+function Disable-Ime {
+  # The test host may have a Chinese IME active; disable IME for the GUI window
+  # so injected virtual keys produce plain ASCII WM_CHAR text in the terminal.
+  [DottermGuiE2E]::ImmAssociateContextEx($script:Hwnd, [IntPtr]::Zero, 0) | Out-Null
+  [DottermGuiE2E]::ImmAssociateContext($script:Hwnd, [IntPtr]::Zero) | Out-Null
+  $usHkl = [DottermGuiE2E]::LoadKeyboardLayout("00000409", 1)
+  if ($usHkl -ne [IntPtr]::Zero) {
+    [DottermGuiE2E]::PostMessage($script:Hwnd, 0x0050, [IntPtr]::Zero, $usHkl) | Out-Null
+  }
+}
+
+function Start-GuiWindow {
+  Write-Host "[gui-e2e] starting GUI"
+  $script:GuiProc = Start-Process -FilePath $Gui -PassThru
+  $hwnd = [IntPtr]::Zero
+  $deadline = [DateTime]::UtcNow.AddSeconds(20)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $script:GuiProc.Refresh()
+    if ($script:GuiProc.HasExited) { Fail "GUI exited early with code $($script:GuiProc.ExitCode)" }
+    if ($script:GuiProc.MainWindowHandle -ne [IntPtr]::Zero) {
+      $hwnd = $script:GuiProc.MainWindowHandle
+      break
+    }
+    Start-Sleep -Milliseconds 120
+  }
+  if ($hwnd -eq [IntPtr]::Zero) { Fail "GUI main window did not appear" }
+  $script:Hwnd = $hwnd
+  # Let the first frame finish painting and mounting hitboxes/focus handles
+  # before injecting any input (debug builds may take >1s to render).
+  Start-Sleep -Milliseconds 3000
+  $client = New-Object DottermGuiE2E+RECT
+  [DottermGuiE2E]::GetClientRect($script:Hwnd, [ref]$client) | Out-Null
+  $origin = New-Object DottermGuiE2E+POINT
+  $origin.X = 0; $origin.Y = 0
+  [DottermGuiE2E]::ClientToScreen($script:Hwnd, [ref]$origin) | Out-Null
+  $script:Rect = $client
+  $script:Left = $origin.X
+  $script:Top = $origin.Y
+  $script:Width = $client.Right - $client.Left
+  $script:Height = $client.Bottom - $client.Top
+  Write-Host "[gui-e2e] client origin=$($origin.X),$($origin.Y) size=$($script:Width)x$($script:Height)"
+  Disable-Ime
+  Start-Sleep -Milliseconds 200
+  Focus-Gui
+  # Focusing/activating the window may re-associate the default IME; disable again.
+  Disable-Ime
+  Start-Sleep -Milliseconds 150
+}
+
+function Close-GuiWindow {
+  for ($attempt = 0; $attempt -lt 3; $attempt++) {
+    $script:GuiProc.Refresh()
+    if ($script:GuiProc.HasExited) { return $true }
+    Click-Rel ($script:Width - 23) 19
+    for ($i = 0; $i -lt 25; $i++) {
+      Start-Sleep -Milliseconds 100
+      $script:GuiProc.Refresh()
+      if ($script:GuiProc.HasExited) { return $true }
+    }
+  }
+  $script:GuiProc.Refresh()
+  return $script:GuiProc.HasExited
+}
+
+function Ensure-Foreground {
+  if ($script:Hwnd -ne [IntPtr]::Zero -and [DottermGuiE2E]::GetForegroundWindow() -ne $script:Hwnd) {
+    Write-Host "  refocusing GUI (foreground window changed)"
+    [DottermGuiE2E]::ForceForeground($script:Hwnd)
+    Start-Sleep -Milliseconds 250
+  }
+}
+function Key([byte]$vk) { Ensure-Foreground; [DottermGuiE2E]::KeyTap($vk) }
+function KeyExt([byte]$vk) {
+  Ensure-Foreground
+  [DottermGuiE2E]::TapVk([uint16]$vk, $true)
+  Start-Sleep -Milliseconds 40
+}
+function Combo([byte[]]$mods, [byte]$vk) {
+  Ensure-Foreground
+  [DottermGuiE2E]::Combo($mods, $vk)
+  [DottermGuiE2E]::KeyUp(0x11)
+  [DottermGuiE2E]::KeyUp(0x10)
+  [DottermGuiE2E]::KeyUp(0x12)
+  Start-Sleep -Milliseconds 40
+}
+function Release-Mods {
+  [DottermGuiE2E]::KeyUp(0x11)
+  [DottermGuiE2E]::KeyUp(0x10)
+  [DottermGuiE2E]::KeyUp(0x12)
+  Start-Sleep -Milliseconds 30
+}
+$VK = @{
+  Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Esc = 0x1B; Tab = 0x09; Backspace = 0x08
+  Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27
+}
+function Send-Text([string]$text) {
+  Ensure-Foreground
+  foreach ($ch in $text.ToCharArray()) {
+    [DottermGuiE2E]::UnicodeChar($ch)
+    Start-Sleep -Milliseconds 18
+  }
+  Start-Sleep -Milliseconds 80
+}
+function Type-Ascii([string]$text) {
+  Ensure-Foreground
+  [DottermGuiE2E]::TypeText($text)
+  Start-Sleep -Milliseconds 80
+}
+
+function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
+  Ensure-Foreground
+  [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
+  Start-Sleep -Milliseconds 160
+  if ($button -eq 0) {
+    [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0004)
+  } else {
+    [DottermGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0010)
+  }
+  Start-Sleep -Milliseconds 150
+}
+function DoubleClick-Rel([int]$x, [int]$y) {
+  Ensure-Foreground
+  [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
+  Start-Sleep -Milliseconds 80
+  for ($i = 0; $i -lt 2; $i++) {
+    [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 25; [DottermGuiE2E]::Mouse(0x0004)
+    Start-Sleep -Milliseconds 90
+  }
+  Start-Sleep -Milliseconds 250
+}
+function Drag-Rel([int]$x1, [int]$y1, [int]$x2, [int]$y2) {
+  Ensure-Foreground
+  [DottermGuiE2E]::SetCursorPos($script:Left + $x1, $script:Top + $y1) | Out-Null
+  Start-Sleep -Milliseconds 100
+  [DottermGuiE2E]::Mouse(0x0002)
+  Start-Sleep -Milliseconds 80
+  $steps = 12
+  for ($i = 1; $i -le $steps; $i++) {
+    $x = [int]($x1 + ($x2 - $x1) * $i / $steps)
+    $y = [int]($y1 + ($y2 - $y1) * $i / $steps)
+    [DottermGuiE2E]::SetCursorPos($script:Left + $x, $script:Top + $y) | Out-Null
+    Start-Sleep -Milliseconds 35
+  }
+  Start-Sleep -Milliseconds 100
+  [DottermGuiE2E]::Mouse(0x0004)
+  Start-Sleep -Milliseconds 300
+}
+
+function Write-Utf8NoBom([string]$path, [string]$text) {
+  [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Set-ClipboardText([string]$text) {
+  Set-Clipboard -Value $text
+  Start-Sleep -Milliseconds 80
+}
+
+try {
+  # -------------------------------------------------------------------------
+  # Fixtures
+  # -------------------------------------------------------------------------
+  $localYaml = @"
+schema_version: 1
+id: gui-local
+kind: terminal
+name: A GUI Local
+connection:
+  type: local
+  shell:
+    program: cmd.exe
+    args: ["/Q"]
+  cwd: '$WorkNative'
+quick_commands:
+  - id: chip
+    command: echo CHIP_RESULT_%Q%
+    name: Chip
+"@
+  $secondYaml = @"
+schema_version: 1
+id: gui-second
+kind: terminal
+name: B GUI Second
+connection:
+  type: local
+  shell:
+    program: cmd.exe
+    args: ["/Q"]
+  cwd: '$WorkNative'
+"@
+  Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $localYaml
+  Write-Utf8NoBom (Join-Path $Profiles "gui-second.yaml") $secondYaml
+  Write-Utf8NoBom (Join-Path $Profiles "global.yaml") "schema_version: 1`nid: global`nkind: global`nname: Global`nworkspace:`n  default_profile: gui-local`n"
+
+  $env:DOTTERM_SOCKET = $Socket
+  $env:HOME = $HomeDir
+  $env:USERPROFILE = $HomeDir
+  $env:DOTTERM_CORE = $Core
+
+  # -------------------------------------------------------------------------
+  # Start isolated Core + real GUI
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] starting isolated Core (socket $Socket)"
+  $coreOut = Join-Path $Tmp "core.out.log"
+  $coreErr = Join-Path $Tmp "core.err.log"
+  $script:CoreProc = Start-Process -FilePath $Core -ArgumentList @("--socket", $Socket, "--profile-dir", $Profiles, "--log-level", "info") -PassThru -RedirectStandardOutput $coreOut -RedirectStandardError $coreErr -WindowStyle Hidden
+  Wait-Until { (Test-Path $coreErr) -and ((Get-Content $coreErr -Raw -ErrorAction SilentlyContinue) -match "listening") } 15000 "Core listening" | Out-Null
+
+  Start-GuiWindow
+
+  # Top-bar geometry helpers: [tabs...] [+] [picker] ... [bottom] [sidebar] [gear] [win controls]
+  function Top-PlusX([int]$tabCount) { return $tabCount * 190 + 18 }
+  function Top-PickerX([int]$tabCount) { return $tabCount * 190 + 54 }
+  function Top-BottomToggleX { return $script:Width - 138 - 72 - 18 }
+  function Top-SidebarToggleX { return $script:Width - 138 - 36 - 18 }
+  function Top-GearX { return $script:Width - 138 - 18 }
+  $DefaultBottomH = 152
+  $DefaultSidebarW = 240
+
+  # -------------------------------------------------------------------------
+  # 1. Startup auto-opens the configured default terminal (gui-local)
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 1. startup auto-opens default terminal"
+  $startup = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 12000 "startup default session"
+  $sid1 = $startup.data[0].id
+  Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened configured default profile gui-local ($sid1)"
+  Check ($startup.focused_session_id -eq $sid1) "startup session is focused"
+  Start-Sleep -Milliseconds 700
+  Shot "startup-default"
+
+  # -------------------------------------------------------------------------
+  # 2. Real keyboard input to terminal -> output in Core snapshot
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 2. terminal keyboard input/output"
+  Release-Mods
+  Disable-Ime
+  Start-Sleep -Milliseconds 80
+  $ctrlState = [DottermGuiE2E]::GetAsyncKeyState(0x11)
+  Write-Host ("  modifier state before typing: ctrl=0x{0:X4} shift=0x{1:X4} alt=0x{2:X4}" -f $ctrlState, [DottermGuiE2E]::GetAsyncKeyState(0x10), [DottermGuiE2E]::GetAsyncKeyState(0x12))
+  Type-Ascii "set G=OKWIN"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 350
+  Type-Ascii "echo %G%_9f3a"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 400
+  Shot "terminal-typed"
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", "OKWIN_9f3a", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
+  } 12000 "GUI keyboard output OKWIN_9f3a" | Out-Null
+  Pass "GUI keyboard input reached session and output rendered"
+  Shot "terminal-output"
+
+  # -------------------------------------------------------------------------
+  # 3. Bottom command bar: Ctrl+L focus, Enter sends
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 3. command bar send"
+  Combo @($VK.Ctrl) ([byte][char]'L')
+  Start-Sleep -Milliseconds 300
+  Send-Text "set C=CMDBAR"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 400
+  Send-Text "echo %C%_77ab"
+  Key $VK.Enter
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", "CMDBAR_77ab", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "command bar output CMDBAR_77ab" | Out-Null
+  Pass "command bar sends command to focused session"
+  Shot "command-bar"
+
+  # -------------------------------------------------------------------------
+  # 3b. Command history (Up/Down), resend with Enter, Esc hides, Ctrl+L reopens
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 3b. command history + hints + Esc close"
+  Combo @($VK.Ctrl) ([byte][char]'L')
+  Start-Sleep -Milliseconds 250
+  KeyExt $VK.Up
+  Start-Sleep -Milliseconds 220
+  KeyExt $VK.Up
+  Start-Sleep -Milliseconds 220
+  KeyExt $VK.Down
+  Start-Sleep -Milliseconds 280
+  Shot "history-recall"
+  Key $VK.Enter
+  Wait-Until {
+    $snap = Invoke-Cli @("session", "snapshot", $sid1)
+    $matches = ([regex]::Matches($snap.data.text, "CMDBAR_77ab")).Count
+    if ($matches -ge 2) { $true } else { $false }
+  } 10000 "history recall + Enter resend ran again" | Out-Null
+  Pass "Up/Down history recall and Enter resend work"
+  Shot "command-history"
+
+  Send-Text "set Q=CHIP"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 350
+  # Esc closes (hides) the bottom bar and persists bottom_bar_hidden=true.
+  Key $VK.Esc
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "bottom_bar_hidden:\s*true") { $p } else { $null }
+  } 5000 "Esc hides bottom bar"
+  Pass "Esc hides the bottom command bar and persists it"
+  Shot "bottom-hidden-esc"
+  Combo @($VK.Ctrl) ([byte][char]'L')
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "bottom_bar_hidden:\s*false") { $p } else { $null }
+  } 5000 "Ctrl+L reopens bottom bar"
+  Pass "Ctrl+L reopens the bottom bar and focuses input"
+  Start-Sleep -Milliseconds 250
+  Shot "bottom-reopened"
+
+  # -------------------------------------------------------------------------
+  # 4. Quick command chip: direct click sends immediately
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 4. quick command chip direct send"
+  $snapBefore = Invoke-Cli @("session", "snapshot", $sid1)
+  Check (-not ($snapBefore.data.text -match "CHIP_RESULT_CHIP")) "chip marker absent before click"
+  # bottom bar default 152px (inside main column): quick row center y = height - 152 + 5 + 16
+  Click-Rel ($DefaultSidebarW + 36) ($script:Height - $DefaultBottomH + 21)
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", "CHIP_RESULT_CHIP", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "quick chip output CHIP_RESULT_CHIP" | Out-Null
+  Pass "quick command chip click sent command directly"
+  Shot "quick-chip"
+
+  # -------------------------------------------------------------------------
+  # 5. Workspace toggles + persistence (bottom bar / sidebar)
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 5. workspace toggles + hint strip"
+  # Topbar: bottom toggle sits left of the config gear; sidebar toggle is far left.
+  Click-Rel (Top-BottomToggleX) 19
+  Start-Sleep -Milliseconds 600
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "bottom_bar_hidden:\s*true") { $p } else { $null }
+  } 5000 "bottom_bar_hidden persisted"
+  Pass "bottom bar hidden persisted to global.yaml"
+  Shot "bottom-hidden"
+  Click-Rel (Top-BottomToggleX) 19
+  Start-Sleep -Milliseconds 500
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "bottom_bar_hidden:\s*false") { $p } else { $null }
+  } 5000 "bottom_bar_hidden false"
+  Pass "bottom bar restored persisted to global.yaml"
+
+  Click-Rel (Top-SidebarToggleX) 19   # sidebar toggle next to config on the right
+  Start-Sleep -Milliseconds 600
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "sidebar_collapsed:\s*true") { $p } else { $null }
+  } 5000 "sidebar_collapsed persisted"
+  Pass "sidebar hidden persisted to global.yaml"
+  Shot "sidebar-hidden"
+  Click-Rel (Top-SidebarToggleX) 19
+  Start-Sleep -Milliseconds 500
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "sidebar_collapsed:\s*false") { $p } else { $null }
+  } 5000 "sidebar_collapsed false"
+  Pass "sidebar restored persisted to global.yaml"
+
+  # Drag-resize sidebar (240 -> ~304) and bottom bar (152 -> ~240), then
+  # double-click each resizer to restore the defaults.
+  Write-Host "[gui-e2e] 5b. sidebar/bottom drag resize"
+  Drag-Rel $DefaultSidebarW 400 304 400
+  $sidebarW = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "sidebar_width:\s*(\d+)") {
+      $w = [int]$Matches[1]
+      if ($w -ge 280) { $w } else { $null }
+    } else { $null }
+  } 5000 "sidebar_width drag persisted"
+  Pass "sidebar drag resize persisted (width=$sidebarW)"
+  Shot "sidebar-resized"
+  DoubleClick-Rel ($sidebarW - 2) 400
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "sidebar_width:\s*240\b") { $p } else { $null }
+  } 5000 "sidebar_width reset"
+  Pass "sidebar double-click resizer restored default width"
+
+  Drag-Rel 700 ($script:Height - $DefaultBottomH + 2) 700 ($script:Height - 240)
+  $bottomH = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "bottom_bar_height:\s*(\d+)") {
+      $h = [int]$Matches[1]
+      if ($h -ge 190) { $h } else { $null }
+    } else { $null }
+  } 5000 "bottom_bar_height drag persisted"
+  Pass "bottom bar drag resize persisted (height=$bottomH)"
+  Shot "bottom-resized"
+  DoubleClick-Rel 700 ($script:Height - $bottomH + 2)
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "bottom_bar_height:\s*152\b") { $p } else { $null }
+  } 5000 "bottom_bar_height reset"
+  Pass "bottom bar double-click resizer restored default height (152)"
+
+  # -------------------------------------------------------------------------
+  # 6. Open second session, switch tabs -> Core focus follows GUI active tab
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 6. top-bar + new default, picker button, second session + tab focus"
+  # `+` creates a new terminal using the default profile (gui-local).
+  Click-Rel (Top-PlusX 1) 19
+  $plusSessions = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 2) { $s } else { $null } } 10000 "plus opened default terminal"
+  $sidPlus = ($plusSessions.data | Where-Object { $_.id -ne $sid1 } | Select-Object -First 1).id
+  Check ([bool]$sidPlus) "+ button opened a new default terminal ($sidPlus)"
+  $plusProfile = ($plusSessions.data | Where-Object { $_.id -eq $sidPlus }).profile_id
+  Check ($plusProfile -eq "gui-local") "+ button used configured default profile gui-local"
+  Check ($plusSessions.focused_session_id -eq $sidPlus) "+ session became focus"
+  Combo @($VK.Ctrl) ([byte][char]'W')
+  $afterPlusClose = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 1) { $s } else { $null } } 8000 "closing + session"
+  Check ($afterPlusClose.focused_session_id -eq $sid1) "closing + session falls back to startup session"
+  Start-Sleep -Milliseconds 300
+
+  # The browsers button next to + opens the quick Profile selector.
+  Click-Rel (Top-PickerX 1) 19
+  Start-Sleep -Milliseconds 600
+  Shot "picker-open"
+  Send-Text "gui-second"
+  Start-Sleep -Milliseconds 300
+  Shot "picker-filtered"
+  Key $VK.Enter
+  $sessions2 = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 2) { $s } else { $null } } 12000 "second session"
+  $sid2 = ($sessions2.data | Where-Object { $_.id -ne $sid1 } | Select-Object -First 1).id
+  Check ([bool]$sid2) "picker opened second session $sid2"
+  Check ($sessions2.focused_session_id -eq $sid2) "second session became focus"
+  Start-Sleep -Milliseconds 600
+  Shot "two-tabs"
+
+  Combo @($VK.Ctrl) ([byte][char]'1')
+  Start-Sleep -Milliseconds 500
+  $after1 = Get-Sessions
+  Check ($after1.focused_session_id -eq $sid1) "Ctrl+1 switch makes first tab Core focus"
+  Combo @($VK.Ctrl) ([byte][char]'2')
+  Start-Sleep -Milliseconds 500
+  $after2 = Get-Sessions
+  Check ($after2.focused_session_id -eq $sid2) "Ctrl+2 switch makes second tab Core focus"
+  Shot "tab2-active"
+
+  # command bar sends to focused tab 2 only
+  Combo @($VK.Ctrl) ([byte][char]'L')
+  Start-Sleep -Milliseconds 250
+  Send-Text "set T=TAB2M"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 350
+  Send-Text "echo %T%_99"
+  Key $VK.Enter
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sid2, "--text", "TAB2M_99", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "tab2 focused output" | Out-Null
+  $snap1 = Invoke-Cli @("session", "snapshot", $sid1)
+  Check (-not ($snap1.data.text -match "TAB2M_99")) "focused tab input did not leak to other tab"
+  Pass "input/output routed to active tab $sid2 only"
+
+  # -------------------------------------------------------------------------
+  # 7. Profile editor: context-menu Edit (row 2), edit YAML, Ctrl+S save
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 7. profile edit + save"
+  # Right click row 2 ("A GUI Local" = gui-local) -> 编辑 opens its editor.
+  Click-Rel 120 97 1
+  Start-Sleep -Milliseconds 300
+  Click-Rel 190 187
+  Start-Sleep -Milliseconds 900
+  Shot "editor-open"
+  $beforeEdit = Invoke-Cli @("profile", "show", "gui-local")
+  $revBefore = [int]$beforeEdit.data.revision
+  # Select all + paste edited YAML (changes name only)
+  $edited = $localYaml -replace "name: A GUI Local", "name: A GUI Local Edited"
+  Set-ClipboardText $edited
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 200
+  Combo @($VK.Ctrl) ([byte][char]'V')
+  Start-Sleep -Milliseconds 700
+  Shot "editor-edited"
+  Combo @($VK.Ctrl) ([byte][char]'S')
+  $afterEdit = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "gui-local")
+    if ([int]$p.data.revision -gt $revBefore -and $p.data.content -match "A GUI Local Edited") { $p } else { $null }
+  } 8000 "profile saved from GUI editor"
+  Check ($afterEdit.data.content -match "A GUI Local Edited") "GUI editor saved edited YAML through Core"
+  $validated = Invoke-Cli @("profile", "validate", "gui-local")
+  Check ($validated.data.Count -eq 0) "edited profile validates cleanly"
+  Shot "editor-saved"
+  # close editor (back to terminal)
+  Combo @($VK.Ctrl) ([byte][char]'W')
+  Start-Sleep -Milliseconds 500
+  Shot "editor-closed"
+
+  # -------------------------------------------------------------------------
+  # 8. Close tabs: Ctrl+W closes active, Core focus falls back; last close clears
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 8. close sessions"
+  # make tab 1 (gui-local) active, then close it with Ctrl+W
+  Combo @($VK.Ctrl) ([byte][char]'1')
+  Start-Sleep -Milliseconds 400
+  Combo @($VK.Ctrl) ([byte][char]'W')
+  $afterClose1 = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 1) { $s } else { $null } } 8000 "one session after close"
+  $remaining = $afterClose1.data[0].id
+  Check ($remaining -eq $sid2) "Ctrl+W closed active tab ($sid1)"
+  Check ($afterClose1.focused_session_id -eq $remaining) "focus fell back to remaining session $remaining"
+  Shot "one-tab"
+  Combo @($VK.Ctrl) ([byte][char]'W')
+  $afterClose2 = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "no sessions after closing last"
+  Check ($afterClose2.focused_session_id -eq $null) "focus cleared after closing last session"
+  Shot "empty-after-close"
+
+  # -------------------------------------------------------------------------
+  # 8b. Sidebar single click connects the profile (deferred click)
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 8b. sidebar single-click connect"
+  Click-Rel 120 133
+  $sidebarOpened = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 8000 "session via sidebar single click"
+  $sidebarSid = $sidebarOpened.data[0].id
+  Check ($sidebarOpened.data[0].profile_id -eq "gui-second") "sidebar single click opened gui-second ($sidebarSid)"
+  Check ($sidebarOpened.focused_session_id -eq $sidebarSid) "sidebar-opened session is focused"
+  Start-Sleep -Milliseconds 300
+  Shot "sidebar-opened"
+  Combo @($VK.Ctrl) ([byte][char]'W')
+  $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "sidebar session closed"
+  Pass "sidebar-opened session closed with Ctrl+W"
+
+  # -------------------------------------------------------------------------
+  # 8c. Context menu: set gui-second as default terminal, then new-tab shortcut
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 8c. set default terminal from context menu"
+  Click-Rel 120 133 1
+  Start-Sleep -Milliseconds 500
+  Shot "context-menu"
+  # Menu rows: Connect / Edit / Duplicate / 收藏 / 设为默认终端.
+  Click-Rel 190 315
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "default_profile:\s*gui-second") { $p } else { $null }
+  } 5000 "default_profile gui-second persisted"
+  Pass "context menu set gui-second as default terminal"
+  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'T')
+  $shortcutOpened = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 10000 "new tab shortcut opened default profile"
+  Check ($shortcutOpened.data[0].profile_id -eq "gui-second") "Ctrl+Shift+T opened configured default profile gui-second"
+  Combo @($VK.Ctrl) ([byte][char]'W')
+  $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "closed default-test session"
+
+  # -------------------------------------------------------------------------
+  # 9. Record open sessions, reattach on GUI restart, restore after Core restart
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 9. persist open sessions + restore/reconnect"
+  Click-Rel 120 97
+  $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 8000 "open gui-local for restore"
+  Click-Rel 120 133
+  $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 2) { $s } else { $null } } 8000 "open gui-second for restore"
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match 'open_profiles:\s*\["gui-local",\s*"gui-second"\]') { $p } else { $null }
+  } 5000 "open_profiles persisted"
+  Pass "open session profiles recorded to global.yaml"
+  Shot "two-sessions-open"
+
+  # Close the GUI window; Core keeps the sessions alive.
+  $exited = Close-GuiWindow
+  Check $exited "custom caption close button exits GUI (sessions recorded)"
+  $script:CoreProc.Refresh()
+  Check (-not $script:CoreProc.HasExited) "Core keeps running after GUI exits"
+  Start-Sleep -Milliseconds 300
+
+  # Relaunch GUI while Core still has the sessions: must adopt, not duplicate.
+  Start-GuiWindow
+  $attached = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 2) { $s } else { $null } } 15000 "reattached sessions after GUI restart"
+  Start-Sleep -Milliseconds 1200
+  $attached2 = Get-Sessions
+  Check ($attached2.data.Count -eq 2) "GUI restart attached to the 2 existing Core sessions (no duplicates)"
+  $profilesAttached = @($attached2.data | ForEach-Object { $_.profile_id } | Sort-Object)
+  Check (($profilesAttached -join ",") -eq "gui-local,gui-second") "reattached sessions are gui-local + gui-second"
+  Shot "gui-restart-attached"
+  $exited = Close-GuiWindow
+  Check $exited "custom caption close button exits GUI (before Core restart)"
+  Start-Sleep -Milliseconds 300
+
+  # Restart Core from scratch: the GUI must reconnect and reopen recorded sessions.
+  Write-Host "[gui-e2e] 9b. restart Core and restore sessions"
+  if ($script:CoreProc -and -not $script:CoreProc.HasExited) {
+    Stop-Process -Id $script:CoreProc.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+  }
+  $coreErr2 = Join-Path $Tmp "core2.err.log"
+  $coreOut2 = Join-Path $Tmp "core2.out.log"
+  $script:CoreProc = Start-Process -FilePath $Core -ArgumentList @("--socket", $Socket, "--profile-dir", $Profiles, "--log-level", "info") -PassThru -RedirectStandardOutput $coreOut2 -RedirectStandardError $coreErr2 -WindowStyle Hidden
+  Wait-Until { (Test-Path $coreErr2) -and ((Get-Content $coreErr2 -Raw -ErrorAction SilentlyContinue) -match "listening") } 15000 "fresh Core listening" | Out-Null
+  Start-GuiWindow
+  $restored = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 2) { $s } else { $null } } 20000 "sessions restored after Core restart"
+  Start-Sleep -Milliseconds 1000
+  $restored2 = Get-Sessions
+  Check ($restored2.data.Count -eq 2) "GUI reopened the 2 recorded sessions after Core restart"
+  $profilesRestored = @($restored2.data | ForEach-Object { $_.profile_id } | Sort-Object)
+  Check (($profilesRestored -join ",") -eq "gui-local,gui-second") "restored sessions are gui-local + gui-second"
+  Check ([bool]$restored2.focused_session_id) "restored sessions have a focused session"
+  Shot "restored-after-core-restart"
+
+  # 10. Final process state + custom close button
+  Write-Host "[gui-e2e] 10. final process state + custom close button"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "GUI process still alive after full interaction chain"
+  $script:CoreProc.Refresh()
+  Check (-not $script:CoreProc.HasExited) "Core process still alive"
+  $exited = Close-GuiWindow
+  Check $exited "custom caption close button exits GUI"
+  Start-Sleep -Milliseconds 300
+  $script:CoreProc.Refresh()
+  Check (-not $script:CoreProc.HasExited) "Core keeps running after GUI exits"
+
+  Write-Host "GUI E2E PASSED ($($script:Checks) checks; screenshots: $ArtifactDir)"
+  $script:ExitCode = 0
+}
+catch {
+  Write-Host "GUI E2E FAILED: $_" -ForegroundColor Red
+  if ($script:CoreProc -and (Test-Path (Join-Path $Tmp "core.err.log"))) {
+    Write-Host "--- core log tail ---"
+    Get-Content (Join-Path $Tmp "core.err.log") -Tail 30 -ErrorAction SilentlyContinue | Write-Host
+  }
+  $script:ExitCode = 1
+}
+finally {
+  Cleanup
+}
+exit $script:ExitCode

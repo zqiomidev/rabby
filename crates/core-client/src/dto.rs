@@ -1,0 +1,173 @@
+//! Result DTOs shared by CLI and MCP Server adapters.
+
+use dotterm_protocol::{
+    ConnectionType, Diagnostic, ProfileDocument, ProfileSummary, SessionInfo, SessionState,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::snapshot::SessionSnapshotPayload;
+
+/// `system.status` result (Core handshake + status).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemStatus {
+    pub version: String,
+    pub uptime_seconds: u64,
+    pub session_count: usize,
+    pub protocol_version: u32,
+    pub capabilities: Vec<String>,
+}
+
+/// `profile.list` result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileListResult {
+    pub profiles: Vec<ProfileSummary>,
+}
+
+/// `profile.show` result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileShowResult {
+    pub profile: ProfileDocument,
+}
+
+/// `profile.validate` result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileValidateResult {
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// `profile.save` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileSaveResult {
+    pub saved: bool,
+    pub id: String,
+    pub revision: u64,
+}
+
+/// `session.open` result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionOpenResult {
+    pub session_id: String,
+    pub profile_id: String,
+    pub state: SessionState,
+    pub connection_type: ConnectionType,
+    pub profile_revision: u64,
+}
+
+impl From<SessionInfo> for SessionOpenResult {
+    fn from(info: SessionInfo) -> Self {
+        Self {
+            session_id: info.id,
+            profile_id: info.profile_id,
+            state: info.state,
+            connection_type: info.connection_type,
+            profile_revision: info.profile_revision,
+        }
+    }
+}
+
+/// `session.focus` result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionFocusResult {
+    pub focused: bool,
+    pub session_id: Option<String>,
+    pub session: Option<SessionInfo>,
+}
+
+/// `session.list` result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionListResult {
+    pub sessions: Vec<SessionInfo>,
+    /// Core's currently focused session, if any.
+    #[serde(default)]
+    pub focused_session_id: Option<String>,
+}
+
+/// `session.close` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCloseResult {
+    pub closed: bool,
+    pub session_id: String,
+}
+
+/// `session.input` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInputResult {
+    pub sent: bool,
+    pub session_id: String,
+    pub target: String,
+    pub bytes: usize,
+    pub source: String,
+}
+
+/// `session.resize` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionResizeResult {
+    pub resized: bool,
+    pub session_id: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub pixel_width: u16,
+    pub pixel_height: u16,
+}
+
+/// `session.snapshot` result (same shape for text and json formats).
+pub type SessionSnapshotResult = SessionSnapshotPayload;
+
+/// `session.wait` match result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitMatch {
+    pub matched: bool,
+    pub session_id: String,
+    pub seq: u64,
+    pub revision: u64,
+    pub text: String,
+}
+
+/// `command.run` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandRunResult {
+    pub sent: bool,
+    pub profile_id: String,
+    pub command_id: String,
+    pub target: String,
+    pub source: String,
+}
+
+/// Stable wire name for a [`dotterm_protocol::ClientSource`] (`gui`/`cli`/`mcp`).
+pub fn source_name(source: dotterm_protocol::ClientSource) -> &'static str {
+    match source {
+        dotterm_protocol::ClientSource::Gui => "gui",
+        dotterm_protocol::ClientSource::Cli => "cli",
+        dotterm_protocol::ClientSource::Mcp => "mcp",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_names_are_lowercase() {
+        assert_eq!(source_name(dotterm_protocol::ClientSource::Gui), "gui");
+        assert_eq!(source_name(dotterm_protocol::ClientSource::Cli), "cli");
+        assert_eq!(source_name(dotterm_protocol::ClientSource::Mcp), "mcp");
+    }
+
+    #[test]
+    fn session_open_result_flattens_protocol_session_info() {
+        let info = SessionInfo {
+            id: "s1".into(),
+            profile_id: "p".into(),
+            state: SessionState::Connected,
+            connection_type: ConnectionType::Local,
+            profile_revision: 3,
+        };
+        let result: SessionOpenResult = info.into();
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["session_id"], "s1");
+        assert_eq!(value["profile_id"], "p");
+        assert_eq!(value["state"], "Connected");
+        assert_eq!(value["connection_type"], "local");
+        assert_eq!(value["profile_revision"], 3);
+    }
+}

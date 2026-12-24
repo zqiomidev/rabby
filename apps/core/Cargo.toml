@@ -1,0 +1,48 @@
+[package]
+name = "dotterm-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+dotterm-ipc.workspace = true
+dotterm-protocol.workspace = true
+dotterm-profile.workspace = true
+dotterm-profile-store.workspace = true
+dotterm-secrets.workspace = true
+dotterm-session.workspace = true
+dotterm-adapter-pty.workspace = true
+dotterm-adapter-ssh.workspace = true
+dotterm-adapter-serial = { path = "../../crates/adapter-serial" }
+dotterm-adapter-telnet = { path = "../../crates/adapter-telnet" }
+dotterm-adapter-wsl = { path = "../../crates/adapter-wsl" }
+dotterm-logging = { path = "../../crates/logging" }
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+fs2.workspace = true
+serde_json.workspace = true
+base64 = "0.21"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

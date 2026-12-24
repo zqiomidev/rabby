@@ -1,0 +1,649 @@
+//! Pure parsing and conservative patching of the `global` Profile's GUI
+//! settings (`app.*`, `workspace.*`, `status_bar.fields`).
+//!
+//! Patching edits only the affected lines so comments and unrelated sections
+//! survive round-trips. Nothing here performs IO or touches GPUI, so it is
+//! unit-tested without the `gpu` feature.
+
+use serde_yaml::Value;
+use dotterm_ui_kit::{WorkspaceLayout, layout};
+
+pub const DEFAULT_UI_FONT: &str = ".SystemUIFont";
+pub const DEFAULT_MONO_FONT: &str = "JetBrains Mono";
+pub const DEFAULT_MONO_FALLBACKS: &[&str] = &["Cascadia Code", "Consolas", "Courier New"];
+pub const DEFAULT_CJK_FALLBACKS: &[&str] = &[
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "Noto Sans CJK SC",
+    "PingFang SC",
+    "SimSun",
+];
+
+/// GUI-side view of `global.yaml`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuiSettings {
+    pub theme: Option<String>,
+    pub layout: WorkspaceLayout,
+    pub restore_layout: bool,
+    pub ui_font: String,
+    pub mono_font: String,
+    pub cjk_fallback: Vec<String>,
+    pub ui_size: f32,
+    pub mono_size: f32,
+    pub line_height: f32,
+    pub ligatures: bool,
+    pub status_bar_fields: Vec<String>,
+    /// Highlight rules from `logging.highlights` (docs/13 §5). Parsed once per
+    /// global document load; invalid entries are skipped here and reported by
+    /// Core Profile diagnostics.
+    pub highlights: Vec<dotterm_logging::HighlightRule>,
+    /// `keymap.bindings` entries from the global Profile (`action`, `keys`).
+    pub keymap_bindings: Vec<(String, String)>,
+}
+
+impl Default for GuiSettings {
+    fn default() -> Self {
+        Self {
+            theme: None,
+            layout: WorkspaceLayout::default(),
+            restore_layout: true,
+            ui_font: DEFAULT_UI_FONT.to_string(),
+            mono_font: DEFAULT_MONO_FONT.to_string(),
+            cjk_fallback: DEFAULT_CJK_FALLBACKS.iter().map(|s| s.to_string()).collect(),
+            ui_size: 13.0,
+            mono_size: 13.0,
+            line_height: 1.25,
+            ligatures: true,
+            status_bar_fields: Vec::new(),
+            highlights: Vec::new(),
+            keymap_bindings: Vec::new(),
+        }
+    }
+}
+
+impl GuiSettings {
+    /// Terminal font family chain: configured mono font first, then CJK /
+    /// symbol fallbacks (deduplicated, empty names dropped).
+    pub fn terminal_font_fallbacks(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for name in DEFAULT_MONO_FALLBACKS
+            .iter()
+            .map(|s| s.to_string())
+            .chain(self.cjk_fallback.iter().cloned())
+            .chain(["Segoe UI Emoji".to_string(), "Segoe UI Symbol".to_string()])
+        {
+            if !name.is_empty() && name != self.mono_font && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
+    }
+}
+
+/// Per-Profile `appearance` override (`docs/04` §8).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Appearance {
+    pub theme: Option<String>,
+    pub font_family: Option<String>,
+    pub font_size: Option<f32>,
+    pub line_height: Option<f32>,
+}
+
+/// Parse the `global` Profile document.
+pub fn parse_global_settings(yaml: &str) -> GuiSettings {
+    let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
+        return GuiSettings::default();
+    };
+    let mut settings = GuiSettings::default();
+
+    let app = value.get("app");
+    settings.theme = app
+        .and_then(|a| a.get("theme"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(font) = app.and_then(|a| a.get("font")) {
+        if let Some(ui) = font.get("ui").and_then(Value::as_str) {
+            if !ui.is_empty() {
+                settings.ui_font = ui.to_string();
+            }
+        }
+        if let Some(mono) = font.get("mono").and_then(Value::as_str) {
+            if !mono.is_empty() {
+                settings.mono_font = mono.to_string();
+            }
+        }
+        if let Some(list) = font.get("cjk_fallback").and_then(Value::as_sequence) {
+            let parsed: Vec<String> = list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !parsed.is_empty() {
+                settings.cjk_fallback = parsed;
+            }
+        }
+        if let Some(size) = font.get("ui_size").and_then(Value::as_f64) {
+            if (8.0..=32.0).contains(&size) {
+                settings.ui_size = size as f32;
+            }
+        }
+        if let Some(size) = font.get("mono_size").and_then(Value::as_f64) {
+            if (6.0..=48.0).contains(&size) {
+                settings.mono_size = size as f32;
+            }
+        }
+        if let Some(lh) = font.get("line_height").and_then(Value::as_f64) {
+            if (0.8..=2.5).contains(&lh) {
+                settings.line_height = lh as f32;
+            }
+        }
+        if let Some(ligatures) = font.get("ligatures").and_then(Value::as_bool) {
+            settings.ligatures = ligatures;
+        }
+    }
+
+    if let Some(ws) = value.get("workspace") {
+        if let Some(w) = ws.get("sidebar_width").and_then(Value::as_u64) {
+            settings.layout.sidebar_width = WorkspaceLayout::clamp_sidebar(w as u32);
+        }
+        if let Some(c) = ws.get("sidebar_collapsed").and_then(Value::as_bool) {
+            settings.layout.sidebar_collapsed = c;
+        }
+        if let Some(h) = ws.get("bottom_bar_height").and_then(Value::as_u64) {
+            settings.layout.bottom_bar_height = WorkspaceLayout::clamp_bottom_bar(h as u32);
+        }
+        if let Some(hidden) = ws.get("bottom_bar_hidden").and_then(Value::as_bool) {
+            settings.layout.bottom_bar_hidden = hidden;
+        }
+        if let Some(profile) = ws
+            .get("default_profile")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            settings.layout.default_profile = Some(profile.to_string());
+        }
+        if let Some(list) = ws.get("open_profiles").and_then(Value::as_sequence) {
+            settings.layout.open_profiles = list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(r) = ws.get("restore_layout").and_then(Value::as_bool) {
+            settings.restore_layout = r;
+        }
+        // `restore_layout: false` means: keep app settings but start from
+        // default sidebar/bottom-bar geometry instead of the last saved sizes.
+        // The default terminal and open-session list are not geometry, so they
+        // are preserved.
+        if !settings.restore_layout {
+            let default_profile = settings.layout.default_profile.clone();
+            let open_profiles = settings.layout.open_profiles.clone();
+            settings.layout = WorkspaceLayout {
+                default_profile,
+                open_profiles,
+                ..Default::default()
+            };
+        }
+    }
+
+    if let Some(fields) = value
+        .get("status_bar")
+        .and_then(|s| s.get("fields"))
+        .and_then(Value::as_sequence)
+    {
+        settings.status_bar_fields = fields
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+    }
+    settings.highlights = parse_highlights_value(
+        value.get("logging").and_then(|logging| logging.get("highlights")),
+    );
+    if let Some(bindings) = value
+        .get("keymap")
+        .and_then(|k| k.get("bindings"))
+        .and_then(Value::as_sequence)
+    {
+        settings.keymap_bindings = bindings
+            .iter()
+            .filter_map(|item| {
+                let action = item.get("action").and_then(Value::as_str)?.trim();
+                let keys = item.get("keys").and_then(Value::as_str)?.trim();
+                if action.is_empty() || keys.is_empty() {
+                    return None;
+                }
+                Some((action.to_string(), keys.to_string()))
+            })
+            .collect();
+    }
+    settings
+}
+
+fn parse_highlights_value(value: Option<&Value>) -> Vec<dotterm_logging::HighlightRule> {
+    let Some(items) = value.and_then(Value::as_sequence) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| serde_yaml::from_value::<dotterm_logging::HighlightRule>(item.clone()).ok())
+        .collect()
+}
+
+/// Parse only `logging.highlights` from a global Profile document (used for
+/// hot-reloading the renderer after saves/events).
+pub fn parse_global_highlights(yaml: &str) -> Vec<dotterm_logging::HighlightRule> {
+    let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
+        return Vec::new();
+    };
+    parse_highlights_value(value.get("logging").and_then(|logging| logging.get("highlights")))
+}
+
+/// Parse a Profile's `appearance` section from YAML text (YAML only).
+pub fn parse_appearance(content: &str) -> Appearance {
+    let Ok(value) = serde_yaml::from_str::<Value>(content) else {
+        return Appearance::default();
+    };
+    let Some(appearance) = value.get("appearance") else {
+        return Appearance::default();
+    };
+    Appearance {
+        theme: appearance.get("theme").and_then(Value::as_str).map(str::to_string),
+        font_family: appearance
+            .get("font_family")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        font_size: appearance.get("font_size").and_then(Value::as_f64).map(|v| v as f32),
+        line_height: appearance.get("line_height").and_then(Value::as_f64).map(|v| v as f32),
+    }
+}
+
+/// Clamp a parsed font size and line height for terminal metrics.
+pub fn effective_terminal_font(settings: &GuiSettings, appearance: Option<&Appearance>) -> (String, f32, f32) {
+    let family = appearance
+        .and_then(|a| a.font_family.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| settings.mono_font.clone());
+    let size = appearance
+        .and_then(|a| a.font_size)
+        .filter(|s| (6.0..=48.0).contains(s))
+        .unwrap_or(settings.mono_size)
+        .clamp(6.0, 48.0);
+    let line_height = appearance
+        .and_then(|a| a.line_height)
+        .filter(|h| (0.8..=2.5).contains(h))
+        .unwrap_or(settings.line_height)
+        .clamp(0.8, 2.5);
+    (family, size, line_height)
+}
+
+// ---------------------------------------------------------------------------
+// Conservative line-based patching
+// ---------------------------------------------------------------------------
+
+/// Byte/line span `[start, end)` of a top-level mapping block (`key:` at
+/// column 0) including its nested lines.
+fn block_span(lines: &[&str], key: &str) -> Option<(usize, usize)> {
+    let prefix = format!("{key}:");
+    let start = lines
+        .iter()
+        .position(|line| line.starts_with(&prefix) && !line.starts_with('#'))?;
+    let mut end = lines.len();
+    for (idx, line) in lines.iter().enumerate().skip(start + 1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            end = idx;
+            break;
+        }
+    }
+    Some((start, end))
+}
+
+fn line_indent(line: &str) -> usize {
+    line.chars().take_while(|c| *c == ' ').count()
+}
+
+/// Replace or insert `child_key: value` inside top-level block `block`.
+fn patch_block_value(yaml: &str, block: &str, child_key: &str, value: &str, default_indent: usize) -> String {
+    let mut lines: Vec<String> = yaml.lines().map(str::to_string).collect();
+    let trailing_newline = yaml.ends_with('\n') || yaml.is_empty();
+    let new_line = || format!("{}: {}", child_key, value);
+
+    match block_span(&lines.iter().map(String::as_str).collect::<Vec<_>>(), block) {
+        Some((start, end)) => {
+            let mut found = None;
+            let mut indent = default_indent;
+            for (idx, line) in lines.iter().enumerate().take(end).skip(start + 1) {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with('#') {
+                    continue;
+                }
+                if let Some(rest) = trimmed.strip_prefix(child_key) {
+                    if rest.trim_start().starts_with(':') {
+                        found = Some(idx);
+                        indent = line_indent(line).max(1);
+                        break;
+                    }
+                }
+            }
+            match found {
+                Some(idx) => {
+                    lines[idx] = format!("{}{}: {}", " ".repeat(indent), child_key, value);
+                }
+                None => {
+                    let insert_at = end.min(lines.len());
+                    lines.insert(insert_at, format!("{}{}", " ".repeat(default_indent), new_line()));
+                }
+            }
+        }
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(format!("{block}:"));
+            lines.push(format!("{}{}", " ".repeat(default_indent), new_line()));
+        }
+    }
+    let mut out = lines.join("\n");
+    if trailing_newline || !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// Update `workspace.sidebar_width`, `workspace.sidebar_collapsed`,
+/// `workspace.bottom_bar_height` and `workspace.bottom_bar_hidden` in a
+/// `global.yaml` document while preserving all other lines and comments.
+pub fn patch_global_workspace(yaml: &str, layout: &WorkspaceLayout) -> String {
+    let layout = layout.clone().normalized();
+    let mut out = patch_block_value(yaml, "workspace", "sidebar_width", &layout.sidebar_width.to_string(), 2);
+    out = patch_block_value(
+        &out,
+        "workspace",
+        "sidebar_collapsed",
+        if layout.sidebar_collapsed { "true" } else { "false" },
+        2,
+    );
+    out = patch_block_value(
+        &out,
+        "workspace",
+        "bottom_bar_height",
+        &layout.bottom_bar_height.to_string(),
+        2,
+    );
+    out = patch_block_value(
+        &out,
+        "workspace",
+        "bottom_bar_hidden",
+        if layout.bottom_bar_hidden { "true" } else { "false" },
+        2,
+    );
+    if let Some(default_profile) = layout.default_profile.as_deref().filter(|id| !id.trim().is_empty()) {
+        out = patch_block_value(&out, "workspace", "default_profile", default_profile.trim(), 2);
+    }
+    let list = layout
+        .open_profiles
+        .iter()
+        .map(|id| format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    out = patch_block_value(
+        &out,
+        "workspace",
+        "open_profiles",
+        &format!("[{list}]"),
+        2,
+    );
+    out
+}
+
+/// Update `app.theme` in a `global.yaml` document.
+pub fn patch_global_theme(yaml: &str, theme: &str) -> String {
+    patch_block_value(yaml, "app", "theme", theme, 2)
+}
+
+/// Update `app.theme` to `theme`, falling back to a minimal skeleton when the
+/// `global` Profile does not exist yet.
+pub fn global_template_with_theme(theme: &str) -> String {
+    format!(
+        "schema_version: 1\nid: global\nkind: global\napp:\n  theme: {}\nworkspace:\n  restore_layout: true\n  sidebar_width: {}\n  sidebar_collapsed: false\n  bottom_bar_height: {}\n  bottom_bar_hidden: false\n",
+        theme,
+        layout::SIDEBAR_WIDTH,
+        layout::BOTTOM_BAR_DEFAULT_HEIGHT
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GLOBAL: &str = r#"schema_version: 1
+id: global
+kind: global
+# keep this comment
+app:
+  locale: zh-CN
+  theme: graphite-dark
+  font:
+    ui: Inter
+    mono: Cascadia Code
+    cjk_fallback:
+      - Microsoft YaHei
+    ui_size: 14
+    mono_size: 15
+    line_height: 1.4
+    ligatures: true
+workspace:
+  restore_layout: true
+  sidebar_width: 240
+  bottom_bar_height: 96
+status_bar:
+  fields:
+    - profile
+    - shell
+keymap:
+  preset: default
+  bindings:
+    - action: profile.open
+      keys: Ctrl+Shift+O
+    - action: terminal.copy
+      keys: Alt+C
+"#;
+
+    #[test]
+    fn parses_global_settings_with_defaults() {
+        let s = parse_global_settings(GLOBAL);
+        assert_eq!(s.theme.as_deref(), Some("graphite-dark"));
+        assert_eq!(s.ui_font, "Inter");
+        assert_eq!(s.mono_font, "Cascadia Code");
+        assert_eq!(s.cjk_fallback, vec!["Microsoft YaHei".to_string()]);
+        assert_eq!(s.ui_size, 14.0);
+        assert_eq!(s.mono_size, 15.0);
+        assert!((s.line_height - 1.4).abs() < 1e-6);
+        assert!(s.ligatures);
+        assert_eq!(s.layout.sidebar_width, 240);
+        assert_eq!(s.layout.bottom_bar_height, 96);
+        assert!(!s.layout.sidebar_collapsed);
+        assert!(!s.layout.bottom_bar_hidden);
+        assert!(s.restore_layout);
+        assert_eq!(s.status_bar_fields, vec!["profile", "shell"]);
+        assert_eq!(
+            s.keymap_bindings,
+            vec![
+                ("profile.open".to_string(), "Ctrl+Shift+O".to_string()),
+                ("terminal.copy".to_string(), "Alt+C".to_string()),
+            ]
+        );
+
+        let fallbacks = s.terminal_font_fallbacks();
+        assert!(fallbacks.contains(&"Microsoft YaHei".to_string()));
+        assert!(!fallbacks.contains(&"Cascadia Code".to_string()));
+
+        let empty = parse_global_settings(": not yaml : [");
+        assert_eq!(empty, GuiSettings::default());
+        assert_eq!(empty.mono_font, DEFAULT_MONO_FONT);
+
+        // `restore_layout: false` drops saved geometry but keeps other settings.
+        let no_restore = "app:\n  theme: paper-light\n  font:\n    mono: Consolas\nworkspace:\n  restore_layout: false\n  sidebar_width: 400\n  sidebar_collapsed: true\n  bottom_bar_height: 200\n  bottom_bar_hidden: true\n  default_profile: gui-local\n  open_profiles: [gui-local, gui-second]\n";
+        let parsed = parse_global_settings(no_restore);
+        assert!(!parsed.restore_layout);
+        assert_eq!(parsed.theme.as_deref(), Some("paper-light"));
+        assert_eq!(parsed.mono_font, "Consolas");
+        assert_eq!(parsed.layout.default_profile.as_deref(), Some("gui-local"));
+        assert_eq!(
+            parsed.layout.open_profiles,
+            vec!["gui-local".to_string(), "gui-second".to_string()]
+        );
+        assert_eq!(parsed.layout.sidebar_width, 240);
+        assert_eq!(parsed.layout.bottom_bar_height, 152);
+        // Ligatures are opt-out via app.font.ligatures.
+        let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
+        assert!(!no_liga.ligatures);
+    }
+
+    #[test]
+    fn parses_appearance_from_yaml_only() {
+        let yaml = "appearance:\n  theme: paper-light\n  font_family: Consolas\n  font_size: 15\n  line_height: 1.3\n";
+        let a = parse_appearance(yaml);
+        assert_eq!(a.theme.as_deref(), Some("paper-light"));
+        assert_eq!(a.font_family.as_deref(), Some("Consolas"));
+        assert_eq!(a.font_size, Some(15.0));
+        assert_eq!(a.line_height, Some(1.3));
+
+        // TOML is no longer supported on the GUI side: it parses as unknown.
+        let toml_text = "id = \"dev\"\n[appearance]\ntheme = \"paper-light\"\nfont_size = 14\n";
+        assert_eq!(parse_appearance(toml_text), Appearance::default());
+
+        let settings = GuiSettings { mono_size: 13.0, line_height: 1.25, ..Default::default() };
+        let (family, size, lh) = effective_terminal_font(&settings, Some(&a));
+        assert_eq!(family, "Consolas");
+        assert_eq!(size, 15.0);
+        assert_eq!(lh, 1.3);
+
+        let (family, size, lh) = effective_terminal_font(&settings, None);
+        assert_eq!(family, DEFAULT_MONO_FONT);
+        assert_eq!(size, 13.0);
+        assert_eq!(lh, 1.25);
+    }
+
+    #[test]
+    fn patch_workspace_updates_existing_keys_and_preserves_rest() {
+        let layout = WorkspaceLayout {
+            sidebar_width: 360,
+            sidebar_collapsed: true,
+            bottom_bar_height: 180,
+            bottom_bar_hidden: true,
+            default_profile: Some("gui-local".into()),
+            open_profiles: vec!["gui-local".into(), "gui-second".into()],
+        };
+        let patched = patch_global_workspace(GLOBAL, &layout);
+        assert!(patched.contains("# keep this comment"));
+        assert!(patched.contains("  sidebar_width: 360"));
+        assert!(patched.contains("  sidebar_collapsed: true"));
+        assert!(patched.contains("  bottom_bar_height: 180"));
+        assert!(patched.contains("  bottom_bar_hidden: true"));
+        assert!(patched.contains("  default_profile: gui-local"));
+        assert!(patched.contains("  open_profiles: [\"gui-local\", \"gui-second\"]"));
+        assert!(!patched.contains("sidebar_width: 240"));
+        assert!(patched.contains("  restore_layout: true"));
+        assert!(patched.contains("theme: graphite-dark"));
+
+        let parsed = parse_global_settings(&patched);
+        assert_eq!(parsed.layout, layout);
+        // Round-trip is stable.
+        assert_eq!(patch_global_workspace(&patched, &layout), patched);
+
+        // Hidden flag can be cleared again and missing field defaults to false.
+        let visible = WorkspaceLayout { bottom_bar_hidden: false, ..layout };
+        let patched = patch_global_workspace(&patched, &visible);
+        assert!(patched.contains("  bottom_bar_hidden: false"));
+        assert!(!parse_global_settings(&patched).layout.bottom_bar_hidden);
+    }
+
+    #[test]
+    fn patch_workspace_inserts_missing_block_or_keys() {
+        let layout = WorkspaceLayout {
+            sidebar_width: 999,
+            sidebar_collapsed: false,
+            bottom_bar_height: 10,
+            bottom_bar_hidden: true,
+            default_profile: None,
+            open_profiles: Vec::new(),
+        };
+        let patched = patch_global_workspace("id: global\napp:\n  theme: paper-light\n", &layout);
+        assert!(patched.contains("workspace:"));
+        assert!(patched.contains("  sidebar_width: 480"));
+        assert!(patched.contains("  sidebar_collapsed: false"));
+        assert!(patched.contains("  bottom_bar_height: 96"));
+        assert!(patched.contains("  bottom_bar_hidden: true"));
+        assert!(!patched.contains("default_profile"));
+        assert!(patched.starts_with("id: global\napp:\n  theme: paper-light"));
+
+        // Existing block missing the collapsed/bottom keys gets them inserted.
+        let existing = "workspace:\n  sidebar_width: 200\nother:\n  x: 1\n";
+        let layout = WorkspaceLayout { sidebar_width: 200, ..Default::default() };
+        let patched = patch_global_workspace(existing, &layout);
+        let parsed = parse_global_settings(&patched);
+        assert_eq!(parsed.layout.sidebar_width, 200);
+        assert_eq!(parsed.layout.bottom_bar_height, 152);
+        assert!(!parsed.layout.bottom_bar_hidden);
+        assert!(patched.contains("sidebar_collapsed: false"));
+        assert!(patched.contains("bottom_bar_hidden: false"));
+        assert!(patched.contains("other:\n  x: 1"));
+    }
+
+    #[test]
+    fn patch_theme_replaces_app_theme_only() {
+        let patched = patch_global_theme(GLOBAL, "paper-light");
+        assert!(patched.contains("  theme: paper-light"));
+        assert!(patched.contains("  locale: zh-CN"));
+        assert!(patched.contains("workspace:"));
+        assert_eq!(parse_global_settings(&patched).theme.as_deref(), Some("paper-light"));
+
+        let created = patch_global_theme("id: global\napp:\n  locale: zh-CN\n", "paper-light");
+        assert!(created.contains("  theme: paper-light"));
+        let template = global_template_with_theme("graphite-dark");
+        assert_eq!(parse_global_settings(&template).theme.as_deref(), Some("graphite-dark"));
+    }
+
+    #[test]
+    fn parses_highlight_rules_from_logging_and_skips_malformed_entries() {
+        let yaml = r##"schema_version: 1
+id: global
+kind: global
+logging:
+  highlights:
+    - id: errors
+      pattern: '(?i)\bERROR\b'
+      scope: terminal_output
+      style: { fg: "#FF6B6B", bold: true }
+      priority: 100
+    - id: warnings
+      pattern: 'WARN'
+      scope: app_log
+    - pattern: 'missing-id'
+    - id: bad-yaml-type
+      pattern: 42
+"##;
+        let settings = parse_global_settings(yaml);
+        assert_eq!(settings.highlights.len(), 2);
+        assert_eq!(settings.highlights[0].id, "errors");
+        assert_eq!(settings.highlights[0].priority, 100);
+        assert_eq!(
+            settings.highlights[1].scope,
+            dotterm_logging::HighlightScope::AppLog
+        );
+        // Standalone helper returns the same rules for hot reload.
+        assert_eq!(parse_global_highlights(yaml), settings.highlights);
+        assert!(parse_global_highlights(": not yaml : [").is_empty());
+        assert!(parse_global_settings(GLOBAL).highlights.is_empty());
+    }
+}

@@ -1,0 +1,585 @@
+//! Custom GPUI terminal Element (`docs/07` §3, `docs/11` §2).
+//!
+//! Consumes `dotterm_terminal_render::Frame` (pure draw data) and paints background,
+//! selection/search highlights, glyph runs and cursor using cell metrics
+//! measured from the GPUI text system. CJK/emoji glyphs use the configured
+//! fallback chain; high-DPI cell sizes are snapped to device pixels.
+
+use gpui::{
+    fill, point, px, relative, size, App, Bounds, Element, ElementId, ElementInputHandler, Entity,
+    FocusHandle, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, Point, Rgba, Role, ShapedLine,
+    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+use dotterm_logging::HighlightRuleSet;
+use dotterm_terminal_render::{highlighted_line, Frame, SearchMatch, Selection};
+use dotterm_theme::{Color, ResolvedTheme, TokenKey};
+
+use crate::frame_pipeline::FrameTiming;
+use crate::gpu_app::GuiApp;
+use crate::terminal_layout::TerminalFontSpec;
+use crate::terminal_style::{resolve_highlight_overlay, resolve_paint};
+
+/// Pick the first installed monospace family from the configured chain.
+///
+/// GPUI resolves a missing family to its global system fallback (which may be
+/// a proportional UI font), ignoring `Font.fallbacks` for the primary face.
+/// Rendering proportional glyphs in a fixed cell grid causes huge gaps and a
+/// misaligned cursor, so validate candidates by advance equality first.
+fn resolve_mono_family(window: &Window, spec: &TerminalFontSpec) -> (String, gpui::FontId) {
+    let text_system = window.text_system();
+    let font_size = px(spec.size);
+    let sentinel = text_system.resolve_font(&Font {
+        family: "__dotterm_missing_font__".into(),
+        ..Default::default()
+    });
+    let mut candidates: Vec<String> = Vec::new();
+    let mut push = |name: &str| {
+        if !name.is_empty() && !candidates.iter().any(|c| c == name) {
+            candidates.push(name.to_string());
+        }
+    };
+    push(&spec.family);
+    for fallback in &spec.fallbacks {
+        push(fallback);
+    }
+    for common in ["Cascadia Code", "Cascadia Mono", "Consolas", "Courier New"] {
+        push(common);
+    }
+    for family in candidates {
+        let probe = Font { family: family.clone().into(), ..Default::default() };
+        let id = text_system.resolve_font(&probe);
+        if id == sentinel {
+            continue;
+        }
+        let wm = f32::from(text_system.layout_width(id, font_size, 'M'));
+        let wi = f32::from(text_system.layout_width(id, font_size, 'i'));
+        let w0 = f32::from(text_system.layout_width(id, font_size, '0'));
+        let mono = wm > 1.0 && (wm - wi).abs() <= 0.6 && (wm - w0).abs() <= 0.6;
+        if mono {
+            return (family, id);
+        }
+    }
+    let fallback = Font { family: spec.family.clone().into(), ..Default::default() };
+    let id = text_system.resolve_font(&fallback);
+    (spec.family.clone(), id)
+}
+
+/// Cell geometry derived from the GPUI text system for one terminal font/size.
+#[derive(Debug, Clone)]
+pub struct TerminalMetrics {
+    pub font: Font,
+    pub font_size: Pixels,
+    pub cell_width: Pixels,
+    pub line_height: Pixels,
+}
+
+impl TerminalMetrics {
+    /// Measure a monospace cell with the GPU text system: cell width from the
+    /// shaped advance of 'M', line height from the configured ratio, both
+    /// snapped to whole device pixels.
+    pub fn measure(window: &Window, spec: &TerminalFontSpec) -> Self {
+        let (family, font_id) = resolve_mono_family(window, spec);
+        let font = Font {
+            family: SharedString::from(family),
+            features: if spec.ligatures {
+                FontFeatures::default()
+            } else {
+                FontFeatures::disable_ligatures()
+            },
+            fallbacks: Some(FontFallbacks::from_fonts(spec.fallbacks.clone())),
+            ..Default::default()
+        };
+        let font_size = px(spec.size);
+        let text_system = window.text_system();
+        let measured = text_system.layout_width(font_id, font_size, 'M');
+        let sample = text_system.shape_line(
+            SharedString::from("M"),
+            font_size,
+            &[TextRun {
+                len: 1,
+                font: font.clone(),
+                color: gpui::rgb(0xffffff).into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }],
+            None,
+        );
+        let font_extent = f32::from(sample.ascent + sample.descent);
+        let (cell_w, line_h) = crate::terminal_layout::cell_metrics_with_font_extent(
+            f32::from(measured),
+            spec,
+            window.scale_factor(),
+            font_extent,
+        );
+        Self {
+            font,
+            font_size,
+            cell_width: px(cell_w),
+            line_height: px(line_h),
+        }
+    }
+
+    /// Number of full terminal cells that fit in `size` (logical pixels).
+    pub fn grid_size_for(&self, width: Pixels, height: Pixels) -> (u16, u16) {
+        crate::terminal_layout::grid_size(
+            f32::from(width),
+            f32::from(height),
+            f32::from(self.cell_width),
+            f32::from(self.line_height),
+        )
+    }
+}
+
+/// Everything the element needs to paint one frame.
+pub struct TerminalElement {
+    frame: Frame,
+    theme: ResolvedTheme,
+    metrics: TerminalMetrics,
+    selection: Option<Selection>,
+    search_matches: Vec<SearchMatch>,
+    current_match: Option<SearchMatch>,
+    cursor_visible: bool,
+    /// Precompiled `terminal_output` log highlight rules (display overlay only).
+    highlight_rules: Option<std::sync::Arc<HighlightRuleSet>>,
+    timing: Option<Rc<RefCell<FrameTiming>>>,
+    a11y_id: Option<SharedString>,
+    a11y_label: Option<SharedString>,
+    a11y_state: Option<SharedString>,
+    preedit: Option<SharedString>,
+    input_view: Option<(Entity<GuiApp>, FocusHandle)>,
+}
+
+impl TerminalElement {
+    pub fn new(frame: Frame, theme: ResolvedTheme, metrics: TerminalMetrics) -> Self {
+        Self {
+            frame,
+            theme,
+            metrics,
+            selection: None,
+            search_matches: Vec::new(),
+            current_match: None,
+            cursor_visible: true,
+            highlight_rules: None,
+            timing: None,
+            a11y_id: None,
+            a11y_label: None,
+            a11y_state: None,
+            preedit: None,
+            input_view: None,
+        }
+    }
+
+    /// Apply display-layer log highlight rules (`scope: terminal_output` | `both`).
+    /// Rules only affect painting; the underlying grid/model is never modified.
+    pub fn with_highlights(mut self, rules: std::sync::Arc<HighlightRuleSet>) -> Self {
+        self.highlight_rules = if rules.is_empty() { None } else { Some(rules) };
+        self
+    }
+
+    /// Register the view as GPUI's text input handler so the platform IME can
+    /// compose (preedit) over the terminal and commit UTF-8 bytes.
+    pub fn with_input_handler(mut self, view: Entity<GuiApp>, focus: FocusHandle) -> Self {
+        self.input_view = Some((view, focus));
+        self
+    }
+
+    /// Show in-flight IME composition text at the cursor cell.
+    pub fn with_preedit(mut self, preedit: impl Into<SharedString>) -> Self {
+        let text = preedit.into();
+        self.preedit = if text.is_empty() { None } else { Some(text) };
+        self
+    }
+
+    /// Record prepaint+paint duration (ms) into a shared p95 tracker.
+    pub fn with_timing(mut self, timing: Rc<RefCell<FrameTiming>>) -> Self {
+        self.timing = Some(timing);
+        self
+    }
+
+    /// Expose the terminal to AccessKit/assistive tech (role + name + state).
+    pub fn with_a11y(
+        mut self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        state: impl Into<SharedString>,
+    ) -> Self {
+        self.a11y_id = Some(id.into());
+        self.a11y_label = Some(label.into());
+        self.a11y_state = Some(state.into());
+        self
+    }
+
+    pub fn with_selection(mut self, selection: Option<Selection>) -> Self {
+        self.selection = selection.filter(|s| !s.is_empty());
+        self
+    }
+
+    pub fn with_search(mut self, matches: Vec<SearchMatch>, current: Option<SearchMatch>) -> Self {
+        self.search_matches = matches;
+        self.current_match = current;
+        self
+    }
+
+    pub fn with_cursor(mut self, visible: bool) -> Self {
+        self.cursor_visible = visible;
+        self
+    }
+}
+
+fn to_gpui(color: Color) -> Rgba {
+    Rgba {
+        r: f32::from(color.r) / 255.0,
+        g: f32::from(color.g) / 255.0,
+        b: f32::from(color.b) / 255.0,
+        a: 1.0,
+    }
+}
+
+fn to_gpui_alpha(color: Color, alpha: f32) -> Rgba {
+    let mut rgba = to_gpui(color);
+    rgba.a = alpha.clamp(0.0, 1.0);
+    rgba
+}
+
+pub struct PrepaintState {
+    background_quads: Vec<PaintQuad>,
+    selection_quads: Vec<PaintQuad>,
+    search_quads: Vec<PaintQuad>,
+    current_search_quads: Vec<PaintQuad>,
+    double_underline_quads: Vec<PaintQuad>,
+    lines: Vec<(Point<Pixels>, ShapedLine)>,
+    preedit_line: Option<(Point<Pixels>, ShapedLine)>,
+    cursor: Option<PaintQuad>,
+    started: Instant,
+}
+
+impl IntoElement for TerminalElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TerminalElement {
+    type RequestLayoutState = ();
+    type PrepaintState = PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        self.a11y_id.clone().map(ElementId::Name)
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.a11y_id.as_ref().map(|_| Role::Terminal)
+    }
+
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        if let Some(label) = &self.a11y_label {
+            node.set_label(label.to_string());
+        }
+        if let Some(state) = &self.a11y_state {
+            node.set_description(state.to_string());
+        }
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        let started = Instant::now();
+        let cell_width = self.metrics.cell_width;
+        let line_height = self.metrics.line_height;
+        let font_size = self.metrics.font_size;
+        let font = self.metrics.font.clone();
+        let cell_w = f32::from(cell_width);
+        let line_h = f32::from(line_height);
+        let visible_rows = ((f32::from(bounds.size.height) / line_h.max(1.0)).ceil() as usize).max(1);
+
+        let mut background_quads = Vec::new();
+        let mut selection_quads = Vec::new();
+        let mut search_quads = Vec::new();
+        let mut current_search_quads = Vec::new();
+        let mut double_underline_quads = Vec::new();
+        let mut lines = Vec::new();
+
+        let selection_color = self.theme.token(TokenKey::BgSelection);
+        let search_color = self.theme.token(TokenKey::StatusWarning);
+        let current_color = self.theme.token(TokenKey::AccentPrimary);
+
+        let push_spans = |quads: &mut Vec<PaintQuad>,
+                          spans: &[dotterm_terminal_render::HighlightSpan],
+                          color: Color,
+                          alpha: f32| {
+            for span in spans {
+                if (span.row as usize) >= visible_rows {
+                    continue;
+                }
+                let y = bounds.top() + line_height * (span.row as f32);
+                let x = bounds.left() + px(cell_w * f32::from(span.start_col));
+                let width = cell_w * f32::from(span.end_col.saturating_sub(span.start_col));
+                quads.push(fill(
+                    Bounds::new(point(x, y), size(px(width), line_height)),
+                    to_gpui_alpha(color, alpha),
+                ));
+            }
+        };
+        if let Some(selection) = self.selection {
+            let spans = dotterm_terminal_render::selection_highlights(&self.frame, &selection);
+            push_spans(&mut selection_quads, &spans, selection_color, 0.55);
+        }
+        let (normal_hits, current_hits) = dotterm_terminal_render::search_highlights(
+            &self.frame,
+            &self.search_matches,
+            self.current_match,
+        );
+        push_spans(&mut search_quads, &normal_hits, search_color, 0.28);
+        push_spans(&mut current_search_quads, &current_hits, current_color, 0.45);
+
+        // Resolve rule styles once per frame against the active theme.
+        let highlight_overlays = self.highlight_rules.as_ref().map(|rules| {
+            rules
+                .rules()
+                .iter()
+                .map(|rule| resolve_highlight_overlay(&rule.style, &self.theme))
+                .collect::<Vec<_>>()
+        });
+
+        for original_line in self.frame.lines.iter().take(visible_rows) {
+            // Highlights are a paint-time overlay on visible rows only.
+            let highlighted;
+            let draw_line = match (&self.highlight_rules, &highlight_overlays) {
+                (Some(rules), Some(overlays)) => {
+                    highlighted = highlighted_line(original_line, rules, overlays);
+                    &highlighted
+                }
+                _ => original_line,
+            };
+            let row = draw_line.row;
+            if (row as usize) >= visible_rows {
+                continue;
+            }
+            let y = bounds.top() + line_height * (row as f32);
+
+            for span in &draw_line.spans {
+                if span.text.is_empty() {
+                    continue;
+                }
+                let paint = resolve_paint(span.resolved, &self.theme);
+                let span_width = span.width().max(1) as f32;
+                let x = bounds.left() + cell_width * (span.column as f32);
+                if let Some(bg) = paint.bg {
+                    background_quads.push(fill(
+                        Bounds::new(point(x, y), size(cell_width * span_width, line_height)),
+                        to_gpui(bg),
+                    ));
+                }
+                if span.text.trim().is_empty()
+                    && paint.bg.is_none()
+                    && !paint.underline
+                    && !paint.strikethrough
+                {
+                    continue;
+                }
+                let mut run_font = font.clone();
+                if paint.bold {
+                    run_font.weight = FontWeight::BOLD;
+                }
+                if paint.italic {
+                    run_font.style = FontStyle::Italic;
+                }
+                let fg: gpui::Hsla = to_gpui(paint.fg).into();
+                if paint.double_underline {
+                    // GPUI's TextRun underline supports single/wavy only; paint
+                    // the double line as two thin rules below the glyphs.
+                    let width = cell_width * span_width;
+                    let base_y = y + line_height - px(2.5);
+                    for offset in [px(0.0), px(2.0)] {
+                        double_underline_quads.push(fill(
+                            Bounds::new(point(x, base_y + offset), size(width, px(1.0))),
+                            to_gpui(paint.fg),
+                        ));
+                    }
+                }
+                let has_bg = paint.bg;
+                let underline_on = paint.underline && !paint.double_underline;
+                let wavy = paint.wavy_underline;
+                let strike_on = paint.strikethrough;
+                let bold = paint.bold;
+                let run_for = move |len: usize, font: gpui::Font| TextRun {
+                    len,
+                    font,
+                    color: fg,
+                    background_color: has_bg.map(|c| to_gpui(c).into()),
+                    underline: underline_on.then(|| UnderlineStyle {
+                        thickness: if bold { px(1.5) } else { px(1.0) },
+                        color: Some(fg),
+                        wavy,
+                    }),
+                    strikethrough: strike_on.then(|| StrikethroughStyle {
+                        thickness: px(1.0),
+                        color: Some(fg),
+                    }),
+                };
+                if span.text.is_ascii() {
+                    let run = run_for(span.text.len(), run_font);
+                    let shaped = window.text_system().shape_line(
+                        SharedString::from(span.text.clone()),
+                        font_size,
+                        &[run],
+                        None,
+                    );
+                    lines.push((point(x, y), shaped));
+                } else {
+                    // Wide (CJK/emoji) and combining clusters are placed by
+                    // cell column so text never drifts from the model cursor.
+                    for (offset, _width, cluster) in
+                        dotterm_terminal_render::cell_clusters(&span.text)
+                    {
+                        let run = run_for(cluster.len(), run_font.clone());
+                        let cluster_x =
+                            bounds.left() + cell_width * (span.column as f32 + offset as f32);
+                        let shaped = window.text_system().shape_line(
+                            SharedString::from(cluster),
+                            font_size,
+                            &[run],
+                            None,
+                        );
+                        lines.push((point(cluster_x, y), shaped));
+                    }
+                }
+            }
+        }
+
+        let cursor_row = self.frame.cursor_row as usize;
+        let cursor_quad = if self.cursor_visible
+            && cursor_row < visible_rows
+            && cursor_row < self.frame.lines.len()
+        {
+            let x = bounds.left() + cell_width * (self.frame.cursor_column as f32);
+            let y = bounds.top() + line_height * (self.frame.cursor_row as f32);
+            if y < bounds.bottom() {
+                let color = self.theme.token(TokenKey::AccentPrimary);
+                Some(fill(
+                    Bounds::new(point(x, y), size(cell_width.max(px(2.0)), line_height)),
+                    to_gpui_alpha(color, 0.85),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // IME preedit overlay at the cursor cell (not yet sent to the session).
+        let preedit_line = self.preedit.as_ref().map(|text| {
+            let px_x = bounds.left() + cell_width * (self.frame.cursor_column as f32);
+            let px_y = bounds.top() + line_height * (self.frame.cursor_row as f32);
+            let mut run_font = font.clone();
+            run_font.weight = FontWeight::MEDIUM;
+            let fg: gpui::Hsla = to_gpui(self.theme.token(TokenKey::AccentPrimary)).into();
+            let run = TextRun {
+                len: text.len(),
+                font: run_font,
+                color: fg,
+                background_color: Some(to_gpui_alpha(self.theme.token(TokenKey::BgSelection), 0.55).into()),
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: Some(fg),
+                    wavy: false,
+                }),
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(
+                text.clone(),
+                font_size,
+                &[run],
+                None,
+            );
+            (point(px_x, px_y), shaped)
+        });
+
+        PrepaintState {
+            background_quads,
+            selection_quads,
+            search_quads,
+            current_search_quads,
+            double_underline_quads,
+            lines,
+            preedit_line,
+            cursor: cursor_quad,
+            started,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.paint_quad(fill(bounds, to_gpui(self.theme.token(TokenKey::BgTerminal))));
+        for quad in prepaint.background_quads.drain(..) {
+            window.paint_quad(quad);
+        }
+        for quad in prepaint.selection_quads.drain(..) {
+            window.paint_quad(quad);
+        }
+        for quad in prepaint.search_quads.drain(..) {
+            window.paint_quad(quad);
+        }
+        for quad in prepaint.current_search_quads.drain(..) {
+            window.paint_quad(quad);
+        }
+        for (pos, line) in prepaint.lines.drain(..) {
+            let _ = line.paint(pos, self.metrics.line_height, TextAlign::Left, None, window, cx);
+        }
+        if let Some((pos, line)) = prepaint.preedit_line.take() {
+            let _ = line.paint(pos, self.metrics.line_height, TextAlign::Left, None, window, cx);
+        }
+        for quad in prepaint.double_underline_quads.drain(..) {
+            window.paint_quad(quad);
+        }
+        if let Some(cursor) = prepaint.cursor.take() {
+            window.paint_quad(cursor);
+        }
+        if let Some((view, focus)) = &self.input_view {
+            window.handle_input(focus, ElementInputHandler::new(bounds, view.clone()), cx);
+        }
+        if let Some(timing) = &self.timing {
+            timing
+                .borrow_mut()
+                .record_ms(prepaint.started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+}

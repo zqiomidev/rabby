@@ -1,0 +1,522 @@
+//! Tokio-friendly shared-operation client used by the MCP Server.
+//!
+//! Every operation opens a fresh IPC connection (or reuses one for a single
+//! poll loop), so concurrent MCP requests cannot interleave frames. This
+//! client **never launches Core**: connection failures surface as structured
+//! `core_unavailable` errors.
+
+use std::time::Duration;
+
+use dotterm_ipc::IpcConnection;
+use dotterm_protocol::{
+    ClientSource, CoreMetrics, Request, Response, TerminalSnapshot, TerminalSnapshotSlice,
+};
+use tokio::time::Instant;
+
+use crate::dto::{
+    source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
+    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
+    SessionListResult, SessionOpenResult, SessionResizeResult, SessionSnapshotResult,
+    SystemStatus, WaitMatch,
+};
+use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
+use crate::params::{
+    CommandRunParams, ProfileIdParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams,
+    SessionInputParams, SessionOpenParams, SessionResizeParams, SessionSnapshotParams,
+    SessionWaitParams,
+};
+use crate::snapshot::{snapshot_payload, snapshot_text};
+use crate::target::target_to_string;
+
+/// Default per-request IPC timeout. Keeps a wedged Core from hanging MCP
+/// tool calls forever; long polls (`session_wait`) enforce their own overall
+/// timeout per request and poll in short snapshot calls.
+pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// One async request/response connection to Core.
+pub struct AsyncConnection {
+    conn: IpcConnection,
+    next_id: u64,
+    timeout: Duration,
+}
+
+impl AsyncConnection {
+    pub async fn connect(socket: &str) -> Result<Self, ClientError> {
+        Self::connect_with_timeout(socket, DEFAULT_CALL_TIMEOUT).await
+    }
+
+    pub async fn connect_with_timeout(socket: &str, timeout: Duration) -> Result<Self, ClientError> {
+        let conn = IpcConnection::connect(socket)
+            .await
+            .map_err(|e| ClientError::core_unavailable(socket, e))?;
+        Ok(Self { conn, next_id: 1, timeout })
+    }
+
+    pub async fn call(&mut self, body: Request) -> Result<Response, ClientError> {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let response = tokio::time::timeout(self.timeout, self.conn.request(id, body))
+            .await
+            .map_err(|_| {
+                ClientError::with_extra(
+                    IPC_TIMEOUT,
+                    format!(
+                        "Core request timed out after {} ms",
+                        self.timeout.as_millis()
+                    ),
+                    serde_json::json!({"timeout_ms": self.timeout.as_millis() as u64}),
+                )
+            })?
+            .map_err(ClientError::ipc_error)?;
+        match response {
+            Response::Error { code, message } => Err(ClientError::from_core(code, message)),
+            other => Ok(other),
+        }
+    }
+}
+
+/// Cloneable async Core client with a fixed audit `source`.
+#[derive(Debug, Clone)]
+pub struct AsyncClient {
+    socket: String,
+    source: ClientSource,
+    call_timeout: Duration,
+}
+
+impl AsyncClient {
+    /// Create a client for `socket` with a fixed source (MCP adapter passes
+    /// [`ClientSource::Mcp`]). Never launches Core.
+    pub fn new(socket: impl Into<String>, source: ClientSource) -> Self {
+        Self {
+            socket: socket.into(),
+            source,
+            call_timeout: DEFAULT_CALL_TIMEOUT,
+        }
+    }
+
+    /// Override the per-request IPC timeout (mainly for tests and callers
+    /// with known latency budgets).
+    pub fn with_call_timeout(mut self, timeout: Duration) -> Self {
+        self.call_timeout = timeout;
+        self
+    }
+
+    pub fn call_timeout(&self) -> Duration {
+        self.call_timeout
+    }
+
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    pub fn source(&self) -> ClientSource {
+        self.source
+    }
+
+    async fn connect(&self) -> Result<AsyncConnection, ClientError> {
+        AsyncConnection::connect_with_timeout(&self.socket, self.call_timeout).await
+    }
+
+    pub async fn system_status(&self) -> Result<SystemStatus, ClientError> {
+        let mut conn = self.connect().await?;
+        let hello = conn
+            .call(Request::SystemHello {
+                client_name: source_name(self.source).to_string(),
+                client_source: self.source,
+            })
+            .await?;
+        let (protocol_version, capabilities) = match hello {
+            Response::Hello {
+                protocol_version,
+                capabilities,
+            } => (protocol_version, capabilities),
+            other => return Err(unexpected_response("hello", &other)),
+        };
+        match conn.call(Request::SystemStatus).await? {
+            Response::Status {
+                version,
+                uptime_seconds,
+                session_count,
+            } => Ok(SystemStatus {
+                version,
+                uptime_seconds,
+                session_count,
+                protocol_version,
+                capabilities,
+            }),
+            other => Err(unexpected_response("status", &other)),
+        }
+    }
+
+    /// Aggregate Core performance/transport counters (`system.metrics`).
+    pub async fn system_metrics(&self) -> Result<CoreMetrics, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::SystemMetrics).await? {
+            Response::Metrics(metrics) => Ok(metrics),
+            other => Err(unexpected_response("metrics", &other)),
+        }
+    }
+
+    /// Declare visible/active sessions for delta push filtering.
+    pub async fn session_set_visible(&self, session_ids: &[String]) -> Result<(), ClientError> {
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionSetVisible { session_ids: session_ids.to_vec() })
+            .await?
+        {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Fetch one paginated visible-grid snapshot slice.
+    pub async fn session_snapshot_slice(
+        &self,
+        session_id: &str,
+        start_row: u16,
+        max_rows: u16,
+    ) -> Result<TerminalSnapshotSlice, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionSnapshotSlice {
+                session_id: session_id.to_string(),
+                start_row,
+                max_rows,
+            })
+            .await?
+        {
+            Response::SnapshotSlice(slice) => Ok(slice),
+            other => Err(unexpected_response("snapshotSlice", &other)),
+        }
+    }
+
+    pub async fn profile_list(&self) -> Result<ProfileListResult, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::ProfileList).await? {
+            Response::Profiles(profiles) => Ok(ProfileListResult { profiles }),
+            other => Err(unexpected_response("profiles", &other)),
+        }
+    }
+
+    pub async fn profile_show(
+        &self,
+        params: ProfileIdParams,
+    ) -> Result<ProfileShowResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn.call(Request::ProfileRead { id: params.id }).await? {
+            Response::Profile(profile) => Ok(ProfileShowResult { profile }),
+            other => Err(unexpected_response("profile", &other)),
+        }
+    }
+
+    pub async fn profile_validate(
+        &self,
+        params: ProfileIdParams,
+    ) -> Result<ProfileValidateResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn.call(Request::ProfileValidate { id: params.id }).await? {
+            Response::Diagnostics(diagnostics) => Ok(ProfileValidateResult { diagnostics }),
+            other => Err(unexpected_response("diagnostics", &other)),
+        }
+    }
+
+    pub async fn profile_save(
+        &self,
+        params: ProfileSaveParams,
+    ) -> Result<ProfileSaveResult, ClientError> {
+        params.validate()?;
+        let id = params.id;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::ProfileSave {
+                id: id.clone(),
+                expected_revision: params.expected_revision,
+                content: params.content,
+            })
+            .await?
+        {
+            Response::Saved { revision } => Ok(ProfileSaveResult {
+                saved: true,
+                id,
+                revision,
+            }),
+            other => Err(unexpected_response("saved", &other)),
+        }
+    }
+
+    pub async fn session_open(
+        &self,
+        params: SessionOpenParams,
+    ) -> Result<SessionOpenResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionOpen {
+                profile_id: params.profile_id,
+            })
+            .await?
+        {
+            Response::Session(info) => Ok(SessionOpenResult::from(info)),
+            other => Err(unexpected_response("session", &other)),
+        }
+    }
+
+    pub async fn session_list(&self) -> Result<SessionListResult, ClientError> {
+        let mut conn = self.connect().await?;
+        let sessions = match conn.call(Request::SessionList).await? {
+            Response::Sessions(sessions) => sessions,
+            other => return Err(unexpected_response("sessions", &other)),
+        };
+        let focused_session_id = match conn.call(Request::SessionFocus { session_id: None }).await? {
+            Response::SessionFocus { focused: true, session_id, .. } => session_id,
+            Response::SessionFocus { .. } => None,
+            other => return Err(unexpected_response("sessionFocus", &other)),
+        };
+        Ok(SessionListResult { sessions, focused_session_id })
+    }
+
+    /// Set or query Core's focused session (`session.focus`).
+    pub async fn session_focus(
+        &self,
+        params: SessionFocusParams,
+    ) -> Result<SessionFocusResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionFocus { session_id: params.session_id })
+            .await?
+        {
+            Response::SessionFocus { focused, session_id, session } => {
+                Ok(SessionFocusResult { focused, session_id, session })
+            }
+            other => Err(unexpected_response("sessionFocus", &other)),
+        }
+    }
+
+    pub async fn session_close(
+        &self,
+        params: SessionCloseParams,
+    ) -> Result<SessionCloseResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionClose {
+                session_id: params.session_id.clone(),
+            })
+            .await?
+        {
+            Response::Ok => Ok(SessionCloseResult {
+                closed: true,
+                session_id: params.session_id,
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn session_input(
+        &self,
+        params: SessionInputParams,
+    ) -> Result<SessionInputResult, ClientError> {
+        let prepared = params.prepare()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionInput {
+                session_id: prepared.session_id.clone(),
+                target: prepared.target.clone(),
+                data_base64: crate::input::encode_base64(&prepared.bytes),
+                source: self.source,
+            })
+            .await?
+        {
+            Response::Ok => Ok(SessionInputResult {
+                sent: true,
+                session_id: prepared.session_id,
+                target: target_to_string(&prepared.target),
+                bytes: prepared.bytes.len(),
+                source: source_name(self.source).to_string(),
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn session_resize(
+        &self,
+        params: SessionResizeParams,
+    ) -> Result<SessionResizeResult, ClientError> {
+        params.validate()?;
+        let pixel_width = params.pixel_width();
+        let pixel_height = params.pixel_height();
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionResize {
+                session_id: params.session_id.clone(),
+                cols: params.cols,
+                rows: params.rows,
+                pixel_width,
+                pixel_height,
+            })
+            .await?
+        {
+            Response::Ok => Ok(SessionResizeResult {
+                resized: true,
+                session_id: params.session_id,
+                cols: params.cols,
+                rows: params.rows,
+                pixel_width,
+                pixel_height,
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn session_snapshot(
+        &self,
+        params: SessionSnapshotParams,
+    ) -> Result<SessionSnapshotResult, ClientError> {
+        params.validate()?;
+        let include_lines = params.include_lines();
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionSnapshot {
+                session_id: params.session_id,
+            })
+            .await?
+        {
+            Response::Snapshot(snapshot) => Ok(snapshot_payload(&snapshot, include_lines)),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    pub async fn session_wait(&self, params: SessionWaitParams) -> Result<WaitMatch, ClientError> {
+        let options = params.resolve()?;
+        let interval = Duration::from_millis(options.interval_ms);
+        let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
+        let mut conn = self.connect().await?;
+        loop {
+            match conn
+                .call(Request::SessionSnapshot {
+                    session_id: params.session_id.clone(),
+                })
+                .await?
+            {
+                Response::Snapshot(snapshot) => {
+                    if snapshot_text(&snapshot).contains(&params.text) {
+                        return Ok(WaitMatch {
+                            matched: true,
+                            session_id: snapshot.session_id,
+                            seq: snapshot.seq,
+                            revision: snapshot.revision,
+                            text: params.text,
+                        });
+                    }
+                }
+                other => return Err(unexpected_response("snapshot", &other)),
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            tokio::time::sleep(interval.min(deadline.saturating_duration_since(now))).await;
+        }
+        Err(crate::client_blocking::wait_timeout_error(
+            &params,
+            options.timeout_ms,
+        ))
+    }
+
+    pub async fn command_run(
+        &self,
+        params: CommandRunParams,
+    ) -> Result<CommandRunResult, ClientError> {
+        let target = params.resolve_target()?;
+        let args = params.args_or_default();
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::CommandRun {
+                profile_id: params.profile_id.clone(),
+                command_id: params.command_id.clone(),
+                args,
+                target: target.clone(),
+                source: self.source,
+            })
+            .await?
+        {
+            Response::Ok => Ok(CommandRunResult {
+                sent: true,
+                profile_id: params.profile_id,
+                command_id: params.command_id,
+                target: target_to_string(&target),
+                source: source_name(self.source).to_string(),
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Fetch a raw terminal snapshot (used by `attach`-style helpers / tests).
+    pub async fn terminal_snapshot(
+        &self,
+        session_id: &str,
+    ) -> Result<TerminalSnapshot, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionSnapshot {
+                session_id: session_id.to_string(),
+            })
+            .await?
+        {
+            Response::Snapshot(snapshot) => Ok(snapshot),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dotterm_protocol::Request;
+
+    fn unique_socket(prefix: &str) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        format!("{prefix}-{}-{nanos}", std::process::id())
+    }
+
+    #[tokio::test]
+    async fn hung_core_request_times_out_with_structured_ipc_timeout() {
+        let socket = unique_socket("dotterm-core-client-timeout");
+        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        // Accept and hold the connection open without replying.
+        let server = tokio::spawn(async move {
+            let _conn = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+
+        let mut conn = AsyncConnection::connect_with_timeout(&socket, Duration::from_millis(80))
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let err = conn.call(Request::SystemMetrics).await.unwrap_err();
+        assert_eq!(err.code, IPC_TIMEOUT);
+        assert!(started.elapsed() < Duration::from_secs(2), "timeout must be prompt");
+        let value = err.to_value();
+        assert_eq!(value["code"], IPC_TIMEOUT);
+        assert_eq!(value["timeout_ms"], 80);
+        assert!(err.message.contains("timed out"));
+        server.abort();
+
+        assert!(
+            DEFAULT_CALL_TIMEOUT >= Duration::from_secs(10),
+            "default timeout must allow slow SSH opens while still bounding hangs"
+        );
+        let client = AsyncClient::new("unused", ClientSource::Mcp);
+        assert_eq!(client.call_timeout(), DEFAULT_CALL_TIMEOUT);
+        let custom = client.with_call_timeout(Duration::from_millis(250));
+        assert_eq!(custom.call_timeout(), Duration::from_millis(250));
+    }
+}
