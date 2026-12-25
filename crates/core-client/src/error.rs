@@ -119,6 +119,7 @@ pub fn response_name(resp: &dotterm_protocol::Response) -> &'static str {
         Response::Delta(_) => "delta",
         Response::Snapshot(_) => "snapshot",
         Response::SnapshotSlice(_) => "snapshotSlice",
+        Response::History(_) => "history",
         Response::Metrics(_) => "metrics",
         Response::McpStatus { .. } => "mcpStatus",
         Response::McpResult(_) => "mcpResult",
