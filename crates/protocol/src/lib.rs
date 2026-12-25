@@ -28,11 +28,111 @@ pub enum ClientSource {
     Gui,
     Cli,
     Mcp,
-    /// External programs/scripts using `dotterm-sdk` (fixed by the SDK).
+    /// External programs/scripts using `dotterm-sdk` (fixed by the SDK), and
+    /// external plugin processes managed by the Core Plugin Host (requests from
+    /// `Plugin` connections are checked against the bound manifest + grants).
     Sdk,
-    /// External plugin processes launched by the future Plugin Host.
     Plugin,
 }
+
+/// Plugin manifest schema version supported by this Core (docs/15 §3.1).
+pub const PLUGIN_SCHEMA_VERSION: u32 = 1;
+/// Plugin manifest `api_version` major version supported by this Core.
+pub const PLUGIN_API_MAJOR: &str = "1";
+
+/// Curated v1 plugin operation allowlist (docs/15 §6.4). A plugin manifest may
+/// only request operations from this list; anything else (including all
+/// secret/keychain/profile-file capabilities) is denied / diagnosed.
+pub const PLUGIN_OPERATIONS: &[&str] = &[
+    "session.list",
+    "session.snapshot",
+    "session.read",
+    "session.input",
+    "hooks.subscribe",
+];
+
+/// Curated v1 hook event names (docs/15 §7.1). High-frequency events
+/// (`terminal.output`, `session.input`) require explicit manifest declaration
+/// and user grant. Events not listed here are unknown and never delivered.
+pub const PLUGIN_EVENTS: &[&str] = &[
+    "session.opened",
+    "session.closed",
+    "session.state_changed",
+    "session.reconnected",
+    "session.focus_changed",
+    "session.input",
+    "terminal.output",
+    "command.run",
+    "profile.saved",
+    "profile.changed",
+    "theme.updated",
+    "workspace.updated",
+    "hook.dropped",
+];
+
+/// Whether a capability/operation/event name is a hard-forbidden secret
+/// accessor. Plugins can never be granted these, regardless of configuration.
+pub fn is_plugin_forbidden_permission(name: &str) -> bool {
+    const FORBIDDEN: &[&str] = &[
+        "secret",
+        "keychain",
+        "keyring",
+        "credential",
+        "password",
+        "passphrase",
+        "vault",
+        "token",
+    ];
+    let lower = name.trim().to_ascii_lowercase();
+    FORBIDDEN.iter().any(|p| lower.contains(p))
+}
+
+pub fn is_known_plugin_operation(name: &str) -> bool {
+    PLUGIN_OPERATIONS.contains(&name.trim())
+}
+
+pub fn is_known_plugin_event(name: &str) -> bool {
+    PLUGIN_EVENTS.contains(&name.trim())
+}
+
+/// Safe plugin id / namespace identifier: 1–128 chars of `[a-z0-9._-]`,
+/// starting with a lowercase alphanumeric (e.g. `com.example.notifier`).
+pub fn is_valid_plugin_id(id: &str) -> bool {
+    let id = id.trim();
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit() => {}
+        _ => return false,
+    }
+    id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Safe contribution item id (action id, toolbar/status-bar id): 1–64 chars of
+/// `[A-Za-z0-9._-]`, starting with an alphanumeric.
+pub fn is_valid_contribution_id(id: &str) -> bool {
+    let id = id.trim();
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Hard limits for the bounded read-only `session.read` request (docs/15 §6.4).
+pub const SESSION_READ_DEFAULT_LINES: u32 = 50;
+pub const SESSION_READ_MAX_LINES: u32 = 200;
+pub const SESSION_READ_DEFAULT_BYTES: u32 = 8 * 1024;
+pub const SESSION_READ_MAX_BYTES: u32 = 64 * 1024;
+
+/// Stable version of the `Event::HookEvent` envelope schema.
+pub const HOOK_EVENT_VERSION: u32 = 1;
 
 /// Where a command / input should be delivered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -322,6 +422,19 @@ pub struct CoreMetrics {
     pub shm_bytes_sent: u64,
     #[serde(default)]
     pub shm_fallbacks: u64,
+    /// Active observe-only hook subscriptions (connections).
+    #[serde(default)]
+    pub hook_subscriptions: u64,
+    /// Hook events queued to subscriber connections.
+    #[serde(default)]
+    pub hook_events_delivered: u64,
+    /// Hook events dropped because a subscriber's bounded queue was full or the
+    /// event chain exceeded the loop-prevention depth limit.
+    #[serde(default)]
+    pub hook_events_dropped: u64,
+    /// Hook deliveries that could not be queued (subscriber gone/closed).
+    #[serde(default)]
+    pub hook_events_failed: u64,
 }
 
 /// MCP server lifecycle state (docs/08 §9). `Degraded` is reserved for the
@@ -380,6 +493,201 @@ pub struct McpCallResult {
     pub is_error: bool,
     /// MCP `CallToolResult` serialized as JSON.
     pub result_json: String,
+}
+
+/// Plugin validation/runtime diagnostic surfaced by `plugin.list`/`plugin.status`
+/// and CLI `plugin validate`. Never contains secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginDiagnostic {
+    /// `error` or `warning`.
+    pub severity: String,
+    /// Stable dot-separated code (e.g. `plugin.manifest.unknown_contribution`).
+    pub code: String,
+    pub message: String,
+    /// Optional manifest JSON pointer / field path.
+    #[serde(default)]
+    pub path: String,
+}
+
+/// Declarative toolbar button declared by a plugin (docs/15 §6.4). Only data:
+/// the GUI renders it and asks Core to invoke `action`; no plugin UI code runs
+/// in-process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginToolbarItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `session_toolbar_more` (default), `top_bar_menu` or `command_palette`.
+    #[serde(default = "default_toolbar_location")]
+    pub location: String,
+    /// Declared action id to invoke when clicked.
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
+fn default_toolbar_location() -> String {
+    "session_toolbar_more".to_string()
+}
+
+/// Declarative plugin action metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginActionItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Declarative status-bar item (text/icon + optional action trigger).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginStatusBarItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+}
+
+/// Declarative data contributions exposed to clients (no UI code execution).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginContributions {
+    #[serde(default)]
+    pub toolbar: Vec<PluginToolbarItem>,
+    #[serde(default)]
+    pub actions: Vec<PluginActionItem>,
+    #[serde(default)]
+    pub status_bar: Vec<PluginStatusBarItem>,
+    #[serde(default)]
+    pub quick_commands: Vec<String>,
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    #[serde(default)]
+    pub themes: Vec<String>,
+    #[serde(default)]
+    pub icons: Vec<String>,
+}
+
+/// Plugin lifecycle state shown by `plugin.list` / `plugin.status`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PluginRuntimeState {
+    #[default]
+    Disabled,
+    Stopped,
+    Starting,
+    Running,
+    Restarting,
+    Failed,
+    Invalid,
+}
+
+/// One plugin audit summary entry. Only operation/outcome metadata is recorded
+/// (never terminal payloads, secrets or command arguments).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginAuditEntry {
+    pub at_ms: u64,
+    pub plugin_id: String,
+    pub operation: String,
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Plugin status/info returned by `plugin.list` and `plugin.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginStatus {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub manifest_digest: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub valid: bool,
+    #[serde(default)]
+    pub state: PluginRuntimeState,
+    #[serde(default)]
+    pub declared_operations: Vec<String>,
+    #[serde(default)]
+    pub declared_events: Vec<String>,
+    #[serde(default)]
+    pub granted_operations: Vec<String>,
+    #[serde(default)]
+    pub granted_events: Vec<String>,
+    #[serde(default)]
+    pub effective_operations: Vec<String>,
+    #[serde(default)]
+    pub effective_events: Vec<String>,
+    #[serde(default)]
+    pub diagnostics: Vec<PluginDiagnostic>,
+    #[serde(default)]
+    pub contributions: PluginContributions,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub restart_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audit: Vec<PluginAuditEntry>,
+}
+
+/// Result of `plugin.action`: declarative action invocation dispatched to the
+/// plugin process with a bounded timeout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginActionResult {
+    pub plugin_id: String,
+    pub action_id: String,
+    pub request_id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+}
+
+/// Result of the bounded read-only `session.read` request (docs/15 §6.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionReadResult {
+    pub session_id: String,
+    /// Snapshot sequence the read was taken at.
+    #[serde(default)]
+    pub seq: u64,
+    pub text: String,
+    /// Number of lines returned after tail/filter/byte limits.
+    pub line_count: u32,
+    /// UTF-8 byte length of `text`.
+    pub byte_len: u32,
+    /// True when lines/bytes were trimmed by the requested/hard limits.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// Hook event envelope pushed to plugin/SDK subscriptions (docs/15 §5, §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookEvent {
+    pub id: String,
+    /// Monotonic sequence per subscriber connection (gaps allowed when dropped).
+    pub seq: u64,
+    /// Dot-separated event name, e.g. `session.state_changed`.
+    pub name: String,
+    pub version: u32,
+    pub emitted_at_ms: u64,
+    /// Origin plugin id when the event was triggered by a plugin operation.
+    #[serde(default)]
+    pub plugin_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub data: serde_json::Value,
 }
 
 /// Client -> Core requests.
@@ -500,6 +808,55 @@ pub enum Request {
 
     McpInvoke { server_id: String, tool: String, args_json: String },
     McpStatus,
+
+    /// Plugin identity handshake on a `ClientSource::Plugin` connection
+    /// (docs/15 §6.2): validates the discovered manifest digest / api_version
+    /// and binds this connection to the plugin for permission checks + audit.
+    PluginHello {
+        plugin_id: String,
+        manifest_digest: String,
+        sdk_version: String,
+        api_version: String,
+    },
+    /// List discovered plugins with validation, grants, runtime state and
+    /// declarative contributions.
+    PluginList,
+    /// Query one plugin's status.
+    PluginStatus { plugin_id: String },
+    /// Invoke a declared plugin action (GUI toolbar / command palette / CLI).
+    /// Core dispatches an `action` event to the plugin process with a bounded
+    /// timeout; plugin failures never affect Core or terminal sessions.
+    PluginAction {
+        plugin_id: String,
+        action_id: String,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        args: std::collections::BTreeMap<String, String>,
+    },
+    /// Bounded read-only terminal tail read (docs/15 §6.4). Hard caps:
+    /// `SESSION_READ_MAX_LINES` / `SESSION_READ_MAX_BYTES`.
+    SessionRead {
+        session_id: String,
+        #[serde(default)]
+        max_lines: Option<u32>,
+        #[serde(default)]
+        max_bytes: Option<u32>,
+        #[serde(default)]
+        filter: Option<String>,
+    },
+    /// Subscribe this connection to observe-only hook events. Plugin
+    /// connections are permission-checked against `permissions.events`.
+    HooksSubscribe {
+        #[serde(default)]
+        events: Vec<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        profile_id: Option<String>,
+    },
+    /// Remove the hook subscription for this connection.
+    HooksUnsubscribe,
 }
 
 /// Core -> Client responses.
@@ -552,6 +909,24 @@ pub enum Response {
     McpResult(McpCallResult),
     /// Result of `Request::DataPlaneAttach`.
     DataPlane(DataPlaneInfo),
+    /// Result of `Request::PluginHello`: granted effective permissions.
+    PluginHello {
+        plugin_id: String,
+        manifest_digest: String,
+        api_version: String,
+        granted_operations: Vec<String>,
+        granted_events: Vec<String>,
+    },
+    /// Result of `Request::PluginList`.
+    PluginList { plugins: Vec<PluginStatus> },
+    /// Result of `Request::PluginStatus`.
+    PluginStatus(PluginStatus),
+    /// Result of `Request::PluginAction`.
+    PluginAction(PluginActionResult),
+    /// Result of `Request::SessionRead`.
+    SessionRead(SessionReadResult),
+    /// Result of `Request::HooksSubscribe`.
+    HooksSubscribed { events: Vec<String> },
 }
 
 /// Core -> Client asynchronous events.
@@ -574,6 +949,8 @@ pub enum Event {
     TerminalDeltaShm { session_id: String, seq: u64 },
     McpRequested { request_id: String },
     McpResult { request_id: String, data_json: String },
+    /// Observe-only hook event delivered to a subscribed connection (docs/15 §7).
+    HookEvent(HookEvent),
     CoreShutdown,
 }
 
@@ -1212,5 +1589,243 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn plugin_and_hook_messages_roundtrip_with_additive_defaults() {
+        for (source, wire) in [
+            (ClientSource::Gui, "gui"),
+            (ClientSource::Cli, "cli"),
+            (ClientSource::Mcp, "mcp"),
+            (ClientSource::Sdk, "sdk"),
+            (ClientSource::Plugin, "plugin"),
+        ] {
+            assert_eq!(serde_json::to_value(source).unwrap(), serde_json::json!(wire));
+            let back: ClientSource = serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(back, source);
+        }
+        // Unknown source values are rejected (closed enum); new sources are additive.
+        assert!(serde_json::from_value::<ClientSource>(serde_json::json!("legacy")).is_err());
+
+        let mut args = std::collections::BTreeMap::new();
+        args.insert("k".to_string(), "v".to_string());
+        let requests = vec![
+            Request::PluginHello {
+                plugin_id: "com.example.notifier".into(),
+                manifest_digest: "abc".into(),
+                sdk_version: "1.0.0".into(),
+                api_version: "1".into(),
+            },
+            Request::PluginList,
+            Request::PluginStatus { plugin_id: "com.example.notifier".into() },
+            Request::PluginAction {
+                plugin_id: "com.example.notifier".into(),
+                action_id: "refresh".into(),
+                session_id: Some("s1".into()),
+                args,
+            },
+            Request::SessionRead {
+                session_id: "s1".into(),
+                max_lines: Some(10),
+                max_bytes: Some(2048),
+                filter: Some("error".into()),
+            },
+            Request::HooksSubscribe {
+                events: vec!["session.opened".into()],
+                session_id: None,
+                profile_id: Some("dev".into()),
+            },
+            Request::HooksUnsubscribe,
+        ];
+        for req in requests {
+            let json = serde_json::to_string(&req).unwrap();
+            let back: Request = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&req).unwrap());
+        }
+        // Sparse session.read params use safe defaults.
+        let sparse: Request = serde_json::from_str(
+            r#"{"method":"sessionRead","params":{"session_id":"s1"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            sparse,
+            Request::SessionRead { max_lines: None, max_bytes: None, filter: None, .. }
+        ));
+        let wire = serde_json::to_string(&Request::HooksSubscribe {
+            events: vec![],
+            session_id: None,
+            profile_id: None,
+        })
+        .unwrap();
+        assert!(wire.contains(r#""method":"hooksSubscribe""#), "{wire}");
+        assert!(serde_json::to_string(&Request::PluginAction {
+            plugin_id: "p".into(),
+            action_id: "a".into(),
+            session_id: None,
+            args: Default::default(),
+        })
+        .unwrap()
+        .contains(r#""method":"pluginAction""#));
+
+        let status = PluginStatus {
+            id: "com.example.notifier".into(),
+            name: "Notifier".into(),
+            version: "1.2.0".into(),
+            description: Some("demo".into()),
+            manifest_digest: "digest".into(),
+            enabled: true,
+            valid: true,
+            state: PluginRuntimeState::Running,
+            declared_operations: vec!["session.read".into()],
+            declared_events: vec!["session.opened".into()],
+            granted_operations: vec!["session.read".into()],
+            granted_events: vec![],
+            effective_operations: vec!["session.read".into()],
+            effective_events: vec![],
+            diagnostics: vec![PluginDiagnostic {
+                severity: "warning".into(),
+                code: "plugin.manifest.unknown_contribution".into(),
+                message: "ignored".into(),
+                path: "/contributes/x".into(),
+            }],
+            contributions: PluginContributions {
+                toolbar: vec![PluginToolbarItem {
+                    id: "refresh".into(),
+                    label: "Refresh".into(),
+                    icon: Some("refresh".into()),
+                    location: "session_toolbar_more".into(),
+                    action: "refresh".into(),
+                    tooltip: None,
+                }],
+                actions: vec![PluginActionItem {
+                    id: "refresh".into(),
+                    label: Some("Refresh".into()),
+                    description: None,
+                }],
+                ..Default::default()
+            },
+            last_error: None,
+            restart_count: 1,
+            audit: vec![PluginAuditEntry {
+                at_ms: 1,
+                plugin_id: "com.example.notifier".into(),
+                operation: "session.read".into(),
+                outcome: "ok".into(),
+                detail: None,
+            }],
+        };
+        let resp = Response::PluginList { plugins: vec![status.clone()] };
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains(r#""result":"pluginList""#), "{json}");
+        let back: Response = serde_json::from_str(&json).unwrap();
+        match back {
+            Response::PluginList { plugins } => {
+                assert_eq!(plugins.len(), 1);
+                assert_eq!(plugins[0].state, PluginRuntimeState::Running);
+                assert_eq!(plugins[0].contributions.toolbar[0].action, "refresh");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        // Older/partial status payloads default new fields.
+        let minimal = r#"{"id":"p","name":"P","version":"1.0.0"}"#;
+        let parsed: PluginStatus = serde_json::from_str(minimal).unwrap();
+        assert!(!parsed.enabled);
+        assert_eq!(parsed.state, PluginRuntimeState::Disabled);
+        assert!(parsed.diagnostics.is_empty());
+        assert!(parsed.contributions.toolbar.is_empty());
+        assert!(parsed.audit.is_empty());
+
+        let action = Response::PluginAction(PluginActionResult {
+            plugin_id: "com.example.notifier".into(),
+            action_id: "refresh".into(),
+            request_id: "act-1".into(),
+            ok: true,
+            message: Some("done".into()),
+            elapsed_ms: 12,
+        });
+        let json = serde_json::to_string(&action).unwrap();
+        assert!(json.contains(r#""result":"pluginAction""#), "{json}");
+        let _: Response = serde_json::from_str(&json).unwrap();
+
+        let read = Response::SessionRead(SessionReadResult {
+            session_id: "s1".into(),
+            seq: 7,
+            text: "line".into(),
+            line_count: 1,
+            byte_len: 4,
+            truncated: false,
+        });
+        let json = serde_json::to_string(&read).unwrap();
+        assert!(json.contains(r#""result":"sessionRead""#), "{json}");
+        let _: Response = serde_json::from_str(&json).unwrap();
+
+        let subscribed = Response::HooksSubscribed { events: vec!["session.opened".into()] };
+        let json = serde_json::to_string(&subscribed).unwrap();
+        assert!(json.contains(r#""result":"hooksSubscribed""#), "{json}");
+
+        let hook = Event::HookEvent(HookEvent {
+            id: "evt_1".into(),
+            seq: 42,
+            name: "session.state_changed".into(),
+            version: HOOK_EVENT_VERSION,
+            emitted_at_ms: 1760000000000,
+            plugin_id: None,
+            session_id: Some("s-1".into()),
+            profile_id: Some("dev-server".into()),
+            data: serde_json::json!({"state": "Disconnected"}),
+        });
+        let json = serde_json::to_string(&hook).unwrap();
+        assert!(json.contains(r#""event":"hookEvent""#), "{json}");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["data"]["name"], "session.state_changed");
+        assert_eq!(value["data"]["version"], 1);
+        assert_eq!(value["data"]["seq"], 42);
+        let back: Event = serde_json::from_str(&json).unwrap();
+        match back {
+            Event::HookEvent(h) => {
+                assert_eq!(h.seq, 42);
+                assert_eq!(h.session_id.as_deref(), Some("s-1"));
+                assert_eq!(h.profile_id.as_deref(), Some("dev-server"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn plugin_permission_helpers_enforce_curated_allowlist_and_ids() {
+        assert!(is_known_plugin_operation("session.read"));
+        assert!(is_known_plugin_operation("hooks.subscribe"));
+        assert!(!is_known_plugin_operation("profile.read"));
+        assert!(!is_known_plugin_operation("secret.resolve"));
+        assert!(is_known_plugin_event("terminal.output"));
+        assert!(is_known_plugin_event("session.state_changed"));
+        assert!(!is_known_plugin_event("plugin.error"));
+        for forbidden in [
+            "secret.resolve",
+            "keychain.read",
+            "credential.get",
+            "profile.secret",
+            "mcp.token",
+            "password.read",
+        ] {
+            assert!(is_plugin_forbidden_permission(forbidden), "{forbidden}");
+        }
+        assert!(!is_plugin_forbidden_permission("session.read"));
+
+        assert!(is_valid_plugin_id("com.example.notifier"));
+        assert!(is_valid_plugin_id("my-plugin_1"));
+        assert!(!is_valid_plugin_id(""));
+        assert!(!is_valid_plugin_id("Com.Example"));
+        assert!(!is_valid_plugin_id("../escape"));
+        assert!(!is_valid_plugin_id(&"a".repeat(129)));
+
+        assert!(is_valid_contribution_id("refresh-btn"));
+        assert!(!is_valid_contribution_id("-bad"));
+        assert!(!is_valid_contribution_id("has space"));
+        // Hard caps stay bounded.
+        assert_eq!(SESSION_READ_MAX_LINES, 200);
+        assert_eq!(SESSION_READ_MAX_BYTES, 64 * 1024);
+        assert!(SESSION_READ_DEFAULT_LINES <= SESSION_READ_MAX_LINES);
+        assert!(SESSION_READ_DEFAULT_BYTES <= SESSION_READ_MAX_BYTES);
     }
 }

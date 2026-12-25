@@ -1,6 +1,7 @@
 //! Profile model, JSON Schema, L1/L2/L3 diagnostics, inheritance and
 //! controlled variable expansion (docs/04, docs/05).
 
+pub mod assets;
 pub mod diagnostic;
 pub mod inherit;
 mod logging_checks;
@@ -10,6 +11,7 @@ pub mod parse;
 pub mod validate;
 pub mod variables;
 
+pub use assets::{is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES};
 pub use diagnostic::{diagnostic, Diagnostic, Format, SourceRange, SpanMap};
 pub use inherit::{merge_into, resolve, InheritError, ProfileNode, ResolvedProfile, MAX_INHERIT_DEPTH};
 pub use model::{
@@ -20,12 +22,15 @@ pub use model::{
     LogLevel, McpConfig, McpHttpAuthConfig, McpHttpConfig, McpPermissionDefault, McpPermissions,
     McpServerConfig, McpServerEnvelope, McpServerPermissions, McpServerRef, McpServerSettings,
     McpServerToolPermissions, McpTransport, MouseReporting, PortForwardConfig, Profile, ProfileKind,
+    GlobalPluginEntry, GlobalPluginsConfig, PluginsEnvelope,
     QuickCommand, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
     SshForwardsConfig, StatusBarConfig, TerminalConfig, ToolPermissions, WorkspaceConfig,
     DEFAULT_MCP_HTTP_BIND, SUPPORTED_SCHEMA_VERSION,
 };
-pub use model::{mcp_server_from_value, parse_mcp_server_strict};
+pub use model::{
+    mcp_server_from_value, parse_mcp_server_strict, parse_plugins_strict, plugins_config_from_value,
+};
 pub use operations::{
     find_operation, is_hard_forbidden, is_secret_like, OperationInfo, OperationKind, OPERATIONS,
     HARD_FORBIDDEN_PATTERNS,
@@ -1313,5 +1318,126 @@ keymap:
         assert_eq!(normalize_key_combo("Ctrl+Alt+Option+X"), None);
         assert_eq!(normalize_key_combo(""), None);
         assert_eq!(normalize_key_combo("Ctrl"), None);
+    }
+
+    #[test]
+    fn global_plugins_section_validates_and_is_part_of_schema() {
+        let text = r#"
+schema_version: 1
+id: global
+kind: global
+plugins:
+  entries:
+    com.example.notifier:
+      enabled: true
+      operations: [session.list, session.read, hooks.subscribe]
+      events: [session.state_changed, terminal.output]
+"#;
+        let report = validate_text(text, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let value: serde_json::Value = serde_yaml::from_str(text).unwrap();
+        let cfg = crate::parse_plugins_strict(&value).unwrap().unwrap();
+        let entry = cfg.entries.get("com.example.notifier").unwrap();
+        assert!(entry.enabled);
+        assert_eq!(entry.operations.len(), 3);
+        assert_eq!(entry.events.len(), 2);
+
+        let schema = json_schema();
+        assert!(schema["properties"].get("plugins").is_some(), "plugins missing from schema");
+        assert!(
+            schema["$defs"].get("GlobalPluginsConfig").is_some(),
+            "GlobalPluginsConfig definition missing"
+        );
+    }
+
+    #[test]
+    fn global_plugins_section_rejects_forbidden_and_flags_unknown_permissions() {
+        let forbidden = r#"
+schema_version: 1
+id: global
+kind: global
+plugins:
+  entries:
+    com.example.notifier:
+      enabled: true
+      operations: [session.list, secret.resolve, keychain.read]
+      events: [session.opened, keychain.updated]
+"#;
+        let report = validate_text(forbidden, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors());
+        let forbidden_count = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "profile.semantic.plugin_forbidden_permission")
+            .count();
+        assert_eq!(forbidden_count, 3, "{:?}", report.diagnostics);
+
+        let unknown = r#"
+schema_version: 1
+id: global
+kind: global
+plugins:
+  entries:
+    com.example.notifier:
+      enabled: true
+      operations: [session.list, made.up]
+      events: [session.opened, made.up.event]
+"#;
+        let report = validate_text(unknown, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let warnings = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "profile.semantic.plugin_unknown_permission")
+            .count();
+        assert_eq!(warnings, 2, "{:?}", report.diagnostics);
+    }
+
+    #[test]
+    fn global_plugins_section_rejects_bad_ids_kind_and_unknown_fields() {
+        let bad_id = r#"
+schema_version: 1
+id: global
+kind: global
+plugins:
+  entries:
+    "Bad ID":
+      enabled: true
+      operations: [session.list]
+"#;
+        let report = validate_text(bad_id, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.diagnostics.iter().any(|d| d.code == "profile.semantic.plugin_id_invalid"));
+
+        let non_global = r#"
+schema_version: 1
+id: local
+kind: terminal
+plugins:
+  entries: {}
+"#;
+        let report = validate_text(non_global, Format::Yaml, "local.yaml", &ctx());
+        assert!(report.diagnostics.iter().any(|d| d.code == "profile.semantic.plugins_kind"));
+
+        let unknown_field = r#"
+schema_version: 1
+id: global
+kind: global
+plugins:
+  entries:
+    com.example.notifier:
+      enabled: true
+      operations: [session.list]
+      unexpected_field: 1
+"#;
+        let report = validate_text(unknown_field, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("unexpected_field")),
+            "{:?}",
+            report.diagnostics
+        );
     }
 }

@@ -1898,6 +1898,7 @@ dependencies = [
  "dotterm-core-client",
  "dotterm-ipc",
  "dotterm-mcp-server",
+ "dotterm-plugin",
  "dotterm-profile",
  "dotterm-profile-store",
  "dotterm-protocol",
@@ -1921,6 +1922,7 @@ dependencies = [
  "dotterm-adapter-wsl",
  "dotterm-ipc",
  "dotterm-logging",
+ "dotterm-plugin",
  "dotterm-profile",
  "dotterm-profile-store",
  "dotterm-protocol",
@@ -2038,6 +2040,22 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "dotterm-plugin"
+version = "0.1.0"
+dependencies = [
+ "dotterm-profile",
+ "dotterm-protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

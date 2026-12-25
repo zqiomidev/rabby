@@ -718,6 +718,52 @@ pub fn parse_mcp_bind_addr(raw: &str) -> Result<std::net::SocketAddr, String> {
     Ok(addr)
 }
 
+/// `global.plugins.entries.<id>`: user enablement + explicit grants for one
+/// plugin (docs/04 §5, docs/15 §6.2/§6.4). Default deny: a plugin only gets the
+/// operations/events explicitly listed here (intersected with its manifest).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalPluginEntry {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub operations: Vec<String>,
+    #[serde(default)]
+    pub events: Vec<String>,
+}
+
+/// `kind: global` `plugins` section. Empty by default (all plugins disabled,
+/// no grants). Secret/keychain capabilities are rejected by validation and
+/// hard-filtered by Core even if a file is hand-edited.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalPluginsConfig {
+    #[serde(default)]
+    pub entries: BTreeMap<String, GlobalPluginEntry>,
+}
+
+/// Schema-only / value helper envelope for the `plugins` section, merged into
+/// the generated Profile schema like `mcp_server`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PluginsEnvelope {
+    #[serde(default)]
+    pub plugins: Option<GlobalPluginsConfig>,
+}
+
+/// Extract the `plugins` section from a raw Profile JSON value.
+pub fn plugins_config_from_value(value: &serde_json::Value) -> Option<GlobalPluginsConfig> {
+    value
+        .get("plugins")
+        .and_then(|section| serde_json::from_value::<GlobalPluginsConfig>(section.clone()).ok())
+}
+
+/// Strictly deserialize the `plugins` section from a raw Profile JSON value.
+pub fn parse_plugins_strict(
+    value: &serde_json::Value,
+) -> Result<Option<GlobalPluginsConfig>, serde_json::Error> {
+    serde_json::from_value::<PluginsEnvelope>(value.clone()).map(|envelope| envelope.plugins)
+}
+
 /// Schema-only / value helper envelope for the `mcp_server` section.
 ///
 /// `mcp_server` is a `kind: global` section that is intentionally kept out of
@@ -976,6 +1022,8 @@ struct ProfileDe {
     #[serde(default)]
     mcp_server: Option<McpServerSettings>,
     #[serde(default)]
+    plugins: Option<GlobalPluginsConfig>,
+    #[serde(default)]
     connection: Option<ConnectionConfig>,
     #[serde(default)]
     terminal: Option<TerminalConfig>,
@@ -1003,6 +1051,8 @@ impl<'de> Deserialize<'de> for Profile {
         let de = ProfileDe::deserialize(deserializer)?;
         // `mcp_server` is accepted on input but carried via `McpServerEnvelope`.
         let _ = de.mcp_server;
+        // `plugins` is accepted on input but parsed from the raw value.
+        let _ = de.plugins;
         Ok(Profile {
             schema_version: de.schema_version,
             id: de.id,
@@ -1069,6 +1119,25 @@ pub fn json_schema() -> serde_json::Value {
         props.insert("mcp_server".into(), prop);
     }
     if let Some(defs) = envelope.get("$defs").and_then(|d| d.as_object()) {
+        if let Some(target) = schema.get_mut("$defs").and_then(|d| d.as_object_mut()) {
+            for (name, def) in defs {
+                target.entry(name.clone()).or_insert_with(|| def.clone());
+            }
+        }
+    }
+    let plugins_envelope = serde_json::to_value(schemars::schema_for!(PluginsEnvelope))
+        .expect("PluginsEnvelope schema is serializable");
+    let plugins_prop = plugins_envelope
+        .get("properties")
+        .and_then(|p| p.get("plugins"))
+        .cloned();
+    if let (Some(prop), Some(props)) = (
+        plugins_prop,
+        schema.get_mut("properties").and_then(|p| p.as_object_mut()),
+    ) {
+        props.insert("plugins".into(), prop);
+    }
+    if let Some(defs) = plugins_envelope.get("$defs").and_then(|d| d.as_object()) {
         if let Some(target) = schema.get_mut("$defs").and_then(|d| d.as_object_mut()) {
             for (name, def) in defs {
                 target.entry(name.clone()).or_insert_with(|| def.clone());

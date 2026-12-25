@@ -1,0 +1,1241 @@
+//! `plugin.yaml` (schema_version 1) parsing, validation and diagnostics.
+//!
+//! Rules (docs/15 §3.1, §6.1, §6.4):
+//! - `schema_version` and `api_version` are required; new fields are optional
+//!   with defaults.
+//! - Unknown top-level fields, unknown contribution types and unknown
+//!   permission names produce **warning diagnostics** and never fail the whole
+//!   plugin; known-but-malformed contributions produce error diagnostics for
+//!   that item.
+//! - Secret / keychain / credential permissions are hard-forbidden errors and
+//!   are never present in the parsed manifest.
+
+use std::collections::BTreeMap;
+
+use dotterm_protocol::{
+    is_known_plugin_event, is_known_plugin_operation, is_plugin_forbidden_permission,
+    is_valid_contribution_id, is_valid_plugin_id, PluginDiagnostic, PLUGIN_API_MAJOR,
+    PLUGIN_SCHEMA_VERSION,
+};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+pub const MANIFEST_FILE: &str = "plugin.yaml";
+pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
+pub const DEFAULT_RUNTIME_TIMEOUT_MS: u64 = 5_000;
+pub const MIN_RUNTIME_TIMEOUT_MS: u64 = 100;
+pub const MAX_RUNTIME_TIMEOUT_MS: u64 = 60_000;
+pub const DEFAULT_TOOLBAR_LOCATION: &str = "session_toolbar_more";
+pub const TOOLBAR_LOCATIONS: &[&str] = &["session_toolbar_more", "top_bar_menu", "command_palette"];
+pub const MAX_CONTRIBUTION_ITEMS: usize = 64;
+pub const MAX_ASSET_PATH_LEN: usize = 240;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeKind {
+    Executable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginRuntimeSpec {
+    pub kind: RuntimeKind,
+    /// Executable / script path relative to the plugin directory followed by
+    /// optional fixed arguments (`command[0]` is the plugin entry, the rest are
+    /// prepended to `args` when spawning).
+    pub command: Vec<String>,
+    pub args: Vec<String>,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PluginPermissions {
+    /// Curated declared operations (`PLUGIN_OPERATIONS`).
+    pub operations: Vec<String>,
+    /// Curated declared events (`PLUGIN_EVENTS`).
+    pub events: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginActionDecl {
+    pub id: String,
+    pub label: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginToolbarDecl {
+    pub id: String,
+    pub label: String,
+    pub icon: Option<String>,
+    pub location: String,
+    pub action: String,
+    pub tooltip: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginStatusBarDecl {
+    pub id: String,
+    pub text: Option<String>,
+    pub icon: Option<String>,
+    pub action: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PluginContributions {
+    pub toolbar: Vec<PluginToolbarDecl>,
+    pub actions: Vec<PluginActionDecl>,
+    pub status_bar: Vec<PluginStatusBarDecl>,
+    /// Raw declarative quick-command definitions (each has a validated `id`).
+    pub quick_commands: Vec<Value>,
+    /// Relative Profile template paths (validated existence on discovery).
+    pub profiles: Vec<String>,
+    pub themes: Vec<String>,
+    pub icons: Vec<String>,
+    /// Unknown contribution type names (ignored with a warning diagnostic).
+    pub unknown: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginManifest {    pub schema_version: u32,
+    pub api_version: String,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: Option<String>,
+    pub runtime: PluginRuntimeSpec,
+    pub permissions: PluginPermissions,
+    pub contributes: PluginContributions,
+}
+
+impl PluginContributions {
+    pub fn quick_command_ids(&self) -> Vec<String> {
+        self.quick_commands
+            .iter()
+            .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    }
+}
+
+impl PluginManifest {
+    pub fn action(&self, action_id: &str) -> Option<&PluginActionDecl> {
+        self.contributes.actions.iter().find(|a| a.id == action_id)
+    }
+
+    pub fn quick_command_ids(&self) -> Vec<String> {
+        self.contributes.quick_command_ids()
+    }
+
+    /// Protocol contributions projection for `plugin.list` / `plugin.status`.
+    pub fn wire_contributions(&self) -> dotterm_protocol::PluginContributions {
+        dotterm_protocol::PluginContributions {
+            toolbar: self
+                .contributes
+                .toolbar
+                .iter()
+                .map(|t| dotterm_protocol::PluginToolbarItem {
+                    id: t.id.clone(),
+                    label: t.label.clone(),
+                    icon: t.icon.clone(),
+                    location: t.location.clone(),
+                    action: t.action.clone(),
+                    tooltip: t.tooltip.clone(),
+                })
+                .collect(),
+            actions: self
+                .contributes
+                .actions
+                .iter()
+                .map(|a| dotterm_protocol::PluginActionItem {
+                    id: a.id.clone(),
+                    label: a.label.clone(),
+                    description: a.description.clone(),
+                })
+                .collect(),
+            status_bar: self
+                .contributes
+                .status_bar
+                .iter()
+                .map(|s| dotterm_protocol::PluginStatusBarItem {
+                    id: s.id.clone(),
+                    text: s.text.clone(),
+                    icon: s.icon.clone(),
+                    action: s.action.clone(),
+                })
+                .collect(),
+            quick_commands: self.quick_command_ids(),
+            profiles: self.contributes.profiles.clone(),
+            themes: self.contributes.themes.clone(),
+            icons: self.contributes.icons.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ManifestReport {
+    pub manifest: Option<PluginManifest>,
+    pub diagnostics: Vec<PluginDiagnostic>,
+    /// SHA-256 hex digest of the manifest content (bound by `plugin.hello`).
+    pub digest: String,
+}
+
+impl ManifestReport {
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics.iter().any(|d| d.severity == "error")
+    }
+
+    pub fn error_count(&self) -> usize {
+        self.diagnostics.iter().filter(|d| d.severity == "error").count()
+    }
+
+    pub fn warning_count(&self) -> usize {
+        self.diagnostics.iter().filter(|d| d.severity == "warning").count()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.manifest.is_some() && !self.has_errors()
+    }
+
+    /// Id parsed from the manifest (even if the manifest has other errors).
+    pub fn id(&self) -> Option<&str> {
+        self.manifest.as_ref().map(|m| m.id.as_str())
+    }
+}
+
+/// Deterministic manifest digest (SHA-256 hex over the raw UTF-8 content).
+pub fn manifest_digest(content: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(content.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// Parse and validate a `plugin.yaml` document.
+pub fn parse_manifest(content: &str) -> ManifestReport {
+    let digest = manifest_digest(content);
+    let mut diags: Vec<PluginDiagnostic> = Vec::new();
+    let text = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let value: Value = match serde_yaml::from_str(text) {
+        Ok(v) => v,
+        Err(e) => {
+            diags.push(err_diag(
+                "plugin.manifest.yaml",
+                format!("invalid YAML: {e}"),
+                "",
+            ));
+            return ManifestReport {
+                manifest: None,
+                diagnostics: diags,
+                digest,
+            };
+        }
+    };
+    let Some(obj) = value.as_object() else {
+        diags.push(err_diag(
+            "plugin.manifest.root",
+            "manifest root must be a YAML mapping",
+            "",
+        ));
+        return ManifestReport {
+            manifest: None,
+            diagnostics: diags,
+            digest,
+        };
+    };
+
+    for key in obj.keys() {
+        if !TOP_LEVEL_KEYS.contains(&key.as_str()) {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                format!("unknown top-level field '{key}' ignored"),
+                &format!("/{key}"),
+            ));
+        }
+    }
+
+    // schema_version (required, must be 1).
+    let schema_version = match obj.get("schema_version") {
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(v) if v == PLUGIN_SCHEMA_VERSION as u64 => v as u32,
+            Some(v) => {
+                diags.push(err_diag(
+                    "plugin.manifest.schema_version",
+                    format!(
+                        "unsupported schema_version {v}; this Core supports schema_version {PLUGIN_SCHEMA_VERSION}"
+                    ),
+                    "/schema_version",
+                ));
+                v as u32
+            }
+            None => {
+                diags.push(err_diag(
+                    "plugin.manifest.schema_version",
+                    "schema_version must be a positive integer",
+                    "/schema_version",
+                ));
+                0
+            }
+        },
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.schema_version",
+                "schema_version must be an integer",
+                "/schema_version",
+            ));
+            0
+        }
+        None => {
+            diags.push(err_diag(
+                "plugin.manifest.schema_version",
+                "schema_version is required (expected 1)",
+                "/schema_version",
+            ));
+            0
+        }
+    };
+
+    // api_version (required; string or number; major must match).
+    let api_version = match obj.get("api_version") {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.api_version",
+                "api_version must be a string such as \"1\"",
+                "/api_version",
+            ));
+            String::new()
+        }
+        None => {
+            diags.push(err_diag(
+                "plugin.manifest.api_version",
+                "api_version is required (expected \"1\")",
+                "/api_version",
+            ));
+            String::new()
+        }
+    };
+    if !api_version.is_empty() {
+        let major = api_version.split('.').next().unwrap_or("");
+        if major != PLUGIN_API_MAJOR {
+            diags.push(err_diag(
+                "plugin.manifest.api_version",
+                format!(
+                    "unsupported api_version '{api_version}'; this Core supports API major {PLUGIN_API_MAJOR}"
+                ),
+                "/api_version",
+            ));
+        }
+    }
+
+    // id / name / version.
+    let id = required_string(obj, "id", &mut diags).unwrap_or_default();
+    if !id.is_empty() && !is_valid_plugin_id(&id) {
+        diags.push(err_diag(
+            "plugin.manifest.id",
+            format!(
+                "invalid plugin id '{id}': expected 1–128 lowercase [a-z0-9._-] starting with an alphanumeric (e.g. com.example.notifier)"
+            ),
+            "/id",
+        ));
+    }
+    let name = required_string(obj, "name", &mut diags).unwrap_or_default();
+    let version = required_string(obj, "version", &mut diags).unwrap_or_default();
+    if !version.is_empty() && !is_valid_version(&version) {
+        diags.push(err_diag(
+            "plugin.manifest.version",
+            format!("invalid version '{version}': expected MAJOR.MINOR.PATCH (e.g. 1.2.0)"),
+            "/version",
+        ));
+    }
+    let description = match obj.get("description") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        Some(_) => {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                "description must be a string; ignored",
+                "/description",
+            ));
+            None
+        }
+    };
+
+    // runtime (required; v1 only external executable processes).
+    let runtime = parse_runtime(obj.get("runtime"), &mut diags);
+
+    // permissions (optional, default deny).
+    let permissions = parse_permissions(obj.get("permissions"), &mut diags);
+
+    // contributes (optional; unknown types are ignored with warnings).
+    let contributes = parse_contributes(obj.get("contributes"), &mut diags);
+
+    let manifest = PluginManifest {
+        schema_version,
+        api_version,
+        id,
+        name,
+        version,
+        description,
+        runtime,
+        permissions,
+        contributes,
+    };
+
+    if diags.iter().any(|d| d.severity == "error") && manifest.id.is_empty() {
+        return ManifestReport {
+            manifest: None,
+            diagnostics: diags,
+            digest,
+        };
+    }
+    ManifestReport {
+        manifest: Some(manifest),
+        diagnostics: diags,
+        digest,
+    }
+}
+
+const TOP_LEVEL_KEYS: &[&str] = &[
+    "schema_version",
+    "api_version",
+    "id",
+    "name",
+    "version",
+    "description",
+    "runtime",
+    "permissions",
+    "contributes",
+];
+
+fn parse_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginRuntimeSpec {
+    let Some(Value::Object(obj)) = raw else {
+        diags.push(err_diag(
+            "plugin.manifest.runtime",
+            "runtime section is required (type: executable, command: [bin/plugin])",
+            "/runtime",
+        ));
+        return PluginRuntimeSpec {
+            kind: RuntimeKind::Executable,
+            command: Vec::new(),
+            args: Vec::new(),
+            timeout_ms: DEFAULT_RUNTIME_TIMEOUT_MS,
+        };
+    };
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "type" | "command" | "args" | "timeout_ms") {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                format!("unknown runtime field '{key}' ignored"),
+                &format!("/runtime/{key}"),
+            ));
+        }
+    }
+    match obj.get("type") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(s)) if s == "executable" => {}
+        Some(Value::String(other)) => diags.push(err_diag(
+            "plugin.manifest.runtime_type",
+            format!("unsupported runtime.type '{other}'; v1 supports only 'executable'"),
+            "/runtime/type",
+        )),
+        Some(_) => diags.push(err_diag(
+            "plugin.manifest.runtime_type",
+            "runtime.type must be the string 'executable'",
+            "/runtime/type",
+        )),
+    }
+
+    let mut command: Vec<String> = Vec::new();
+    match obj.get("command") {
+        Some(Value::Array(items)) => {
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    Value::String(s) if !s.trim().is_empty() => command.push(s.trim().to_string()),
+                    _ => diags.push(err_diag(
+                        "plugin.manifest.runtime_command",
+                        "runtime.command entries must be non-empty strings",
+                        &format!("/runtime/command/{i}"),
+                    )),
+                }
+            }
+            if command.is_empty() {
+                diags.push(err_diag(
+                    "plugin.manifest.runtime_command",
+                    "runtime.command must contain the plugin entry path",
+                    "/runtime/command",
+                ));
+            } else if !is_safe_relative_path(&command[0]) {
+                diags.push(err_diag(
+                    "plugin.manifest.runtime_command",
+                    format!(
+                        "runtime.command[0] '{}' must be a relative path inside the plugin directory (no absolute path, drive prefix or '..')",
+                        command[0]
+                    ),
+                    "/runtime/command/0",
+                ));
+            }
+        }
+        None => diags.push(err_diag(
+            "plugin.manifest.runtime_command",
+            "runtime.command is required (e.g. [\"bin/plugin.exe\"])",
+            "/runtime/command",
+        )),
+        Some(_) => diags.push(err_diag(
+            "plugin.manifest.runtime_command",
+            "runtime.command must be a list of strings",
+            "/runtime/command",
+        )),
+    }
+    let args = string_list_or_diag(obj.get("args"), "args", "/runtime/args", diags);
+    let timeout_ms = match obj.get("timeout_ms") {
+        None | Some(Value::Null) => DEFAULT_RUNTIME_TIMEOUT_MS,
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(v) if (MIN_RUNTIME_TIMEOUT_MS..=MAX_RUNTIME_TIMEOUT_MS).contains(&v) => v,
+            Some(v) => {
+                diags.push(err_diag(
+                    "plugin.manifest.timeout_range",
+                    format!(
+                        "runtime.timeout_ms {v} is outside {MIN_RUNTIME_TIMEOUT_MS}..={MAX_RUNTIME_TIMEOUT_MS}"
+                    ),
+                    "/runtime/timeout_ms",
+                ));
+                DEFAULT_RUNTIME_TIMEOUT_MS
+            }
+            None => {
+                diags.push(err_diag(
+                    "plugin.manifest.timeout_range",
+                    "runtime.timeout_ms must be a positive integer",
+                    "/runtime/timeout_ms",
+                ));
+                DEFAULT_RUNTIME_TIMEOUT_MS
+            }
+        },
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.timeout_range",
+                "runtime.timeout_ms must be an integer number of milliseconds",
+                "/runtime/timeout_ms",
+            ));
+            DEFAULT_RUNTIME_TIMEOUT_MS
+        }
+    };
+    PluginRuntimeSpec {
+        kind: RuntimeKind::Executable,
+        command,
+        args,
+        timeout_ms,
+    }
+}
+
+fn parse_permissions(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginPermissions {
+    let Some(raw) = raw else {
+        return PluginPermissions::default();
+    };
+    let Some(obj) = raw.as_object() else {
+        diags.push(err_diag(
+            "plugin.manifest.permissions",
+            "permissions must be a mapping with optional operations/events lists",
+            "/permissions",
+        ));
+        return PluginPermissions::default();
+    };
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "operations" | "events") {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                format!("unknown permissions field '{key}' ignored"),
+                &format!("/permissions/{key}"),
+            ));
+        }
+    }
+    let mut out = PluginPermissions::default();
+    parse_permission_list(obj.get("operations"), "operations", true, &mut out.operations, diags);
+    parse_permission_list(obj.get("events"), "events", false, &mut out.events, diags);
+    out
+}
+
+fn parse_permission_list(
+    value: Option<&Value>,
+    field: &str,
+    is_ops: bool,
+    target: &mut Vec<String>,
+    diags: &mut Vec<PluginDiagnostic>,
+) {
+    let Some(value) = value else {
+        return;
+    };
+    let Some(items) = value.as_array() else {
+        diags.push(err_diag(
+            "plugin.manifest.permissions",
+            format!("permissions.{field} must be a list of strings"),
+            &format!("/permissions/{field}"),
+        ));
+        return;
+    };
+    for (i, item) in items.iter().enumerate() {
+        let path = format!("/permissions/{field}/{i}");
+        let Some(name) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_permission",
+                format!("empty {field} entry ignored"),
+                &path,
+            ));
+            continue;
+        };
+        if is_plugin_forbidden_permission(name) || dotterm_profile::is_secret_like(name) {
+            diags.push(err_diag(
+                "plugin.manifest.forbidden_permission",
+                format!(
+                    "permission '{name}' touches secret/keychain material and is hard-forbidden for plugins"
+                ),
+                &path,
+            ));
+            continue;
+        }
+        let known = if is_ops {
+            is_known_plugin_operation(name)
+        } else {
+            is_known_plugin_event(name)
+        };
+        if !known {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_permission",
+                if is_ops {
+                    format!(
+                        "unknown plugin operation '{name}' ignored (supported: {})",
+                        dotterm_protocol::PLUGIN_OPERATIONS.join(", ")
+                    )
+                } else {
+                    format!(
+                        "unknown plugin event '{name}' ignored (supported: {})",
+                        dotterm_protocol::PLUGIN_EVENTS.join(", ")
+                    )
+                },
+                &path,
+            ));
+            continue;
+        }
+        if !target.iter().any(|existing| existing == name) {
+            target.push(name.to_string());
+        }
+    }
+}
+
+fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginContributions {
+    let mut out = PluginContributions::default();
+    let Some(raw) = raw else {
+        return out;
+    };
+    if raw.is_null() {
+        return out;
+    }
+    let Some(obj) = raw.as_object() else {
+        diags.push(err_diag(
+            "plugin.manifest.contributes",
+            "contributes must be a mapping",
+            "/contributes",
+        ));
+        return out;
+    };
+    for key in obj.keys() {
+        if !CONTRIBUTION_KEYS.contains(&key.as_str()) {
+            out.unknown.push(key.clone());
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_contribution",
+                format!("unknown contribution type '{key}' ignored"),
+                &format!("/contributes/{key}"),
+            ));
+        }
+    }
+
+    // actions first so toolbar/status_bar can validate references.
+    if let Some(value) = obj.get("actions") {
+        if let Some(items) = value.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/contributes/actions/{i}");
+                let Some(a) = item.as_object() else {
+                    diags.push(err_diag(
+                        "plugin.manifest.action",
+                        "action entry must be a mapping with an id",
+                        &path,
+                    ));
+                    continue;
+                };
+                if out.actions.len() >= MAX_CONTRIBUTION_ITEMS {
+                    diags.push(warn_diag(
+                        "plugin.manifest.too_many",
+                        format!("more than {MAX_CONTRIBUTION_ITEMS} actions; extra entries ignored"),
+                        &path,
+                    ));
+                    continue;
+                }
+                for k in a.keys() {
+                    if !matches!(k.as_str(), "id" | "label" | "description") {
+                        diags.push(warn_diag(
+                            "plugin.manifest.unknown_field",
+                            format!("unknown action field '{k}' ignored"),
+                            &format!("{path}/{k}"),
+                        ));
+                    }
+                }
+                let Some(id) = a.get("id").and_then(Value::as_str).map(str::trim) else {
+                    diags.push(err_diag(
+                        "plugin.manifest.action",
+                        "action.id is required",
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                };
+                if !is_valid_contribution_id(id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.action",
+                        format!("invalid action id '{id}': expected 1–64 of [A-Za-z0-9._-]"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if out.actions.iter().any(|x| x.id == id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.duplicate_action",
+                        format!("duplicate action id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                let label = optional_string(a.get("label"), "label", &path, diags);
+                let description = optional_string(a.get("description"), "description", &path, diags);
+                out.actions.push(PluginActionDecl {
+                    id: id.to_string(),
+                    label,
+                    description,
+                });
+            }
+        } else {
+            diags.push(err_diag(
+                "plugin.manifest.action",
+                "contributes.actions must be a list",
+                "/contributes/actions",
+            ));
+        }
+    }
+
+    if let Some(value) = obj.get("toolbar") {
+        if let Some(items) = value.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/contributes/toolbar/{i}");
+                let Some(t) = item.as_object() else {
+                    diags.push(err_diag(
+                        "plugin.manifest.toolbar",
+                        "toolbar entry must be a mapping",
+                        &path,
+                    ));
+                    continue;
+                };
+                if out.toolbar.len() >= MAX_CONTRIBUTION_ITEMS {
+                    diags.push(warn_diag(
+                        "plugin.manifest.too_many",
+                        format!("more than {MAX_CONTRIBUTION_ITEMS} toolbar items; extra entries ignored"),
+                        &path,
+                    ));
+                    continue;
+                }
+                for k in t.keys() {
+                    if !matches!(
+                        k.as_str(),
+                        "id" | "label" | "icon" | "location" | "action" | "tooltip"
+                    ) {
+                        diags.push(warn_diag(
+                            "plugin.manifest.unknown_field",
+                            format!("unknown toolbar field '{k}' ignored"),
+                            &format!("{path}/{k}"),
+                        ));
+                    }
+                }
+                let id = req_str_field(t, "id", &path, "plugin.manifest.toolbar", diags);
+                let label = req_str_field(t, "label", &path, "plugin.manifest.toolbar", diags);
+                let action = req_str_field(t, "action", &path, "plugin.manifest.toolbar", diags);
+                let (Some(id), Some(label), Some(action)) = (id, label, action) else {
+                    continue;
+                };
+                if !is_valid_contribution_id(&id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.toolbar",
+                        format!("invalid toolbar id '{id}': expected 1–64 of [A-Za-z0-9._-]"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if !is_valid_contribution_id(&action) {
+                    diags.push(err_diag(
+                        "plugin.manifest.toolbar",
+                        format!("invalid toolbar action id '{action}'"),
+                        &format!("{path}/action"),
+                    ));
+                    continue;
+                }
+                if out.toolbar.iter().any(|x| x.id == id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.duplicate_toolbar",
+                        format!("duplicate toolbar id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if !out.actions.iter().any(|a| a.id == action) {
+                    diags.push(err_diag(
+                        "plugin.manifest.unknown_action",
+                        format!("toolbar item '{id}' references undeclared action '{action}'"),
+                        &format!("{path}/action"),
+                    ));
+                    continue;
+                }
+                let location = match t.get("location") {
+                    None | Some(Value::Null) => DEFAULT_TOOLBAR_LOCATION.to_string(),
+                    Some(Value::String(s)) if TOOLBAR_LOCATIONS.contains(&s.as_str()) => s.clone(),
+                    Some(Value::String(s)) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.toolbar_location",
+                            format!(
+                                "unsupported toolbar location '{s}' (supported: {})",
+                                TOOLBAR_LOCATIONS.join(", ")
+                            ),
+                            &format!("{path}/location"),
+                        ));
+                        continue;
+                    }
+                    Some(_) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.toolbar_location",
+                            "toolbar location must be a string",
+                            &format!("{path}/location"),
+                        ));
+                        continue;
+                    }
+                };
+                let icon = optional_string(t.get("icon"), "icon", &path, diags);
+                let tooltip = optional_string(t.get("tooltip"), "tooltip", &path, diags);
+                out.toolbar.push(PluginToolbarDecl {
+                    id,
+                    label,
+                    icon,
+                    location,
+                    action,
+                    tooltip,
+                });
+            }
+        } else {
+            diags.push(err_diag(
+                "plugin.manifest.toolbar",
+                "contributes.toolbar must be a list",
+                "/contributes/toolbar",
+            ));
+        }
+    }
+
+    if let Some(value) = obj.get("status_bar") {
+        if let Some(items) = value.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/contributes/status_bar/{i}");
+                let Some(s) = item.as_object() else {
+                    diags.push(err_diag(
+                        "plugin.manifest.status_bar",
+                        "status_bar entry must be a mapping",
+                        &path,
+                    ));
+                    continue;
+                };
+                if out.status_bar.len() >= MAX_CONTRIBUTION_ITEMS {
+                    diags.push(warn_diag(
+                        "plugin.manifest.too_many",
+                        format!("more than {MAX_CONTRIBUTION_ITEMS} status_bar items; extra entries ignored"),
+                        &path,
+                    ));
+                    continue;
+                }
+                for k in s.keys() {
+                    if !matches!(k.as_str(), "id" | "text" | "icon" | "action") {
+                        diags.push(warn_diag(
+                            "plugin.manifest.unknown_field",
+                            format!("unknown status_bar field '{k}' ignored"),
+                            &format!("{path}/{k}"),
+                        ));
+                    }
+                }
+                let Some(id) = s.get("id").and_then(Value::as_str).map(str::trim) else {
+                    diags.push(err_diag(
+                        "plugin.manifest.status_bar",
+                        "status_bar.id is required",
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                };
+                if !is_valid_contribution_id(id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.status_bar",
+                        format!("invalid status_bar id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if out.status_bar.iter().any(|x| x.id == id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.duplicate_status_bar",
+                        format!("duplicate status_bar id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                let text = optional_string(s.get("text"), "text", &path, diags);
+                let icon = optional_string(s.get("icon"), "icon", &path, diags);
+                let action = optional_string(s.get("action"), "action", &path, diags);
+                if let Some(action) = &action {
+                    if !out.actions.iter().any(|a| &a.id == action) {
+                        diags.push(err_diag(
+                            "plugin.manifest.unknown_action",
+                            format!("status_bar item '{id}' references undeclared action '{action}'"),
+                            &format!("{path}/action"),
+                        ));
+                        continue;
+                    }
+                }
+                out.status_bar.push(PluginStatusBarDecl {
+                    id: id.to_string(),
+                    text,
+                    icon,
+                    action,
+                });
+            }
+        } else {
+            diags.push(err_diag(
+                "plugin.manifest.status_bar",
+                "contributes.status_bar must be a list",
+                "/contributes/status_bar",
+            ));
+        }
+    }
+
+    if let Some(value) = obj.get("quick_commands") {
+        if let Some(items) = value.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/contributes/quick_commands/{i}");
+                if out.quick_commands.len() >= MAX_CONTRIBUTION_ITEMS {
+                    diags.push(warn_diag(
+                        "plugin.manifest.too_many",
+                        format!("more than {MAX_CONTRIBUTION_ITEMS} quick_commands; extra entries ignored"),
+                        &path,
+                    ));
+                    continue;
+                }
+                let Some(map) = item.as_object() else {
+                    diags.push(err_diag(
+                        "plugin.manifest.quick_command",
+                        "quick_commands entries must be mappings with an id",
+                        &path,
+                    ));
+                    continue;
+                };
+                let Some(id) = map.get("id").and_then(Value::as_str).map(str::trim) else {
+                    diags.push(err_diag(
+                        "plugin.manifest.quick_command",
+                        "quick_commands entry id is required",
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                };
+                if !is_valid_contribution_id(id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.quick_command",
+                        format!("invalid quick command id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if out
+                    .quick_command_ids()
+                    .iter()
+                    .any(|existing| existing == id)
+                {
+                    diags.push(err_diag(
+                        "plugin.manifest.duplicate_quick_command",
+                        format!("duplicate quick command id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                out.quick_commands.push(item.clone());
+            }
+        } else {
+            diags.push(err_diag(
+                "plugin.manifest.quick_command",
+                "contributes.quick_commands must be a list",
+                "/contributes/quick_commands",
+            ));
+        }
+    }
+
+    parse_asset_list(obj.get("profiles"), "profiles", false, &mut out.profiles, diags);
+    parse_asset_list(obj.get("themes"), "themes", false, &mut out.themes, diags);
+    parse_asset_list(obj.get("icons"), "icons", true, &mut out.icons, diags);
+    out
+}
+
+fn parse_asset_list(
+    raw: Option<&Value>,
+    field: &str,
+    require_svg: bool,
+    target: &mut Vec<String>,
+    diags: &mut Vec<PluginDiagnostic>,
+) {
+    let Some(value) = raw else {
+        return;
+    };
+    let Some(items) = value.as_array() else {
+        diags.push(err_diag(
+            "plugin.manifest.asset",
+            format!("contributes.{field} must be a list"),
+            &format!("/contributes/{field}"),
+        ));
+        return;
+    };
+    for (i, item) in items.iter().enumerate() {
+        let path = format!("/contributes/{field}/{i}");
+        let raw_path = if require_svg {
+            item.as_str().map(|s| s.trim().to_string())
+        } else {
+            match item {
+                Value::String(s) => Some(s.trim().to_string()),
+                Value::Object(map) => map
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_string()),
+                _ => None,
+            }
+        };
+        let Some(p) = raw_path else {
+            diags.push(err_diag(
+                "plugin.manifest.asset",
+                if require_svg {
+                    format!("{field} entries must be relative SVG path strings")
+                } else {
+                    format!("{field} entries must be relative path strings or {{path: ...}}")
+                },
+                &path,
+            ));
+            continue;
+        };
+        if require_svg && !p.to_ascii_lowercase().ends_with(".svg") {
+            diags.push(err_diag(
+                "plugin.manifest.icon",
+                format!("icon asset '{p}' must be an .svg file"),
+                &path,
+            ));
+            continue;
+        }
+        if !is_safe_relative_path(&p) || p.len() > MAX_ASSET_PATH_LEN {
+            diags.push(err_diag(
+                "plugin.manifest.unsafe_path",
+                format!("asset path '{p}' must be a bounded relative path inside the plugin directory"),
+                &path,
+            ));
+            continue;
+        }
+        if target.len() >= MAX_CONTRIBUTION_ITEMS {
+            diags.push(warn_diag(
+                "plugin.manifest.too_many",
+                format!("more than {MAX_CONTRIBUTION_ITEMS} {field} entries; extra ignored"),
+                &path,
+            ));
+            continue;
+        }
+        if !target.iter().any(|x| x == &p) {
+            target.push(p);
+        }
+    }
+}
+
+const CONTRIBUTION_KEYS: &[&str] = &[
+    "toolbar",
+    "actions",
+    "status_bar",
+    "quick_commands",
+    "profiles",
+    "themes",
+    "icons",
+];
+
+fn required_string(obj: &Map<String, Value>, key: &str, diags: &mut Vec<PluginDiagnostic>) -> Option<String> {
+    match obj.get(key) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Some(Value::String(_)) => {
+            diags.push(err_diag(
+                "plugin.manifest.required",
+                format!("{key} must not be empty"),
+                &format!("/{key}"),
+            ));
+            None
+        }
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.type",
+                format!("{key} must be a string"),
+                &format!("/{key}"),
+            ));
+            None
+        }
+        None => {
+            diags.push(err_diag(
+                "plugin.manifest.required",
+                format!("{key} is required"),
+                &format!("/{key}"),
+            ));
+            None
+        }
+    }
+}
+
+fn req_str_field(
+    obj: &Map<String, Value>,
+    key: &str,
+    base: &str,
+    code: &str,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> Option<String> {
+    match obj.get(key) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Some(Value::String(_)) => {
+            diags.push(err_diag(code, format!("{key} must not be empty"), &format!("{base}/{key}")));
+            None
+        }
+        Some(_) => {
+            diags.push(err_diag(code, format!("{key} must be a string"), &format!("{base}/{key}")));
+            None
+        }
+        None => {
+            diags.push(err_diag(code, format!("{key} is required"), &format!("{base}/{key}")));
+            None
+        }
+    }
+}
+
+fn optional_string(
+    raw: Option<&Value>,
+    field: &str,
+    base: &str,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> Option<String> {
+    match raw {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        Some(_) => {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                format!("{field} must be a string; ignored"),
+                &format!("{base}/{field}"),
+            ));
+            None
+        }
+    }
+}
+
+fn string_list_or_diag(
+    raw: Option<&Value>,
+    field: &str,
+    path: &str,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> Vec<String> {
+    match raw {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    Value::String(s) => out.push(s.clone()),
+                    _ => diags.push(err_diag(
+                        "plugin.manifest.runtime_command",
+                        format!("runtime.{field} entries must be strings"),
+                        &format!("{path}/{i}"),
+                    )),
+                }
+            }
+            out
+        }
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.runtime_command",
+                format!("runtime.{field} must be a list of strings"),
+                path,
+            ));
+            Vec::new()
+        }
+    }
+}
+
+fn is_valid_version(raw: &str) -> bool {
+    let parts: Vec<&str> = raw.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        && raw.len() <= 32
+}
+
+/// Lexically safe relative path inside a plugin directory: non-empty, no
+/// absolute/drive prefix, no `.`/`..`/root components, forward slashes only
+/// after normalisation, bounded length.
+pub fn is_safe_relative_path(raw: &str) -> bool {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > MAX_ASSET_PATH_LEN || raw.contains('\0') {
+        return false;
+    }
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return false;
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return false;
+    }
+    // Reject Windows drive prefixes (`C:`), UNC and alternate data streams.
+    if normalized.contains(':') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return false;
+        }
+        depth += 1;
+        if depth > 12 {
+            return false;
+        }
+    }
+    true
+}
+
+fn err_diag(code: &str, message: impl Into<String>, path: &str) -> PluginDiagnostic {
+    PluginDiagnostic {
+        severity: "error".into(),
+        code: code.into(),
+        message: message.into(),
+        path: path.into(),
+    }
+}
+
+fn warn_diag(code: &str, message: impl Into<String>, path: &str) -> PluginDiagnostic {
+    PluginDiagnostic {
+        severity: "warning".into(),
+        code: code.into(),
+        message: message.into(),
+        path: path.into(),
+    }
+}
+
+/// Convert a raw YAML mapping to `BTreeMap<String, String>` for action args-ish
+/// helpers (used by tests and config tools).
+pub fn string_map(value: &Value) -> BTreeMap<String, String> {
+    value
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}

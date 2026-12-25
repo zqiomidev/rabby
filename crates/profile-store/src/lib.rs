@@ -26,85 +26,13 @@ use dotterm_protocol::{ProfileDocument, ProfileSummary};
 use sha2::{Digest, Sha256};
 
 pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
-pub const MAX_CUSTOM_ICON_BYTES: u64 = 64 * 1024;
 pub const WATCH_DEBOUNCE_MS: u64 = 200;
 pub const USER_PROFILES_DIR: &str = ".config/dotterm/profiles";
 pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
 
-/// Whether `name` is a safe custom icon pack file stem (`[A-Za-z0-9_-]{1,64}`).
-pub fn is_valid_custom_icon_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Validate a custom SVG icon: bounded size, root `<svg>`, and no active content
-/// (scripts, event handlers, external references, foreignObject/iframe/image,
-/// doctype/entity, CSS style blocks, data: or javascript: URLs).
-pub fn is_safe_svg(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_CUSTOM_ICON_BYTES as usize {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if !(lower.starts_with("<svg") || lower.starts_with("<?xml")) {
-        return false;
-    }
-    if !lower.contains("<svg") || !lower.ends_with("</svg>") {
-        return false;
-    }
-    // Exactly one root <svg> document (reject trailing/duplicate roots).
-    if lower.matches("<svg").count() != 1 || lower.matches("</svg>").count() != 1 {
-        return false;
-    }
-    const FORBIDDEN: &[&str] = &[
-        "<!doctype",
-        "<!entity",
-        "<script",
-        "<foreignobject",
-        "<iframe",
-        "<embed",
-        "<object",
-        "<image",
-        "<style",
-        "javascript:",
-        "data:",
-        "href",
-        "xlink:",
-        "style=",
-        "url(",
-        "expression(",
-    ];
-    if FORBIDDEN.iter().any(|token| lower.contains(token)) {
-        return false;
-    }
-    // Reject inline event handlers (`onload=`, `onclick=`, ...), allowing
-    // whitespace around `=` and arbitrary attribute spacing.
-    let bytes = lower.as_bytes();
-    let mut i = 0;
-    while i + 2 < bytes.len() {
-        let boundary = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'<' | b'>');
-        if boundary && bytes[i] == b'o' && bytes[i + 1] == b'n' {
-            let mut j = i + 2;
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            if j > i + 2 {
-                let mut k = j;
-                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                    k += 1;
-                }
-                if k < bytes.len() && bytes[k] == b'=' {
-                    return false;
-                }
-            }
-        }
-        i += 1;
-    }
-    true
-}
+pub use dotterm_profile::{
+    is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES,
+};
 
 /// Load `<profile_dir>/icons/<name>.svg` for `icon: custom:<name>`.
 ///

@@ -441,6 +441,28 @@ fn semantic_checks(
         );
     }
 
+    // Plugin enablement/grants on `kind: global` (docs/04 §5, docs/15 §6.2).
+    if let Some(plugins) = crate::model::plugins_config_from_value(value) {
+        validate_plugins(
+            p.kind,
+            &plugins,
+            spans,
+            file,
+            &|severity, code, msg, ptr, out| {
+                out.push(diagnostic(
+                    severity,
+                    code,
+                    msg,
+                    "l3-semantic",
+                    file,
+                    spans.range_for(ptr),
+                    ptr,
+                ));
+            },
+            out,
+        );
+    }
+
     if let Some(appearance) = &p.appearance {
         if let Some(opacity) = appearance.opacity {
             if !(0.5..=1.0).contains(&opacity) {
@@ -597,6 +619,91 @@ fn semantic_checks(
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+fn validate_plugins(
+    kind: ProfileKind,
+    plugins: &crate::model::GlobalPluginsConfig,
+    _spans: &SpanMap,
+    _file: &str,
+    push: &dyn Fn(&'static str, &'static str, String, &str, &mut Vec<Diagnostic>),
+    out: &mut Vec<Diagnostic>,
+) {
+    if kind != ProfileKind::Global {
+        push(
+            "error",
+            "profile.semantic.plugins_kind",
+            "the 'plugins' section is only valid in a kind: global Profile".into(),
+            "/plugins",
+            out,
+        );
+        return;
+    }
+    for (id, entry) in &plugins.entries {
+        let base = format!("/plugins/entries/{id}");
+        if !dotterm_protocol::is_valid_plugin_id(id) {
+            push(
+                "error",
+                "profile.semantic.plugin_id_invalid",
+                format!(
+                    "invalid plugin id '{id}': expected 1–128 lowercase [a-z0-9._-] starting with an alphanumeric"
+                ),
+                &format!("{base}"),
+                out,
+            );
+        }
+        for (field, list) in [("operations", &entry.operations), ("events", &entry.events)] {
+            for (i, raw) in list.iter().enumerate() {
+                let name = raw.trim();
+                let ptr = format!("{base}/{field}/{i}");
+                if dotterm_protocol::is_plugin_forbidden_permission(name)
+                    || crate::operations::is_secret_like(name)
+                {
+                    push(
+                        "error",
+                        "profile.semantic.plugin_forbidden_permission",
+                        format!(
+                            "'{name}' touches secret material and can never be granted to a plugin"
+                        ),
+                        &ptr,
+                        out,
+                    );
+                } else if name.is_empty() {
+                    push(
+                        "warning",
+                        "profile.semantic.plugin_unknown_permission",
+                        format!("empty {field} entry in plugins.entries.{id}"),
+                        &ptr,
+                        out,
+                    );
+                } else if field == "operations"
+                    && !dotterm_protocol::is_known_plugin_operation(name)
+                {
+                    push(
+                        "warning",
+                        "profile.semantic.plugin_unknown_permission",
+                        format!(
+                            "unknown plugin operation '{name}' (supported: {})",
+                            dotterm_protocol::PLUGIN_OPERATIONS.join(", ")
+                        ),
+                        &ptr,
+                        out,
+                    );
+                } else if field == "events" && !dotterm_protocol::is_known_plugin_event(name) {
+                    push(
+                        "warning",
+                        "profile.semantic.plugin_unknown_permission",
+                        format!(
+                            "unknown plugin event '{name}' (supported: {})",
+                            dotterm_protocol::PLUGIN_EVENTS.join(", ")
+                        ),
+                        &ptr,
+                        out,
+                    );
                 }
             }
         }

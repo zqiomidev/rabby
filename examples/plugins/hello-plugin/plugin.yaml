@@ -1,0 +1,48 @@
+schema_version: 1
+api_version: "1"
+id: com.dotterm.example.hello
+name: Hello Plugin
+version: 1.0.0
+description: Dotterm 示例插件：声明式工具栏/动作、观察型 Hook 与数据贡献（docs/15 §6.4）
+
+runtime:
+  type: executable
+  command: ["bin/hello-plugin.ps1"]
+  args: []
+  timeout_ms: 5000
+
+permissions:
+  operations:
+    - session.list
+    - session.read
+    - hooks.subscribe
+  events:
+    - session.opened
+    - session.closed
+    - session.state_changed
+
+contributes:
+  actions:
+    - id: greet
+      label: 问候
+      description: 触发示例插件动作并返回一条问候
+  toolbar:
+    - id: greet
+      label: 问候
+      icon: send
+      location: session_toolbar_more
+      action: greet
+      tooltip: 触发示例插件动作
+  status_bar:
+    - id: hello-status
+      text: Hello
+      icon: terminal
+      action: greet
+  quick_commands:
+    - id: hello-world
+      name: Hello World
+      command: 'echo "hello from plugin"'
+  profiles:
+    - templates/hello-terminal.yaml
+  icons:
+    - assets/hello.svg
