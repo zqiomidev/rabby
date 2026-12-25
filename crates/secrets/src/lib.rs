@@ -968,9 +968,27 @@ mod tests {
         assert!(ids.windows(2).all(|w| w[0] == w[1]), "all ops share one worker thread");
         drop(ids);
 
-        // Last write for each account wins in FIFO order (values are stored as a stack).
-        assert_eq!(store.get(SERVICE_NAME, &ref_a).unwrap().expose(), "value-6");
-        assert_eq!(store.get(SERVICE_NAME, &ref_b).unwrap().expose(), "value-7");
+        // Concurrent writers across accounts may enqueue in any thread order,
+        // but the worker must still apply them strictly serially; the last
+        // enqueued write for each account wins (the fake stores a stack).
+        // Derive the expected winners from actual execution order rather than
+        // assuming OS thread spawn order.
+        let (expected_a, expected_b) = {
+            let stored = values.lock().unwrap();
+            let last_for = |suffix: &str| {
+                stored
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k.ends_with(suffix))
+                    .map(|(_, v)| v.clone())
+                    .expect("every account was written")
+            };
+            (last_for("ssh/a/password"), last_for("ssh/b/token"))
+        };
+        assert!(expected_a.starts_with("value-"));
+        assert!(expected_b.starts_with("value-"));
+        assert_eq!(store.get(SERVICE_NAME, &ref_a).unwrap().expose(), expected_a.as_str());
+        assert_eq!(store.get(SERVICE_NAME, &ref_b).unwrap().expose(), expected_b.as_str());
 
         store.delete(SERVICE_NAME, &ref_a).unwrap();
         assert!(matches!(
@@ -986,7 +1004,7 @@ mod tests {
                 .count(),
             0
         );
-        assert_eq!(store.get(SERVICE_NAME, &ref_b).unwrap().expose(), "value-7");
+        assert_eq!(store.get(SERVICE_NAME, &ref_b).unwrap().expose(), expected_b.as_str());
     }
 
     #[test]
