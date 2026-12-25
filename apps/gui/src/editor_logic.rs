@@ -921,7 +921,7 @@ const AUTH_FIELDS: &[&str] = &[
     "agent",
 ];
 const SHELL_FIELDS: &[&str] = &["preset", "args", "path", "env"];
-const APP_FIELDS: &[&str] = &["locale", "theme", "font", "density", "reduce_motion"];
+const APP_FIELDS: &[&str] = &["locale", "theme", "editor", "font", "density", "reduce_motion"];
 const FONT_FIELDS: &[&str] = &["ui", "mono", "cjk_fallback", "ui_size", "mono_size", "line_height", "ligatures"];
 const WORKSPACE_FIELDS: &[&str] = &[
     "restore_layout",
@@ -1270,6 +1270,7 @@ const FIELD_DOCS: &[FieldDoc] = &[
     FieldDoc { key: "permissions", doc: "工具权限策略：default / allow / deny。", default: None, example: None },
     FieldDoc { key: "app", doc: "全局应用配置（仅 global Profile）。", default: None, example: None },
     FieldDoc { key: "locale", doc: "界面语言。", default: Some("zh-CN"), example: None },
+    FieldDoc { key: "editor", doc: "外部编辑器命令模板（支持 {path} 占位，缺省时在末尾追加文件路径）；缺省回退 DOTTERM_EDITOR / EDITOR / 系统默认打开方式。", default: None, example: Some("code -g {path}") },
     FieldDoc { key: "font", doc: "字体配置：ui / mono / cjk_fallback / ui_size / mono_size / line_height。", default: None, example: None },
     FieldDoc { key: "mono", doc: "等宽字体族（终端与编辑器）。", default: Some("JetBrains Mono"), example: Some("Consolas") },
     FieldDoc { key: "cjk_fallback", doc: "中文字体回退列表。", default: Some("Microsoft YaHei UI"), example: None },

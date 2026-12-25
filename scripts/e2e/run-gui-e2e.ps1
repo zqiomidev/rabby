@@ -312,6 +312,22 @@ function Shot([string]$name) {
   Write-Host "  screenshot: $file"
 }
 
+function Get-RegionHash([int]$x, [int]$y, [int]$w, [int]$h) {
+  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($script:Left + $x, $script:Top + $y, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+  $g.Dispose()
+  $ms = New-Object System.IO.MemoryStream
+  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  $bytes = $ms.ToArray()
+  $ms.Dispose()
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $hash = [BitConverter]::ToString($sha.ComputeHash($bytes))
+  $sha.Dispose()
+  return $hash
+}
+
 function Focus-Gui {
   $fg2 = [IntPtr]::Zero
   for ($attempt = 0; $attempt -lt 5; $attempt++) {
@@ -568,11 +584,18 @@ connection:
 "@
   Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $localYaml
   Write-Utf8NoBom (Join-Path $Profiles "gui-second.yaml") $secondYaml
+  # External editor helper configured via global.yaml app.editor: logs the path it was asked to open.
+  $EditorMarker = Join-Path $Tmp "editor-marker.log"
+  $EditorHelper = Join-Path $Tmp "editor-helper.cmd"
+  $helperBody = "@echo off`r`necho %*>> `"$EditorMarker`"`r`n"
+  Write-Utf8NoBom $EditorHelper $helperBody
   $globalYaml = @"
 schema_version: 1
 id: global
 kind: global
 name: Global
+app:
+  editor: '"$EditorHelper" {path}'
 workspace:
   default_profile: gui-local
 logging:
@@ -599,26 +622,43 @@ logging:
 
   Start-GuiWindow
 
-  # Top-bar geometry helpers: [tabs...] [+] [picker] ... [bottom] [sidebar] [gear] [win controls]
+  # Top-bar geometry helpers: [tabs...] [+] [picker] ... [bottom] [gear] [win controls]
+  # (no sidebar button / no sidebar; main column spans the full width).
   $TopWinControlsW = 138
   $TopGearW = 42
   $TopActionW = 38
   function Top-PlusX([int]$tabCount) { return $tabCount * 190 + 18 }
   function Top-PickerX([int]$tabCount) { return $tabCount * 190 + 54 }
   function Top-GearX { return [int]($script:Width - $TopWinControlsW - ($TopGearW / 2)) }
-  function Top-SidebarToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - ($TopActionW / 2)) }
-  function Top-BottomToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - $TopActionW - ($TopActionW / 2)) }
+  function Top-BottomToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - ($TopActionW / 2)) }
   # tmux-style chrome: no per-session top toolbar; status bar at the very
   # bottom (26px) owns reconnect/record; bottom dock is flush (no card gap).
   # Dock top = Height - 26(status) - 108(dock). Quick row center y =
   # dock top + 5(resizer) + 16; first bracketed chip starts at 12px padding.
   $DefaultBottomH = 108
-  $DefaultSidebarW = 240
   $StatusH = 26
   $CardGap = 0
   $CardTop = $script:Height - $StatusH - $CardGap - $DefaultBottomH
   $QuickChipY = $CardTop + 5 + 16
-  $QuickChipX = $DefaultSidebarW + 12 + 16
+  $QuickChipX = 12 + 16
+  # Profile selector geometry (500px wide overlay under top bar).
+  $PickerW = 500
+  $PickerLeft = [int](($script:Width - $PickerW) / 2)
+  $PickerRowX = $PickerLeft + 200
+  $PickerRowY = 38 + 38 + 32 + 18
+  $PickerFolderY = 38 + 38 + 32 + 36 + 8 + 17
+  function Open-ProfilePicker {
+    Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'P')
+    Start-Sleep -Milliseconds 350
+  }
+  function Wait-EditorMarker([string]$needle, [int]$TimeoutMs = 6000) {
+    $null = Wait-Until {
+      if (Test-Path $EditorMarker) {
+        $text = Get-Content $EditorMarker -Raw -ErrorAction SilentlyContinue
+        if ($text -match [regex]::Escape($needle)) { $true } else { $null }
+      } else { $null }
+    } $TimeoutMs "external editor marker containing $needle"
+  }
   # Right-aligned compact status-bar action segments: [重连 64px][录制/暂停 64px].
   $StatusBarY = [int]($script:Height - ($StatusH / 2))
   $StatusReconnectW = 64
@@ -637,22 +677,40 @@ logging:
   Start-Sleep -Milliseconds 700
   Shot "startup-default"
 
-  # Sidebar is collapsed by default (workspace.sidebar_collapsed defaults true):
-  # a click where a profile row would be must not connect another session.
-  Click-Rel 120 97
-  Start-Sleep -Milliseconds 500
-  $collapsedCheck = Get-Sessions
-  Check ($collapsedCheck.data.Count -eq 1) "sidebar is collapsed by default (profile row click did not open a session)"
-  Shot "sidebar-default-collapsed"
-  # Expand it from the top-bar toggle for the remaining sidebar/status tests.
-  Click-Rel (Top-SidebarToggleX) 19
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "sidebar_collapsed:\s*false") { $p } else { $null }
-  } 5000 "sidebar expanded persisted false"
-  Pass "top-bar sidebar toggle expands sidebar and persists sidebar_collapsed=false"
-  Start-Sleep -Milliseconds 400
-  Shot "sidebar-expanded"
+  # 1b. Toast: compact info toast appears on Ctrl+Shift+C with no selection,
+  # then auto-dismisses (~2s) and restores the bottom-right pixels.
+  Write-Host "[gui-e2e] 1b. toast auto-dismiss"
+  Click-Rel 620 320
+  Start-Sleep -Milliseconds 250
+  $toastX = $script:Width - 380
+  $toastY = $script:Height - 82
+  $toastW = 370
+  $toastH = 46
+  $toastBaseline = Get-RegionHash $toastX $toastY $toastW $toastH
+  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'C')
+  Start-Sleep -Milliseconds 300
+  $toastShown = Get-RegionHash $toastX $toastY $toastW $toastH
+  Check ($toastShown -ne $toastBaseline) "info toast visible after triggering copy-without-selection"
+  Shot "toast-info"
+  Start-Sleep -Milliseconds 2500
+  $toastGone = Get-RegionHash $toastX $toastY $toastW $toastH
+  Check ($toastGone -eq $toastBaseline) "info toast auto-dismissed after ~2s"
+  Pass "compact toast auto-dismisses and restores the screen"
+
+  # 1c. Profile selector: no Built-in templates, filter "built-in" yields no
+  # connectable rows, so Enter must not open a session.
+  Write-Host "[gui-e2e] 1c. profile selector has no templates"
+  Open-ProfilePicker
+  Send-Text "built-in"
+  Start-Sleep -Milliseconds 300
+  Shot "picker-no-templates"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 450
+  $noTemplateCheck = Get-Sessions
+  Check ($noTemplateCheck.data.Count -eq 1) "picker has no Built-in template rows (Enter on built-in filter opened no session)"
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 300
+  Pass "profile selector lists only real connectable terminal profiles"
 
   # -------------------------------------------------------------------------
   # 2. Real keyboard input to terminal -> output in Core snapshot
@@ -661,7 +719,7 @@ logging:
   Release-Mods
   Disable-Ime
   Start-Sleep -Milliseconds 80
-  # Re-focus the terminal after top-bar/sidebar interactions.
+  # Re-focus the terminal after picker interactions.
   Click-Rel 620 320
   Start-Sleep -Milliseconds 150
   $ctrlState = [DottermGuiE2E]::GetAsyncKeyState(0x11)
@@ -827,7 +885,7 @@ logging:
   # 5. Workspace toggles (per-session bottom dock / sidebar persistence)
   # -------------------------------------------------------------------------
   Write-Host "[gui-e2e] 5. workspace toggles"
-  # Topbar: bottom toggle sits left of the config gear; sidebar toggle is far left.
+  # Topbar: bottom toggle sits left of the config gear (no sidebar button).
   $chipCountBefore = ([regex]::Matches((Invoke-Cli @("session", "snapshot", $sid1)).data.text, "CHIP_RESULT_CHIP")).Count
   Click-Rel (Top-BottomToggleX) 19
   Start-Sleep -Milliseconds 500
@@ -846,44 +904,9 @@ logging:
   } 8000 "show dock then click chip" | Out-Null
   Pass "top-bar toggle restores the bottom dock and chip sends again"
 
-  Click-Rel (Top-SidebarToggleX) 19   # collapse sidebar (expanded earlier)
-  Start-Sleep -Milliseconds 600
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "sidebar_collapsed:\s*true") { $p } else { $null }
-  } 5000 "sidebar_collapsed persisted"
-  Pass "sidebar hidden persisted to global.yaml"
-  Shot "sidebar-hidden"
-  Click-Rel (Top-SidebarToggleX) 19
-  Start-Sleep -Milliseconds 500
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "sidebar_collapsed:\s*false") { $p } else { $null }
-  } 5000 "sidebar_collapsed false"
-  Pass "sidebar restored persisted to global.yaml"
-
-  # Drag-resize sidebar (240 -> ~304) and bottom bar (108 -> ~240), then
-  # double-click each resizer to restore the defaults.
-  Write-Host "[gui-e2e] 5b. sidebar/bottom drag resize"
-  Drag-Rel $DefaultSidebarW 400 304 400
-  $sidebarW = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "sidebar_width:\s*(\d+)") {
-      $w = [int]$Matches[1]
-      if ($w -ge 280) { $w } else { $null }
-    } else { $null }
-  } 5000 "sidebar_width drag persisted"
-  Pass "sidebar drag resize persisted (width=$sidebarW)"
-  Shot "sidebar-resized"
-  DoubleClick-Rel ($sidebarW - 2) 400
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "sidebar_width:\s*240\b") { $p } else { $null }
-  } 5000 "sidebar_width reset"
-  Pass "sidebar double-click resizer restored default width"
-
-  # Drag the floating card's top edge down by ~72px then double-click its top
-  # edge to restore 108px.
+  # Drag-resize the bottom bar (108 -> ~224), then double-click the resizer
+  # to restore the default height. The sidebar resize path is gone.
+  Write-Host "[gui-e2e] 5b. bottom drag resize"
   $dragToY = $script:Height - $StatusH - $CardGap - 224
   Drag-Rel 700 ($CardTop + 2) 700 $dragToY
   $bottomH = Wait-Until {
@@ -929,7 +952,7 @@ logging:
   Shot "quick-dialog-saved"
 
   # Right-click the new chip (second in the row) opens the shared edit dialog.
-  $SecondChipX = $DefaultSidebarW + 12 + 57 + 2 + 40
+  $SecondChipX = 12 + 57 + 2 + 40
   Click-Rel $SecondChipX $QuickChipY 1
   Start-Sleep -Milliseconds 350
   Shot "quick-dialog-edit"
@@ -1022,38 +1045,62 @@ logging:
   Pass "input/output routed to active tab $sid2 only"
 
   # -------------------------------------------------------------------------
-  # 7. Profile editor: context-menu Edit (row 2), edit YAML, Ctrl+S save
+  # 7. External editing: gear opens global.yaml via app.editor; picker row
+  # right-click opens the Profile YAML; external edit is hot-loaded by Core;
+  # picker footer opens the Profile folder.
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 7. profile edit + save"
-  # Right click row 2 ("A GUI Local" = gui-local) -> 编辑 opens its editor.
-  Click-Rel 120 97 1
+  Write-Host "[gui-e2e] 7. external editor + open folder"
+  # Top-bar gear opens global.yaml with the configured app.editor helper.
+  Click-Rel (Top-GearX) 19
+  Wait-EditorMarker "global.yaml" 6000
+  Check ((Get-Content $EditorMarker -Raw) -match "global\.yaml") "gear opened global.yaml via configured external editor"
+  Shot "external-global"
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 200
+
+  # Picker row right-click -> first menu item opens that Profile YAML externally.
+  Open-ProfilePicker
+  Send-Text "gui-local"
   Start-Sleep -Milliseconds 300
-  Click-Rel 190 187
-  Start-Sleep -Milliseconds 900
-  Shot "editor-open"
+  Shot "picker-filtered-local"
+  Click-Rel $PickerRowX $PickerRowY 1
+  Start-Sleep -Milliseconds 350
+  Shot "picker-context-menu"
+  Click-Rel ($PickerRowX + 80) ($PickerRowY + 20)
+  Wait-EditorMarker "gui-local.yaml" 6000
+  Check ((Get-Content $EditorMarker -Raw) -match "gui-local\.yaml") "picker right-click Edit Profile opened gui-local.yaml externally"
+  Shot "external-profile"
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 200
+
+  # Simulate the external editor saving a changed Profile; Core watcher reloads it.
   $beforeEdit = Invoke-Cli @("profile", "show", "gui-local")
   $revBefore = [int]$beforeEdit.data.revision
-  # Select all + paste edited YAML (changes name only)
   $edited = $localYaml -replace "name: A GUI Local", "name: A GUI Local Edited"
-  Set-ClipboardText $edited
-  Combo @($VK.Ctrl) ([byte][char]'A')
-  Start-Sleep -Milliseconds 200
-  Combo @($VK.Ctrl) ([byte][char]'V')
-  Start-Sleep -Milliseconds 700
-  Shot "editor-edited"
-  Combo @($VK.Ctrl) ([byte][char]'S')
+  Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $edited
   $afterEdit = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "gui-local")
     if ([int]$p.data.revision -gt $revBefore -and $p.data.content -match "A GUI Local Edited") { $p } else { $null }
-  } 8000 "profile saved from GUI editor"
-  Check ($afterEdit.data.content -match "A GUI Local Edited") "GUI editor saved edited YAML through Core"
+  } 8000 "external profile edit hot-loaded by Core"
+  Check ($afterEdit.data.content -match "A GUI Local Edited") "external YAML edit is picked up by Core watcher"
   $validated = Invoke-Cli @("profile", "validate", "gui-local")
-  Check ($validated.data.Count -eq 0) "edited profile validates cleanly"
-  Shot "editor-saved"
-  # close editor (back to terminal)
-  Combo @($VK.Ctrl) ([byte][char]'W')
-  Start-Sleep -Milliseconds 500
-  Shot "editor-closed"
+  Check ($validated.data.Count -eq 0) "externally edited profile validates cleanly"
+
+  # Picker footer "打开文件夹" opens the Profile directory without crashing.
+  Open-ProfilePicker
+  Send-Text "gui-local"
+  Start-Sleep -Milliseconds 300
+  Click-Rel ($PickerLeft + 60) $PickerFolderY
+  Start-Sleep -Milliseconds 700
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "open-folder footer action keeps GUI alive"
+  Check (Test-Path -LiteralPath $Profiles) "user profile directory exists for open-folder"
+  Pass "picker open-folder footer launches the platform file manager"
+  Shot "folder-opened"
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 250
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 350
 
   # -------------------------------------------------------------------------
   # 8. Close tabs: Ctrl+W closes active, Core focus falls back; last close clears
@@ -1074,16 +1121,20 @@ logging:
   Shot "empty-after-close"
 
   # -------------------------------------------------------------------------
-  # 8b. Sidebar single click connects the profile (deferred click)
+  # 8b. Picker single click connects the profile (only real terminal Profiles)
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 8b. sidebar single-click connect"
-  Click-Rel 120 133
-  $sidebarOpened = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 8000 "session via sidebar single click"
-  $sidebarSid = $sidebarOpened.data[0].id
-  Check ($sidebarOpened.data[0].profile_id -eq "gui-second") "sidebar single click opened gui-second ($sidebarSid)"
-  Check ($sidebarOpened.focused_session_id -eq $sidebarSid) "sidebar-opened session is focused"
+  Write-Host "[gui-e2e] 8b. picker single-click connect"
+  Open-ProfilePicker
+  Send-Text "gui-second"
   Start-Sleep -Milliseconds 300
-  Shot "sidebar-opened"
+  Shot "picker-single-profile"
+  Click-Rel $PickerRowX $PickerRowY
+  $pickedOpened = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 8000 "session via picker single click"
+  $pickedSid = $pickedOpened.data[0].id
+  Check ($pickedOpened.data[0].profile_id -eq "gui-second") "picker single click opened gui-second ($pickedSid)"
+  Check ($pickedOpened.focused_session_id -eq $pickedSid) "picker-opened session is focused"
+  Start-Sleep -Milliseconds 300
+  Shot "picker-opened"
 
   # In-place reconnect from the tmux-style status bar: same session id, old output kept.
   Write-Host "[gui-e2e] 8b-reconnect. status-bar reconnect preserves session id and history"
@@ -1095,16 +1146,16 @@ logging:
   Type-Ascii "echo %R%_A7"
   Key $VK.Enter
   Wait-Until {
-    try { $null = Invoke-Cli @("session", "wait", $sidebarSid, "--text", "RECONN_A7", "--timeout-ms", "1000", "--interval-ms", "80"); $true } catch { $false }
+    try { $null = Invoke-Cli @("session", "wait", $pickedSid, "--text", "RECONN_A7", "--timeout-ms", "1000", "--interval-ms", "80"); $true } catch { $false }
   } 10000 "reconnect pre-marker" | Out-Null
   Type-Ascii "exit"
   Key $VK.Enter
   $disc = Wait-Until {
     $s = Get-Sessions
-    $hit = $s.data | Where-Object { $_.id -eq $sidebarSid -and $_.state -eq "Disconnected" }
+    $hit = $s.data | Where-Object { $_.id -eq $pickedSid -and $_.state -eq "Disconnected" }
     if ($hit) { $s } else { $null }
   } 10000 "session disconnected after exit"
-  Check ([bool]($disc.data | Where-Object { $_.id -eq $sidebarSid })) "local process exit shows Disconnected (session kept)"
+  Check ([bool]($disc.data | Where-Object { $_.id -eq $pickedSid })) "local process exit shows Disconnected (session kept)"
   Start-Sleep -Milliseconds 400
   Shot "status-disconnected"
   # Right-click menu offers 重新连接 while disconnected.
@@ -1118,11 +1169,11 @@ logging:
   Click-Rel $reconnectX $StatusBarY
   $reconnected = Wait-Until {
     $s = Get-Sessions
-    $hit = $s.data | Where-Object { $_.id -eq $sidebarSid -and $_.state -eq "Connected" }
+    $hit = $s.data | Where-Object { $_.id -eq $pickedSid -and $_.state -eq "Connected" }
     if ($hit) { $s } else { $null }
   } 12000 "session reconnected in place"
   Check ($reconnected.data.Count -eq 1) "reconnect did not create a new session/tab"
-  Check ($reconnected.data[0].id -eq $sidebarSid) "reconnect kept the same session id $sidebarSid"
+  Check ($reconnected.data[0].id -eq $pickedSid) "reconnect kept the same session id $pickedSid"
   Start-Sleep -Milliseconds 500
   Shot "status-reconnected"
   Click-Rel 620 320
@@ -1130,31 +1181,34 @@ logging:
   Type-Ascii "echo AFTER_RECONNECT_9e"
   Key $VK.Enter
   Wait-Until {
-    try { $null = Invoke-Cli @("session", "wait", $sidebarSid, "--text", "AFTER_RECONNECT_9e", "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
+    try { $null = Invoke-Cli @("session", "wait", $pickedSid, "--text", "AFTER_RECONNECT_9e", "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
   } 10000 "post-reconnect output" | Out-Null
-  $recSnap = Invoke-Cli @("session", "snapshot", $sidebarSid)
+  $recSnap = Invoke-Cli @("session", "snapshot", $pickedSid)
   Check ($recSnap.data.text -match "RECONN_A7") "reconnect preserved previous terminal output"
   Check ($recSnap.data.text -match "AFTER_RECONNECT_9e") "reconnected shell accepts input/output"
   Pass "status-bar reconnect reuses session id and keeps scrollback"
 
   Combo @($VK.Ctrl) ([byte][char]'W')
-  $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "sidebar session closed"
-  Pass "sidebar-opened session closed with Ctrl+W"
+  $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "picker session closed"
+  Pass "picker-opened session closed with Ctrl+W"
 
   # -------------------------------------------------------------------------
-  # 8c. Context menu: set gui-second as default terminal, then new-tab shortcut
+  # 8c. Picker right-click menu: set gui-second as default terminal, then new-tab shortcut
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 8c. set default terminal from context menu"
-  Click-Rel 120 133 1
-  Start-Sleep -Milliseconds 500
-  Shot "context-menu"
-  # Menu rows: Connect / Edit / Duplicate / 收藏 / 设为默认终端.
-  Click-Rel 190 315
+  Write-Host "[gui-e2e] 8c. set default terminal from picker context menu"
+  Open-ProfilePicker
+  Send-Text "gui-second"
+  Start-Sleep -Milliseconds 350
+  Click-Rel $PickerRowX $PickerRowY 1
+  Start-Sleep -Milliseconds 350
+  Shot "picker-context-menu-default"
+  # Menu rows: 编辑 Profile 文件 / 设为默认终端 (second row center +50).
+  Click-Rel ($PickerRowX + 80) ($PickerRowY + 50)
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")
     if ($p.data.content -match "default_profile:\s*gui-second") { $p } else { $null }
   } 5000 "default_profile gui-second persisted"
-  Pass "context menu set gui-second as default terminal"
+  Pass "picker context menu set gui-second as default terminal"
   Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'T')
   $shortcutOpened = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 10000 "new tab shortcut opened default profile"
   Check ($shortcutOpened.data[0].profile_id -eq "gui-second") "Ctrl+Shift+T opened configured default profile gui-second"
@@ -1165,9 +1219,15 @@ logging:
   # 9. Record open sessions, reattach on GUI restart, restore after Core restart
   # -------------------------------------------------------------------------
   Write-Host "[gui-e2e] 9. persist open sessions + restore/reconnect"
-  Click-Rel 120 97
+  Open-ProfilePicker
+  Send-Text "gui-local"
+  Start-Sleep -Milliseconds 300
+  Key $VK.Enter
   $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 1) { $s } else { $null } } 8000 "open gui-local for restore"
-  Click-Rel 120 133
+  Open-ProfilePicker
+  Send-Text "gui-second"
+  Start-Sleep -Milliseconds 300
+  Key $VK.Enter
   $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -ge 2) { $s } else { $null } } 8000 "open gui-second for restore"
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")

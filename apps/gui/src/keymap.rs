@@ -81,12 +81,6 @@ fn single_char(text: &str) -> Option<char> {
 pub enum Shortcut {
     ProfilePicker,
     NewLocalTerminal,
-    NewProfile,
-    EditProfile,
-    SaveProfile,
-    SaveAndConnect,
-    ValidateProfile,
-    FormatDocument,
     CloseSurface,
     SwitchSurface(usize),
     FocusCommand,
@@ -95,7 +89,6 @@ pub enum Shortcut {
     ToggleTerminalSearch,
     CopySelection,
     PasteSelection,
-    ToggleSidebar,
     Retry,
     Cancel,
     PickNext,
@@ -110,7 +103,6 @@ pub enum Shortcut {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShortcutContext {
     pub picker_open: bool,
-    pub editor_open: bool,
     pub terminal_search_open: bool,
     pub command_focused: bool,
     pub terminal_focused: bool,
@@ -123,12 +115,6 @@ impl Shortcut {
         match self {
             Shortcut::ProfilePicker => "profile.open",
             Shortcut::NewLocalTerminal => "session.new_local",
-            Shortcut::NewProfile => "profile.new",
-            Shortcut::EditProfile => "profile.edit",
-            Shortcut::SaveProfile => "profile.save",
-            Shortcut::SaveAndConnect => "profile.save_connect",
-            Shortcut::ValidateProfile => "profile.validate",
-            Shortcut::FormatDocument => "editor.format",
             Shortcut::CloseSurface => "surface.close",
             Shortcut::SwitchSurface(idx) => match idx {
                 0 => "surface.switch_1",
@@ -147,7 +133,6 @@ impl Shortcut {
             Shortcut::ToggleTerminalSearch => "terminal.search",
             Shortcut::CopySelection => "terminal.copy",
             Shortcut::PasteSelection => "terminal.paste",
-            Shortcut::ToggleSidebar => "view.toggle_sidebar",
             Shortcut::Retry => "session.retry",
             Shortcut::Cancel => "ui.cancel",
             Shortcut::PickNext => "picker.next",
@@ -164,12 +149,6 @@ impl Shortcut {
         Some(match action.trim() {
             "profile.open" => Shortcut::ProfilePicker,
             "session.new_local" => Shortcut::NewLocalTerminal,
-            "profile.new" => Shortcut::NewProfile,
-            "profile.edit" => Shortcut::EditProfile,
-            "profile.save" => Shortcut::SaveProfile,
-            "profile.save_connect" => Shortcut::SaveAndConnect,
-            "profile.validate" => Shortcut::ValidateProfile,
-            "editor.format" => Shortcut::FormatDocument,
             "surface.close" => Shortcut::CloseSurface,
             "surface.switch_1" => Shortcut::SwitchSurface(0),
             "surface.switch_2" => Shortcut::SwitchSurface(1),
@@ -186,7 +165,6 @@ impl Shortcut {
             "terminal.search" => Shortcut::ToggleTerminalSearch,
             "terminal.copy" => Shortcut::CopySelection,
             "terminal.paste" => Shortcut::PasteSelection,
-            "view.toggle_sidebar" => Shortcut::ToggleSidebar,
             "session.retry" => Shortcut::Retry,
             "ui.cancel" => Shortcut::Cancel,
             "picker.next" => Shortcut::PickNext,
@@ -399,24 +377,18 @@ pub fn resolve_shortcut(
         return match key.as_str() {
             "p" => Some(Shortcut::ProfilePicker),
             "t" => Some(Shortcut::NewLocalTerminal),
-            "f" if ctx.editor_open => Some(Shortcut::FormatDocument),
             "enter" if ctx.command_focused => Some(Shortcut::SendAllSplits),
-            "s" if ctx.command_focused && !ctx.editor_open => Some(Shortcut::SaveQuickCommand),
-            "c" if !ctx.editor_open => Some(Shortcut::CopySelection),
-            "v" if !ctx.editor_open => Some(Shortcut::PasteSelection),
+            "s" if ctx.command_focused => Some(Shortcut::SaveQuickCommand),
+            "c" => Some(Shortcut::CopySelection),
+            "v" => Some(Shortcut::PasteSelection),
             _ => None,
         };
     }
     if ctrl {
         return match key.as_str() {
-            "e" => Some(Shortcut::EditProfile),
-            "s" if ctx.editor_open => Some(Shortcut::SaveProfile),
-            "enter" if ctx.editor_open => Some(Shortcut::SaveAndConnect),
             "w" => Some(Shortcut::CloseSurface),
             "l" => Some(Shortcut::FocusCommand),
-            "n" => Some(Shortcut::NewProfile),
-            "b" => Some(Shortcut::ToggleSidebar),
-            "f" if !ctx.editor_open => Some(Shortcut::ToggleTerminalSearch),
+            "f" => Some(Shortcut::ToggleTerminalSearch),
             "r" => Some(Shortcut::Retry),
             digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => {
                 let n = digit.as_bytes()[0] - b'0';
@@ -428,9 +400,6 @@ pub fn resolve_shortcut(
             }
             _ => None,
         };
-    }
-    if key == "escape" && ctx.editor_open {
-        return None;
     }
     None
 }
@@ -498,7 +467,6 @@ mod tests {
         let ctx = ShortcutContext::default();
         assert_eq!(resolve_shortcut("p", ctrl_shift, ctx), Some(Shortcut::ProfilePicker));
         assert_eq!(resolve_shortcut("t", ctrl_shift, ctx), Some(Shortcut::NewLocalTerminal));
-        assert_eq!(resolve_shortcut("e", ctrl, ctx), Some(Shortcut::EditProfile));
         assert_eq!(resolve_shortcut("w", ctrl, ctx), Some(Shortcut::CloseSurface));
         assert_eq!(resolve_shortcut("l", ctrl, ctx), Some(Shortcut::FocusCommand));
         assert_eq!(resolve_shortcut("1", ctrl, ctx), Some(Shortcut::SwitchSurface(0)));
@@ -512,14 +480,13 @@ mod tests {
         assert_eq!(resolve_shortcut("f", ctrl, ctx), Some(Shortcut::ToggleTerminalSearch));
         assert_eq!(resolve_shortcut("c", ctrl_shift, ctx), Some(Shortcut::CopySelection));
         assert_eq!(resolve_shortcut("v", ctrl_shift, ctx), Some(Shortcut::PasteSelection));
-        // Ctrl+S / Ctrl+Enter only apply while the editor is open.
+        // Editor/sidebar shortcuts were removed with the built-in editor UI.
         assert_eq!(resolve_shortcut("s", ctrl, ctx), None);
-        let editor = ShortcutContext { editor_open: true, ..Default::default() };
-        assert_eq!(resolve_shortcut("s", ctrl, editor), Some(Shortcut::SaveProfile));
-        assert_eq!(resolve_shortcut("enter", ctrl, editor), Some(Shortcut::SaveAndConnect));
-        assert_eq!(resolve_shortcut("f", ctrl_shift, editor), Some(Shortcut::FormatDocument));
-        assert_eq!(resolve_shortcut("f", ctrl, editor), None);
-        assert_eq!(resolve_shortcut("c", ctrl_shift, editor), None);
+        assert_eq!(resolve_shortcut("enter", ctrl, ctx), None);
+        assert_eq!(resolve_shortcut("f", ctrl_shift, ctx), None);
+        assert_eq!(resolve_shortcut("e", ctrl, ctx), None);
+        assert_eq!(resolve_shortcut("b", ctrl, ctx), None);
+        assert_eq!(resolve_shortcut("n", ctrl, ctx), None);
         // Command history arrows only when the command input is focused.
         assert_eq!(resolve_shortcut("up", plain, ctx), None);
         let command = ShortcutContext { command_focused: true, ..Default::default() };
@@ -544,12 +511,6 @@ mod tests {
         let all = [
             Shortcut::ProfilePicker,
             Shortcut::NewLocalTerminal,
-            Shortcut::NewProfile,
-            Shortcut::EditProfile,
-            Shortcut::SaveProfile,
-            Shortcut::SaveAndConnect,
-            Shortcut::ValidateProfile,
-            Shortcut::FormatDocument,
             Shortcut::CloseSurface,
             Shortcut::SwitchSurface(0),
             Shortcut::SwitchSurface(8),
@@ -559,7 +520,6 @@ mod tests {
             Shortcut::ToggleTerminalSearch,
             Shortcut::CopySelection,
             Shortcut::PasteSelection,
-            Shortcut::ToggleSidebar,
             Shortcut::Retry,
             Shortcut::Cancel,
             Shortcut::PickNext,
@@ -574,6 +534,19 @@ mod tests {
             assert_eq!(Shortcut::from_action(action), Some(shortcut), "roundtrip {action}");
         }
         assert_eq!(Shortcut::from_action("made.up"), None);
+        // Editor/sidebar actions stay accepted by the Profile schema but are
+        // no longer bound by the GUI.
+        for removed in [
+            "profile.new",
+            "profile.edit",
+            "profile.save",
+            "profile.save_connect",
+            "profile.validate",
+            "editor.format",
+            "view.toggle_sidebar",
+        ] {
+            assert_eq!(Shortcut::from_action(removed), None, "removed action {removed}");
+        }
 
         let bindings = vec![
             ("profile.open".to_string(), "Ctrl+Shift+O".to_string()),
@@ -585,16 +558,16 @@ mod tests {
             ("profile.new".to_string(), "Ctrl+Shift+O".to_string()),
         ];
         let parsed = KeymapBindings::from_profile(&bindings);
-        assert_eq!(parsed.len(), 3, "invalid action/keys dropped, combo replacement applied");
+        assert_eq!(parsed.len(), 2, "removed actions and invalid keys dropped");
         let ctx = ShortcutContext::default();
         assert_eq!(
             resolve_shortcut_with_bindings("o", mods(true, false, true, false), ctx, &parsed),
-            Some(Shortcut::NewProfile),
-            "later binding wins for the same combo"
+            Some(Shortcut::ProfilePicker),
+            "old combo stays bound to its valid action"
         );
         assert_eq!(
             resolve_shortcut_with_bindings("o", mods(false, false, true, true), ctx, &parsed),
-            Some(Shortcut::NewProfile),
+            Some(Shortcut::ProfilePicker),
             "Cmd/Super modifier also satisfies Ctrl bindings"
         );
         assert_eq!(
@@ -603,12 +576,7 @@ mod tests {
         );
         assert_eq!(
             resolve_shortcut_with_bindings("k", mods(true, false, true, false), ctx, &parsed),
-            Some(Shortcut::NewProfile)
-        );
-        // The replaced combo no longer triggers the old profile.open action.
-        assert_eq!(
-            resolve_shortcut_with_bindings("o", mods(true, false, true, false), ctx, &parsed),
-            Some(Shortcut::NewProfile)
+            None
         );
         // Unbound defaults still work.
         assert_eq!(

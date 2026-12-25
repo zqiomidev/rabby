@@ -159,6 +159,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   app:
     locale: zh-CN
     theme: graphite-dark
+    editor: "code -g {path}"    # 可选：外部编辑器命令模板（支持 {path}，缺省追加文件路径）
     font:
       ui: Inter
       mono: JetBrains Mono
@@ -261,12 +262,15 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [16-i18n.md](16-i18n.md)。
 
+`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。GUI 用它打开 `global.yaml`（顶栏齿轮）与选择器右键菜单中的 Profile 文件；缺省/留空回退默认方式。旧字段/未知字段兼容：缺省不做任何覆盖。
+
 `workspace` 字段说明：
 
-- `sidebar_width`（默认 240，范围 180–480）、`sidebar_collapsed`（默认 `true`，新配置默认收起侧栏；用户展开/收起时显式写入 `false`/`true` 并在重启后恢复）、`bottom_bar_height`（默认 152，范围 96–320）、`bottom_bar_hidden`：GUI 布局持久化；双击分隔线可恢复默认尺寸。
+- `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
+- `sidebar_width` / `sidebar_collapsed` / `bottom_bar_hidden`：为旧配置兼容保留解析与原样持久化；GUI 已移除侧栏，`sidebar_*` 不再影响布局，命令栏显隐按当前会话独立保存（见 docs/03 §8）。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置侧栏/底栏等几何尺寸，不丢弃 `default_profile`/`open_profiles`。
-- 右键侧栏 Profile 菜单中的“设为默认终端”会更新 `default_profile` 并持久化。
+- Profile 选择器右键菜单中的“设为默认终端”会更新 `default_profile` 并持久化；选择器底部“打开文件夹”打开用户 Profile 目录；右键“编辑 Profile 文件”与顶栏齿轮（`global.yaml`）使用外部编辑器（`app.editor` / `DOTTERM_EDITOR` / `EDITOR` / 系统默认打开方式）。
 
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/15 §6.4）：
 
@@ -279,7 +283,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `keymap` 规则（docs/03 §11）：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
-- `bindings[].action` 必须是 GUI 支持的规范动作名：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
+- `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键为 `Ctrl`/`Alt`/`Shift`/`Super`（兼容 `Control`/`Option`/`Cmd`/`Meta`/`Platform`），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效）；未覆盖的动作沿用内置默认。Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。
 

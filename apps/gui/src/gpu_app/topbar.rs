@@ -1,6 +1,7 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
-//! overflow, connection selector (`+`), sidebar/bottom-bar toggles, global
-//! config gear and custom Windows caption buttons. Acts as the window title bar.
+//! overflow, Profile selector button, bottom-bar toggle, global config gear
+//! (opens global.yaml in the external editor) and custom Windows caption
+//! buttons. Acts as the window title bar.
 //! Per-session actions (reconnect / log recording) live in the tmux-style
 //! segmented status bar at the bottom of the main column.
 
@@ -94,7 +95,7 @@ impl GuiApp {
             0.0
         };
         let left_actions = TOP_ACTION_WIDTH * 2.0;
-        let right_actions = TOP_ACTION_WIDTH * 2.0 + GEAR_ACTION_WIDTH + windows_controls;
+        let right_actions = TOP_ACTION_WIDTH + GEAR_ACTION_WIDTH + windows_controls;
         let avail = (vw - left_actions - right_actions).max(layout::TAB_WIDTH as f32);
         let max_visible = TabBarState::max_visible_tabs(avail, layout::TAB_WIDTH as f32);
         let (visible_idx, hidden_idx) = self.tab_bar.overflow_split(max_visible);
@@ -107,7 +108,7 @@ impl GuiApp {
             .iter()
             .enumerate()
             .map(|(idx, tab)| {
-                let active = self.tab_bar.active_index == Some(idx) && !self.show_editor;
+                let active = self.tab_bar.active_index == Some(idx);
                 let icon_kind = self
                     .sessions
                     .get(&tab.session_id)
@@ -236,81 +237,6 @@ impl GuiApp {
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
 
-        // Editor tab (compact badge-less: name only; YAML only).
-        if let Some(editor) = &self.editor {
-            let active = self.show_editor;
-            let label = editor
-                .id
-                .rsplit('/')
-                .next()
-                .unwrap_or(&editor.id)
-                .to_string();
-            let (state_label, state_text) = match &editor.save_state {
-                crate::editor_logic::SaveState::Saved => (t("state.saved"), t("state.saved")),
-                crate::editor_logic::SaveState::Unsaved => (t("state.unsaved"), t("state.unsaved")),
-                crate::editor_logic::SaveState::Saving => (t("state.saving"), t("state.saving")),
-                crate::editor_logic::SaveState::Error(_) => (t("state.save_failed"), t("state.save_failed")),
-                crate::editor_logic::SaveState::Conflict => (t("state.save_conflict"), t("state.save_conflict")),
-            };
-            let _ = state_label;
-            let editor_tab = div()
-                .id("editor-tab")
-                .group("tab")
-                .relative()
-                .w(px(layout::TAB_WIDTH as f32))
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .bg(if active { p.bg_terminal } else { p.bg_canvas })
-                .hover(|style| style.bg(if active { p.bg_terminal } else { p.bg_hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    this.show_editor = true;
-                    this.profile_picker_open = false;
-                    this.overflow_open = false;
-                    this.focus_editor(window, cx);
-                    this.refresh_theme(cx);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .pr(px(18.))
-                        .text_size(px(13.))
-                        .text_color(if active { p.text_primary } else { p.text_secondary })
-                        .child(SharedString::from(label.clone())),
-                )
-                .child(
-                    div()
-                        .id("editor-tab-close")
-                        .absolute()
-                        .right(px(6.))
-                        .w(px(20.))
-                        .h(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.))
-                        .opacity(0.0)
-                        .group_hover("tab", |style| style.opacity(1.0))
-                        .text_size(px(15.))
-                        .text_color(p.text_muted)
-                        .hover(|style| style.bg(p.bg_active).text_color(p.text_primary))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.close_editor(window, cx);
-                        }))
-                        .child(icon("close", 13.0, p.text_muted)),
-                );
-            tab_elements.push(tip(editor_tab, format!("{label} · {state_text}"), &p).into_any_element());
-        }
-
         // Overflow dropdown button + popup.
         let hidden_count = hidden_idx.len();
         let overflow_button = if hidden_count > 0 {
@@ -406,7 +332,6 @@ impl GuiApp {
             None
         };
 
-        let sidebar_hidden = self.settings.layout.sidebar_collapsed;
         let bottom_visible = self.bottom_bar_visible();
         let new_terminal_tip = self
             .resolve_default_profile()
@@ -470,22 +395,8 @@ impl GuiApp {
                     this.toggle_bottom_bar(window, cx);
                 })),
             )
-            // Sidebar toggle + config button sit together on the far right.
-            .child(
-                tab_action_button(
-                    "toggle-sidebar",
-                    "panel-left",
-                    &p,
-                    if sidebar_hidden { t("topbar.show_sidebar") } else { t("topbar.hide_sidebar") },
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                    this.focus_mode = false;
-                    this.settings.layout.toggle_collapsed();
-                    this.mark_settings_dirty();
-                    this.save_settings_now(cx);
-                    cx.notify();
-                })),
-            )
+            // Config gear sits next to the window controls: opens global.yaml
+            // in the configured external editor (or platform default handler).
             .child(
                 action_button(
                     "open-global",
@@ -496,7 +407,7 @@ impl GuiApp {
                     GEAR_ICON_SIZE,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                    this.open_profile_editor("global", cx);
+                    this.open_global_in_editor(cx);
                 })),
             );
 

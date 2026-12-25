@@ -188,7 +188,7 @@ impl GuiApp {
                 MouseButton::Right,
                 cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
                     this.bottom_menu_open = true;
-                    this.sidebar_menu = None;
+                    this.picker_menu = None;
                     this.term_menu = None;
                     cx.notify();
                 }),
@@ -510,65 +510,63 @@ impl GuiApp {
     pub(super) fn render_notice_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.notice.as_ref()?;
         let p = Palette::from_theme(&self.theme);
-        let (fg, border, bg) = match notice.kind {
-            NoticeKind::Info => (p.info, p.info, p.bg_elevated),
-            NoticeKind::Success => (p.success, p.success, p.bg_elevated),
-            NoticeKind::Warning => (p.warning, p.warning, p.bg_elevated),
-            NoticeKind::Error => (p.danger, p.danger, p.bg_elevated),
+        let (color, icon_name) = match notice.kind {
+            NoticeKind::Info => (p.info, None),
+            NoticeKind::Success => (p.success, Some("check")),
+            NoticeKind::Warning => (p.warning, Some("alert")),
+            NoticeKind::Error => (p.danger, Some("alert")),
         };
         let text = notice.text.clone();
-        let bottom_offset = self.bottom_chrome_height() + 12.0;
-        Some(
-            div()
-                .id("notice-toast")
-                .absolute()
-                .right(px(14.))
-                .bottom(px(bottom_offset))
-                .max_w(px(560.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(10.))
-                .rounded(px(10.))
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .shadow_md()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(status_dot(border, 7.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(13.))
-                        .text_color(if matches!(notice.kind, NoticeKind::Error | NoticeKind::Warning) {
-                            fg
-                        } else {
-                            p.text_primary
-                        })
-                        .child(SharedString::from(text)),
-                )
-                .child(
-                    div()
-                        .id("notice-close")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(24.))
-                        .h(px(24.))
-                        .rounded(px(5.))
-                        .text_size(px(16.))
-                        .text_color(p.text_muted)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.notice = None;
-                            cx.notify();
-                        }))
-                        .child(icon("close", 13.0, p.text_muted)),
-                )
-                .into_any_element(),
-        )
+        // Sits just above the tmux-style status bar in the bottom-right corner.
+        let bottom_offset = self.bottom_chrome_height() + 10.0;
+        let lead = match icon_name {
+            Some(name) => icon(name, 15.0, color).into_any_element(),
+            None => status_dot(color, 7.0).into_any_element(),
+        };
+        let toast = div()
+            .id("notice-toast")
+            .absolute()
+            .right(px(12.))
+            .bottom(px(bottom_offset))
+            .h(px(34.))
+            .max_w(px(340.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(11.))
+            .pr(px(7.))
+            .rounded(px(8.))
+            .bg(p.bg_elevated)
+            .border_1()
+            .border_color(p.border_default)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(lead)
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .max_w(px(268.))
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(text.clone())),
+            )
+            .child(
+                div()
+                    .id("notice-close")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(22.))
+                    .h(px(22.))
+                    .rounded(px(5.))
+                    .text_color(p.text_muted)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.clear_notice(cx);
+                    }))
+                    .child(icon("close", 13.0, p.text_muted)),
+            );
+        Some(tip(toast, text, &p).into_any_element())
     }
 }

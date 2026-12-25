@@ -15,6 +15,7 @@ use dotterm_protocol::PluginToolbarItem;
 use super::icons::icon;
 use super::util::{mono_font, tip, Palette};
 use super::{ConnectionStatus, GuiApp, Pending};
+use crate::i18n::t;
 
 const MENU_ROW_HEIGHT: f32 = 34.0;
 const MENU_WIDTH: f32 = 240.0;
@@ -80,7 +81,7 @@ impl GuiApp {
     ) {
         self.plugin_menu_open = false;
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线，无法触发插件动作");
+            self.notice_error(t("notices.core_offline_plugin"), cx);
             cx.notify();
             return;
         }

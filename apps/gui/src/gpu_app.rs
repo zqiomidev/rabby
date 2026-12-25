@@ -1,17 +1,15 @@
-//! GPUI window wiring real Core IPC, terminal grid, Profile sidebar/editor,
-//! session tabs, status bar and the vertical bottom command bar.
+//! GPUI window wiring real Core IPC, terminal grid, session tabs, status bar,
+//! Profile selector and the vertical bottom command bar.
 //!
-//! Rendering lives in child modules (`topbar`, `sidebar`, `picker`, `bottom`,
-//! `main_panel`, `editor_view`) which share this module's private state.
+//! Rendering lives in child modules (`topbar`, `picker`, `bottom`, `main_panel`,
+//! `status_bar`) which share this module's private state.
 
 mod bottom;
-mod editor_view;
 mod icons;
 mod main_panel;
 mod picker;
 mod plugin_actions;
 mod profile_icons;
-mod sidebar;
 mod status_bar;
 mod term_menu;
 mod topbar;
@@ -28,7 +26,7 @@ use gpui::{
     Pixels, ScrollEvent, Subscription, UTF16Selection, Window, WindowBounds, WindowOptions,
 };
 use gpui_kit::base::input::{
-    EditorState, InputEvent as BaseInputEvent, InputState, TextareaState,
+    InputEvent as BaseInputEvent, InputState, TextareaState,
 };
 use gpui_platform::application;
 use dotterm_protocol::{
@@ -44,16 +42,8 @@ use dotterm_ui_kit::{
     WorkspaceLayout,
 };
 
-use crate::editor_logic::{
-    self, clear_secret_ref, diagnostic_view, flatten_outline_nodes, format_document,
-    local_diagnostics, merge_diagnostics, new_connection_template, outline, replace_profile_id,
-    secret_refs, three_way_merge, DiagnosticView, FlatOutline, KnownIds, LocalDiagnostic,
-    MergeOutcome, SaveState, SecretRef,
-};
-use crate::editor_support::{
-    apply_editor_diagnostics, configure_editor_languages, editor_style, ProfileCompletionProvider,
-    ProfileHoverProvider, ProfileHighlighter,
-};
+use crate::editor_logic::default_user_profiles_dir;
+use crate::external_open;
 use crate::frame_pipeline::{
     flush_delay, FrameCoalescer, FrameTiming, FRAME_FLUSH_INTERVAL,
 };
@@ -80,7 +70,7 @@ use crate::workspace_config::{
     Appearance, GuiSettings,
 };
 
-/// Internal helper used only by the sidebar/editor views to keep imports tidy.
+/// Internal helper used by the quick-command dialog to derive command ids.
 fn command_id_from_draft_hint(draft: &str) -> String {
     crate::quickbar_logic::command_id_from_draft(draft)
 }
@@ -113,13 +103,6 @@ pub(super) enum Pending {
     SessionInput { session_id: String },
     CommandRun,
     ProfileMeta { id: String },
-    OpenEditor { id: String, force: bool },
-    EditorValidate { id: String },
-    EditorSave { id: String, content: String, connect: bool, is_new: bool },
-    ConflictReload { id: String },
-    ConflictMerge { id: String },
-    ConflictOverwriteFetch { id: String },
-    DuplicateFetch { source_id: String },
     QuickCommandFetch {
         profile_id: String,
         edit_id: Option<String>,
@@ -156,61 +139,6 @@ pub(super) struct SessionView {
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
 }
 
-pub(super) struct EditorSurface {
-    pub id: String,
-    pub path: String,
-    pub revision: u64,
-    /// Content last loaded from / saved to disk (merge base).
-    pub baseline: String,
-    pub dirty: bool,
-    pub save_state: SaveState,
-    pub loading: bool,
-    pub is_new: bool,
-    pub diagnostics_local: Vec<LocalDiagnostic>,
-    pub diagnostics_core: Vec<DiagnosticView>,
-    pub diagnostics: Vec<DiagnosticView>,
-    pub outline: Vec<FlatOutline>,
-    pub secret_refs: Vec<SecretRef>,
-    pub overwrite_armed: bool,
-    pub show_outline: bool,
-    pub show_problems: bool,
-}
-
-impl EditorSurface {
-    fn new(id: &str, path: &str, revision: u64, baseline: &str, is_new: bool) -> Self {
-        Self {
-            id: id.to_string(),
-            path: path.to_string(),
-            revision,
-            baseline: baseline.to_string(),
-            dirty: is_new,
-            save_state: if is_new { SaveState::Unsaved } else { SaveState::Saved },
-            loading: false,
-            is_new,
-            diagnostics_local: Vec::new(),
-            diagnostics_core: Vec::new(),
-            diagnostics: Vec::new(),
-            outline: Vec::new(),
-            secret_refs: Vec::new(),
-            overwrite_armed: false,
-            show_outline: true,
-            show_problems: true,
-        }
-    }
-}
-
-pub(super) struct PendingEditorLoad {
-    content: String,
-    mark: EditorLoadMark,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EditorLoadMark {
-    Fresh,
-    New,
-    Merge,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum NoticeKind {
     Info,
@@ -219,7 +147,21 @@ pub(super) enum NoticeKind {
     Error,
 }
 
+impl NoticeKind {
+    /// Auto-dismiss delay; errors stay until dismissed or replaced.
+    /// Info/success ~2s, warning ~4s (`docs/03`).
+    pub(super) fn auto_dismiss(self) -> Option<Duration> {
+        match self {
+            NoticeKind::Info | NoticeKind::Success => Some(Duration::from_millis(2000)),
+            NoticeKind::Warning => Some(Duration::from_millis(4000)),
+            NoticeKind::Error => None,
+        }
+    }
+}
+
 pub(super) struct Notice {
+    /// Incrementing generation so stale dismiss timers never clear a newer toast.
+    pub id: u64,
     pub text: String,
     pub kind: NoticeKind,
 }
@@ -237,11 +179,12 @@ pub(super) enum FocusTarget {
     None,
     Terminal,
     Command,
-    Editor,
     TermSearch,
 }
 
-pub(super) struct SidebarMenu {
+/// Right-click context menu for Profile rows in the selector.
+#[derive(Debug, Clone)]
+pub(super) struct PickerMenu {
     pub profile_id: String,
     pub x: f32,
     pub y: f32,
@@ -269,18 +212,12 @@ pub(super) struct TermContextMenu {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum DragKind {
-    SidebarResize,
     BottomBarResize,
 }
 
 #[derive(Clone)]
 pub(super) struct TabDrag {
     pub session_id: String,
-}
-
-#[derive(Clone)]
-pub(super) struct ProfileDrag {
-    pub profile_id: String,
 }
 
 #[derive(Clone, Default)]
@@ -344,8 +281,7 @@ pub struct GuiApp {
     pub(super) recent_profiles: Vec<String>,
     pub(super) picker: dotterm_ui_kit::ProfilePickerState,
     pub(super) profile_picker_open: bool,
-    pub(super) collapsed_groups: HashSet<String>,
-    pub(super) sidebar_menu: Option<SidebarMenu>,
+    pub(super) picker_menu: Option<PickerMenu>,
     pub(super) term_menu: Option<TermContextMenu>,
     pub(super) bottom_menu_open: bool,
     /// Per-session I/O stats sampled for the status bar (active session only).
@@ -354,15 +290,12 @@ pub struct GuiApp {
     pub(super) stats_last_poll: Option<Instant>,
     pub(super) stats_in_flight: bool,
     pub(super) stats_timer_started: bool,
-    pub(super) profile_pending_click: Option<(String, u64)>,
-    pub(super) profile_click_seq: u64,
 
     // Tabs and sessions
     pub(super) tab_bar: TabBarState,
     pub(super) overflow_open: bool,
     pub(super) sessions: HashMap<String, SessionView>,
     pub(super) failed_open: Option<(String, String)>,
-    pub(super) show_editor: bool,
     pub(super) focus_mode: bool,
     /// Declarative plugin contributions fetched from Core (`plugin.list`).
     pub(super) plugins: Vec<dotterm_protocol::PluginStatus>,
@@ -374,16 +307,10 @@ pub struct GuiApp {
     pub(super) applied_chip: Option<String>,
     pub(super) command_history: CommandHistory,
     pub(super) notice: Option<Notice>,
+    pub(super) notice_seq: u64,
     pub(super) quick_dialog: Option<QuickCommandDialog>,
     pub(super) quick_name_input: Option<Entity<InputState>>,
     pub(super) quick_command_input: Option<Entity<TextareaState>>,
-
-    // Editor
-    pub(super) editor: Option<EditorSurface>,
-    pub(super) editor_state: Option<Entity<EditorState>>,
-    pub(super) editor_entity: Option<Entity<EditorState>>,
-    pub(super) pending_editor_load: Option<PendingEditorLoad>,
-    pub(super) confirm_clear_secret: Option<usize>,
 
     // Terminal interaction
     pub(super) term_search: dotterm_terminal_render::SearchState,
@@ -460,8 +387,7 @@ impl GuiApp {
             recent_profiles: Vec::new(),
             picker: dotterm_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
-            collapsed_groups: HashSet::new(),
-            sidebar_menu: None,
+            picker_menu: None,
             term_menu: None,
             bottom_menu_open: false,
             session_stats: HashMap::new(),
@@ -469,13 +395,10 @@ impl GuiApp {
             stats_last_poll: None,
             stats_in_flight: false,
             stats_timer_started: false,
-            profile_pending_click: None,
-            profile_click_seq: 0,
             tab_bar,
             overflow_open: false,
             sessions: HashMap::new(),
             failed_open: None,
-            show_editor: false,
             focus_mode: false,
             plugins: Vec::new(),
             plugin_menu_open: false,
@@ -483,14 +406,10 @@ impl GuiApp {
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),
             notice: None,
+            notice_seq: 0,
             quick_dialog: None,
             quick_name_input: None,
             quick_command_input: None,
-            editor: None,
-            editor_state: None,
-            editor_entity: None,
-            pending_editor_load: None,
-            confirm_clear_secret: None,
             term_search: dotterm_terminal_render::SearchState::default(),
             term_search_entity: None,
             term_geometry: TermGeometry::default(),
@@ -533,31 +452,6 @@ impl GuiApp {
                 .auto_grow(3, 8)
                 .placeholder(t("bottom.command_placeholder"))
         });
-        let editor_state = {
-            let initial_theme = app.theme.clone();
-            cx.new(|cx| {
-                let mut state = EditorState::new(window, cx)
-                    .language("yaml")
-                    .line_number(true)
-                    .folding(true)
-                    .auto_close(true)
-                    .smart_indent(true)
-                    .placeholder("Profile YAML");
-                state.set_highlighter_factory(
-                    Rc::new(|_lang: &str| {
-                        Some(Box::new(ProfileHighlighter::new())
-                            as Box<dyn gpui_kit::base::input::InputHighlighter>)
-                    }),
-                    cx,
-                );
-                state.set_editor_style(editor_style(&initial_theme));
-                state.lsp_mut().completion_provider = Some(Rc::new(ProfileCompletionProvider {
-                    known: KnownIds::default(),
-                }));
-                state.lsp_mut().hover_provider = Some(Rc::new(ProfileHoverProvider));
-                state
-            })
-        };
 
         app.subscriptions.push(cx.subscribe_in(
             &command_input,
@@ -586,19 +480,12 @@ impl GuiApp {
                 this.on_quick_command_event(input, event, window, cx)
             },
         ));
-        app.subscriptions.push(cx.subscribe_in(
-            &editor_state,
-            window,
-            |this, _editor, event, window, cx| this.on_editor_input_event(event, window, cx),
-        ));
 
         app.command_input = Some(command_input);
         app.picker_input = Some(picker_input);
         app.term_search_entity = Some(term_search_input);
         app.quick_name_input = Some(quick_name_input);
         app.quick_command_input = Some(quick_command_input);
-        app.editor_state = Some(editor_state.clone());
-        app.editor_entity = Some(editor_state);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.ensure_stats_timer(cx);
 
@@ -650,13 +537,6 @@ impl GuiApp {
             .unwrap_or(false)
     }
 
-    pub(super) fn editor_focused(&self, window: &Window, cx: &App) -> bool {
-        self.editor_state
-            .as_ref()
-            .map(|state| state.read(cx).focus_handle(cx).is_focused(window))
-            .unwrap_or(false)
-    }
-
     pub(super) fn terminal_focused(&self, window: &Window, _cx: &App) -> bool {
         self.terminal_focus
             .as_ref()
@@ -688,17 +568,11 @@ impl GuiApp {
         }
     }
 
-    pub(super) fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(state) = &self.editor_state {
-            state.update(cx, |state, cx| state.focus(window, cx));
-        }
-    }
-
     pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         // The terminal container only exists while a session surface is shown;
         // with no session (empty state) focus the root so global shortcuts keep
         // working (tracked focus handles absent from the frame cannot take focus).
-        let handle = if !self.show_editor && self.active_session_id().is_some() {
+        let handle = if self.active_session_id().is_some() {
             self.terminal_focus.as_ref()
         } else {
             self.root_focus.as_ref()
@@ -712,7 +586,6 @@ impl GuiApp {
         match target {
             FocusTarget::None => {}
             FocusTarget::Command => self.focus_command_input(window, cx),
-            FocusTarget::Editor => self.focus_editor(window, cx),
             FocusTarget::TermSearch => self.focus_term_search(window, cx),
             FocusTarget::Terminal => self.focus_terminal(window, cx),
         }
@@ -843,36 +716,6 @@ impl GuiApp {
         }
     }
 
-    fn on_editor_input_event(
-        &mut self,
-        event: &BaseInputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !matches!(event, BaseInputEvent::Change) {
-            return;
-        }
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        if editor.loading {
-            return;
-        }
-        let Some(state) = &self.editor_state else {
-            return;
-        };
-        let content = state.read(cx).value().to_string();
-        self.refresh_editor_derived(&content, cx);
-        if let Some(editor) = &mut self.editor {
-            let dirty = content != editor.baseline;
-            editor.dirty = dirty;
-            if !editor.save_state.is_conflict() {
-                editor.save_state = if dirty { SaveState::Unsaved } else { SaveState::Saved };
-            }
-        }
-        cx.notify();
-    }
-
     // ------------------------------------------------------------------
     // Global keyboard
     // ------------------------------------------------------------------
@@ -893,10 +736,9 @@ impl GuiApp {
         let key = ks.key.to_ascii_lowercase();
         let ctx = ShortcutContext {
             picker_open: self.profile_picker_open,
-            editor_open: self.show_editor && self.editor.is_some(),
-            terminal_search_open: self.term_search.open && !self.editor_focused(window, cx) && !self.command_input_focused(window, cx),
+            terminal_search_open: self.term_search.open && !self.command_input_focused(window, cx),
             command_focused: self.command_input_focused(window, cx),
-            terminal_focused: self.terminal_focused(window, cx) && !self.editor_focused(window, cx),
+            terminal_focused: self.terminal_focused(window, cx),
         };
 
         // Quick-command add/edit dialog owns the keyboard while open.
@@ -914,7 +756,7 @@ impl GuiApp {
             return;
         }
 
-        // Escape closes the bottom-bar menu / sidebar context menu first.
+        // Escape closes open transient menus / the bottom-bar menu first.
         if self.profile_picker_open && key == "backspace" && self.picker.query.is_empty() && !mods.ctrl && !mods.alt {
             if let Some(id) = self.picker.selected_id() {
                 self.recent_profiles.retain(|entry| entry != &id);
@@ -936,8 +778,8 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        if key == "escape" && self.sidebar_menu.is_some() && !self.profile_picker_open {
-            self.sidebar_menu = None;
+        if key == "escape" && self.picker_menu.is_some() {
+            self.picker_menu = None;
             cx.stop_propagation();
             cx.notify();
             return;
@@ -946,7 +788,6 @@ impl GuiApp {
         // Ctrl+L re-opens it and focuses the input.
         if key == "escape"
             && !self.profile_picker_open
-            && !self.show_editor
             && self.command_input_focused(window, cx)
             && self.bottom_bar_visible()
         {
@@ -954,22 +795,8 @@ impl GuiApp {
             cx.stop_propagation();
             return;
         }
-        // Ctrl+Space requests context-aware completion in the Profile editor.
-        if !self.profile_picker_open
-            && self.show_editor
-            && (mods.ctrl || mods.platform)
-            && !mods.shift
-            && !mods.alt
-            && key == "space"
-        {
-            self.request_editor_completion(cx);
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         // Shift+PageUp/PageDown scroll the local scrollback while the terminal is focused.
         if !self.profile_picker_open
-            && !self.show_editor
             && ctx.terminal_focused
             && mods.shift
             && !mods.ctrl
@@ -1030,30 +857,6 @@ impl GuiApp {
             Shortcut::NewLocalTerminal => {
                 self.open_default_terminal(window, cx);
             }
-            Shortcut::NewProfile => self.open_new_profile_editor(window, cx),
-            Shortcut::EditProfile => {
-                if let Some(id) = self.selected_or_first_profile() {
-                    self.open_profile_editor(&id, cx);
-                } else {
-                    self.notice_info(t("notices.no_editable_profile"));
-                }
-            }
-            Shortcut::SaveProfile => {
-                if self.show_editor {
-                    self.save_editor(false, window, cx);
-                } else {
-                    return false;
-                }
-            }
-            Shortcut::SaveAndConnect => {
-                if self.show_editor {
-                    self.save_editor(true, window, cx);
-                } else {
-                    return false;
-                }
-            }
-            Shortcut::ValidateProfile => self.validate_editor(cx),
-            Shortcut::FormatDocument => self.format_editor(window, cx),
             Shortcut::CloseSurface => {
                 if self.profile_picker_open {
                     self.close_profile_picker(window, cx);
@@ -1085,33 +888,20 @@ impl GuiApp {
             }
             Shortcut::ToggleFocusMode => {
                 self.focus_mode = !self.focus_mode;
-                self.notice_info(if self.focus_mode {
-                    t("notices.focus_on")
-                } else {
-                    t("notices.focus_off")
-                });
             }
             Shortcut::ToggleTerminalSearch => self.open_terminal_search(window, cx),
             Shortcut::CopySelection => {
-                if !self.copy_terminal_selection(cx) {
-                    return false;
-                }
+                // Always consume the shortcut (even with no selection / empty
+                // clipboard) so the modified key never leaks into the terminal.
+                let _ = self.copy_terminal_selection(cx);
             }
             Shortcut::PasteSelection => self.paste_clipboard(cx),
-            Shortcut::ToggleSidebar => {
-                self.focus_mode = false;
-                self.settings.layout.toggle_collapsed();
-                self.mark_settings_dirty();
-                self.save_settings_now(cx);
-            }
             Shortcut::Retry => {}
             Shortcut::Cancel => {
                 if self.profile_picker_open {
                     self.close_profile_picker(window, cx);
                 } else if self.term_search.open {
                     self.close_terminal_search(window, cx);
-                } else if self.show_editor {
-                    return false;
                 } else {
                     return false;
                 }
@@ -1174,7 +964,7 @@ impl GuiApp {
         self.picker.set_query("");
         self.picker.open();
         self.profile_picker_open = true;
-        self.sidebar_menu = None;
+        self.picker_menu = None;
         self.bottom_menu_open = false;
         if let Some(input) = &self.picker_input {
             input.update(cx, |state, cx| state.set_value("", window, cx));
@@ -1186,6 +976,7 @@ impl GuiApp {
     pub(super) fn close_profile_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.close();
         self.profile_picker_open = false;
+        self.picker_menu = None;
         if self.terminal_focus.is_some() {
             self.focus_terminal(window, cx);
         }
@@ -1219,7 +1010,7 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.show_editor || self.active_session_id().is_none() {
+        if self.active_session_id().is_none() {
             return;
         }
         // Right-click opens the terminal context menu without touching the
@@ -1229,7 +1020,7 @@ impl GuiApp {
             x: f32::from(event.position.x),
             y: f32::from(event.position.y),
         });
-        self.sidebar_menu = None;
+        self.picker_menu = None;
         self.bottom_menu_open = false;
         cx.stop_propagation();
         cx.notify();
@@ -1248,9 +1039,6 @@ impl GuiApp {
         let Some(session_id) = self.active_session_id() else {
             return;
         };
-        if self.editor_focused(window, cx) {
-            return;
-        }
         let cell = self.cell_for_position(f32::from(event.position.x), f32::from(event.position.y));
         let rows = self
             .sessions
@@ -1329,9 +1117,6 @@ impl GuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.show_editor {
-            return;
-        }
         let line_height = self.term_geometry.line_height.max(1.0);
         let delta = event.delta.pixel_delta(px(line_height));
         let lines = (f32::from(delta.y) / line_height).round() as isize;
@@ -1352,17 +1137,11 @@ impl GuiApp {
         if history == 0 {
             return;
         }
-        let offset = self
+        let _offset = self
             .sessions
             .get_mut(&session_id)
             .map(|s| s.grid.scroll_lines(lines))
             .unwrap_or(0);
-        if offset == 0 {
-            self.notice = Some(Notice {
-                text: t("notices.back_to_bottom").into(),
-                kind: NoticeKind::Info,
-            });
-        }
         self.refresh_term_search_keep_query();
         cx.notify();
     }
@@ -1441,38 +1220,37 @@ impl GuiApp {
             return false;
         };
         let Some(selection) = session.selection.filter(|s| !s.is_empty()) else {
-            self.notice_info(t("notices.copy_no_selection"));
+            self.notice_info(t("notices.copy_no_selection"), cx);
             return false;
         };
         let frame = session.grid.frame();
         let text = selected_text(&frame, &selection);
         if text.is_empty() {
-            self.notice_info(t("notices.copy_empty"));
+            self.notice_info(t("notices.copy_empty"), cx);
             return false;
         }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.notice_success(t("notices.copy_done"));
         true
     }
 
     pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
-            self.notice_info(t("notices.clipboard_empty"));
+            self.notice_info(t("notices.clipboard_empty"), cx);
             return;
         };
         let Some(text) = item.text() else {
-            self.notice_info(t("notices.clipboard_no_text"));
+            self.notice_info(t("notices.clipboard_no_text"), cx);
             return;
         };
         if text.is_empty() {
             return;
         }
         let Some(session_id) = self.active_session_id() else {
-            self.notice_warning(t("notices.no_active_session_paste"));
+            self.notice_warning(t("notices.no_active_session_paste"), cx);
             return;
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_paste"));
+            self.notice_error(t("notices.core_offline_paste"), cx);
             return;
         }
         if let Some(session) = self.sessions.get_mut(&session_id) {
@@ -1481,13 +1259,9 @@ impl GuiApp {
         let bytes = encode_paste(&text, false);
         let rid = self.ipc.session_input(&session_id, Target::Active, &bytes);
         self.track(rid, Pending::SessionInput { session_id });
-        self.notice_success(t("notices.paste_done"));
     }
 
     pub(super) fn open_terminal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_editor {
-            return;
-        }
         if let Some(session) = self.active_session_id().and_then(|id| self.sessions.get_mut(&id)) {
             session.grid.scroll_to_bottom();
         }
@@ -1599,12 +1373,12 @@ impl GuiApp {
             return;
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_send"));
+            self.notice_error(t("notices.core_offline_send"), cx);
             cx.notify();
             return;
         }
         let Some(active_id) = self.active_session_id() else {
-            self.notice_warning(t("notices.no_active_session_open_profile"));
+            self.notice_warning(t("notices.no_active_session_open_profile"), cx);
             cx.notify();
             return;
         };
@@ -1677,12 +1451,12 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_save_quick"));
+            self.notice_error(t("notices.core_offline_save_quick"), cx);
             cx.notify();
             return;
         }
         let Some(profile_id) = self.quick_profile_id() else {
-            self.notice_warning(t("notices.no_selected_profile"));
+            self.notice_warning(t("notices.no_selected_profile"), cx);
             cx.notify();
             return;
         };
@@ -1721,7 +1495,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_save_quick"));
+            self.notice_error(t("notices.core_offline_save_quick"), cx);
             cx.notify();
             return;
         }
@@ -1729,7 +1503,7 @@ impl GuiApp {
             return;
         };
         let Some(profile_id) = self.quick_profile_id() else {
-            self.notice_warning(t("notices.no_selected_profile"));
+            self.notice_warning(t("notices.no_selected_profile"), cx);
             cx.notify();
             return;
         };
@@ -1863,369 +1637,88 @@ impl GuiApp {
         cx.notify();
     }
 
-    pub(super) fn open_profile_editor(&mut self, id: &str, cx: &mut Context<Self>) {
-        let path_hint = format!("{id}.yaml");
-        let mut surface = EditorSurface::new(id, &path_hint, 0, "", false);
-        surface.loading = true;
-        surface.save_state = SaveState::Saving;
-        self.editor = Some(surface);
-        self.show_editor = true;
-        self.profile_picker_open = false;
-        self.sidebar_menu = None;
-        self.pending_focus = Some(FocusTarget::Editor);
-        self.confirm_clear_secret = None;
-        if matches!(self.connection, ConnectionStatus::Online { .. }) {
-            let rid = self.ipc.profile_read(id);
-            self.track(rid, Pending::OpenEditor { id: id.to_string(), force: true });
-        } else {
-            if let Some(editor) = &mut self.editor {
-                editor.loading = false;
-                editor.save_state = SaveState::Error("Core offline".into());
-            }
-            self.notice_error(t("notices.core_offline_read_profile"));
-        }
-        cx.notify();
-    }
-
-    pub(super) fn open_new_profile_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_new_connection_editor("local", window, cx);
-    }
-
-    /// Create a new Profile draft from a built-in connection template
-    /// (`local` / `ssh` / `wsl` / `telnet` / `serial`).
-    pub(super) fn open_new_connection_editor(
-        &mut self,
-        kind: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let base = match kind {
-            "ssh" => "new-ssh",
-            "wsl" => "new-wsl",
-            "telnet" => "new-telnet",
-            "serial" => "new-serial",
-            _ => "new-profile",
+    pub(super) fn open_profiles_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = default_user_profiles_dir() else {
+            self.notice_error(t("notices.no_home_dir"), cx);
+            return;
         };
-        let id = self.unique_new_profile_id(base);
-        let template = new_connection_template(&id, kind);
-        let path = format!("{id}.yaml");
-        self.open_new_draft_editor(&id, &path, &template, window, cx);
-    }
-
-    fn unique_new_profile_id(&self, base: &str) -> String {
-        let exists = |id: &str| self.profile_summaries.iter().any(|p| p.id == id);
-        if !exists(base) {
-            return base.to_string();
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.notice_error(
+                t_args("notices.open_folder_failed", &[("message", err.to_string())]),
+                cx,
+            );
+            return;
         }
-        let mut n = 2;
-        loop {
-            let candidate = format!("{base}-{n}");
-            if !exists(&candidate) {
-                return candidate;
-            }
-            n += 1;
+        if let Err(err) = external_open::open_folder(&dir) {
+            self.notice_error(
+                t_args("notices.open_folder_failed", &[("message", err)]),
+                cx,
+            );
         }
     }
 
-    fn open_new_draft_editor(
-        &mut self,
-        id: &str,
-        path: &str,
-        content: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut surface = EditorSurface::new(id, path, 0, content, true);
-        surface.dirty = true;
-        surface.save_state = SaveState::Unsaved;
-        surface.is_new = true;
-        let local = local_diagnostics(content);
-        surface.diagnostics_local = local;
-        surface.diagnostics = merge_diagnostics(&surface.diagnostics_local, &[]);
-        surface.outline = flatten_outline(outline(content));
-        surface.secret_refs = secret_refs(content);
-        self.editor = Some(surface);
-        self.show_editor = true;
-        self.profile_picker_open = false;
-        self.sidebar_menu = None;
-        self.confirm_clear_secret = None;
-        self.pending_editor_load = Some(PendingEditorLoad {
-            content: content.to_string(),
-            mark: EditorLoadMark::New,
-        });
-        self.pending_focus = Some(FocusTarget::Editor);
-        let _ = window;
-        self.refresh_theme(cx);
-        cx.notify();
-    }
-
-    pub(super) fn duplicate_profile(&mut self, source_id: &str, _cx: &mut Context<Self>) {
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_read_source"));
-            return;
-        }
-        let rid = self.ipc.profile_read(source_id);
-        self.track(rid, Pending::DuplicateFetch { source_id: source_id.to_string() });
-    }
-
-    fn validate_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        if editor.loading {
-            return;
-        }
-        let id = editor.id.clone();
-        let is_new = editor.is_new;
-        let local_errors = editor.diagnostics_local.iter().filter(|d| d.severity == "error").count();
-        let local_warnings = editor.diagnostics_local.iter().filter(|d| d.severity == "warning").count();
-        if is_new || !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_info(t_args(
-                "editor.local_check",
-                &[
-                    ("errors", local_errors.to_string()),
-                    ("warnings", local_warnings.to_string()),
-                    (
-                        "suffix",
-                        if is_new {
-                            t("editor.new_profile_after_save")
-                        } else {
-                            t("editor.core_offline")
-                        },
-                    ),
-                ],
-            ));
-            cx.notify();
-            return;
-        }
-        let rid = self.ipc.profile_validate(&id);
-        self.track(rid, Pending::EditorValidate { id });
-        cx.notify();
-    }
-
-    fn format_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        if editor.loading {
-            return;
-        }
-        let Some(state) = &self.editor_state else {
-            return;
-        };
-        let current = state.read(cx).value().to_string();
-        match format_document(&current) {
-            Ok(formatted) => {
-                if formatted != current {
-                    state.update(cx, |state, cx| state.replace_all(formatted.clone(), window, cx));
-                    self.refresh_editor_derived(&formatted, cx);
-                    if let Some(editor) = &mut self.editor {
-                        editor.dirty = formatted != editor.baseline;
-                        if !editor.save_state.is_conflict() {
-                            editor.save_state = if editor.dirty { SaveState::Unsaved } else { SaveState::Saved };
-                        }
-                    }
-                    self.notice_success(t("notices.format_done"));
-                } else {
-                    self.notice_info(t("notices.format_already"));
-                }
-            }
-            Err(message) => self.notice_warning(message),
-        }
-        cx.notify();
-    }
-
-    fn save_editor(&mut self, connect: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        if editor.loading {
-            return;
-        }
-        let id = editor.id.clone();
-        let revision = editor.revision;
-        let is_new = editor.is_new;
-        let Some(state) = &self.editor_state else {
-            return;
-        };
-        let content = state.read(cx).value().to_string();
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            if let Some(editor) = &mut self.editor {
-                editor.save_state = SaveState::Error("Core offline".into());
-            }
-            self.notice_error(t("notices.core_offline_save_profile"));
-            cx.notify();
-            return;
-        }
-        // Local syntax errors block saving to avoid corrupting the file.
-        let local = local_diagnostics(&content);
-        if local.iter().any(|d| d.severity == "error") {
-            if let Some(editor) = &mut self.editor {
-                editor.diagnostics_local = local;
-                editor.diagnostics = merge_diagnostics(&editor.diagnostics_local, &editor.diagnostics_core);
-                editor.save_state = SaveState::Error(t("editor.syntax_error").into());
-            }
-            self.notice_error(t("notices.syntax_error_block_save"));
-            cx.notify();
-            return;
-        }
-        if let Some(editor) = &mut self.editor {
-            editor.save_state = SaveState::Saving;
-            editor.overwrite_armed = false;
-        }
-        let rid = if is_new {
-            self.ipc.profile_save(&id, 0, &content)
-        } else {
-            self.ipc.profile_save(&id, revision, &content)
-        };
-        self.track(rid, Pending::EditorSave { id, content, connect, is_new });
-        let _ = window;
-        cx.notify();
-    }
-
-    fn request_conflict_reload(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        let id = editor.id.clone();
-        let rid = self.ipc.profile_read(&id);
-        self.track(rid, Pending::ConflictReload { id });
-        cx.notify();
-    }
-
-    fn request_conflict_merge(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        let id = editor.id.clone();
-        let rid = self.ipc.profile_read(&id);
-        self.track(rid, Pending::ConflictMerge { id });
-        cx.notify();
-    }
-
-    fn request_conflict_overwrite(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
-            return;
-        };
-        if !editor.overwrite_armed {
-            editor.overwrite_armed = true;
-            self.notice_warning(t("notices.overwrite_confirm"));
-            cx.notify();
-            return;
-        }
-        editor.overwrite_armed = false;
-        let id = editor.id.clone();
-        let rid = self.ipc.profile_read(&id);
-        self.track(rid, Pending::ConflictOverwriteFetch { id });
-        cx.notify();
-    }
-
-    fn clear_secret_ref_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        if self.confirm_clear_secret != Some(index) {
-            self.confirm_clear_secret = Some(index);
-            cx.notify();
-            return;
-        }
-        self.confirm_clear_secret = None;
-        let Some(reference) = editor.secret_refs.get(index).cloned() else {
-            return;
-        };
-        let Some(state) = &self.editor_state else {
-            return;
-        };
-        let current = state.read(cx).value().to_string();
-        let cleared = clear_secret_ref(&current, &reference);
-        state.update(cx, |state, cx| state.set_value(cleared.clone(), window, cx));
-        self.refresh_editor_derived(&cleared, cx);
-        if let Some(editor) = &mut self.editor {
-            editor.secret_refs = secret_refs(&cleared);
-            editor.dirty = cleared != editor.baseline;
-            if !editor.save_state.is_conflict() {
-                editor.save_state = if editor.dirty { SaveState::Unsaved } else { SaveState::Saved };
-            }
-        }
-        self.notice_info(t("notices.secret_cleared"));
-        cx.notify();
-    }
-
-    // ------------------------------------------------------------------
-    // Editor derived state
-    // ------------------------------------------------------------------
-
-    fn editor_known_ids(&self, content: &str) -> KnownIds {
-        let meta = parse_profile_meta(content);
-        KnownIds {
-            profiles: self
-                .profile_summaries
-                .iter()
-                .map(|p| p.id.clone())
-                .filter(|id| self.editor.as_ref().map(|e| e.id != *id).unwrap_or(true))
-                .collect(),
-            themes: self.theme_registry.ids().into_iter().map(str::to_string).collect(),
-            commands: meta.quick_commands.into_iter().map(|c| c.id).collect(),
+    fn open_file_with_editor(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        if let Err(err) = external_open::open_in_editor(path, self.settings.editor.as_deref()) {
+            self.notice_error(
+                t_args("notices.open_file_failed", &[("message", err)]),
+                cx,
+            );
         }
     }
 
-    fn refresh_editor_derived(&mut self, content: &str, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        let local = local_diagnostics(content);
-        let core = editor.diagnostics_core.clone();
-        let merged = merge_diagnostics(&local, &core);
-        let outline_flat = flatten_outline(outline(content));
-        let refs = secret_refs(content);
-        let known = self.editor_known_ids(content);
-        if let Some(editor) = &mut self.editor {
-            editor.diagnostics_local = local;
-            editor.diagnostics = merged.clone();
-            editor.outline = outline_flat;
-            editor.secret_refs = refs;
-        }
-        if let Some(state) = &self.editor_state {
-            state.update(cx, |state, cx| {
-                state.lsp_mut().completion_provider = Some(Rc::new(ProfileCompletionProvider { known }));
-                state.lsp_mut().hover_provider = Some(Rc::new(ProfileHoverProvider));
-                apply_editor_diagnostics(state, &merged, cx);
+    /// Top-bar gear: open global.yaml in the configured external editor
+    /// (or the platform default handler).
+    pub(super) fn open_global_in_editor(&mut self, cx: &mut Context<Self>) {
+        let path = self
+            .global_doc
+            .as_ref()
+            .map(|doc| std::path::PathBuf::from(&doc.path))
+            .filter(|path| !path.as_os_str().is_empty())
+            .or_else(|| {
+                default_user_profiles_dir().map(|dir| dir.join("global.yaml"))
             });
-        }
-        cx.notify();
+        let Some(path) = path else {
+            self.notice_error(t("notices.no_home_dir"), cx);
+            return;
+        };
+        self.open_file_with_editor(&path, cx);
     }
 
-    /// Manually request completion at the editor cursor (Ctrl+Space).
-    fn request_editor_completion(&mut self, cx: &mut Context<Self>) {
-        if self.editor.is_none() {
-            return;
-        }
-        let Some(state_entity) = &self.editor_state else {
+    /// Open a Profile YAML file from the selector context menu.
+    pub(super) fn open_profile_in_editor(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+        let path = self
+            .profile_meta
+            .get(profile_id)
+            .and_then(|meta| meta.path.as_deref())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                default_user_profiles_dir().map(|dir| dir.join(format!("{profile_id}.yaml")))
+            });
+        let Some(path) = path else {
+            self.notice_error(t("notices.no_home_dir"), cx);
             return;
         };
-        let (content, cursor) = {
-            let state = state_entity.read(cx);
-            (state.value().to_string(), state.cursor())
-        };
-        let known = self.editor_known_ids(&content);
-        let entries = editor_logic::completion_entries(&content, cursor, &known);
-        if entries.is_empty() {
-            self.notice_info(t("notices.no_completion"));
-            return;
+        self.picker_menu = None;
+        self.open_file_with_editor(&path, cx);
+    }
+
+    pub(super) fn set_default_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+        let already = self.settings.layout.default_profile.as_deref() == Some(profile_id);
+        self.settings.layout.default_profile = Some(profile_id.to_string());
+        self.mark_settings_dirty();
+        self.save_settings_now(cx);
+        let name = self.profile_display_name(profile_id);
+        if already {
+            self.notice_info(
+                t_args("notices.default_terminal_named", &[("name", name)]),
+                cx,
+            );
+        } else {
+            self.notice_success(
+                t_args("notices.set_default_terminal_named", &[("name", name)]),
+                cx,
+            );
         }
-        let (word_start, word) = editor_logic::word_at_cursor(&content, cursor);
-        let items: Vec<lsp_types::CompletionItem> = entries
-            .into_iter()
-            .map(|entry| lsp_types::CompletionItem {
-                label: entry.label,
-                detail: (!entry.detail.is_empty()).then_some(entry.detail),
-                kind: Some(lsp_types::CompletionItemKind::VALUE),
-                ..Default::default()
-            })
-            .collect();
-        state_entity.update(cx, |state, cx| {
-            state.present_completion_items(word_start, word.to_string(), items, cx);
-        });
     }
 
     // ------------------------------------------------------------------
@@ -2237,11 +1730,6 @@ impl GuiApp {
     }
 
     pub(super) fn active_profile_id(&self) -> Option<String> {
-        if self.show_editor {
-            if let Some(editor) = &self.editor {
-                return Some(editor.id.clone());
-            }
-        }
         self.active_session_id().and_then(|id| {
             self.sessions.get(&id).map(|session| session.info.profile_id.clone())
         })
@@ -2284,7 +1772,7 @@ impl GuiApp {
     /// tmux-style session status bar below the dock (main column bottom). Stays
     /// visible when the bottom command bar is hidden.
     pub(super) fn status_bar_visible(&self) -> bool {
-        !self.focus_mode && !self.show_editor && self.active_session_id().is_some()
+        !self.focus_mode && self.active_session_id().is_some()
     }
 
     pub(super) fn status_bar_height(&self) -> f32 {
@@ -2358,7 +1846,7 @@ impl GuiApp {
     /// Request an in-place reconnect (same session id/tab/history).
     pub(super) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法重新连接");
+            self.notice_error(t("notices.core_offline_reconnect"), cx);
             return;
         }
         if !self.sessions.contains_key(session_id) {
@@ -2372,7 +1860,7 @@ impl GuiApp {
     /// Toggle live session-log recording for a session.
     pub(super) fn toggle_session_logging(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error("Core 离线：无法切换录制");
+            self.notice_error(t("notices.core_offline_logging"), cx);
             return;
         }
         let Some(session) = self.sessions.get(session_id) else {
@@ -2396,13 +1884,6 @@ impl GuiApp {
         self.refresh_theme(cx);
     }
 
-    pub(super) fn selected_or_first_profile(&self) -> Option<String> {
-        self.profiles
-            .selected
-            .clone()
-            .or_else(|| self.profiles.filtered().first().map(|e| e.summary.id.clone()))
-    }
-
     pub(super) fn profile_display_name(&self, profile_id: &str) -> String {
         self.profile_summaries
             .iter()
@@ -2413,12 +1894,10 @@ impl GuiApp {
     }
 
     pub(super) fn on_tab_click(&mut self, session_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_editor = false;
         self.profile_picker_open = false;
+        self.picker_menu = None;
         self.overflow_open = false;
-        self.sidebar_menu = None;
         self.term_menu = None;
-        self.sidebar_menu = None;
         if self.tab_bar.activate(&session_id) {
             if let Some(session) = self.sessions.get(&session_id) {
                 let profile_id = session.info.profile_id.clone();
@@ -2441,18 +1920,9 @@ impl GuiApp {
             self.track(rid, Pending::SessionClose { session_id: session_id.to_string() });
         }
         if self.tab_bar.active_index.is_none() {
-            if self.editor.is_some() && self.show_editor {
-                self.pending_focus = Some(FocusTarget::Editor);
-            } else {
-                self.show_editor = false;
-                self.pending_focus = Some(FocusTarget::Terminal);
-            }
+            self.pending_focus = Some(FocusTarget::Terminal);
         }
-        if self.show_editor {
-            self.focus_editor(window, cx);
-        } else {
-            self.focus_terminal(window, cx);
-        }
+        self.focus_terminal(window, cx);
         self.refresh_theme(cx);
         self.sync_core_focus();
         self.sync_open_profiles(cx);
@@ -2460,31 +1930,17 @@ impl GuiApp {
     }
 
     fn close_active_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_editor {
-            self.close_editor(window, cx);
-            return;
-        }
         if let Some(id) = self.active_session_id() {
             self.close_session(&id, window, cx);
         }
-    }
-
-    pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_editor = false;
-        self.editor = None;
-        self.confirm_clear_secret = None;
-        self.pending_focus = Some(FocusTarget::Terminal);
-        self.refresh_theme(cx);
-        self.focus_terminal(window, cx);
-        cx.notify();
     }
 
     fn switch_surface(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let session_ids: Vec<String> = self.tab_bar.tabs.iter().map(|t| t.session_id.clone()).collect();
         if let Some(id) = session_ids.get(index) {
             if self.tab_bar.activate(id) {
-                self.show_editor = false;
                 self.profile_picker_open = false;
+                self.picker_menu = None;
                 if let Some(profile_id) = self.sessions.get(id).map(|s| s.info.profile_id.clone()) {
                     self.apply_meta_for_profile(&profile_id);
                 }
@@ -2492,11 +1948,6 @@ impl GuiApp {
                 self.refresh_theme(cx);
                 self.sync_core_focus();
             }
-        } else if index == session_ids.len() && self.editor.is_some() {
-            self.show_editor = true;
-            self.profile_picker_open = false;
-            self.focus_editor(window, cx);
-            self.refresh_theme(cx);
         }
         cx.notify();
     }
@@ -2555,7 +2006,6 @@ impl GuiApp {
         }
         if activate {
             self.tab_bar.activate(&id);
-            self.show_editor = false;
             self.overflow_open = false;
         }
         let need_subscribe = self.sessions.get(&id).map(|s| !s.subscribed).unwrap_or(false);
@@ -2821,14 +2271,11 @@ impl GuiApp {
     /// Tell Core which session is visible; when a hidden session becomes
     /// visible again, fetch a snapshot to catch up on skipped deltas.
     fn sync_visible_sessions(&mut self, cx: &mut Context<Self>) {
-        let desired: Vec<String> = if self.show_editor {
-            Vec::new()
-        } else {
-            self.active_session_id()
-                .filter(|id| self.sessions.contains_key(id))
-                .into_iter()
-                .collect()
-        };
+        let desired: Vec<String> = self
+            .active_session_id()
+            .filter(|id| self.sessions.contains_key(id))
+            .into_iter()
+            .collect();
         if self.visible_initialized && desired == self.visible_sessions {
             self.ensure_data_plane_attach(&desired);
             return;
@@ -2947,127 +2394,6 @@ impl GuiApp {
         }
     }
 
-    pub(super) fn toggle_favorite(&mut self, profile_id: &str) {
-        let now_favorite = self.profiles.toggle_favorite(profile_id);
-        if now_favorite {
-            if !self.profiles.favorites.iter().any(|id| id == profile_id) {
-                self.profiles.favorites.push(profile_id.to_string());
-            }
-        } else {
-            self.profiles.favorites.retain(|id| id != profile_id);
-        }
-        if let Some(summary) = self.profile_summaries.iter_mut().find(|p| p.id == profile_id) {
-            summary.favorite = now_favorite;
-        }
-        self.rebuild_picker_items();
-    }
-
-    pub(super) fn cancel_pending_profile_click(&mut self) {
-        self.profile_click_seq = self.profile_click_seq.wrapping_add(1);
-        self.profile_pending_click = None;
-    }
-
-    pub(super) fn on_profile_row_click(
-        &mut self,
-        profile_id: String,
-        click_count: usize,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.profiles.select(Some(&profile_id));
-        self.sidebar_menu = None;
-        if click_count >= 2 {
-            // Double click: edit the Profile (cancel the deferred connect).
-            self.cancel_pending_profile_click();
-            self.open_profile_editor(&profile_id, cx);
-            cx.notify();
-            return;
-        }
-        // Single click: connect. Defer briefly so a double click can cancel it.
-        self.profile_click_seq = self.profile_click_seq.wrapping_add(1);
-        let generation = self.profile_click_seq;
-        self.profile_pending_click = Some((profile_id.clone(), generation));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(230))
-                .await;
-            this.update(cx, |app, cx| {
-                if app.profile_pending_click.as_ref()
-                    == Some(&(profile_id.clone(), generation))
-                {
-                    app.profile_pending_click = None;
-                    app.open_session_for_profile(&profile_id, cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    pub(super) fn on_profile_right_click(
-        &mut self,
-        profile_id: String,
-        event: &MouseDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.profiles.select(Some(&profile_id));
-        self.cancel_pending_profile_click();
-        self.sidebar_menu = Some(SidebarMenu {
-            profile_id,
-            x: f32::from(event.position.x),
-            y: f32::from(event.position.y),
-        });
-        self.bottom_menu_open = false;
-        cx.notify();
-    }
-
-    pub(super) fn on_profile_menu_action(
-        &mut self,
-        action: dotterm_ui_kit::ProfileMenuAction,
-        profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sidebar_menu = None;
-        match action {
-            dotterm_ui_kit::ProfileMenuAction::Connect => {
-                self.open_session_for_profile(&profile_id, cx);
-            }
-            dotterm_ui_kit::ProfileMenuAction::Edit => self.open_profile_editor(&profile_id, cx),
-            dotterm_ui_kit::ProfileMenuAction::Duplicate => self.duplicate_profile(&profile_id, cx),
-            dotterm_ui_kit::ProfileMenuAction::ToggleFavorite => self.toggle_favorite(&profile_id),
-            dotterm_ui_kit::ProfileMenuAction::SetDefault => {
-                let already = self.settings.layout.default_profile.as_deref() == Some(profile_id.as_str());
-                self.settings.layout.default_profile = Some(profile_id.clone());
-                self.mark_settings_dirty();
-                self.save_settings_now(cx);
-                let name = self.profile_display_name(&profile_id);
-                if already {
-                    self.notice_info(t_args(
-                        "notices.default_terminal_named",
-                        &[("name", name.clone())],
-                    ));
-                } else {
-                    self.notice_success(t_args(
-                        "notices.set_default_terminal_named",
-                        &[("name", name)],
-                    ));
-                }
-            }
-        }
-        // Closing the context-menu overlay removes the focused menu item;
-        // restore keyboard focus so shortcuts keep working immediately.
-        self.focus_terminal(window, cx);
-        cx.notify();
-    }
-
-    pub(super) fn assign_group(&mut self, profile_id: &str, group: Option<String>) {
-        self.profiles.assign_group(profile_id, group);
-        self.rebuild_picker_items();
-    }
-
     pub(super) fn on_chip_click(&mut self, chip_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chip) = self.display_quick_chips().into_iter().find(|c| c.id == chip_id) else {
             return;
@@ -3087,12 +2413,12 @@ impl GuiApp {
         }
         // Plain quick command: send immediately (like pressing its chip).
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_send"));
+            self.notice_error(t("notices.core_offline_send"), cx);
             cx.notify();
             return;
         }
         let Some(active_id) = self.active_session_id() else {
-            self.notice_warning(t("notices.no_active_session_open_profile"));
+            self.notice_warning(t("notices.no_active_session_open_profile"), cx);
             cx.notify();
             return;
         };
@@ -3134,16 +2460,10 @@ impl GuiApp {
 
     fn resolve_active_theme_id(&self) -> String {
         let base = self.resolve_base_theme_id();
-        let override_id = if self.show_editor {
-            self.editor
-                .as_ref()
-                .and_then(|e| self.profile_meta.get(&e.id))
-                .and_then(|m| m.theme.clone())
-        } else {
-            self.active_profile_id()
-                .and_then(|id| self.profile_meta.get(&id))
-                .and_then(|m| m.theme.clone())
-        };
+        let override_id = self
+            .active_profile_id()
+            .and_then(|id| self.profile_meta.get(&id))
+            .and_then(|m| m.theme.clone());
         match override_id {
             Some(id) if self.theme_registry.get(&id).is_some() => id,
             _ => base,
@@ -3158,19 +2478,8 @@ impl GuiApp {
         if let Ok(resolved) = self.theme_registry.resolve(&target) {
             self.theme = resolved;
             self.theme_id = target;
-            self.apply_editor_theme(cx);
             self.cached_metrics = None;
             cx.notify();
-        }
-    }
-
-    fn apply_editor_theme(&mut self, cx: &mut Context<Self>) {
-        let style = editor_style(&self.theme);
-        if let Some(state) = &self.editor_state {
-            state.update(cx, |state, cx| {
-                state.set_editor_style(style);
-                state.refresh(cx);
-            });
         }
     }
 
@@ -3214,20 +2523,46 @@ impl GuiApp {
     // Notices
     // ------------------------------------------------------------------
 
-    pub(super) fn notice_info(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), kind: NoticeKind::Info });
+    pub(super) fn notice_info(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(NoticeKind::Info, text.into(), cx);
     }
 
-    pub(super) fn notice_success(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), kind: NoticeKind::Success });
+    pub(super) fn notice_success(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(NoticeKind::Success, text.into(), cx);
     }
 
-    pub(super) fn notice_warning(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), kind: NoticeKind::Warning });
+    pub(super) fn notice_warning(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(NoticeKind::Warning, text.into(), cx);
     }
 
-    pub(super) fn notice_error(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), kind: NoticeKind::Error });
+    pub(super) fn notice_error(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(NoticeKind::Error, text.into(), cx);
+    }
+
+    pub(super) fn show_notice(&mut self, kind: NoticeKind, text: String, cx: &mut Context<Self>) {
+        // A new generation id makes any older dismiss timer a no-op, so a
+        // repeated message resets its timeout instead of being cleared early.
+        let id = self.notice_seq.wrapping_add(1);
+        self.notice_seq = id;
+        self.notice = Some(Notice { id, text, kind });
+        if let Some(delay) = kind.auto_dismiss() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.notice.as_ref().is_some_and(|notice| notice.id == id) {
+                        app.notice = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
     }
 
     // ------------------------------------------------------------------
@@ -3259,7 +2594,7 @@ impl GuiApp {
             ClientEvent::RequestError { id, message } => {
                 self.pending.remove(&id);
                 if !message.is_empty() {
-                    self.notice_error(message);
+                    self.notice_error(message, cx);
                 }
             }
             ClientEvent::Response { id, body } => self.handle_response(id, body, cx),
@@ -3364,29 +2699,14 @@ impl GuiApp {
             Response::Status { .. } => {}
             Response::Profiles(list) => self.handle_profiles(list, cx),
             Response::Profile(doc) => self.handle_profile_document(doc, pending, cx),
-            Response::Diagnostics(diagnostics) => {
-                let views: Vec<DiagnosticView> = diagnostics.iter().map(diagnostic_view).collect();
-                if let Pending::EditorValidate { id } = pending {
-                    if let Some(editor) = &mut self.editor {
-                        if editor.id == id {
-                            editor.diagnostics_core = views;
-                            let core = editor.diagnostics_core.clone();
-                            editor.diagnostics = merge_diagnostics(&editor.diagnostics_local, &core);
-                            let merged = editor.diagnostics.clone();
-                            if let Some(state) = &self.editor_state {
-                                state.update(cx, |state, cx| apply_editor_diagnostics(state, &merged, cx));
-                            }
-                        }
-                    }
-                }
-            }
+            Response::Diagnostics(_diagnostics) => {}
             Response::Saved { revision } => self.handle_saved(pending, revision, cx),
             Response::Session(info) => {
                 let profile_id = info.profile_id.clone();
                 self.failed_open = None;
                 self.absorb_session(info, true, cx);
-                self.show_editor = false;
                 self.profile_picker_open = false;
+                self.picker_menu = None;
                 self.notice = None;
                 self.pending_focus = Some(FocusTarget::Terminal);
                 if !self.profile_meta.contains_key(&profile_id) {
@@ -3431,12 +2751,12 @@ impl GuiApp {
             Response::PluginAction(result) => {
                 if !result.ok {
                     if let Some(message) = result.message {
-                        self.notice_error(message);
+                        self.notice_error(message, cx);
                     } else {
-                        self.notice_error(t_args(
-                            "notices.plugin_action_failed",
-                            &[("action", result.action_id)],
-                        ));
+                        self.notice_error(
+                            t_args("notices.plugin_action_failed", &[("action", result.action_id)]),
+                            cx,
+                        );
                     }
                 }
             }
@@ -3463,60 +2783,28 @@ impl GuiApp {
             // must never surface an error notice in the terminal UI.
             Pending::PluginList => {}
             Pending::PluginAction { action_id, .. } => {
-                self.notice_error(t_args(
-                    "notices.plugin_action_failed",
-                    &[("action", action_id)],
-                ));
+                self.notice_error(
+                    t_args("notices.plugin_action_failed", &[("action", action_id)]),
+                    cx,
+                );
             }
             // Shared-memory attach failed: stay on JSON deltas silently.
             Pending::DataPlaneAttach { .. } => {}
-            Pending::OpenEditor { .. } => {
-                let still_loading = self.editor.as_ref().map(|e| e.loading).unwrap_or(false);
-                if still_loading {
-                    if let Some(editor) = &mut self.editor {
-                        editor.loading = false;
-                        editor.save_state = SaveState::Error(message.to_string());
-                    }
-                    self.notice_error(t_args("notices.profile_read_failed", &[("message", message.to_string())]));
-                } else {
-                    self.notice_warning(t_args("notices.profile_not_loaded", &[("message", message.to_string())]));
-                }
-            }
-            Pending::EditorSave { id, content, connect, is_new } => {
-                if code == "revision_conflict" {
-                    if let Some(editor) = &mut self.editor {
-                        if editor.id == id {
-                            editor.save_state = SaveState::Conflict;
-                            editor.overwrite_armed = false;
-                        }
-                    }
-                    self.notice_warning(t("notices.save_conflict_global"));
-                } else if is_new && code == "not_found" {
-                    // Core has no create RPC yet: write the new file into the
-                    // user Profile directory (Core's watcher loads it).
-                    self.finish_new_profile_file(&id, &content, connect, cx);
-                } else if let Some(editor) = &mut self.editor {
-                    if editor.id == id {
-                        editor.save_state = SaveState::Error(message.to_string());
-                    }
-                    self.notice_error(t_args(
-                        "notices.save_failed_code",
-                        &[("code", code.to_string()), ("message", message.to_string())],
-                    ));
-                }
-            }
             Pending::GlobalSave { .. } => {
                 self.settings_save_in_flight = false;
                 if code == "builtin_read_only" {
                     // No user global.yaml yet: degrade to in-memory settings
                     // instead of retrying forever.
                     self.settings_dirty = false;
-                    self.notice_info(t("notices.global_builtin_readonly"));
+                    self.notice_info(t("notices.global_builtin_readonly"), cx);
                 } else {
-                    self.notice_warning(t_args(
-                        "notices.layout_save_conflict",
-                        &[("message", message.to_string())],
-                    ));
+                    self.notice_warning(
+                        t_args(
+                            "notices.layout_save_conflict",
+                            &[("message", message.to_string())],
+                        ),
+                        cx,
+                    );
                     let rid = self.ipc.profile_read("global");
                     self.track(rid, Pending::GlobalRead);
                 }
@@ -3540,10 +2828,22 @@ impl GuiApp {
                 }
             }
             Pending::SessionReconnect { .. } => {
-                self.notice_error(format!("重新连接失败（{code}）：{message}"));
+                self.notice_error(
+                    t_args(
+                        "notices.reconnect_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
             }
             Pending::SessionLogging { .. } => {
-                self.notice_error(format!("录制切换失败（{code}）：{message}"));
+                self.notice_error(
+                    t_args(
+                        "notices.logging_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
             }
             Pending::SessionStats { .. } => {
                 self.stats_in_flight = false;
@@ -3557,7 +2857,7 @@ impl GuiApp {
                     dialog.busy = false;
                     dialog.error = Some(msg.clone());
                 } else {
-                    self.notice_error(msg);
+                    self.notice_error(msg, cx);
                 }
             }
             Pending::QuickCommandSave { .. } => {
@@ -3566,78 +2866,11 @@ impl GuiApp {
                     dialog.busy = false;
                     dialog.error = Some(msg.clone());
                 } else {
-                    self.notice_error(msg);
+                    self.notice_error(msg, cx);
                 }
-            }
-            Pending::DuplicateFetch { .. } => {
-                self.notice_error(t_args("notices.duplicate_failed", &[("message", message.to_string())]));
-            }
-            Pending::EditorValidate { id } => {
-                let _ = id;
-                self.notice_warning(t_args(
-                    "notices.validate_failed_code",
-                    &[("code", code.to_string()), ("message", message.to_string())],
-                ));
             }
             _ => {
-                self.notice_error(format!("{code}: {message}"));
-            }
-        }
-    }
-
-    fn finish_new_profile_file(
-        &mut self,
-        id: &str,
-        content: &str,
-        connect: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(dir) = editor_logic::default_user_profiles_dir() else {
-            self.notice_error(t("notices.no_home_dir"));
-            return;
-        };
-        match editor_logic::write_new_profile_file(&dir, id, content) {
-            Ok(path) => {
-                self.notice_success(t_args(
-                    "notices.new_profile_written",
-                    &[("path", path.display().to_string())],
-                ));
-                if let Some(editor) = &mut self.editor {
-                    editor.is_new = false;
-                    editor.dirty = false;
-                    editor.save_state = SaveState::Saved;
-                    editor.path = path.to_string_lossy().into_owned();
-                    editor.baseline = content.to_string();
-                }
-                let id_owned = id.to_string();
-                let connect_now = connect;
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(650)).await;
-                    this.update(cx, |app, cx| {
-                        let rid = app.ipc.profile_list();
-                        app.track(rid, Pending::Profiles);
-                        let rid = app.ipc.profile_read(&id_owned);
-                        app.track(
-                            rid,
-                            Pending::OpenEditor { id: id_owned.clone(), force: true },
-                        );
-                        if connect_now {
-                            app.open_session_for_profile(&id_owned, cx);
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                })
-                .detach();
-            }
-            Err(e) => {
-                if let Some(editor) = &mut self.editor {
-                    editor.save_state = SaveState::Error(e.to_string());
-                }
-                self.notice_error(t_args(
-                    "notices.write_new_profile_failed",
-                    &[("error", e.to_string())],
-                ));
+                self.notice_error(format!("{code}: {message}"), cx);
             }
         }
     }
@@ -3806,11 +3039,13 @@ impl GuiApp {
     fn handle_profile_document(&mut self, doc: ProfileDocument, pending: Pending, cx: &mut Context<Self>) {
         let mut meta = parse_profile_meta(&doc.content);
         meta.custom_icon_svg = doc.icon_svg.clone();
+        meta.path = Some(doc.path.clone());
         let doc_id = doc.id.clone();
         if doc_id == "global" {
             let parsed = parse_global_settings(&doc.content);
             // Hot-switch UI language without restart (docs/16-i18n.md).
             apply_locale(parsed.locale.as_deref());
+            self.settings.editor = parsed.editor.clone();
             self.settings.highlights = parse_global_highlights(&doc.content);
             self.highlight_cache.invalidate();
             self.keymap_bindings = KeymapBindings::from_profile(&parsed.keymap_bindings);
@@ -3840,12 +3075,8 @@ impl GuiApp {
                 if !self.settings_loaded {
                     let parsed = parse_global_settings(&doc.content);
                     self.base_theme_id = parsed.theme.clone().unwrap_or_else(|| "graphite-dark".into());
-                    let layout = parsed.layout.clone();
                     self.settings = parsed;
                     self.settings_loaded = true;
-                    if !self.settings.layout.sidebar_collapsed {
-                        self.settings.layout = layout;
-                    }
                     self.theme_id.clear();
                     self.refresh_theme(cx);
                     self.sync_command_rows(cx);
@@ -3866,141 +3097,6 @@ impl GuiApp {
                     self.refresh_theme(cx);
                 }
                 self.rebuild_picker_items();
-            }
-            Pending::OpenEditor { id, force } => {
-                let same = self
-                    .editor
-                    .as_ref()
-                    .map(|e| e.id == id && !e.loading)
-                    .unwrap_or(false);
-                let dirty = self.editor.as_ref().map(|e| e.dirty).unwrap_or(false);
-                let should_load = if same {
-                    if force && dirty {
-                        self.notice_warning(t("notices.unsaved_cancel_reload"));
-                        false
-                    } else {
-                        // Reload clean documents on explicit reload / external change.
-                        force
-                    }
-                } else {
-                    true
-                };
-                if should_load {
-                    let baseline = doc.content.clone();
-                    let local = local_diagnostics(&doc.content);
-                    let mut surface = EditorSurface::new(
-                        &doc.id,
-                        &doc.path,
-                        doc.revision,
-                        &baseline,
-                        false,
-                    );
-                    surface.diagnostics_local = local;
-                    surface.diagnostics = merge_diagnostics(&surface.diagnostics_local, &[]);
-                    surface.outline = flatten_outline(outline(&doc.content));
-                    surface.secret_refs = secret_refs(&doc.content);
-                    self.editor = Some(surface);
-                    self.pending_editor_load = Some(PendingEditorLoad {
-                        content: doc.content.clone(),
-                        mark: EditorLoadMark::Fresh,
-                    });
-                    self.pending_focus = Some(FocusTarget::Editor);
-                    self.show_editor = true;
-                    self.apply_meta_for_profile(&doc.id);
-                    if matches!(self.connection, ConnectionStatus::Online { .. }) {
-                        let rid = self.ipc.profile_validate(&doc.id);
-                        self.track(rid, Pending::EditorValidate { id: doc.id.clone() });
-                    }
-                    self.refresh_theme(cx);
-                }
-            }
-            Pending::ConflictReload { id } => {
-                if let Some(editor) = &mut self.editor {
-                    if editor.id == id {
-                        editor.revision = doc.revision;
-                        editor.baseline = doc.content.clone();
-                        editor.dirty = false;
-                        editor.loading = false;
-                        editor.save_state = SaveState::Saved;
-                        editor.overwrite_armed = false;
-                        editor.diagnostics_core.clear();
-                        self.pending_editor_load = Some(PendingEditorLoad {
-                            content: doc.content.clone(),
-                            mark: EditorLoadMark::Fresh,
-                        });
-                        self.notice_info(t("notices.reloaded"));
-                    }
-                }
-            }
-            Pending::ConflictMerge { id } => {
-                let ours = self
-                    .editor_state
-                    .as_ref()
-                    .map(|s| s.read(cx).value().to_string())
-                    .unwrap_or_default();
-                if let Some(editor) = &mut self.editor {
-                    if editor.id == id {
-                        let MergeOutcome { text, conflicts } =
-                            three_way_merge(&editor.baseline, &ours, &doc.content);
-                        editor.revision = doc.revision;
-                        editor.baseline = doc.content.clone();
-                        editor.dirty = true;
-                        editor.save_state = SaveState::Unsaved;
-                        editor.overwrite_armed = false;
-                        editor.diagnostics_core.clear();
-                        self.pending_editor_load = Some(PendingEditorLoad {
-                            content: text,
-                            mark: EditorLoadMark::Merge,
-                        });
-                        if conflicts > 0 {
-                            self.notice_warning(t_args(
-                                "notices.merged_conflicts",
-                                &[("count", conflicts.to_string())],
-                            ));
-                        } else {
-                            self.notice_success(t("notices.merged_auto"));
-                        }
-                    }
-                }
-            }
-            Pending::ConflictOverwriteFetch { id } => {
-                let content = self
-                    .editor_state
-                    .as_ref()
-                    .map(|s| s.read(cx).value().to_string())
-                    .unwrap_or_default();
-                if matches!(self.connection, ConnectionStatus::Online { .. }) {
-                    let rid = self.ipc.profile_save(&id, doc.revision, &content);
-                    self.track(
-                        rid,
-                        Pending::EditorSave { id, content, connect: false, is_new: false },
-                    );
-                    if let Some(editor) = &mut self.editor {
-                        editor.save_state = SaveState::Saving;
-                    }
-                }
-            }
-            Pending::DuplicateFetch { source_id } => {
-                // Window is not available here; the draft is created on the
-                // next render through a pending duplicate request.
-                let new_id = self.unique_new_profile_id(&format!("{source_id}-copy"));
-                let content = replace_profile_id(&doc.content, &new_id);
-                let path = format!("{new_id}.yaml");
-                let mut surface = EditorSurface::new(&new_id, &path, 0, "", true);
-                let local = local_diagnostics(&content);
-                surface.diagnostics_local = local;
-                surface.diagnostics = merge_diagnostics(&surface.diagnostics_local, &[]);
-                surface.outline = flatten_outline(outline(&content));
-                surface.secret_refs = secret_refs(&content);
-                self.editor = Some(surface);
-                self.show_editor = true;
-                self.sidebar_menu = None;
-                self.pending_editor_load = Some(PendingEditorLoad {
-                    content,
-                    mark: EditorLoadMark::New,
-                });
-                self.pending_focus = Some(FocusTarget::Editor);
-                self.refresh_theme(cx);
             }
             Pending::QuickCommandFetch { profile_id, edit_id, command_id, label, command } => {
                 let updated = match &edit_id {
@@ -4025,7 +3121,7 @@ impl GuiApp {
                             dialog.busy = false;
                             dialog.error = Some(msg.clone());
                         }
-                        self.notice_warning(msg);
+                        self.notice_warning(msg, cx);
                     }
                     Some(updated) => {
                         if matches!(self.connection, ConnectionStatus::Online { .. }) {
@@ -4037,7 +3133,7 @@ impl GuiApp {
                                 dialog.busy = false;
                                 dialog.error = Some(msg.clone());
                             }
-                            self.notice_error(msg);
+                            self.notice_error(msg, cx);
                         }
                     }
                 }
@@ -4071,51 +3167,6 @@ impl GuiApp {
                     self.settings_dirty = false;
                 }
             }
-            Pending::EditorSave { id, content, connect, is_new } => {
-                if id == "global" {
-                    self.settings.highlights = parse_global_highlights(&content);
-                    self.highlight_cache.invalidate();
-                }
-                if let Some(editor) = &mut self.editor {
-                    if editor.id == id {
-                        editor.revision = revision;
-                        editor.baseline = content.clone();
-                        editor.save_state = SaveState::Saved;
-                        editor.overwrite_armed = false;
-                        editor.path = if is_new {
-                            editor.path.clone()
-                        } else {
-                            editor.path.clone()
-                        };
-                        let current = self
-                            .editor_state
-                            .as_ref()
-                            .map(|s| s.read(cx).value().to_string())
-                            .unwrap_or_else(|| content.clone());
-                        editor.dirty = current != content;
-                        if editor.dirty {
-                            editor.save_state = SaveState::Unsaved;
-                        }
-                    }
-                }
-                let rid = self.ipc.profile_validate(&id);
-                self.track(rid, Pending::EditorValidate { id: id.clone() });
-                let rid = self.ipc.profile_read(&id);
-                self.track(rid, Pending::ProfileMeta { id: id.clone() });
-                let rid = self.ipc.profile_list();
-                self.track(rid, Pending::Profiles);
-                self.notice_success(t_args(
-                    "notices.saved_id_revision",
-                    &[
-                        ("id", id.to_string()),
-                        ("revision", revision.to_string()),
-                    ],
-                ));
-                if connect {
-                    let rid = self.ipc.session_open(&id);
-                    self.track(rid, Pending::SessionOpen { profile_id: id });
-                }
-            }
             Pending::QuickCommandSave { profile_id, command_id } => {
                 if self
                     .quick_dialog
@@ -4136,10 +3187,13 @@ impl GuiApp {
                 if self.active_profile_id().as_deref() == Some(profile_id.as_str()) {
                     self.quick_bar.set_chips(Vec::new());
                 }
-                self.notice_success(t_args(
-                    "notices.saved_quick_command",
-                    &[("command", command_id.to_string())],
-                ));
+                self.notice_success(
+                    t_args(
+                        "notices.saved_quick_command",
+                        &[("command", command_id.to_string())],
+                    ),
+                    cx,
+                );
             }
             _ => {}
         }
@@ -4157,37 +3211,12 @@ impl GuiApp {
                 }
                 let active_or_selected = self.active_profile_id().as_deref() == Some(id.as_str())
                     || self.profiles.selected.as_deref() == Some(id.as_str());
-                let editor_open = self
-                    .editor
-                    .as_ref()
-                    .map(|e| e.id == id && !e.loading && !e.dirty)
-                    .unwrap_or(false);
-                if active_or_selected || editor_open {
+                if active_or_selected {
                     let rid = self.ipc.profile_read(&id);
-                    if editor_open && self.show_editor {
-                        self.track(rid, Pending::OpenEditor { id: id.clone(), force: true });
-                    } else {
-                        self.track(rid, Pending::ProfileMeta { id: id.clone() });
-                    }
-                    if editor_open && self.show_editor {
-                        let rid = self.ipc.profile_read(&id);
-                        self.track(rid, Pending::ProfileMeta { id });
-                    }
+                    self.track(rid, Pending::ProfileMeta { id });
                 }
             }
-            Event::ProfileDiagnostics { id, diagnostics } => {
-                let views: Vec<DiagnosticView> = diagnostics.iter().map(diagnostic_view).collect();
-                if let Some(editor) = &mut self.editor {
-                    if editor.id == id && !editor.dirty && !editor.loading {
-                        editor.diagnostics_core = views;
-                        let merged = merge_diagnostics(&editor.diagnostics_local, &editor.diagnostics_core);
-                        editor.diagnostics = merged.clone();
-                        if let Some(state) = &self.editor_state {
-                            state.update(cx, |state, cx| apply_editor_diagnostics(state, &merged, cx));
-                        }
-                    }
-                }
-            }
+            Event::ProfileDiagnostics { .. } => {}
             Event::SessionCreated(info) => {
                 self.absorb_session(info, false, cx);
             }
@@ -4226,7 +3255,7 @@ impl GuiApp {
             Event::McpRequested { .. } | Event::McpResult { .. } => {}
             Event::HookEvent(_) => {}
             Event::CoreShutdown => {
-                self.notice_warning(t("notices.core_shutting_down"));
+                self.notice_warning(t("notices.core_shutting_down"), cx);
             }
         }
     }
@@ -4313,20 +3342,17 @@ impl GuiApp {
 
     fn sync_terminal_size(&mut self, _window: &mut Window, metrics: &TerminalMetrics) {
         let (vw, vh) = self.viewport;
-        let sidebar = if self.focus_mode {
-            0.0
-        } else {
-            self.settings.layout.effective_sidebar_width() as f32
-        };
+        // No sidebar: the main column always spans the full window width.
+        // Legacy `workspace.sidebar_*` fields remain parsed for compatibility.
         let bottom = self.bottom_chrome_height();
-        let main_w = (vw - sidebar).max(1.0);
+        let main_w = vw.max(1.0);
         let main_h = (vh - TOP_BAR_HEIGHT - bottom).max(1.0);
         let pad = self.active_terminal_padding();
         let content_w = (main_w - pad * 2.0).max(1.0);
         let content_h = (main_h - pad * 2.0).max(1.0);
         let (cols, rows) = metrics.grid_size_for(px(content_w), px(content_h));
         self.term_geometry = TermGeometry {
-            origin_x: sidebar + pad,
+            origin_x: pad,
             origin_y: TOP_BAR_HEIGHT + pad,
             cols,
             rows,
@@ -4356,46 +3382,8 @@ impl GuiApp {
     }
 
     fn apply_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(load) = self.pending_editor_load.take() {
-            if let Some(state_entity) = &self.editor_state {
-                let theme = self.theme.clone();
-                let known = self.editor_known_ids(&load.content);
-                let content = load.content.clone();
-                let style = editor_style(&theme);
-                state_entity.update(cx, |state, cx| {
-                    state.set_highlighter("yaml", cx);
-                    state.set_editor_style(style);
-                    state.lsp_mut().completion_provider = Some(Rc::new(ProfileCompletionProvider { known }));
-                    state.lsp_mut().hover_provider = Some(Rc::new(ProfileHoverProvider));
-                    state.set_value(content.clone(), window, cx);
-                    state.refresh(cx);
-                });
-                if let Some(editor) = &mut self.editor {
-                    editor.loading = false;
-                    match load.mark {
-                        EditorLoadMark::Fresh => {
-                            editor.dirty = false;
-                            editor.save_state = SaveState::Saved;
-                        }
-                        EditorLoadMark::New => {
-                            editor.dirty = true;
-                            editor.save_state = SaveState::Unsaved;
-                        }
-                        EditorLoadMark::Merge => {
-                            editor.dirty = true;
-                            editor.save_state = SaveState::Unsaved;
-                        }
-                    }
-                }
-                let content_for_derived = load.content.clone();
-                self.refresh_editor_derived(&content_for_derived, cx);
-            }
-            self.pending_focus = Some(FocusTarget::Editor);
-        }
         if let Some(target) = self.pending_focus.take() {
-            if matches!(target, FocusTarget::Editor) && self.show_editor {
-                self.focus_editor(window, cx);
-            } else if matches!(target, FocusTarget::Terminal) && !self.show_editor {
+            if matches!(target, FocusTarget::Terminal) {
                 if self.terminal_focus.is_some() {
                     self.focus_terminal(window, cx);
                 }
@@ -4442,13 +3430,6 @@ fn entry_badge_for_kind(kind: &str) -> &'static str {
         _ => "TERM",
     }
 }
-
-fn flatten_outline(nodes: Vec<editor_logic::OutlineNode>) -> Vec<FlatOutline> {
-    flatten_outline_nodes(&nodes)
-}
-// Keep the helper import referenced for the sidebar/editor modules.
-#[allow(unused_imports)]
-use crate::quickbar_logic::draft_args_hint as _draft_args_hint_import;
 
 impl GuiApp {
     fn send_terminal_text_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
@@ -4595,8 +3576,7 @@ impl EntityInputHandler for GuiApp {
     }
 
     fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        !self.show_editor
-            && matches!(self.connection, ConnectionStatus::Online { .. })
+        matches!(self.connection, ConnectionStatus::Online { .. })
             && self.active_session_id().is_some()
     }
 }
@@ -4627,7 +3607,6 @@ pub fn run() {
             gpui::KeyBinding::new("down", CommandBarHistoryNext, Some("CommandBar > Input")),
             gpui::KeyBinding::new("escape", CommandBarCloseBottom, Some("CommandBar > Input")),
         ]);
-        configure_editor_languages(cx);
         let bounds = Bounds::centered(
             None,
             gpui::size(

@@ -1,6 +1,8 @@
 # Profile 编辑器设计
 
 > 范围说明：Profile 仅支持 YAML（唯一格式，不再支持 TOML）。
+>
+> **当前实现状态（已变更）**：GUI 已移除内置 Profile 编辑器界面（编辑器 surface、YAML 高亮/大纲/诊断/补全/Hover/格式化/保存冲突 UI 均不再内置）。Profile 与 `global.yaml` 改用外部编辑器打开（选择器右键“编辑 Profile 文件”、底部“打开文件夹”、顶栏齿轮打开 `global.yaml`；`app.editor` 可配置编辑器命令），保存后由 Core watcher 校验并热加载。本文档仅保留历史设计参考；当前界面规则以 [03-ui-design.md](03-ui-design.md) 与 [04-profile-spec.md](04-profile-spec.md) 为准。
 
 ## 1. 定位
 

@@ -43,6 +43,9 @@ picker:
   clear_recent: "清除最近使用的配置"
   new_profile: "新建 %{label} Profile"
   no_matching: "没有匹配的配置"
+  open_folder: "打开文件夹"
+  edit_file: "编辑 Profile 文件"
+  set_default: "设为默认终端"
 
 topbar:
   close_tab: "关闭标签"
@@ -95,6 +98,7 @@ main:
   edit_profile: "编辑 Profile"
   no_profiles: "还没有 Profile"
   new_profile: "新建 Profile"
+  open_folder: "打开文件夹"
   open_local_terminal: "打开本地终端"
   no_open_sessions: "未打开会话"
   open_connection: "打开连接"
@@ -221,6 +225,13 @@ editor:
     logging: "日志配置。"
 notices:
   plugin_action_failed: "插件动作失败：{action}"
+  open_folder_failed: "打开文件夹失败：%{message}"
+  open_file_failed: "打开文件失败：%{message}"
+  core_offline_reconnect: "Core 离线：无法重新连接"
+  core_offline_logging: "Core 离线：无法切换录制"
+  core_offline_plugin: "Core 离线：无法触发插件动作"
+  reconnect_failed_code: "重新连接失败（%{code}）：%{message}"
+  logging_failed_code: "录制切换失败（%{code}）：%{message}"
   no_editable_profile: "没有可编辑的 Profile"
   focus_on: "专注模式已开启"
   focus_off: "专注模式已关闭"

@@ -38,23 +38,32 @@ mod tests {
         assert!(app.contains("open_quick_add_dialog"));
         assert!(app.contains("open_quick_edit_dialog"));
         assert!(app.contains("builtin_quick_commands"));
-        // Sidebar supports drag-resize 180–480 and can be hidden from top bar.
-        let sidebar = include_str!("gpu_app/sidebar.rs");
-        assert!(sidebar.contains("sidebar-resizer"));
-        assert!(sidebar.contains("set_sidebar_width"));
-        // Top bar keeps only tabs + connection selector/config/sidebar/bottom.
+        // Built-in sidebar and YAML editor UI are gone; only pure logic stays.
+        assert!(!app.contains("mod sidebar"));
+        assert!(!app.contains("mod editor_view"));
+        assert!(!app.contains("EditorState"));
+        assert!(!app.contains("show_editor"));
+        assert!(!app.contains("sidebar_menu"));
+        assert!(!main_panel.contains("render_sidebar"));
+        assert!(!main_panel.contains("render_editor"));
+        assert!(!main_panel.contains("render_sidebar_menu"));
+        // Top bar: tabs + new default terminal + selector + bottom toggle +
+        // gear (global.yaml external editor) + window controls.
         let topbar = include_str!("gpu_app/topbar.rs");
         for id in [
             "new-default-tab",
             "open-profile-picker",
             "open-global",
-            "toggle-sidebar",
             "toggle-bottom-bar",
         ] {
             assert!(topbar.contains(id), "missing top-bar action: {id}");
         }
+        assert!(!topbar.contains("toggle-sidebar"));
+        assert!(!topbar.contains("editor-tab"));
         assert!(topbar.contains("browsers"));
         assert!(topbar.contains("open_default_terminal"));
+        assert!(topbar.contains("open_global_in_editor"));
+        assert!(!topbar.contains("open_profile_editor"));
         assert!(!topbar.contains("open-picker"));
         assert!(!topbar.contains("theme-toggle"));
         assert!(!topbar.contains("new-local-tab"));
@@ -63,6 +72,27 @@ mod tests {
         assert!(topbar.contains("window_control_area"));
         assert!(topbar.contains("titlebar-drag"));
         assert!(topbar.contains("WindowControlArea::Close"));
+        // Profile selector lists real connectable Profiles only (no Built-in
+        // templates), single click connects, has open-folder footer and a
+        // right-click menu for external editing / default terminal.
+        let picker = include_str!("gpu_app/picker.rs");
+        assert!(app.contains("picker.placeholder"));
+        assert!(!picker.contains("Built-in"));
+        assert!(!picker.contains("connection_templates_localized"));
+        assert!(!picker.contains("new-connection-"));
+        assert!(picker.contains("picker-open-folder"));
+        assert!(picker.contains("picker.open_folder"));
+        assert!(picker.contains("picker-menu-edit"));
+        assert!(picker.contains("picker-menu-set-default"));
+        assert!(picker.contains("open_profile_in_editor"));
+        assert!(picker.contains("open_profiles_folder"));
+        assert!(picker.contains("BACKSPACE"));
+        assert!(picker.contains("ENTER →"));
+        assert!(picker.contains("picker.clear_recent"));
+        // External editor + folder helpers are wired through a pure module.
+        assert!(include_str!("lib.rs").contains("pub mod external_open;"));
+        assert!(include_str!("external_open.rs").contains("DOTTERM_EDITOR"));
+        assert!(include_str!("workspace_config.rs").contains("pub editor: Option<String>"));
     }
 
     #[cfg(feature = "gpu")]
@@ -77,12 +107,11 @@ mod tests {
     fn gui_chrome_is_de_noised_and_yaml_only() {
         let app = include_str!("gpu_app.rs");
         let topbar = include_str!("gpu_app/topbar.rs");
-        let sidebar = include_str!("gpu_app/sidebar.rs");
         let bottom = include_str!("gpu_app/bottom.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");
-        let editor_view = include_str!("gpu_app/editor_view.rs");
-        let editor_logic = include_str!("editor_logic.rs");
+        let picker = include_str!("gpu_app/picker.rs");
         let profile_parse = include_str!("profile_parse.rs");
+        let editor_logic = include_str!("editor_logic.rs");
 
         // Decorative / duplicated micro-copy from the first screenshot is gone.
         for forbidden in [
@@ -94,21 +123,13 @@ mod tests {
             "0e · 0w",
             "目标：当前会话",
         ] {
-            for source in [app, topbar, sidebar, bottom, main_panel, editor_view] {
+            for source in [app, topbar, bottom, main_panel, picker] {
                 assert!(!source.contains(forbidden), "forbidden UI copy: {forbidden}");
             }
         }
         // No permanent shortcut strings in chrome (tooltips/menus keep them).
         assert!(!bottom.contains("Ctrl+Shift+P 选择"));
         assert!(!topbar.contains("Ctrl+Shift+P") || topbar.contains("tooltip") || topbar.contains("icon_button"));
-        // Sidebar rows no longer render the type badge / status dot/status line,
-        // and the search box + old controls are gone.
-        assert!(!sidebar.contains("row.badge.clone(), p.bg_elevated"));
-        assert!(!sidebar.contains("status_text"));
-        assert!(!sidebar.contains("status_dot"));
-        assert!(!sidebar.contains("status_label"));
-        assert!(!sidebar.contains("搜索"));
-        assert!(!sidebar.contains("sidebar-expand"));
         // Tabs no longer render a numeric index / count prefix.
         assert!(!topbar.contains("number.to_string"));
         assert!(!topbar.contains("idx + 1"));
@@ -116,6 +137,8 @@ mod tests {
         assert!(!main_panel.contains("first-toml"));
         assert!(!main_panel.contains("quick-connect"));
         assert!(!main_panel.contains("Ctrl+N"));
+        assert!(main_panel.contains("open_profiles_folder"));
+        assert!(!main_panel.contains("open_new_profile_editor"));
         // tmux-style segmented status bar lives at the bottom of the main column
         // (below the docked command bar) and stays visible when the dock hides;
         // it owns session identity, traffic and the reconnect/record actions.
@@ -142,6 +165,7 @@ mod tests {
         assert!(topbar.contains("GEAR_ICON_SIZE"));
         let icons = include_str!("gpu_app/icons.rs");
         assert!(icons.contains("\"pause\""));
+        assert!(icons.contains("\"folder\""));
         // Flat docked tmux-style bottom bar: no floating card/rounded corners,
         // monospace bracketed quick commands and flat prompt input.
         assert!(bottom.contains("bottom-shell"));
@@ -164,14 +188,11 @@ mod tests {
         assert!(term_menu.contains("term-menu-reconnect"));
         assert!(term_menu.contains("clear_screen_local"));
         assert!(!app.contains("sidebar_search"));
-        // Frameless Tabby title bar + searchable connection selector dropdown.
+        // Frameless Tabby title bar + searchable Profile selector dropdown.
         assert!(app.contains("appears_transparent"));
-        let picker = include_str!("gpu_app/picker.rs");
         // UI copy now comes from embedded locale resources (docs/16-i18n.md).
         assert!(app.contains("picker.placeholder"));
-        assert!(picker.contains("BACKSPACE"));
-        assert!(picker.contains("ENTER →"));
-        assert!(picker.contains("picker.clear_recent"));
+        assert!(picker.contains("picker.no_matching"));
         // Brand block / old top-bar controls are gone; bottom has no target selector.
         assert!(!topbar.contains("Dotterm"));
         assert!(!topbar.contains("theme_glyph"));
@@ -182,27 +203,16 @@ mod tests {
         assert!(bottom.contains("toggle_bottom_bar"));
         assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));
         assert!(app.contains("bottom_bar_visible"));
-        // GUI editor / metadata parsing only speak YAML.
-        assert!(!editor_view.to_lowercase().contains("toml"));
+        // GUI YAML parsing only speaks YAML.
         assert!(!editor_logic.to_lowercase().contains("toml"));
         assert!(!profile_parse.to_lowercase().contains("toml"));
-        // Editor chrome is simplified: text toggles + Save buttons only.
-        assert!(!editor_view.contains("editor-validate"));
-        assert!(!editor_view.contains("editor-format"));
-        assert!(!editor_view.contains("editor-reload"));
-        assert!(!editor_view.contains("editor-summary-state"));
-        assert!(editor_view.contains("editor-toggle-outline"));
-        assert!(editor_view.contains("editor-toggle-problems"));
         // Icons are crisp inline SVGs, not emoji/unicode glyphs.
-        let icons = include_str!("gpu_app/icons.rs");
         assert!(icons.contains("<svg"));
-        assert!(!sidebar.contains("type_glyph"));
-        // Colored shell badges + multi-size editor + in-box command hints.
+        // Colored shell badges in picker rows and tabs.
         let profile_icons = include_str!("gpu_app/profile_icons.rs");
         assert!(profile_icons.contains("ShellIconKind"));
-        assert!(sidebar.contains("profile_icons"));
-        assert!(editor_view.contains("text_size(px(14.5))"));
-        assert!(editor_view.contains("w(px(252.))"));
+        assert!(picker.contains("profile_icons"));
+        assert!(topbar.contains("profile_icons"));
         // No visible shortcut/hint strip in the command bar; Enter/Shift+Enter
         // behavior lives in the textarea handler, not as text in the UI.
         for forbidden in ["bottom.hint_prev", "bottom.hint_next", "bottom.hint_send", "bottom.hint_close", "send-button"] {
@@ -214,12 +224,61 @@ mod tests {
         assert!(bottom.contains("quick-dialog-save"));
         assert!(app.contains("sync_open_profiles"));
         assert!(app.contains("open_profiles"));
+        // Compact auto-dismiss toast: single-line, 34px tall, max 340px,
+        // neutral bg + thin border + small colored icon, tooltip with full text.
+        assert!(bottom.contains("notice-toast"));
+        assert!(bottom.contains("max_w(px(340.))"));
+        assert!(bottom.contains("h(px(34.))"));
+        assert!(bottom.contains(".truncate()"));
+        assert!(bottom.contains("tip(toast, text"));
+        assert!(bottom.contains("notice-close"));
+        assert!(bottom.contains("clear_notice"));
+        assert!(!bottom.contains("max_w(px(560.))"));
+        assert!(!bottom.contains("status_dot(border"));
+        assert!(app.contains("notice_seq"));
+        assert!(app.contains("auto_dismiss"));
+        assert!(app.contains("Duration::from_millis(2000)"));
+        assert!(app.contains("Duration::from_millis(4000)"));
+        // Redundant notices are gone (back-to-bottom, copy/paste success,
+        // focus-mode toggle, editor save/format notices).
+        for removed in [
+            "notices.back_to_bottom",
+            "notices.copy_done",
+            "notices.paste_done",
+            "notices.focus_on",
+            "notices.focus_off",
+            "notices.format_done",
+            "notices.format_already",
+        ] {
+            assert!(!app.contains(removed), "removed notice still triggered: {removed}");
+            assert!(!bottom.contains(removed), "removed notice still triggered: {removed}");
+        }
+        // Necessary warnings/errors remain (Core offline / shutdown, quick save,
+        // plugin failures, layout/global save).
+        for kept in [
+            "notices.core_offline_send",
+            "notices.core_shutting_down",
+            "notices.core_offline_reconnect",
+            "notices.core_offline_logging",
+            "notices.core_offline_plugin",
+            "notices.plugin_action_failed",
+            "notices.global_builtin_readonly",
+            "notices.layout_save_conflict",
+            "notices.reconnect_failed_code",
+        ] {
+            let source = if kept == "notices.core_offline_plugin" {
+                include_str!("gpu_app/plugin_actions.rs")
+            } else {
+                app
+            };
+            assert!(source.contains(kept), "required notice removed: {kept}");
+        }
     }
 
     #[test]
     fn picker_enter_has_single_handler_and_layout_save_is_timer_armed() {
         let app = include_str!("gpu_app.rs");
-        // Enter in the connection picker must only be handled by the global
+        // Enter in the Profile picker must only be handled by the global
         // Confirm shortcut (handling it in the input callback too opened two
         // sessions for one Enter press).
         let picker_fn = app
@@ -237,5 +296,15 @@ mod tests {
         assert!(app.contains("CommandBarHistoryPrevious"));
         assert!(app.contains("CommandBarCloseBottom"));
         assert!(app.contains("CommandBar > Input"));
+        // Sidebar/editor shortcuts are removed from the keymap.
+        let keymap = include_str!("keymap.rs");
+        for removed in [
+            "ToggleSidebar",
+            "SaveProfile",
+            "FormatDocument",
+            "editor_open",
+        ] {
+            assert!(!keymap.contains(removed), "removed shortcut still in keymap: {removed}");
+        }
     }
 }

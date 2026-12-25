@@ -25,6 +25,9 @@ pub struct GuiSettings {
     pub theme: Option<String>,
     /// `app.locale` (e.g. `zh-CN` / `en-US`); `None` lets the system locale decide.
     pub locale: Option<String>,
+    /// `app.editor`: external editor command template for opening Profile files
+    /// (`{path}` placeholder, or the file path is appended).
+    pub editor: Option<String>,
     pub layout: WorkspaceLayout,
     pub restore_layout: bool,
     pub ui_font: String,
@@ -48,6 +51,7 @@ impl Default for GuiSettings {
         Self {
             theme: None,
             locale: None,
+            editor: None,
             layout: WorkspaceLayout::default(),
             restore_layout: true,
             ui_font: DEFAULT_UI_FONT.to_string(),
@@ -110,6 +114,12 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         .map(str::to_string);
     settings.locale = app
         .and_then(|a| a.get("locale"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    settings.editor = app
+        .and_then(|a| a.get("editor"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -714,6 +724,22 @@ keymap:
         // Ligatures are opt-out via app.font.ligatures.
         let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
         assert!(!no_liga.ligatures);
+    }
+
+    #[test]
+    fn parses_app_editor_command_template() {
+        let parsed = parse_global_settings(
+            "app:\n  editor: '\"C:\\Program Files\\Code\\code.exe\" -g {path}'\n",
+        );
+        assert_eq!(
+            parsed.editor.as_deref(),
+            Some("\"C:\\Program Files\\Code\\code.exe\" -g {path}")
+        );
+        let fallback = parse_global_settings("app:\n  editor: \"  \"\n  locale: zh-CN\n");
+        assert_eq!(fallback.editor, None);
+        // Unknown fields remain compatible (ignored) and do not break parsing.
+        let unknown = parse_global_settings("app:\n  editor: vim\n  future_flag: true\n");
+        assert_eq!(unknown.editor.as_deref(), Some("vim"));
     }
 
     #[test]

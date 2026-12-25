@@ -819,6 +819,10 @@ pub struct AppConfig {
     pub locale: Option<String>,
     #[serde(default)]
     pub theme: Option<String>,
+    /// External editor command template for opening Profile files from the GUI
+    /// (`{path}` placeholder; otherwise the path is appended).
+    #[serde(default)]
+    pub editor: Option<String>,
     #[serde(default)]
     pub font: Option<AppFontConfig>,
     #[serde(default)]

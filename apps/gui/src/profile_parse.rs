@@ -14,6 +14,8 @@ use dotterm_ui_kit::QuickChip;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProfileMeta {
     pub name: Option<String>,
+    /// Absolute path reported by Core (`ProfileDocument.path`), when loaded.
+    pub path: Option<String>,
     pub kind: Option<String>,
     pub favorite: bool,
     pub tags: Vec<String>,
@@ -143,6 +145,7 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
 
     ProfileMeta {
         name: get_str("name"),
+        path: None,
         kind: get_str("kind"),
         favorite: value.get("favorite").and_then(Value::as_bool).unwrap_or(false),
         tags,

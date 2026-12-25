@@ -43,6 +43,9 @@ picker:
   clear_recent: "Clear recent profiles"
   new_profile: "New %{label} profile"
   no_matching: "No matching profiles"
+  open_folder: "Open folder"
+  edit_file: "Edit Profile file"
+  set_default: "Set as default terminal"
 
 topbar:
   close_tab: "Close tab"
@@ -95,6 +98,7 @@ main:
   edit_profile: "Edit profile"
   no_profiles: "No profiles yet"
   new_profile: "New profile"
+  open_folder: "Open folder"
   open_local_terminal: "Open local terminal"
   no_open_sessions: "No open sessions"
   open_connection: "Open connection"
@@ -221,6 +225,13 @@ editor:
     logging: "Logging configuration."
 notices:
   plugin_action_failed: "Plugin action failed: {action}"
+  open_folder_failed: "Failed to open folder: %{message}"
+  open_file_failed: "Failed to open file: %{message}"
+  core_offline_reconnect: "Core offline: cannot reconnect"
+  core_offline_logging: "Core offline: cannot toggle recording"
+  core_offline_plugin: "Core offline: cannot trigger plugin action"
+  reconnect_failed_code: "Reconnect failed (%{code}): %{message}"
+  logging_failed_code: "Failed to toggle recording (%{code}): %{message}"
   no_editable_profile: "No profile to edit"
   focus_on: "Focus mode on"
   focus_off: "Focus mode off"

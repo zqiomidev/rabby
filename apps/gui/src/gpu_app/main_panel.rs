@@ -1,5 +1,5 @@
-//! Main workspace surface (terminal / editor / empty states), root Render impl
-//! with overlays, drag-resize handler and terminal interaction overlays.
+//! Main workspace surface (terminal / empty states), root Render impl with
+//! overlays, drag-resize handler and terminal interaction overlays.
 
 use gpui::{
     div, px, AnyElement, ClickEvent, Context, DragMoveEvent, InteractiveElement as _,
@@ -27,13 +27,6 @@ impl GuiApp {
         };
         let pos = event.event.position;
         match kind {
-            DragKind::SidebarResize => {
-                let width = f32::from(pos.x).round().max(0.0) as u32;
-                self.settings.layout.sidebar_collapsed = false;
-                self.settings.layout.set_sidebar_width(width);
-                self.mark_settings_dirty();
-                cx.notify();
-            }
             DragKind::BottomBarResize => {
                 let vh = self.viewport.1;
                 // Dock top = vh - status_bar - dock_height.
@@ -417,7 +410,7 @@ impl GuiApp {
                             this.open_session_for_profile(&retry_id.clone(), cx);
                         }))
                         .child(self.action_button(&p, "failed-edit", &t("main.edit_profile"), "", false, cx, move |this, _, _, cx| {
-                            this.open_profile_editor(&edit_id.clone(), cx);
+                            this.open_profile_in_editor(&edit_id.clone(), cx);
                         })),
                 );
             return center_card(p, card);
@@ -445,11 +438,8 @@ impl GuiApp {
                                 .items_center()
                                 .gap(px(8.))
                                 .mt(px(6.))
-                                .child(self.action_button(&p, "first-new", &t("main.new_profile"), "", true, cx, |this, _, window, cx| {
-                                    this.open_new_profile_editor(window, cx);
-                                }))
-                                .child(self.action_button(&p, "first-local", &t("main.open_local_terminal"), "", false, cx, |this, _, window, cx| {
-                                    this.open_default_terminal(window, cx);
+                                .child(self.action_button(&p, "first-folder", &t("main.open_folder"), "", true, cx, |this, _, _, cx| {
+                                    this.open_profiles_folder(cx);
                                 })),
                         );
                     return center_card(p, card);
@@ -503,9 +493,6 @@ impl GuiApp {
     }
 
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.show_editor {
-            return self.render_editor(cx);
-        }
         if let Some(session_id) = self.active_session_id() {
             if self.sessions.contains_key(&session_id) {
                 // No separate session toolbar row: identity/actions live in the
@@ -543,20 +530,14 @@ impl Render for GuiApp {
         let vp = window.viewport_size();
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
         self.flush_pending_settings(cx);
-        if !self.show_editor && !self.profile_picker_open {
+        if !self.profile_picker_open {
             self.sync_terminal_size(window, &metrics);
         }
 
         let p = Palette::from_theme(&self.theme);
         let ui_font = self.settings.ui_font.clone();
-        let focus_mode = self.focus_mode;
 
         let top_bar = self.render_top_bar(cx);
-        let sidebar = if focus_mode || self.settings.layout.sidebar_collapsed {
-            None
-        } else {
-            Some(self.render_sidebar(cx))
-        };
         let main = self.render_main(window, cx);
         let bottom = if self.bottom_bar_visible() {
             Some(self.render_bottom_bar(cx))
@@ -573,16 +554,15 @@ impl Render for GuiApp {
         } else {
             None
         };
-        let menu = self.render_sidebar_menu(cx);
+        let picker_menu = self.render_picker_menu(cx);
         let bottom_menu = self.render_bottom_menu(cx);
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
         let root_focus = self.root_focus.clone();
 
-        // Right main column: terminal body + flat bottom command dock +
-        // tmux-style session status bar (status bar stays when the dock hides).
-        // Sidebar spans the full content height and is never covered.
+        // Main column: terminal body + flat bottom command dock + tmux-style
+        // session status bar (status bar stays when the dock hides).
         let right = div()
             .flex()
             .flex_1()
@@ -592,13 +572,7 @@ impl Render for GuiApp {
             .child(main)
             .children(bottom)
             .children(status_bar);
-        let middle = div()
-            .flex()
-            .flex_1()
-            .min_h(px(0.))
-            .min_w(px(0.))
-            .children(sidebar)
-            .child(right);
+        let middle = right;
         let column = div()
             .size_full()
             .flex()
@@ -632,6 +606,6 @@ impl Render for GuiApp {
                 .track_focus(&handle)
                 .capture_key_down(cx.listener(GuiApp::on_global_key_down));
         }
-        root.children(picker).children(menu).children(bottom_menu).children(term_menu).children(notice).children(quick_dialog)
+        root.children(picker).children(picker_menu).children(bottom_menu).children(term_menu).children(notice).children(quick_dialog)
     }
 }
