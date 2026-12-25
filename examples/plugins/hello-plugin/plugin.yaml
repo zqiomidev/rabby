@@ -1,3 +1,22 @@
+# ============================================================================
+# Dotterm Plugin Manifest — Hello Plugin（示例插件）
+# ============================================================================
+# 用途：
+#   演示 docs/15 §6.4 的 v1 插件能力面：声明式工具栏/动作、观察型 Hook、
+#   数据贡献（Profile/Theme 模板、SVG 图标、快速命令）与最小权限授权。
+# 最小必填：
+#   schema_version: 1、api_version: "1"、id、name、version、runtime.type/command
+# 常用示例：
+#   - 仅声明需要的能力：permissions.operations / permissions.events（默认拒绝）
+#   - 工具栏入口：contributes.toolbar[].location: session_toolbar_more
+#   - 模板贡献：contributes.profiles: [templates/hello-terminal.yaml]
+# 安全提醒：
+#   - 权限默认拒绝；secret / keychain / credential / password 等能力硬禁止，
+#     不要尝试在 Manifest 或 global.yaml 中申请密钥读取；
+#   - entry 与资产必须位于插件目录内的相对路径（禁止绝对路径、.. 与逃逸符号链接）；
+#   - 插件通过 SDK/plugin.hello 访问 Core，不得直接读取 Profile/密钥文件。
+# 文档：docs/15-plugin-sdk.md §6、docs/04-profile-spec.md §5
+# ============================================================================
 schema_version: 1
 api_version: "1"
 id: com.dotterm.example.hello
@@ -5,12 +24,21 @@ name: Hello Plugin
 version: 1.0.0
 description: Dotterm 示例插件：声明式工具栏/动作、观察型 Hook 与数据贡献（docs/15 §6.4）
 
+# ---------------------------------------------------------------------------
+# runtime：外部进程入口与超时（插件以独立进程运行，不注入 Core/GUI）
+# ---------------------------------------------------------------------------
 runtime:
   type: executable
+  # 入口脚本位于插件目录内（Windows 示例使用 PowerShell；POSIX 可改为 bin/hello-plugin.sh）
   command: ["bin/hello-plugin.ps1"]
   args: []
+  # 单次 action / hello 调用超时（毫秒）
   timeout_ms: 5000
 
+# ---------------------------------------------------------------------------
+# permissions：声明所需能力（实际授权 = Manifest ∩ global.yaml plugins.entries）
+# ---------------------------------------------------------------------------
+# 默认关闭 / 默认拒绝；未在此声明或未在 global.yaml 授权的操作与事件不可用。
 permissions:
   operations:
     - session.list
@@ -21,11 +49,16 @@ permissions:
     - session.closed
     - session.state_changed
 
+# ---------------------------------------------------------------------------
+# contributes：声明式贡献（GUI/Core 只消费数据，不执行任意 DOM/代码）
+# ---------------------------------------------------------------------------
 contributes:
+  # 动作：由 Core 以有界超时投递到插件进程
   actions:
     - id: greet
       label: 问候
       description: 触发示例插件动作并返回一条问候
+  # 工具栏入口：location: session_toolbar_more 显示在会话工具栏「更多」菜单
   toolbar:
     - id: greet
       label: 问候
@@ -42,7 +75,9 @@ contributes:
     - id: hello-world
       name: Hello World
       command: 'echo "hello from plugin"'
+  # Profile 模板（相对插件目录的 YAML；≤ 1 MiB 且必须是合法 YAML）
   profiles:
     - templates/hello-terminal.yaml
+  # SVG 图标（≤ 64 KiB，须通过安全 SVG 校验：单根 <svg>、无脚本/事件/外部引用）
   icons:
     - assets/hello.svg

@@ -21,8 +21,8 @@ dotterm plugin validate examples/plugins/hello-plugin
 
 ## 安装与启用（Profile-first）
 
-1. 把 `hello-plugin/` 复制到用户插件目录 `~/.config/dotterm/plugins/`，或用 `dotterm-core --plugin-dir examples/plugins` 启动 Core。
-2. 在用户 `global.yaml` 启用并显式授权（默认拒绝）：
+1. 把 `hello-plugin/` 复制到用户插件目录 `<数据根>/plugins/`（便携安装为 `<安装根>/data/plugins/`；开发/回退为用户数据目录，如 Windows `%LOCALAPPDATA%\dotterm\plugins`），或用 `dotterm-core --plugin-dir examples/plugins` 启动 Core。
+2. 在用户 `global.yaml`（`<数据根>/profiles/global.yaml`）启用并显式授权（默认拒绝）：
 
    ```bash
    dotterm plugin enable com.dotterm.example.hello \
@@ -34,14 +34,21 @@ dotterm plugin validate examples/plugins/hello-plugin
      --event session.state_changed
    ```
 
-   等价 YAML：
+   等价 YAML（`dotterm plugin enable/disable` 会保留 `global.yaml` 原有注释与其他配置段）：
 
    ```yaml
+   # ============================================================================
+   # plugins：插件启用与显式授权（默认关闭、默认拒绝）
+   # ============================================================================
+   # 有效权限 = 插件 Manifest 声明 ∩ 此处显式授权；secret/keychain 等能力硬禁止。
    plugins:
      entries:
        com.dotterm.example.hello:
+         # 是否启用该插件（默认 false）
          enabled: true
+         # 授权的 Core 操作（按需最小化）
          operations: [session.list, session.read, hooks.subscribe]
+         # 订阅的观察型 Hook 事件（按需最小化）
          events: [session.opened, session.closed, session.state_changed]
    ```
 

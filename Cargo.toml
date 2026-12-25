@@ -34,6 +34,7 @@ brand = "Dotterm"
 [workspace.dependencies]
 # 内部 crate
 dotterm-protocol = { path = "crates/protocol" }
+dotterm-paths = { path = "crates/paths" }
 dotterm-ipc = { path = "crates/ipc" }
 dotterm-core-client = { path = "crates/core-client" }
 dotterm-sdk = { path = "crates/sdk" }

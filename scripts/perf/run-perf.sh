@@ -67,6 +67,9 @@ else
   HOME_DIR="$TMP/home"
   mkdir -p "$PROFILES" "$HOME_DIR"
   WIN_PROFILES="$(cygpath -m "$PROFILES")"
+  # Isolate the shared data layout (logs/state/profiles/plugins) in this temp dir.
+  export DOTTERM_DATA_DIR="$(cygpath -m "$TMP/data")"
+  mkdir -p "$TMP/data"
   CORE_WIN="$(cygpath -w "$CORE")"
   LAUNCH_PS1="$(cygpath -w "$RUNTIME_DIR/launch-core.ps1")"
   CTRL_PS1="$(cygpath -w "$RUNTIME_DIR/send-ctrl.ps1")"

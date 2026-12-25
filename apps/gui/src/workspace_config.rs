@@ -345,7 +345,64 @@ fn block_span(lines: &[&str], key: &str) -> Option<(usize, usize)> {
 }
 
 fn line_indent(line: &str) -> usize {
-    line.chars().take_while(|c| *c == ' ').count()
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .count()
+}
+
+/// Split a YAML line into its code part and trailing `#` comment (outside
+/// quotes). Returns `(line, "")` when there is no comment.
+fn split_inline_comment(line: &str) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_double = true,
+            b'\'' => in_single = true,
+            b'#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
+                return (&line[..idx], &line[idx..]);
+            }
+            _ => {}
+        }
+    }
+    (line, "")
+}
+
+/// Insertion index for a missing key inside a block: after the last indented
+/// line (content or indented comment), so new keys never land between a
+/// following section's header comment and its key, nor after trailing blank
+/// lines that separate sections.
+fn block_insert_index(lines: &[String], start: usize, end: usize) -> usize {
+    let limit = end.min(lines.len());
+    let mut last_indented = None;
+    for idx in (start + 1)..limit {
+        let line = &lines[idx];
+        if line.starts_with(' ') || line.starts_with('\t') {
+            last_indented = Some(idx);
+        }
+    }
+    match last_indented {
+        Some(idx) => idx + 1,
+        None => (start + 1).min(limit),
+    }
 }
 
 /// Replace or insert `child_key: value` inside top-level block `block`.
@@ -373,10 +430,22 @@ fn patch_block_value(yaml: &str, block: &str, child_key: &str, value: &str, defa
             }
             match found {
                 Some(idx) => {
-                    lines[idx] = format!("{}{}: {}", " ".repeat(indent), child_key, value);
+                    let (_, comment) = split_inline_comment(&lines[idx]);
+                    let mut replacement = format!(
+                        "{}{}: {}",
+                        " ".repeat(indent),
+                        child_key,
+                        value
+                    );
+                    let comment = comment.trim_end();
+                    if !comment.is_empty() {
+                        replacement.push(' ');
+                        replacement.push_str(comment);
+                    }
+                    lines[idx] = replacement;
                 }
                 None => {
-                    let insert_at = end.min(lines.len());
+                    let insert_at = block_insert_index(&lines, start, end);
                     lines.insert(insert_at, format!("{}{}", " ".repeat(default_indent), new_line()));
                 }
             }
@@ -447,14 +516,114 @@ pub fn patch_global_theme(yaml: &str, theme: &str) -> String {
     patch_block_value(yaml, "app", "theme", theme, 2)
 }
 
-/// Update `app.theme` to `theme`, falling back to a minimal skeleton when the
-/// `global` Profile does not exist yet.
+/// Update `app.theme` to `theme`, falling back to a self-documenting skeleton
+/// when the `global` Profile does not exist yet. Comments follow the man-style
+/// template convention (purpose, required keys, examples, security notes).
 pub fn global_template_with_theme(theme: &str) -> String {
     format!(
-        "schema_version: 1\nid: global\nkind: global\napp:\n  theme: {}\nworkspace:\n  restore_layout: true\n  sidebar_width: {}\n  sidebar_collapsed: true\n  bottom_bar_height: {}\n  bottom_bar_hidden: false\n",
-        theme,
-        layout::SIDEBAR_WIDTH,
-        layout::BOTTOM_BAR_DEFAULT_HEIGHT
+        r#"# ============================================================================
+# Dotterm Global Profile — 全局应用配置（kind: global）
+# ============================================================================
+# 用途：
+#   控制 GUI 语言/主题/字体、工作区布局、快捷键、日志与高亮、对外 MCP Server
+#   以及插件授权。保存或热更新后立即生效，无需重启。
+# 最小必填：
+#   schema_version: 1、id: global、kind: global
+# 常用示例：
+#   - 切换主题：app.theme（引用 kind: theme 的 Profile id，内置 graphite-dark / paper-light）
+#   - 新终端默认 Profile：workspace.default_profile
+#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/13-logging.md）
+# 安全提醒：
+#   密码、Token、passphrase 只能写 secret://<namespace>/<id>/<field>，不要写明文；
+#   MCP HTTP Token 通过 mcp_server.http.auth.token_secret 引用，密钥值不写入日志。
+# 文档：docs/04-profile-spec.md §5、docs/13-logging.md、docs/08-mcp-server.md
+# ============================================================================
+schema_version: 1
+id: global
+kind: global
+
+# ---------------------------------------------------------------------------
+# app：界面语言、主题与字体
+# ---------------------------------------------------------------------------
+app:
+  # 界面语言：zh-CN | en-US（缺失时回退系统 locale，再回退 zh-CN）
+  # locale: zh-CN
+  # 主题 Profile id（kind: theme）；内置：graphite-dark / paper-light
+  theme: {theme}
+
+# ---------------------------------------------------------------------------
+# workspace：GUI 布局持久化（侧栏 / 底部命令栏 / 默认终端 / 打开会话）
+# ---------------------------------------------------------------------------
+workspace:
+  # 启动时是否恢复上次侧栏/底栏尺寸；false 时保留默认终端与打开会话列表
+  restore_layout: true
+  # 左侧 Profile 栏宽度（180–480）与折叠状态（默认 true 收起）
+  sidebar_width: {sidebar}
+  sidebar_collapsed: true
+  # 底部命令栏高度（96–320）与隐藏/折叠状态
+  bottom_bar_height: {bottom}
+  bottom_bar_hidden: false
+  # 默认终端 Profile id：启动自动打开，顶部 + 也新建它（缺省回退 local-default）
+  # default_profile: local-default
+  # 当前打开的会话 Profile 列表（按标签顺序；重启后附着/重连恢复）
+  # open_profiles: [local-default]
+
+# ---------------------------------------------------------------------------
+# 其他可选配置段（未写时继承内置默认；按需在下方追加）
+# ---------------------------------------------------------------------------
+# keymap：覆盖内置快捷键（动作名见 docs/04 §5 与 keymap.rs）
+#   keymap:
+#     preset: default
+#     bindings:
+#       - action: profile.open
+#         keys: Ctrl+Shift+P
+#       - action: terminal.copy
+#         keys: Alt+C
+#
+# logging：日志轮转与正则高亮（详见 docs/13-logging.md）
+#   logging:
+#     level: info               # trace | debug | info | warn | error
+#     terminal_input: false     # 记录终端输入（可能包含密码，默认 false）
+#     environment: false
+#     timezone: local           # local | utc
+#     app:
+#       enabled: true
+#       format: text            # text | jsonl
+#     sessions:
+#       enabled: false          # 会话录制（可能记录敏感输出，默认关闭）
+#       format: raw             # raw | text | jsonl
+#     highlights:
+#       - id: errors
+#         pattern: '(?i)\b(ERROR|FATAL|panic)\b'
+#         scope: terminal_output  # terminal_output | app_log | both
+#         style: {{ fg: '#FF6B6B', bold: true }}
+#         priority: 100
+#
+# mcp_server：对外 MCP Server 传输/认证/工具权限（详见 docs/08-mcp-server.md）
+#   mcp_server:
+#     enabled: true
+#     transports: [stdio]       # stdio | streamable-http
+#     http:
+#       bind: 127.0.0.1:8787    # 默认仅 loopback；非 loopback 必须配置 token
+#       auth:
+#         token_secret: secret://mcp/server/token
+#     permissions:
+#       default: allow          # allow | deny
+#       tools:
+#         allow: []             # 非空时仅允许列出的工具
+#         deny: []              # 永远拒绝，优先级高于 allow；密钥读取硬禁止
+#
+# plugins：插件启用与显式授权（默认关闭、默认拒绝；详见 docs/15-plugin-sdk.md）
+#   plugins:
+#     entries:
+#       com.example.notifier:
+#         enabled: true
+#         operations: [session.list, session.read, hooks.subscribe]
+#         events: [session.opened, session.state_changed]
+"#,
+        theme = theme,
+        sidebar = layout::SIDEBAR_WIDTH,
+        bottom = layout::BOTTOM_BAR_DEFAULT_HEIGHT
     )
 }
 
@@ -674,6 +843,109 @@ keymap:
         assert!(created.contains("  theme: paper-light"));
         let template = global_template_with_theme("graphite-dark");
         assert_eq!(parse_global_settings(&template).theme.as_deref(), Some("graphite-dark"));
+    }
+
+    #[test]
+    fn patch_workspace_preserves_comments_and_inserts_before_next_section_comment() {
+        let yaml = r#"# header doc
+schema_version: 1
+id: global
+kind: global
+app:
+  theme: graphite-dark # keep trailing theme comment
+workspace:
+  sidebar_width: 240 # keep width comment
+  restore_layout: true # keep layout comment
+
+# status_bar section comment must stay right above status_bar
+status_bar:
+  fields: [profile]
+
+# logging comment
+logging:
+  level: info
+"#;
+        let layout = WorkspaceLayout {
+            sidebar_width: 320,
+            sidebar_collapsed: false,
+            bottom_bar_height: 140,
+            bottom_bar_hidden: true,
+            default_profile: Some("local-default".into()),
+            open_profiles: vec!["local-default".into()],
+        };
+        let patched = patch_global_workspace(yaml, &layout);
+        // Every original comment (header, trailing and section header) survives.
+        for comment in [
+            "# header doc",
+            "# keep trailing theme comment",
+            "# keep width comment",
+            "# keep layout comment",
+            "# status_bar section comment must stay right above status_bar",
+            "# logging comment",
+        ] {
+            assert!(patched.contains(comment), "missing comment {comment}:\n{patched}");
+        }
+        // Inline comments stay on the patched keys.
+        assert!(patched.contains("  sidebar_width: 320 # keep width comment"), "{patched}");
+        assert!(patched.contains("  bottom_bar_height: 140\n"), "{patched}");
+        // Inserted keys stay inside `workspace:` before the blank line/comment
+        // that precedes `status_bar:` (not after the section comment).
+        let status_comment_idx = patched.find("# status_bar section comment").unwrap();
+        let default_profile_idx = patched.find("default_profile: local-default").unwrap();
+        let open_profiles_idx = patched.find("open_profiles: [\"local-default\"]").unwrap();
+        let status_bar_idx = patched.find("status_bar:").unwrap();
+        assert!(default_profile_idx < status_comment_idx, "{patched}");
+        assert!(open_profiles_idx < status_comment_idx, "{patched}");
+        assert!(status_comment_idx < status_bar_idx, "{patched}");
+        // Output is still valid YAML and parses back to the requested layout.
+        let parsed = parse_global_settings(&patched);
+        assert_eq!(parsed.layout.sidebar_width, 320);
+        assert_eq!(parsed.layout.bottom_bar_height, 140);
+        assert!(parsed.layout.bottom_bar_hidden);
+        assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
+        assert_eq!(parsed.layout.open_profiles, vec!["local-default".to_string()]);
+        assert_eq!(parsed.theme.as_deref(), Some("graphite-dark"));
+
+        // Theme patch keeps the trailing comment on the replaced line.
+        let theme_patched = patch_global_theme(&patched, "paper-light");
+        assert!(theme_patched.contains("  theme: paper-light # keep trailing theme comment"), "{theme_patched}");
+        assert!(theme_patched.contains("# header doc"));
+        assert!(theme_patched.contains("# logging comment"));
+    }
+
+    #[test]
+    fn theme_and_global_templates_are_self_documenting_and_valid() {
+        let template = global_template_with_theme("graphite-dark");
+        assert!(template.contains("# 用途："));
+        assert!(template.contains("# 最小必填："));
+        assert!(template.contains("# 安全提醒："));
+        assert!(template.contains("theme: graphite-dark"));
+        let parsed = parse_global_settings(&template);
+        assert_eq!(parsed.theme.as_deref(), Some("graphite-dark"));
+        let report = dotterm_profile::validate_text(
+            &template,
+            dotterm_profile::Format::Yaml,
+            "global.yaml",
+            &dotterm_profile::SemanticContext::default(),
+        );
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        // Patching the template keeps all documentation comments intact.
+        let layout = WorkspaceLayout {
+            sidebar_width: 300,
+            sidebar_collapsed: false,
+            bottom_bar_height: 160,
+            bottom_bar_hidden: true,
+            default_profile: Some("local-default".into()),
+            open_profiles: vec!["local-default".into()],
+        };
+        let patched = patch_global_workspace(&template, &layout);
+        let patched = patch_global_theme(&patched, "paper-light");
+        assert!(patched.contains("# 用途："));
+        assert!(patched.contains("# 安全提醒："));
+        assert!(patched.contains("# 其他可选配置段"));
+        let reparsed = parse_global_settings(&patched);
+        assert_eq!(reparsed.theme.as_deref(), Some("paper-light"));
+        assert_eq!(reparsed.layout, layout);
     }
 
     #[test]

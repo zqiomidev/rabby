@@ -10,7 +10,24 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
+if [ -z "${BIN_DIR:-}" ]; then
+  BIN_DIR="$ROOT/target/debug"
+  if [ -f "$ROOT/.cargo/config.toml" ]; then
+    TARGET_ROOT="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/.cargo/config.toml" | head -n 1)"
+    if [ -n "$TARGET_ROOT" ]; then
+      case "$TARGET_ROOT" in
+        /*|[A-Za-z]:[\\/]*) ;;
+        *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
+      esac
+      BIN_DIR="$TARGET_ROOT/debug"
+    fi
+  fi
+  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+    for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
+      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+    done
+  fi
+fi
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
@@ -34,7 +51,8 @@ to_native() {
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/pt-sdk-e2e.XXXXXX")"
 PROFILES="$TMP/profiles"
 HOME_DIR="$TMP/home"
-mkdir -p "$PROFILES" "$HOME_DIR/.config/dotterm/profiles"
+DATA_DIR="$TMP/data"
+mkdir -p "$PROFILES" "$HOME_DIR" "$DATA_DIR"
 SOCKET="pt-sdk-e2e-$$-$RANDOM"
 CORE_PID=""
 CHECKS=0
@@ -68,6 +86,9 @@ expect_out() { case "$SDK_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1'
 PROFILE_DIR_NATIVE="$(to_native "$PROFILES")"
 TMP_NATIVE="$(to_native "$TMP")"
 HOME_NATIVE="$(to_native "$HOME_DIR")"
+DATA_NATIVE="$(to_native "$DATA_DIR")"
+# Isolate the shared data layout (profiles/logs/state/plugins) for Core.
+export DOTTERM_DATA_DIR="$DATA_NATIVE"
 
 run_sdk() {
   SDK_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" \

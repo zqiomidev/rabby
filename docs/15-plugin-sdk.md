@@ -298,7 +298,7 @@ v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥�
 
 **crate 与分层**：新增 `crates/plugin`（包名 `dotterm-plugin`，只依赖 `dotterm-protocol`/`dotterm-profile`/tokio/serde 等，不依赖 Core/GUI/适配器），提供 Manifest 解析校验、权限模型、目录发现、`global.yaml` 配置补丁与外部进程 Host；Core 的 `apps/core/src/plugins.rs` 负责注册表、启动/停止、握手、动作调用与审计环；`apps/core/src/hooks.rs` 负责 Hook 分发、合并窗口、防循环与指标。
 
-**目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `~/.config/dotterm/plugins` → 安装目录 `<core 可执行文件目录>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
+**目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `<data-root>/plugins`（crates/paths 解析，见 docs/14 §4）→ 安装目录 `<install-root>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
 
 **Manifest 实际字段**（`schema_version: 1`、`api_version: "1"` 必填；未知字段/未知贡献类型产生 warning 诊断并忽略，不使插件整体失败）：
 
@@ -348,7 +348,7 @@ plugins:
       events: [session.opened, session.state_changed]
 ```
 
-`dotterm plugin enable <id> [--operation OP]... [--event EVENT]...` / `dotterm plugin disable <id>` 本地编辑用户 `~/.config/dotterm/profiles/global.yaml`（无用户文件时从内置 global 生成；保留其他段；未知/禁止权限返回 `invalid_argument`）；`dotterm plugin validate <dir|plugin.yaml>` 本地校验；`dotterm plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
+`dotterm plugin enable <id> [--operation OP]... [--event EVENT]...` / `dotterm plugin disable <id>` 本地编辑用户 `<data-root>/profiles/global.yaml`（无用户文件时从内置 global 模板生成并保留其 man 风格注释；行级 patch 保留已有注释与其他段；未知/禁止权限返回 `invalid_argument`）；`dotterm plugin validate <dir|plugin.yaml>` 本地校验；`dotterm plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
 
 **外部进程 Host 协议**（`dotterm_plugin::PluginProcess`，`apps/core` 托管）：独立子进程（Windows `CREATE_NO_WINDOW`），stdio 逐行 JSON；启动后 Host 发送 `{"type":"hello","plugin_id","manifest_digest","api_version","protocol_version":1,"socket"}`，插件须回复 `{"type":"ready","plugin_id":"<id>"}`；动作请求为 `{"type":"action","request_id","plugin_id","action_id","session_id","args"}`，插件回复 `{"type":"action_result","request_id","ok","message"}`。约束：单插件串行处理（并发调用返回 `plugin_busy`）；动作超时按 `runtime.timeout_ms` 终止并重启；stdout 单行 ≤ 64 KiB（`BoundedLineReader`，超限视为协议错误并重启，内存有界）；非 JSON 行忽略；握手失败/崩溃有限次指数退避重启（默认 3 次、250ms 起、上限 5s），超过后置 `Failed` 等待显式重启；`stderr` 丢弃；插件崩溃/超时/恶意输出不影响 Core 与终端；Core 优雅退出时 `stop_all()` 终止全部插件进程。进程环境仅传 `DOTTERM_PLUGIN_ID`/`DOTTERM_PLUGIN_DIR`/`DOTTERM_PLUGIN_API_VERSION`/`DOTTERM_SOCKET`，不传任何秘密。
 

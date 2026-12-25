@@ -1,11 +1,31 @@
+# ============================================================================
+# Dotterm Plugin Profile Template — Hello Terminal（kind: terminal）
+# ============================================================================
+# 用途：示例插件通过 contributes.profiles 提供的纯数据 Profile 模板。
+# 最小必填：schema_version、id、kind: terminal、connection.type: local
+# 常用示例：
+#   - 复制到 <数据根>/profiles/ 后按需修改 id / name / connection
+# 说明：插件模板只提供数据；用户导入后成为普通 Profile，由 Core 统一校验/加载。
+# 安全提醒：不要在模板中写密码/Token 明文；敏感值使用 secret:// 引用。
+# 文档：docs/15-plugin-sdk.md §6.4、docs/04-profile-spec.md §6.1
+# ============================================================================
 schema_version: 1
 id: hello-from-plugin
 kind: terminal
 name: Hello Terminal
 description: 由示例插件提供的 Profile 模板（纯数据贡献）
+
+# ---------------------------------------------------------------------------
+# connection：本地 Shell（自动识别）
+# ---------------------------------------------------------------------------
 connection:
   type: local
   shell:
     preset: auto
+
+# ---------------------------------------------------------------------------
+# terminal：终端公共配置
+# ---------------------------------------------------------------------------
 terminal:
+  # 滚动历史行数上限（默认 10000；受单会话约 12 MiB 内存预算约束）
   scrollback_lines: 5000

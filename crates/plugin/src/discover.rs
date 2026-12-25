@@ -2,8 +2,8 @@
 //!
 //! Discovery order: explicit `--plugin-dir` / caller directories, then
 //! `DOTTERM_PLUGIN_DIRS`, then the per-user directory
-//! (`~/.config/dotterm/plugins`), then the install/system directory
-//! (`<core exe dir>/plugins`). A directory may be a plugin root itself
+//! (`<data-root>/plugins`, docs/14 §4), then the install/system directory
+//! (`<install-root>/plugins`). A directory may be a plugin root itself
 //! (contains `plugin.yaml`) or contain immediate child plugin directories.
 //!
 //! Safety limits: at most 64 plugins, manifest ≤ 256 KiB; executable and asset
@@ -71,18 +71,14 @@ impl DiscoveredPlugin {
     }
 }
 
-/// Per-user plugin directory (`~/.config/dotterm/plugins`).
+/// Per-user plugin directory (`<data-root>/plugins`, docs/14 §4).
 pub fn user_plugin_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".config").join("dotterm").join("plugins"))
+    dotterm_paths::user_plugin_dir()
 }
 
-/// System/install plugin directory (`<current exe dir>/plugins`).
+/// System/install plugin directory (`<install-root>/plugins`).
 pub fn system_plugin_dir() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
-        .map(|dir| dir.join("plugins"))
+    dotterm_paths::install_plugin_dir()
 }
 
 /// Resolve plugin directories in priority order (first match wins on duplicate

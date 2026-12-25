@@ -18,10 +18,10 @@ Profile 不描述运行状态。运行状态属于 Session。
 
 ## 2. 文件组织
 
-推荐目录：
+推荐目录（`<data-root>` 由共享的 `dotterm-paths` 解析，见 [14-naming-and-packaging.md](14-naming-and-packaging.md) §4；安装目录可写时为 `<安装根>/data`，否则为用户数据目录，可用 `DOTTERM_DATA_DIR` 覆盖）：
 
   ```text
-  ~/.config/dotterm/profiles/
+  <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
     global.yaml
     themes/
       graphite-dark.yaml
@@ -30,9 +30,6 @@ Profile 不描述运行状态。运行状态属于 Session。
       dev-server.yaml
       wsl-ubuntu.yaml
       serial-board.yaml
-    mcp/
-      filesystem.yaml
-      github.yaml
   ```
 
 Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护成本）：
@@ -56,6 +53,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - 目录可递归发现，忽略 `.git`、隐藏临时文件。
 
 - 同一 `id` 冲突时，项目级覆盖用户级，用户级覆盖内置级。
+
+- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时**复制迁移**（不覆盖已有文件、不删除旧目录，见 docs/14 §4.1）。
+
+- **模板注释规范（man 风格）**：所有用户可见的生成 YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）都带中文参考手册风格注释：头部说明用途、最小必填、常用示例、安全提醒与文档链接；按 section 分组标注默认值、可选值与注意事项；不逐行堆叠噪音注释。字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
+
+- **注释保留**：保存/写回路径不得丢弃注释。`profile.save`（Core 原样原子写回）、GUI 布局/主题行级 patch、`profile import`（含 `--id` 重写）、`profile migrate`（`schema_version` 重写）、`plugin enable/disable`（`plugins.entries` 行级 patch）与快速命令 YAML helper 均保留原有注释与格式；新增 key 插入在所属块内，不插进后续 section 的头部注释块中间。
 
 ## 3. 顶层结构
 
@@ -271,7 +274,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - 仅允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
 - 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停插件进程并重新计算权限。
-- 插件目录：`~/.config/dotterm/plugins`、安装目录 `<core>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/14 §4、docs/15 §6.4.1）。
+- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/14 §4、docs/15 §6.4.1）。
 
 `keymap` 规则（docs/03 §11）：
 
@@ -439,7 +442,7 @@ Windows 示例设备：`COM3`。
 
 ### 6.6 内置连接模板（GUI 连接选择器）
 
-顶部栏连接选择器提供“新建连接”内置模板，选中后生成可编辑的用户 Profile 草稿（保存后写入 `~/.config/dotterm/profiles/<id>.yaml`）：
+顶部栏连接选择器提供“新建连接”内置模板，选中后生成可编辑的用户 Profile 草稿（保存后写入 `<data-root>/profiles/<id>.yaml`；模板自带 man 风格中文注释，含用途/最小必填/示例/安全提醒/默认值与文档链接）：
 
 | 模板 | `connection.type` | 初始字段 |
 | --- | --- | --- |
@@ -561,7 +564,7 @@ Profile 可以覆盖全局外观：
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：仅在 Core 配置 `--state-dir`/`DOTTERM_STATE_DIR` 时生效。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；见 docs/14 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
 
 ## 11. `kind: theme`
 

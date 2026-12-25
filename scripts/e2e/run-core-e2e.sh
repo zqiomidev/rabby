@@ -15,7 +15,24 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
+if [ -z "${BIN_DIR:-}" ]; then
+  BIN_DIR="$ROOT/target/debug"
+  if [ -f "$ROOT/.cargo/config.toml" ]; then
+    TARGET_ROOT="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/.cargo/config.toml" | head -n 1)"
+    if [ -n "$TARGET_ROOT" ]; then
+      case "$TARGET_ROOT" in
+        /*|[A-Za-z]:[\\/]*) ;;
+        *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
+      esac
+      BIN_DIR="$TARGET_ROOT/debug"
+    fi
+  fi
+  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+    for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
+      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+    done
+  fi
+fi
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
@@ -39,7 +56,8 @@ to_native() {
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/pt-e2e.XXXXXX")"
 PROFILES="$TMP/profiles"
 HOME_DIR="$TMP/home"
-mkdir -p "$PROFILES" "$HOME_DIR/.config/dotterm/profiles"
+DATA_DIR="$TMP/data"
+mkdir -p "$PROFILES" "$HOME_DIR" "$DATA_DIR"
 SOCKET="pt-e2e-$$-$RANDOM"
 CORE_PID=""
 CHECKS=0
@@ -94,7 +112,11 @@ json_str() { printf '%s' "$CLI_OUT" | tr -d '\r' | grep -m1 "\"$1\"" | sed -E "s
 PROFILE_DIR_NATIVE="$(to_native "$PROFILES")"
 TMP_NATIVE="$(to_native "$TMP")"
 HOME_NATIVE="$(to_native "$HOME_DIR")"
+DATA_NATIVE="$(to_native "$DATA_DIR")"
 CORE_NATIVE="$(to_native "$CORE")"
+# Isolate the shared data layout (profiles/logs/state/plugins) for every
+# CLI/Core invocation in this script (including auto-started Core processes).
+export DOTTERM_DATA_DIR="$DATA_NATIVE"
 
 # Run the CLI against our isolated Core socket; sets CLI_OUT / CLI_RC.
 run_cli() {
@@ -227,6 +249,18 @@ if [ "$READY" != "1" ]; then
   exit 1
 fi
 echo "Core ready on socket $SOCKET (pid $CORE_PID)"
+
+# ---------------------------------------------------------------------------
+# 0. unified data layout (DOTTERM_DATA_DIR override, docs/14 §4)
+# ---------------------------------------------------------------------------
+echo "[0] data layout"
+for sub in profiles logs state plugins; do
+  if [ -d "$DATA_DIR/$sub" ]; then
+    pass "data layout creates $sub directory"
+  else
+    fail "data layout missing $DATA_DIR/$sub"
+  fi
+done
 
 # ---------------------------------------------------------------------------
 # 1. core status
@@ -673,7 +707,7 @@ run_cli profile import "$IMPORT_SRC"
 expect_rc 0 "profile import exits 0"
 expect_out '"result": "profileImported"' "profile import returns profileImported"
 expect_out '"id": "imported-e2e"' "profile import reports imported id"
-if [ -f "$HOME_DIR/.config/dotterm/profiles/imported-e2e.yaml" ]; then pass "import wrote user profile file"; else fail "import did not write user profile file"; fi
+if [ -f "$DATA_DIR/profiles/imported-e2e.yaml" ]; then pass "import wrote user profile file"; else fail "import did not write user profile file"; fi
 
 SEEN=0
 for ((i = 0; i < 40; i++)); do
@@ -701,7 +735,7 @@ ${LOCAL_SHELL_YAML}
 EOF
 run_cli profile import "$TMP/import-src-v2.yaml" --force
 expect_rc 0 "import --force overwrites existing user profile"
-if grep -q "Imported E2E v2" "$HOME_DIR/.config/dotterm/profiles/imported-e2e.yaml"; then pass "import --force updated file content"; else fail "import --force did not update content"; fi
+if grep -q "Imported E2E v2" "$DATA_DIR/profiles/imported-e2e.yaml"; then pass "import --force updated file content"; else fail "import --force did not update content"; fi
 
 # invalid profile rejected with diagnostics
 cat > "$TMP/import-bad.yaml" <<'EOF'
@@ -713,7 +747,7 @@ EOF
 run_cli profile import "$TMP/import-bad.yaml"
 [ "$CLI_RC" != "0" ] && pass "invalid import exits non-zero" || fail "invalid import must fail"
 expect_out '"code": "import_invalid"' "invalid import returns import_invalid"
-if [ ! -f "$HOME_DIR/.config/dotterm/profiles/import-bad.yaml" ]; then pass "invalid import wrote nothing"; else fail "invalid import must not write a file"; fi
+if [ ! -f "$DATA_DIR/profiles/import-bad.yaml" ]; then pass "invalid import wrote nothing"; else fail "invalid import must not write a file"; fi
 
 # --id overrides the imported id and serializes the profile
 cat > "$TMP/import-src2.yaml" <<EOF
@@ -728,7 +762,7 @@ EOF
 run_cli profile import "$TMP/import-src2.yaml" --id custom-e2e
 expect_rc 0 "profile import --id exits 0"
 expect_out '"id": "custom-e2e"' "profile import --id reports overridden id"
-if grep -q "id: custom-e2e" "$HOME_DIR/.config/dotterm/profiles/custom-e2e.yaml" 2>/dev/null; then pass "import --id rewrote profile id"; else fail "import --id did not rewrite profile id"; fi
+if grep -q "id: custom-e2e" "$DATA_DIR/profiles/custom-e2e.yaml" 2>/dev/null; then pass "import --id rewrote profile id"; else fail "import --id did not rewrite profile id"; fi
 
 # imports of built-in ids are protected
 cat > "$TMP/import-builtin.yaml" <<'EOF'
@@ -752,7 +786,7 @@ run_cli profile import "$TMP/import-src.toml"
 expect_out '"code": "unsupported_format"' "profile import .toml returns unsupported_format"
 expect_out 'no longer supported' "profile import .toml error explains TOML is unsupported"
 expect_out 'YAML (.yaml/.yml)' "profile import .toml error points to YAML-only support"
-if [ ! -f "$HOME_DIR/.config/dotterm/profiles/imported-toml.yaml" ] && [ ! -f "$HOME_DIR/.config/dotterm/profiles/imported-toml.toml" ]; then
+if [ ! -f "$DATA_DIR/profiles/imported-toml.yaml" ] && [ ! -f "$DATA_DIR/profiles/imported-toml.toml" ]; then
   pass "rejected TOML import wrote nothing"
 else
   fail "rejected TOML import must not write a file"

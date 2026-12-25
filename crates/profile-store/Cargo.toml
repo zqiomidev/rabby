@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+dotterm-paths.workspace = true
 dotterm-profile.workspace = true
 dotterm-protocol.workspace = true
 notify.workspace = true

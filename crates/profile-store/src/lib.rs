@@ -1,8 +1,9 @@
 //! Profile file discovery, hot reload, atomic save, content hash and revision.
 //!
-//! Discovery order (docs/05 §3): built-in < user `~/.config/dotterm/profiles/`
+//! Discovery order (docs/05 §3): built-in < user `<data-root>/profiles/`
 //! < project `.dotterm/profiles` < explicit extra directories. Later scopes
-//! override earlier ones on id collision.
+//! override earlier ones on id collision. The data root is resolved by the
+//! shared [`dotterm_paths`] crate (docs/14 §4).
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -27,6 +28,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
 pub const WATCH_DEBOUNCE_MS: u64 = 200;
+/// Legacy user Profile directory (pre data-layout; migration source only).
 pub const USER_PROFILES_DIR: &str = ".config/dotterm/profiles";
 pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
 
@@ -61,133 +63,452 @@ fn load_custom_icon(profile_path: &Path, icon: &str) -> Option<String> {
 }
 
 /// Built-in Profiles available even without any user config files.
+///
+/// Every built-in is a self-documenting YAML template: man-style header
+/// (purpose / minimal required fields / examples / security notes / docs link)
+/// plus field-group comments with defaults, allowed values and caveats. All
+/// user-visible generated YAML follows the same convention (docs/04 §2).
 pub const BUILTIN_PROFILES: &[(&str, &str)] = &[
     (
         "global.yaml",
-        r#"
+        r##"
+# ============================================================================
+# Dotterm Global Profile — 全局应用配置（kind: global）
+# ============================================================================
+# 用途：
+#   控制 GUI 语言/主题/字体、工作区布局、快捷键、日志与高亮、对外 MCP Server
+#   以及插件授权。保存或热更新后立即生效，无需重启。
+# 最小必填：
+#   schema_version: 1、id: global、kind: global
+# 常用示例：
+#   - 切换主题：app.theme（引用 kind: theme 的 Profile id，内置 graphite-dark / paper-light）
+#   - 新终端默认 Profile：workspace.default_profile
+#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/13-logging.md）
+# 安全提醒：
+#   密码、Token、passphrase 只能写 secret://<namespace>/<id>/<field>，不要写明文；
+#   MCP HTTP Token 通过 mcp_server.http.auth.token_secret 引用，密钥值不写入日志。
+# 文档：docs/04-profile-spec.md §5、docs/13-logging.md、docs/08-mcp-server.md
+# ============================================================================
 schema_version: 1
 id: global
 kind: global
+
+# ---------------------------------------------------------------------------
+# app：界面语言、主题与字体
+# ---------------------------------------------------------------------------
 app:
+  # 界面语言：zh-CN | en-US（缺失时回退系统 locale，再回退 zh-CN）
   locale: zh-CN
+  # 主题 Profile id（kind: theme）；内置：graphite-dark / paper-light
   theme: graphite-dark
+  # 界面密度：compact | cozy | comfortable
   density: compact
+  # 字体配置（可选；以下为内置默认值）：
+  # font:
+  #   ui: .SystemUIFont
+  #   mono: JetBrains Mono
+  #   cjk_fallback: [Microsoft YaHei UI, Microsoft YaHei, PingFang SC]
+  #   ui_size: 13
+  #   mono_size: 13
+  #   line_height: 1.25
+  #   ligatures: true
+
+# ---------------------------------------------------------------------------
+# workspace：GUI 布局持久化（侧栏 / 底部命令栏 / 默认终端 / 打开会话）
+# ---------------------------------------------------------------------------
 workspace:
+  # 启动时是否恢复上次侧栏/底栏尺寸；false 时保留默认终端与打开会话列表
   restore_layout: true
+  # 左侧 Profile 栏宽度（180–480）
   sidebar_width: 240
+  # 侧栏是否收起；默认 true（默认收起）
+  # sidebar_collapsed: true
+  # 底部命令栏高度（96–320）与隐藏/折叠状态
+  # bottom_bar_height: 152
+  # bottom_bar_hidden: false
+  # 默认终端 Profile id：启动自动打开，顶部 + 也新建它（缺省回退 local-default）
+  # default_profile: local-default
+  # 当前打开的会话 Profile 列表（按标签顺序；重启后附着/重连恢复）
+  # open_profiles: [local-default]
+
+# ---------------------------------------------------------------------------
+# 旧状态栏字段（保留解析，不再渲染；新界面由标签/会话状态表达）
+# ---------------------------------------------------------------------------
 status_bar:
   fields: [profile, session_state, transport, shell, cwd]
+
+# ---------------------------------------------------------------------------
+# logging：调试日志、会话录制与正则高亮（详见 docs/13-logging.md）
+# ---------------------------------------------------------------------------
 logging:
+  # 调试日志级别：trace | debug | info | warn | error
   level: info
-"#,
+  # 是否把终端输入写入会话日志（默认 false；可能记录交互输入的密码，慎重开启）
+  # terminal_input: false
+  # 是否记录环境变量（默认 false）
+  # environment: false
+  # 时间戳时区：local | utc
+  # timezone: local
+  # 调试日志（Core/CLI/GUI/MCP Server 自身日志）；默认开启、每日轮转
+  # app:
+  #   enabled: true
+  #   # 不写时使用 <数据根>/logs；可写绝对路径、~/... 或相对数据根的路径
+  #   # dir: logs/app
+  #   format: text            # text | jsonl
+  #   rotation:
+  #     schedule: daily       # hourly | daily | weekly | none
+  #     max_size_mb: 20
+  #     max_files: 10
+  #     max_age_days: 14
+  #     compress: false
+  # 会话/终端日志：默认关闭；开启可能记录敏感输出，界面/文档会提示风险
+  # sessions:
+  #   enabled: false
+  #   # 不写时使用 <数据根>/logs/sessions
+  #   # dir: logs/sessions
+  #   format: raw             # raw | text | jsonl
+  #   timestamps: true
+  #   rotation:
+  #     schedule: daily
+  #     max_size_mb: 50
+  #     max_files: 20
+  #     max_age_days: 30
+  #     compress: false
+  # 正则高亮规则（终端输出 / 日志视图）；非法正则报诊断但不影响其它规则
+  # highlights:
+  #   - id: errors
+  #     pattern: '(?i)\b(ERROR|FATAL|panic)\b'
+  #     scope: terminal_output     # terminal_output | app_log | both
+  #     style: { fg: '#FF6B6B', bold: true }
+  #     priority: 100
+
+# ---------------------------------------------------------------------------
+# 快捷键（可选）：覆盖内置默认键位；动作名见 docs/04 §5 与 keymap.rs
+# ---------------------------------------------------------------------------
+# keymap:
+#   preset: default
+#   bindings:
+#     - action: profile.open
+#       keys: Ctrl+Shift+P
+#     - action: terminal.copy
+#       keys: Alt+C
+
+# ---------------------------------------------------------------------------
+# 对外 MCP Server（可选；详情见 docs/08-mcp-server.md）
+# ---------------------------------------------------------------------------
+# mcp_server:
+#   enabled: true
+#   transports: [stdio]                 # stdio | streamable-http
+#   http:
+#     bind: 127.0.0.1:8787              # 默认仅 loopback；非 loopback 必须配置 token
+#     auth:
+#       token_secret: secret://mcp/server/token
+#   permissions:
+#     default: allow                    # allow | deny
+#     tools:
+#       allow: []                       # 非空时仅允许列出的工具
+#       deny: []                        # 永远拒绝，优先级高于 allow；密钥读取硬禁止
+
+# ---------------------------------------------------------------------------
+# 插件启用与显式授权（可选；默认关闭、默认拒绝；详情见 docs/15-plugin-sdk.md）
+# ---------------------------------------------------------------------------
+# plugins:
+#   entries:
+#     com.example.notifier:
+#       enabled: true
+#       operations: [session.list, session.read, hooks.subscribe]
+#       events: [session.opened, session.state_changed]
+"##,
     ),
     (
         "local-default.yaml",
         r#"
+# ============================================================================
+# Dotterm Terminal Profile — 本地 Shell（自动识别，kind: terminal）
+# ============================================================================
+# 用途：使用系统默认 Shell 打开本地终端；适合作为通用默认 Profile。
+# 最小必填：schema_version、id、kind: terminal、connection.type: local
+# 常用示例：
+#   - 指定 PowerShell 7：preset: pwsh，args: ["-NoLogo"]
+#   - 指定 Git Bash：preset: git-bash；Bash：preset: bash
+#   - 覆盖工作目录：connection.cwd: ~/projects
+# 安全提醒：connection.env 会继承给 Shell 子进程，不要在其中写密码/Token 明文；
+#           敏感值请使用 secret:// 引用或系统环境变量。
+# 文档：docs/04-profile-spec.md §6.1、§7
+# ============================================================================
 schema_version: 1
 id: local-default
 kind: terminal
 name: Local Shell (Auto)
+
+# ---------------------------------------------------------------------------
+# connection：本地 Shell 连接
+# ---------------------------------------------------------------------------
 connection:
   type: local
+  # Shell 模板：auto（默认，系统默认）| powershell | pwsh | cmd |
+  #             bash | zsh | fish | git-bash
+  # 也可改用 program + args 显式指定可执行文件与参数。
   shell:
     preset: auto
+
+# ---------------------------------------------------------------------------
+# terminal：终端公共配置
+# ---------------------------------------------------------------------------
 terminal:
+  # 滚动历史行数上限（默认 10000；受单会话约 12 MiB 内存预算约束）
   scrollback_lines: 10000
+  # 终端编码（默认 utf-8）
   encoding: utf-8
 "#,
     ),
     (
         "windows-pwsh.yaml",
         r#"
+# ============================================================================
+# Dotterm Terminal Profile — PowerShell 7（kind: terminal）
+# ============================================================================
+# 用途：使用 pwsh（PowerShell 7）打开本地终端；适合作为 Windows 主力 Shell。
+# 最小必填：schema_version、id、kind: terminal、connection.type: local
+# 常用示例：
+#   - 不加载配置文件：args: ["-NoLogo", "-NoProfile"]
+#   - 指定初始目录：connection.cwd: ~/projects
+# 安全提醒：环境变量会传给 Shell，不要写密码/Token 明文。
+# 文档：docs/04-profile-spec.md §6.1、§7
+# ============================================================================
 schema_version: 1
 id: windows-pwsh
 kind: terminal
 name: PowerShell 7
+
+# ---------------------------------------------------------------------------
+# connection：本地 Shell 选择 PowerShell 7
+# ---------------------------------------------------------------------------
 connection:
   type: local
   shell:
+    # Shell 模板：pwsh（PowerShell 7）
     preset: pwsh
+    # 启动参数
     args: ["-NoLogo"]
+
+# ---------------------------------------------------------------------------
+# terminal：终端公共配置
+# ---------------------------------------------------------------------------
 terminal:
+  # 滚动历史行数上限（默认 10000；受单会话约 12 MiB 内存预算约束）
   scrollback_lines: 10000
 "#,
     ),
     (
         "git-bash.yaml",
         r#"
+# ============================================================================
+# Dotterm Terminal Profile — Git Bash（kind: terminal）
+# ============================================================================
+# 用途：在 Windows 上打开 Git for Windows 自带的 Bash（MSYS2）。
+# 最小必填：schema_version、id、kind: terminal、connection.type: local
+# 常用示例：
+#   - 无登录启动：args: ["--login", "-i"]
+#   - 初始目录：connection.cwd: ~/projects
+# 安全提醒：不要在此写密码/Token；敏感值使用 secret:// 或系统环境变量。
+# 文档：docs/04-profile-spec.md §6.1
+# ============================================================================
 schema_version: 1
 id: git-bash
 kind: terminal
 name: Git Bash
+
+# ---------------------------------------------------------------------------
+# connection：本地 Shell 选择 Git Bash
+# ---------------------------------------------------------------------------
 connection:
   type: local
   shell:
+    # Shell 模板：git-bash（自动定位 Git Bash）
     preset: git-bash
+
+# ---------------------------------------------------------------------------
+# terminal：终端公共配置
+# ---------------------------------------------------------------------------
 terminal:
+  # 滚动历史行数上限（默认 10000；受单会话约 12 MiB 内存预算约束）
   scrollback_lines: 10000
 "#,
     ),
     (
         "local-bash.yaml",
         r#"
+# ============================================================================
+# Dotterm Terminal Profile — Bash（kind: terminal）
+# ============================================================================
+# 用途：在 POSIX / WSL 主机或已安装 Bash 的 Windows 上打开 Bash。
+# 最小必填：schema_version、id、kind: terminal、connection.type: local
+# 常用示例：
+#   - 登录 Shell：args: ["-l"]
+#   - 初始目录：connection.cwd: ~/projects
+# 安全提醒：不要在此写密码/Token；敏感值使用 secret:// 或系统环境变量。
+# 文档：docs/04-profile-spec.md §6.1
+# ============================================================================
 schema_version: 1
 id: local-bash
 kind: terminal
 name: Bash
+
+# ---------------------------------------------------------------------------
+# connection：本地 Shell 选择 Bash
+# ---------------------------------------------------------------------------
 connection:
   type: local
   shell:
+    # Shell 模板：bash（自动定位 Bash）
     preset: bash
+
+# ---------------------------------------------------------------------------
+# terminal：终端公共配置
+# ---------------------------------------------------------------------------
 terminal:
+  # 滚动历史行数上限（默认 10000；受单会话约 12 MiB 内存预算约束）
   scrollback_lines: 10000
 "#,
     ),
     (
         "graphite-dark.yaml",
         r##"
+# ============================================================================
+# Dotterm Theme Profile — Graphite Dark（kind: theme）
+# ============================================================================
+# 用途：深色内置主题；可被 global.app.theme 或 Profile appearance.theme 引用。
+# 最小必填：schema_version、id、kind: theme、name、tokens、ansi
+# 常用示例：
+#   - 派生主题：extends: [graphite-dark] 后覆盖需要的 token / ansi / icons
+#   - 只覆盖部分颜色：tokens 与 ansi 沿 extends 链深合并
+# 说明：
+#   - tokens 为 29 个语义 UI/语法 Token；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
+#   - ansi 为终端 16 色板（black..bright_white）
+#   - 可选 icons 图标调色板：shell.git_bash / shell.ssh / icon.foreground 等
+# 文档：docs/09-theme-design.md §2、docs/04-profile-spec.md §11
+# ============================================================================
 schema_version: 1
 id: graphite-dark
 kind: theme
 name: Graphite Dark
+
+# ---------------------------------------------------------------------------
+# extends（可选）：继承其它主题 Profile，子主题覆盖同名 key
+# ---------------------------------------------------------------------------
+# extends: []
+
+# ---------------------------------------------------------------------------
+# tokens：语义 Token（背景 / 文本 / 边框 / 强调 / 状态 / 语法高亮）
+# ---------------------------------------------------------------------------
 tokens:
+  # 背景与表面
   bg.canvas: "#0D0D0D"
   bg.surface: "#121212"
+  # 文本
   text.primary: "#D6D6D6"
+  # 强调
   accent.primary: "#3794FF"
+
+# ---------------------------------------------------------------------------
+# ansi：终端 16 色板（black / red / green / ... / bright_white）
+# ---------------------------------------------------------------------------
 ansi:
   black: "#3B4252"
   red: "#BF616A"
   green: "#A3BE8C"
+
+# ---------------------------------------------------------------------------
+# icons（可选）：Shell/Profile 徽标调色板；缺失项回退内置默认
+# ---------------------------------------------------------------------------
+# icons:
+#   shell.git_bash: "#E24329"
+#   shell.ssh: "#2F855A"
+#   icon.foreground: "#E6E8EB"
 "##,
     ),
     (
         "paper-light.yaml",
         r##"
+# ============================================================================
+# Dotterm Theme Profile — Paper Light（kind: theme）
+# ============================================================================
+# 用途：浅色内置主题；可被 global.app.theme 或 Profile appearance.theme 引用。
+# 最小必填：schema_version、id、kind: theme、name、tokens、ansi
+# 常用示例：
+#   - 派生主题：extends: [paper-light] 后覆盖需要的 token / ansi / icons
+#   - 只覆盖部分颜色：tokens 与 ansi 沿 extends 链深合并
+# 说明：
+#   - tokens 为 29 个语义 UI/语法 Token；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
+#   - ansi 为终端 16 色板（black..bright_white）
+#   - 可选 icons 图标调色板：shell.git_bash / shell.ssh / icon.foreground 等
+# 文档：docs/09-theme-design.md §2、docs/04-profile-spec.md §11
+# ============================================================================
 schema_version: 1
 id: paper-light
 kind: theme
 name: Paper Light
+
+# ---------------------------------------------------------------------------
+# extends（可选）：继承其它主题 Profile，子主题覆盖同名 key
+# ---------------------------------------------------------------------------
+# extends: []
+
+# ---------------------------------------------------------------------------
+# tokens：语义 Token（背景 / 文本 / 边框 / 强调 / 状态 / 语法高亮）
+# ---------------------------------------------------------------------------
 tokens:
+  # 背景与表面
   bg.canvas: "#FAFAFA"
   bg.surface: "#F0F0F0"
+  # 文本
   text.primary: "#1A1A1A"
+  # 强调
   accent.primary: "#3B6FE0"
+
+# ---------------------------------------------------------------------------
+# ansi：终端 16 色板（black / red / green / ... / bright_white）
+# ---------------------------------------------------------------------------
 ansi:
   black: "#3B4252"
   red: "#BF616A"
   green: "#A3BE8C"
+
+# ---------------------------------------------------------------------------
+# icons（可选）：Shell/Profile 徽标调色板；缺失项回退内置默认
+# ---------------------------------------------------------------------------
+# icons:
+#   shell.git_bash: "#E24329"
+#   shell.ssh: "#2F855A"
+#   icon.foreground: "#1A1A1A"
 "##,
     ),
     (
         "mcp-default.yaml",
         r#"
+# ============================================================================
+# 旧 kind: mcp Profile（已废弃，仅为兼容保留）
+# ============================================================================
+# 用途：仅用于兼容历史 `kind: mcp` / `mcp.servers` 配置；不再提供新功能。
+# 最小必填：schema_version、id、kind: mcp
+# 常用示例：新配置请改用 kind: global 的 mcp_server 段（见 docs/08-mcp-server.md）。
+# 说明：旧设计用于声明外部 MCP Client 服务器；现产品为 MCP Server，配置统一在
+#       kind: global 的 mcp_server 段。新配置不要使用本文件。
+# 文档：docs/04-profile-spec.md §12
+# ============================================================================
 schema_version: 1
 id: mcp-default
 kind: mcp
 name: MCP (default)
+
+# ---------------------------------------------------------------------------
+# mcp：旧版客户端服务器列表（不再产生新功能）
+# ---------------------------------------------------------------------------
 mcp:
+  # 是否启用旧 MCP Client 配置（保留解析）
   enabled: true
+  # 外部服务器引用列表（已废弃，后续版本移除）
   servers: []
 "#,
     ),
@@ -256,9 +577,7 @@ impl ProfileStore {
     /// Create a store with built-in, user, project and optional extra directories.
     pub fn new(extra_dirs: Vec<PathBuf>) -> Self {
         let mut dirs = Vec::new();
-        if let Some(home) = dirs_home() {
-            dirs.push((home.join(USER_PROFILES_DIR), ProfileScope::User));
-        }
+        dirs.push((dotterm_paths::profiles_dir(), ProfileScope::User));
         dirs.push((PathBuf::from(PROJECT_PROFILES_DIR), ProfileScope::Project));
         for dir in extra_dirs {
             dirs.push((dir, ProfileScope::Extra));
@@ -813,9 +1132,10 @@ impl Drop for WatcherHandle {
     }
 }
 
-/// User Profile directory (`~/.config/dotterm/profiles`), used by imports.
+/// User Profile directory (`<data-root>/profiles`), used by imports and the
+/// GUI "open profiles folder" action (docs/14 §4).
 pub fn user_profiles_dir() -> Option<PathBuf> {
-    dirs_home().map(|home| home.join(USER_PROFILES_DIR))
+    Some(dotterm_paths::profiles_dir())
 }
 
 /// Ids of built-in Profiles (imported user Profiles must not shadow them).
@@ -833,12 +1153,6 @@ pub fn builtin_profile_ids() -> Vec<String> {
             })
         })
         .collect()
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), StoreError> {
@@ -1472,6 +1786,65 @@ quick_commands:
         assert!(!is_valid_custom_icon_name("../evil"));
         assert!(!is_valid_custom_icon_name("a/b"));
         assert!(!is_valid_custom_icon_name(&"x".repeat(65)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn builtin_templates_are_commented_and_validate() {
+        for (filename, content) in BUILTIN_PROFILES {
+            assert!(
+                content.contains("# ============================================================================"),
+                "builtin {filename} must have a man-style header"
+            );
+            assert!(content.contains("# 用途"), "builtin {filename} missing purpose section");
+            assert!(
+                content.contains("# 最小必填") || content.contains("# 最小必填："),
+                "builtin {filename} missing minimal-required section"
+            );
+            assert!(content.contains("# 文档："), "builtin {filename} missing docs link");
+            let parsed = dotterm_profile::parse::parse(content, Format::Yaml, filename)
+                .unwrap_or_else(|e| panic!("builtin {filename} failed to parse: {e:?}"));
+            let (_, diagnostics) = validate_value(
+                &parsed.value,
+                &parsed.spans,
+                filename,
+                &dotterm_profile::SemanticContext::default(),
+            );
+            let errors: Vec<_> = diagnostics
+                .iter()
+                .filter(|d| d.severity == "error")
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "builtin {filename} has validation errors: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn save_preserves_comments_and_formatting_verbatim() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("commented.yaml");
+        let original = "# ============================================================================\n# man header comment\n# ============================================================================\nschema_version: 1\nid: commented\nkind: terminal\nname: Before # inline comment\n# section comment\nconnection:\n  type: local # connection comment\n  shell:\n    preset: auto\n";
+        fs::write(&path, original).unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        assert_eq!(store.read_document("commented").unwrap().revision, 1);
+        let updated = original.replace("name: Before", "name: After");
+        let rev = store.save("commented", 1, &updated).unwrap();
+        assert_eq!(rev, 2);
+        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
+        assert_eq!(store.read_document("commented").unwrap().content, updated);
+        // Comments are still there in the stored document.
+        let content = store.read_document("commented").unwrap().content;
+        for comment in [
+            "# man header comment",
+            "# section comment",
+            "# inline comment",
+            "# connection comment",
+        ] {
+            assert!(content.contains(comment), "missing {comment} in saved content");
+        }
         let _ = fs::remove_dir_all(dir);
     }
 

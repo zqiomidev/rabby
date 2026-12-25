@@ -7,7 +7,7 @@
 //! fields they want to change; context defaults (app vs. session) are applied
 //! by [`resolve_with_defaults`](RotationConfig::resolve_with_defaults).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -428,56 +428,20 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Platform default log directory (docs/13 §3):
-/// - Windows: `%LOCALAPPDATA%\dotterm\logs`
-/// - macOS: `~/Library/Logs/dotterm`
-/// - Linux: `$XDG_STATE_HOME/dotterm/logs` or `~/.local/state/dotterm/logs`
+/// Default log directory: `<data-root>/logs` (docs/13 §3, docs/14 §4).
+///
+/// The shared [`dotterm_paths`] resolver chooses the data root: explicit
+/// `DOTTERM_DATA_DIR`, portable `<install-root>/data` for writable installs,
+/// or the per-user data directory (Windows `%LOCALAPPDATA%\dotterm`, macOS
+/// `~/Library/Application Support/dotterm`, Linux `$XDG_DATA_HOME/dotterm`).
 pub fn default_log_root() -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-            return PathBuf::from(local).join("dotterm").join("logs");
-        }
-        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-            return PathBuf::from(profile)
-                .join("AppData")
-                .join("Local")
-                .join("dotterm")
-                .join("logs");
-        }
-        std::env::temp_dir().join("dotterm").join("logs")
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Library")
-            .join("Logs")
-            .join("dotterm")
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-            return PathBuf::from(xdg).join("dotterm").join("logs");
-        }
-        home_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join(".local")
-            .join("state")
-            .join("dotterm")
-            .join("logs")
-    }
-    #[cfg(not(any(windows, unix, target_os = "macos")))]
-    {
-        std::env::temp_dir().join("dotterm").join("logs")
-    }
+    dotterm_paths::logs_dir()
 }
 
 /// Base data directory used to anchor relative log directories
-/// (parent of [`default_log_root`]; e.g. `%LOCALAPPDATA%\dotterm`).
+/// (`<data-root>`; e.g. `<install-root>/data` or `%LOCALAPPDATA%\dotterm`).
 pub fn default_base_dir() -> PathBuf {
-    let root = default_log_root();
-    root.parent().map(Path::to_path_buf).unwrap_or(root)
+    dotterm_paths::data_root()
 }
 
 fn is_var_start(c: char) -> bool {

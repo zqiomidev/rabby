@@ -56,11 +56,11 @@ target/release/dotterm.exe mcp --profile local-default
 bash scripts/packaging/package-windows.sh
 ```
 
-安装布局：`dotterm-gui.exe`（根目录，桌面快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。详见 [docs/14-naming-and-packaging.md](docs/14-naming-and-packaging.md)。
+安装布局：`dotterm-gui.exe`（根目录，桌面快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。安装目录可写时运行数据放在 `<安装根>/data/{profiles,logs,state,plugins}`（便携布局，安装包带 `.portable` 标记）；只读安装目录（如 Program Files）自动回退用户数据目录（Windows `%LOCALAPPDATA%\dotterm`）。详见 [docs/14-naming-and-packaging.md](docs/14-naming-and-packaging.md)。
 
 ## 配置与文档
 
-默认用户 Profile 目录：`~/.config/dotterm/profiles`（项目级 `.dotterm/profiles`），仅支持 YAML。
+默认用户 Profile 目录：`<数据根>/profiles`（便携安装为 `<安装根>/data/profiles`；安装目录不可写时为 `%LOCALAPPDATA%\dotterm\profiles` 等用户数据目录；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均带 man 风格中文注释（用途/最小必填/示例/安全提醒/字段默认值）。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时复制迁移（不覆盖已有文件、不删除旧目录）。
 
 - [docs/00-document-matrix.md](docs/00-document-matrix.md)：设计文档入口与阅读顺序
 - [docs/02-architecture.md](docs/02-architecture.md)：架构、进程边界、IPC 与性能

@@ -23,7 +23,24 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
+if [ -z "${BIN_DIR:-}" ]; then
+  BIN_DIR="$ROOT/target/debug"
+  if [ -f "$ROOT/.cargo/config.toml" ]; then
+    TARGET_ROOT="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/.cargo/config.toml" | head -n 1)"
+    if [ -n "$TARGET_ROOT" ]; then
+      case "$TARGET_ROOT" in
+        /*|[A-Za-z]:[\\/]*) ;;
+        *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
+      esac
+      BIN_DIR="$TARGET_ROOT/debug"
+    fi
+  fi
+  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+    for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
+      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+    done
+  fi
+fi
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
@@ -57,7 +74,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/pt-mcp-e2e.XXXXXX")"
 PROFILES="$TMP/profiles"
 HOME_DIR="$TMP/home"
 WORK_DIR="$TMP/work"
-mkdir -p "$PROFILES" "$HOME_DIR" "$WORK_DIR"
+DATA_DIR="$TMP/data"
+mkdir -p "$PROFILES" "$HOME_DIR" "$WORK_DIR" "$DATA_DIR"
 SOCKET="pt-mcp-e2e-$$-$RANDOM"
 CORE_PID=""
 
@@ -76,7 +94,11 @@ trap cleanup EXIT
 
 PROFILE_DIR_NATIVE="$(to_native "$PROFILES")"
 WORK_DIR_NATIVE="$(to_native "$WORK_DIR")"
+DATA_NATIVE="$(to_native "$DATA_DIR")"
 CLI_NATIVE="$(to_native "$CLI")"
+# Isolate the shared data layout (profiles/logs/state/plugins) for Core and the
+# MCP Server / CLI processes started by the cargo tests.
+export DOTTERM_DATA_DIR="$DATA_NATIVE"
 
 if [ "$IS_WINDOWS" = "1" ]; then
   LOCAL_SHELL_YAML="  shell:

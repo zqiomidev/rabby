@@ -13,7 +13,24 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
+if [ -z "${BIN_DIR:-}" ]; then
+  BIN_DIR="$ROOT/target/debug"
+  if [ -f "$ROOT/.cargo/config.toml" ]; then
+    TARGET_ROOT="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/.cargo/config.toml" | head -n 1)"
+    if [ -n "$TARGET_ROOT" ]; then
+      case "$TARGET_ROOT" in
+        /*|[A-Za-z]:[\\/]*) ;;
+        *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
+      esac
+      BIN_DIR="$TARGET_ROOT/debug"
+    fi
+  fi
+  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+    for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
+      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+    done
+  fi
+fi
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
@@ -37,7 +54,8 @@ to_native() {
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/dt-plugin-e2e.XXXXXX")"
 HOME_DIR="$TMP/home"
 PLUGINS="$TMP/plugins"
-mkdir -p "$HOME_DIR/.config/dotterm/profiles" "$PLUGINS"
+DATA_DIR="$TMP/data"
+mkdir -p "$HOME_DIR" "$PLUGINS" "$DATA_DIR"
 cp -R "$ROOT/examples/plugins/hello-plugin" "$PLUGINS/hello-plugin"
 # Example defaults to the PowerShell entry on Windows; on POSIX point at the .sh wrapper.
 if [ "$IS_WINDOWS" = "0" ]; then
@@ -49,6 +67,10 @@ CORE_PID=""
 CORE_NATIVE="$(to_native "$CORE")"
 HOME_NATIVE="$(to_native "$HOME_DIR")"
 PLUGINS_NATIVE="$(to_native "$PLUGINS")"
+DATA_NATIVE="$(to_native "$DATA_DIR")"
+# Isolate the shared data layout (profiles/logs/state/plugins) for the CLI and
+# Core processes launched by this script.
+export DOTTERM_DATA_DIR="$DATA_NATIVE"
 CLI_OUT=""
 CLI_RC=0
 CHECKS=0
@@ -121,11 +143,16 @@ run_cli plugin enable com.dotterm.example.hello \
 expect_rc 0 "plugin enable exits 0"
 expect_out '"enabled": true' "enable writes entry"
 expect_out '"session.read"' "granted operations persisted"
-GLOBAL_YAML="$HOME_DIR/.config/dotterm/profiles/global.yaml"
+GLOBAL_YAML="$DATA_DIR/profiles/global.yaml"
 if [ -f "$GLOBAL_YAML" ] && grep -q "com.dotterm.example.hello:" "$GLOBAL_YAML"; then
   pass "user global.yaml contains plugins entry"
 else
   fail "user global.yaml missing plugins entry"
+fi
+if grep -q "Dotterm Global Profile" "$GLOBAL_YAML" && grep -q "# 安全提醒" "$GLOBAL_YAML"; then
+  pass "plugin enable preserved built-in global.yaml man-style comments"
+else
+  fail "plugin enable dropped built-in global.yaml comments"
 fi
 
 # 4. Start Core with the isolated plugin directory.

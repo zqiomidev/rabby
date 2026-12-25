@@ -38,11 +38,11 @@
 - **归档命名**：`<prefix>.<timestamp>[.<seq>].log`；归档如启用压缩使用 `.log.gz`（体积大时可选），不阻塞主流程。
 - **活跃文件**：写入当前活跃文件；轮转时关闭旧文件 → 重命名归档 → 新建活跃文件；崩溃恢复时忽略损坏的半写临时文件。
 - **并发安全**：同一进程内串行 writer；多进程（Core/GUI/CLI/MCP Server 分别写调试日志）各写独立前缀文件，不共享同一活跃文件。
-- **默认路径**：
-  - Windows：`%LOCALAPPDATA%\dotterm\logs\`
-  - macOS：`~/Library/Logs/dotterm/`
-  - Linux：`$XDG_STATE_HOME/dotterm/logs/`（缺省 `~/.local/state/dotterm/logs/`）
-  - 会话日志默认在 `logs/sessions/`，按 Profile/session 前缀区分：`<profile_id>-<session_id>.<timestamp>.log`。
+- **默认路径**（统一数据根见 docs/14 §4）：
+  - 所有平台默认日志根：`<data-root>/logs`。`<data-root>` 解析顺序：`DOTTERM_DATA_DIR` → 便携 `<安装根>/data`（安装目录可写或存在 `.portable`）→ 每用户数据目录（Windows `%LOCALAPPDATA%\dotterm`、macOS `~/Library/Application Support/dotterm`、Linux `$XDG_DATA_HOME/dotterm` 或 `~/.local/share/dotterm`）。
+  - 可用 `DOTTERM_LOG_DIR` 或 `global.logging.app.dir` 覆盖调试日志目录；相对 `logging.*.dir` 锚定到 `<data-root>`。
+  - 会话日志默认在 `<data-root>/logs/sessions/`，按 Profile/session 前缀区分：`<profile_id>-<session_id>.<timestamp>.log`。
+  - 旧版用户目录 `~/.config/dotterm` 中的 Profile/插件会在首次启动时复制迁移；历史日志不迁移、保留原处。
 
 ## 4. Profile 配置（`global.logging` 与 `runtime.logging`）
 

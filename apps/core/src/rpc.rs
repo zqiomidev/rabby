@@ -291,9 +291,10 @@ pub struct CoreState {
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
-    /// Optional runtime-state persistence (docs/04 §10 `runtime.restore`
-    /// foundation). Disabled unless a `--state-dir` / env state directory is
-    /// configured, so Core never writes undeclared state files.
+    /// Runtime-state persistence (docs/04 §10 `runtime.restore` foundation).
+    /// Core startup attaches it using `--state-dir` / `DOTTERM_STATE_DIR` or
+    /// the default `<data-root>/state` directory (docs/14 §4); unit tests can
+    /// leave it `None` for an in-memory CoreState.
     pub runtime_state: Option<Arc<RuntimeStateStore>>,
     /// Suppresses per-event persistence once graceful shutdown has captured the
     /// final session set (so `close_all` does not overwrite it with an empty list).

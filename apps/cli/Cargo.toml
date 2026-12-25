@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 dotterm-core-client = { path = "../../crates/core-client" }
 dotterm-mcp-server = { path = "../mcp-server" }
+dotterm-paths.workspace = true
 dotterm-ipc.workspace = true
 dotterm-profile.workspace = true
 dotterm-profile-store.workspace = true

@@ -700,6 +700,8 @@ fn run_plugin_toggle(
     operations: Vec<String>,
     events: Vec<String>,
 ) -> Result<(), ClientError> {
+    // Local edits must not miss data migrated from the legacy `~/.config/dotterm`.
+    let _ = dotterm_paths::migrate_legacy_data();
     let path = user_global_profile_path()?;
     let content = read_global_profile_text(&path)?;
     let ops = if enabled && !operations.is_empty() {
@@ -898,7 +900,16 @@ pub fn migrate_schema_version_text(text: &str, target: u32) -> Option<String> {
             } else {
                 ""
             };
-            Some(format!("{indent}schema_version: {target}{ending}"))
+            let rest = trimmed
+                .trim_end_matches(['\r', '\n'])
+                .trim_start_matches("schema_version:");
+            let comment = trailing_yaml_comment(rest);
+            let suffix = if comment.is_empty() {
+                String::new()
+            } else {
+                format!(" {comment}")
+            };
+            Some(format!("{indent}schema_version: {target}{suffix}{ending}"))
         } else {
             None
         };
@@ -908,6 +919,87 @@ pub fn migrate_schema_version_text(text: &str, target: u32) -> Option<String> {
         }
     }
     None
+}
+
+/// Trailing YAML comment (`# ...`) on a single line, outside quotes. Returns an
+/// empty string when there is no comment.
+fn trailing_yaml_comment(raw: &str) -> &str {
+    let bytes = raw.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_double = true,
+            b'\'' => in_single = true,
+            b'#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
+                return raw[idx..].trim_end();
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// Rewrite the top-level `id` field of YAML text line-by-line, preserving all
+/// comments, formatting and unrelated lines (used by `profile import --id`).
+/// When the document has no `id` line, inserts one after `schema_version:`
+/// (or at the top), again without re-serializing the document.
+pub fn rewrite_profile_id_text(text: &str, new_id: &str) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let mut insert_after: Option<usize> = None;
+    for (idx, line) in lines.iter_mut().enumerate() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if indent != 0 {
+            continue;
+        }
+        let content = trimmed.trim_end_matches(['\r', '\n']);
+        if content.starts_with("id:") {
+            let ending = if line.ends_with("\r\n") {
+                "\r\n"
+            } else if line.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            let rest = &content["id:".len()..];
+            let comment = trailing_yaml_comment(rest);
+            let suffix = if comment.is_empty() {
+                String::new()
+            } else {
+                format!(" {comment}")
+            };
+            *line = format!("id: {new_id}{suffix}{ending}");
+            return lines.concat();
+        }
+        if content.starts_with("schema_version:") && insert_after.is_none() {
+            insert_after = Some(idx);
+        }
+    }
+    let insert_at = insert_after.map(|idx| idx + 1).unwrap_or(0);
+    if insert_at > 0 && !lines[insert_at - 1].ends_with('\n') {
+        lines[insert_at - 1].push_str(newline);
+    }
+    lines.insert(insert_at, format!("id: {new_id}{newline}"));
+    lines.concat()
 }
 
 fn run_profile_migrate(
@@ -1132,9 +1224,9 @@ fn prepare_import(
         ));
     }
     let content = if id_changed {
-        serde_yaml::to_string(&value).map_err(|e| {
-            ClientError::new("import_failed", format!("cannot serialize YAML: {e}"))
-        })?
+        // Line-based rewrite keeps man-style comments and formatting intact
+        // (re-serializing through serde_yaml would drop every comment).
+        rewrite_profile_id_text(text, &id)
     } else {
         text.to_string()
     };
@@ -1189,6 +1281,8 @@ fn import_profile_into(
 }
 
 fn run_profile_import(args: ImportArgs) -> Result<(), ClientError> {
+    // First import on an upgraded install: copy legacy user Profiles before writing.
+    let _ = dotterm_paths::migrate_legacy_data();
     let text = std::fs::read_to_string(&args.file).map_err(|e| {
         ClientError::new(
             "io_error",
@@ -2080,6 +2174,34 @@ mod tests {
         assert!(migrate_schema_version_text("id: x\n", 1).is_none());
         // TOML syntax is no longer rewritten (YAML-only).
         assert!(migrate_schema_version_text("schema_version = 0\nid = \"old\"\n", 1).is_none());
+        // Comments and the rest of the document survive the line-based rewrite.
+        let commented = "# man header\nschema_version: 0 # keep schema comment\nid: old # keep id comment\nkind: terminal\n# tail\n";
+        let out = migrate_schema_version_text(commented, 1).unwrap();
+        assert!(out.contains("# man header"));
+        assert!(out.contains("schema_version: 1 # keep schema comment"));
+        assert!(out.contains("id: old # keep id comment"));
+        assert!(out.contains("# tail"));
+    }
+
+    #[test]
+    fn rewrite_profile_id_text_preserves_comments_and_formatting() {
+        let commented = "# man header\nschema_version: 1\nid: demo # keep id comment\nkind: terminal\nname: Demo\n# tail comment\n";
+        let out = rewrite_profile_id_text(commented, "renamed");
+        assert!(out.contains("# man header"), "{out}");
+        assert!(out.contains("id: renamed # keep id comment"), "{out}");
+        assert!(out.contains("# tail comment"), "{out}");
+        assert!(!out.contains("id: demo"));
+        assert!(!out.contains("\n\n"), "blank lines should not be introduced: {out}");
+        let reparsed = dotterm_profile::parse::parse(&out, dotterm_profile::Format::Yaml, "x.yaml").unwrap();
+        assert_eq!(reparsed.value["id"], "renamed");
+
+        // Missing id: insert after schema_version without dropping comments.
+        let no_id = "# header\nschema_version: 1 # schema\nkind: terminal\nname: No Id\n";
+        let out = rewrite_profile_id_text(no_id, "given");
+        assert!(out.contains("# header"));
+        assert!(out.contains("schema_version: 1 # schema\nid: given\nkind: terminal"), "{out}");
+        let reparsed = dotterm_profile::parse::parse(&out, dotterm_profile::Format::Yaml, "x.yaml").unwrap();
+        assert_eq!(reparsed.value["id"], "given");
     }
 
     #[test]
@@ -2095,6 +2217,14 @@ mod tests {
         let overridden = prepare_import(src, text, Some("renamed")).unwrap();
         assert_eq!(overridden.id, "renamed");
         assert!(overridden.content.contains("id: renamed"));
+        assert!(!overridden.content.contains("id: demo"));
+
+        // Comments in the imported source file survive `--id` rewriting.
+        let commented = "# man header\nschema_version: 1 # schema\nid: demo # id comment\nkind: terminal\nname: Demo\n# footer\n";
+        let overridden = prepare_import(src, commented, Some("renamed")).unwrap();
+        assert!(overridden.content.contains("# man header"), "{}", overridden.content);
+        assert!(overridden.content.contains("id: renamed # id comment"), "{}", overridden.content);
+        assert!(overridden.content.contains("# footer"), "{}", overridden.content);
         assert!(!overridden.content.contains("id: demo"));
 
         // `.yml` inputs are accepted and normalised to the yaml format.

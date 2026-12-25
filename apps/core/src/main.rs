@@ -80,8 +80,7 @@ struct Args {
     /// Additional plugin directory to search (repeatable; also DOTTERM_PLUGIN_DIRS)
     #[arg(long = "plugin-dir", value_name = "DIR")]
     plugin_dirs: Vec<PathBuf>,
-    /// Enables atomic runtime-state persistence in this directory (default:
-    /// DOTTERM_STATE_DIR; disabled when unset)
+    /// Runtime-state directory (default: DOTTERM_STATE_DIR or <data-root>/state)
     #[arg(long = "state-dir", value_name = "DIR")]
     state_dir: Option<PathBuf>,
     /// On startup, re-open sessions recorded in the runtime-state file whose
@@ -111,6 +110,12 @@ async fn main() -> Result<()> {
     let socket_name = resolve_socket_name(args.socket.as_deref());
     let _lock_file = acquire_single_instance_lock(&socket_name)?;
 
+    // Resolve the shared data layout (docs/14 §4), create the standard
+    // subdirectories and copy legacy `~/.config/dotterm/{profiles,plugins}`
+    // once before Profile discovery so existing users keep their data.
+    let ensured_layout = dotterm_paths::ensure_data_dirs();
+    let migration = dotterm_paths::migrate_legacy_data();
+
     // Profile store must exist before logging init so `global.logging` can
     // configure the app (debug) log (docs/13 §4.1). Defaults apply when the
     // global Profile has no logging section.
@@ -125,17 +130,39 @@ async fn main() -> Result<()> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| args.log_level.clone());
     let _logging_guard = init_core_logging(&global_logging, filter);
+    match &ensured_layout {
+        Ok(layout) => info!(
+            data_root = %layout.root.display(),
+            kind = ?layout.kind,
+            "data layout resolved"
+        ),
+        Err(e) => warn!(error = %e, "failed to create data directories"),
+    }
+    if migration.profiles_copied > 0 || migration.plugins_copied > 0 {
+        info!(
+            profiles = migration.profiles_copied,
+            plugins = migration.plugins_copied,
+            "migrated legacy user data into the data root"
+        );
+    }
+    for err in &migration.errors {
+        warn!(error = %err, "legacy data migration reported an issue");
+    }
 
     let supervisor = Arc::new(SessionSupervisor::new());
     let (events, _) = broadcast::channel::<Event>(1024);
-    let state_dir = args.state_dir.clone().or_else(|| {
-        std::env::var_os("DOTTERM_STATE_DIR")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    });
-    let runtime_state = state_dir.map(|dir| {
-        info!(state_dir = %dir.display(), "runtime state persistence enabled");
-        Arc::new(RuntimeStateStore::new(dir))
+    let state_dir = args
+        .state_dir
+        .clone()
+        .or_else(|| {
+            std::env::var_os("DOTTERM_STATE_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(dotterm_paths::state_dir);
+    let runtime_state = Some({
+        info!(state_dir = %state_dir.display(), "runtime state persistence enabled");
+        Arc::new(RuntimeStateStore::new(state_dir))
     });
     let data_plane_shm = matches!(args.data_plane, DataPlaneArg::Shm)
         || std::env::var("DOTTERM_DATA_PLANE")
@@ -171,17 +198,13 @@ async fn main() -> Result<()> {
     state.start_event_forwarders(watch_rx);
 
     if args.restore_sessions {
-        if state.runtime_state.is_some() {
-            let summary = state.restore_from_state_store().await;
-            info!(
-                restored = summary.restored,
-                skipped = summary.skipped,
-                failed = summary.failed,
-                "runtime.restore pass complete"
-            );
-        } else {
-            warn!("--restore-sessions ignored: no --state-dir or DOTTERM_STATE_DIR configured");
-        }
+        let summary = state.restore_from_state_store().await;
+        info!(
+            restored = summary.restored,
+            skipped = summary.skipped,
+            failed = summary.failed,
+            "runtime.restore pass complete"
+        );
     }
 
     let listener = IpcListener::bind(&socket_name).await?;
