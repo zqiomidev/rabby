@@ -46,7 +46,7 @@
   Seconds to sample Core-only idle (default 30; 0 skips).
 
 .PARAMETER SessionCount
-  Maximum concurrent local sessions for scaling (default 10; 20 is accepted).
+  Maximum concurrent local sessions for scaling (default 20; 1/5/10/20 are sampled when possible).
 
 .PARAMETER OpenCloseIterations
   Iterations for the open/close leak check (default 30).
@@ -72,7 +72,7 @@ param(
     [switch]$SkipMillion,
     [int]$IdleSeconds = 60,
     [int]$CoreIdleSeconds = 30,
-    [int]$SessionCount = 10,
+    [int]$SessionCount = 20,
     [int]$OpenCloseIterations = 30,
     [string]$JsonOut = '',
     [switch]$KeepTemp
@@ -278,14 +278,72 @@ if (-not $script:StripTool) {
 # ---------------------------------------------------------------------------
 # Result collection
 # ---------------------------------------------------------------------------
+function Round2([double]$value) { return [math]::Round($value, 2) }
+
+function Get-CimSafe([string]$Class, [string]$Property) {
+    try {
+        $v = (Get-CimInstance -ClassName $Class -ErrorAction Stop | Select-Object -First 1).$Property
+        if ($null -ne $v) { return [string]$v }
+    } catch { }
+    try {
+        $v = (Get-WmiObject -Class $Class -ErrorAction Stop | Select-Object -First 1).$Property
+        if ($null -ne $v) { return [string]$v }
+    } catch { }
+    return ''
+}
+
+$cpuName = Get-CimSafe 'Win32_Processor' 'Name'
+$totalRamBytes = 0
+try {
+    $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1
+    if ($cs) { $totalRamBytes = [int64]$cs.TotalPhysicalMemory }
+} catch { }
+$rustcInfo = ''
+try { $rustcInfo = (& rustc -vV 2>$null | Out-String).Trim() } catch { }
+$rustcVersion = ''
+$targetTriple = ''
+foreach ($line in ($rustcInfo -split "`r?`n")) {
+    if ($line -match '^rustc (.+)$') { $rustcVersion = $Matches[1] }
+    if ($line -match '^host: (.+)$') { $targetTriple = $Matches[1] }
+}
+$gitCommit = ''
+try {
+    Push-Location $script:Root
+    $gitCommit = (& git rev-parse --short HEAD 2>$null | Out-String).Trim()
+} catch { } finally { Pop-Location }
+$buildNotes = if ($Configuration -eq 'debug') {
+    'dev profile (unoptimized, debuginfo; GPUI crates opt-level=2 per Cargo.toml); timings are for regression comparison only'
+} else {
+    'release profile (default Cargo.toml: opt-level=3, debug=false, no LTO, no strip)'
+}
+
 $script:Results = [ordered]@{
     environment = [ordered]@{
         timestamp_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         configuration = $Configuration
+        build_notes = $buildNotes
         bin_dir = $script:BinDir
         os = [System.Environment]::OSVersion.VersionString
+        os_arch = $env:PROCESSOR_ARCHITECTURE
+        cpu_name = $cpuName
         logical_processors = [System.Environment]::ProcessorCount
+        total_memory_gb = Round2 ($totalRamBytes / 1GB)
+        rustc = $rustcVersion
+        target_triple = $targetTriple
+        git_commit = $gitCommit
         powershell = $PSVersionTable.PSVersion.ToString()
+        session_shell = 'cmd.exe /Q'
+        scrollback_lines = 10000
+    }
+    method = [ordered]@{
+        cpu_unit = 'percent of one logical core (delta process CPU seconds / wall seconds * 100); >100% means multiple threads'
+        sampler_interval_ms = 200
+        cpu_source = 'System.Diagnostics.Process.TotalProcessorTime sampled every 200 ms'
+        memory_source = 'WorkingSet64 / PrivateMemorySize64 sampled every 200 ms; peak_working_set from Process.PeakWorkingSet64'
+        throughput = 'CLI sends one command that types a pre-generated 100k/1M line file in cmd.exe; completion detected by session.wait marker; elapsed includes CLI wait polling'
+        multi_session = 'each session is an idle local cmd.exe /Q; delta measured against Core baseline before opening sessions'
+        open_close = 'repeated session open (CLI) + close of an idle local session; memory sampled after settle'
+        gui_idle = 'dotterm-gui.exe launched with isolated HOME and DOTTERM_SOCKET pointing at this Core; default profile session opened by GUI'
     }
     idle = [ordered]@{}
     input_echo = [ordered]@{}
@@ -296,8 +354,6 @@ $script:Results = [ordered]@{
     release_size = [ordered]@{}
     limitations = @()
 }
-
-function Round2([double]$value) { return [math]::Round($value, 2) }
 
 function Get-ProcMem([int[]]$ProcessIds) {
     $rows = @()
@@ -316,7 +372,9 @@ function Get-ProcMem([int[]]$ProcessIds) {
 
 function Get-CoreMem {
     $rows = @(Get-ProcMem @($script:CorePid))
-    if ($rows.Count -eq 0) { return $null }
+    if ($rows.Count -eq 0) {
+        throw "Core process $($script:CorePid) is no longer running (unexpected exit)"
+    }
     return $rows[0]
 }
 
