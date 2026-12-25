@@ -822,6 +822,7 @@ try {
             if (Test-Path $dbgPath) { $entry.debug_mb = Round2 ((Get-Item $dbgPath).Length / 1MB); $entry.debug_bytes = (Get-Item $dbgPath).Length }
             $sizes[$name] = $entry
         }
+        $script:Results.release_size.binaries = $sizes
         foreach ($name in $sizes.Keys) {
             $e = $sizes[$name]
             $relTxt = if ($e.Contains('release_mb')) { "$($e.release_mb) MiB" } else { 'n/a' }
