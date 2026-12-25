@@ -182,7 +182,10 @@ GUI **不持有**：
 - 持有/管理 IPC 连接；适配器只负责协议转换：
   - CLI：argv → operation；
   - MCP Server：tool call → operation；
-  - 两者固定各自的 `source`（`cli` / `mcp`），不接受调用方伪造。
+  - 外部 SDK（`dotterm-sdk`，docs/15）：稳定 DTO/选项 → operation，固定 `source=sdk`；
+  - 各适配器固定各自的 `source`（`cli` / `mcp` / `sdk` / `plugin`），不接受调用方伪造。
+
+- 版本/能力协商：`system.hello` 保持 v1 线格式；SDK 在 Core 声明 `sdk.handshake` 能力后发送 `system.negotiate` 报告客户端版本与目标协议版本，不匹配返回 `unsupported_protocol_version`。新增操作/事件必须登记 capability 并在客户端发送前门控。未知事件名由 IPC 宽松解码保留（`LenientFrame`），旧严格路径不受影响。
 
 - GUI 可继续使用 `ipc` + `protocol`（或复用 core-client 的只读/操作封装），但不得依赖适配器 crate。
 
@@ -200,7 +203,8 @@ GUI **不持有**：
   crates/
     protocol/          # IPC DTO、RPC、事件、版本、能力协商
     ipc/               # interprocess 封装、帧编解码、连接管理
-    core-client/       # 共享操作层：CLI/MCP 共用的参数校验、操作、错误、结果
+    core-client/       # 共享操作层：CLI/MCP/SDK 共用的参数校验、操作、错误、结果
+    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅（docs/15）
     profile/           # Profile 模型、Schema、解析、继承、校验
     profile-store/     # 文件发现、watch、原子保存、revision
     session/           # Session Supervisor、状态机、重连
@@ -230,6 +234,8 @@ GUI **不持有**：
 - `session` 依赖 `profile`、`protocol` 和适配器 trait，不依赖具体 SSH/PTY 实现。
 
 - `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块。
+
+- `sdk`（`dotterm-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
 
 - `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`（可选复用 core-client），但不能依赖 `adapter-*`。
 
@@ -353,7 +359,8 @@ GUI **不持有**：
 
 | 方法 | 说明 |
 | --- | --- |
-| `system.hello` | 协议版本、能力、客户端信息 |
+| `system.hello` | 协议版本、能力、客户端信息（v1 线格式不变） |
+| `system.negotiate` | 能力门控（`sdk.handshake`）的版本/客户端版本协商；不兼容协议版本返回 `unsupported_protocol_version` |
 | `system.status` | Core 状态、版本、运行时间 |
 | `profile.list` | Profile 摘要列表 |
 | `profile.read` | 原始文本、revision、来源 |
@@ -377,7 +384,7 @@ GUI **不持有**：
 
 - 同一 canonical operation 在 CLI 与 MCP 上参数名（snake_case）、类型、默认值、校验、结果结构与错误码完全一致；CLI flag 仅做 kebab-case 映射。
 
-- `source` 由适配器固定填写（CLI=`cli`、MCP=`mcp`、GUI=`gui`），不接受外部伪造，保证审计可信。
+- `source` 由适配器固定填写（CLI=`cli`、MCP=`mcp`、SDK=`sdk`、GUI=`gui`、插件=`plugin`），不接受外部伪造，保证审计可信。
 
 - 输入统一经 Core 的会话路由、权限校验与审计日志，GUI 不持有自由命令草稿。
 
@@ -385,7 +392,7 @@ GUI **不持有**：
 
 - 所有输入携带 `session_id` 与目标（`active` / `all-splits` / 指定 ID）。Core 维护当前聚焦会话：新打开会话自动聚焦；`session.focus` 可设置/查询；`target=active`（以及 MCP/CLI 省略 `session_id` 时）路由到聚焦会话；关闭聚焦会话自动回退到剩余已连接/存在会话；最后关闭后焦点清空。GUI 活动标签切换时同步 Core 焦点，CLI `session focus`/`session list` 与 MCP `session_focus`/`session_list` 共用同一状态。
 
-- **后台/非聚焦模式（`background`）**：CLI 全局 `--background`、MCP Server `--background`（服务端默认）与各工具 `background` 参数（`session_open` / `session_input` / `command_run` / `session_snapshot` / `session_wait` / `session_resize` / `session_close`）、`core-client` 参数结构共用同一语义，默认 `false` 保持兼容。`background=true` 时：`session.open` 创建会话但不修改 Core focused session、不切换 GUI 活动标签/输入焦点（GUI 收到 `sessionCreated` 仅后台加标签，不激活）；`session.input`/`command.run`/只读查询/输出工具按设计本就不修改焦点，并保证不触发 GUI 切页或系统焦点变化；显式 `session_focus` 始终按用户调用生效（不受 background 影响）。`source` 仍由适配器固定，不可伪造。CLI/MCP 参数解析、结果与错误码完全一致；MCP `session_open background=true` 也不覆盖本 MCP Server 本地默认会话。
+- **后台/非聚焦模式（`background`）**：CLI 全局 `--background`、MCP Server `--background`（服务端默认）与各工具 `background` 参数（`session_open` / `session_input` / `command_run` / `session_snapshot` / `session_wait` / `session_resize` / `session_close`）、`core-client` 参数结构、SDK `background(true)` 选项共用同一语义，默认 `false` 保持兼容（SDK 调用前要求 `session.background` capability）。`background=true` 时：`session.open` 创建会话但不修改 Core focused session、不切换 GUI 活动标签/输入焦点（GUI 收到 `sessionCreated` 仅后台加标签，不激活）；`session.input`/`command.run`/只读查询/输出工具按设计本就不修改焦点，并保证不触发 GUI 切页或系统焦点变化；显式 `session_focus` 始终按用户调用生效（不受 background 影响）。`source` 仍由适配器固定，不可伪造。CLI/MCP 参数解析、结果与错误码完全一致；MCP `session_open background=true` 也不覆盖本 MCP Server 本地默认会话。
 
 - MCP Tool 权限（allow/deny/default、密钥硬禁止）与 HTTP Token 认证见 `08-mcp-server.md`。
 
@@ -401,6 +408,8 @@ GUI **不持有**：
 | `terminal.titleChanged` | OSC 标题变化 |
 | `terminal.bell` | 铃声 |
 | `core.shutdown` | Core 即将退出 |
+
+事件/错误码沿革遵循 `docs/15` 兼容性契约：只增不删、未知字段忽略；未知事件名由 IPC 宽松解码保留（`LenientFrame::UnknownEvent`），SDK 映射为 `Event::Unknown { name, raw }`（GUI 仍使用严格解码，后续可迁移）；未知错误码原样保留为字符串。
 
 ### 5.5 并发与背压
 

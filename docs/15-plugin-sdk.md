@@ -1,6 +1,6 @@
-# 外部 SDK、插件与 Hook 设计（草案）
+# 外部 SDK、插件与 Hook 设计
 
-> 状态：设计定稿 + 实现中（v0.2，2026-12-25）：Phase 0/1（协议加固与 `dotterm-sdk`）与 Phase 2/3（插件 Manifest/Host 与观察型 Hook）并行实现中；§6.4 为 2026-12-25 拍板的 v1 精选能力面。用于固定兼容性契约与边界，避免后续推翻。
+> 状态：**Phase 0（协议兼容性加固）与 Phase 1（外部 SDK `dotterm-sdk`）已实现**；Phase 2 插件 Manifest/Host 与 Phase 3 观察型 Hook 实现中（2026-12-25）；§6.4 为 2026-12-25 拍板的 v1 精选能力面。用于固定兼容性契约与边界，避免后续推翻。
 >
 > 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[04-profile-spec.md](04-profile-spec.md)、[08-mcp-server.md](08-mcp-server.md)、[09-theme-design.md](09-theme-design.md)。
 
@@ -43,10 +43,10 @@ External program / Script / MCP Host / GUI
                 └── Plugin Host（可选，外部进程生命周期管理）
 ```
 
-- **公共 SDK（`dotterm-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节。
-- **共享操作层（`core-client`）**：继续保持 CLI / MCP / SDK / GUI 的统一行为来源；SDK 不重复实现参数校验、等待、快照文本化等逻辑。
-- **Core**：继续持有唯一状态；新增 `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（由 SDK/Plugin Host 固定填写，不可由调用方伪造）。
-- **插件**：独立进程，通过 SDK 连接 Core；Core 不在自身进程中执行插件代码。
+- **公共 SDK（`dotterm-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节（已实现，见 `crates/sdk`）。
+- **共享操作层（`core-client`）**：继续保持 CLI / MCP / SDK / GUI 的统一行为来源；SDK 不重复实现参数校验、等待、快照文本化等逻辑。`dotterm-sdk` 仅依赖 `dotterm-core-client` + `dotterm-protocol`（不依赖 `apps/*`、GPUI、适配器）。
+- **Core**：继续持有唯一状态；已新增 `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（`sdk`/`plugin`，由 SDK/Plugin Host 固定填写，不可由调用方伪造）。
+- **插件**：独立进程，通过 SDK 连接 Core；Core 不在自身进程中执行插件代码（Phase 2）。
 
 现有 `crates/protocol` + `crates/ipc`（长度前缀 UTF-8 JSON、本地 named pipe / Unix socket）继续作为控制面传输；不引入二进制协议替换控制面，性能优化继续按 `docs/02 §5.6` 的可选共享内存数据面门槛推进。
 
@@ -62,21 +62,22 @@ External program / Script / MCP Host / GUI
 | Wire Protocol | `protocol_version`（当前 `1`）+ `capabilities: Vec<String>` | 当前主版本内只做**向后兼容增量**；破坏性变更升主版本 |
 | 插件 Manifest | `schema_version`（当前 `1`）+ `api_version`（目标 SDK API 主版本） | 新字段必须可选且有默认值；未知字段/未知贡献类型默认忽略并给出诊断 |
 
-- SDK 主版本与 wire protocol 主版本不强制相等；SDK 通过适配器兼容多个受支持的 protocol 主版本。
-- `system.hello` 返回：`protocol_version`、`capabilities`（如 `session.focus`、`session.background`、`hooks.subscribe`、`plugins.manifest-v1`）、Core 版本；SDK 在调用新能力前必须先检查 capability。
-- 新 SDK 连接旧 Core：缺失 capability 时返回结构化错误 `unsupported_capability`，**不要发送旧 Core 无法解析的新请求/枚举**。
+- SDK 主版本与 wire protocol 主版本不强制相等；SDK 通过适配器兼容多个受支持的 protocol 主版本（当前实现支持 protocol `1`）。
+- `system.hello` 返回 `protocol_version`、`capabilities` 与 Core 版本（Core 版本同时由握手流程中的 `system.status.version` 取得）。已登记能力包括 `sdk.handshake`、`sdk.source`、`session.focus`、`session.background`、`session.reconnect`、`session.subscribe`、`session.visible` 等；SDK 在调用新能力前必须先检查 capability。
+- 版本/能力协商扩展 `system.negotiate`（能力 `sdk.handshake`，保留 `system.hello` 的 v1 线格式不变）：SDK 先发送 `system.hello`，仅当能力列表包含 `sdk.handshake` 时才发送 `system.negotiate { client_name, client_source, client_version, protocol_version, capabilities }`；Core 返回同一 `Response::Hello` 信封，或对不支持的 `protocol_version` 返回结构化错误 `unsupported_protocol_version`。旧 Core 永远不会收到无法解析的新方法。
+- 新 SDK 连接旧 Core：缺失 capability 时返回结构化错误 `unsupported_capability`，**不要发送旧 Core 无法解析的新请求/枚举**（例如 `background=true` 需要 `session.background`，事件/会话订阅需要 `session.subscribe`，重连需要 `session.reconnect`）。
 - 旧 SDK 连接新 Core：新 Core 保持旧请求/响应/事件语义；只忽略不认识的新字段，不改变既有字段含义。
 
 ### 3.2 明文兼容规则（不可违反）
 
 1. **只增不删**：不删除已有字段、方法、事件、错误码；不修改已有字段类型/单位/枚举语义。
 2. **字段默认可选**：新字段必须 `#[serde(default)]` / 可选；客户端与 Core 必须容忍未知字段。
-3. **事件向前兼容**：SDK 对未知事件名、未知事件字段不崩溃、不中断连接；转成 `Event::Unknown { name, raw }` 或忽略；事件消费方按 `event` 名称匹配。
+3. **事件向前兼容**：SDK 对未知事件名、未知事件字段不崩溃、不中断连接；转成 `Event::Unknown { name, raw }`（`raw` 为原始 `data` 载荷）；事件消费方按 `event` 名称匹配。IPC 提供宽松解码路径（`dotterm_ipc::LenientFrame` / `read_frame_lenient_*`），严格解码保留给尚未迁移的客户端（如 GUI 当前仍使用严格解码）。
 4. **枚举扩张**：错误码/枚举值只增不减；SDK 对未知 code 返回 `ErrorCode::Other(String)`，不 panic。
 5. **能力门控**：新增操作/事件必须登记 capability；在发送前门控。
 6. **弃用策略**：字段/方法标记 deprecated 后至少保留 2 个 SDK minor 版本；在文档与 `system.hello` capabilities 中可查询；不静默移除。
 7. **协议编码固定**：长度前缀 `u32 LE` + UTF-8 JSON；统一使用现有命名约定（方法/结果/事件名 camelCase，字段 snake_case；新协议字段不得混用命名风格）。
-8. **兼容测试**：CI 必须包含 golden JSON 夹具与至少“上一 minor SDK × 当前 Core”“当前 SDK × 上一 minor Core”的兼容矩阵；任何破坏性修改必须升主版本并在文档说明迁移。
+8. **兼容测试**：CI/本地提供 golden JSON 夹具（`crates/protocol/tests/fixtures/`）与离线兼容矩阵（`scripts/e2e/run-compat-matrix.sh`、SDK fake-Core 集成测试模拟旧 Core 能力集）；任何破坏性修改必须升主版本并在文档说明迁移。
 
 ### 3.3 SDK API 稳定性
 
@@ -94,38 +95,52 @@ crate：`crates/sdk`，包名 `dotterm-sdk`，依赖 `dotterm-core-client`、`do
 
 | 模块 | 内容 |
 | --- | --- |
-| `client` | `Client`、`ClientOptions`、连接/重连/超时/版本握手、`system()` |
-| `ops` | 会话/Profile/命令操作：与 canonical operation 对应 |
-| `events` | 事件订阅、过滤器、`Event` 枚举/未知事件 |
-| `plugin` | 插件 Manifest、`plugin.hello`、权限声明、贡献声明（后续实现） |
-| `hooks` | Hook 事件订阅/过滤/回调（后续实现） |
-| `types` / `error` | 稳定 DTO、SessionId/ProfileId、错误码 |
+| `client` | `Client`、`ClientOptions`、`RetryPolicy`、`Handshake`、连接/超时/能力门控版本握手、`system()/profiles()/sessions()/commands()/events()` |
+| `ops` | `SystemOps` / `ProfileOps` / `SessionOps` / `CommandOps` 与会话选项；对应 canonical operation |
+| `events` | `Events` / `EventFilter` / `Event` / `Subscription` / `SessionSubscription`、有界队列 `Lagged`、未知事件 `Event::Unknown` |
+| `plugin` | 插件 Manifest、`plugin.hello`、权限声明、贡献声明（Phase 2，后续实现） |
+| `hooks` | Hook 事件订阅/过滤/回调（Phase 3，后续实现） |
+| `types` / `error` | 稳定 DTO、`SessionId`/`ProfileId`、`ErrorCode`/`SdkError` |
 
-### 4.2 连接与操作示例（目标 API，未实现）
+> 当前 Phase 1 以 Tokio 异步 `Client` 为主 API（文档示例）；阻塞门面列为后续可选特性（不改变主 API 稳定性）。`Debug` 对输入/终端内容/快照等敏感字段脱敏；SDK 不提供任何 secret/keychain 读取或解析 API。
+
+### 4.2 连接与操作示例（已实现 API）
 
 ```rust
-use dotterm_sdk::{Client, ClientOptions, SessionOpenOptions};
+use dotterm_sdk::{Client, ClientOptions, Event, SessionOpenOptions, SessionState};
 
 #[tokio::main]
 async fn main() -> Result<(), dotterm_sdk::SdkError> {
+    // 默认不启动 Core；Core 不可用返回 core_unavailable（与 MCP 一致）。
     let client = Client::connect(ClientOptions::default()).await?;
+    println!(
+        "core {} protocol {}",
+        client.handshake().core_version,
+        client.handshake().protocol_version
+    );
 
-    // 普通客户端来源固定为 Sdk，不能由调用方伪造
+    // 来源固定为 sdk，不能由调用方伪造；background 不改变 Core 焦点/GUI 标签。
     let session = client
         .sessions()
-        .open("dev-server", SessionOpenOptions::default())
+        .open("dev-server", SessionOpenOptions::default().background(true))
         .await?;
 
-    client.sessions().input(&session.id, "echo READY\n").await?;
-    let snapshot = client.sessions().snapshot(&session.id).await?;
+    // 文本输入默认追加 CR（与 CLI/MCP 一致）；需要原始字节用 input_with + SessionInput::bytes。
+    client.sessions().input(&session.session_id, "echo READY").await?;
+    let snapshot = client.sessions().snapshot(&session.session_id).await?;
     println!("{}", snapshot.text);
 
-    // 事件订阅（非阻塞）
-    let mut sub = client.events().subscribe().await?;
+    // 事件订阅（独立连接 + 有界队列，非阻塞 Core）
+    let mut sub = client.events().subscribe_all().await?;
     while let Some(event) = sub.next().await {
         match event? {
-            dotterm_sdk::Event::SessionClosed { session_id, .. } => break,
-            dotterm_sdk::Event::Unknown { name, .. } => eprintln!("ignored event {name}"),
+            Event::SessionStateChanged { session_id, state }
+                if session_id == session.session_id && state == SessionState::Closed =>
+            {
+                break;
+            }
+            Event::Unknown { name, .. } => eprintln!("ignored event {name}"),
+            Event::Lagged { dropped } => eprintln!("dropped {dropped} events; refreshing snapshot"),
             _ => {}
         }
     }
@@ -135,32 +150,36 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 操作面遵循“单一操作目录”原则，与 CLI/MCP 一致的语义至少包括：
 
-- `system.status` / `system.metrics`（受权限控制）
-- `profile.list/show/validate/save`（不提供 secret 解析）
+- `system.status` / `system.metrics`
+- `profile.list/show/validate/save`（不提供 secret 解析；Profile 内容只含 `secret://` 引用）
 - `session.open/list/close/focus/reconnect`
-- `session.input/resize/snapshot/wait/subscribe`
+- `session.input/resize/snapshot/wait/subscribe`（`subscribe` 返回初始 snapshot + 会话事件订阅）
 - `command.run`
-- 后台非聚焦语义：会话操作默认接受显式 `session_id`；`background: true`（或等价 builder 选项）不改变 Core focused session、GUI 标签与焦点。
+- 后台非聚焦语义：会话操作默认接受显式 `session_id`；选项 `background(true)` 不改变 Core focused session、GUI 标签与焦点，且需要 `session.background` capability。
+- 另见示例程序：`crates/sdk/examples/quickstart.rs`（`cargo run -p dotterm-sdk --example quickstart -- <profile-id>`）。
 
 ### 4.3 错误与并发
 
-- 错误结构：`{ code, message, details?, retryable? }`；同一 code 语义与 CLI/MCP 一致（见 `docs/08 §5.4.5`）。
-- 每个客户端单连接复用；所有请求带超时并可取消；`Subscription` 是有界队列，溢出返回 `Lagged`/`Dropped` 语义并允许重新订阅/取快照，不阻塞 Core。
-- SDK 不做自动重试写操作（避免重复输入）；只对显式幂等读取/重连提供可选重试策略。
+- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/08 §5.4.5`），未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`）。`retryable` 仅表示瞬时传输类错误，SDK 不会因此自动重试写操作。
+- 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`，理由是需要传统 CLI/桌面嵌入式调用方时显式选择）。
+- 事件队列：`Subscription` 为有界队列；消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
+- 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait`、`Client::connect` 握手）与 `session.reconnect` 可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`command.run`）永不自动重试，避免重复输入。
+- 当前限制：阻塞客户端门面、Phase 2 插件 Host/Manifest、Phase 3 Hook 订阅尚未实现；GUI 的 IPC 解码仍为严格路径（未知事件容错目前覆盖 IPC 宽松路径、CLI 事件流与 SDK）。
 
-## 5. 协议增量（Design Draft）
+## 5. 协议增量
 
-以下为后续实现时的目标增量，全部登记在 protocol capabilities 中，不改变现有请求语义。
+已登记的向后兼容增量（不改变现有请求语义）：
 
-| 能力 | 请求/事件 | 说明 |
-| --- | --- | --- |
-| `sdk.source` | `ClientSource` 增加 `Sdk` / `Plugin` | 来源由 SDK/Plugin Host 固定写入，审计不可伪造 |
-| `session.background` | `SessionOpen`/`SessionInput`/`CommandRun` 等增加可选 `background: bool`（默认 false） | 与 CLI/MCP 后台模式共用 core-client 语义，不切换焦点/GUI |
-| `plugins.manifest-v1` | `PluginHello` / `PluginStatus` / `PluginList`（内部管理用） | 插件身份、manifest 摘要、权限与状态；不在 Core 内加载插件代码 |
-| `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::Hook` | 只读观察型 Hook；按事件名/会话/Profile 过滤 |
-| `session.reconnect` | `SessionReconnect` | 与 GUI 重连按钮、CLI/MCP 共用 Core 操作 |
+| 能力 | 请求/事件 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| `sdk.source` | `ClientSource` 增加 `Sdk` / `Plugin` | 已实现 | 来源由 SDK/Plugin Host 固定写入，审计不可伪造 |
+| `sdk.handshake` | `SystemNegotiate`（返回 `Hello`） | 已实现 | 能力门控版本/客户端版本协商；不支持协议版本返回 `unsupported_protocol_version`；旧 Core 不会收到未知方法 |
+| `session.background` | `SessionOpen` 等可选 `background: bool`（默认 false） | 已实现 | 与 CLI/MCP 后台模式共用 core-client 语义，不切换焦点/GUI；SDK 调用前校验该能力 |
+| `session.focus` / `session.reconnect` / `session.subscribe` | 既有请求 | 已实现 | SDK 调用前按 capability 门控，并复用 core-client 语义 |
+| `plugins.manifest-v1` | `PluginHello` / `PluginStatus` / `PluginList`（内部管理用） | Phase 2 | 插件身份、manifest 摘要、权限与状态；不在 Core 内加载插件代码 |
+| `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::Hook` | Phase 3 | 只读观察型 Hook；按事件名/会话/Profile 过滤 |
 
-事件信封目标字段：
+事件信封目标字段（Phase 3 Hook 计划；当前 SDK 事件为协议事件 + `Event::Unknown { name, raw }` + `Event::Lagged { dropped }`）：
 
 ```json
 {
@@ -300,7 +319,7 @@ v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥�
 - **失败隔离**：插件发送/连接失败仅记录审计与状态，不阻塞 Core；后续 `hook.before_*` 拦截型 Hook 必须单独 capability、显式超时与 fail-open 策略（非关键路径不等待、绝不阻塞终端 I/O 和 GUI）。
 - **可观测**：Core 记录 Hook 订阅数、投递成功/丢弃/失败计数（不含事件载荷/秘密），CLI `core metrics` 或日志可查。
 
-### 7.3 目标 API 示例（后续）
+### 7.3 目标 API 示例（Phase 3，尚未实现）
 
 ```rust
 use dotterm_sdk::{hook, HookEvent, HookFilter};
@@ -340,39 +359,42 @@ while let Some(event) = hooks.next().await {
 
 ## 9. 实现阶段与验收
 
-### Phase 0：协议兼容性加固（实现 SDK 前）
+### Phase 0：协议兼容性加固（实现 SDK 前）— 已完成
 
-- `system.hello` 能力列表与版本协商测试；
-- 未知字段/未知事件/未知错误码容错；SDK 侧统一错误映射；
-- `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源；
-- 兼容性测试夹具与新旧版本矩阵脚本。
+- [x] `system.hello` 能力列表与版本协商测试；新增能力门控 `system.negotiate`（`sdk.handshake`）与 `unsupported_protocol_version` 错误。
+- [x] 未知字段/未知事件/未知错误码容错；IPC 宽松解码（`LenientFrame`）与 `read_event_sync`/事件流跳过未知事件；SDK 侧统一 `ErrorCode` 映射（未知 → `Other`）。
+- [x] `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（`sdk`/`plugin`），贯穿 `system.hello` / `system.negotiate` / `session.input` / `command.run` 与测试。
+- [x] 兼容性测试夹具（`crates/protocol/tests/fixtures/`）与离线矩阵脚本（`scripts/e2e/run-compat-matrix.sh`）。
 
-### Phase 1：外部 SDK（`dotterm-sdk`）
+### Phase 1：外部 SDK（`dotterm-sdk`）— 已完成（异步主 API）
 
-- 封装连接、system、profile、session、command 操作与事件订阅；
-- 阻塞/异步客户端可选特征（Rust 主 API 保持稳定）；
-- 文档示例、错误码表与集成测试（与 Core/CLI/MCP 行为一致性对照）；
-- 至少一个示例外部程序（非插件）验证可直接调用 Core。
+- [x] 封装连接、超时、版本握手/能力门控，以及 `system.*` / `profile.*` / `session.*` / `command.run` 操作与事件订阅；全部复用 `core-client` 语义，来源固定 `sdk`。
+- [x] 事件订阅有界队列、`Event::Lagged { dropped }`、未知事件 `Event::Unknown { name, raw }`；`session.subscribe` 返回初始 snapshot + 会话事件订阅。
+- [x] `SdkError { code, message, details?, retryable? }`；写操作不自动重试，幂等读/重连按 `RetryPolicy` 可选重试。
+- [x] 文档示例、错误码表与 fake-Core 集成测试（`crates/sdk/tests/integration.rs`）；真实独立 Core e2e（`scripts/e2e/run-sdk-e2e.sh`）。
+- [x] 可直接运行的示例外部程序：`crates/sdk/examples/quickstart.rs`。
+- [x] 秘密/敏感内容 `Debug` 脱敏与测试（输入、快照、终端事件；Profile 仅返回 `secret://` 引用）；SDK 不提供任何密钥读取入口。
+- [ ] 阻塞客户端门面（作为后续可选特性；不影响异步主 API 稳定性）。
 
-### Phase 2：插件 Manifest 与 Host
+### Phase 2：插件 Manifest 与 Host — 未实现
 
-- `plugin.yaml` 解析/校验/诊断、插件目录发现、启用/权限模型；
-- Plugin Host 启动/停止/重启、`plugin.hello`、审计与状态；
-- 数据类贡献（Profile/快速命令/主题图标包）优先，UI 扩展保持声明式。
+- [ ] `plugin.yaml` 解析/校验/诊断、插件目录发现、启用/权限模型；
+- [ ] Plugin Host 启动/停止/重启、`plugin.hello`、审计与状态；
+- [ ] 数据类贡献（Profile/快速命令/主题图标包）优先，UI 扩展保持声明式。
 
-### Phase 3：Hook 事件体系
+### Phase 3：Hook 事件体系 — 未实现
 
-- 观察型 Hook 订阅（session/profile/command 基础事件）；过滤、有界队列、丢弃通知、防循环；
-- 高频输入输出 Hook 的显式授权、合并/背压；
-- 后续再评估拦截型 Hook（`before_*`）单独协议与安全评审。
+- [ ] 观察型 Hook 订阅（session/profile/command 基础事件）；过滤、有界队列、丢弃通知、防循环；
+- [ ] 高频输入输出 Hook 的显式授权、合并/背压；
+- [ ] 后续再评估拦截型 Hook（`before_*`）单独协议与安全评审。
 
 ### 验收标准
 
-- 新旧 SDK/Core 组合兼容矩阵全部通过；
-- SDK/CLI/MCP 同一操作结果与错误码一致；
-- 插件崩溃/超时/Hook 慢消费不影响终端输入输出与 Core 存活；
-- 破坏性变更零发生（仅主版本允许）；所有公开 API 变更记录在文档；
-- 秘密扫描测试：SDK/插件/Hook/日志/错误响应不出现秘密值。
+- [x] 新旧 SDK/Core 组合兼容矩阵：当前 SDK × 旧能力集（无 `sdk.handshake`/`session.background`）由 `crates/sdk/tests/integration.rs` 覆盖；旧 v1 线格式/未知字段/未知错误码由 `golden_compat`/`lenient_golden` 覆盖（`scripts/e2e/run-compat-matrix.sh`）。
+- [x] SDK/CLI/MCP 同一操作结果与错误码一致：SDK 复用 `dotterm-core-client` 参数/校验/DTO/错误码，不一致逻辑不在 SDK 重复实现。
+- [ ] 插件崩溃/超时/Hook 慢消费不影响终端输入输出与 Core 存活（Phase 2/3 验收；SDK 事件队列溢出已保证不阻塞 Core 且有 `Lagged` 语义）。
+- [x] 破坏性变更零发生：本轮仅新增 `ClientSource` 变体、`Request::SystemNegotiate`、`system.negotiate` 与能力名；既有 v1 请求/响应/事件线格式保持不变。
+- [x] 秘密扫描测试：SDK 输入/快照/事件/错误/Debug 不出现秘密值；不提供密钥读取 API。
 
 ## 10. 待定问题
 

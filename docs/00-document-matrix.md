@@ -27,7 +27,7 @@
 | 12 | 调研来源 | 一手资料与事实依据 | 评审者 | 已定稿 |
 | 13 | 日志记录与高亮 | 时间戳/轮转、日志分类、正则高亮规则 | 后端、GUI、测试 | 设计稿（低优先级） |
 | 14 | 命名与安装布局 | Dotterm 品牌、crate/二进制命名、安装目录与 PATH | 全员 | 已拍板 |
-| 15 | 外部 SDK、插件与 Hook | 稳定 SDK 契约、插件 Manifest/权限、Hook 事件与兼容性 | 架构、后端、插件作者 | 设计草案 |
+| 15 | 外部 SDK、插件与 Hook | 稳定 SDK 契约、插件 Manifest/权限、Hook 事件与兼容性 | 架构、后端、插件作者 | 已实现 Phase 0/1（SDK），Phase 2/3 设计稿 |
 | 16 | 国际化（i18n） | locale 资源、解析优先级、热切换、错误码与翻译边界 | GUI、测试 | 已实现 |
 
 ## 3. 推荐阅读顺序
@@ -72,6 +72,7 @@
 | 秘密 | OS Keychain；Profile 只保存 `secret://` 引用 |
 | IPC | `interprocess` 本地 socket；长度前缀 + UTF-8 JSON 起步，保留二进制协议演进空间 |
 | 主题 | 语义 Token + ANSI 调色板；主题本身是 Profile |
+| 外部 SDK | `crates/sdk`（`dotterm-sdk`）：基于 `core-client` 的稳定异步 Rust SDK；固定来源 `sdk`/`plugin`；能力门控版本协商；插件 Host 与 Hook 为 Phase 2/3（docs/15） |
 | 许可证 | 首选 Apache-2.0/MIT；避免在未决策前复制 Zed GPL 代码 |
 
 ## 5. 尚未钉死的实现细节
