@@ -3922,6 +3922,91 @@ mod tests {
         assert_eq!(details["key_type"], "ssh-ed25519");
         assert_eq!(details["key_base64"], "AAAAC3NzaC1lZDI1NTE5AAAAIAAA");
     }
+
+    #[tokio::test]
+    async fn auto_profiles_list_read_open_and_reject_save() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let content = format!(
+            "schema_version: 1\nid: auto-shell-test\nkind: terminal\nname: Auto Shell Test\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let profiles = vec![dotterm_profile_store::AutoProfile {
+            id: "auto-shell-test".into(),
+            name: "Auto Shell Test".into(),
+            origin: dotterm_profile_store::AutoOrigin::Shell,
+            content: content.clone(),
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            ProfileStore::with_dirs(vec![(
+                dir.path().to_path_buf(),
+                dotterm_profile_store::ProfileScope::Extra,
+            )])
+            .with_auto_detector(std::sync::Arc::new(move || profiles.clone())),
+        );
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel(256);
+        let state = Arc::new(CoreState::new(store, supervisor, events));
+
+        let Response::Profiles(summaries) = call(&state, Request::ProfileList).await else {
+            panic!("expected profiles response");
+        };
+        let auto = summaries.iter().find(|p| p.id == "auto-shell-test").expect("auto profile listed");
+        assert!(auto.auto);
+        assert_eq!(auto.name, "Auto Shell Test");
+        assert_eq!(auto.kind, "terminal");
+
+        let Response::Profile(doc) = call(
+            &state,
+            Request::ProfileRead { id: "auto-shell-test".into() },
+        )
+        .await
+        else {
+            panic!("expected profile document");
+        };
+        assert_eq!(doc.path, "auto://auto-shell-test");
+        assert!(doc.content.contains("type: local"));
+
+        let Response::Diagnostics(diags) = call(
+            &state,
+            Request::ProfileValidate { id: "auto-shell-test".into() },
+        )
+        .await
+        else {
+            panic!("expected diagnostics");
+        };
+        assert!(diags.is_empty());
+
+        let (code, message) = expect_error(
+            call(
+                &state,
+                Request::ProfileSave {
+                    id: "auto-shell-test".into(),
+                    expected_revision: 1,
+                    content: content.clone(),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "builtin_read_only");
+        assert!(message.contains("read-only"));
+
+        let info = match call(
+            &state,
+            Request::SessionOpen { profile_id: "auto-shell-test".into(), background: false },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("expected session from auto profile, got {other:?}"),
+        };
+        assert_eq!(info.profile_id, "auto-shell-test");
+        assert_eq!(info.connection_type, ConnectionType::Local);
+        let close = call(&state, Request::SessionClose { session_id: info.id }).await;
+        assert!(matches!(close, Response::Ok), "unexpected close response: {close:?}");
+    }
 }
 
 #[cfg(test)]

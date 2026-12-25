@@ -15,7 +15,7 @@ use std::{
         mpsc, Arc, Mutex, RwLock,
     },
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use notify::{RecursiveMode, Watcher};
@@ -35,6 +35,7 @@ pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
 pub use dotterm_profile::{
     is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES,
 };
+pub use dotterm_profile_detect::{AutoOrigin, AutoProfile};
 
 /// Load `<profile_dir>/icons/<name>.svg` for `icon: custom:<name>`.
 ///
@@ -520,6 +521,8 @@ pub enum ProfileScope {
     User = 1,
     Project = 2,
     Extra = 3,
+    /// Dynamically detected read-only Profile (not stored in `entries`).
+    Auto = 4,
 }
 
 #[derive(Debug, Clone)]
@@ -550,7 +553,7 @@ pub enum StoreError {
     Notify(#[from] notify::Error),
     #[error("Profile '{id}' not found")]
     NotFound { id: String },
-    #[error("Profile '{id}' is built-in and read-only")]
+    #[error("Profile '{id}' is built-in or auto-detected and read-only")]
     BuiltinReadOnly { id: String },
     #[error("revision conflict for '{id}': expected {expected_revision}, current {current_revision}")]
     RevisionConflict {
@@ -566,11 +569,143 @@ pub enum StoreError {
     Invalid(String),
 }
 
+/// Source of dynamically detected, read-only auto Profiles. Core installs the
+/// real detector (`dotterm_profile_detect::detect_all`); tests inject a fake
+/// via [`ProfileStore::with_auto_detector`].
+pub type AutoProfileDetector =
+    Arc<dyn Fn() -> Vec<dotterm_profile_detect::AutoProfile> + Send + Sync>;
+
+/// How long auto-detection results are cached before re-running detectors.
+/// Keeps `profile.list`/`profile.read` cheap and bounds blocking from slow WSL
+/// or registry probes.
+pub const AUTO_CACHE_TTL: Duration = Duration::from_secs(5);
+
+struct AutoCacheState {
+    fetched_at: Option<Instant>,
+    entries: BTreeMap<String, ProfileEntry>,
+}
+
+struct AutoCache {
+    detector: AutoProfileDetector,
+    ttl: Duration,
+    state: Mutex<AutoCacheState>,
+}
+
+impl AutoCache {
+    fn new(detector: AutoProfileDetector) -> Self {
+        Self {
+            detector,
+            ttl: AUTO_CACHE_TTL,
+            state: Mutex::new(AutoCacheState {
+                fetched_at: None,
+                entries: BTreeMap::new(),
+            }),
+        }
+    }
+
+    fn entries(&self) -> BTreeMap<String, ProfileEntry> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let fresh = state
+            .fetched_at
+            .map(|at| at.elapsed() < self.ttl)
+            .unwrap_or(false);
+        if !fresh {
+            let profiles = (self.detector)();
+            let entries = build_auto_entries(profiles);
+            tracing::debug!(count = entries.len(), "auto-detected Profiles refreshed");
+            state.entries = entries;
+            state.fetched_at = Some(Instant::now());
+        }
+        state.entries.clone()
+    }
+
+    fn invalidate(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.fetched_at = None;
+    }
+}
+
+/// Parse and validate detected Profiles into read-only entries. Invalid or
+/// duplicate ids are skipped (counts only are logged).
+fn build_auto_entries(
+    profiles: Vec<dotterm_profile_detect::AutoProfile>,
+) -> BTreeMap<String, ProfileEntry> {
+    let mut out = BTreeMap::new();
+    let mut skipped = 0usize;
+    for profile in profiles {
+        let id = profile.id.trim().to_string();
+        if id.is_empty() || out.contains_key(&id) {
+            skipped += 1;
+            continue;
+        }
+        let file = format!("auto://{id}");
+        let format = Format::Yaml;
+        let Ok(parsed) = dotterm_profile::parse::parse(&profile.content, format, &file) else {
+            skipped += 1;
+            continue;
+        };
+        let (_, diagnostics) = validate_value(
+            &parsed.value,
+            &parsed.spans,
+            &file,
+            &dotterm_profile::SemanticContext::default(),
+        );
+        if diagnostics.iter().any(|d| d.severity == "error") {
+            skipped += 1;
+            continue;
+        }
+        out.insert(
+            id.clone(),
+            ProfileEntry {
+                id,
+                path: PathBuf::from(file),
+                format,
+                scope: ProfileScope::Auto,
+                content_hash: content_hash(&profile.content),
+                content: profile.content,
+                mtime: SystemTime::UNIX_EPOCH,
+                revision: 1,
+                diagnostics,
+                value: Some(parsed.value),
+            },
+        );
+    }
+    if skipped > 0 {
+        tracing::warn!(skipped, "ignored invalid or duplicate auto-detected Profiles");
+    }
+    out
+}
+
+fn summary_of(e: &ProfileEntry, auto: bool) -> ProfileSummary {
+    let (kind, favorite) = e
+        .value
+        .as_ref()
+        .and_then(|v| dotterm_profile::kind_of(v))
+        .map(|k| (format!("{k:?}").to_lowercase(), v_bool(e.value.as_ref(), "favorite")))
+        .unwrap_or_else(|| ("unknown".into(), false));
+    ProfileSummary {
+        id: e.id.clone(),
+        name: e
+            .value
+            .as_ref()
+            .and_then(|v| v.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(&e.id)
+            .to_string(),
+        kind,
+        favorite,
+        diagnostic_error_count: e.diagnostics.iter().filter(|d| d.severity == "error").count(),
+        diagnostic_warning_count: e.diagnostics.iter().filter(|d| d.severity == "warning").count(),
+        auto,
+    }
+}
+
 /// Shared Profile Registry backed by disk files.
 pub struct ProfileStore {
     dirs: Vec<(PathBuf, ProfileScope)>,
     entries: RwLock<BTreeMap<String, ProfileEntry>>,
     reported_oversized: Mutex<Vec<PathBuf>>,
+    auto: Option<AutoCache>,
 }
 
 impl ProfileStore {
@@ -586,20 +721,42 @@ impl ProfileStore {
             dirs,
             entries: RwLock::new(BTreeMap::new()),
             reported_oversized: Mutex::new(Vec::new()),
+            auto: Some(AutoCache::new(Arc::new(dotterm_profile_detect::detect_all))),
         };
         store.reload().expect("initial profile discovery must not fail");
         store
     }
 
     /// Create a store restricted to specific directories (used by tests).
+    /// Auto-detection is disabled by default; opt in with
+    /// [`Self::with_auto_detector`].
     pub fn with_dirs(dirs: Vec<(PathBuf, ProfileScope)>) -> Self {
         let store = Self {
             dirs,
             entries: RwLock::new(BTreeMap::new()),
             reported_oversized: Mutex::new(Vec::new()),
+            auto: None,
         };
         store.reload().expect("initial profile discovery must not fail");
         store
+    }
+
+    /// Enable dynamic auto-detection with a custom detector (real detectors
+    /// are installed by [`Self::new`]; tests inject fake ones).
+    pub fn with_auto_detector(mut self, detector: AutoProfileDetector) -> Self {
+        self.auto = Some(AutoCache::new(detector));
+        self
+    }
+
+    /// Drop cached auto-detection results (next lookup re-runs detectors).
+    pub fn invalidate_auto_cache(&self) {
+        if let Some(auto) = &self.auto {
+            auto.invalidate();
+        }
+    }
+
+    fn auto_entries(&self) -> BTreeMap<String, ProfileEntry> {
+        self.auto.as_ref().map(AutoCache::entries).unwrap_or_default()
     }
 
     /// Directories currently monitored / searched.
@@ -939,45 +1096,49 @@ impl ProfileStore {
         })
     }
 
-    /// List all discovered Profiles in id order.
+    /// List all discovered Profiles in id order (disk/built-in first; dynamic
+    /// auto-detected Profiles not shadowed by an explicit Profile are merged).
     pub fn list_summaries(&self) -> Vec<ProfileSummary> {
+        let auto = self.auto_entries();
         let entries = self.entries.read().unwrap();
-        entries
-            .values()
-            .map(|e| {
-                let (kind, favorite) = e
-                    .value
-                    .as_ref()
-                    .and_then(|v| dotterm_profile::kind_of(v))
-                    .map(|k| (format!("{k:?}").to_lowercase(), v_bool(e.value.as_ref(), "favorite")))
-                    .unwrap_or_else(|| ("unknown".into(), false));
-                ProfileSummary {
-                    id: e.id.clone(),
-                    name: e
-                        .value
-                        .as_ref()
-                        .and_then(|v| v.get("name"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(&e.id)
-                        .to_string(),
-                    kind,
-                    favorite,
-                    diagnostic_error_count: e.diagnostics.iter().filter(|d| d.severity == "error").count(),
-                    diagnostic_warning_count: e.diagnostics.iter().filter(|d| d.severity == "warning").count(),
-                }
-            })
-            .collect()
+        let mut out = Vec::with_capacity(entries.len() + auto.len());
+        for e in entries.values() {
+            out.push(summary_of(e, false));
+        }
+        for (id, e) in auto {
+            if !entries.contains_key(&id) {
+                out.push(summary_of(&e, true));
+            }
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
     }
 
-    /// Clone the full metadata entry for a Profile.
+    /// Clone the full metadata entry for a Profile (falling back to dynamic
+    /// auto-detected Profiles).
     pub fn entry(&self, id: &str) -> Option<ProfileEntry> {
-        self.entries.read().unwrap().get(id).cloned()
+        {
+            let entries = self.entries.read().unwrap();
+            if let Some(e) = entries.get(id) {
+                return Some(e.clone());
+            }
+        }
+        self.auto_entries().get(id).cloned()
     }
 
     /// Read the raw document of a Profile.
     pub fn read_document(&self, id: &str) -> Result<ProfileDocument, StoreError> {
-        let entries = self.entries.read().unwrap();
-        let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
+        let entry = {
+            let entries = self.entries.read().unwrap();
+            entries.get(id).cloned()
+        };
+        let e = match entry {
+            Some(e) => e,
+            None => self
+                .auto_entries()
+                .remove(id)
+                .ok_or_else(|| StoreError::NotFound { id: id.into() })?,
+        };
         let icon_svg = e
             .value
             .as_ref()
@@ -996,35 +1157,80 @@ impl ProfileStore {
 
     /// Diagnostics for a single Profile.
     pub fn diagnostics(&self, id: &str) -> Result<Vec<Diagnostic>, StoreError> {
-        let entries = self.entries.read().unwrap();
-        let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
-        Ok(e.diagnostics.clone())
+        {
+            let entries = self.entries.read().unwrap();
+            if let Some(e) = entries.get(id) {
+                return Ok(e.diagnostics.clone());
+            }
+        }
+        self.auto_entries()
+            .remove(id)
+            .map(|e| e.diagnostics)
+            .ok_or_else(|| StoreError::NotFound { id: id.into() })
     }
 
     /// All diagnostics across the registry.
     pub fn all_diagnostics(&self) -> Vec<Diagnostic> {
+        let auto = self.auto_entries();
         let entries = self.entries.read().unwrap();
-        entries.values().flat_map(|e| e.diagnostics.iter().cloned()).collect()
+        let mut out: Vec<Diagnostic> = entries
+            .values()
+            .flat_map(|e| e.diagnostics.iter().cloned())
+            .collect();
+        for (id, e) in auto {
+            if !entries.contains_key(&id) {
+                out.extend(e.diagnostics.iter().cloned());
+            }
+        }
+        out
     }
 
     /// Resolve `extends` inheritance and variable expansion for `id`.
     pub fn resolve(&self, id: &str) -> Result<ResolvedProfile, StoreError> {
-        let entries = self.entries.read().unwrap();
-        let nodes: HashMap<String, ProfileNode> = entries
-            .values()
-            .filter_map(|e| {
-                e.value.as_ref().map(|v| {
-                    (
+        let mut nodes: HashMap<String, ProfileNode> = HashMap::new();
+        let need_auto;
+        {
+            let entries = self.entries.read().unwrap();
+            for e in entries.values() {
+                if let Some(v) = e.value.as_ref() {
+                    nodes.insert(
                         e.id.clone(),
                         ProfileNode {
                             id: e.id.clone(),
                             file: e.path.to_string_lossy().into_owned(),
                             value: v.clone(),
                         },
-                    )
-                })
-            })
-            .collect();
+                    );
+                }
+            }
+            need_auto = match entries.get(id) {
+                Some(e) => e
+                    .value
+                    .as_ref()
+                    .and_then(|v| v.get("extends"))
+                    .and_then(|v| v.as_array())
+                    .map(|a| !a.is_empty())
+                    .unwrap_or(false),
+                None => true,
+            };
+        }
+        if need_auto {
+            for (auto_id, e) in self.auto_entries() {
+                if nodes.contains_key(&auto_id) {
+                    continue;
+                }
+                if let Some(v) = e.value.as_ref() {
+                    nodes.insert(
+                        auto_id.clone(),
+                        ProfileNode {
+                            id: auto_id,
+                            file: e.path.to_string_lossy().into_owned(),
+                            value: v.clone(),
+                        },
+                    );
+                }
+            }
+        }
         let mut resolved = dotterm_profile::resolve(id, &nodes)?;
         dotterm_profile::expand_profile(&mut resolved.profile, &dotterm_profile::std_env).map_err(|e| {
             StoreError::Invalid(format!("variable expansion failed for '{id}': {e}"))
@@ -1033,29 +1239,40 @@ impl ProfileStore {
     }
 
     /// Atomically save Profile content with optimistic locking on `expected_revision`.
+    /// Built-in and auto-detected Profiles are read-only.
     pub fn save(&self, id: &str, expected_revision: u64, content: &str) -> Result<u64, StoreError> {
-        let (path, old_revision, scope, old_hash, known_themes) = {
+        let found = {
             let entries = self.entries.read().unwrap();
-            let e = entries.get(id).ok_or_else(|| StoreError::NotFound { id: id.into() })?;
-            if e.scope == ProfileScope::Builtin {
-                return Err(StoreError::BuiltinReadOnly { id: id.into() });
-            }
-            if e.revision != expected_revision {
-                return Err(StoreError::RevisionConflict {
-                    id: id.into(),
-                    expected_revision,
-                    current_revision: e.revision,
-                });
-            }
-            let themes = entries
-                .values()
-                .filter(|x| {
-                    x.value.as_ref().and_then(|v| dotterm_profile::kind_of(v)) == Some(dotterm_profile::ProfileKind::Theme)
-                })
-                .map(|x| x.id.clone())
-                .collect::<std::collections::HashSet<_>>();
-            (e.path.clone(), e.revision, e.scope, e.content_hash.clone(), themes)
+            entries.get(id).map(|e| {
+                let themes = entries
+                    .values()
+                    .filter(|x| {
+                        x.value.as_ref().and_then(|v| dotterm_profile::kind_of(v))
+                            == Some(dotterm_profile::ProfileKind::Theme)
+                    })
+                    .map(|x| x.id.clone())
+                    .collect::<std::collections::HashSet<_>>();
+                (e.clone(), themes)
+            })
         };
+        let Some((e, known_themes)) = found else {
+            if self.auto_entries().contains_key(id) {
+                return Err(StoreError::BuiltinReadOnly { id: id.to_string() });
+            }
+            return Err(StoreError::NotFound { id: id.to_string() });
+        };
+        let (path, old_revision, scope, old_hash) =
+            (e.path.clone(), e.revision, e.scope, e.content_hash.clone());
+        if scope == ProfileScope::Builtin || scope == ProfileScope::Auto {
+            return Err(StoreError::BuiltinReadOnly { id: id.to_string() });
+        }
+        if old_revision != expected_revision {
+            return Err(StoreError::RevisionConflict {
+                id: id.to_string(),
+                expected_revision,
+                current_revision: old_revision,
+            });
+        }
         let hash = content_hash(content);
         if hash == old_hash {
             return Ok(old_revision);
@@ -1845,6 +2062,166 @@ quick_commands:
         ] {
             assert!(content.contains(comment), "missing {comment} in saved content");
         }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn fake_auto_ssh(id: &str, name: &str) -> dotterm_profile_detect::AutoProfile {
+        let content = format!(
+            "schema_version: 1\nid: {id}\nkind: terminal\nname: \"{name}\"\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n  auth:\n    method: agent\n  known_hosts:\n    policy: accept-new\n"
+        );
+        dotterm_profile_detect::AutoProfile {
+            id: id.to_string(),
+            name: name.to_string(),
+            origin: dotterm_profile_detect::AutoOrigin::SshConfig,
+            content,
+        }
+    }
+
+    fn store_with_auto(
+        dir: &Path,
+        profiles: Vec<dotterm_profile_detect::AutoProfile>,
+    ) -> ProfileStore {
+        ProfileStore::with_dirs(vec![(dir.to_path_buf(), ProfileScope::User)]).with_auto_detector(
+            Arc::new(move || profiles.clone()),
+        )
+    }
+
+    #[test]
+    fn auto_profiles_are_listed_read_resolved_and_read_only() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with_auto(&dir, vec![fake_auto_ssh("auto-ssh-dev", "dev (dev@example.com)")]);
+
+        let summaries = store.list_summaries();
+        let auto = summaries.iter().find(|s| s.id == "auto-ssh-dev").expect("auto profile listed");
+        assert!(auto.auto);
+        assert_eq!(auto.name, "dev (dev@example.com)");
+        assert_eq!(auto.kind, "terminal");
+        assert!(summaries.iter().any(|s| s.id == "global" && !s.auto));
+        assert!(summaries.iter().any(|s| s.id == "local-default" && !s.auto));
+
+        let entry = store.entry("auto-ssh-dev").unwrap();
+        assert_eq!(entry.scope, ProfileScope::Auto);
+        assert_eq!(entry.revision, 1);
+
+        let doc = store.read_document("auto-ssh-dev").unwrap();
+        assert_eq!(doc.path, "auto://auto-ssh-dev");
+        assert_eq!(doc.format, "yaml");
+        assert_eq!(doc.revision, 1);
+        assert!(doc.content.contains("host: example.com"));
+        assert!(store.diagnostics("auto-ssh-dev").unwrap().is_empty());
+
+        let resolved = store.resolve("auto-ssh-dev").unwrap();
+        assert_eq!(resolved.profile.id, "auto-ssh-dev");
+        match resolved.profile.connection {
+            Some(dotterm_profile::ConnectionConfig::Ssh { host, username, .. }) => {
+                assert_eq!(host, "example.com");
+                assert_eq!(username.as_deref(), Some("dev"));
+            }
+            other => panic!("unexpected connection: {other:?}"),
+        }
+
+        // Editing an auto-detected Profile is rejected as read-only.
+        let err = store.save("auto-ssh-dev", 1, &fake_auto_ssh("auto-ssh-dev", "x").content).unwrap_err();
+        assert!(matches!(err, StoreError::BuiltinReadOnly { ref id } if id == "auto-ssh-dev"));
+        assert!(err.to_string().contains("read-only"));
+        assert!(!builtin_profile_ids().contains(&"auto-ssh-dev".to_string()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn explicit_user_profile_with_same_id_overrides_auto_profile() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let user_yaml = "schema_version: 1\nid: auto-ssh-dev\nkind: terminal\nname: User Override\nconnection:\n  type: ssh\n  host: user.example.com\n  auth:\n    method: agent\n";
+        fs::write(dir.join("auto-ssh-dev.yaml"), user_yaml).unwrap();
+        let store = store_with_auto(&dir, vec![fake_auto_ssh("auto-ssh-dev", "Auto Name")]);
+
+        let matching: Vec<_> = store.list_summaries().into_iter().filter(|s| s.id == "auto-ssh-dev").collect();
+        assert_eq!(matching.len(), 1, "auto entry must be hidden by the user Profile");
+        assert!(!matching[0].auto);
+        assert_eq!(matching[0].name, "User Override");
+        let doc = store.read_document("auto-ssh-dev").unwrap();
+        assert!(doc.path.ends_with("auto-ssh-dev.yaml"));
+        assert!(doc.content.contains("user.example.com"));
+        assert_eq!(store.entry("auto-ssh-dev").unwrap().scope, ProfileScope::User);
+
+        let v2 = "schema_version: 1\nid: auto-ssh-dev\nkind: terminal\nname: User Override v2\n";
+        assert_eq!(store.save("auto-ssh-dev", 1, v2).unwrap(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auto_detector_results_are_cached_until_invalidated() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]).with_auto_detector(
+            Arc::new(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                vec![fake_auto_ssh("auto-ssh-cached", "Cached")]
+            }),
+        );
+        assert!(store.list_summaries().iter().any(|s| s.id == "auto-ssh-cached"));
+        assert!(store.read_document("auto-ssh-cached").is_ok());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        store.invalidate_auto_cache();
+        assert!(store.list_summaries().iter().any(|s| s.id == "auto-ssh-cached"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_or_duplicate_auto_profiles_are_skipped_silently() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let bad = dotterm_profile_detect::AutoProfile {
+            id: "auto-bad".into(),
+            name: "Bad".into(),
+            origin: dotterm_profile_detect::AutoOrigin::Shell,
+            content: "not: [valid yaml".into(),
+        };
+        let invalid_schema = dotterm_profile_detect::AutoProfile {
+            id: "auto-invalid-schema".into(),
+            name: "Invalid".into(),
+            origin: dotterm_profile_detect::AutoOrigin::Shell,
+            content: "schema_version: 1\nid: auto-invalid-schema\nkind: terminal\nconnection:\n  type: ssh\n".into(),
+        };
+        let store = store_with_auto(
+            &dir,
+            vec![
+                bad,
+                invalid_schema,
+                fake_auto_ssh("auto-ssh-dup", "First"),
+                fake_auto_ssh("auto-ssh-dup", "Second"),
+                fake_auto_ssh("auto-ssh-ok", "OK"),
+            ],
+        );
+        let summaries = store.list_summaries();
+        assert!(!summaries.iter().any(|s| s.id == "auto-bad"));
+        assert!(!summaries.iter().any(|s| s.id == "auto-invalid-schema"));
+        let dup: Vec<_> = summaries.iter().filter(|s| s.id == "auto-ssh-dup").collect();
+        assert_eq!(dup.len(), 1);
+        assert_eq!(dup[0].name, "First");
+        assert!(summaries.iter().any(|s| s.id == "auto-ssh-ok"));
+        assert!(store.read_document("auto-bad").is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auto_profile_resolves_directly_and_unknown_save_is_not_found() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let store = store_with_auto(&dir, vec![fake_auto_ssh("auto-ssh-base", "Base")]);
+        let resolved = store.resolve("auto-ssh-base").unwrap();
+        assert_eq!(resolved.chain, vec!["auto-ssh-base"]);
+        assert_eq!(resolved.profile.display_name(), "Base");
+        match resolved.profile.connection {
+            Some(dotterm_profile::ConnectionConfig::Ssh { host, .. }) => assert_eq!(host, "example.com"),
+            other => panic!("unexpected connection: {other:?}"),
+        }
+        assert!(matches!(store.save("no-such-id", 0, "x"), Err(StoreError::NotFound { .. })));
         let _ = fs::remove_dir_all(dir);
     }
 

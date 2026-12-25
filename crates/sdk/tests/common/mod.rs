@@ -232,6 +232,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                         favorite: true,
                         diagnostic_error_count: 0,
                         diagnostic_warning_count: 1,
+                        auto: false,
                     }])
                 }
             }

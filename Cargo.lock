@@ -2084,11 +2084,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotterm-profile-detect"
+version = "0.1.0"
+dependencies = [
+ "dotterm-profile",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "dotterm-profile-store"
 version = "0.1.0"
 dependencies = [
  "dotterm-paths",
  "dotterm-profile",
+ "dotterm-profile-detect",
  "dotterm-protocol",
  "fs2",
  "globset",

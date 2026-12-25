@@ -40,6 +40,7 @@ dotterm-core-client = { path = "crates/core-client" }
 dotterm-sdk = { path = "crates/sdk" }
 dotterm-profile = { path = "crates/profile" }
 dotterm-profile-store = { path = "crates/profile-store" }
+dotterm-profile-detect = { path = "crates/profile-detect" }
 dotterm-logging = { path = "crates/logging" }
 dotterm-session = { path = "crates/session" }
 dotterm-secrets = { path = "crates/secrets" }

@@ -224,6 +224,9 @@ pub struct ProfileSummary {
     pub favorite: bool,
     pub diagnostic_error_count: usize,
     pub diagnostic_warning_count: usize,
+    /// True for dynamically auto-detected read-only Profiles (additive).
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// Profile validation diagnostic (positions are 1-based lines/columns).
@@ -715,6 +718,7 @@ impl From<dotterm_protocol::ProfileSummary> for ProfileSummary {
             favorite: value.favorite,
             diagnostic_error_count: value.diagnostic_error_count,
             diagnostic_warning_count: value.diagnostic_warning_count,
+            auto: value.auto,
         }
     }
 }

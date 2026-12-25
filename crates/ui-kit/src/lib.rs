@@ -760,6 +760,7 @@ mod tests {
             favorite: false,
             diagnostic_error_count: errors,
             diagnostic_warning_count: 0,
+            auto: false,
         }
     }
 

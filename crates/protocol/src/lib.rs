@@ -172,6 +172,10 @@ pub struct ProfileSummary {
     pub favorite: bool,
     pub diagnostic_error_count: usize,
     pub diagnostic_warning_count: usize,
+    /// True for dynamically auto-detected Profiles (read-only, not on disk).
+    /// Additive field: older clients ignore it.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

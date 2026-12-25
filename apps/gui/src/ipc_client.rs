@@ -726,6 +726,7 @@ mod tests {
                             favorite: true,
                             diagnostic_error_count: 0,
                             diagnostic_warning_count: 1,
+                            auto: false,
                         }]),
                         Request::SessionInput { data_base64, .. } => {
                             let bytes = base64::engine::general_purpose::STANDARD
