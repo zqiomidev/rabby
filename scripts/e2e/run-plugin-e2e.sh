@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# End-to-end smoke test for Dotterm Plugin Host + CLI plugin management.
+#
+#   scripts/e2e/run-plugin-e2e.sh
+#
+# Prerequisites: `cargo build -p dotterm-core -p dotterm-cli` (or BIN_DIR=...).
+# Uses an isolated temp HOME/Profile/plugin directory and a unique Core socket
+# so it never touches the default Core or other parallel agent runs.
+# Covers: CLI plugin validate (local), CLI plugin enable/disable editing user
+# global.yaml, Core plugin discovery/status/contributions, watcher-driven
+# reload starting/stopping the external plugin process, and forbidden grants.
+
+set -u
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
+  *) IS_WINDOWS=0 ;;
+esac
+
+if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
+CORE="$BIN_DIR/dotterm-core$EXE"
+CLI="$BIN_DIR/dotterm$EXE"
+for bin in "$CORE" "$CLI"; do
+  if [ ! -x "$bin" ]; then
+    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    exit 2
+  fi
+done
+
+to_native() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/dt-plugin-e2e.XXXXXX")"
+HOME_DIR="$TMP/home"
+PLUGINS="$TMP/plugins"
+mkdir -p "$HOME_DIR/.config/dotterm/profiles" "$PLUGINS"
+cp -R "$ROOT/examples/plugins/hello-plugin" "$PLUGINS/hello-plugin"
+# Example defaults to the PowerShell entry on Windows; on POSIX point at the .sh wrapper.
+if [ "$IS_WINDOWS" = "0" ]; then
+  sed -i 's#bin/hello-plugin.ps1#bin/hello-plugin.sh#' "$PLUGINS/hello-plugin/plugin.yaml"
+fi
+
+SOCKET="dt-plugin-e2e-$$-$RANDOM"
+CORE_PID=""
+CORE_NATIVE="$(to_native "$CORE")"
+HOME_NATIVE="$(to_native "$HOME_DIR")"
+PLUGINS_NATIVE="$(to_native "$PLUGINS")"
+CLI_OUT=""
+CLI_RC=0
+CHECKS=0
+
+kill_core_for_socket() {
+  local sock="$1"
+  [ -z "$sock" ] && return 0
+  if [ "$IS_WINDOWS" = "1" ]; then
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'dotterm-core.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+  else
+    pkill -f "$sock" >/dev/null 2>&1 || true
+  fi
+}
+
+cleanup() {
+  if [ -n "$CORE_PID" ] && kill -0 "$CORE_PID" 2>/dev/null; then
+    kill "$CORE_PID" 2>/dev/null
+    wait "$CORE_PID" 2>/dev/null
+  fi
+  kill_core_for_socket "$SOCKET"
+  if [ "${KEEP_TMP:-0}" = "1" ]; then
+    echo "kept temp dir: $TMP"
+  else
+    rm -rf "$TMP"
+  fi
+}
+trap cleanup EXIT
+
+pass() { CHECKS=$((CHECKS + 1)); echo "  ok: $1"; }
+fail() {
+  echo "  FAIL: $1" >&2
+  echo "  --- last CLI output ---" >&2
+  printf '%s\n' "${CLI_OUT:-}" >&2
+  echo "  --- last CLI stderr ---" >&2
+  cat "$TMP/cli.err" 2>/dev/null >&2
+  echo "  --- core log tail ---" >&2
+  tail -n 50 "$TMP/core.log" 2>/dev/null >&2
+  exit 1
+}
+expect_rc() { if [ "$CLI_RC" = "$1" ]; then pass "$2"; else fail "$2 (expected exit $1, got $CLI_RC)"; fi; }
+expect_out() { case "$CLI_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1')" ;; esac; }
+expect_out_not() { case "$CLI_OUT" in *"$1"*) fail "$2 (unexpected '$1' in output)" ;; *) pass "$2" ;; esac; }
+
+run_cli() {
+  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" "$@" 2>"$TMP/cli.err")"
+  CLI_RC=$?
+  return 0
+}
+
+# 1. Local validate on the checked-in example.
+run_cli plugin validate "$(to_native "$ROOT/examples/plugins/hello-plugin")"
+expect_rc 0 "plugin validate exits 0"
+expect_out '"valid": true' "example plugin validates"
+expect_out 'com.dotterm.example.hello' "validate reports plugin id"
+expect_out '"location": "session_toolbar_more"' "validate exposes declarative toolbar contribution"
+
+# 2. Forbidden permissions are rejected locally.
+run_cli plugin enable com.dotterm.example.hello --operation secret.resolve
+if [ "$CLI_RC" != "0" ]; then pass "forbidden secret permission rejected"; else fail "secret permission must be rejected"; fi
+expect_out_not "null" "error output is structured JSON"
+
+# 3. Enable + explicit grants in user global.yaml.
+run_cli plugin enable com.dotterm.example.hello \
+  --operation session.list \
+  --operation session.read \
+  --operation hooks.subscribe \
+  --event session.opened \
+  --event session.closed \
+  --event session.state_changed
+expect_rc 0 "plugin enable exits 0"
+expect_out '"enabled": true' "enable writes entry"
+expect_out '"session.read"' "granted operations persisted"
+GLOBAL_YAML="$HOME_DIR/.config/dotterm/profiles/global.yaml"
+if [ -f "$GLOBAL_YAML" ] && grep -q "com.dotterm.example.hello:" "$GLOBAL_YAML"; then
+  pass "user global.yaml contains plugins entry"
+else
+  fail "user global.yaml missing plugins entry"
+fi
+
+# 4. Start Core with the isolated plugin directory.
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CORE" \
+  --socket "$SOCKET" \
+  --plugin-dir "$PLUGINS_NATIVE" \
+  --log-level info >"$TMP/core.log" 2>&1 &
+CORE_PID=$!
+
+ready=0
+for _ in $(seq 1 100); do
+  run_cli core status
+  if [ "$CLI_RC" = "0" ]; then ready=1; break; fi
+  sleep 0.1
+done
+[ "$ready" = "1" ] && pass "Core started" || fail "Core did not become ready"
+
+# 5. Plugin is discovered, enabled, starts and exposes contributions.
+running=0
+for _ in $(seq 1 150); do
+  run_cli plugin list
+  case "$CLI_OUT" in
+    *'"id": "com.dotterm.example.hello"'*'"state": "running"'*) running=1; break ;;
+  esac
+  sleep 0.1
+done
+[ "$running" = "1" ] && pass "enabled plugin process reached running state" || fail "plugin did not reach running state"
+expect_out '"label": "问候"' "plugin list exposes toolbar/action contribution"
+expect_out '"effective_operations"' "plugin list exposes effective permissions"
+expect_out '"granted_operations"' "plugin list exposes grants"
+expect_out_not "secret://" "plugin list contains no secret references"
+
+# 6. Disable -> Core watcher reloads and stops the plugin process.
+run_cli plugin disable com.dotterm.example.hello
+expect_rc 0 "plugin disable exits 0"
+expect_out '"enabled": false' "disable preserves entry with enabled=false"
+disabled=0
+for _ in $(seq 1 100); do
+  run_cli plugin list
+  case "$CLI_OUT" in
+    *'"id": "com.dotterm.example.hello"'*'"state": "disabled"'*) disabled=1; break ;;
+  esac
+  sleep 0.1
+done
+[ "$disabled" = "1" ] && pass "disabled plugin stops and reports disabled state" || fail "plugin did not become disabled"
+
+echo "plugin e2e: $CHECKS checks passed"

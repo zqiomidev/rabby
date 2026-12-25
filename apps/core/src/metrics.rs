@@ -25,6 +25,10 @@ pub struct MetricsStore {
     shm_frames_sent: AtomicU64,
     shm_bytes_sent: AtomicU64,
     shm_fallbacks: AtomicU64,
+    hook_subscriptions: AtomicU64,
+    hook_events_delivered: AtomicU64,
+    hook_events_dropped: AtomicU64,
+    hook_events_failed: AtomicU64,
 }
 
 fn add(atom: &AtomicU64, value: u64) {
@@ -86,6 +90,30 @@ impl MetricsStore {
         add(&self.shm_fallbacks, 1);
     }
 
+    pub fn hook_subscribed(&self) {
+        add(&self.hook_subscriptions, 1);
+    }
+
+    pub fn hook_unsubscribed(&self) {
+        let _ = self
+            .hook_subscriptions
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                Some(cur.saturating_sub(1))
+            });
+    }
+
+    pub fn hook_delivered(&self) {
+        add(&self.hook_events_delivered, 1);
+    }
+
+    pub fn hook_dropped(&self, count: u64) {
+        add(&self.hook_events_dropped, count);
+    }
+
+    pub fn hook_failed(&self) {
+        add(&self.hook_events_failed, 1);
+    }
+
     pub fn snapshot(&self) -> CoreMetrics {
         CoreMetrics {
             frames_sent: self.frames_sent.load(Ordering::Relaxed),
@@ -104,6 +132,10 @@ impl MetricsStore {
             shm_frames_sent: self.shm_frames_sent.load(Ordering::Relaxed),
             shm_bytes_sent: self.shm_bytes_sent.load(Ordering::Relaxed),
             shm_fallbacks: self.shm_fallbacks.load(Ordering::Relaxed),
+            hook_subscriptions: self.hook_subscriptions.load(Ordering::Relaxed),
+            hook_events_delivered: self.hook_events_delivered.load(Ordering::Relaxed),
+            hook_events_dropped: self.hook_events_dropped.load(Ordering::Relaxed),
+            hook_events_failed: self.hook_events_failed.load(Ordering::Relaxed),
         }
     }
 }

@@ -124,6 +124,12 @@ pub fn response_name(resp: &dotterm_protocol::Response) -> &'static str {
         Response::McpStatus { .. } => "mcpStatus",
         Response::McpResult(_) => "mcpResult",
         Response::DataPlane(_) => "dataPlane",
+        Response::PluginHello { .. } => "pluginHello",
+        Response::PluginList { .. } => "pluginList",
+        Response::PluginStatus(_) => "pluginStatus",
+        Response::PluginAction(_) => "pluginAction",
+        Response::SessionRead(_) => "sessionRead",
+        Response::HooksSubscribed { .. } => "hooksSubscribed",
     }
 }
 

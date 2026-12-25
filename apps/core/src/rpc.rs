@@ -19,7 +19,9 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use dotterm_profile::{ConnectionConfig, QuickCommand, ShellPreset};
 use dotterm_profile_store::ProfileStore;
 use dotterm_protocol::{
-    ClientSource, ConnectionType, Event, Message, Request, Response, Target, PROTOCOL_VERSION,
+    ClientSource, ConnectionType, Event, Message, Request, Response, SessionReadResult, Target,
+    PLUGIN_API_MAJOR, PROTOCOL_VERSION, SESSION_READ_DEFAULT_BYTES, SESSION_READ_DEFAULT_LINES,
+    SESSION_READ_MAX_BYTES, SESSION_READ_MAX_LINES,
 };
 use dotterm_session::{
     IoConnectFuture, PersistedRuntimeState, PersistedScrollback, ReconnectPolicy, ReconnectSetup,
@@ -28,7 +30,10 @@ use dotterm_session::{
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
 
+use crate::hooks::{HookFilter, HookHub};
 use crate::metrics::MetricsStore;
+use crate::outbox::ClientOutbox;
+use crate::plugins::PluginManager;
 
 /// Shell escaping dialect for `command.run` (docs/04 §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,16 +124,165 @@ pub const CAPABILITIES: &[&str] = &[
     "command.run",
     "terminal.snapshot",
     "system.metrics",
+    // Plugin / curated capability surface (docs/15 §6.4, §7).
+    "plugins.manifest-v1",
+    "plugins.actions",
+    "session.read",
+    "hooks.subscribe",
+    "hooks.observe-only",
+    "hooks.high-frequency",
 ];
 
 /// Advertised only when Core was started with `--data-plane shm`.
 pub const DATA_PLANE_CAPABILITY: &str = "session.dataplane.shm";
+
+static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Allocate a unique per-IPC-connection id (used for hook subscriptions).
+pub fn next_connection_id() -> u64 {
+    NEXT_CONNECTION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Plugin identity bound to a connection by `plugin.hello`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginBinding {
+    pub plugin_id: String,
+    pub manifest_digest: String,
+    pub api_version: String,
+}
+
+/// Per-connection state tracked by `serve_client` and passed to
+/// [`CoreState::handle_client`].
+#[derive(Default)]
+pub struct ClientConnection {
+    pub conn_id: u64,
+    pub source: Option<ClientSource>,
+    pub plugin: Option<PluginBinding>,
+    /// Outbox used by bounded hook delivery (set for IPC connections).
+    pub outbox: Option<Arc<ClientOutbox>>,
+}
+
+enum PluginDecision {
+    /// Operation allowed when granted in the bound plugin's effective allowlist.
+    Operation(&'static str),
+    /// Connection/control requests that are not plugin operations.
+    NoPermission,
+    /// Not permitted for plugin connections.
+    Denied(&'static str),
+}
+
+fn plugin_decision(request: &Request) -> PluginDecision {
+    match request {
+        Request::SystemHello { .. } | Request::SystemStatus | Request::PluginHello { .. } | Request::HooksUnsubscribe => {
+            PluginDecision::NoPermission
+        }
+        Request::SessionList => PluginDecision::Operation("session.list"),
+        Request::SessionSnapshot { .. } | Request::SessionSnapshotSlice { .. } => {
+            PluginDecision::Operation("session.snapshot")
+        }
+        Request::SessionRead { .. } => PluginDecision::Operation("session.read"),
+        Request::SessionInput { .. } => PluginDecision::Operation("session.input"),
+        Request::HooksSubscribe { .. } => PluginDecision::Operation("hooks.subscribe"),
+        Request::ProfileList => PluginDecision::Denied("profile.list"),
+        Request::ProfileRead { .. } => PluginDecision::Denied("profile.read"),
+        Request::ProfileValidate { .. } => PluginDecision::Denied("profile.validate"),
+        Request::ProfileSave { .. } => PluginDecision::Denied("profile.save"),
+        Request::ProfileWatch => PluginDecision::Denied("profile.watch"),
+        Request::SessionOpen { .. } => PluginDecision::Denied("session.open"),
+        Request::SessionClose { .. } => PluginDecision::Denied("session.close"),
+        Request::SessionFocus { .. } => PluginDecision::Denied("session.focus"),
+        Request::SessionResize { .. } => PluginDecision::Denied("session.resize"),
+        Request::SessionReconnect { .. } => PluginDecision::Denied("session.reconnect"),
+        Request::SessionStats { .. } => PluginDecision::Denied("session.stats"),
+        Request::SessionLogging { .. } => PluginDecision::Denied("session.logging"),
+        Request::SessionSubscribe { .. } => PluginDecision::Denied("session.subscribe"),
+        Request::SessionSetVisible { .. } => PluginDecision::Denied("session.setVisible"),
+        Request::SystemMetrics => PluginDecision::Denied("system.metrics"),
+        Request::DataPlaneAttach { .. } => PluginDecision::Denied("dataPlane.attach"),
+        Request::DataPlaneDetach { .. } => PluginDecision::Denied("dataPlane.detach"),
+        Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
+        Request::McpInvoke { .. } => PluginDecision::Denied("mcp.invoke"),
+        Request::McpStatus => PluginDecision::Denied("mcp.status"),
+        Request::PluginList => PluginDecision::Denied("plugin.list"),
+        Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
+        Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
+    }
+}
+
+/// Static audit operation name (never includes request payloads).
+fn audit_operation_name(request: &Request) -> &'static str {
+    match request {
+        Request::SystemHello { .. } => "system.hello",
+        Request::SystemStatus => "system.status",
+        Request::ProfileList => "profile.list",
+        Request::ProfileRead { .. } => "profile.read",
+        Request::ProfileValidate { .. } => "profile.validate",
+        Request::ProfileSave { .. } => "profile.save",
+        Request::ProfileWatch => "profile.watch",
+        Request::SessionOpen { .. } => "session.open",
+        Request::SessionList => "session.list",
+        Request::SessionClose { .. } => "session.close",
+        Request::SessionFocus { .. } => "session.focus",
+        Request::SessionInput { .. } => "session.input",
+        Request::SessionResize { .. } => "session.resize",
+        Request::SessionSubscribe { .. } => "session.subscribe",
+        Request::SessionSnapshot { .. } => "session.snapshot",
+        Request::SessionReconnect { .. } => "session.reconnect",
+        Request::SessionStats { .. } => "session.stats",
+        Request::SessionLogging { .. } => "session.logging",
+        Request::SessionSnapshotSlice { .. } => "session.snapshot.slice",
+        Request::SessionSetVisible { .. } => "session.setVisible",
+        Request::SystemMetrics => "system.metrics",
+        Request::DataPlaneAttach { .. } => "dataPlane.attach",
+        Request::DataPlaneDetach { .. } => "dataPlane.detach",
+        Request::CommandRun { .. } => "command.run",
+        Request::McpInvoke { .. } => "mcp.invoke",
+        Request::McpStatus => "mcp.status",
+        Request::PluginHello { .. } => "plugin.hello",
+        Request::PluginList => "plugin.list",
+        Request::PluginStatus { .. } => "plugin.status",
+        Request::PluginAction { .. } => "plugin.action",
+        Request::SessionRead { .. } => "session.read",
+        Request::HooksSubscribe { .. } => "hooks.subscribe",
+        Request::HooksUnsubscribe => "hooks.unsubscribe",
+    }
+}
+
+fn response_outcome(response: &Response) -> String {
+    match response {
+        Response::Error { code, .. } => code.clone(),
+        _ => "ok".to_string(),
+    }
+}
+
+fn source_label(source: Option<ClientSource>) -> &'static str {
+    match source {
+        Some(ClientSource::Gui) => "gui",
+        Some(ClientSource::Cli) => "cli",
+        Some(ClientSource::Mcp) => "mcp",
+        Some(ClientSource::Sdk) => "sdk",
+        Some(ClientSource::Plugin) => "plugin",
+        None => "unknown",
+    }
+}
+
+fn target_label(target: &Target) -> String {
+    match target {
+        Target::Active => "active".into(),
+        Target::AllSplits => "all-splits".into(),
+        Target::Session(id) => format!("session:{id}"),
+    }
+}
 
 pub struct CoreState {
     pub store: Arc<ProfileStore>,
     pub supervisor: Arc<SessionSupervisor>,
     pub events: broadcast::Sender<Event>,
     pub metrics: Arc<MetricsStore>,
+    /// Observe-only hook dispatcher (docs/15 §7).
+    pub hooks: Arc<HookHub>,
+    /// Plugin registry, process host and audit ring (docs/15 §6).
+    pub plugins: Arc<PluginManager>,
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
@@ -151,16 +305,31 @@ pub struct RestoreSummary {
 
 impl CoreState {
     pub fn new(store: Arc<ProfileStore>, supervisor: Arc<SessionSupervisor>, events: broadcast::Sender<Event>) -> Self {
+        let metrics = Arc::new(MetricsStore::new());
+        let hooks = HookHub::new(Arc::clone(&metrics));
+        let plugins = PluginManager::new(
+            Vec::new(),
+            dotterm_plugin::PluginHostOptions::default(),
+            None,
+        );
         Self {
             store,
             supervisor,
             events,
-            metrics: Arc::new(MetricsStore::new()),
+            metrics,
+            hooks,
+            plugins,
             started_at: Instant::now(),
             data_plane_shm: false,
             runtime_state: None,
             shutting_down: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Attach a configured plugin manager (Core startup / tests).
+    pub fn with_plugins(mut self, plugins: Arc<PluginManager>) -> Self {
+        self.plugins = plugins;
+        self
     }
 
     /// Enable the optional shared-memory data plane (default off; JSON IPC is
@@ -384,12 +553,25 @@ impl CoreState {
         }
         // Preserve the set of sessions that were open before graceful shutdown
         // so an explicit `--restore-sessions` start can re-open them (and, when
-        // opted in, their scrollback), then close all sessions (terminating PTY
-        // children/forwarders) before exiting.
+        // opted in, their scrollback), then stop plugin child processes before
+        // closing sessions so plugin cleanup can never outlive Core or block
+        // terminal teardown.
         self.persist_runtime_state_with_scrollback().await;
+        self.plugins.stop_all().await;
         let closed = self.supervisor.close_all().await;
         info!(sessions_closed = closed, "Core shutdown complete");
         closed
+    }
+
+    /// Reload discovered plugins and start/stop processes from current
+    /// `global.yaml` grants.
+    pub async fn reload_plugins(self: &Arc<Self>) {
+        self.plugins.reload(&self.store).await;
+    }
+
+    /// Spawn the observe-only hook event mapper task (Core startup / tests).
+    pub fn start_hook_forwarder(self: &Arc<Self>) {
+        crate::hooks::spawn_hook_forwarder(Arc::clone(self));
     }
 
     /// Forward Profile watch events and Session/Actor events into the global Event bus.
@@ -410,11 +592,16 @@ impl CoreState {
                     let _ = state.events.send(Event::ProfileChanged {
                         id: change.id.clone(),
                         revision: change.revision,
-                    });
-                    let _ = state.events.send(Event::ProfileDiagnostics {
-                        id: change.id,
+                    });                    let _ = state.events.send(Event::ProfileDiagnostics {
+                        id: change.id.clone(),
                         diagnostics,
                     });
+                    if change.id == "global" {
+                        let st = Arc::clone(&state);
+                        tokio::spawn(async move {
+                            st.reload_plugins().await;
+                        });
+                    }
                 }
             }
         });
@@ -461,12 +648,166 @@ impl CoreState {
         });
     }
 
-    /// Handle one RPC request and return its response plus any immediate sidecar messages.
+    /// Handle one RPC request with a stateless default connection (unit tests
+    /// and direct callers). IPC connections use [`CoreState::handle_client`].
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn handle(
+        self: &Arc<Self>,
+        id: u64,
+        request: Request,
+        outbound: &mpsc::UnboundedSender<Message>,
+    ) -> Response {
+        let mut conn = ClientConnection::default();
+        self.handle_client(id, request, outbound, &mut conn).await
+    }
+
+    /// Handle one RPC request for a specific IPC connection: binds the audit
+    /// source (`system.hello`), performs `plugin.hello` identity handshake,
+    /// enforces plugin permissions and records plugin audit entries.
+    pub async fn handle_client(
+        self: &Arc<Self>,
+        id: u64,
+        request: Request,
+        outbound: &mpsc::UnboundedSender<Message>,
+        conn: &mut ClientConnection,
+    ) -> Response {
+        // 1. `system.hello` establishes the connection source (never auth, but
+        //    Plugin connections are subject to the plugin permission model).
+        if let Request::SystemHello {
+            ref client_name,
+            client_source,
+        } = request
+        {
+            info!(client = %client_name, source = ?client_source, protocol_version = PROTOCOL_VERSION, "system.hello");
+            conn.source = Some(client_source);
+            if conn.plugin.take().is_some() {
+                // Re-handshaking invalidates any previous plugin identity/hooks.
+                self.hooks.unsubscribe(conn.conn_id);
+            }
+            return Response::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                capabilities: self.capabilities(),
+            };
+        }
+
+        // 2. `plugin.hello` binds the connection to a discovered plugin.
+        if let Request::PluginHello {
+            plugin_id,
+            manifest_digest,
+            sdk_version,
+            api_version,
+        } = request
+        {
+            if conn.source != Some(ClientSource::Plugin) {
+                self.plugins.record_audit(
+                    &plugin_id,
+                    "plugin.hello",
+                    "denied",
+                    Some("requires system.hello client_source=plugin".into()),
+                );
+                return error(
+                    "permission_denied",
+                    "plugin.hello requires a system.hello with client_source=plugin on this connection",
+                );
+            }
+            match self.plugins.plugin_hello(
+                &self.store,
+                &plugin_id,
+                &manifest_digest,
+                &api_version,
+                &sdk_version,
+            ) {
+                Ok(access) => {
+                    if let Some(old) = &conn.plugin {
+                        if old.plugin_id != access.plugin_id {
+                            self.hooks.unsubscribe(conn.conn_id);
+                        }
+                    }
+                    conn.plugin = Some(PluginBinding {
+                        plugin_id: access.plugin_id.clone(),
+                        manifest_digest: access.digest.clone(),
+                        api_version: PLUGIN_API_MAJOR.to_string(),
+                    });
+                    return Response::PluginHello {
+                        plugin_id: access.plugin_id,
+                        manifest_digest: access.digest,
+                        api_version: PLUGIN_API_MAJOR.to_string(),
+                        granted_operations: access.permissions.operations,
+                        granted_events: access.permissions.events,
+                    };
+                }
+                Err((code, message)) => return error(code, message),
+            }
+        }
+
+        // 3. A Plugin connection must complete plugin.hello before other calls.
+        if conn.source == Some(ClientSource::Plugin) && conn.plugin.is_none() {
+            return error(
+                "permission_denied",
+                "plugin connection must complete plugin.hello before calling other operations",
+            );
+        }
+
+        let audit_op = audit_operation_name(&request);
+
+        // 4. Permission gate for bound plugin connections (default deny; secret
+        //    capabilities are absent from the allowlist entirely).
+        if let Some(binding) = conn.plugin.as_ref() {
+            match plugin_decision(&request) {
+                PluginDecision::Operation(op) => match self.plugins.access(&self.store, &binding.plugin_id) {
+                    Ok(access) if !access.enabled => {
+                        let resp = error(
+                            "plugin_disabled",
+                            format!("plugin '{}' is disabled", binding.plugin_id),
+                        );
+                        self.plugins.record_audit(&binding.plugin_id, audit_op, "plugin_disabled", None);
+                        return resp;
+                    }
+                    Ok(access) if !access.may_operate(op) => {
+                        let resp = error(
+                            "permission_denied",
+                            format!(
+                                "plugin '{}' is not granted operation '{op}' (declare it in the manifest and grant it in global.yaml plugins.entries)",
+                                binding.plugin_id
+                            ),
+                        );
+                        self.plugins.record_audit(&binding.plugin_id, audit_op, "permission_denied", Some(op.into()));
+                        return resp;
+                    }
+                    Ok(_) => {}
+                    Err((code, message)) => {
+                        self.plugins.record_audit(&binding.plugin_id, audit_op, &code, None);
+                        return error(code, message);
+                    }
+                },
+                PluginDecision::NoPermission => {}
+                PluginDecision::Denied(method) => {
+                    let resp = error(
+                        "permission_denied",
+                        format!("operation '{method}' is not permitted for plugins"),
+                    );
+                    self.plugins.record_audit(&binding.plugin_id, audit_op, "permission_denied", Some(method.into()));
+                    return resp;
+                }
+            }
+        }
+
+        let bound_before = conn.plugin.as_ref().map(|b| b.plugin_id.clone());
+        let response = self.handle_core_request(id, request, outbound, conn).await;
+        if let Some(plugin_id) = bound_before {
+            let outcome = response_outcome(&response);
+            self.plugins.record_audit(&plugin_id, audit_op, &outcome, None);
+        }
+        response
+    }
+
+    /// Route one request after connection/permission checks.
+    async fn handle_core_request(
         self: &Arc<Self>,
         _id: u64,
         request: Request,
         outbound: &mpsc::UnboundedSender<Message>,
+        conn: &mut ClientConnection,
     ) -> Response {
         match request {
             Request::SystemHello { client_name, client_source } => {
@@ -528,17 +869,35 @@ impl CoreState {
             },
             Request::ProfileSave { id: pid, expected_revision, content } => {
                 match self.store.save(&pid, expected_revision, &content) {
-                    Ok(revision) => Response::Saved { revision },
+                    Ok(revision) => {
+                        self.hooks.publish(
+                            "profile.saved",
+                            None,
+                            Some(&pid),
+                            None,
+                            serde_json::json!({"revision": revision}),
+                        );
+                        Response::Saved { revision }
+                    }
                     Err(e) => rpc_err(e),
                 }
             }
             Request::ProfileWatch => Response::Ok,
             Request::SessionOpen { profile_id, background } => {
+                let previous_focus = self.supervisor.focused_session();
                 let response = self.session_open(&profile_id).await;
                 if !background {
                     if let Response::Session(info) = &response {
                         if let Err(e) = self.supervisor.focus(Some(&info.id)) {
                             warn!(session = %info.id, error = %e, "failed to focus newly opened session");
+                        } else if previous_focus.as_deref() != Some(info.id.as_str()) {
+                            self.hooks.publish(
+                                "session.focus_changed",
+                                Some(&info.id),
+                                Some(&info.profile_id),
+                                None,
+                                serde_json::json!({"focused": true}),
+                            );
                         }
                     }
                 }
@@ -552,33 +911,80 @@ impl CoreState {
                 }
                 Err(e) => rpc_err(e),
             },
-            Request::SessionFocus { session_id } => match self.supervisor.focus(session_id.as_deref()) {
-                Ok(Some(id)) => match self.supervisor.get_info(&id) {
-                    Some(session) => Response::SessionFocus {
-                        focused: true,
-                        session_id: Some(id),
-                        session: Some(session),
+            Request::SessionFocus { session_id } => {
+                let previous = self.supervisor.focused_session();
+                match self.supervisor.focus(session_id.as_deref()) {
+                    Ok(Some(id)) => match self.supervisor.get_info(&id) {
+                        Some(session) => {
+                            if session_id.is_some() && previous.as_deref() != Some(id.as_str()) {
+                                self.hooks.publish(
+                                    "session.focus_changed",
+                                    Some(&id),
+                                    Some(&session.profile_id),
+                                    None,
+                                    serde_json::json!({"focused": true}),
+                                );
+                            }
+                            Response::SessionFocus {
+                                focused: true,
+                                session_id: Some(id),
+                                session: Some(session),
+                            }
+                        }
+                        None => Response::SessionFocus {
+                            focused: false,
+                            session_id: None,
+                            session: None,
+                        },
                     },
-                    None => Response::SessionFocus {
+                    Ok(None) => Response::SessionFocus {
                         focused: false,
                         session_id: None,
                         session: None,
                     },
-                },
-                Ok(None) => Response::SessionFocus {
-                    focused: false,
-                    session_id: None,
-                    session: None,
-                },
-                Err(e) => rpc_err(e),
-            },
+                    Err(e) => rpc_err(e),
+                }
+            }
             Request::SessionInput { session_id, target, data_base64, source } => {
                 let bytes = match BASE64.decode(data_base64.as_bytes()) {
                     Ok(b) => b,
                     Err(e) => return error("invalid_base64", format!("invalid base64 input: {e}")),
                 };
-                match self.supervisor.input(&session_id, &target, bytes, source).await {
-                    Ok(_audit) => Response::Ok,
+                let plugin_id = conn.plugin.as_ref().map(|b| b.plugin_id.clone());
+                // A bound plugin connection cannot spoof another audit source.
+                let effective_source = if plugin_id.is_some() {
+                    ClientSource::Plugin
+                } else {
+                    source
+                };
+                let byte_len = bytes.len();
+                let target_text = target_label(&target);
+                if let Some(pid) = &plugin_id {
+                    self.hooks.note_plugin_operation(pid, &session_id);
+                }
+                match self
+                    .supervisor
+                    .input(&session_id, &target, bytes, effective_source)
+                    .await
+                {
+                    Ok(_audit) => {
+                        let profile_id = self
+                            .supervisor
+                            .get_info(&session_id)
+                            .map(|info| info.profile_id);
+                        self.hooks.publish(
+                            "session.input",
+                            Some(&session_id),
+                            profile_id.as_deref(),
+                            plugin_id.as_deref(),
+                            serde_json::json!({
+                                "bytes": byte_len,
+                                "source": source_label(Some(effective_source)),
+                                "target": target_text,
+                            }),
+                        );
+                        Response::Ok
+                    }
                     Err(e) => rpc_err(e),
                 }
             }
@@ -656,6 +1062,113 @@ impl CoreState {
             }
             Request::SessionSetVisible { .. } => Response::Ok,
             Request::SystemMetrics => Response::Metrics(self.metrics.snapshot()),
+            Request::SessionRead { session_id, max_lines, max_bytes, filter } => {
+                self.session_read(&session_id, max_lines, max_bytes, filter.as_deref()).await
+            }
+            Request::HooksSubscribe { events, session_id, profile_id } => {
+                let Some(binding) = conn.plugin.as_ref() else {
+                    return error(
+                        "permission_denied",
+                        "hooks.subscribe requires a plugin connection bound with plugin.hello",
+                    );
+                };
+                let Some(outbox) = conn.outbox.as_ref() else {
+                    return error(
+                        "internal_error",
+                        "hooks.subscribe requires an IPC connection with an outbox",
+                    );
+                };
+                let access = match self.plugins.access(&self.store, &binding.plugin_id) {
+                    Ok(a) => a,
+                    Err((code, message)) => return error(code, message),
+                };
+                if !access.may_operate("hooks.subscribe") {
+                    return error(
+                        "permission_denied",
+                        format!(
+                            "plugin '{}' is not granted operation 'hooks.subscribe'",
+                            binding.plugin_id
+                        ),
+                    );
+                }
+                let granted: std::collections::BTreeSet<String> = if events.is_empty() {
+                    access.permissions.events.iter().cloned().collect()
+                } else {
+                    let mut set = std::collections::BTreeSet::new();
+                    for raw in &events {
+                        let name = raw.trim();
+                        if !dotterm_protocol::is_known_plugin_event(name)
+                            || !access.may_subscribe(name)
+                        {
+                            return error(
+                                "permission_denied",
+                                format!(
+                                    "plugin '{}' is not granted hook event '{name}' (declare it in manifest permissions.events and grant it in global.yaml)",
+                                    binding.plugin_id
+                                ),
+                            );
+                        }
+                        set.insert(name.to_string());
+                    }
+                    set
+                };
+                if granted.is_empty() {
+                    return error(
+                        "permission_denied",
+                        format!(
+                            "plugin '{}' has no granted hook events (declare permissions.events and grant them in global.yaml)",
+                            binding.plugin_id
+                        ),
+                    );
+                }
+                let session_filter = session_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let profile_filter = profile_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                self.hooks.subscribe(
+                    conn.conn_id,
+                    &binding.plugin_id,
+                    HookFilter::new(granted.clone(), session_filter, profile_filter),
+                    Arc::clone(outbox),
+                );
+                let events: Vec<String> = granted.into_iter().collect();
+                Response::HooksSubscribed { events }
+            }
+            Request::HooksUnsubscribe => {
+                self.hooks.unsubscribe(conn.conn_id);
+                Response::Ok
+            }
+            Request::PluginList => Response::PluginList {
+                plugins: self.plugins.statuses(&self.store),
+            },
+            Request::PluginStatus { plugin_id } => match self.plugins.status(&self.store, &plugin_id) {
+                Some(status) => Response::PluginStatus(status),
+                None => error(
+                    "plugin_not_found",
+                    format!("plugin '{plugin_id}' is not installed or discovered"),
+                ),
+            },
+            Request::PluginAction { plugin_id, action_id, session_id, args } => {
+                let caller = source_label(conn.source);
+                match self
+                    .plugins
+                    .invoke_action(&self.store, &plugin_id, &action_id, session_id, args, caller)
+                    .await
+                {
+                    Ok(result) => Response::PluginAction(result),
+                    Err((code, message)) => error(code, message),
+                }
+            }
+            Request::PluginHello { .. } => error(
+                "permission_denied",
+                "plugin.hello is handled during connection initialization",
+            ),
             Request::DataPlaneAttach { .. } | Request::DataPlaneDetach { .. } => error(
                 "data_plane_unavailable",
                 "shared-memory data plane attach is only available on a client IPC connection",
@@ -1144,10 +1657,112 @@ impl CoreState {
                     byte_len = audit.byte_len,
                     "command.run audit"
                 );
+                self.hooks.publish(
+                    "command.run",
+                    Some(&audit.session_id),
+                    Some(profile_id),
+                    None,
+                    serde_json::json!({
+                        "command_id": command_id,
+                        "profile_id": profile_id,
+                        "source": source_label(Some(audit.source)),
+                        "byte_len": audit.byte_len,
+                    }),
+                );
                 Response::Ok
             }
             Err(e) => rpc_err(e),
         }
+    }
+
+    /// Bounded read-only tail read of a session's rendered terminal text
+    /// (docs/15 §6.4). Hard caps are enforced on lines and UTF-8 bytes; plugins
+    /// need the `session.read` permission. Secrets are never resolved here.
+    async fn session_read(
+        &self,
+        session_id: &str,
+        max_lines: Option<u32>,
+        max_bytes: Option<u32>,
+        filter: Option<&str>,
+    ) -> Response {
+        if session_id.trim().is_empty() {
+            return error("invalid_argument", "session_id must not be empty");
+        }
+        let max_lines = max_lines.unwrap_or(SESSION_READ_DEFAULT_LINES);
+        if max_lines == 0 || max_lines > SESSION_READ_MAX_LINES {
+            return error(
+                "invalid_argument",
+                format!(
+                    "max_lines must be between 1 and {SESSION_READ_MAX_LINES} (default {SESSION_READ_DEFAULT_LINES})"
+                ),
+            );
+        }
+        let max_bytes = max_bytes.unwrap_or(SESSION_READ_DEFAULT_BYTES);
+        if max_bytes == 0 || max_bytes > SESSION_READ_MAX_BYTES {
+            return error(
+                "invalid_argument",
+                format!(
+                    "max_bytes must be between 1 and {SESSION_READ_MAX_BYTES} (default {SESSION_READ_DEFAULT_BYTES})"
+                ),
+            );
+        }
+        let filter = filter.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(f) = filter {
+            if f.len() > 256 {
+                return error("invalid_argument", "filter must be at most 256 bytes");
+            }
+        }
+        let snapshot = match self.supervisor.snapshot(session_id).await {
+            Ok(s) => s,
+            Err(e) => return rpc_err(e),
+        };
+        let mut lines: Vec<String> = snapshot
+            .lines
+            .iter()
+            .map(|line| {
+                line.runs
+                    .iter()
+                    .map(|r| r.text.as_str())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        // Drop trailing blank rows of the visible grid so the tail is useful.
+        while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+            lines.pop();
+        }
+        if let Some(f) = filter {
+            lines.retain(|line| line.contains(f));
+        }
+        let mut truncated = false;
+        if lines.len() > max_lines as usize {
+            let skip = lines.len() - max_lines as usize;
+            lines.drain(..skip);
+            truncated = true;
+        }
+        let mut text = lines.join("\n");
+        if text.len() > max_bytes as usize {
+            let mut cut = text.len() - max_bytes as usize;
+            while cut < text.len() && !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = text[cut..].to_string();
+            truncated = true;
+        }
+        let line_count = if text.is_empty() {
+            0
+        } else {
+            text.split('\n').count() as u32
+        };
+        Response::SessionRead(SessionReadResult {
+            session_id: session_id.to_string(),
+            seq: snapshot.seq,
+            byte_len: text.len() as u32,
+            line_count,
+            truncated,
+            text,
+        })
     }
 
     fn shell_family_for(&self, profile_id: &str) -> ShellFamily {
@@ -3302,3 +3917,6 @@ mod tests {
         assert_eq!(details["key_base64"], "AAAAC3NzaC1lZDI1NTE5AAAAIAAA");
     }
 }
+
+#[cfg(test)]
+mod plugin_tests;

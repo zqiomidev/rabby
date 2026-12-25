@@ -154,6 +154,12 @@ pub struct CommandRunResult {
     pub source: String,
 }
 
+/// `plugin.list` result (docs/15 §6.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginListResult {
+    pub plugins: Vec<dotterm_protocol::PluginStatus>,
+}
+
 /// Stable wire name for a [`dotterm_protocol::ClientSource`]
 /// (`gui`/`cli`/`mcp`/`sdk`/`plugin`).
 pub fn source_name(source: dotterm_protocol::ClientSource) -> &'static str {

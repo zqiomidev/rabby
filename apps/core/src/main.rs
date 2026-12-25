@@ -1,8 +1,10 @@
 //! dotterm Core daemon: single instance, IPC server, Profile Registry,
 //! Session Supervisor and unified Agent input routing.
 
+mod hooks;
 mod metrics;
 mod outbox;
+mod plugins;
 mod rpc;
 #[cfg(test)]
 mod perf_tests;
@@ -75,6 +77,9 @@ struct Args {
     /// Additional Profile directory to search (repeatable)
     #[arg(long = "profile-dir", value_name = "DIR")]
     profile_dirs: Vec<PathBuf>,
+    /// Additional plugin directory to search (repeatable; also DOTTERM_PLUGIN_DIRS)
+    #[arg(long = "plugin-dir", value_name = "DIR")]
+    plugin_dirs: Vec<PathBuf>,
     /// Enables atomic runtime-state persistence in this directory (default:
     /// DOTTERM_STATE_DIR; disabled when unset)
     #[arg(long = "state-dir", value_name = "DIR")]
@@ -139,13 +144,25 @@ async fn main() -> Result<()> {
     if data_plane_shm {
         info!("shared-memory data plane enabled (--data-plane shm; JSON IPC remains control plane and fallback)");
     }
+    // Plugin host: discovery runs now; enabled plugins start after the Profile
+    // store is ready (before accepting IPC clients).
+    let plugin_dirs = dotterm_plugin::default_plugin_dirs(&args.plugin_dirs);
+    let plugin_manager = crate::plugins::PluginManager::new(
+        plugin_dirs,
+        dotterm_plugin::PluginHostOptions::default(),
+        Some(socket_name.clone()),
+    );
     let state = Arc::new(match runtime_state {
         Some(rs) => CoreState::new(Arc::clone(&store), Arc::clone(&supervisor), events.clone())
             .with_runtime_state(rs)
-            .with_data_plane_shm(data_plane_shm),
+            .with_data_plane_shm(data_plane_shm)
+            .with_plugins(Arc::clone(&plugin_manager)),
         None => CoreState::new(Arc::clone(&store), Arc::clone(&supervisor), events.clone())
-            .with_data_plane_shm(data_plane_shm),
+            .with_data_plane_shm(data_plane_shm)
+            .with_plugins(Arc::clone(&plugin_manager)),
     });
+    state.reload_plugins().await;
+    state.start_hook_forwarder();
 
     let (watch_tx, watch_rx) = std::sync::mpsc::channel();
     let _watcher = Arc::clone(&store)
@@ -258,6 +275,12 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
         Arc::new(Mutex::new(HashMap::new()));
     let shm_active = Arc::new(AtomicUsize::new(0));
     state.metrics.client_connected();
+    let mut conn_ctx = crate::rpc::ClientConnection {
+        conn_id: crate::rpc::next_connection_id(),
+        source: None,
+        plugin: None,
+        outbox: Some(Arc::clone(&outbox)),
+    };
 
     // Event pump: filters by visibility and feeds the bounded per-client queue.
     // It never awaits socket writes, so a slow client cannot stall the actor or
@@ -394,7 +417,9 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
                         continue;
                     }
                     other => {
-                        let response = state.handle(id, other, &out_tx).await;
+                        let response = state
+                            .handle_client(id, other, &out_tx, &mut conn_ctx)
+                            .await;
                         while let Ok(sidecar) = out_rx.try_recv() {
                             outbox.push_control(sidecar);
                         }
@@ -414,6 +439,7 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
     }
     drop(out_tx);
     outbox.close();
+    state.hooks.unsubscribe(conn_ctx.conn_id);
     pump.abort();
     let _ = writer.await;
     state.metrics.client_disconnected();

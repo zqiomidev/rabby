@@ -82,8 +82,46 @@ enum Commands {
         #[command(subcommand)]
         command: SecretCommands,
     },
+    /// Manage plugins (list / validate / enable / disable)
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommands,
+    },
     /// Launch the Dotterm GUI (dotterm-gui) without changing the current directory
     Gui,
+}
+
+#[derive(Debug, Subcommand)]
+enum PluginCommands {
+    /// List discovered plugins with validation, grants, runtime state and contributions
+    List,
+    /// Validate a plugin directory (or plugin.yaml) locally without Core
+    Validate(PluginValidateArgs),
+    /// Enable a plugin and optionally grant operations/events in user global.yaml
+    Enable(PluginEnableArgs),
+    /// Disable a plugin in user global.yaml (grants are preserved)
+    Disable {
+        /// Plugin id
+        id: String,
+    },
+}
+
+#[derive(Debug, Args)]
+struct PluginValidateArgs {
+    /// Plugin directory or plugin.yaml path
+    path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct PluginEnableArgs {
+    /// Plugin id
+    id: String,
+    /// Grant an operation (repeatable): session.list, session.snapshot, session.read, session.input, hooks.subscribe
+    #[arg(long = "operation", value_name = "OP")]
+    operations: Vec<String>,
+    /// Grant a hook event (repeatable): session.opened, terminal.output, ...
+    #[arg(long = "event", value_name = "EVENT")]
+    events: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -384,6 +422,25 @@ fn run(cli: Cli) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
+        // Plugin validate/enable/disable edit local config only (like `profile import`).
+        Commands::Plugin {
+            command: PluginCommands::Validate(args),
+        } => match run_plugin_validate(args) {
+            Ok(()) => 0,
+            Err(error) => fail(&error),
+        },
+        Commands::Plugin {
+            command: PluginCommands::Enable(args),
+        } => match run_plugin_toggle(&args.id, true, args.operations, args.events) {
+            Ok(()) => 0,
+            Err(error) => fail(&error),
+        },
+        Commands::Plugin {
+            command: PluginCommands::Disable { id },
+        } => match run_plugin_toggle(&id, false, Vec::new(), Vec::new()) {
+            Ok(()) => 0,
+            Err(error) => fail(&error),
+        },
         other => match run_core_command(&socket, other, background) {
             Ok(()) => 0,
             Err(error) => fail(&error),
@@ -468,8 +525,7 @@ fn execute(
             ProfileCommands::Migrate(args) => run_profile_migrate(&mut client, args),
             ProfileCommands::Import(_) => unreachable!("import is handled before connecting to Core"),
         },
-        Commands::Session { command } => match command {
-            SessionCommands::Open { profile_id } => {
+        Commands::Session { command } => match command {            SessionCommands::Open { profile_id } => {
                 run_session_open(&mut client, &profile_id, background)
             }
             SessionCommands::List => {
@@ -563,7 +619,124 @@ fn execute(
         Commands::Mcp(_) => unreachable!("mcp is handled before connecting to Core"),
         Commands::Gui => unreachable!("gui is handled before connecting to Core"),
         Commands::Secret { .. } => unreachable!("secret is handled before connecting to Core"),
+        Commands::Plugin { command } => match command {
+            PluginCommands::List => {
+                let result = client.plugin_list()?;
+                print_json(&json!({"result": "pluginList", "data": result.plugins}))
+            }
+            PluginCommands::Validate(_)
+            | PluginCommands::Enable(_)
+            | PluginCommands::Disable { .. } => {
+                unreachable!("local plugin commands are handled before connecting to Core")
+            }
+        },
     }
+}
+
+// ---------------------------------------------------------------------------
+// plugin commands (local validate / global.yaml enable-disable)
+// ---------------------------------------------------------------------------
+
+fn user_global_profile_path() -> Result<PathBuf, ClientError> {
+    let dir = dotterm_profile_store::user_profiles_dir().ok_or_else(|| {
+        ClientError::new(
+            "io_error",
+            "cannot resolve the user Profile directory (HOME/USERPROFILE not set)",
+        )
+    })?;
+    Ok(dir.join("global.yaml"))
+}
+
+fn read_global_profile_text(path: &Path) -> Result<String, ClientError> {
+    if path.is_file() {
+        return std::fs::read_to_string(path).map_err(|e| {
+            ClientError::new(
+                "io_error",
+                format!("failed to read {}: {e}", path.display()),
+            )
+        });
+    }
+    dotterm_profile_store::BUILTIN_PROFILES
+        .iter()
+        .find(|(name, _)| *name == "global.yaml")
+        .map(|(_, content)| (*content).to_string())
+        .ok_or_else(|| ClientError::new("io_error", "built-in global Profile is unavailable"))
+}
+
+fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
+    if !args.path.exists() {
+        return Err(ClientError::invalid_argument(format!(
+            "plugin path '{}' does not exist",
+            args.path.display()
+        )));
+    }
+    let discovered = dotterm_plugin::discover_root(&args.path);
+    let report = &discovered.report;
+    let wire = report
+        .manifest
+        .as_ref()
+        .map(|m| m.wire_contributions())
+        .unwrap_or_default();
+    let out = json!({
+        "result": "pluginValidate",
+        "data": {
+            "id": discovered.id,
+            "name": discovered.name,
+            "version": discovered.version,
+            "valid": discovered.is_valid(),
+            "digest": report.digest,
+            "error_count": report.error_count(),
+            "warning_count": report.warning_count(),
+            "diagnostics": report.diagnostics,
+            "contributions": wire,
+        }
+    });
+    print_json(&out)
+}
+
+fn run_plugin_toggle(
+    id: &str,
+    enabled: bool,
+    operations: Vec<String>,
+    events: Vec<String>,
+) -> Result<(), ClientError> {
+    let path = user_global_profile_path()?;
+    let content = read_global_profile_text(&path)?;
+    let ops = if enabled && !operations.is_empty() {
+        Some(operations)
+    } else {
+        None
+    };
+    let evs = if enabled && !events.is_empty() {
+        Some(events)
+    } else {
+        None
+    };
+    let updated = dotterm_plugin::set_plugin_enabled(&content, id, enabled, ops, evs)
+        .map_err(ClientError::invalid_argument)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            ClientError::new(
+                "io_error",
+                format!("failed to create {}: {e}", parent.display()),
+            )
+        })?;
+    }
+    dotterm_profile_store::atomic_write(&path, &updated)
+        .map_err(|e| ClientError::new("io_error", format!("failed to write {}: {e}", path.display())))?;
+    let cfg = dotterm_plugin::parse_plugins_yaml(&updated)
+        .map_err(ClientError::invalid_argument)?
+        .unwrap_or_default();
+    let entry = cfg.entries.get(id).cloned().unwrap_or_default();
+    print_json(&json!({
+        "result": "pluginConfig",
+        "data": {
+            "id": id,
+            "enabled": entry.enabled,
+            "operations": entry.operations,
+            "events": entry.events,
+        }
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1573,7 +1746,7 @@ mod tests {
         let mut cmd = Cli::command();
         let help = cmd.render_help().to_string();
         for needle in [
-            "profile", "session", "command", "core", "mcp", "secret", "input", "attach",
+            "profile", "session", "command", "core", "mcp", "secret", "input", "attach", "plugin",
         ] {
             assert!(help.contains(needle), "help missing {needle}: {help}");
         }
@@ -1619,6 +1792,15 @@ mod tests {
             .to_string();
         for needle in ["--timeout-ms", "--no-input"] {
             assert!(attach_help.contains(needle), "attach help missing {needle}: {attach_help}");
+        }
+        let mut cmd = Cli::command();
+        let plugin_help = cmd
+            .find_subcommand_mut("plugin")
+            .unwrap()
+            .render_help()
+            .to_string();
+        for needle in ["list", "validate", "enable", "disable"] {
+            assert!(plugin_help.contains(needle), "plugin help missing {needle}: {plugin_help}");
         }
     }
 
@@ -1742,6 +1924,34 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["cli", "session", "logging", "s-1", "--off"]).is_ok());
         assert!(Cli::try_parse_from(["cli", "session", "logging", "s-1", "--on", "--off"]).is_err());
+
+        // Plugin management commands.
+        assert!(Cli::try_parse_from(["cli", "plugin", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["cli", "plugin", "validate", "some-plugin"]).is_ok());
+        assert!(Cli::try_parse_from(["cli", "plugin", "disable", "com.example.notifier"]).is_ok());
+        let cli = Cli::try_parse_from([
+            "cli",
+            "plugin",
+            "enable",
+            "com.example.notifier",
+            "--operation",
+            "session.list",
+            "--operation",
+            "session.read",
+            "--event",
+            "session.state_changed",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Plugin { command: PluginCommands::Enable(args) } => {
+                assert_eq!(args.id, "com.example.notifier");
+                assert_eq!(args.operations, vec!["session.list", "session.read"]);
+                assert_eq!(args.events, vec!["session.state_changed"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["cli", "plugin", "enable"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "plugin", "validate"]).is_err());
         let cli = Cli::try_parse_from(["cli", "session", "focus"]).unwrap();
         match cli.command {
             Commands::Session { command: SessionCommands::Focus { session_id } } => {

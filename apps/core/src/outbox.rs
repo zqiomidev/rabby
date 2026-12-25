@@ -16,11 +16,17 @@ use crate::metrics::MetricsStore;
 
 /// Default per-client bounded delta queue capacity.
 pub const DEFAULT_DELTA_QUEUE_CAPACITY: usize = 32;
+/// Bounded per-client hook event queue capacity (docs/15 §7.2): overflow drops
+/// events and the hook dispatcher emits `hook.dropped` via the control queue.
+pub const DEFAULT_HOOK_QUEUE_CAPACITY: usize = 64;
 
 #[derive(Debug)]
 struct OutboxState {
     /// Responses and non-delta events (never dropped; low frequency).
     control: VecDeque<Message>,
+    /// Observe-only hook events (bounded; overflow reported as `hook.dropped`).
+    hooks: VecDeque<Event>,
+    hook_capacity: usize,
     /// Pending `terminal.resync` markers keyed by session id -> latest seq.
     resyncs: VecDeque<(String, u64)>,
     resync_index: HashMap<String, u64>,
@@ -48,6 +54,9 @@ impl OutboxState {
         if let Some(msg) = self.control.pop_front() {
             return Some(msg);
         }
+        if let Some(event) = self.hooks.pop_front() {
+            return Some(Message::Event(event));
+        }
         if let Some((session_id, latest_seq)) = self.resyncs.pop_front() {
             self.resync_index.remove(&session_id);
             return Some(Message::Event(Event::TerminalResync { session_id, latest_seq }));
@@ -70,6 +79,8 @@ impl ClientOutbox {
         Self {
             state: Mutex::new(OutboxState {
                 control: VecDeque::new(),
+                hooks: VecDeque::new(),
+                hook_capacity: DEFAULT_HOOK_QUEUE_CAPACITY,
                 resyncs: VecDeque::new(),
                 resync_index: HashMap::new(),
                 deltas: VecDeque::new(),
@@ -79,6 +90,27 @@ impl ClientOutbox {
             notify: Notify::new(),
             metrics,
         }
+    }
+
+    /// Override the bounded hook queue capacity (tests / diagnostics).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_hook_capacity(self, capacity: usize) -> Self {
+        self.state.lock().expect("outbox lock").hook_capacity = capacity.max(1);
+        self
+    }
+
+    /// Queue an observe-only hook event into the bounded hook queue. Returns
+    /// `false` when the queue is full or closed (the caller records the drop
+    /// and reports `hook.dropped`); Core never blocks on a slow subscriber.
+    pub fn push_hook(&self, event: Event) -> bool {
+        let mut state = self.state.lock().expect("outbox lock");
+        if state.closed || state.hooks.len() >= state.hook_capacity {
+            return false;
+        }
+        state.hooks.push_back(event);
+        drop(state);
+        self.notify.notify_one();
+        true
     }
 
     /// Queue a response or non-delta event.
@@ -331,5 +363,39 @@ mod tests {
         let (first, second) = task.await.unwrap();
         assert!(matches!(first, Some(Message::Event(Event::TerminalDelta(d))) if d.seq == 1));
         assert!(second.is_none());
+    }
+
+    fn hook_event(seq: u64) -> Event {
+        Event::HookEvent(dotterm_protocol::HookEvent {
+            id: format!("evt_{seq}"),
+            seq,
+            name: "session.opened".into(),
+            version: 1,
+            emitted_at_ms: 1,
+            plugin_id: None,
+            session_id: Some("s1".into()),
+            profile_id: Some("p".into()),
+            data: serde_json::json!({}),
+        })
+    }
+
+    #[test]
+    fn hook_queue_is_bounded_and_isolated_from_control_and_deltas() {
+        let outbox = ClientOutbox::new(2, Arc::new(MetricsStore::new())).with_hook_capacity(2);
+        assert!(outbox.push_hook(hook_event(1)));
+        assert!(outbox.push_hook(hook_event(2)));
+        // Queue full: caller gets false (at-most-once; hook.dropped reported separately).
+        assert!(!outbox.push_hook(hook_event(3)));
+        outbox.push_delta(delta("s1", 10));
+        outbox.push_control(Message::Event(Event::CoreShutdown));
+        let msgs = take_all(&outbox);
+        assert_eq!(msgs.len(), 4, "{msgs:?}");
+        // Control first, then bounded hooks, then delta.
+        assert!(matches!(msgs[0], Message::Event(Event::CoreShutdown)));
+        assert!(matches!(&msgs[1], Message::Event(Event::HookEvent(h)) if h.seq == 1));
+        assert!(matches!(&msgs[2], Message::Event(Event::HookEvent(h)) if h.seq == 2));
+        assert!(matches!(&msgs[3], Message::Event(Event::TerminalDelta(d)) if d.seq == 10));
+        // After draining, hook pushes succeed again (at-most-once, no replay).
+        assert!(outbox.push_hook(hook_event(4)));
     }
 }

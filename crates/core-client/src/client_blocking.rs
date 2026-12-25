@@ -9,10 +9,10 @@ use dotterm_protocol::{
 use serde_json::json;
 
 use crate::dto::{
-    source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
-    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
-    SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
-    SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
+    source_name, CommandRunResult, PluginListResult, ProfileListResult, ProfileSaveResult,
+    ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
+    SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
+    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
 };
 use crate::error::{unexpected_response, ClientError};
 use crate::params::{
@@ -101,6 +101,15 @@ impl BlockingClient {
         match self.call(Request::SystemMetrics)? {
             Response::Metrics(metrics) => Ok(metrics),
             other => Err(unexpected_response("metrics", &other)),
+        }
+    }
+
+    /// List discovered plugins with validation diagnostics, grants, runtime
+    /// state and declarative contributions (`plugin.list`).
+    pub fn plugin_list(&mut self) -> Result<PluginListResult, ClientError> {
+        match self.call(Request::PluginList)? {
+            Response::PluginList { plugins } => Ok(PluginListResult { plugins }),
+            other => Err(unexpected_response("pluginList", &other)),
         }
     }
 

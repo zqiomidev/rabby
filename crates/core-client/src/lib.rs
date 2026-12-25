@@ -24,7 +24,8 @@ pub mod target;
 pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT};
 pub use client_blocking::BlockingClient;
 pub use dto::{
-    source_name, CommandRunResult, HelloInfo, ProfileListResult, ProfileSaveResult,
+    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
+    ProfileSaveResult,
     ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
     SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
     SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,

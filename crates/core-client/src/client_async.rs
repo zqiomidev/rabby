@@ -14,7 +14,8 @@ use dotterm_protocol::{
 use tokio::time::Instant;
 
 use crate::dto::{
-    source_name, CommandRunResult, HelloInfo, ProfileListResult, ProfileSaveResult,
+    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
+    ProfileSaveResult,
     ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
     SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
     SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
@@ -279,6 +280,16 @@ impl AsyncClient {
         match conn.call(Request::SystemMetrics).await? {
             Response::Metrics(metrics) => Ok(metrics),
             other => Err(unexpected_response("metrics", &other)),
+        }
+    }
+
+    /// List discovered plugins with validation diagnostics, grants, runtime
+    /// state and declarative contributions (`plugin.list`).
+    pub async fn plugin_list(&self) -> Result<PluginListResult, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::PluginList).await? {
+            Response::PluginList { plugins } => Ok(PluginListResult { plugins }),
+            other => Err(unexpected_response("pluginList", &other)),
         }
     }
 
