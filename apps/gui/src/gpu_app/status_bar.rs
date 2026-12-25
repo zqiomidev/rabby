@@ -93,6 +93,7 @@ impl GuiApp {
         let Some(session_id) = self.active_session_id() else {
             return div().into_any_element();
         };
+        let plugin_more = self.render_session_plugin_more(&session_id, cx);
         let Some(session) = self.sessions.get(&session_id) else {
             return div().into_any_element();
         };
@@ -291,6 +292,7 @@ impl GuiApp {
             .child(target_seg)
             .child(div().flex_1().min_w(px(4.)))
             .child(stats_group)
+            .children(plugin_more)
             .child(reconnect)
             .child(recording)
             .into_any_element()

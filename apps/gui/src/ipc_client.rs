@@ -268,6 +268,21 @@ impl IpcClient {
         })
     }
 
+    /// List discovered plugins with declarative toolbar/action contributions.
+    pub fn plugin_list(&self) -> u64 {
+        self.send_request(Request::PluginList)
+    }
+
+    /// Invoke a declared plugin action (dispatched by Core with bounded timeout).
+    pub fn plugin_action(&self, plugin_id: &str, action_id: &str, session_id: Option<String>) -> u64 {
+        self.send_request(Request::PluginAction {
+            plugin_id: plugin_id.to_string(),
+            action_id: action_id.to_string(),
+            session_id,
+            args: BTreeMap::new(),
+        })
+    }
+
     /// Declare which sessions are currently visible/active so Core stops
     /// pushing deltas for background tabs (docs/02 §5.6 P0).
     pub fn session_set_visible(&self, session_ids: &[String]) -> u64 {

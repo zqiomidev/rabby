@@ -220,6 +220,7 @@ editor:
     keymap: "Keyboard shortcut settings; the bindings list can override default keys."
     logging: "Logging configuration."
 notices:
+  plugin_action_failed: "Plugin action failed: {action}"
   no_editable_profile: "No profile to edit"
   focus_on: "Focus mode on"
   focus_off: "Focus mode off"

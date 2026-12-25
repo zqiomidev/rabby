@@ -9,6 +9,7 @@ mod editor_view;
 mod icons;
 mod main_panel;
 mod picker;
+mod plugin_actions;
 mod profile_icons;
 mod sidebar;
 mod status_bar;
@@ -128,6 +129,8 @@ pub(super) enum Pending {
     },
     QuickCommandSave { profile_id: String, command_id: String },
     DataPlaneAttach { session_id: String },
+    PluginList,
+    PluginAction { plugin_id: String, action_id: String },
 }
 
 pub(super) struct SessionView {
@@ -358,6 +361,10 @@ pub struct GuiApp {
     pub(super) failed_open: Option<(String, String)>,
     pub(super) show_editor: bool,
     pub(super) focus_mode: bool,
+    /// Declarative plugin contributions fetched from Core (`plugin.list`).
+    pub(super) plugins: Vec<dotterm_protocol::PluginStatus>,
+    /// Whether the session-toolbar plugin "more" popup is open.
+    pub(super) plugin_menu_open: bool,
 
     // Command bar and notices
     pub(super) quick_bar: QuickBarState,
@@ -467,6 +474,8 @@ impl GuiApp {
             failed_open: None,
             show_editor: false,
             focus_mode: false,
+            plugins: Vec::new(),
+            plugin_menu_open: false,
             quick_bar,
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),
@@ -3276,6 +3285,8 @@ impl GuiApp {
                 self.data_plane_attached.clear();
                 self.connection = status;
                 self.pending.clear();
+                self.plugins.clear();
+                self.plugin_menu_open = false;
                 self.settings_save_in_flight = false;
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
@@ -3303,6 +3314,8 @@ impl GuiApp {
         self.track(rid, Pending::Profiles);
         let rid = self.ipc.session_list();
         self.track(rid, Pending::Sessions);
+        let rid = self.ipc.plugin_list();
+        self.track(rid, Pending::PluginList);
         let rid = self.ipc.profile_watch();
         self.track(rid, Pending::Ignore);
         if self.global_doc.is_none() && !self.pending.values().any(|p| matches!(p, Pending::GlobalRead)) {
@@ -3397,6 +3410,28 @@ impl GuiApp {
             Response::History(history) => self.apply_history(history),
             Response::McpStatus { .. } | Response::McpResult(_) => {}
             Response::DataPlane(_) => {}
+            Response::PluginList { plugins } => {
+                self.plugins = plugins;
+                if self.plugin_toolbar_items().is_empty() {
+                    self.plugin_menu_open = false;
+                }
+            }
+            Response::PluginAction(result) => {
+                if !result.ok {
+                    if let Some(message) = result.message {
+                        self.notice_error(message);
+                    } else {
+                        self.notice_error(t_args(
+                            "notices.plugin_action_failed",
+                            &[("action", result.action_id)],
+                        ));
+                    }
+                }
+            }
+            Response::PluginHello { .. }
+            | Response::PluginStatus(_)
+            | Response::SessionRead(_)
+            | Response::HooksSubscribed { .. } => {}
             // P0: chunked snapshots are consumed by clients that opt into
             // `session.snapshotSlice`; the GUI currently asks for one snapshot.
             Response::SnapshotSlice(_) | Response::Metrics(_) => {}
@@ -3412,6 +3447,15 @@ impl GuiApp {
     ) {
         match pending {
             Pending::Ignore => {}
+            // Plugin list is optional (older Core without plugin capability) and
+            // must never surface an error notice in the terminal UI.
+            Pending::PluginList => {}
+            Pending::PluginAction { action_id, .. } => {
+                self.notice_error(t_args(
+                    "notices.plugin_action_failed",
+                    &[("action", action_id)],
+                ));
+            }
             // Shared-memory attach failed: stay on JSON deltas silently.
             Pending::DataPlaneAttach { .. } => {}
             Pending::OpenEditor { .. } => {
@@ -4168,6 +4212,7 @@ impl GuiApp {
             // shared-memory ring; never expected directly on the UI thread.
             Event::TerminalDeltaShm { .. } => {}
             Event::McpRequested { .. } | Event::McpResult { .. } => {}
+            Event::HookEvent(_) => {}
             Event::CoreShutdown => {
                 self.notice_warning(t("notices.core_shutting_down"));
             }

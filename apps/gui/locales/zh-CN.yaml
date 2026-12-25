@@ -220,6 +220,7 @@ editor:
     keymap: "快捷键配置；bindings 列表可覆盖默认键位。"
     logging: "日志配置。"
 notices:
+  plugin_action_failed: "插件动作失败：{action}"
   no_editable_profile: "没有可编辑的 Profile"
   focus_on: "专注模式已开启"
   focus_off: "专注模式已关闭"
