@@ -365,7 +365,7 @@ plugins:
 
 **权限强制与审计**：Core 对绑定 `plugin.hello` 的连接按当前 `PluginStatus` 的有效权限逐请求校验（每次重新读取 `global.yaml`，撤销即时生效）；`SessionList`→`session.list`、`SessionSnapshot`/`SessionSnapshotSlice`→`session.snapshot`、`SessionRead`→`session.read`、`SessionInput`→`session.input`、`HooksSubscribe`→`hooks.subscribe`；其余请求（Profile/Lifecycle/Command/Plugin 管理等）一律 `permission_denied`。`SessionInput` 的 `source` 对插件连接强制为 `plugin`（忽略伪造值）并记录 `session.input` 审计与 hook 来源；所有插件连接请求记录 `PluginAuditEntry { at_ms, plugin_id, operation, outcome, detail? }`（操作名/结果码/摘要，不含输入载荷、命令参数或秘密），最近 20 条随 `PluginStatus.audit` 返回，同时写结构化日志 `audit="plugin"`。插件声明或配置 `secret`/`keychain` 等能力被硬拒绝（见上）；`profile.read`/`profile.save` 等不在 v1 插件 allowlist，插件无法经 Core 读取 Profile 或 keychain。
 
-**GUI 接入**：`apps/gui/src/gpu_app/plugin_actions.rs` 读取 `plugin.list`，仅展示 `enabled && valid` 且 `location: session_toolbar_more` 且动作已声明的工具栏项；会话工具栏在存在此类项时显示单个「更多」按钮（图标 + 13px 文字 + tooltip），弹出菜单按「图标 + 标签 + tooltip」渲染并调用 `plugin.action`（带当前 session id）。没有插件贡献时不增加任何控件；不显示快捷键串；不加载插件 UI 代码。`top_bar_menu`/`command_palette` 位置与 `status_bar` 贡献当前仅下发数据、未渲染（后续按需接入）。
+**GUI 接入**：`apps/gui/src/gpu_app/plugin_actions.rs` 读取 `plugin.list`，仅展示 `enabled && valid` 且 `location: session_toolbar_more` 且动作已声明的工具栏项；采用 tmux 风格状态栏后，没有独立会话工具栏，因此在存在此类项时于底部状态栏右侧（统计段与「重连」段之间）显示单个「更多」分段（图标 + 13px 文字 + tooltip），弹出菜单向上展开并按「图标 + 标签 + tooltip」渲染并调用 `plugin.action`（带当前 session id）。没有插件贡献时不增加任何控件；不显示快捷键串；不加载插件 UI 代码。`top_bar_menu`/`command_palette` 位置与 `status_bar` 贡献当前仅下发数据、未渲染（后续按需接入）。
 
 ## 7. Hook 事件体系
 
@@ -500,7 +500,7 @@ while let Some(event) = hooks.next().await {
 - [x] 插件目录发现（显式/`DOTTERM_PLUGIN_DIRS`/用户/安装目录、数量与大小上限、路径安全）。
 - [x] 权限模型（Manifest ∩ `global.yaml` 授权、默认拒绝、secret/keychain 硬禁止、动态撤销）。
 - [x] Plugin Host（外部进程、握手、动作调用、有界超时、崩溃/恶意输出隔离、有限退避重启、停止/重启、审计环）。
-- [x] 声明式贡献暴露（`plugin.list`/`plugin.status`：toolbar/actions/status_bar/quick_commands/profiles/themes/icons）与 GUI 会话工具栏「更多」菜单触发 action；CLI `plugin list/validate/enable/disable`。
+- [x] 声明式贡献暴露（`plugin.list`/`plugin.status`：toolbar/actions/status_bar/quick_commands/profiles/themes/icons）与 GUI 底部状态栏「更多」分段触发 action；CLI `plugin list/validate/enable/disable`。
 - [x] `session.read` 有界只读读取（200 行 / 64 KiB 硬上限、尾部/过滤/UTF-8 截断、权限与审计）。
 - [x] 观察型 Hook（过滤、同连接 seq、有界队列、`hook.dropped`、`terminal.output` 合并窗口与字节上限、`session.input` 显式权限、来源排除与深度限制、指标）。
 - [x] 单测 + Core 集成测试（临时目录/独立 `CoreState`）：安全硬禁止、权限拒绝、审计不含载荷、未知字段/事件、溢出丢弃、防循环、慢插件不阻塞、崩溃重启隔离；示例插件校验。

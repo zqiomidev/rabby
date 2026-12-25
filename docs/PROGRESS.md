@@ -8,9 +8,9 @@
 | 项 | 值 |
 | --- | --- |
 | 更新时间 | 2026-12-25 |
-| 分支 / 提交 | `master` 本地（未推送；按用户约束未经明确指示不 push）：已线性合入 `feat/bottom-bar`、`feat/p2-remaining`（scrollback + 资源基线）、`feat/p2-sdk`（SDK Phase 0/1）；进行中：`feat/p2-plugin`（wt-3，插件 Manifest/Host 与 v1 精选能力面） |
-| 本轮状态 | 底部命令栏重构（单面板双区域、无发送按钮/键位提示条、Enter/Shift+Enter、内置快速命令、添加/编辑共用双字段弹窗）；scrollback 恢复与资源/Release 体积基线报告；SDK Phase 0/1（协议兼容加固 + `dotterm-sdk`）；插件精选能力面设计拍板，wt-3 实现中 |
-| 测试状态 | 非 GUI 全量测试通过；GUI 69+3（非 GPU）/76+4（GPU）；core e2e 244 断言、MCP e2e 21、SDK e2e 14、GUI 实机 e2e 67 检查通过；资源基线报告见 `scripts/perf/RESOURCE-BASELINE.md` |
+| 分支 / 提交 | `master` 本地（未推送；按用户约束未经明确指示不 push）：已线性合入 `feat/bottom-bar`、`feat/p2-remaining`（scrollback + 资源基线）、`feat/p2-sdk`（SDK Phase 0/1）、`feat/p2-plugin`（插件/Hook v1）与 tmux 风格界面重构；所有 worktree 槽位（`../terminal-wt-1/2/3`）保留空闲 |
+| 本轮状态 | tmux 风格界面（移除独立会话顶部工具栏，底部 26px 分段状态栏整合会话块/连接目标/速率/重连/录制；平铺命令 dock 默认 108px、等宽 `[chip]` 快速命令、`❯` 输入区）；SDK Phase 0/1；插件 Manifest/Host、`session.read`、观察型 Hook v1 与 GUI 状态栏「更多」插件动作；scrollback 恢复与资源/Release 体积基线 |
+| 测试状态 | 非 GUI 全量测试通过（core 46 passed/7 ignored、plugin 26、SDK 17 等）；GUI 69+3（非 GPU）/78+4（GPU）；core e2e 244 断言、MCP e2e 21、SDK e2e 14、插件 e2e 19、GUI 实机 e2e 67 检查通过；资源基线见 `scripts/perf/RESOURCE-BASELINE.md` |
 | 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`，禁止反复新建/删除）；短命分支合并到主分支采用线性合并（rebase/cherry-pick，不产生 merge commit） |
 
 ### 验证命令与当前结果
@@ -20,11 +20,12 @@
 | `cargo check --workspace --exclude dotterm-gui` | 通过 |
 | `cargo test --workspace --exclude dotterm-gui` | 全部通过（0 failed；`dotterm-core` 37 passed / 7 ignored） |
 | `cargo test -p dotterm-gui --no-default-features` | 69 + 3 通过（2 ignored） |
-| `cargo test -p dotterm-gui`（默认 `gpu`） | 76 + 4 通过（2 ignored） |
+| `cargo test -p dotterm-gui`（默认 `gpu`） | 78 + 4 通过（2 ignored） |
 | `cargo check -p dotterm-gui` / `cargo build -p dotterm-gui` | 通过（无 warning） |
 | `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (244 assertions)` |
 | `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：21/21 |
 | `bash scripts/e2e/run-sdk-e2e.sh` | 通过：14 checks（握手/协商、`source=sdk`、会话输入输出、`core_unavailable` 不拉起 Core） |
+| `bash scripts/e2e/run-plugin-e2e.sh` | 通过：19 checks（validate/enable/disable/list、禁止权限、热启停与声明式贡献） |
 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1` | 通过：67 checks（真实窗口/键盘鼠标/IPC/PTY；含底部单面板、快速命令添加/编辑弹窗与编辑后发送；截图 `target/gui-e2e`） |
 | 资源基线（`scripts/perf/RESOURCE-BASELINE.md`） | 已完成 debug/release CPU/内存/多会话/1M 行/Release 体积基线（并行负载下吞吐数值仅作参考） |
 | 真实 WSL sshd / telnetd（此前轮次实测） | 通过：private_key/password/keyboard-interactive/known_hosts/转发/重连；telnetd 登录/交互/快照 |
@@ -55,7 +56,7 @@
 
 7. **外部 SDK / 插件 / Hook**：按 `docs/15-plugin-sdk.md` 分阶段实现；2026-12-25 拍板 v1 精选插件能力面（§6.4）：声明式工具栏/动作注册、终端数据只读读取（`session.read`）、批量 `terminal.output` 订阅（默认关闭）、观察型 Hook、声明式数据贡献、权限门控（未声明拒绝、密钥硬禁止、不开放任意 GUI/DOM 与连接适配器扩展）。
    - 已完成：Phase 0（协议兼容性加固：`ClientSource::Sdk/Plugin`、能力协商 `system.negotiate`、未知字段/事件/错误码容错、宽松 IPC 解码与兼容夹具）与 Phase 1（`dotterm-sdk` 外部 SDK、事件订阅、示例与 SDK e2e 14 checks）已线性合入 master。
-   - 进行中：`feat/p2-plugin`（wt-3）Phase 2/3 插件 Manifest/Host、声明式工具栏/动作、`session.read`、观察型 Hook 运行时与权限模型（按 §6.4）。
+   - 已完成（v1）：Phase 2/3（`crates/plugin` Manifest/诊断/权限/发现/外部进程 Host、`global.yaml` `plugins` 授权、`plugin.hello/list/status/action`、`session.read` 有界只读、`hooks.subscribe` 观察型 Hook、权限强制与审计、CLI 插件命令、GUI 状态栏「更多」插件动作；插件 e2e 19 checks）已线性合入 master；后续增量（`command.before/after` 等事件、多语言 SDK 绑定、插件签名/分发）见 docs/15 已知限制。
 8. **CLI/MCP 与连接增强**：MCP 流式通知/Resources（后续）、SSH `cwd` 无回显、SOCKS5 认证、GUI OTP 独立挑战、`app_log` 独立日志视图。
 9. **真实设备/环境矩阵**：Windows ssh-agent/Pageant、Serial 热拔出、Telnet 设备兼容矩阵。
 
@@ -179,8 +180,8 @@
 ### P4 后续规划：外部 SDK / 插件与 Hook / 主题图标个性化（用户拍板待办，后续处理）
 
 - [x] **外部 SDK（`dotterm-sdk`）Phase 0/1（已完成；多语言绑定后续）**：在 `crates/core-client` + `crates/protocol` 之上提供稳定外部 SDK（封装操作、事件订阅、超时/结构化错误、协议版本协商与能力查询）；非 Rust 客户端提供稳定 JSON IPC 协议说明或本地网关/多语言绑定；新增 `ClientSource::Plugin` 审计来源；保持 Core 唯一事实来源，SDK 不直接读写 PTY/终端模型/Profile 文件。
-- [ ] **插件体系（声明式 Manifest，外部进程优先）**：`plugin.yaml` 定义 `id/version/entry/command/permissions/contributions`；插件作为独立进程通过 SDK 调 Core，不做进程内动态库注入；支持 Profile 模板/快速命令/主题图标包/命令动作/状态栏与菜单声明式贡献；沿用 MCP 风格 `allow/deny/default` 权限，秘密读取继续硬禁止，插件崩溃/超时/恶意输出不得影响 Core；补插件安装/启用禁用/日志/诊断与示例。
-- [ ] **Hook 事件体系**：定义可订阅事件（会话生命周期 `session.opened/closed/reconnected/state_changed`、`session.input/output`、`session.snapshot`? 按吞吐筛选、Profile `changed/saved`、`command.run`、workspace/theme 变更等）；支持事件过滤器（session/profile/type）、同步/异步钩子、超时与失败隔离（默认 fail-open 不影响主流程并审计）、顺序/幂等/防抖、取消与插件卸载清理；设计文档见 `docs/15-plugin-sdk.md`（草案）；后续再评估插件市场。
+- [x] **插件体系（声明式 Manifest，外部进程优先）（v1 已实现）**：`plugin.yaml` 定义 `id/version/entry/command/permissions/contributions`；插件作为独立进程通过 SDK 调 Core，不做进程内动态库注入；支持 Profile 模板/快速命令/主题图标包/命令动作/状态栏与菜单声明式贡献；沿用 MCP 风格 `allow/deny/default` 权限，秘密读取继续硬禁止，插件崩溃/超时/恶意输出不得影响 Core；补插件安装/启用禁用/日志/诊断与示例。
+- [x] **Hook 事件体系（v1 观察型已实现；拦截型后续评审）**：定义可订阅事件（会话生命周期 `session.opened/closed/reconnected/state_changed`、`session.input/output`、`session.snapshot`? 按吞吐筛选、Profile `changed/saved`、`command.run`、workspace/theme 变更等）；支持事件过滤器（session/profile/type）、同步/异步钩子、超时与失败隔离（默认 fail-open 不影响主流程并审计）、顺序/幂等/防抖、取消与插件卸载清理；设计文档见 `docs/15-plugin-sdk.md`（草案）；后续再评估插件市场。
 - [x] **主题自定义完善（已完成基础项，可增量扩展）**：保留现有 `kind: theme`（29 语义 Token + 16 ANSI + `extends` 继承 + 热加载）；补充主题级 `icons` 调色板/图标 Token（让 Shell 徽标、状态色、强调色等由主题统一控制）；按需扩展语义 Token 并在 `docs/09`/`docs/04` 同步；校验/对比度/继承深度测试与编辑器 Hover/补全同步。
 - [x] **图标自定义完善（已完成基础项，可增量扩展）**：当前内联 SVG 图标集与 `profile_icons.rs` 彩色 Shell 徽标仍是硬编码；后续接入 Profile 显式 `icon`（语义名）与 `icon_color`（或 `appearance.icon/icon_color`）覆盖默认徽标，支持主题 `icons` 调色板；自定义 SVG/图标包从 Profile 目录安全加载（路径/大小/SVG 校验、缓存与回退），并提供内置语义图标名清单/文档与测试。
 - [x] **Profile 外观字段补齐（已完成）**：`appearance.opacity`、`appearance.padding` 已在 Schema 但 GUI 尚未接入；补齐终端/界面实际消费、校验、Profile 编辑器 Hover/补全、文档与截图核对；同步 `appearance.theme/font_family/font_size/line_height` 的优先级与继承测试。
