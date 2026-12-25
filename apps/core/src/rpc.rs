@@ -3,6 +3,8 @@
 //! Terminal exposes an MCP **Server** (`apps/mcp-server`) that proxies Core
 //! RPCs; the legacy in-Core MCP Client runtime was removed, so the old
 //! `mcp.invoke` / `mcp.status` protocol methods answer `unsupported_capability`.
+//! Core optionally runs the embedded Streamable HTTP MCP listener in-process
+//! (`mcp.httpStatus` reports its read-only state; docs/08 §4).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -31,6 +33,7 @@ use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
 
 use crate::hooks::{HookFilter, HookHub};
+use crate::mcp_http::McpHttpManager;
 use crate::metrics::MetricsStore;
 use crate::outbox::ClientOutbox;
 use crate::plugins::PluginManager;
@@ -205,6 +208,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
         Request::McpInvoke { .. } => PluginDecision::Denied("mcp.invoke"),
         Request::McpStatus => PluginDecision::Denied("mcp.status"),
+        Request::McpHttpStatus => PluginDecision::Denied("mcp.httpStatus"),
         Request::PluginList => PluginDecision::Denied("plugin.list"),
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
         Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
@@ -242,6 +246,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::CommandRun { .. } => "command.run",
         Request::McpInvoke { .. } => "mcp.invoke",
         Request::McpStatus => "mcp.status",
+        Request::McpHttpStatus => "mcp.httpStatus",
         Request::PluginHello { .. } => "plugin.hello",
         Request::PluginList => "plugin.list",
         Request::PluginStatus { .. } => "plugin.status",
@@ -288,6 +293,8 @@ pub struct CoreState {
     pub hooks: Arc<HookHub>,
     /// Plugin registry, process host and audit ring (docs/15 §6).
     pub plugins: Arc<PluginManager>,
+    /// Optional embedded Streamable HTTP MCP listener lifecycle (docs/08 §4).
+    pub mcp_http: Arc<McpHttpManager>,
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
@@ -325,6 +332,7 @@ impl CoreState {
             metrics,
             hooks,
             plugins,
+            mcp_http: Arc::new(McpHttpManager::new(None, false)),
             started_at: Instant::now(),
             data_plane_shm: false,
             runtime_state: None,
@@ -335,6 +343,13 @@ impl CoreState {
     /// Attach a configured plugin manager (Core startup / tests).
     pub fn with_plugins(mut self, plugins: Arc<PluginManager>) -> Self {
         self.plugins = plugins;
+        self
+    }
+
+    /// Attach the Core-managed embedded MCP Streamable HTTP listener manager
+    /// (Core startup; tests keep the default no-socket manager).
+    pub fn with_mcp_http(mut self, mcp_http: Arc<McpHttpManager>) -> Self {
+        self.mcp_http = mcp_http;
         self
     }
 
@@ -554,6 +569,10 @@ impl CoreState {
         self.shutting_down
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = self.events.send(Event::CoreShutdown);
+        // Stop accepting MCP HTTP requests before tearing down sessions; in-flight
+        // requests are bounded by the listener's shutdown timeout and cannot keep
+        // the daemon alive.
+        self.mcp_http.stop().await;
         if !client_grace.is_zero() {
             tokio::time::sleep(client_grace).await;
         }
@@ -573,6 +592,12 @@ impl CoreState {
     /// `global.yaml` grants.
     pub async fn reload_plugins(self: &Arc<Self>) {
         self.plugins.reload(&self.store).await;
+    }
+
+    /// Re-evaluate `global.mcp_server` and start/stop/rebind the embedded
+    /// Streamable HTTP MCP listener without restarting Core (docs/08 §4.3).
+    pub async fn reload_mcp_http(self: &Arc<Self>) {
+        self.mcp_http.reload(&self.store).await;
     }
 
     /// Spawn the observe-only hook event mapper task (Core startup / tests).
@@ -605,6 +630,7 @@ impl CoreState {
                     if change.id == "global" {
                         let st = Arc::clone(&state);
                         tokio::spawn(async move {
+                            st.reload_mcp_http().await;
                             st.reload_plugins().await;
                         });
                     }
@@ -883,6 +909,16 @@ impl CoreState {
                             None,
                             serde_json::json!({"revision": revision}),
                         );
+                        if pid == "global" {
+                            // Local saves update the store cache directly, so the
+                            // file watcher emits no change event; re-evaluate
+                            // global-controlled subsystems immediately.
+                            let st = Arc::clone(self);
+                            tokio::spawn(async move {
+                                st.reload_mcp_http().await;
+                                st.reload_plugins().await;
+                            });
+                        }
                         Response::Saved { revision }
                     }
                     Err(e) => rpc_err(e),
@@ -1189,6 +1225,9 @@ impl CoreState {
                 "unsupported_capability",
                 "MCP Client removed; terminal exposes MCP Server via apps/mcp-server",
             ),
+            Request::McpHttpStatus => Response::McpStatus {
+                servers: vec![self.mcp_http.status()],
+            },
         }
     }
 
@@ -2125,6 +2164,27 @@ mod tests {
         #[cfg(not(windows))]
         assert_eq!(code, "wsl_unavailable");
         assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn mcp_http_status_reports_embedded_listener_without_secrets() {
+        let (_dir, state) = core_state(&[]);
+        let response = call(&state, Request::McpHttpStatus).await;
+        match response {
+            Response::McpStatus { servers } => {
+                assert_eq!(servers.len(), 1);
+                let entry = &servers[0];
+                assert_eq!(entry.id, "embedded");
+                assert_eq!(entry.transport, "streamable-http");
+                assert_eq!(entry.auto_start, Some(false));
+                assert!(!entry.connected);
+                assert!(entry.error.is_none());
+                assert_eq!(entry.source_profile.as_deref(), Some("global"));
+                let json = serde_json::to_string(entry).unwrap();
+                assert!(!json.to_lowercase().contains("token"));
+            }
+            other => panic!("unexpected mcp.httpStatus response: {other:?}"),
+        }
     }
 
     #[tokio::test]

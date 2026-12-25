@@ -161,7 +161,7 @@ echo "Core ready (pid $CORE_PID)"
 echo "Running MCP Server e2e tests (stdio + raw JSON-RPC + HTTP auth + permissions + cli mcp)..."
 (cd "$ROOT" && \
   PT_E2E_SOCKET="$SOCKET" PT_E2E_PROFILE_ID="local-mcp" PT_E2E_REQUIRE_CORE=1 \
-  PT_CLI_BIN="$CLI_NATIVE" \
+  PT_CORE_BIN="$CORE" PT_CLI_BIN="$CLI_NATIVE" \
   cargo test -p dotterm-mcp-server --test e2e -- --nocapture --test-threads=1)
 TEST_RC=$?
 if [ "$TEST_RC" != "0" ]; then

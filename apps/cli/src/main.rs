@@ -747,6 +747,24 @@ fn run_plugin_toggle(
 
 fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
     let status = client.system_status()?;
+    // Read-only embedded MCP HTTP status (never contains secrets). Older Cores
+    // without `mcp.httpStatus` still return the rest of the status.
+    let mcp_http = match client.mcp_http_status() {
+        Ok(mcp) => json!({
+            "id": mcp.id,
+            "transport": mcp.transport,
+            "enabled": mcp.enabled,
+            "auto_start": mcp.auto_start,
+            "state": mcp.state,
+            "connected": mcp.connected,
+            "bind": mcp.bind,
+            "error": mcp.error,
+        }),
+        Err(error) => json!({
+            "available": false,
+            "code": error.code,
+        }),
+    };
     let out = json!({
         "result": "coreStatus",
         "protocol_version": status.protocol_version,
@@ -754,6 +772,7 @@ fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
         "version": status.version,
         "uptime_seconds": status.uptime_seconds,
         "session_count": status.session_count,
+        "mcp_http": mcp_http,
     });
     print_json(&out)
 }

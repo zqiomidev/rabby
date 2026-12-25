@@ -5,15 +5,24 @@
 > 关联文档：[02-architecture.md](02-architecture.md)（§2.4 MCP Server、§2.5 共享操作层）、[08-mcp-server.md](08-mcp-server.md)、[14-naming-and-packaging.md](14-naming-and-packaging.md)、[15-plugin-sdk.md](15-plugin-sdk.md)。
 >
 > 本调研**不改变**现有 MCP 协议、工具目录、权限/鉴权模型与进程边界；结论用于后续排期与决策。
+>
+> **决策更新（2026-12-25，用户最新拍板）**：不再坚持“仅独立进程且不做 Core 内嵌 HTTP MCP”的旧结论。**MCP Streamable HTTP 现可由 Core 进程内嵌运行**（`global.mcp_server.http.auto_start: true`，默认 false），并补齐 Token、IP/CIDR、可信代理、Host/Origin、请求限额等 `global.yaml` 可配置安全项；实现方式为 Core 复用 `apps/mcp-server` 库 + 本地 IPC 自连（固定 `source=mcp`），stdio 与外部手动 `--transport http` 保持独立进程不变。下文 §1/§3/§6/§7 的旧结论仅作为历史分析与风险记录保留，当前契约以 `08-mcp-server.md` §4 与 `04-profile-spec.md` §12.1 为准。
 
-## 1. 结论摘要
+## 1. 结论摘要（历史，2026-12-25 先前调研；内嵌结论已由用户新决策覆盖）
 
 | 问题 | 结论 |
 | --- | --- |
 | ① MCP Server 能否作为“内置插件”由 Core Plugin Host 管理？ | **不应/不能直接做**。生命周期方向、stdio 协议、权限面、审计来源、密钥边界五处冲突；保留独立 `apps/mcp-server` 进程与 `dotterm mcp` 集成入口。 |
 | ② 能否/应否基于 `dotterm-sdk` 重写 MCP Server？ | **不应**。二者已共享 `dotterm-core-client` 操作层；SDK 现已补齐 `session_logging`、取消语义、`plugin`/`hooks` 模块与插件侧身份，但仍**不提供** MCP 必需的 `source=mcp` 固定身份、MCP JSON Schema 参数结构、本地默认会话语义及 MCP 认证/密钥解析（设计上永不暴露）；继续让 MCP 直接使用 `core-client`，SDK 作为外部用户/插件门面。 |
 | ③ CLI / 其它组件是否适合插件化？ | **CLI、GUI、Core 都不适合**；真正适合插件体系的是通知、日志导出/转发、状态栏/工具栏数据、主题/图标包、Profile 模板与快速命令、观察型 Hook 等轻量扩展。 |
-| 推荐方案 | 保持“独立 MCP Server + 共享 `core-client`”；补齐 `dotterm-sdk` 的 plugin/hooks/logging/read 能力供第三方插件与 SDK 用户使用；分发层面决定是否随包提供 `dotterm-mcp-server.exe`（或统一文档化 `dotterm mcp` 入口）；不做 Core 内嵌 HTTP MCP、不扩插件 allowlist 到 Profile/会话生命周期、不新增可伪造 `source`。 |
+| 推荐方案（已被新决策部分覆盖） | 保持“独立 MCP Server + 共享 `core-client`”；补齐 `dotterm-sdk` 的 plugin/hooks/logging/read 能力供第三方插件与 SDK 用户使用；分发层面决定是否随包提供 `dotterm-mcp-server.exe`（或统一文档化 `dotterm mcp` 入口）；~~不做 Core 内嵌 HTTP MCP~~（**已由用户拍板改为可选内嵌，见顶部决策更新**：auto_start + 安全配置，默认关闭）、不扩插件 allowlist 到 Profile/会话生命周期、不新增可伪造 `source`。 |
+
+## 1.1 新决策下的落地要点（2026-12-25）
+
+- Core 内嵌的是 **Streamable HTTP**（仅当 `mcp_server.http.auto_start: true`）；stdio 仍由 MCP Host 拉起独立进程，不进入 Core。
+- 复用方式：`apps/core` 依赖 `dotterm-mcp-server` 库启动进程内监听，工具调用通过本地 IPC 自连 Core（`ClientSource::Mcp` 固定 `source=mcp`），不复制工具逻辑、不绕过 `core-client`、不直接访问 `CoreState`；`core` 仍不是插件宿主意义上的 MCP 托管方，插件权限面不扩大。
+- 安全与运维：Bearer Token 仍为 `secret://` 引用并常量时间校验；新增可配置 IP/CIDR allow/deny、trusted proxies（默认不信任 XFF）、Host/Origin 防护、请求体/并发/超时/限速；非 loopback 需显式 `allow_non_loopback: true`；非法/缺 Token 记录状态并安全停止，不崩溃 Core；支持热更新与 `dotterm core status` 只读状态，不新增 GUI 面板。
+- 体积：Core 因引入 rmcp/axum 等库而增大，基线见 `19-release-size-optimization.md`。历史调研中“不内嵌”的体积/边界权衡保留在本文件 §3/§7 供参考。
 
 ## 2. 现状事实（代码核对）
 
@@ -116,6 +125,6 @@
 
 ## 7. 风险与不做项
 
-- 不做：Core 内嵌 rmcp/HTTP MCP；Plugin Host 托管 MCP 进程；扩展插件 allowlist 到 Profile 读写/会话生命周期/命令/插件管理；给 SDK 增加可伪造 `source` / secret 解析入口；MCP Client、MCP 管理面板、聊天 UI（AGENTS §1 / docs/08）。
+- 不做：~~Core 内嵌 rmcp/HTTP MCP~~（**已被用户新决策覆盖**：仅可选内嵌 Streamable HTTP，见顶部）；Plugin Host 托管 MCP 进程；扩展插件 allowlist 到 Profile 读写/会话生命周期/命令/插件管理；给 SDK 增加可伪造 `source` / secret 解析入口；MCP Client、MCP 管理面板、聊天 UI（AGENTS §1 / docs/08）。
 - 风险（如强行插件化）：权限模型放宽导致审计与最小权限失效；Token 进入插件进程或 Core 扩大密钥面；stdio 生命周期被 Core 与 MCP Host 双重管理产生孤儿/误杀；Core 依赖膨胀与体积回退；现有 MCP e2e（stdio/HTTP、权限矩阵、来源 `mcp`、Bearer 鉴权、`core_unavailable` 等）断言需整体重写。
 - 文档缺口（已处理）：`docs/15-plugin-sdk.md` §9 的 Phase 1/2/3 复选框、§4.4 覆盖矩阵与 §7.4/§7.5 实际 API 已由 2026-12-25 补全同步；本调研不修改 `docs/PROGRESS.md`/`CHANGELOG.md`。

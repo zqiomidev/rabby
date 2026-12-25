@@ -219,7 +219,10 @@ mcp_server:
   enabled: true
   transports: [streamable-http]
   http:
+    auto_start: true
     bind: 0.0.0.0:9999
+    access:
+      deny: [not-a-cidr]
   permissions:
     default: allow
     tools:
@@ -275,6 +278,8 @@ expect_out '"session.subscribe"' "capabilities advertise session.subscribe"
 expect_out '"version"' "core status includes real version"
 expect_out '"uptime_seconds"' "core status includes uptime_seconds"
 expect_out '"session_count": 0' "core status includes session_count"
+expect_out '"mcp_http"' "core status includes embedded MCP HTTP status"
+expect_out '"state": "stopped"' "embedded MCP HTTP reports stopped without auto_start"
 
 # P0 transport metrics (docs/02 §5.6): aggregate counters, no secrets/contents.
 run_cli core metrics
@@ -836,7 +841,9 @@ echo "[7] mcp_server diagnostics"
 run_cli profile validate mcp-config-bad
 expect_rc 0 "validate mcp-config-bad exits 0"
 expect_out 'profile.semantic.mcp_http_token_required' "HTTP transport without token diagnosed"
+expect_out 'profile.semantic.mcp_autostart_requires_token' "auto_start without token diagnosed"
 expect_out 'profile.semantic.mcp_bind_non_loopback' "non-loopback bind diagnosed"
+expect_out 'profile.semantic.mcp_access_rule_invalid' "invalid CIDR access rule diagnosed"
 expect_out 'profile.semantic.mcp_unknown_tool' "unknown permission tool diagnosed"
 expect_out 'profile.semantic.mcp_forbidden_tool' "secret-like permission tool diagnosed"
 

@@ -19,6 +19,7 @@
           CMD[Command Router]
           SEC[Secret Resolver]
           IPC[IPC Server]
+          MCPE[Embedded MCP HTTP / mcp-server lib]
       end
 
       subgraph External[外部能力]
@@ -35,6 +36,8 @@
       MCPS --> OPS
       OPS <--> IPC
       AGENT <-->|MCP stdio / Streamable HTTP| MCPS
+      AGENT <-->|Streamable HTTP auto_start| MCPE
+      MCPE --> OPS
       IPC <--> CMD
       CMD --> REG
       CMD --> SES
@@ -82,6 +85,8 @@ GUI 直连会导致：
 
 - `global.mcp_server` 配置的校验与读取下发（认证 Token 引用、工具权限配置）；MCP Tool 调用统一经 `session.input` / `command.run` 路由并记录来源 `mcp` 审计。
 
+- 可选嵌入式 MCP Streamable HTTP 监听（docs/08 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `dotterm-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `dotterm core status`）与优雅退出释放端口；不在 GUI 显示/管理。
+
 - 插件 Host 与 Hook 分发（docs/15）：发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部插件进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制；插件代码永不进入 Core/GUI 进程，密钥解析能力对插件/ Hook 硬禁止。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
@@ -98,7 +103,7 @@ Core **不做**：
 
 - 持有 GUI 的本地布局。
 
-- 直接实现 MCP 协议/传输（由独立 `apps/mcp-server` 薄客户端实现）。
+- 默认不直接承载 MCP 协议/传输：stdio 与外部手动 Streamable HTTP 由独立 `apps/mcp-server` 薄客户端实现；仅当用户显式配置 `auto_start: true` 时，Core 在进程内复用同一库启动嵌入式 Streamable HTTP 监听（`source=mcp` 自连 IPC；详见 `08-mcp-server.md` §4.5 与 `17-mcp-plugin-sdk-research.md` 决策更新）。
 
 - 不做 MCP Client，不连接第三方 MCP Server。
 
@@ -156,6 +161,8 @@ GUI **不持有**：
 独立进程 `apps/mcp-server`（`rmcp` Server），负责：
 
 - 以 **MCP Server** 身份向外部 Agent 提供 Tools：stdio（默认，含 `terminal mcp --profile <id>` CLI 集成入口）与 Streamable HTTP。
+
+- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；外部 `mcp-server --transport http` 与 stdio 行为不变。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `08-mcp-server.md` §4。Core 通过 `apps/core → apps/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
 
 - **不启动 Core**：Core 未运行时返回 `core_unavailable` 并提示通过 GUI/CLI 启动；Core 自动拉起只由 GUI 与普通 CLI 命令负责（共享操作层提供启动能力，但 MCP 模式禁用）。
 
@@ -238,7 +245,7 @@ GUI **不持有**：
 
 - `session` 依赖 `profile`、`protocol` 和适配器 trait，不依赖具体 SSH/PTY 实现。
 
-- `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块。
+- `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块；`core` 作为组合根可依赖 `mcp-server` 库以启动嵌入式 Streamable HTTP（`source=mcp` 经自连 IPC，无反向依赖/环）。
 
 - `sdk`（`dotterm-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
 

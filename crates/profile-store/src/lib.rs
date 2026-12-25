@@ -201,9 +201,22 @@ logging:
 #   enabled: true
 #   transports: [stdio]                 # stdio | streamable-http
 #   http:
-#     bind: 127.0.0.1:8787              # 默认仅 loopback；非 loopback 必须配置 token
+#     auto_start: false                 # 默认 false；true 时由 Core 进程内自动监听（需 enabled + streamable-http + 合法 token）
+#     bind: 127.0.0.1:8787              # 默认仅 loopback；非 loopback 需 allow_non_loopback: true + token
+#     allow_non_loopback: false         # 显式允许非 loopback 绑定（应置于 TLS/反向代理后）
 #     auth:
 #       token_secret: secret://mcp/server/token
+#     access:                           # 默认仅允许 loopback TCP 对端；deny 优先于 allow
+#       allow: []                       # 空=默认 [127.0.0.1/32, ::1/128]；支持单 IP 与 IPv4/IPv6 CIDR
+#       deny: []                        # 永远拒绝，优先级高于 allow
+#       allowed_hosts: []               # 空=按 bind 推导（bind 主机 + loopback 时的 localhost）
+#       allowed_origins: []             # 空=拒绝所有跨源 Origin（无 Origin 的请求不受影响，不启用 CORS）
+#       trusted_proxies: []             # 空=忽略 X-Forwarded-For；仅显式列出的代理可信
+#     limits:
+#       max_body_bytes: 2097152         # 默认 2 MiB；范围 1024–16777216
+#       max_concurrent_requests: 32     # 默认 32；范围 1–1024
+#       request_timeout_ms: 120000      # 默认 120000；范围 1000–600000
+#       rate_limit_per_minute: 0        # 默认 0=关闭每 IP 速率限制；范围 0–60000
 #   permissions:
 #     default: allow                    # allow | deny
 #     tools:

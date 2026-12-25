@@ -2,6 +2,7 @@
 //! Session Supervisor and unified Agent input routing.
 
 mod hooks;
+mod mcp_http;
 mod metrics;
 mod outbox;
 mod plugins;
@@ -95,6 +96,21 @@ struct Args {
     /// (clients opt in via session.dataplane.shm; fallback is JSON).
     #[arg(long, value_enum, default_value_t = DataPlaneArg::Json)]
     data_plane: DataPlaneArg,
+    /// Temporarily suppress auto-starting the embedded MCP Streamable HTTP
+    /// listener even when `global.mcp_server.http.auto_start: true` (also
+    /// DOTTERM_NO_MCP_AUTOSTART=1). External `mcp-server --transport http` is
+    /// unaffected.
+    #[arg(long = "no-mcp-autostart")]
+    no_mcp_autostart: bool,
+}
+
+fn env_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            matches!(value.as_str(), "1" | "true" | "yes" | "on")
+        })
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -183,10 +199,18 @@ async fn main() -> Result<()> {
         Some(rs) => CoreState::new(Arc::clone(&store), Arc::clone(&supervisor), events.clone())
             .with_runtime_state(rs)
             .with_data_plane_shm(data_plane_shm)
-            .with_plugins(Arc::clone(&plugin_manager)),
+            .with_plugins(Arc::clone(&plugin_manager))
+            .with_mcp_http(Arc::new(crate::mcp_http::McpHttpManager::new(
+                Some(socket_name.clone()),
+                args.no_mcp_autostart || env_truthy("DOTTERM_NO_MCP_AUTOSTART"),
+            ))),
         None => CoreState::new(Arc::clone(&store), Arc::clone(&supervisor), events.clone())
             .with_data_plane_shm(data_plane_shm)
-            .with_plugins(Arc::clone(&plugin_manager)),
+            .with_plugins(Arc::clone(&plugin_manager))
+            .with_mcp_http(Arc::new(crate::mcp_http::McpHttpManager::new(
+                Some(socket_name.clone()),
+                args.no_mcp_autostart || env_truthy("DOTTERM_NO_MCP_AUTOSTART"),
+            ))),
     });
     state.reload_plugins().await;
     state.start_hook_forwarder();
@@ -209,6 +233,14 @@ async fn main() -> Result<()> {
 
     let listener = IpcListener::bind(&socket_name).await?;
     info!(socket = %listener.name(), profiles = store.list_summaries().len(), "Core daemon listening");
+    // Start the optional embedded Streamable HTTP MCP listener without blocking
+    // IPC startup (missing token / port in use are reported in Core status).
+    {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            state.reload_mcp_http().await;
+        });
+    }
 
     let mut shutdown = Box::pin(shutdown_signal());
     loop {

@@ -622,7 +622,56 @@ pub struct McpHttpAuthConfig {
     pub token_secret: Option<String>,
 }
 
-/// `mcp_server.http`: bind address and bearer auth reference.
+/// `mcp_server.http.access`: TCP peer IP/CIDR filtering plus Host/Origin and
+/// trusted proxy controls (docs/04 §12, docs/08 §4.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpHttpAccessConfig {
+    /// Allowed client IPs / CIDRs. Empty (default) means loopback only:
+    /// `127.0.0.1/32` and `::1/128`.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    /// Denied client IPs / CIDRs. Deny always wins over allow.
+    #[serde(default)]
+    pub deny: Vec<String>,
+    /// Accepted `Host` header values (host or host:port). Empty (default)
+    /// derives the bind host plus `localhost` for loopback binds.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    /// Accepted browser `Origin` header values (`http(s)://host[:port]`).
+    /// Empty (default) rejects every cross-origin request; requests without an
+    /// `Origin` header are unaffected. CORS is never enabled/reflected.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    /// Proxy IPs / CIDRs whose `X-Forwarded-For` chain is trusted. Empty
+    /// (default) ignores `X-Forwarded-For` entirely.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+}
+
+/// `mcp_server.http.limits`: request size / concurrency / timeout / rate limits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpHttpLimitsConfig {
+    /// Maximum accepted request body size in bytes (default 2 MiB; range
+    /// 1 KiB – 16 MiB).
+    #[serde(default)]
+    pub max_body_bytes: Option<u64>,
+    /// Maximum concurrent in-flight requests (default 32; range 1–1024).
+    #[serde(default)]
+    pub max_concurrent_requests: Option<u32>,
+    /// Per-request timeout in milliseconds (default 120000; range
+    /// 1000–600000).
+    #[serde(default)]
+    pub request_timeout_ms: Option<u64>,
+    /// Optional per-client-IP request rate limit per minute (0 = disabled,
+    /// default; range 0–60000). Burst capacity equals the per-minute limit.
+    #[serde(default)]
+    pub rate_limit_per_minute: Option<u32>,
+}
+
+/// `mcp_server.http`: bind address, bearer auth reference and embedded Core
+/// HTTP controls (auto-start / access / limits).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpHttpConfig {
@@ -630,10 +679,41 @@ pub struct McpHttpConfig {
     pub bind: Option<String>,
     #[serde(default)]
     pub auth: Option<McpHttpAuthConfig>,
+    /// Start the Streamable HTTP listener inside Core automatically when Core
+    /// starts (default false; external `mcp-server --transport http` is
+    /// unaffected).
+    #[serde(default)]
+    pub auto_start: bool,
+    /// Explicit opt-in required before binding a non-loopback address (which
+    /// must still be paired with a valid bearer token and TLS/reverse proxy).
+    #[serde(default)]
+    pub allow_non_loopback: bool,
+    #[serde(default)]
+    pub access: Option<McpHttpAccessConfig>,
+    #[serde(default)]
+    pub limits: Option<McpHttpLimitsConfig>,
 }
 
 /// Default Streamable HTTP bind address (loopback only, docs/08 §3).
 pub const DEFAULT_MCP_HTTP_BIND: &str = "127.0.0.1:8787";
+
+/// Default IP access allow list (loopback only, docs/08 §4.1).
+pub const DEFAULT_MCP_HTTP_ALLOW: &[&str] = &["127.0.0.1/32", "::1/128"];
+
+pub const DEFAULT_MCP_HTTP_MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
+pub const MIN_MCP_HTTP_MAX_BODY_BYTES: u64 = 1024;
+pub const MAX_MCP_HTTP_MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
+
+pub const DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS: u32 = 32;
+pub const MIN_MCP_HTTP_MAX_CONCURRENT_REQUESTS: u32 = 1;
+pub const MAX_MCP_HTTP_MAX_CONCURRENT_REQUESTS: u32 = 1024;
+
+pub const DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS: u64 = 120_000;
+pub const MIN_MCP_HTTP_REQUEST_TIMEOUT_MS: u64 = 1_000;
+pub const MAX_MCP_HTTP_REQUEST_TIMEOUT_MS: u64 = 600_000;
+
+pub const DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 0;
+pub const MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 60_000;
 
 /// `kind: global` `mcp_server` section (docs/04 §5/§12, docs/08 §6.2).
 ///
@@ -698,6 +778,70 @@ impl McpServerSettings {
     pub fn permissions(&self) -> McpServerPermissions {
         self.permissions.clone().unwrap_or_default()
     }
+
+    /// Whether Core should auto-start the embedded Streamable HTTP listener
+    /// (default false; requires enabled + streamable-http + token).
+    pub fn auto_start(&self) -> bool {
+        self.http.as_ref().map(|h| h.auto_start).unwrap_or(false)
+    }
+
+    /// Explicit opt-in allowing a non-loopback `http.bind` (default false).
+    pub fn allow_non_loopback(&self) -> bool {
+        self.http
+            .as_ref()
+            .map(|h| h.allow_non_loopback)
+            .unwrap_or(false)
+    }
+
+    /// Access policy section (defaults to loopback-only, no trusted proxies).
+    pub fn access(&self) -> McpHttpAccessConfig {
+        self.http
+            .as_ref()
+            .and_then(|h| h.access.clone())
+            .unwrap_or_default()
+    }
+
+    /// Limits section (defaults are applied by the accessors below).
+    pub fn limits(&self) -> McpHttpLimitsConfig {
+        self.http
+            .as_ref()
+            .and_then(|h| h.limits.clone())
+            .unwrap_or_default()
+    }
+
+    /// Effective allow list: empty configured list falls back to loopback.
+    pub fn effective_allow_rules(&self) -> Vec<String> {
+        let allow = self.access().allow;
+        if allow.is_empty() {
+            DEFAULT_MCP_HTTP_ALLOW.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            allow
+        }
+    }
+
+    pub fn max_body_bytes(&self) -> u64 {
+        self.limits()
+            .max_body_bytes
+            .unwrap_or(DEFAULT_MCP_HTTP_MAX_BODY_BYTES)
+    }
+
+    pub fn max_concurrent_requests(&self) -> u32 {
+        self.limits()
+            .max_concurrent_requests
+            .unwrap_or(DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS)
+    }
+
+    pub fn request_timeout_ms(&self) -> u64 {
+        self.limits()
+            .request_timeout_ms
+            .unwrap_or(DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS)
+    }
+
+    pub fn rate_limit_per_minute(&self) -> u32 {
+        self.limits()
+            .rate_limit_per_minute
+            .unwrap_or(DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE)
+    }
 }
 
 /// Parse an MCP Server HTTP bind string (`IP:PORT`).
@@ -716,6 +860,212 @@ pub fn parse_mcp_bind_addr(raw: &str) -> Result<std::net::SocketAddr, String> {
         return Err(format!("invalid bind address '{raw}': port must be between 1 and 65535"));
     }
     Ok(addr)
+}
+
+/// Parsed IPv4/IPv6 CIDR rule (`10.0.0.0/8`, `::1/128`, or a bare IP which is
+/// treated as `/32` or `/128`). Used for HTTP IP allow/deny and trusted-proxy
+/// lists in both Profile diagnostics and the runtime access guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpCidr {
+    pub addr: std::net::IpAddr,
+    pub prefix: u8,
+}
+
+impl IpCidr {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err("IP/CIDR entry must not be empty".into());
+        }
+        let (addr_raw, prefix_raw) = match raw.split_once('/') {
+            Some((a, p)) => {
+                if p.contains('/') {
+                    return Err(format!("invalid CIDR '{raw}': too many '/' separators"));
+                }
+                (a, Some(p))
+            }
+            None => (raw, None),
+        };
+        let addr: std::net::IpAddr = addr_raw.parse().map_err(|_| {
+            format!("invalid IP/CIDR '{raw}': expected an IPv4/IPv6 address or CIDR")
+        })?;
+        let max_prefix = if addr.is_ipv4() { 32 } else { 128 };
+        let prefix = match prefix_raw {
+            Some(p) => {
+                if p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(format!("invalid CIDR prefix in '{raw}'"));
+                }
+                let value: u32 = p
+                    .parse()
+                    .map_err(|_| format!("invalid CIDR prefix in '{raw}'"))?;
+                if value > max_prefix as u32 {
+                    return Err(format!(
+                        "invalid CIDR '{raw}': prefix must be between 0 and {max_prefix}"
+                    ));
+                }
+                value as u8
+            }
+            None => max_prefix as u8,
+        };
+        Ok(Self { addr, prefix })
+    }
+
+    /// True when `ip` falls inside this rule (same address family).
+    pub fn contains(&self, ip: std::net::IpAddr) -> bool {
+        match (self.addr, ip) {
+            (std::net::IpAddr::V4(net), std::net::IpAddr::V4(ip)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix as u32)
+                };
+                (u32::from(net) & mask) == (u32::from(ip) & mask)
+            }
+            (std::net::IpAddr::V6(net), std::net::IpAddr::V6(ip)) => {
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - self.prefix as u32)
+                };
+                (u128::from(net) & mask) == (u128::from(ip) & mask)
+            }
+            _ => false,
+        }
+    }
+
+    /// Match `ip`, also mapping IPv4-mapped IPv6 peers (`::ffff:a.b.c.d`) to
+    /// their IPv4 address so `127.0.0.1/32` works on dual-stack listeners.
+    pub fn matches(&self, ip: std::net::IpAddr) -> bool {
+        if self.contains(ip) {
+            return true;
+        }
+        match ip {
+            std::net::IpAddr::V6(v6) => v6
+                .to_ipv4_mapped()
+                .map(|v4| self.contains(std::net::IpAddr::V4(v4)))
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+}
+
+/// Parse an HTTP IP/CIDR rule used by `mcp_server.http.access`.
+pub fn parse_ip_cidr(raw: &str) -> Result<IpCidr, String> {
+    IpCidr::parse(raw)
+}
+
+/// Parsed `Host` header / allowed-host pattern (lowercase host + optional port).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpHostPattern {
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+impl McpHostPattern {
+    /// Compare a `Host` header against this pattern. A pattern without a port
+    /// matches any port for that host; a pattern with a port requires equality.
+    pub fn matches(&self, header: &McpHostPattern) -> bool {
+        self.host == header.host && self.port.map_or(true, |p| Some(p) == header.port)
+    }
+}
+
+/// Parse a `Host` header or `allowed_hosts` entry: `host`, `host:port`,
+/// `[v6]` or `[v6]:port`. IPv6 literals must be bracketed when a port is used.
+pub fn parse_mcp_host_pattern(raw: &str) -> Result<McpHostPattern, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("host entry must not be empty".into());
+    }
+    if raw.chars().any(|c| c.is_whitespace() || c == '/' || c == '@' || c == '?' || c == '#') {
+        return Err(format!("invalid host entry '{raw}'"));
+    }
+    let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
+        let end = rest
+            .find(']')
+            .ok_or_else(|| format!("invalid IPv6 host '{raw}': missing ']'"))?;
+        let host = &rest[..end];
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| format!("invalid IPv6 host '{raw}'"))?;
+        let after = &rest[end + 1..];
+        let port = if after.is_empty() {
+            None
+        } else if let Some(p) = after.strip_prefix(':') {
+            Some(parse_port(p, raw)?)
+        } else {
+            return Err(format!("invalid host entry '{raw}'"));
+        };
+        (host.to_ascii_lowercase(), port)
+    } else if raw.matches(':').count() > 1 {
+        return Err(format!(
+            "invalid host entry '{raw}': IPv6 literals must be bracketed as [addr]"
+        ));
+    } else if let Some((host, p)) = raw.rsplit_once(':') {
+        if p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("invalid host entry '{raw}': invalid port"));
+        }
+        (host.to_ascii_lowercase(), Some(parse_port(p, raw)?))
+    } else {
+        (raw.to_ascii_lowercase(), None)
+    };
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+    {
+        return Err(format!("invalid host entry '{raw}'"));
+    }
+    Ok(McpHostPattern { host, port })
+}
+
+fn parse_port(raw_port: &str, raw: &str) -> Result<u16, String> {
+    let port: u16 = raw_port
+        .parse()
+        .map_err(|_| format!("invalid port in host entry '{raw}'"))?;
+    if port == 0 {
+        return Err(format!("invalid port 0 in host entry '{raw}'"));
+    }
+    Ok(port)
+}
+
+/// Normalize an `Origin` header / `allowed_origins` entry to
+/// `scheme://host[:port]`. Only `http` and `https` origins are accepted; paths,
+/// queries, fragments, userinfo and `null` origins are rejected.
+pub fn normalize_mcp_origin(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("null") {
+        return Err(format!("invalid origin '{raw}'"));
+    }
+    let without_slash = raw.strip_suffix('/').unwrap_or(raw);
+    let (scheme, rest) = without_slash
+        .split_once("://")
+        .ok_or_else(|| format!("invalid origin '{raw}': expected http(s)://host[:port]"))?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(format!(
+            "invalid origin '{raw}': only http:// and https:// origins are supported"
+        ));
+    }
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest.contains('@')
+    {
+        return Err(format!(
+            "invalid origin '{raw}': expected http(s)://host[:port] without path"
+        ));
+    }
+    let parsed = parse_mcp_host_pattern(rest)
+        .map_err(|_| format!("invalid origin '{raw}': expected http(s)://host[:port]"))?;
+    let host = if parsed.host.contains(':') {
+        format!("[{}]", parsed.host)
+    } else {
+        parsed.host
+    };
+    Ok(match parsed.port {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
 }
 
 /// `global.plugins.entries.<id>`: user enablement + explicit grants for one

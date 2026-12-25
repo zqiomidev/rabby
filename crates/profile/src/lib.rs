@@ -15,18 +15,25 @@ pub use assets::{is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES};
 pub use diagnostic::{diagnostic, Diagnostic, Format, SourceRange, SpanMap};
 pub use inherit::{merge_into, resolve, InheritError, ProfileNode, ResolvedProfile, MAX_INHERIT_DEPTH};
 pub use model::{
-    from_value, json_schema, parse_mcp_bind_addr, AppearanceConfig, AppConfig, AuthMethod, BellMode,
-    ConnectionConfig, CursorShape, DynamicForwardConfig, GlobalLoggingConfig, JumpHostConfig,
+    from_value, json_schema, normalize_mcp_origin, parse_ip_cidr, parse_mcp_bind_addr,
+    parse_mcp_host_pattern, AppearanceConfig, AppConfig, AuthMethod, BellMode,
+    ConnectionConfig, CursorShape, DynamicForwardConfig, GlobalLoggingConfig, IpCidr, JumpHostConfig,
     KeepaliveConfig, KeyBinding, KeymapConfig, KnownHostsConfig, KnownHostsPolicy, LineEnding,
     KEYMAP_ACTIONS,
-    LogLevel, McpConfig, McpHttpAuthConfig, McpHttpConfig, McpPermissionDefault, McpPermissions,
+    LogLevel, McpConfig, McpHostPattern, McpHttpAccessConfig, McpHttpAuthConfig, McpHttpConfig,
+    McpHttpLimitsConfig, McpPermissionDefault, McpPermissions,
     McpServerConfig, McpServerEnvelope, McpServerPermissions, McpServerRef, McpServerSettings,
     McpServerToolPermissions, McpTransport, MouseReporting, PortForwardConfig, Profile, ProfileKind,
     GlobalPluginEntry, GlobalPluginsConfig, PluginsEnvelope,
     QuickCommand, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
     SshForwardsConfig, StatusBarConfig, TerminalConfig, ToolPermissions, WorkspaceConfig,
-    DEFAULT_MCP_HTTP_BIND, SUPPORTED_SCHEMA_VERSION,
+    DEFAULT_MCP_HTTP_ALLOW, DEFAULT_MCP_HTTP_BIND, DEFAULT_MCP_HTTP_MAX_BODY_BYTES,
+    DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS, DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE,
+    DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS, MAX_MCP_HTTP_MAX_BODY_BYTES,
+    MAX_MCP_HTTP_MAX_CONCURRENT_REQUESTS, MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE,
+    MAX_MCP_HTTP_REQUEST_TIMEOUT_MS, MIN_MCP_HTTP_MAX_BODY_BYTES,
+    MIN_MCP_HTTP_MAX_CONCURRENT_REQUESTS, MIN_MCP_HTTP_REQUEST_TIMEOUT_MS, SUPPORTED_SCHEMA_VERSION,
 };
 pub use model::{
     mcp_server_from_value, parse_mcp_server_strict, parse_plugins_strict, plugins_config_from_value,
@@ -831,15 +838,33 @@ kind: global
 mcp_server:
   http:
     bind: 0.0.0.0:8787
+    allow_non_loopback: true
     auth:
       token_secret: secret://mcp/server/token
 "#;
         let report = validate_text(non_loopback_with_token, Format::Yaml, "global.yaml", &ctx());
-        assert!(!report.has_errors(), "non-loopback with token is a warning: {:?}", report.diagnostics);
+        assert!(!report.has_errors(), "non-loopback with token + opt-in is a warning: {:?}", report.diagnostics);
         assert!(report
             .diagnostics
             .iter()
             .any(|d| d.code == "profile.semantic.mcp_bind_non_loopback" && d.severity == "warning"));
+
+        // Non-loopback with token but without explicit allow_non_loopback is rejected.
+        let non_loopback_no_optin = r#"
+schema_version: 1
+id: global
+kind: global
+mcp_server:
+  http:
+    bind: 0.0.0.0:8787
+    auth:
+      token_secret: secret://mcp/server/token
+"#;
+        let report = validate_text(non_loopback_no_optin, Format::Yaml, "global.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.mcp_bind_non_loopback" && d.severity == "error"));
 
         let perms = r#"
 schema_version: 1
@@ -890,6 +915,179 @@ mcp_server:
             .diagnostics
             .iter()
             .any(|d| d.code == "profile.semantic.mcp_permission_conflict"));
+    }
+
+    #[test]
+    fn mcp_http_access_limits_defaults_and_validation() {
+        let defaults = McpServerSettings::default();
+        assert!(!defaults.auto_start());
+        assert!(!defaults.allow_non_loopback());
+        assert_eq!(defaults.max_body_bytes(), DEFAULT_MCP_HTTP_MAX_BODY_BYTES);
+        assert_eq!(
+            defaults.max_concurrent_requests(),
+            DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS
+        );
+        assert_eq!(defaults.request_timeout_ms(), DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS);
+        assert_eq!(defaults.rate_limit_per_minute(), 0);
+        assert_eq!(
+            defaults.effective_allow_rules(),
+            vec!["127.0.0.1/32".to_string(), "::1/128".to_string()]
+        );
+
+        let yaml = r#"
+schema_version: 1
+id: global
+kind: global
+mcp_server:
+  enabled: true
+  transports: [streamable-http]
+  http:
+    auto_start: true
+    bind: 127.0.0.1:8787
+    auth:
+      token_secret: secret://mcp/server/token
+    access:
+      allow: [127.0.0.1/32, 10.0.0.0/8, "fd00::/8"]
+      deny: ["192.168.1.5"]
+      allowed_hosts: [127.0.0.1, localhost:8787, "[::1]:8787"]
+      allowed_origins: ["http://localhost:3000"]
+      trusted_proxies: [127.0.0.1/32]
+    limits:
+      max_body_bytes: 4096
+      max_concurrent_requests: 4
+      request_timeout_ms: 5000
+      rate_limit_per_minute: 60
+"#;
+        let report = validate_text(yaml, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let settings = mcp_server_from_value(report.value.as_ref().unwrap()).unwrap();
+        assert!(settings.auto_start());
+        assert_eq!(settings.effective_allow_rules().len(), 3);
+        assert_eq!(settings.max_body_bytes(), 4096);
+        assert_eq!(settings.max_concurrent_requests(), 4);
+        assert_eq!(settings.request_timeout_ms(), 5000);
+        assert_eq!(settings.rate_limit_per_minute(), 60);
+        let access = settings.access();
+        assert_eq!(access.allowed_hosts.len(), 3);
+        assert_eq!(access.trusted_proxies, vec!["127.0.0.1/32"]);
+
+        // auto_start combinations require enabled + streamable-http + token.
+        let bad_auto = r#"
+schema_version: 1
+id: global
+kind: global
+mcp_server:
+  enabled: false
+  transports: [stdio]
+  http:
+    auto_start: true
+"#;
+        let report = validate_text(bad_auto, Format::Yaml, "global.yaml", &ctx());
+        for code in [
+            "profile.semantic.mcp_autostart_requires_enabled",
+            "profile.semantic.mcp_autostart_requires_http_transport",
+            "profile.semantic.mcp_autostart_requires_token",
+        ] {
+            assert!(
+                report.diagnostics.iter().any(|d| d.code == code && d.severity == "error"),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
+
+        // Invalid CIDR, host, origin and limit values are hard errors with pointers.
+        let bad_values = r#"
+schema_version: 1
+id: global
+kind: global
+mcp_server:
+  http:
+    access:
+      allow: ["127.0.0.1/64", "not-an-ip"]
+      allowed_hosts: ["bad host", "[::1"]
+      allowed_origins: ["ftp://evil", "http://ok/path"]
+      trusted_proxies: ["10.0.0.0/99"]
+    limits:
+      max_body_bytes: 10
+      max_concurrent_requests: 0
+      request_timeout_ms: 500
+      rate_limit_per_minute: 70000
+"#;
+        let report = validate_text(bad_values, Format::Yaml, "global.yaml", &ctx());
+        let access_errors: Vec<&Diagnostic> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "profile.semantic.mcp_access_rule_invalid")
+            .collect();
+        assert_eq!(access_errors.len(), 7, "{access_errors:?}");
+        assert!(access_errors
+            .iter()
+            .any(|d| d.pointer == "/mcp_server/http/access/allow/0"));
+        let allow_diag = access_errors
+            .iter()
+            .find(|d| d.pointer == "/mcp_server/http/access/allow/0")
+            .unwrap();
+        assert!(allow_diag.start_line >= 1 && allow_diag.start_column >= 1, "{allow_diag:?}");
+        assert!(access_errors
+            .iter()
+            .any(|d| d.pointer == "/mcp_server/http/access/allowed_origins/1"));
+        let limit_errors: Vec<&Diagnostic> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "profile.semantic.mcp_limit_invalid")
+            .collect();
+        assert_eq!(limit_errors.len(), 4, "{limit_errors:?}");
+        for ptr in [
+            "/mcp_server/http/limits/max_body_bytes",
+            "/mcp_server/http/limits/max_concurrent_requests",
+            "/mcp_server/http/limits/request_timeout_ms",
+            "/mcp_server/http/limits/rate_limit_per_minute",
+        ] {
+            assert!(limit_errors.iter().any(|d| d.pointer == ptr), "missing {ptr}");
+        }
+    }
+
+    #[test]
+    fn mcp_ip_cidr_host_and_origin_helpers() {
+        use std::net::IpAddr;
+        let v4 = parse_ip_cidr("192.168.1.10/24").unwrap();
+        assert!(v4.matches("192.168.1.1".parse::<IpAddr>().unwrap()));
+        assert!(!v4.matches("192.168.2.1".parse::<IpAddr>().unwrap()));
+        let bare = parse_ip_cidr("127.0.0.1").unwrap();
+        assert_eq!(bare.prefix, 32);
+        assert!(bare.matches("127.0.0.1".parse::<IpAddr>().unwrap()));
+        assert!(bare.matches("::ffff:127.0.0.1".parse::<IpAddr>().unwrap()));
+        assert!(!bare.matches("::1".parse::<IpAddr>().unwrap()));
+        assert!(parse_ip_cidr("::1/128").unwrap().matches("::1".parse::<IpAddr>().unwrap()));
+        assert!(parse_ip_cidr("0.0.0.0/0").unwrap().matches("8.8.8.8".parse::<IpAddr>().unwrap()));
+        assert!(parse_ip_cidr("::/0").unwrap().matches("2001:db8::1".parse::<IpAddr>().unwrap()));
+        assert!(parse_ip_cidr("").is_err());
+        assert!(parse_ip_cidr("10.0.0.0/33").is_err());
+        assert!(parse_ip_cidr("::/129").is_err());
+        assert!(parse_ip_cidr("10.0.0.0/8/1").is_err());
+
+        let local = parse_mcp_host_pattern("LocalHost:8787").unwrap();
+        assert_eq!(local.host, "localhost");
+        assert_eq!(local.port, Some(8787));
+        let any_port = parse_mcp_host_pattern("127.0.0.1").unwrap();
+        assert!(any_port.matches(&parse_mcp_host_pattern("127.0.0.1:9999").unwrap()));
+        assert!(!any_port.matches(&parse_mcp_host_pattern("evil.example:8787").unwrap()));
+        assert!(!local.matches(&parse_mcp_host_pattern("localhost:9999").unwrap()));
+        let v6 = parse_mcp_host_pattern("[::1]:8787").unwrap();
+        assert_eq!(v6.host, "::1");
+        assert!(v6.matches(&parse_mcp_host_pattern("[::1]:8787").unwrap()));
+        assert!(parse_mcp_host_pattern("::1").is_err());
+        assert!(parse_mcp_host_pattern("evil.com/path").is_err());
+
+        assert_eq!(
+            normalize_mcp_origin("HTTP://LocalHost:3000/").unwrap(),
+            "http://localhost:3000"
+        );
+        assert_eq!(normalize_mcp_origin("https://example.com").unwrap(), "https://example.com");
+        assert!(normalize_mcp_origin("null").is_err());
+        assert!(normalize_mcp_origin("ftp://example.com").is_err());
+        assert!(normalize_mcp_origin("http://example.com/a").is_err());
+        assert!(normalize_mcp_origin("example.com").is_err());
     }
 
     fn node(file: &str, text: &str) -> ProfileNode {

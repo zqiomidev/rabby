@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use dotterm_ipc::BlockingConnection;
 use dotterm_protocol::{
-    ClientSource, CoreMetrics, PluginActionResult, PluginStatus, Request, Response,
-    SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
+    Response, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use serde_json::json;
 
@@ -104,6 +104,17 @@ impl BlockingClient {
                 capabilities,
             }),
             other => Err(unexpected_response("hello", &other)),
+        }
+    }
+
+    /// Read-only status of Core's embedded Streamable HTTP MCP listener
+    /// (`mcp.httpStatus`; never contains secret values).
+    pub fn mcp_http_status(&mut self) -> Result<McpServerStatus, ClientError> {
+        match self.call(Request::McpHttpStatus)? {
+            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+                ClientError::new("unexpected_response", "Core returned an empty mcp.httpStatus entry")
+            }),
+            other => Err(unexpected_response("mcpHttpStatus", &other)),
         }
     }
 

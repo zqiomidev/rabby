@@ -1,8 +1,8 @@
 //! MCP Server runners (stdio + Streamable HTTP) shared by the `mcp-server`
-//! binary and `cli mcp`.
+//! binary, `cli mcp`, and Core's embedded Streamable HTTP listener.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use dotterm_core_client::{AsyncClient, ClientError};
@@ -15,12 +15,15 @@ use rmcp::{
     },
     ServiceExt,
 };
+use tokio_util::sync::CancellationToken;
 
 use crate::auth;
 use crate::config::fetch_global_settings;
+use crate::security::{self, HttpRuntimeConfig};
 use crate::server::{McpServer, ServerContext, TransportMode};
 
-/// Maximum accepted Streamable HTTP request body size (bytes).
+/// Maximum accepted Streamable HTTP request body size (bytes) used by
+/// [`build_http_router`] without explicit configuration.
 pub const MAX_HTTP_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 
 /// Transport to serve MCP on.
@@ -128,73 +131,158 @@ pub fn run_stdio_blocking(options: ServerOptions) -> Result<(), ClientError> {
 
 /// Resolve Streamable HTTP settings from Core and validate them:
 /// `mcp_server.enabled`, `transports` contains `streamable-http`, a valid
-/// `secret://` token reference that resolves in the OS keychain, and a valid
-/// bind address (`--bind` overrides `mcp_server.http.bind`).
+/// `secret://` token reference that resolves in the OS keychain, a valid bind
+/// address (`--bind` overrides `mcp_server.http.bind`), explicit non-loopback
+/// opt-in and all access/limit settings.
 pub async fn resolve_http_settings(
     client: &AsyncClient,
     bind_override: Option<&str>,
-) -> Result<(SocketAddr, McpServerSettings, dotterm_secrets::SecretValue), ClientError> {
+) -> Result<(HttpRuntimeConfig, McpServerSettings, dotterm_secrets::SecretValue), ClientError> {
     let settings = fetch_global_settings(client).await?;
-    if !settings.enabled {
-        return Err(ClientError::new(
-            "mcp_server_disabled",
-            "MCP Server is disabled by global.mcp_server.enabled = false",
-        ));
-    }
-    if !settings.http_enabled() {
-        return Err(ClientError::new(
-            "mcp_transport_disabled",
-            "transport 'streamable-http' is not listed in global.mcp_server.transports",
-        ));
-    }
+    let config = security::resolve_runtime_config(&settings, bind_override)?;
     let token_ref = settings.token_secret().ok_or_else(|| {
         ClientError::new(
             "mcp_http_token_required",
-            "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://...); refusing to start without bearer authentication",
+            "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://...)",
         )
     })?;
     let token = auth::resolve_bearer_token(token_ref)?;
-    let bind_raw = bind_override
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| settings.bind());
-    let addr = dotterm_profile::parse_mcp_bind_addr(bind_raw)
-        .map_err(|message| ClientError::new("invalid_bind", message))?;
-    if !addr.ip().is_loopback() {
+    if !config.addr.ip().is_loopback() {
         tracing::warn!(
-            bind = %addr,
+            bind = %config.addr,
             "MCP Server Streamable HTTP is binding a non-loopback address; \
              requests are protected only by the bearer token and should sit behind TLS / a reverse proxy"
         );
     }
-    Ok((addr, settings, token))
+    Ok((config, settings, token))
 }
 
-/// Build the Streamable HTTP router protected by bearer authentication.
-pub fn build_http_router(ctx: Arc<ServerContext>, token: dotterm_secrets::SecretValue) -> Router {
+/// Build the Streamable HTTP router with the full access/limits guard and
+/// bearer authentication (docs/08 §4.1).
+pub fn build_http_router_with_config(
+    ctx: Arc<ServerContext>,
+    token: dotterm_secrets::SecretValue,
+    config: &HttpRuntimeConfig,
+) -> Router {
     let service: StreamableHttpService<McpServer, LocalSessionManager> = StreamableHttpService::new(
         move || Ok(McpServer::from_context(Arc::clone(&ctx))),
         Default::default(),
         StreamableHttpServerConfig::default()
             .with_sse_keep_alive(None)
-            .with_max_request_body_bytes(MAX_HTTP_REQUEST_BYTES),
+            .with_max_request_body_bytes(config.max_body_bytes),
     );
     let router = Router::new().route_service("/mcp", service);
-    auth::with_bearer_auth(router, token)
+    let router = security::apply_body_limit(router, config);
+    let router = auth::with_bearer_auth(router, token);
+    security::apply_guard(router, config)
 }
 
-/// Serve MCP over Streamable HTTP with mandatory bearer authentication.
-pub async fn run_http(options: ServerOptions) -> Result<(), ClientError> {
-    // 1. Open the optional default Profile first (core_unavailable surfaces here).
-    let ctx = prepare_context(&options, TransportMode::Http).await?;
-    // 2. Validate HTTP settings + resolve the bearer token in memory.
-    let (addr, _settings, token) =
-        resolve_http_settings(ctx.client(), options.bind.as_deref()).await?;
-    let router = build_http_router(Arc::clone(&ctx), token);
+/// Build the Streamable HTTP router protected by bearer authentication using
+/// the default loopback access/limit configuration.
+pub fn build_http_router(ctx: Arc<ServerContext>, token: dotterm_secrets::SecretValue) -> Router {
+    let config = HttpRuntimeConfig::default_loopback();
+    build_http_router_with_config(ctx, token, &config)
+}
+
+/// A running embedded Streamable HTTP listener (owned by Core, docs/08 §4).
+pub struct HttpListenerHandle {
+    addr: SocketAddr,
+    shutdown: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+    last_error: Arc<Mutex<Option<String>>>,
+}
+
+impl HttpListenerHandle {
+    /// Actual bound local address.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// True once the serve task has exited (shutdown or failure).
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+
+    /// Redacted last server error recorded if the serve task exited
+    /// unexpectedly (never contains secrets).
+    pub fn unexpected_error(&self) -> Option<String> {
+        self.last_error.lock().expect("http listener error lock").clone()
+    }
+
+    /// Stop accepting new connections, wait briefly for in-flight requests to
+    /// finish, then abort and release the listening socket.
+    pub async fn shutdown(mut self) {
+        self.shutdown.cancel();
+        if tokio::time::timeout(std::time::Duration::from_secs(3), &mut self.task)
+            .await
+            .is_err()
+        {
+            self.task.abort();
+            let _ = (&mut self.task).await;
+        }
+    }
+}
+
+/// Bind and start a Streamable HTTP listener in a background task. Binding
+/// errors are returned as structured errors (`http_bind_failed`); serve errors
+/// are recorded on the handle and never panic the caller (Core).
+pub async fn start_http_listener(
+    ctx: Arc<ServerContext>,
+    token: dotterm_secrets::SecretValue,
+    config: HttpRuntimeConfig,
+) -> Result<HttpListenerHandle, ClientError> {
+    let addr = config.addr;
     let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
         ClientError::new(
             "http_bind_failed",
             format!("failed to bind Streamable HTTP on {addr}: {e}"),
+        )
+    })?;
+    let local = listener.local_addr().map_err(|e| {
+        ClientError::new("http_bind_failed", format!("cannot read local address: {e}"))
+    })?;
+    let router = build_http_router_with_config(ctx, token, &config);
+    let shutdown = CancellationToken::new();
+    let last_error = Arc::new(Mutex::new(None));
+    let task = {
+        let shutdown = shutdown.clone();
+        let last_error = Arc::clone(&last_error);
+        tokio::spawn(async move {
+            match security::serve_http(listener, router, shutdown.clone()).await {
+                Ok(()) if !shutdown.is_cancelled() => {
+                    *last_error.lock().expect("http listener error lock") =
+                        Some("mcp_http_server_error: server stopped unexpectedly".to_string());
+                }
+                Ok(()) => {}
+                Err(error) if !shutdown.is_cancelled() => {
+                    *last_error.lock().expect("http listener error lock") =
+                        Some(format!("mcp_http_server_error: {error}"));
+                }
+                Err(_) => {}
+            }
+        })
+    };
+    Ok(HttpListenerHandle {
+        addr: local,
+        shutdown,
+        task,
+        last_error,
+    })
+}
+
+/// Serve MCP over Streamable HTTP with mandatory bearer authentication and
+/// full access/limit controls (external `mcp-server --transport http`).
+pub async fn run_http(options: ServerOptions) -> Result<(), ClientError> {
+    // 1. Open the optional default Profile first (core_unavailable surfaces here).
+    let ctx = prepare_context(&options, TransportMode::Http).await?;
+    // 2. Validate HTTP settings + resolve the bearer token in memory.
+    let (config, _settings, token) =
+        resolve_http_settings(ctx.client(), options.bind.as_deref()).await?;
+    let router = build_http_router_with_config(Arc::clone(&ctx), token, &config);
+    let listener = tokio::net::TcpListener::bind(config.addr).await.map_err(|e| {
+        ClientError::new(
+            "http_bind_failed",
+            format!("failed to bind Streamable HTTP on {}: {e}", config.addr),
         )
     })?;
     let local = listener.local_addr().map_err(|e| {
@@ -209,13 +297,22 @@ pub async fn run_http(options: ServerOptions) -> Result<(), ClientError> {
         "mcp-server: Streamable HTTP listening on http://{local}/mcp (bearer auth required; Core socket: {})",
         ctx.socket()
     );
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
+    let shutdown = CancellationToken::new();
+    let signal = {
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            shutdown.cancel();
+        })
     };
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown)
-        .await
-        .map_err(|e| ClientError::new("http_server_error", format!("Streamable HTTP server error: {e}")))?;
+    let served = security::serve_http(listener, router, shutdown).await;
+    signal.abort();
+    served.map_err(|e| {
+        ClientError::new(
+            "http_server_error",
+            format!("Streamable HTTP server error: {e}"),
+        )
+    })?;
     ctx.close_opened_sessions().await;
     Ok(())
 }

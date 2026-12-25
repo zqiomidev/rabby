@@ -719,6 +719,7 @@ fn validate_mcp_server(
 ) {
     let token = mcp.token_secret();
     let token_ptr = "/mcp_server/http/auth/token_secret";
+    let token_valid = token.map(is_valid_secret_ref).unwrap_or(false);
 
     // 1. token_secret must be a valid secret:// reference when present.
     if let Some(raw) = token {
@@ -745,8 +746,44 @@ fn validate_mcp_server(
         );
     }
 
-    // 3. bind address: must be IP:PORT; non-loopback requires explicit token
-    //    and always surfaces a risk warning.
+    // 2.1 Embedded Core HTTP auto-start requires enabled + streamable-http + a
+    // valid token reference (docs/04 §12, docs/08 §4). Profile validation cannot
+    // inspect the keychain; runtime token resolution failures are reported via
+    // Core status (`mcp_http_token_unavailable`) without crashing Core.
+    if mcp.auto_start() {
+        let auto_ptr = "/mcp_server/http/auto_start";
+        if !mcp.enabled {
+            push(
+                "error",
+                "profile.semantic.mcp_autostart_requires_enabled",
+                "mcp_server.http.auto_start requires mcp_server.enabled: true".into(),
+                auto_ptr,
+                out,
+            );
+        }
+        if !mcp.http_enabled() {
+            push(
+                "error",
+                "profile.semantic.mcp_autostart_requires_http_transport",
+                "mcp_server.http.auto_start requires 'streamable-http' in mcp_server.transports".into(),
+                auto_ptr,
+                out,
+            );
+        }
+        if !token_valid {
+            push(
+                "error",
+                "profile.semantic.mcp_autostart_requires_token",
+                "mcp_server.http.auto_start requires a valid mcp_server.http.auth.token_secret (secret://...) reference"
+                    .into(),
+                auto_ptr,
+                out,
+            );
+        }
+    }
+
+    // 3. bind address: must be IP:PORT; non-loopback requires explicit
+    //    allow_non_loopback + a valid token and always surfaces a risk warning.
     if let Some(bind) = mcp.http.as_ref().and_then(|h| h.bind.as_deref()) {
         let bind_ptr = "/mcp_server/http/bind";
         match parse_mcp_bind_addr(bind) {
@@ -758,8 +795,7 @@ fn validate_mcp_server(
                 out,
             ),
             Ok(addr) if !addr.ip().is_loopback() => {
-                let has_token = token.map(is_valid_secret_ref).unwrap_or(false);
-                if has_token {
+                if token_valid && mcp.allow_non_loopback() {
                     push(
                         "warning",
                         "profile.semantic.mcp_bind_non_loopback",
@@ -770,11 +806,16 @@ fn validate_mcp_server(
                         out,
                     );
                 } else {
+                    let reason = if !token_valid {
+                        "mcp_server.http.auth.token_secret is not configured as a valid secret:// reference"
+                    } else {
+                        "mcp_server.http.allow_non_loopback is not enabled"
+                    };
                     push(
                         "error",
                         "profile.semantic.mcp_bind_non_loopback",
                         format!(
-                            "mcp_server.http.bind '{bind}' is not a loopback address and mcp_server.http.auth.token_secret is not configured"
+                            "mcp_server.http.bind '{bind}' is not a loopback address and {reason}"
                         ),
                         bind_ptr,
                         out,
@@ -782,6 +823,124 @@ fn validate_mcp_server(
                 }
             }
             Ok(_) => {}
+        }
+    }
+
+    // 3.1 access control: IP/CIDR, trusted proxies, Host and Origin lists.
+    if let Some(access) = mcp.http.as_ref().and_then(|h| h.access.as_ref()) {
+        let base = "/mcp_server/http/access";
+        for (field, list) in [
+            ("allow", &access.allow),
+            ("deny", &access.deny),
+            ("trusted_proxies", &access.trusted_proxies),
+        ] {
+            for (i, raw) in list.iter().enumerate() {
+                if let Err(message) = crate::model::parse_ip_cidr(raw) {
+                    push(
+                        "error",
+                        "profile.semantic.mcp_access_rule_invalid",
+                        format!("mcp_server.http.access.{field}[{i}]: {message}"),
+                        &format!("{base}/{field}/{i}"),
+                        out,
+                    );
+                }
+            }
+        }
+        for (i, raw) in access.allowed_hosts.iter().enumerate() {
+            if let Err(message) = crate::model::parse_mcp_host_pattern(raw) {
+                push(
+                    "error",
+                    "profile.semantic.mcp_access_rule_invalid",
+                    format!("mcp_server.http.access.allowed_hosts[{i}]: {message}"),
+                    &format!("{base}/allowed_hosts/{i}"),
+                    out,
+                );
+            }
+        }
+        for (i, raw) in access.allowed_origins.iter().enumerate() {
+            if let Err(message) = crate::model::normalize_mcp_origin(raw) {
+                push(
+                    "error",
+                    "profile.semantic.mcp_access_rule_invalid",
+                    format!("mcp_server.http.access.allowed_origins[{i}]: {message}"),
+                    &format!("{base}/allowed_origins/{i}"),
+                    out,
+                );
+            }
+        }
+    }
+
+    // 3.2 limits: out-of-range values are hard errors (runtime refuses to listen
+    //    with an invalid security configuration; it never crashes Core).
+    if let Some(limits) = mcp.http.as_ref().and_then(|h| h.limits.as_ref()) {
+        let base = "/mcp_server/http/limits";
+        if let Some(value) = limits.max_body_bytes {
+            if !(crate::model::MIN_MCP_HTTP_MAX_BODY_BYTES
+                ..=crate::model::MAX_MCP_HTTP_MAX_BODY_BYTES)
+                .contains(&value)
+            {
+                push(
+                    "error",
+                    "profile.semantic.mcp_limit_invalid",
+                    format!(
+                        "mcp_server.http.limits.max_body_bytes must be between {} and {} bytes",
+                        crate::model::MIN_MCP_HTTP_MAX_BODY_BYTES,
+                        crate::model::MAX_MCP_HTTP_MAX_BODY_BYTES
+                    ),
+                    &format!("{base}/max_body_bytes"),
+                    out,
+                );
+            }
+        }
+        if let Some(value) = limits.max_concurrent_requests {
+            if !(crate::model::MIN_MCP_HTTP_MAX_CONCURRENT_REQUESTS
+                ..=crate::model::MAX_MCP_HTTP_MAX_CONCURRENT_REQUESTS)
+                .contains(&value)
+            {
+                push(
+                    "error",
+                    "profile.semantic.mcp_limit_invalid",
+                    format!(
+                        "mcp_server.http.limits.max_concurrent_requests must be between {} and {}",
+                        crate::model::MIN_MCP_HTTP_MAX_CONCURRENT_REQUESTS,
+                        crate::model::MAX_MCP_HTTP_MAX_CONCURRENT_REQUESTS
+                    ),
+                    &format!("{base}/max_concurrent_requests"),
+                    out,
+                );
+            }
+        }
+        if let Some(value) = limits.request_timeout_ms {
+            if !(crate::model::MIN_MCP_HTTP_REQUEST_TIMEOUT_MS
+                ..=crate::model::MAX_MCP_HTTP_REQUEST_TIMEOUT_MS)
+                .contains(&value)
+            {
+                push(
+                    "error",
+                    "profile.semantic.mcp_limit_invalid",
+                    format!(
+                        "mcp_server.http.limits.request_timeout_ms must be between {} and {}",
+                        crate::model::MIN_MCP_HTTP_REQUEST_TIMEOUT_MS,
+                        crate::model::MAX_MCP_HTTP_REQUEST_TIMEOUT_MS
+                    ),
+                    &format!("{base}/request_timeout_ms"),
+                    out,
+                );
+            }
+        }
+        if let Some(value) = limits.rate_limit_per_minute {
+            if value > crate::model::MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE {
+                push(
+                    "error",
+                    "profile.semantic.mcp_limit_invalid",
+                    format!(
+                        "mcp_server.http.limits.rate_limit_per_minute must be between 0 and {}",
+                        crate::model::MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE
+                    ),
+                    &format!("{base}/rate_limit_per_minute"),
+                    out,
+                );
+            }
         }
     }
 

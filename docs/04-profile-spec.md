@@ -189,9 +189,22 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       - stdio
       - streamable-http
     http:
+      auto_start: false       # 默认 false；true 时 Core 进程内自动监听 Streamable HTTP
       bind: 127.0.0.1:8787
+      allow_non_loopback: false
       auth:
         token_secret: secret://mcp/server/token
+      access:                 # 默认仅 loopback 对端；deny 优先于 allow
+        allow: []             # 空=默认 [127.0.0.1/32, ::1/128]；单 IP 或 CIDR（IPv4/IPv6）
+        deny: []
+        allowed_hosts: []     # 空=由 bind 推导（bind 主机 + loopback 时 localhost）
+        allowed_origins: []   # 空=拒绝所有跨源 Origin；不启用 CORS
+        trusted_proxies: []   # 空=不信任 X-Forwarded-For
+      limits:
+        max_body_bytes: 2097152         # 2 MiB；范围 1024–16777216
+        max_concurrent_requests: 32     # 1–1024
+        request_timeout_ms: 120000      # 1000–600000
+        rate_limit_per_minute: 0        # 0=关闭；0–60000
     permissions:
       default: allow          # allow | deny；默认允许全部读写工具
       tools:
@@ -648,9 +661,21 @@ Profile 可以覆盖全局外观：
     enabled: true
     transports: [stdio, streamable-http]
     http:
+      auto_start: true
       bind: 127.0.0.1:8787
       auth:
         token_secret: secret://mcp/server/token
+      access:
+        allow: [127.0.0.1/32, ::1/128]
+        deny: [192.168.1.50/32]
+        allowed_hosts: [127.0.0.1, localhost]
+        allowed_origins: ["http://localhost:3000"]
+        trusted_proxies: []
+      limits:
+        max_body_bytes: 2097152
+        max_concurrent_requests: 32
+        request_timeout_ms: 120000
+        rate_limit_per_minute: 0
     permissions:
       default: allow
       tools:
@@ -668,8 +693,28 @@ Profile 可以覆盖全局外观：
 
 - Streamable HTTP 传输必须配置 `http.auth.token_secret`；未配置时 HTTP 不可用（拒绝启动），stdin/stdout 为本地受信传输。
 
-- `http.bind` 默认只允许 loopback；非 loopback 需显式 Token 并提示风险。
+- `http.bind` 默认只允许 loopback；绑定非 loopback 必须同时配置 `http.allow_non_loopback: true` 与合法 `token_secret`，否则诊断报错（`profile.semantic.mcp_bind_non_loopback`）且运行期拒绝监听；开启后仍输出风险 warning，要求置于 TLS/反向代理之后。
 
+### 12.1 `mcp_server.http` 字段表（全部可选，`#[serde(default)]` 向后兼容）
+
+| 字段 | 类型 | 默认值 | 校验与诊断 | 热更新行为 | 安全语义 |
+| --- | --- | --- | --- | --- | --- |
+| `http.auto_start` | bool | `false` | 为 true 时必须 `mcp_server.enabled: true`、`transports` 含 `streamable-http`、`token_secret` 为合法 `secret://` 引用，否则 error：`mcp_autostart_requires_enabled` / `mcp_autostart_requires_http_transport` / `mcp_autostart_requires_token` | global 变化后 Core 启动/停止监听，无需重启；`--no-mcp-autostart`/`DOTTERM_NO_MCP_AUTOSTART` 可临时禁用 | 仅 embedded Core 行为；外部 `mcp-server` 进程不受影响 |
+| `http.bind` | string | `127.0.0.1:8787` | `IP:PORT`，端口 1–65535，否则 `mcp_bind_invalid`；非 loopback 见下 | 改变触发停旧监听 + 重绑新端口 | 默认只绑定 loopback |
+| `http.allow_non_loopback` | bool | `false` | 非 loopback bind 需与合法 token 同时满足，否则 `mcp_bind_non_loopback`（error）；满足时为 warning（TLS/反向代理提示） | 改变触发重新校验/启停 | 显式风险确认 |
+| `http.auth.token_secret` | `secret://` | 无 | 必须 `secret://<ns>/<id>/<field>`，否则 `mcp_token_secret`；HTTP 传输必须存在，否则 `mcp_http_token_required`（auto_start 另报 `mcp_autostart_requires_token`） | 改变触发重新解析 keychain Token 并重建监听 | Bearer Token；常量时间比较；不写日志/错误/响应/状态；运行期解析失败 `mcp_http_token_unavailable` 跳过监听且不崩溃 |
+| `http.access.allow` | list | 空=默认 loopback `[127.0.0.1/32, ::1/128]` | 每项单 IP 或 IPv4/IPv6 CIDR，否则 `mcp_access_rule_invalid`（带行列 pointer） | 改变触发重建监听并刷新规则 | 仅允许列表内 TCP 对端；IPv4-mapped IPv6 归一化匹配 |
+| `http.access.deny` | list | 空 | 同上 | 同上 | 永远优先于 allow |
+| `http.access.allowed_hosts` | list | 空=按 bind 推导（bind IP + loopback 时 `localhost`） | 条目为 `host` / `host:port` / `[v6]` / `[v6]:port`，否则 `mcp_access_rule_invalid` | 同上 | 校验 `Host` 头防 DNS rebinding；带端口条目要求端口一致，不带端口匹配任意端口 |
+| `http.access.allowed_origins` | list | 空 | 仅 `http://`/`https://host[:port]`，拒绝路径/query/userinfo/`null`，否则 `mcp_access_rule_invalid` | 同上 | 有 `Origin` 头时必须命中；空列表拒绝所有跨源；无 `Origin` 请求不受影响；不启用/不反射 CORS |
+| `http.access.trusted_proxies` | list | 空 | IP/CIDR，否则 `mcp_access_rule_invalid` | 同上 | 仅当真实 TCP peer 命中时才解析 `X-Forwarded-For`，从右到左跳过可信代理取第一个不可信跳；默认忽略该头 |
+| `http.limits.max_body_bytes` | int | `2097152`（2 MiB） | 1024–16777216，否则 `mcp_limit_invalid` | 同上 | 请求体上限（axum body limit + rmcp 上限），超出 413 |
+| `http.limits.max_concurrent_requests` | int | `32` | 1–1024，否则 `mcp_limit_invalid` | 同上 | 在途请求并发上限，超出 503（`overloaded`） |
+| `http.limits.request_timeout_ms` | int | `120000` | 1000–600000，否则 `mcp_limit_invalid` | 同上 | 单请求处理超时 408（`request_timeout`） |
+| `http.limits.rate_limit_per_minute` | int | `0`（关闭） | 0–60000，否则 `mcp_limit_invalid` | 同上 | 按有效客户端 IP 令牌桶限速（burst=每分钟上限），超出 429（`rate_limited`） |
+
+- 数值越界/非法构造在 Profile 校验期报 error，运行期同样拒绝监听并把状态记为 `failed`（安全停止，不会回退成不安全的默认值，也不会崩溃 Core）。缺失字段使用上表安全默认值。
+- 访问拒绝统一返回 403（`{"code":"forbidden","message":"request is not allowed"}`），缺少/非法 `Host` 返回 400，不泄露策略细节；鉴权失败统一 401；响应不含 `Set-Cookie`，`Cache-Control: no-store`。
 - 秘密值不写入 Profile 文本，只写引用。
 
 ## 13. 继承与合并

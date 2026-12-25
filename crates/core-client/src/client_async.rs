@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use dotterm_ipc::IpcConnection;
 use dotterm_protocol::{
-    ClientSource, CoreMetrics, PluginActionResult, PluginStatus, Request, Response,
-    SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
+    Response, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use tokio::time::Instant;
 
@@ -303,6 +303,18 @@ impl AsyncClient {
                 capabilities,
             }),
             other => Err(unexpected_response("status", &other)),
+        }
+    }
+
+    /// Read-only status of Core's embedded Streamable HTTP MCP listener
+    /// (`mcp.httpStatus`; never contains secret values).
+    pub async fn mcp_http_status(&self) -> Result<McpServerStatus, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::McpHttpStatus).await? {
+            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+                ClientError::new("unexpected_response", "Core returned an empty mcp.httpStatus entry")
+            }),
+            other => Err(unexpected_response("mcpHttpStatus", &other)),
         }
     }
 

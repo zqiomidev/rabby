@@ -2,7 +2,8 @@
 
 > 定位：**本产品作为 MCP Server**，向外部 Agent（Claude、Cursor、脚本化 Agent 等）暴露受控的终端操作能力。
 > 本产品不实现 MCP Client，不连接外部 MCP Server，不提供 MCP 管理面板或聊天 UI。
-> MCP Server 是 `apps/mcp-server` 独立进程，本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
+> MCP Server 的业务实现位于 `apps/mcp-server`（rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
+> **嵌入式 Streamable HTTP（用户最新决策）**：`global.mcp_server.http.auto_start: true` 时，Core 在**本进程内**复用 `dotterm-mcp-server` 库启动 `/mcp` 监听，并通过本地 IPC **自连** Core（固定 `source=mcp`）。stdio 与外部手动 `mcp-server --transport http` 保持原有独立进程方式不变（见 §4.5、`17-mcp-plugin-sdk-research.md`）。
 
 ## 1. 边界
 
@@ -10,16 +11,19 @@
   External Agent / MCP Host
           │  MCP (stdio / Streamable HTTP)
           ▼
-  apps/mcp-server（rmcp Server）
-          │  共享操作层（与 CLI 相同）
-          ▼
+  ┌───────────────────────────────┐   ┌──────────────────────────────┐
+  │ apps/mcp-server（独立进程）     │   │ Core 进程内 embedded HTTP      │
+  │  stdio / 手动 streamable-http │   │  复用同一 rmcp 工具库 + 安全守卫 │
+  └───────────────┬───────────────┘   └───────────────┬──────────────┘
+                  │  共享操作层（core-client，source=mcp） │（本地 IPC 自连，source=mcp）
+                  ▼                                   ▼
   Core (IPC) ── Profile Registry / Session Supervisor / Terminal Actors / Secrets
   ```
 
 - **唯一身份：MCP Server。** 对外暴露 Tools（可选 Resources/Notifications），把调用转成与 CLI 完全一致的 Core 操作。
-- **无 UI 面板。** GUI 只可显示 MCP Server 状态（如 `MCP: running`），不展示 Tool 列表或聊天界面。
-- **不持有运行状态。** MCP Server 进程崩溃或退出不影响 Core、Session 与终端输出；重启后重新连接 Core 即可。
-- **不直接读盘。** Profile 解析、校验、继承、秘密解析全部由 Core 负责；MCP Server 只经 IPC 调用 Core（HTTP Token 除外见 §4）。
+- **无 UI 面板。** GUI 不显示/管理 MCP 状态，也不展示 Tool 列表或聊天界面；`dotterm core status` 提供只读 `mcp_http` 状态（§4.4），不修改 GUI。
+- **不持有运行状态。** 独立 MCP Server 进程崩溃或退出不影响 Core、Session 与终端输出；嵌入式监听异常/超时/取消/超大请求被限制隔离，不得拖垮 Core 或影响终端 I/O。
+- **不直接读盘。** Profile 解析、校验、继承、秘密解析全部由 Core 负责；MCP Server 只经 IPC 调用 Core；嵌入式监听同样自连 IPC（settings 由 Core 按同一 YAML 解析逻辑读取，Tool 调用仍全部经 Core RPC）。HTTP Token 与 keychain 读取除外（§4）。
 
 ## 2. 进程与架构
 
@@ -46,6 +50,7 @@ terminal mcp --profile dev-server --background
 mcp-server --transport http --bind 127.0.0.1:8787
 ```
 
+- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），Core 启动后自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`，不改变旧行为。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。外部 `mcp-server --transport http` 与 `dotterm-mcp-server --transport stdio` / `terminal mcp` 继续可用且行为不变。
 - `terminal mcp --profile <id>` 是 stdio MCP 的易用入口（可复用 `apps/mcp-server` 的库实现）：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable` 并提示先通过 GUI 或 CLI 启动 Core。
 - **后台/非聚焦模式**：`mcp-server --background` 与 `terminal mcp --background`（或 `cli mcp --background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；工具显式传 `background: false` 仍无法覆盖服务端默认（语义为“参数为 true 或服务端默认开启”），需要显式聚焦时调用 `session_focus`。默认关闭，保持旧行为兼容。
 - **Core 启动边界（强约束）**：只有 GUI 与 CLI（普通用户命令）可以在发现 Core 未运行时自动拉起 Core（detached 后台进程 + 单实例锁 + 等待 socket 就绪）；MCP Server（stdio/HTTP）与 `terminal mcp` 一律不得 spawn Core，避免 MCP Host 的临时生命周期/进程树清理误杀 Core 或产生孤儿进程。
@@ -61,11 +66,11 @@ mcp-server --transport http --bind 127.0.0.1:8787
 
 要求：
 
-- HTTP 默认只绑定 `127.0.0.1`；试图绑定非 loopback 地址时必须显式配置 Token 且提示风险，否则拒绝启动。
-- Token 来源为 Profile 的 `mcp_server.http.auth.token_secret`（`secret://` 引用），由 MCP Server 经 `secrets` 读取 keyring 并在内存中校验；不写日志、不出现在错误消息或响应中。
+- HTTP 默认只绑定 `127.0.0.1`；试图绑定非 loopback 地址时必须显式配置 `mcp_server.http.allow_non_loopback: true` 且提供合法 Token，否则 Profile 诊断报错且运行期拒绝启动；开启后仍记 warning，要求通过反向代理/TLS。
+- Token 来源为 Profile 的 `mcp_server.http.auth.token_secret`（`secret://` 引用），由 MCP Server / 嵌入式 Core 经 `secrets` 读取 keyring 并在内存中校验；不写日志、不出现在错误消息、响应或状态中。
 - 校验使用常量时间比较；缺失/非法 Token 返回 HTTP 401。
 - 非 loopback 使用应通过反向代理/TLS；首版不内置 TLS 终结。
-- 请求体大小、并发与单次调用超时有上限；超时与取消需返回结构化错误。
+- 请求体大小、并发、超时、每 IP 速率（可选）及 IP/CIDR、Host、Origin 访问限制均可配置且带安全默认（§4.1–§4.2）；超限/拒绝返回结构化错误。
 - stdout 只能输出 MCP 协议消息（stdio 模式），日志/诊断输出到 stderr。
 
 ## 4. 认证与 Token
@@ -77,6 +82,49 @@ mcp-server --transport http --bind 127.0.0.1:8787
   - Token 可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新。
   - 认证失败返回 401 且不泄露 token 是否存在等细节。
   - MCP Server 只能读取该 Token 进行校验，绝不通过任何 MCP Tool 返回 Token 或其它密钥值。
+
+### 4.1 访问控制（IP/CIDR、Host、Origin、可信代理）
+
+全部位于 `global.yaml` `mcp_server.http`，缺省即安全默认（字段定义/默认值/诊断见 `04-profile-spec.md` §12.1）：
+
+- **IP 访问限制**（`http.access.allow` / `deny`）：支持单 IP 与 IPv4/IPv6 CIDR。`allow` 省略或为空时默认只允许 loopback（`127.0.0.1/32`、`::1/128`）；`deny` 永远优先于 `allow`；校验基于真实 TCP peer 地址（IPv4-mapped IPv6 归一化匹配）。拒绝统一返回 403 `{"code":"forbidden","message":"request is not allowed"}`，不暴露策略。
+- **可信代理**（`http.access.trusted_proxies`）：默认空 = 完全忽略 `X-Forwarded-For`。仅当真实 TCP peer 命中可信代理规则时才解析该头，并从右向左跳过可信代理、取第一个不可信跳作为有效客户端 IP（防止伪造最左值绕过）；链路非法条目按拒绝处理（fail closed）。
+- **Host 防护**（`http.access.allowed_hosts`）：校验 `Host` 头防 DNS rebinding。默认按 `bind` 推导（bind IP，loopback 时附 `localhost`）；可配置允许列表（`host` / `host:port` / `[v6]` / `[v6]:port`）。缺失/非法 Host 返回 400，不匹配返回 403。
+- **Origin 防护**（`http.access.allowed_origins`）：有 `Origin` 头时必须命中允许列表，默认空 = 拒绝所有跨源 Origin；无 `Origin` 头的非浏览器客户端不受影响。**CORS 默认关闭、不反射任意 Origin**，也不返回 `Access-Control-Allow-*` 头。
+- 检查顺序：真实对端/代理链 IP → Host → Origin → 每 IP 速率 → 并发 → 请求超时 → Bearer 鉴权 → 请求体上限 → MCP 服务；拒绝均使用统一 JSON 且 `Cache-Control: no-store`、无 `Set-Cookie`。
+
+### 4.2 限额与滥用防护
+
+`mcp_server.http.limits`（缺省值即安全默认，非法/越界在诊断报错且运行期拒绝监听）：
+
+| 字段 | 默认 | 范围 | 超限行为 |
+| --- | --- | --- | --- |
+| `max_body_bytes` | 2 MiB | 1024–16777216 | 413 Payload Too Large（axum 与 rmcp 双层限制） |
+| `max_concurrent_requests` | 32 | 1–1024 | 503 `overloaded` |
+| `request_timeout_ms` | 120000 | 1000–600000 | 408 `request_timeout` |
+| `rate_limit_per_minute` | 0（关闭） | 0–60000 | 429 `rate_limited`；按有效客户端 IP 令牌桶，burst = 每分钟上限 |
+
+### 4.3 嵌入式监听生命周期与热更新
+
+- **启动**：Core 启动后读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `DOTTERM_NO_MCP_AUTOSTART=1` 强制 `disabled`。
+- **Token 解析**：复用 `dotterm-secrets` 从 keychain 解析 `secret://`；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且 Core 继续正常运行。
+- **启动失败**：配置非法（`mcp_http_config_invalid`）、非 loopback 未显式允许（`mcp_http_non_loopback_not_allowed`）、端口占用/绑定失败（`http_bind_failed`）均不崩溃 Core，记录结构化日志与状态 `failed` + `error`（绝不含 Token）。
+- **热更新**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。
+- **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
+- **优雅退出**：Core shutdown 先停止 HTTP 监听（释放端口、等待/中止在途请求），再停止插件、保存状态并关闭会话；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
+- **与独立进程关系**：嵌入式 + 外部手动 `mcp-server --transport http` 可同时存在（不同端口）但不应指向同一端口；两者共享同一工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`apps/mcp-server/src/security.rs`），不存在第二套工具逻辑。
+
+### 4.4 只读状态（`dotterm core status` / `mcp.httpStatus`）
+
+- 协议新增 additive 请求 `mcp.httpStatus`，返回 `Response::McpStatus` 中的一条只读状态（`id: "embedded"`, `transport: "streamable-http"`, `enabled`, `auto_start`, `state`(disabled/starting/connected/failed/stopped), `connected`, `bind`, `error`），新增字段均向后兼容；旧 `mcp.status`/`mcp.invoke` 仍返回 `unsupported_capability`。
+- `dotterm core status` 输出新增 `"mcp_http"` 对象（投影上述字段），**绝不含 Token**；不做 GUI 管理面板、不修改 GUI。
+
+### 4.5 实现与代码复用（分层）
+
+- Core 仅依赖 `dotterm-mcp-server` **库**（`apps/core` → `apps/mcp-server` → `dotterm-core-client` / `dotterm-profile` / `dotterm-secrets`，无环）；Core 不直接访问 `CoreState` 绕过操作层。
+- 嵌入式监听使用 `ServerContext::new(core_socket, TransportMode::Http)`，工具调用经 `AsyncClient` 自连本地 IPC，固定 `ClientSource::Mcp`；参数/校验/错误码/权限/`session.input` 与 `command.run` 审计来源 `mcp` 与外部 MCP/CLI 完全一致。
+- 安全守卫、Bearer 鉴权与限额在库层共享：`resolve_runtime_config`、`build_http_router_with_config`、`start_http_listener`；外部 `run_http` 与嵌入式 Core 使用同一实现。
+- 受控入口 `dotterm-core --no-mcp-autostart` / `DOTTERM_NO_MCP_AUTOSTART` 仅作用于嵌入式自动启动。
 
 ## 5. 工具与 CLI 一致性（单一操作层）
 
@@ -246,6 +294,9 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 | `core_unavailable` | Core 未运行或不可达（MCP Server 不会自行拉起 Core） |
 | `mcp_tool_not_allowed` | 被 `global.mcp_server.permissions` 的 `deny`/白名单/`default: deny` 拒绝或秘密类工具硬禁止 |
 | `mcp_server_disabled` / `mcp_transport_disabled` | 全局配置关闭 MCP Server 或当前传输未启用 |
+| `mcp_http_token_required` / `mcp_http_token_unavailable` | HTTP 缺少 `token_secret` 引用 / keychain 中无法解析 Token（嵌入式状态 `failed`，不崩溃 Core） |
+| `mcp_http_config_invalid` / `mcp_http_non_loopback_not_allowed` | 安全配置非法（CIDR/Host/Origin/限额越界等） / 非 loopback 绑定未显式 `allow_non_loopback: true` |
+| `http_bind_failed` / `mcp_http_server_error` | 端口占用/绑定失败 / 嵌入式监听异常退出（状态记录，Core 继续运行） |
 | `ipc_timeout` | 单次 Core IPC 请求超过 60s 客户端超时 |
 | `unsupported_capability` | 访问已移除的旧 MCP Client 运行时接口，或 Core 未声明客户端所需 capability（新 SDK/插件按能力门控） |
 | `unsupported_protocol_version` | 客户端（SDK `system.negotiate`）与 Core 的协议主版本不兼容 |
@@ -274,9 +325,22 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
       - stdio
       - streamable-http
     http:
+      auto_start: true        # 默认 false；true 时由 Core 进程内自动监听（需 enabled + streamable-http + token）
       bind: 127.0.0.1:8787
+      allow_non_loopback: false
       auth:
         token_secret: secret://mcp/server/token
+      access:
+        allow: []             # 空=默认仅 loopback [127.0.0.1/32, ::1/128]
+        deny: []              # 永远优先于 allow
+        allowed_hosts: []     # 空=按 bind 推导（bind 主机 + loopback 时 localhost）
+        allowed_origins: []   # 空=拒绝所有跨源 Origin；不启用 CORS
+        trusted_proxies: []   # 空=忽略 X-Forwarded-For
+      limits:
+        max_body_bytes: 2097152
+        max_concurrent_requests: 32
+        request_timeout_ms: 120000
+        rate_limit_per_minute: 0
     permissions:
       default: allow          # allow | deny；默认 allow（仅读写工具，密钥永远禁止）
       tools:
@@ -284,17 +348,20 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
         deny: []              # 永远拒绝；优先级高于 allow
   ```
 
+- 完整字段默认值、校验规则与诊断码见 `04-profile-spec.md` §12 / §12.1。
+
 - 权限以 MCP Tool 名（见 §5.1）配置；也接受 canonical operation 名，二者等价。
 - 每次调用在 MCP Server 侧和共享操作层做双重校验（defense in depth）；Core 仍保留自身权限与审计。
 - 权限配置来自 Core 返回的 `global` Profile；修改后通过 `profile.changed` 事件或重新读取刷新（无需重启 MCP Server，若实现缓存需 TTL/事件刷新）。
 
 ## 7. 生命周期与错误处理
 
-- 启动：连接 Core → 读取 `global` Profile 的 `mcp_server` 配置 → 初始化传输与认证 → 等待请求。
-- 调用：校验 Tool 权限 → 参数校验（共享操作层）→ Core RPC → 规范化结果/错误 → 返回。
+- 启动：连接 Core（独立进程）或 Core 内自连 → 读取 `global` Profile 的 `mcp_server` 配置 → 初始化传输、安全守卫与认证 → 等待请求。
+- 调用：访问守卫（IP/Host/Origin/速率/并发/超时）→ Bearer 鉴权 → 请求体上限 → Tool 权限校验 → 参数校验（共享操作层）→ Core RPC → 规范化结果/错误 → 返回。
 - 取消/超时：遵守 MCP 请求取消语义；取消不代表已发送到终端的输入被撤销，结果需标注 `unknown` 或 `cancelled`。
-- 关闭：停止新请求 → 取消进行中请求 → 断开 Core；不终止 Session。
-- Core 不可用时：工具调用返回 `core_unavailable` 类错误；MCP Server 可重连，不退出终端会话。
+- 关闭：独立进程停止新请求 → 取消进行中请求 → 断开 Core；不终止 Session。嵌入式监听由 Core shutdown 停止监听并释放端口，不关闭任何会话。
+- Core 不可用时：独立 MCP Server 工具调用返回 `core_unavailable` 类错误并可重连；嵌入式监听随 Core 生命周期存在。
+- 访问/限额/配置错误：统一结构化错误码与 HTTP 状态（400/401/403/408/413/429/503），不泄露策略/Token 细节，不崩溃 Core。
 - 所有调用记录结构化日志（不带秘密），含 tool 名、参数摘要、耗时、错误码、来源 `mcp`。
 
 ## 8. 验收标准
@@ -304,7 +371,9 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 2.1 会话焦点：`session_open` 自动聚焦、`session_focus` 设置/查询、`session_list` 报告焦点、省略 `session_id`/`target=active` 跟随焦点、关闭聚焦会话回退、最后关闭清空；CLI、MCP、GUI（活动标签）行为一致，且有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.2 会话重连/录制：`session_reconnect` 保留同一 `session_id`/历史、幂等合并重复调用、失败可重试；`session_logging` 实时开关真实写入安全日志且不泄露秘密；CLI/MCP/GUI 共用 Core RPC，有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.3 后台/非聚焦模式：CLI `--background`、MCP 工具 `background` 与 `--background` 默认下，`session_open`/`session_input`/`command_run`/只读查询/关闭不改变 `focused_session_id`、不切换 GUI 活动标签/输入焦点且不抢系统焦点；`session_focus` 显式调用仍生效；CLI/MCP 参数、行为、错误码一致，Core/MCP stdio e2e 与 GUI 实机检查覆盖（GUI 探针检查 active session 保持、OS foreground 仍为 GUI 窗口）。
-3. HTTP 无 Token/错 Token 返回 401；正确 Token 成功；Token 不出现在日志/响应中。
+3. HTTP 无 Token/错 Token 返回 401；正确 Token 成功；Token 不出现在日志/响应/`core status` 中。
+3.1 嵌入式监听：`auto_start: true` 后 Core 启动/热更新即监听，真实 MCP 握手 → `tools/list`（16 工具）→ `tools/call`（含会话 I/O `source=mcp`）成功；Token 缺失/不可解析 `failed` 且 Core 不崩溃；端口占用/非法配置安全停止并记录状态；Core 退出释放端口；`--no-mcp-autostart` / `DOTTERM_NO_MCP_AUTOSTART` 可临时禁用；stdio 与外部 `--transport http` 不回归。
+3.2 HTTP 安全：IP 默认仅 loopback、CIDR allow/deny 与 deny 优先、可信代理默认不信任 XFF、Host/Origin 拒绝（400/403 不泄露策略）、请求体超限 413、并发 503、超时 408、限速 429、权限 deny 热更新生效、禁配/非法配置热停止；修改 `global.yaml` 后热启停/重绑端口/刷新规则无需重启 Core。
 4. 权限测试：默认允许读写；`deny` 覆盖 `allow`；`allow` 白名单生效；`default: deny` 生效；任何配置都无法读取密钥值。
 5. 输入工具审计 `source=mcp`，`session.input`/`command.run` 经 Core 单一入口生效；本地 PTY/SSH 真实会话验证打开、输入、wait、snapshot、resize、close。
 6. MCP Server 崩溃/退出后 Core 与 Session 保持运行，重启后可恢复调用；Core 未运行时返回 `core_unavailable`，MCP Server/`terminal mcp` 绝不 spawn Core。

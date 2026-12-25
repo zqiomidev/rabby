@@ -483,6 +483,13 @@ pub struct McpServerStatus {
     /// Profile that declared this server (or referenced it by id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_profile: Option<String>,
+    /// Active or configured bind address for Core's embedded Streamable HTTP
+    /// listener (`mcp.httpStatus`; docs/08 §4). Absent for legacy entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind: Option<String>,
+    /// Whether Core auto-starts this listener from `mcp_server.http.auto_start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_start: Option<bool>,
 }
 
 /// Result of a successful `mcp.invoke` round trip. Tool-level errors are
@@ -812,6 +819,9 @@ pub enum Request {
 
     McpInvoke { server_id: String, tool: String, args_json: String },
     McpStatus,
+    /// Read-only status of Core's embedded Streamable HTTP MCP listener
+    /// (docs/08 §4.4). Returns `Response::McpStatus` with one entry.
+    McpHttpStatus,
 
     /// Plugin identity handshake on a `ClientSource::Plugin` connection
     /// (docs/15 §6.2): validates the discovered manifest digest / api_version
@@ -1250,6 +1260,8 @@ mod tests {
                     }],
                     error: None,
                     source_profile: Some("mcp-work".into()),
+                    bind: None,
+                    auto_start: None,
                 },
                 McpServerStatus {
                     id: "docs".into(),
@@ -1260,6 +1272,8 @@ mod tests {
                     tools: vec![],
                     error: Some("mcp_secret_missing: secret://mcp/docs/token".into()),
                     source_profile: None,
+                    bind: Some("127.0.0.1:8787".into()),
+                    auto_start: Some(true),
                 },
             ],
         };

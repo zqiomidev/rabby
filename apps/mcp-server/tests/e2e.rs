@@ -84,6 +84,56 @@ fn exe_name(name: &str) -> String {
     }
 }
 
+fn configured_target_dir() -> Option<PathBuf> {
+    if let Ok(dir) = env::var("CARGO_TARGET_DIR") {
+        if !dir.trim().is_empty() {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    let config = workspace_root().join(".cargo").join("config.toml");
+    let text = fs::read_to_string(config).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("target-dir") {
+            let rest = rest.trim_start().strip_prefix('=')?.trim();
+            let value = rest.trim_matches('"').trim_matches('\'');
+            if !value.is_empty() {
+                let path = PathBuf::from(value);
+                return Some(if path.is_absolute() {
+                    path
+                } else {
+                    workspace_root().join(path)
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Locate a binary built by this worktree. The shared target directory can be
+/// overwritten by other parallel worktrees, so the shared target path is only
+/// used when `CARGO_TARGET_DIR` / `BIN_DIR` is explicitly set for this run;
+/// the e2e script passes `PT_CORE_BIN` / `PT_CLI_BIN` from its own build.
+fn locate_binary(name: &str) -> Option<PathBuf> {
+    let exe = exe_name(name);
+    let mut candidates = Vec::new();
+    if let Ok(dir) = env::var("BIN_DIR") {
+        if !dir.trim().is_empty() {
+            candidates.push(PathBuf::from(dir).join(&exe));
+        }
+    }
+    candidates.push(workspace_root().join("target").join("debug").join(&exe));
+    if env::var("CARGO_TARGET_DIR").is_ok() {
+        if let Some(target) = configured_target_dir() {
+            candidates.push(target.join("debug").join(&exe));
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
 fn locate_core_binary() -> Option<PathBuf> {
     if let Ok(explicit) = env::var("PT_CORE_BIN") {
         let path = PathBuf::from(explicit);
@@ -91,11 +141,7 @@ fn locate_core_binary() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let candidate = workspace_root()
-        .join("target")
-        .join("debug")
-        .join(exe_name("dotterm-core"));
-    candidate.is_file().then_some(candidate)
+    locate_binary("dotterm-core")
 }
 
 fn locate_cli_binary() -> Option<PathBuf> {
@@ -105,11 +151,7 @@ fn locate_cli_binary() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let candidate = workspace_root()
-        .join("target")
-        .join("debug")
-        .join(exe_name("dotterm"));
-    candidate.is_file().then_some(candidate)
+    locate_binary("dotterm")
 }
 
 fn unique_socket(tag: &str) -> String {
@@ -1742,12 +1784,21 @@ async fn raw_http_first_bytes(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Result<String> {
+    raw_http_with_host(addr, addr, headers, body).await
+}
+
+async fn raw_http_with_host(
+    addr: &str,
+    host: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(addr)
         .await
         .with_context(|| format!("cannot connect to {addr}"))?;
     let mut request = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
     for (key, value) in headers {
@@ -1755,8 +1806,10 @@ async fn raw_http_first_bytes(
     }
     request.push_str("\r\n");
     request.push_str(body);
-    stream.write_all(request.as_bytes()).await?;
-    let mut buf = vec![0u8; 4096];
+    // The server may reject an oversized body before consuming it; ignore a
+    // broken-pipe write error and still read the response.
+    let _ = stream.write_all(request.as_bytes()).await;
+    let mut buf = vec![0u8; 8192];
     let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf))
         .await
         .context("timed out reading HTTP response")?
@@ -1791,7 +1844,8 @@ async fn http_router_requires_bearer_and_serves_mcp_authenticated() -> Result<()
     let addr = listener.local_addr()?;
     let addr_text = addr.to_string();
     let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, router).await;
+        let app = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let _ = axum::serve(listener, app).await;
     });
 
     // Missing Authorization -> 401.
@@ -2172,6 +2226,594 @@ async fn cli_mcp_runs_stdio_mcp_without_core_and_tools_report_core_unavailable()
     drop(stdin);
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     let _ = child.kill().await;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Core-embedded Streamable HTTP (auto_start + access/limits + hot reload)
+// ---------------------------------------------------------------------------
+
+fn mcp_http_status(socket: &str) -> Result<dotterm_protocol::McpServerStatus> {
+    match core_request(socket, Request::McpHttpStatus)? {
+        Response::McpStatus { servers } => servers
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("mcp.httpStatus returned no entry")),
+        other => bail!("unexpected mcp.httpStatus response: {other:?}"),
+    }
+}
+
+async fn wait_mcp_http_state(
+    socket: &str,
+    expected: dotterm_protocol::McpState,
+    timeout: Duration,
+) -> Result<dotterm_protocol::McpServerStatus> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let status = mcp_http_status(socket)?;
+        if status.state == expected {
+            return Ok(status);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("timed out waiting for embedded MCP HTTP state {expected:?}; last={status:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_tcp_open(addr: &str, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if tokio::net::TcpStream::connect(addr).await.is_ok() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_tcp_closed(addr: &str, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if tokio::net::TcpStream::connect(addr).await.is_err() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_raw_status(
+    addr: &str,
+    headers: &[(&str, &str)],
+    expected: u16,
+    timeout: Duration,
+) -> Result<String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut last = String::new();
+    loop {
+        if let Ok(response) = raw_http_first_bytes(addr, headers, INITIALIZE_BODY).await {
+            if status_code(&response) == expected {
+                return Ok(response);
+            }
+            last = response;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("timed out waiting for HTTP {expected} on {addr}; last response: {last}");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn embedded_global_yaml(port: u16, token_uri: &str, extra_http: &str) -> String {
+    format!(
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nmcp_server:\n  enabled: true\n  transports: [stdio, streamable-http]\n  http:\n    auto_start: true\n    bind: 127.0.0.1:{port}\n    auth:\n      token_secret: {token_uri}\n{extra_http}"
+    )
+}
+
+async fn connect_http_client(addr: &str, token: &str) -> Result<RunningService<RoleClient, ()>> {
+    let uri = format!("http://{addr}/mcp");
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(uri).auth_header(token.to_string()),
+    );
+    tokio::time::timeout(Duration::from_secs(20), ().serve(transport))
+        .await
+        .context("timed out waiting for embedded HTTP MCP handshake")?
+        .context("embedded HTTP MCP handshake failed")
+}
+
+#[tokio::test]
+async fn embedded_core_http_autostart_auth_host_origin_limits_and_tool_source() -> Result<()> {
+    let Some(core) = setup_core().await? else {
+        return Ok(());
+    };
+    let resolver = SecretResolver::default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let secret_uri = format!("secret://mcp/embedded-{}-{nanos}/token", std::process::id());
+    let token = format!("embedded-token-{}-{nanos}", std::process::id());
+    if resolver.set(&secret_uri, &token).is_err() {
+        eprintln!("skipping embedded Core HTTP test: OS keychain backend unavailable");
+        return Ok(());
+    }
+    let _cleanup = SecretCleanup {
+        resolver: resolver.clone(),
+        uri: secret_uri.clone(),
+    };
+    let port = free_loopback_port()?;
+    let addr = format!("127.0.0.1:{port}");
+    let allowed_origin = format!("http://127.0.0.1:{port}");
+    let extra = format!(
+        "    access:\n      allowed_origins: [\"{allowed_origin}\"]\n    limits:\n      max_body_bytes: 1024\n"
+    );
+    let _guard = GlobalProfileGuard::set(&core.socket, &embedded_global_yaml(port, &secret_uri, &extra))?;
+    let status = wait_mcp_http_state(&core.socket, dotterm_protocol::McpState::Connected, Duration::from_secs(15)).await?;
+    assert!(status.enabled);
+    assert_eq!(status.auto_start, Some(true));
+    assert!(status.connected);
+    assert_eq!(status.bind.as_deref(), Some(addr.as_str()));
+    assert!(!serde_json::to_string(&status)?.contains(&token));
+    assert!(wait_tcp_open(&addr, Duration::from_secs(5)).await, "embedded HTTP listener not reachable");
+
+    // Missing / wrong token -> generic 401, no token leak.
+    let missing = raw_http_first_bytes(&addr, &[], INITIALIZE_BODY).await?;
+    assert_eq!(status_code(&missing), 401, "missing token: {missing}");
+    let wrong = raw_http_first_bytes(
+        &addr,
+        &[("Authorization", "Bearer wrong-token")],
+        INITIALIZE_BODY,
+    )
+    .await?;
+    assert_eq!(status_code(&wrong), 401, "wrong token: {wrong}");
+    assert!(!wrong.contains("wrong-token"));
+    assert!(!wrong.contains(&token));
+
+    // Host header mismatch (DNS rebinding) -> 403 without policy details.
+    let bad_host = raw_http_with_host(
+        &addr,
+        "evil.example:8787",
+        &[("Authorization", &format!("Bearer {token}"))],
+        INITIALIZE_BODY,
+    )
+    .await?;
+    assert_eq!(status_code(&bad_host), 403, "bad Host: {bad_host}");
+    assert!(!bad_host.contains("allowed_hosts"));
+    assert!(!bad_host.contains(&token));
+
+    // Origin: disallowed -> 403; allowed -> passes access and reaches auth (401).
+    let bad_origin = raw_http_first_bytes(
+        &addr,
+        &[
+            ("Authorization", &format!("Bearer {token}")),
+            ("Origin", "http://evil.example"),
+        ],
+        INITIALIZE_BODY,
+    )
+    .await?;
+    assert_eq!(status_code(&bad_origin), 403, "bad Origin: {bad_origin}");
+    let allowed_origin_resp = raw_http_first_bytes(
+        &addr,
+        &[("Origin", &allowed_origin)],
+        INITIALIZE_BODY,
+    )
+    .await?;
+    assert_eq!(
+        status_code(&allowed_origin_resp),
+        401,
+        "allowed Origin must reach bearer auth: {allowed_origin_resp}"
+    );
+
+    // Body over configured limit -> 413.
+    let oversized = format!("{{\"jsonrpc\":\"2.0\",\"pad\":\"{}\"}}", "x".repeat(2048));
+    let too_large = raw_http_first_bytes(
+        &addr,
+        &[("Authorization", &format!("Bearer {token}"))],
+        &oversized,
+    )
+    .await?;
+    assert_eq!(status_code(&too_large), 413, "oversized body: {too_large}");
+
+    // Real MCP client: 16 tools, session I/O with source=mcp, no token leak.
+    let client = connect_http_client(&addr, &token).await?;
+    let tools = client.list_all_tools().await?;
+    let names = tool_names(&tools);
+    for required in REQUIRED_TOOLS {
+        assert!(
+            names.iter().any(|n| n == required),
+            "embedded tools/list missing {required}: {names:?}"
+        );
+    }
+    let status_json = call_ok(&client, "terminal_status", json!({})).await?;
+    assert!(status_json["version"].is_string());
+    let opened = call_ok(&client, "session_open", json!({"profile_id": PROFILE_ID})).await?;
+    let session_id = opened["session_id"].as_str().unwrap().to_string();
+    let input = call_ok(
+        &client,
+        "session_input",
+        json!({"session_id": session_id, "data": "echo EMBED_MCP_OK"}),
+    )
+    .await?;
+    assert_eq!(input["source"], "mcp", "input must be audited with source=mcp: {input}");
+    let waited = call_ok(
+        &client,
+        "session_wait",
+        json!({"session_id": session_id, "text": "EMBED_MCP_OK", "timeout_ms": 10000}),
+    )
+    .await?;
+    assert_eq!(waited["matched"], true);
+    let _ = call_ok(&client, "session_close", json!({"session_id": session_id})).await?;
+    let shown = call_ok(&client, "profile_show", json!({"id": "global"})).await?;
+    let content = shown["profile"]["content"].as_str().unwrap_or_default();
+    assert!(content.contains(&secret_uri));
+    assert!(!content.contains(&token));
+    assert!(!shown.to_string().contains(&token));
+    let _ = client.cancel().await;
+
+    // CLI core status exposes read-only MCP HTTP state without the token.
+    if let Some(cli_bin) = locate_cli_binary() {
+        let output = tokio::process::Command::new(&cli_bin)
+            .arg("--socket")
+            .arg(&core.socket)
+            .arg("core")
+            .arg("status")
+            .output()
+            .await
+            .context("failed to run cli core status")?;
+        assert!(output.status.success(), "cli core status failed");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("\"mcp_http\""), "core status missing mcp_http: {stdout}");
+        assert!(stdout.contains("\"connected\": true"), "core status not connected: {stdout}");
+        assert!(stdout.contains(&port.to_string()));
+        assert!(!stdout.contains(&token), "token leaked in core status");
+    }
+
+    // Dropping the guard restores the default global profile -> hot stop and
+    // port release without restarting Core.
+    drop(_guard);
+    let stopped = wait_mcp_http_state(&core.socket, dotterm_protocol::McpState::Stopped, Duration::from_secs(15)).await?;
+    assert!(!stopped.connected);
+    assert!(wait_tcp_closed(&addr, Duration::from_secs(5)).await, "port not released after hot disable");
+    std::net::TcpListener::bind(&addr).context("released embedded HTTP port must be bindable")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn embedded_core_http_access_controls_trusted_proxy_hot_rebind_and_permissions() -> Result<()> {
+    let Some(core) = setup_core().await? else {
+        return Ok(());
+    };
+    let resolver = SecretResolver::default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let secret_uri = format!("secret://mcp/embedded-access-{}-{nanos}/token", std::process::id());
+    let token = format!("embedded-access-token-{}-{nanos}", std::process::id());
+    if resolver.set(&secret_uri, &token).is_err() {
+        eprintln!("skipping embedded Core HTTP access test: OS keychain backend unavailable");
+        return Ok(());
+    }
+    let _cleanup = SecretCleanup {
+        resolver: resolver.clone(),
+        uri: secret_uri.clone(),
+    };
+    let port1 = free_loopback_port()?;
+    let port2 = free_loopback_port()?;
+    while port2 == port1 {
+        return Err(anyhow!("free ports collided; retry"));
+    }
+    let addr1 = format!("127.0.0.1:{port1}");
+    let addr2 = format!("127.0.0.1:{port2}");
+    let auth = format!("Bearer {token}");
+
+    // 1) Default access: loopback allowed; untrusted XFF headers are ignored.
+    let _guard = GlobalProfileGuard::set(&core.socket, &embedded_global_yaml(port1, &secret_uri, ""))?;
+    wait_mcp_http_state(&core.socket, dotterm_protocol::McpState::Connected, Duration::from_secs(15)).await?;
+    let spoofed = raw_http_first_bytes(
+        &addr1,
+        &[("X-Forwarded-For", "203.0.113.9")],
+        INITIALIZE_BODY,
+    )
+    .await?;
+    assert_eq!(status_code(&spoofed), 401, "untrusted XFF must be ignored: {spoofed}");
+
+    // 2) Configure trusted proxy -> spoofed/untrusted client now hits loopback allow -> 403.
+    write_global_profile(
+        &core.socket,
+        &embedded_global_yaml(
+            port1,
+            &secret_uri,
+            "    access:\n      trusted_proxies: [127.0.0.1/32]\n",
+        ),
+    )?;
+    let via_proxy = wait_raw_status(
+        &addr1,
+        &[
+            ("Authorization", &auth),
+            ("X-Forwarded-For", "203.0.113.9"),
+        ],
+        403,
+        Duration::from_secs(10),
+    )
+    .await?;
+    assert!(!via_proxy.contains("203.0.113.9"), "403 must not expose policy details");
+    // Direct peer still allowed (401 without token, not 403).
+    let direct = wait_raw_status(&addr1, &[], 401, Duration::from_secs(10)).await?;
+    assert!(direct.contains("unauthorized"));
+
+    // 3) Deny loopback explicitly -> 403 (deny wins).
+    write_global_profile(
+        &core.socket,
+        &embedded_global_yaml(
+            port1,
+            &secret_uri,
+            "    access:\n      deny: [127.0.0.1/32]\n",
+        ),
+    )?;
+    wait_raw_status(
+        &addr1,
+        &[("Authorization", &auth)],
+        403,
+        Duration::from_secs(10),
+    )
+    .await?;
+
+    // 4) Hot rebind to a new port, restoring default loopback access.
+    write_global_profile(
+        &core.socket,
+        &embedded_global_yaml(port2, &secret_uri, ""),
+    )?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = mcp_http_status(&core.socket)?;
+        if status.state == dotterm_protocol::McpState::Connected
+            && status.bind.as_deref() == Some(addr2.as_str())
+        {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("timed out waiting for rebind to {addr2}: {status:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(wait_tcp_open(&addr2, Duration::from_secs(5)).await);
+    assert!(wait_tcp_closed(&addr1, Duration::from_secs(5)).await, "old port must be released");
+    let rebound = wait_raw_status(&addr2, &[], 401, Duration::from_secs(5)).await?;
+    assert_eq!(status_code(&rebound), 401);
+
+    // 5) Permission deny hot-reloads per call (no listener restart needed).
+    write_global_profile(
+        &core.socket,
+        &embedded_global_yaml(
+            port2,
+            &secret_uri,
+            "  permissions:\n    default: allow\n    tools:\n      deny: [session_input]\n",
+        ),
+    )?;
+    let client = connect_http_client(&addr2, &token).await?;
+    expect_tool_error(&client, "session_input", json!({"data": "x"}), "mcp_tool_not_allowed").await?;
+    // Allowed tool still works with the same listener.
+    let status_json = call_ok(&client, "terminal_status", json!({})).await?;
+    assert!(status_json["version"].is_string());
+    let _ = client.cancel().await;
+    assert_eq!(mcp_http_status(&core.socket)?.state, dotterm_protocol::McpState::Connected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn embedded_core_http_token_unavailable_and_invalid_config_stay_failed_without_crash() -> Result<()> {
+    let Some(core) = setup_core().await? else {
+        return Ok(());
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let missing_uri = format!("secret://mcp/missing-{}-{nanos}/token", std::process::id());
+    let port = free_loopback_port()?;
+    let addr = format!("127.0.0.1:{port}");
+    let _guard = GlobalProfileGuard::set(&core.socket, &embedded_global_yaml(port, &missing_uri, ""))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = mcp_http_status(&core.socket)?;
+        if status.state == dotterm_protocol::McpState::Failed {
+            let error = status.error.clone().unwrap_or_default();
+            assert!(
+                error.contains("mcp_http_token_unavailable"),
+                "expected token unavailable error: {error}"
+            );
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("timed out waiting for token-unavailable status: {status:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!wait_tcp_open(&addr, Duration::from_millis(300)).await, "listener must not start without token");
+    // Core stays healthy: RPC still answers and sessions remain available.
+    assert!(core_ready(&core.socket));
+    let sessions = call_ok_blocking(&core.socket, Request::SessionList)?;
+    assert!(matches!(sessions, Response::Sessions(_)));
+
+    // Invalid auto_start combination (transport not enabled) -> Failed, no crash.
+    write_global_profile(
+        &core.socket,
+        "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n  http:\n    auto_start: true\n    bind: 127.0.0.1:8787\n    auth:\n      token_secret: secret://mcp/unit/token\n",
+    )?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = mcp_http_status(&core.socket)?;
+        if status.state == dotterm_protocol::McpState::Failed
+            && status.error.as_deref().unwrap_or_default().contains("mcp_transport_disabled")
+        {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("timed out waiting for invalid-config failure: {status:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(core_ready(&core.socket));
+    Ok(())
+}
+
+fn call_ok_blocking(socket: &str, request: Request) -> Result<Response> {
+    core_request(socket, request)
+}
+
+struct CoreChildGuard {
+    child: tokio::process::Child,
+    socket: String,
+    _tmp: TempDir,
+}
+
+impl CoreChildGuard {
+    async fn wait_ready(&mut self, timeout: Duration, log_path: &Path) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                let logs = fs::read_to_string(log_path).unwrap_or_default();
+                bail!("dedicated Core exited early ({status}): {logs}");
+            }
+            if core_ready(&self.socket) {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let logs = fs::read_to_string(log_path).unwrap_or_default();
+                bail!("dedicated Core did not become ready: {logs}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+impl Drop for CoreChildGuard {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+    }
+}
+
+async fn spawn_dedicated_core(
+    global_yaml: &str,
+    extra_args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Result<(CoreChildGuard, std::path::PathBuf)> {
+    let Some(core_bin) = locate_core_binary() else {
+        bail!("core binary not found");
+    };
+    let tmp = tempfile::tempdir()?;
+    let profiles = tmp.path().join("profiles");
+    let home = tmp.path().join("home");
+    let data = tmp.path().join("data");
+    fs::create_dir_all(&profiles)?;
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&data)?;
+    fs::write(profiles.join("global.yaml"), global_yaml)?;
+    let socket = unique_socket("embedded-dedicated");
+    let log_path = tmp.path().join("core.log");
+    let log_out = fs::File::create(&log_path)?;
+    let log_err = log_out.try_clone()?;
+    let mut cmd = tokio::process::Command::new(&core_bin);
+    cmd.arg("--socket")
+        .arg(&socket)
+        .arg("--profile-dir")
+        .arg(&profiles)
+        .arg("--log-level")
+        .arg("info")
+        .args(extra_args)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("DOTTERM_DATA_DIR", &data)
+        .env("DOTTERM_STATE_DIR", tmp.path().join("state"))
+        .env("RUST_LOG", "info")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_out))
+        .stderr(Stdio::from(log_err));
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
+    let child = cmd.spawn().context("failed to spawn dedicated Core")?;
+    let mut guard = CoreChildGuard {
+        child,
+        socket,
+        _tmp: tmp,
+    };
+    guard.wait_ready(Duration::from_secs(15), &log_path).await?;
+    Ok((guard, log_path))
+}
+
+#[tokio::test]
+async fn embedded_core_startup_autostart_exit_releases_port_and_override_suppresses() -> Result<()> {
+    if locate_core_binary().is_none() {
+        eprintln!("skipping embedded Core startup test: core binary not found (set PT_CORE_BIN or run the e2e script)");
+        return Ok(());
+    }
+    let resolver = SecretResolver::default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let secret_uri = format!("secret://mcp/embedded-start-{}-{nanos}/token", std::process::id());
+    let token = format!("embedded-start-token-{}-{nanos}", std::process::id());
+    if resolver.set(&secret_uri, &token).is_err() {
+        eprintln!("skipping embedded Core startup test: OS keychain backend unavailable");
+        return Ok(());
+    }
+    let _cleanup = SecretCleanup {
+        resolver: resolver.clone(),
+        uri: secret_uri.clone(),
+    };
+    let port = free_loopback_port()?;
+    let addr = format!("127.0.0.1:{port}");
+    let global = embedded_global_yaml(port, &secret_uri, "");
+    let (mut guard, log_path) = spawn_dedicated_core(&global, &[], &[]).await?;
+    wait_mcp_http_state(&guard.socket, dotterm_protocol::McpState::Connected, Duration::from_secs(15)).await?;
+    assert!(wait_tcp_open(&addr, Duration::from_secs(5)).await);
+    let response = raw_http_first_bytes(&addr, &[], INITIALIZE_BODY).await?;
+    assert_eq!(status_code(&response), 401, "embedded startup auth: {response}");
+
+    // Graceful-ish termination via process kill: port must be released.
+    let _ = guard.child.kill().await;
+    let _ = guard.child.wait().await;
+    assert!(wait_tcp_closed(&addr, Duration::from_secs(5)).await, "Core exit must release MCP HTTP port");
+    std::net::TcpListener::bind(&addr).context("port must be bindable after Core exit")?;
+    let logs = fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(!logs.contains(&token), "token must never appear in Core logs");
+
+    // Override flag suppresses auto-start (listener never binds).
+    let port_off = free_loopback_port()?;
+    let addr_off = format!("127.0.0.1:{port_off}");
+    let global_off = embedded_global_yaml(port_off, &secret_uri, "");
+    let (mut off_guard, _) = spawn_dedicated_core(&global_off, &["--no-mcp-autostart"], &[]).await?;
+    let status = mcp_http_status(&off_guard.socket)?;
+    assert_eq!(status.state, dotterm_protocol::McpState::Disabled);
+    assert!(!status.connected);
+    assert!(!wait_tcp_open(&addr_off, Duration::from_millis(300)).await, "--no-mcp-autostart must not bind");
+    assert!(core_ready(&off_guard.socket));
+    let _ = off_guard.child.kill().await;
+    let _ = off_guard.child.wait().await;
+
+    // Env override behaves the same.
+    let port_env = free_loopback_port()?;
+    let addr_env = format!("127.0.0.1:{port_env}");
+    let global_env = embedded_global_yaml(port_env, &secret_uri, "");
+    let (mut env_guard, _) = spawn_dedicated_core(
+        &global_env,
+        &[],
+        &[("DOTTERM_NO_MCP_AUTOSTART", "1")],
+    )
+    .await?;
+    let status = mcp_http_status(&env_guard.socket)?;
+    assert_eq!(status.state, dotterm_protocol::McpState::Disabled);
+    assert!(!wait_tcp_open(&addr_env, Duration::from_millis(300)).await, "env override must not bind");
+    let _ = env_guard.child.kill().await;
+    let _ = env_guard.child.wait().await;
     Ok(())
 }
 
