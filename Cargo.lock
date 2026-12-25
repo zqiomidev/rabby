@@ -2083,6 +2083,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotterm-sdk"
+version = "0.1.0"
+dependencies = [
+ "dotterm-core-client",
+ "dotterm-ipc",
+ "dotterm-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+]
+
+[[package]]
 name = "dotterm-secrets"
 version = "0.1.0"
 dependencies = [

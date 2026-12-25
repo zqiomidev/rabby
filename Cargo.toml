@@ -35,6 +35,8 @@ brand = "Dotterm"
 # 内部 crate
 dotterm-protocol = { path = "crates/protocol" }
 dotterm-ipc = { path = "crates/ipc" }
+dotterm-core-client = { path = "crates/core-client" }
+dotterm-sdk = { path = "crates/sdk" }
 dotterm-profile = { path = "crates/profile" }
 dotterm-profile-store = { path = "crates/profile-store" }
 dotterm-logging = { path = "crates/logging" }

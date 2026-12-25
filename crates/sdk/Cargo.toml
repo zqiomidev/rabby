@@ -1,0 +1,21 @@
+[package]
+name = "dotterm-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Stable Rust SDK for external programs and plugins to control Dotterm Core"
+
+[dependencies]
+dotterm-core-client.workspace = true
+dotterm-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+dotterm-ipc.workspace = true
+tempfile.workspace = true
