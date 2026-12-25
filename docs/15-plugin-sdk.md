@@ -1,6 +1,6 @@
 # 外部 SDK、插件与 Hook 设计（草案）
 
-> 状态：设计草案（v0.1，2026-12-24），尚未实现；用于先固定兼容性契约与边界，避免后续推翻。
+> 状态：设计定稿 + 实现中（v0.2，2026-12-25）：Phase 0/1（协议加固与 `dotterm-sdk`）与 Phase 2/3（插件 Manifest/Host 与观察型 Hook）并行实现中；§6.4 为 2026-12-25 拍板的 v1 精选能力面。用于固定兼容性契约与边界，避免后续推翻。
 >
 > 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[04-profile-spec.md](04-profile-spec.md)、[08-mcp-server.md](08-mcp-server.md)、[09-theme-design.md](09-theme-design.md)。
 
@@ -255,6 +255,23 @@ v1 先支持纯数据贡献，避免 UI 代码注入：
 - **主题 / 图标包**：作为 `kind: theme` Profile 与图标资产被发现/注册（详见主题图标补全待办）；
 - **命令动作**：通过 Core/CLI/GUI 调用的插件命令，输入参数经 JSON Schema 校验；
 - **状态栏/菜单声明项**（后续）：仅声明文本/图标/触发命令，不执行任意 GUI 回调；具体 schema 以新增 `contributes` 版本管理。
+
+### 6.4 精选插件能力面（2026-12-25 拍板）
+
+参考 Tabby：Tabby 插件是进程内 Angular/Node 扩展，通过 `ToolbarButtonProvider` 注册工具栏按钮、`TerminalMiddleware` 拦截/修改终端输出，并可提供连接类型、设置页组件、主题与快捷键等；能力很强但直接依赖内部实现、权限无边界。Dotterm 不照搬“全部暴露”，只提供**精选能力 + 声明式扩展点 + 权限门控**；插件始终是外部进程，只通过 SDK 调 Core。
+
+v1 能力面（Manifest `permissions` / `contributes` 声明，未声明默认拒绝）：
+
+| 能力 | 权限 / 贡献 | 行为与边界 |
+| --- | --- | --- |
+| 工具栏/动作注册 | `contributes.toolbar` + `contributes.actions`；权限 `ui.toolbar` / `actions.invoke` | 声明式按钮：`id`、`label`/`icon`、位置（会话工具栏更多菜单、顶栏菜单、命令面板）、触发动作 `id`；点击由 Core/Host 向插件进程投递 action 事件并等待有界超时，不允许任意 UI/DOM 回调 |
+| 终端数据读取（只读） | 权限 `session.read`；复用 `session.snapshot` / `session.history` 并提供有界 `session.read`（尾部 N 行/字节、可选过滤） | `max_lines`/`max_bytes` 硬上限；不返回秘密；读取受权限与审计约束 |
+| 终端输出订阅 | 权限 `terminal.output.subscribe`（默认关闭、显式授权） | 按合并窗口/速率上限批量投递 `terminal.output`；有界队列溢出发 `hook.dropped`，由插件按需 `session.read`/`snapshot` 补齐；不阻塞 Core/终端 I/O |
+| 输入/写操作 | 权限 `session.input`（独立授权、审计） | 与 CLI/MCP 共用 `session.input` 语义；默认拒绝；不得由 Hook 隐式触发 |
+| 观察型 Hook | 权限 `hooks.subscribe`；事件声明在 `permissions.events` | `session.opened/closed/state_changed/reconnected/focus_changed`、`command.run`、`profile.saved/changed`、`theme/workspace.updated`（按 schema 逐步开放）；只观察不等待、不修改结果；防循环、丢弃通知、at-most-once |
+| 声明式数据贡献 | `contributes.quick_commands` / `profiles` / `themes` / `icons` / `status_bar` | 纯数据/YAML/SVG 资产；主题图标资产需安全校验（路径/大小/SVG 校验）；状态栏项仅文本/图标/触发命令，不执行任意 GUI 代码 |
+
+v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥读取/keychain/secret 解析（永远硬禁止）；直接访问 PTY/终端模型/Profile 文件；拦截型 Hook（`before_*`）；连接适配器/协议扩展（后续单独 capability 与安全评审）。所有插件动作、读取与 Hook 投递记录来源 `plugin_id` 与审计摘要（不含载荷秘密）。
 
 ## 7. Hook 事件体系
 

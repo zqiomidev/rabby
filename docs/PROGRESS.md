@@ -7,11 +7,11 @@
 
 | 项 | 值 |
 | --- | --- |
-| 更新时间 | 2026-12-24 |
-| 分支 / 提交 | `master`（已合并 GUI 状态栏/重连、性能/后台模式、跨平台密钥、主题图标、i18n；后续 P2 待办继续） |
-| 本轮状态 | GUI 会话工具栏/只读状态栏/重连/录制/右键菜单；性能延迟优化 + 可选 SHM + CLI/MCP 后台模式；keyring 原生持久后端 + 串行 worker；Profile 图标/主题调色板/opacity-padding；rust-i18n 中英文界面；资源评估脚本初版 |
+| 更新时间 | 2026-12-25 |
+| 分支 / 提交 | `master` `f6c558d`（本地；远端 `main` 已回退到该提交， `521488e` 已删除，未经用户明确指示不再 push）；进行中分支：`feat/p2-remaining`（wt-2）、`feat/p2-sdk`（wt-1）、`feat/p2-plugin`（wt-3） |
+| 本轮状态 | 并行进行中：wt-2 会话 scrollback 恢复与资源占用/Release 体积基线；wt-1 SDK Phase 0/1（协议加固 + `dotterm-sdk`）；wt-3 插件 Manifest/Host 与 v1 精选能力面（见 docs/15 §6.4） |
 | 测试状态 | 非 GUI 全量测试通过；GUI 66+3（非 GPU）/73+4（GPU）；core e2e 244 断言、MCP e2e 21、GUI 实机 e2e 64 检查通过；资源脚本 smoke 通过 |
-| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`，禁止反复新建/删除） |
+| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`，禁止反复新建/删除） |
 
 ### 验证命令与当前结果
 
@@ -52,7 +52,8 @@
 
 ### P2：功能扩展与工程完善
 
-7. **外部 SDK / 插件 / Hook**：按 `docs/15-plugin-sdk.md` 分阶段实现（协议兼容加固 → SDK crate → 插件 Manifest/Host → 观察型 Hook → 多语言绑定/插件市场后续）。
+7. **外部 SDK / 插件 / Hook**：按 `docs/15-plugin-sdk.md` 分阶段实现；2026-12-25 拍板 v1 精选插件能力面（§6.4）：声明式工具栏/动作注册、终端数据只读读取（`session.read`）、批量 `terminal.output` 订阅（默认关闭）、观察型 Hook、声明式数据贡献、权限门控（未声明拒绝、密钥硬禁止、不开放任意 GUI/DOM 与连接适配器扩展）。
+   - 进行中：`feat/p2-sdk`（wt-1）Phase 0/1 协议加固 + `dotterm-sdk`；`feat/p2-plugin`（wt-3）Phase 2/3 插件 Manifest/Host、精选能力面与 Hook 运行时。
 8. **CLI/MCP 与连接增强**：MCP 流式通知/Resources（后续）、SSH `cwd` 无回显、SOCKS5 认证、GUI OTP 独立挑战、`app_log` 独立日志视图。
 9. **真实设备/环境矩阵**：Windows ssh-agent/Pageant、Serial 热拔出、Telnet 设备兼容矩阵。
 
