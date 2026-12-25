@@ -2,6 +2,14 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-25（底部命令栏重构、scrollback 恢复、资源基线与 SDK Phase 0/1）
+
+- **底部命令栏重构**（`464408b`）：单个悬浮卡片内分上下两个区域——上方轻量快速命令 chip 区（无逐个边框；Profile 未定义时显示内置 `ipconfig`/`ip addr` 与 `hostname`），下方 `❯` + 无框多行输入区；移除发送按钮、输入框独立边框与常驻键位提示条；`Enter` 发送、`Shift+Enter` 换行。新增“添加/编辑快速命令”共用双字段对话框（名称 + 命令内容），`+` 打开添加、右键 chip 打开编辑，保存经 Core `profile.read`→修改 YAML→`profile.save` 写回当前 Profile；修复 `profile_meta` 刷新时误用侧栏选中 Profile 导致快速命令 chips 丢失/回退内置项的问题；新增 `update_quick_command_yaml` 与单测；GUI 实机 e2e 增加增改弹窗与内置/编辑发送检查（67 checks 通过）。
+- **线性合入 scrollback 恢复与资源基线**（`feat/p2-remaining`，cherry-pick 到 master `153974b..a0ba4b1`）：新增 `session.history` / `TerminalHistory`、滚动内容持久化与恢复注入（硬上限 16 MiB、控制字符剥离、CRLF 归一化、UTF-8 边界截断、IPC 帧 8 MiB 截断、GUI 历史前置合并）；修复 secrets 并发测试对线程调度的依赖；新增完整 debug/release 资源与 Release 体积基线报告 `scripts/perf/RESOURCE-BASELINE.md`（Release 安装目录约 46.79 MiB、zip 16.66 MiB；1M 行内存增量约 +15 MiB；多会话 20 约 23–31 MiB）。
+- **线性合入外部 SDK Phase 0/1**（`feat/p2-sdk`，cherry-pick 到 master `a79add1..0286f65`）：协议新增 `ClientSource::Sdk/Plugin`、能力常量、`system.negotiate` 能力门控协商、未知字段/事件/错误码容错与兼容性夹具；IPC 宽松解码；`crates/core-client` 握手/事件流；新增 `crates/sdk`（`dotterm-sdk`：Client/ops/events/error、默认不自动启动 Core、写操作不重试、敏感 DTO Debug 脱敏、示例与集成测试）及 `run-sdk-e2e.sh`（14 checks）/`run-compat-matrix.sh`。
+- **插件精选能力面拍板**（`docs/15-plugin-sdk.md` §6.4）：确定 v1 开放声明式工具栏/动作注册、终端数据只读、批量 `terminal.output` 订阅、观察型 Hook、声明式数据贡献与权限门控，不开放任意 GUI/DOM、密钥读取、连接适配器扩展与拦截型 Hook；`docs/03-ui-design.md` 同步底部命令栏新设计语言。
+- **验证**：非 GUI workspace 测试、GUI 69+3（非 GPU）/76+4（GPU）通过；core e2e 244 断言、MCP e2e 21、SDK e2e 14、GUI 实机 e2e 67 checks 通过；本地提交未推送（按用户要求仅本地保留）。
+
 ### 2026-12-24（合并性能优化、跨平台密钥、主题图标与国际化）
 
 - 合入性能/后台模式分支（`1373192`，源自 `cae1bb1`）：Session Actor 空闲首块立即 flush + 突发自适应合并、GUI shaped-row 缓存与 dev 热路径 opt-level=2、帧前缘合并、去除输入多余重绘；真实输入延迟大幅下降（GUI input→首字绘制 p50 约 3.4ms、全部绘制 p50 约 23ms，具体基准见 scripts/perf/README）。实现可选 Windows 共享内存数据面（默认 JSON IPC，`--data-plane shm` / `DOTTERM_DATA_PLANE=shm` 启用，ring 满/异常自动回退 snapshot+JSON）。CLI 全局 `--background` 与 MCP `background`/`--background` 后台非聚焦模式实现，不改变 Core 焦点/GUI 标签/系统焦点。

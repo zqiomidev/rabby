@@ -43,12 +43,12 @@
 ## 5. 开发流程（并行 Agent）
 
 - 在独立 git worktree/分支工作；开始前先核对自己的文件所有权，**不要修改其他并行任务正在改的目录**。
-- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2` 为两个固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`），目录与 `target/` 缓存保留以节省磁盘和编译时间；不要反复 `git worktree add/remove`。
+- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3` 为三个固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`），目录与 `target/` 缓存保留以节省磁盘和编译时间；不要反复 `git worktree add/remove`。
 - 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
 - 禁止在功能分支修改 `docs/PROGRESS.md` 或 `CHANGELOG.md`，统一由主智能体合并后更新。
 - 提交前必须自测并贴出真实结果；不要伪造测试或 UI 验证。提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
-- **提交信息固定格式（强制）**：`<type>(<scope>): <中文摘要>`；`type` 使用 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `merge`，`scope` 为小写英文模块名（可省略），摘要与正文统一使用中文；禁止整条英文与中英文混用（代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）；合并提交使用 `merge: <branch>（中文说明）`。同一仓库/作者不得混用提交语言。
-- 合并由主智能体负责；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
+- **提交信息固定格式（强制）**：`<type>(<scope>): <中文摘要>`；`type` 使用 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `merge`，`scope` 为小写英文模块名（可省略），摘要与正文统一使用中文；禁止整条英文与中英文混用（代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）。同一仓库/作者不得混用提交语言。
+- 合并由主智能体负责；**短命分支合并到主分支采用线性合并（rebase 后 fast-forward 或 cherry-pick），禁止产生 merge commit**；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
 - 完成后报告：改动文件、验证命令与结果、已知限制/未完成项、提交哈希。
 
 ## 6. 构建与测试命令（Windows 11 + Git Bash）

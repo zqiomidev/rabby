@@ -8,24 +8,25 @@
 | 项 | 值 |
 | --- | --- |
 | 更新时间 | 2026-12-25 |
-| 分支 / 提交 | `master` `f6c558d`（本地；远端 `main` 已回退到该提交， `521488e` 已删除，未经用户明确指示不再 push）；进行中分支：`feat/p2-remaining`（wt-2）、`feat/p2-sdk`（wt-1）、`feat/p2-plugin`（wt-3） |
-| 本轮状态 | 并行进行中：wt-2 会话 scrollback 恢复与资源占用/Release 体积基线；wt-1 SDK Phase 0/1（协议加固 + `dotterm-sdk`）；wt-3 插件 Manifest/Host 与 v1 精选能力面（见 docs/15 §6.4） |
-| 测试状态 | 非 GUI 全量测试通过；GUI 66+3（非 GPU）/73+4（GPU）；core e2e 244 断言、MCP e2e 21、GUI 实机 e2e 64 检查通过；资源脚本 smoke 通过 |
-| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`，禁止反复新建/删除） |
+| 分支 / 提交 | `master` 本地（未推送；按用户约束未经明确指示不 push）：已线性合入 `feat/bottom-bar`、`feat/p2-remaining`（scrollback + 资源基线）、`feat/p2-sdk`（SDK Phase 0/1）；进行中：`feat/p2-plugin`（wt-3，插件 Manifest/Host 与 v1 精选能力面） |
+| 本轮状态 | 底部命令栏重构（单面板双区域、无发送按钮/键位提示条、Enter/Shift+Enter、内置快速命令、添加/编辑共用双字段弹窗）；scrollback 恢复与资源/Release 体积基线报告；SDK Phase 0/1（协议兼容加固 + `dotterm-sdk`）；插件精选能力面设计拍板，wt-3 实现中 |
+| 测试状态 | 非 GUI 全量测试通过；GUI 69+3（非 GPU）/76+4（GPU）；core e2e 244 断言、MCP e2e 21、SDK e2e 14、GUI 实机 e2e 67 检查通过；资源基线报告见 `scripts/perf/RESOURCE-BASELINE.md` |
+| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`，禁止反复新建/删除）；短命分支合并到主分支采用线性合并（rebase/cherry-pick，不产生 merge commit） |
 
 ### 验证命令与当前结果
 
 | 命令 | 结果 |
 | --- | --- |
 | `cargo check --workspace --exclude dotterm-gui` | 通过 |
-| `cargo test --workspace --exclude dotterm-gui` | 全部通过（0 failed） |
-| `cargo test -p dotterm-gui --no-default-features` | 66 + 3 通过（2 ignored） |
-| `cargo test -p dotterm-gui`（默认 `gpu`） | 73 + 4 通过（2 ignored） |
+| `cargo test --workspace --exclude dotterm-gui` | 全部通过（0 failed；`dotterm-core` 37 passed / 7 ignored） |
+| `cargo test -p dotterm-gui --no-default-features` | 69 + 3 通过（2 ignored） |
+| `cargo test -p dotterm-gui`（默认 `gpu`） | 76 + 4 通过（2 ignored） |
 | `cargo check -p dotterm-gui` / `cargo build -p dotterm-gui` | 通过（无 warning） |
-| `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (244 assertions)`（含会话焦点/重连/录制、后台模式、CLI 全链路） |
-| `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：21/21（含焦点/会话编辑/输入输出/关闭回退、`session_reconnect`/`session_logging`、后台非聚焦模式、HTTP Token/权限/硬禁止） |
-| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1` | 通过：64 checks（真实窗口/键盘鼠标/IPC/PTY；侧栏默认收起、悬浮底栏、会话工具栏重连/录制、右键菜单、i18n 焦点加固、GUI/Core 重启恢复；截图 `target/gui-e2e`） |
-| `SKIP_BUILD=1 bash scripts/e2e/run-all-e2e.sh` | 通过：core + MCP + GUI 三套 e2e 全部通过 |
+| `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (244 assertions)` |
+| `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：21/21 |
+| `bash scripts/e2e/run-sdk-e2e.sh` | 通过：14 checks（握手/协商、`source=sdk`、会话输入输出、`core_unavailable` 不拉起 Core） |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1` | 通过：67 checks（真实窗口/键盘鼠标/IPC/PTY；含底部单面板、快速命令添加/编辑弹窗与编辑后发送；截图 `target/gui-e2e`） |
+| 资源基线（`scripts/perf/RESOURCE-BASELINE.md`） | 已完成 debug/release CPU/内存/多会话/1M 行/Release 体积基线（并行负载下吞吐数值仅作参考） |
 | 真实 WSL sshd / telnetd（此前轮次实测） | 通过：private_key/password/keyboard-interactive/known_hosts/转发/重连；telnetd 登录/交互/快照 |
 
 ## 未完成事项优先级排序（2026-12-24）
@@ -39,21 +40,22 @@
    - `terminal-wt-2`（`feat/perf-ipc-bg`）：输入延迟优化、JSON/可选共享内存数据面、CLI/MCP 后台非聚焦模式；已合入并完成 core/MCP/GUI e2e。
 2. **跨平台密钥存储修复（已完成）**
    - 启用 `windows-native` / `apple-native` / `sync-secret-service` 原生后端，`SecretStore` 串行 blocking worker，拒绝 mock/非持久后端，禁止明文回退；补测试与 docs/04 同步。
-3. **资源占用基准与发布体积评估（脚本初版已完成，完整基线待补）**
-   - 新增 `scripts/perf/run-resources.ps1`（CPU/内存/多会话/Release 体积），精简 smoke 通过；待跑完整 debug/release 基线并输出最终报告。
+3. **资源占用基准与发布体积评估（已完成）**
+   - 新增 `scripts/perf/run-resources.ps1` 并完成 debug/release 完整基线：`scripts/perf/RESOURCE-BASELINE.md`（Release `dotterm-core` 16.00 MiB、`dotterm-gui` 19.07 MiB、`bin/dotterm.exe` 11.71 MiB；安装目录 46.79 MiB / zip 16.66 MiB；1M 行内存增量约 +15 MiB；20 会话 WorkingSet debug 31.04 / release 23.21 MiB）。并行负载下吞吐绝对值需空闲时复测。
 
 ### P1：下一轮核心体验/发布前
 
 4. **主题与图标个性化补全（已完成）**：Profile `icon`/`icon_color`/自定义 SVG 资源校验、主题 `icons` 调色板（`extends` 深合并）、内置语义图标覆盖、`appearance.opacity`/`padding` 接入；docs/09/docs/04 同步。
 5. **国际化（i18n）（已完成）**：接入 `rust-i18n`，嵌入 `zh-CN`/`en-US` 资源，`global.app.locale` > 系统 locale > zh-CN，Profile 热切换，GUI/菜单/通知/编辑器文档迁移，稳定错误码与缺失 key 测试；新增 docs/16-i18n.md。
 6. **GUI 体验收尾**：GUI scrollback 内容恢复、真实桌面/键鼠 e2e 稳定性、三平台/读屏人工复核（按环境分批）。
-   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮置于每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读；移除居中弹窗式连接提示条；优化播放/暂停图标并放大配置齿轮；i18n 分支同步加固 e2e 焦点重试。
-   - 剩余：scrollback 恢复、三平台/读屏人工复核。
+   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮置于每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读；移除居中弹窗式连接提示条；优化播放/暂停图标并放大配置齿轮；i18n 分支同步加固 e2e 焦点重试；scrollback 历史查询/持久化恢复（`session.history`、`include_scrollback`、16 MiB 上限与控制字符剥离，已合入）；底部命令栏改为单面板双区域（轻量 chip 区 + 无框输入区，去发送按钮/键位提示条，Enter 发送/Shift+Enter 换行，内置两条快速命令，添加/编辑共用双字段弹窗，已合入）。
+   - 剩余：三平台/读屏人工复核（按环境分批）。
 
 ### P2：功能扩展与工程完善
 
 7. **外部 SDK / 插件 / Hook**：按 `docs/15-plugin-sdk.md` 分阶段实现；2026-12-25 拍板 v1 精选插件能力面（§6.4）：声明式工具栏/动作注册、终端数据只读读取（`session.read`）、批量 `terminal.output` 订阅（默认关闭）、观察型 Hook、声明式数据贡献、权限门控（未声明拒绝、密钥硬禁止、不开放任意 GUI/DOM 与连接适配器扩展）。
-   - 进行中：`feat/p2-sdk`（wt-1）Phase 0/1 协议加固 + `dotterm-sdk`；`feat/p2-plugin`（wt-3）Phase 2/3 插件 Manifest/Host、精选能力面与 Hook 运行时。
+   - 已完成：Phase 0（协议兼容性加固：`ClientSource::Sdk/Plugin`、能力协商 `system.negotiate`、未知字段/事件/错误码容错、宽松 IPC 解码与兼容夹具）与 Phase 1（`dotterm-sdk` 外部 SDK、事件订阅、示例与 SDK e2e 14 checks）已线性合入 master。
+   - 进行中：`feat/p2-plugin`（wt-3）Phase 2/3 插件 Manifest/Host、声明式工具栏/动作、`session.read`、观察型 Hook 运行时与权限模型（按 §6.4）。
 8. **CLI/MCP 与连接增强**：MCP 流式通知/Resources（后续）、SSH `cwd` 无回显、SOCKS5 认证、GUI OTP 独立挑战、`app_log` 独立日志视图。
 9. **真实设备/环境矩阵**：Windows ssh-agent/Pageant、Serial 热拔出、Telnet 设备兼容矩阵。
 
@@ -129,7 +131,7 @@
 - [x] GUI 与 CLI 同时附加同一 Session 的 Core 集成验证（双 IPC 客户端 subscribe/input/snapshot；GUI 真机另行）
 - [x] 断线重连（`runtime.reconnect`；SSH/Serial/Telnet 工厂、退避、历史保留、输入拒绝、Resize 暂存、Close 取消；WSL sshd 12 项验证）
 - [x] Core 侧 `runtime.restore` 持久化基础（原子写 `runtime-state.json`，`--state-dir`/`--restore-sessions`，优雅退出保留快照）
-- [ ] GUI scrollback 内容恢复（布局与打开会话的重连恢复已支持）
+- [x] GUI scrollback 内容恢复（`session.history` + `include_scrollback` 持久化/恢复注入，含 16 MiB 上限、控制字符剥离与 GUI 前置合并；已合入 master）
 - [x] Windows 子进程生命周期：Job Object `KILL_ON_JOB_CLOSE` + Core 优雅退出 `close_all`（强杀/ Ctrl+Break 生命周期 17 项通过）
 - [x] 10 个 SSH 会话长时并发压测与内存稳定（590k–613k 行/s；RSS 稳定，末轮 +2.1 MiB）
 - [x] 输出背压 / 有界 channel 压测与调优（ring 256 回退 snapshot；修复空闲 cursor-only delta 风暴）
@@ -170,19 +172,19 @@
 - [x] 10 项 ADR 落地（`docs/adr/0001`–`0010` + `0011` 真实设备矩阵；覆盖 GPUI 版本/退出条件、Terminal Model、IPC 版本、Profile Schema、SSH known_hosts、Windows 子进程、MCP Server 认证/权限/审计、主题字体、许可证、Workspace 恢复）
 - [x] 配置导入、Schema 升级迁移命令与向后兼容策略（`dotterm profile import` / `profile migrate`，YAML-only；向后不兼容旧 TOML）
 - [ ] 真实设备与真实服务器测试矩阵；单平台 alpha 后扩展三平台
-- [ ] **资源占用评估（CPU / 多会话内存 / Release 包体积）**：建立并可复现评估脚本与报告。CPU：Core+GUI 空闲、常规输入回显、100k 行高吞吐、多会话（1/5/10/20）下的平均/峰值 CPU（归一化到单核）；内存：Core/GUI 基线、每会话增量内存、scrollback 预算、1M 行稳定性、反复开关会话泄漏；包体积：三平台 release 二进制、打包目录/压缩包，比较 strip/LTO/opt-level 等选项；区分 debug 与 release，记录真机环境与构建参数（当前已有数据仅覆盖部分 Core debug 场景）。
-- [ ] **跨平台密钥存储加固（高优先，方案已拍板）**：`crates/secrets` 使用 `keyring 3.6.3`，当前**仅启用 `windows-native` 特性**：Windows 使用 Credential Manager；macOS/Linux 因未启用原生后端会落到 keyring 的 **mock 内存存储**（进程退出即丢失且不报错），必须修复。按已拍板方案抽取稳定 `SecretStore` 后端抽象，按平台启用 macOS `apple-native`、Linux/BSD `sync-secret-service`（评估 `crypto-rust`/`vendored`/`linux-native`，避免 headless 无持久化问题），在启动/自检时识别 mock 后端并返回 `BackendUnavailable`，禁止静默降级；所有 keyring 调用串行化并放到 blocking worker（Windows Credential Manager 并发乱序、Linux DBus 阻塞注意），继续禁止明文回退，补充各平台真实/CI 集成测试与错误码；保持 `dotterm` service 与 `<namespace>/<id>/<field>` 账户名稳定以兼容既有条目。
+- [x] **资源占用评估（CPU / 多会话内存 / Release 包体积）（已完成）**：建立并可复现评估脚本与报告。CPU：Core+GUI 空闲、常规输入回显、100k 行高吞吐、多会话（1/5/10/20）下的平均/峰值 CPU（归一化到单核）；内存：Core/GUI 基线、每会话增量内存、scrollback 预算、1M 行稳定性、反复开关会话泄漏；包体积：三平台 release 二进制、打包目录/压缩包，比较 strip/LTO/opt-level 等选项；区分 debug 与 release，记录真机环境与构建参数（当前已有数据仅覆盖部分 Core debug 场景）。
+- [x] **跨平台密钥存储加固（已完成）**：`crates/secrets` 使用 `keyring 3.6.3`，当前**仅启用 `windows-native` 特性**：Windows 使用 Credential Manager；macOS/Linux 因未启用原生后端会落到 keyring 的 **mock 内存存储**（进程退出即丢失且不报错），必须修复。按已拍板方案抽取稳定 `SecretStore` 后端抽象，按平台启用 macOS `apple-native`、Linux/BSD `sync-secret-service`（评估 `crypto-rust`/`vendored`/`linux-native`，避免 headless 无持久化问题），在启动/自检时识别 mock 后端并返回 `BackendUnavailable`，禁止静默降级；所有 keyring 调用串行化并放到 blocking worker（Windows Credential Manager 并发乱序、Linux DBus 阻塞注意），继续禁止明文回退，补充各平台真实/CI 集成测试与错误码；保持 `dotterm` service 与 `<namespace>/<id>/<field>` 账户名稳定以兼容既有条目。
 - [x] 清理残留编译 warning（非 GUI 与 GUI 均无编译 warning；已移除无效的 manifest key）
 
 ### P4 后续规划：外部 SDK / 插件与 Hook / 主题图标个性化（用户拍板待办，后续处理）
 
-- [ ] **外部 SDK（`dotterm-sdk`）**：在 `crates/core-client` + `crates/protocol` 之上提供稳定外部 SDK（封装操作、事件订阅、超时/结构化错误、协议版本协商与能力查询）；非 Rust 客户端提供稳定 JSON IPC 协议说明或本地网关/多语言绑定；新增 `ClientSource::Plugin` 审计来源；保持 Core 唯一事实来源，SDK 不直接读写 PTY/终端模型/Profile 文件。
+- [x] **外部 SDK（`dotterm-sdk`）Phase 0/1（已完成；多语言绑定后续）**：在 `crates/core-client` + `crates/protocol` 之上提供稳定外部 SDK（封装操作、事件订阅、超时/结构化错误、协议版本协商与能力查询）；非 Rust 客户端提供稳定 JSON IPC 协议说明或本地网关/多语言绑定；新增 `ClientSource::Plugin` 审计来源；保持 Core 唯一事实来源，SDK 不直接读写 PTY/终端模型/Profile 文件。
 - [ ] **插件体系（声明式 Manifest，外部进程优先）**：`plugin.yaml` 定义 `id/version/entry/command/permissions/contributions`；插件作为独立进程通过 SDK 调 Core，不做进程内动态库注入；支持 Profile 模板/快速命令/主题图标包/命令动作/状态栏与菜单声明式贡献；沿用 MCP 风格 `allow/deny/default` 权限，秘密读取继续硬禁止，插件崩溃/超时/恶意输出不得影响 Core；补插件安装/启用禁用/日志/诊断与示例。
 - [ ] **Hook 事件体系**：定义可订阅事件（会话生命周期 `session.opened/closed/reconnected/state_changed`、`session.input/output`、`session.snapshot`? 按吞吐筛选、Profile `changed/saved`、`command.run`、workspace/theme 变更等）；支持事件过滤器（session/profile/type）、同步/异步钩子、超时与失败隔离（默认 fail-open 不影响主流程并审计）、顺序/幂等/防抖、取消与插件卸载清理；设计文档见 `docs/15-plugin-sdk.md`（草案）；后续再评估插件市场。
-- [ ] **主题自定义完善**：保留现有 `kind: theme`（29 语义 Token + 16 ANSI + `extends` 继承 + 热加载）；补充主题级 `icons` 调色板/图标 Token（让 Shell 徽标、状态色、强调色等由主题统一控制）；按需扩展语义 Token 并在 `docs/09`/`docs/04` 同步；校验/对比度/继承深度测试与编辑器 Hover/补全同步。
-- [ ] **图标自定义完善**：当前内联 SVG 图标集与 `profile_icons.rs` 彩色 Shell 徽标仍是硬编码；后续接入 Profile 显式 `icon`（语义名）与 `icon_color`（或 `appearance.icon/icon_color`）覆盖默认徽标，支持主题 `icons` 调色板；自定义 SVG/图标包从 Profile 目录安全加载（路径/大小/SVG 校验、缓存与回退），并提供内置语义图标名清单/文档与测试。
-- [ ] **Profile 外观字段补齐**：`appearance.opacity`、`appearance.padding` 已在 Schema 但 GUI 尚未接入；补齐终端/界面实际消费、校验、Profile 编辑器 Hover/补全、文档与截图核对；同步 `appearance.theme/font_family/font_size/line_height` 的优先级与继承测试。
-- [ ] **应用国际化（i18n）**：当前只有 `global.app.locale` 预留字段与默认值 `zh-CN`（Schema/Profile 示例/编辑器 Hover），尚无运行时翻译层，GUI/提示/错误消息仍为硬编码中文。规划采用 `rust-i18n`（与 GPUI Kit i18n 对齐，见 docs/10），提供 `zh-CN` / `en-US` 资源文件、稳定 key、Profile `app.locale` 热更新与系统 locale 回退、缺失 key fallback；GUI 文本/通知/菜单/tooltip/编辑器文档先落地，CLI/MCP 保持稳定错误码并明确消息本地化策略；终端用户输出/日志原始内容不翻译；补缺失 key/语言切换测试。
+- [x] **主题自定义完善（已完成基础项，可增量扩展）**：保留现有 `kind: theme`（29 语义 Token + 16 ANSI + `extends` 继承 + 热加载）；补充主题级 `icons` 调色板/图标 Token（让 Shell 徽标、状态色、强调色等由主题统一控制）；按需扩展语义 Token 并在 `docs/09`/`docs/04` 同步；校验/对比度/继承深度测试与编辑器 Hover/补全同步。
+- [x] **图标自定义完善（已完成基础项，可增量扩展）**：当前内联 SVG 图标集与 `profile_icons.rs` 彩色 Shell 徽标仍是硬编码；后续接入 Profile 显式 `icon`（语义名）与 `icon_color`（或 `appearance.icon/icon_color`）覆盖默认徽标，支持主题 `icons` 调色板；自定义 SVG/图标包从 Profile 目录安全加载（路径/大小/SVG 校验、缓存与回退），并提供内置语义图标名清单/文档与测试。
+- [x] **Profile 外观字段补齐（已完成）**：`appearance.opacity`、`appearance.padding` 已在 Schema 但 GUI 尚未接入；补齐终端/界面实际消费、校验、Profile 编辑器 Hover/补全、文档与截图核对；同步 `appearance.theme/font_family/font_size/line_height` 的优先级与继承测试。
+- [x] **应用国际化（i18n）（已完成）**：当前只有 `global.app.locale` 预留字段与默认值 `zh-CN`（Schema/Profile 示例/编辑器 Hover），尚无运行时翻译层，GUI/提示/错误消息仍为硬编码中文。规划采用 `rust-i18n`（与 GPUI Kit i18n 对齐，见 docs/10），提供 `zh-CN` / `en-US` 资源文件、稳定 key、Profile `app.locale` 热更新与系统 locale 回退、缺失 key fallback；GUI 文本/通知/菜单/tooltip/编辑器文档先落地，CLI/MCP 保持稳定错误码并明确消息本地化策略；终端用户输出/日志原始内容不翻译；补缺失 key/语言切换测试。
 
 ### 低优先级（日志记录与正则高亮均已完成，规范见 `docs/13-logging.md`）
 
