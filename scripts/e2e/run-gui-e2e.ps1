@@ -774,7 +774,7 @@ logging:
   # -------------------------------------------------------------------------
   # 3b. Command history (Up/Down), resend with Enter, Esc hides, Ctrl+L reopens
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 3b. command history + hints + Esc close"
+  Write-Host "[gui-e2e] 3b. command history + Esc close"
   Combo @($VK.Ctrl) ([byte][char]'L')
   Start-Sleep -Milliseconds 250
   KeyExt $VK.Up
@@ -904,6 +904,57 @@ logging:
     if ($p.data.content -match "bottom_bar_height:\s*152\b") { $p } else { $null }
   } 5000 "bottom_bar_height reset"
   Pass "bottom bar double-click resizer restored default height (152)"
+
+  # 5c. Quick command add/edit shared dialog (name + command content).
+  # `+` sits at the right end of the quick row; the modal is centered.
+  Write-Host "[gui-e2e] 5c. quick command add/edit dialog"
+  Click-Rel ($script:Width - 33) $QuickChipY
+  Start-Sleep -Milliseconds 350
+  Shot "quick-dialog-add"
+  $DlgLeft = [int](($script:Width - 460) / 2)
+  $DlgTop = [int](($script:Height - 268) / 2)
+  Click-Rel ($DlgLeft + 200) ($DlgTop + 62)
+  Start-Sleep -Milliseconds 150
+  Send-Text "ipcheck"
+  Click-Rel ($DlgLeft + 200) ($DlgTop + 142)
+  Start-Sleep -Milliseconds 150
+  Send-Text "echo QUICKADD_OK"
+  Start-Sleep -Milliseconds 200
+  Shot "quick-dialog-filled"
+  Combo @($VK.Ctrl) $VK.Enter
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "gui-local")
+    if ($p.data.content -match "name: ipcheck" -and $p.data.content -match "command: echo QUICKADD_OK") { $p } else { $null }
+  } 8000 "quick command added to profile"
+  Pass "quick command add dialog appends name + command to Profile YAML"
+  Start-Sleep -Milliseconds 400
+  Shot "quick-dialog-saved"
+
+  # Right-click the new chip (second in the row) opens the shared edit dialog.
+  $SecondChipX = $DefaultSidebarW + 10 + 10 + 46 + 2 + 33
+  Click-Rel $SecondChipX $QuickChipY 1
+  Start-Sleep -Milliseconds 350
+  Shot "quick-dialog-edit"
+  Click-Rel ($DlgLeft + 200) ($DlgTop + 142)
+  Start-Sleep -Milliseconds 150
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 100
+  Send-Text "echo QUICKEDIT_OK"
+  Start-Sleep -Milliseconds 200
+  Combo @($VK.Ctrl) $VK.Enter
+  $null = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "gui-local")
+    if ($p.data.content -match "command: echo QUICKEDIT_OK" -and $p.data.content -match "name: ipcheck" -and $p.data.content -notmatch "QUICKADD_OK") { $p } else { $null }
+  } 8000 "quick command edited in profile"
+  Pass "quick command edit dialog updates name + command in Profile YAML"
+  Start-Sleep -Milliseconds 400
+  Shot "quick-dialog-edited"
+  # Edited chip sends the updated command directly.
+  Click-Rel $SecondChipX $QuickChipY
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", "QUICKEDIT_OK", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "edited quick chip output" | Out-Null
+  Pass "edited quick command chip sends updated command"
 
   # -------------------------------------------------------------------------
   # 6. Open second session, switch tabs -> Core focus follows GUI active tab

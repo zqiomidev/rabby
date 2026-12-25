@@ -18,10 +18,9 @@ pub mod layout {
     pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 48;
     pub const SIDEBAR_MIN_WIDTH: u32 = 180;
     pub const SIDEBAR_MAX_WIDTH: u32 = 480;
-    /// Bottom command bar is vertical: quick commands row on top, command input block below,
-    /// plus a quiet key-hint strip at the bottom.
+    /// Bottom command bar is a single panel with two stacked regions: the quick
+    /// commands area on top and the borderless command input below.
     pub const QUICK_COMMANDS_ROW_HEIGHT: u32 = 32;
-    pub const BOTTOM_BAR_HINTS_HEIGHT: u32 = 24;
     pub const COMMAND_INPUT_HEIGHT: u32 = 84;
     pub const COMMAND_INPUT_MAX_HEIGHT: u32 = 150;
     pub const QUICK_BAR_HEIGHT: u32 = QUICK_COMMANDS_ROW_HEIGHT + COMMAND_INPUT_HEIGHT;
@@ -135,13 +134,11 @@ impl WorkspaceLayout {
         }
     }
 
-    /// Height of the multi-line command input block: the bar minus the chips
-    /// row, resizer, paddings and the in-box key-hint strip.
+    /// Height of the command input region: the bar minus the resizer, the quick
+    /// commands row and the thin divider between the two regions.
     pub fn input_block_height(&self) -> u32 {
         Self::clamp_bottom_bar(self.bottom_bar_height)
-            .saturating_sub(
-                layout::QUICK_COMMANDS_ROW_HEIGHT + layout::BOTTOM_BAR_HINTS_HEIGHT + 13,
-            )
+            .saturating_sub(layout::QUICK_COMMANDS_ROW_HEIGHT + 6)
             .max(48)
     }
 }
@@ -465,8 +462,8 @@ impl From<TargetSelector> for Target {
     }
 }
 
-/// Bottom command bar (vertical): a quick-command chips row on top, plus a
-/// full-width multi-line command input block below (`docs/03` §8).
+/// Bottom command bar (vertical): a single panel with the quick-command chips
+/// area on top and the borderless multi-line command input below (`docs/03` §8).
 ///
 /// The draft belongs to the GUI only; it is never written back to a Profile
 /// unless the user explicitly saves it as a quick command.
@@ -883,7 +880,7 @@ mod tests {
         assert!(!layout.sidebar_collapsed);
         assert_eq!(layout.effective_sidebar_width(), 240);
         assert_eq!(layout.bottom_bar_height, 152);
-        assert_eq!(layout.input_block_height(), 83);
+        assert_eq!(layout.input_block_height(), 114);
         assert!(!layout.bottom_bar_hidden);
         assert_eq!(layout.effective_bottom_bar_height(), 152);
 
@@ -895,7 +892,7 @@ mod tests {
         assert_eq!(layout.bottom_bar_height, 96);
         layout.set_bottom_bar_height(500);
         assert_eq!(layout.bottom_bar_height, 320);
-        assert_eq!(layout.input_block_height(), 251);
+        assert_eq!(layout.input_block_height(), 282);
 
         layout.toggle_collapsed();
         assert!(layout.sidebar_collapsed);

@@ -1,8 +1,9 @@
-//! Bottom command bar: always-present quick-command row (click sends
-//! immediately; templates with args/confirm fill the input first) + full-width
-//! multi-line input + normal-size send button + quiet key-hint strip. Resizable
-//! 96–320 px (default 152 px) and hideable from the top bar. No status bar and
-//! no target selector (splits deferred). The quiet notice toast lives here too.
+//! Bottom command bar: a single floating card with two stacked regions — the
+//! quick-command chips area on top and the borderless multi-line command input
+//! below. Enter sends, Shift+Enter inserts a newline; there is no send button
+//! and no persistent key-hint strip. Quick commands can be added/edited through
+//! one shared two-field dialog (name + command). Resizable 96–320 px (default
+//! 152 px) and hideable from the top bar. The quiet notice toast lives here too.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement as _,
@@ -13,9 +14,8 @@ use dotterm_ui_kit::layout;
 
 use super::icons::icon;
 use super::util::{status_dot, tip, DragGhost, Palette};
-use super::{DragKind, GuiApp, NoticeKind};
+use super::{DragKind, GuiApp, NoticeKind, TOP_BAR_HEIGHT};
 use crate::i18n::{t, t_args};
-use crate::ipc_client::ConnectionStatus;
 use crate::quickbar_logic::draft_args_hint;
 
 impl GuiApp {
@@ -37,25 +37,17 @@ impl GuiApp {
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_else(|| self.quick_bar.draft.clone());
 
-        // Quick-command row is always present; chips come from the active
-        // Profile's `quick_commands`, and `+` saves the current input.
+        // Quick-command area: Profile chips, or two built-in fallbacks when the
+        // active Profile defines none. `+` opens the add dialog.
         let chips: Vec<(String, String, bool, bool, String)> = self
-            .quick_bar
-            .chips
-            .iter()
-            .map(|chip| {
-                (
-                    chip.id.clone(),
-                    chip.label.clone(),
-                    chip.needs_args,
-                    chip.confirm,
-                    chip.template.clone(),
-                )
-            })
+            .display_quick_chips()
+            .into_iter()
+            .map(|chip| (chip.id, chip.label, chip.needs_args, chip.confirm, chip.template))
             .collect();
         let mut chip_elements: Vec<AnyElement> = Vec::new();
         for (chip_id, label, needs_args, confirm, template) in chips {
-            let id_for_click = chip_id.clone();
+            let click_id = chip_id.clone();
+            let edit_id = chip_id.clone();
             let applied = self.applied_chip.as_deref() == Some(chip_id.as_str());
             let direct = !needs_args && !confirm && !template.contains("${");
             let preview = template.lines().next().unwrap_or("").to_string();
@@ -70,25 +62,31 @@ impl GuiApp {
             if confirm {
                 chip_tip.push_str(&t("bottom.needs_confirm"));
             }
+            chip_tip.push_str(&t("bottom.right_click_edit"));
+            let safe_id = chip_id.replace(':', "-");
             let chip = div()
-                .id(SharedString::from(format!("chip-{chip_id}")))
+                .id(SharedString::from(format!("chip-{safe_id}")))
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .h(px(28.))
-                .px(px(12.))
+                .h(px(26.))
+                .px(px(9.))
                 .flex_shrink_0()
-                .rounded_full()
-                .bg(if applied { p.accent_tint } else { p.bg_elevated })
-                .border_1()
-                .border_color(if applied { p.accent } else { p.border_default })
+                .rounded(px(6.))
+                .bg(if applied { p.accent_tint } else { p.bg_surface })
                 .cursor_pointer()
                 .text_size(px(13.))
                 .text_color(if applied { p.accent } else { p.text_secondary })
                 .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.on_chip_click(id_for_click.clone(), window, cx);
+                    this.on_chip_click(click_id.clone(), window, cx);
                 }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
+                        this.open_quick_edit_dialog(&edit_id, window, cx);
+                    }),
+                )
                 .child(SharedString::from(label));
             chip_elements.push(tip(chip, chip_tip, &p).into_any_element());
         }
@@ -110,69 +108,39 @@ impl GuiApp {
             })
             .unwrap_or_default();
         let args_hint = draft_args_hint(&draft, &params);
-        let can_send = !draft.trim().is_empty() && matches!(self.connection, ConnectionStatus::Online { .. });
 
-        let command_input = self.command_input.clone();
-        let quick_h = layout::QUICK_COMMANDS_ROW_HEIGHT as f32;
-        let hints_h = layout::BOTTOM_BAR_HINTS_HEIGHT as f32;
-        let reserved = 5.0 + 8.0 + quick_h;
-        let input_box_h = (bottom_height - reserved).max(44.0);
-
-        let hint_group = |p: &Palette, key: &str, label: &str| -> AnyElement {
+        let add_button = tip(
             div()
+                .id("quick-add")
                 .flex()
                 .items_center()
-                .gap(px(5.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .h(px(20.))
-                        .px(px(6.))
-                        .rounded(px(4.))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_subtle)
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(p.text_secondary)
-                        .child(SharedString::from(key.to_string())),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(label.to_string())),
-                )
-                .into_any_element()
-        };
-        let hints_row = div()
-            .h(px(hints_h))
-            .px(px(10.))
-            .pb(px(4.))
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(12.))
-            .flex_shrink_0()
-            .child(hint_group(&p, "↑", &t("bottom.hint_prev")))
-            .child(hint_group(&p, "↓", &t("bottom.hint_next")))
-            .child(hint_group(&p, "Enter", &t("bottom.hint_send")))
-            .child(hint_group(&p, "Esc", &t("bottom.hint_close")));
+                .justify_center()
+                .w(px(26.))
+                .h(px(26.))
+                .flex_shrink_0()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.bg_hover))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_quick_add_dialog(window, cx);
+                }))
+                .child(icon("plus", 16.0, p.text_secondary)),
+            &t("bottom.add_quick"),
+            &p,
+        );
 
         let quick_row = div()
             .h(px(layout::QUICK_COMMANDS_ROW_HEIGHT as f32))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(12.))
+            .gap(px(6.))
+            .px(px(10.))
             .flex_shrink_0()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(2.))
                     .flex_1()
                     .min_w(px(0.))
                     .overflow_hidden()
@@ -181,58 +149,57 @@ impl GuiApp {
             .children(args_hint.map(|hint| {
                 div()
                     .flex_shrink_0()
-                    .px(px(8.))
-                    .py(px(3.))
+                    .px(px(6.))
+                    .py(px(2.))
                     .rounded(px(5.))
                     .bg(p.warning_tint)
                     .text_size(px(13.))
                     .text_color(p.warning)
                     .child(SharedString::from(hint))
             }))
+            .child(add_button);
+
+        let divider = div().h(px(1.)).mx(px(10.)).flex_shrink_0().bg(p.border_subtle);
+
+        let command_input = self.command_input.clone();
+        let input_row = div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.))
+            .items_start()
+            .gap(px(8.))
+            .px(px(12.))
+            .pt(px(8.))
+            .pb(px(8.))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                    this.bottom_menu_open = true;
+                    this.sidebar_menu = None;
+                    this.term_menu = None;
+                    cx.notify();
+                }),
+            )
             .child(
-                tip(
-                    div()
-                        .id("quick-add")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .flex_shrink_0()
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.bg_hover))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.save_draft_as_quick_command(cx);
-                            cx.notify();
-                        }))
-                        .child(icon("plus", 16.0, p.text_secondary)),
-                    &t("bottom.save_input_as_quick"),
-                    &p,
-                ),
+                div()
+                    .flex_shrink_0()
+                    .pt(px(1.))
+                    .text_size(px(13.))
+                    .text_color(p.accent)
+                    .child(SharedString::from("❯")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .overflow_hidden()
+                    .text_size(px(13.))
+                    .text_color(p.text_primary)
+                    .children(command_input.map(|input| super::util::textarea_widget(&input))),
             );
 
-        let send_color = if can_send { p.text_inverse } else { p.text_muted };
-        let send_button = div()
-            .id("send-button")
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(34.))
-            .h(px(34.))
-            .flex_shrink_0()
-            .rounded(px(8.))
-            .bg(if can_send { p.accent } else { p.bg_active })
-            .cursor_pointer()
-            .hover(|s| s.opacity(0.9))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.send_command(false, window, cx);
-            }))
-            .child(icon("send", 17.0, send_color));
-        let send_button = tip(send_button, &t("bottom.send"), &p);
-
-        // Floating rounded command-bar card (inset from main-column edges, with
-        // border + shadow) above the always-present session status bar.
+        // One floating rounded card with two stacked regions; no inner boxes.
         div()
             .id("bottom-shell")
             .w_full()
@@ -284,66 +251,186 @@ impl GuiApp {
                                     .w(px(36.))
                                     .h(px(1.5))
                                     .rounded_full()
-                                    .bg(p.border_default),
+                                    .bg(p.border_subtle),
                             ),
                     )
                     .child(quick_row)
-                    // Full-width multi-line command input block.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .px(px(12.))
-                            .pb(px(8.))
-                            .pt(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .w_full()
-                                    .h(px(input_box_h))
-                                    .bg(p.bg_canvas)
-                                    .border_1()
-                                    .border_color(p.border_default)
-                                    .rounded(px(10.))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                                            this.bottom_menu_open = true;
-                                            this.sidebar_menu = None;
-                                            this.term_menu = None;
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_1()
-                                            .min_h(px(0.))
-                                            .items_start()
-                                            .gap(px(8.))
-                                            .px(px(10.))
-                                            .pt(px(5.))
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w(px(0.))
-                                                    .h_full()
-                                                    .overflow_hidden()
-                                                    .text_size(px(13.))
-                                                    .text_color(p.text_primary)
-                                                    .children(command_input.map(|input| {
-                                                        super::util::textarea_widget(&input)
-                                                    })),
-                                            )
-                                            .child(send_button),
-                                    )
-                                    .child(hints_row),
-                            ),
-                    ),
+                    .child(divider)
+                    .child(input_row),
             )
             .into_any_element()
+    }
+
+    pub(super) fn render_quick_dialog_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.quick_dialog.clone()?;
+        let p = Palette::from_theme(&self.theme);
+        let (vw, vh) = self.viewport;
+        let width = 460.0_f32.min((vw - 32.0).max(280.0));
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - 268.0) / 2.0).max(TOP_BAR_HEIGHT + 24.0);
+        let title = if dialog.edit_id.is_some() {
+            t("bottom.dialog_edit_title")
+        } else {
+            t("bottom.dialog_add_title")
+        };
+        let can_save = !dialog.busy
+            && !dialog.name.trim().is_empty()
+            && !dialog.command.trim().is_empty();
+        let error = dialog.error.clone();
+        let name_input = self.quick_name_input.clone();
+        let command_input = self.quick_command_input.clone();
+
+        Some(
+            div()
+                .id("quick-dialog-backdrop")
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .w(px(vw))
+                .h(px(vh))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                        this.close_quick_dialog(window, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                        this.close_quick_dialog(window, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .id("quick-dialog")
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(width))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .p(px(16.))
+                        .rounded(px(10.))
+                        .bg(p.bg_elevated)
+                        .border_1()
+                        .border_color(p.border_default)
+                        .shadow_md()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(p.text_primary)
+                                .child(SharedString::from(title)),
+                        )
+                        .child(
+                            div()
+                                .id("quick-dialog-name")
+                                .flex()
+                                .items_center()
+                                .h(px(36.))
+                                .px(px(10.))
+                                .rounded(px(8.))
+                                .bg(p.bg_canvas)
+                                .border_1()
+                                .border_color(p.border_subtle)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(13.))
+                                        .text_color(p.text_primary)
+                                        .children(name_input.map(|input| {
+                                            super::util::input_widget(&input)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("quick-dialog-command")
+                                .flex()
+                                .flex_col()
+                                .h(px(104.))
+                                .px(px(10.))
+                                .py(px(8.))
+                                .rounded(px(8.))
+                                .bg(p.bg_canvas)
+                                .border_1()
+                                .border_color(p.border_subtle)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_h(px(0.))
+                                        .items_start()
+                                        .text_size(px(13.))
+                                        .text_color(p.text_primary)
+                                        .children(command_input.map(|input| {
+                                            super::util::textarea_widget(&input)
+                                        })),
+                                ),
+                        )
+                        .children(error.map(|message| {
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.danger)
+                                .child(SharedString::from(message))
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .id("quick-dialog-cancel")
+                                        .flex()
+                                        .items_center()
+                                        .h(px(30.))
+                                        .px(px(12.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .text_size(px(13.))
+                                        .text_color(p.text_secondary)
+                                        .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.close_quick_dialog(window, cx);
+                                            },
+                                        ))
+                                        .child(SharedString::from(t("bottom.cancel"))),
+                                )
+                                .child(
+                                    div()
+                                        .id("quick-dialog-save")
+                                        .flex()
+                                        .items_center()
+                                        .h(px(30.))
+                                        .px(px(14.))
+                                        .rounded(px(6.))
+                                        .bg(if can_save { p.accent } else { p.bg_active })
+                                        .text_size(px(13.))
+                                        .text_color(if can_save {
+                                            p.text_inverse
+                                        } else {
+                                            p.text_muted
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.9))
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.submit_quick_dialog(window, cx);
+                                            },
+                                        ))
+                                        .child(SharedString::from(t("bottom.save"))),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_bottom_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -409,10 +496,9 @@ impl GuiApp {
                                 .text_color(if draft_empty { p.text_muted } else { p.text_primary })
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.bg_hover))
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.bottom_menu_open = false;
-                                    this.save_draft_as_quick_command(cx);
-                                    cx.notify();
+                                    this.open_quick_add_dialog(window, cx);
                                 }))
                                 .child(SharedString::from(t("bottom.save_as_quick"))),
                         ),

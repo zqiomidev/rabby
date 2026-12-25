@@ -245,6 +245,209 @@ fn yaml_scalar(raw: &str) -> String {
     }
 }
 
+/// Built-in quick commands shown as a fallback when the active Profile defines
+/// none. Commands are shell-appropriate: Windows shells get `ipconfig`, POSIX
+/// shells get `ip addr`; `hostname` works on both.
+pub fn builtin_quick_commands(
+    shell_program: Option<&str>,
+    connection_type: Option<&str>,
+) -> Vec<QuickChip> {
+    let windows_shell = match connection_type.unwrap_or("local") {
+        "local" => match shell_program {
+            Some(program) => {
+                let p = program.to_ascii_lowercase();
+                p.contains("cmd") || p.contains("powershell") || p.contains("pwsh")
+            }
+            None => cfg!(windows),
+        },
+        _ => false,
+    };
+    let ip = if windows_shell { "ipconfig" } else { "ip addr" };
+    vec![
+        QuickChip {
+            id: "builtin:ip".into(),
+            label: ip.into(),
+            template: ip.into(),
+            needs_args: false,
+            confirm: false,
+            target: None,
+        },
+        QuickChip {
+            id: "builtin:hostname".into(),
+            label: "hostname".into(),
+            template: "hostname".into(),
+            needs_args: false,
+            confirm: false,
+            target: None,
+        },
+    ]
+}
+
+/// Replace `name` and `command` of an existing quick command in the Profile
+/// YAML (line-based, preserving the rest of the document and other fields like
+/// `confirm`/`parameters`). Returns `None` when the block is flow style or the
+/// id is not present in this file.
+pub fn update_quick_command_yaml(
+    yaml: &str,
+    id: &str,
+    label: &str,
+    command: &str,
+) -> Option<String> {
+    let mut lines: Vec<String> = yaml.lines().map(str::to_string).collect();
+    let start = lines
+        .iter()
+        .position(|line| line.trim_end() == "quick_commands:" || line.starts_with("quick_commands: "))?;
+    if lines[start].trim_end() != "quick_commands:" {
+        return None;
+    }
+    let mut block_end = lines.len();
+    for (idx, line) in lines.iter().enumerate().skip(start + 1) {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            block_end = idx;
+            break;
+        }
+    }
+    let item_indent = lines[start + 1..block_end]
+        .iter()
+        .find_map(|line| {
+            let trimmed = line.trim_start();
+            let lead = line.len() - trimmed.len();
+            (trimmed == "-" || trimmed.starts_with("- ")).then_some(lead)
+        })?;
+    let mut item_starts: Vec<usize> = Vec::new();
+    for (idx, line) in lines.iter().enumerate().take(block_end).skip(start + 1) {
+        let trimmed = line.trim_start();
+        let lead = line.len() - trimmed.len();
+        if lead == item_indent && (trimmed == "-" || trimmed.starts_with("- ")) {
+            item_starts.push(idx);
+        }
+    }
+    let item_index = item_starts
+        .iter()
+        .position(|&item_start| quick_command_entry_id(&lines[item_start..entry_end(&item_starts, item_start, block_end)]) == Some(id.to_string()))?;
+    let item_start = item_starts[item_index];
+    let item_end = entry_end(&item_starts, item_start, block_end);
+    let field_indent = " ".repeat(item_indent + 2);
+    let field_indent_len = field_indent.len();
+
+    let mut edits: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    let id_line = quick_command_field_line(&lines, item_start, item_end, "id").unwrap_or(item_start);
+    if let Some(name_line) = quick_command_field_line(&lines, item_start, item_end, "name") {
+        edits.push((name_line, name_line + 1, vec![format!("{field_indent}name: {}", yaml_scalar(label))]));
+    } else {
+        edits.push((id_line + 1, id_line + 1, vec![format!("{field_indent}name: {}", yaml_scalar(label))]));
+    }
+    if let Some(command_line) = quick_command_field_line(&lines, item_start, item_end, "command") {
+        let value = lines[command_line]
+            .split_once(':')
+            .map(|(_, v)| v.trim())
+            .unwrap_or("");
+        let mut end = command_line + 1;
+        if value.starts_with('|') || value.starts_with('>') {
+            while end < item_end {
+                let next = &lines[end];
+                if next.trim().is_empty() {
+                    end += 1;
+                    continue;
+                }
+                let lead = next.len() - next.trim_start().len();
+                if lead > field_indent_len {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        edits.push((command_line, end, yaml_command_lines(&field_indent, command)));
+    } else {
+        let mut insert_at = item_end;
+        while insert_at > item_start && lines[insert_at - 1].trim().is_empty() {
+            insert_at -= 1;
+        }
+        edits.push((insert_at, insert_at, yaml_command_lines(&field_indent, command)));
+    }
+    edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    for (from, to, replacement) in edits {
+        lines.splice(from..to, replacement);
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    Some(out)
+}
+
+fn entry_end(item_starts: &[usize], item_start: usize, block_end: usize) -> usize {
+    item_starts
+        .iter()
+        .copied()
+        .find(|&s| s > item_start)
+        .unwrap_or(block_end)
+}
+
+fn quick_command_entry_id(entry: &[String]) -> Option<String> {
+    let first = entry.first()?;
+    let trimmed = first.trim_start();
+    let check = |content: &str| -> Option<String> {
+        content
+            .strip_prefix("id:")
+            .map(|v| yaml_unquote(v.trim()))
+    };
+    let content = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+    if let Some(id) = check(content) {
+        return Some(id);
+    }
+    if trimmed == "-" || trimmed == "- " {
+        return entry.iter().skip(1).find_map(|line| check(line.trim_start()));
+    }
+    None
+}
+
+fn quick_command_field_line(
+    lines: &[String],
+    item_start: usize,
+    item_end: usize,
+    key: &str,
+) -> Option<usize> {
+    for (idx, line) in lines.iter().enumerate().take(item_end).skip(item_start) {
+        let trimmed = line.trim_start();
+        let content = if idx == item_start {
+            trimmed.strip_prefix("- ").unwrap_or(trimmed)
+        } else {
+            trimmed
+        };
+        if content == format!("{key}:") || content.starts_with(&format!("{key}: ")) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn yaml_unquote(value: &str) -> String {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2
+        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
+    {
+        value[1..value.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+    } else {
+        value.to_string()
+    }
+}
+
+fn yaml_command_lines(field_indent: &str, command: &str) -> Vec<String> {
+    if command.contains('\n') {
+        let mut out = vec![format!("{field_indent}command: |")];
+        for line in command.lines() {
+            out.push(format!("{field_indent}  {line}"));
+        }
+        out
+    } else {
+        vec![format!("{field_indent}command: {}", yaml_scalar(command))]
+    }
+}
+
 /// Sanitize a draft command into a stable quick-command id.
 pub fn command_id_from_draft(draft: &str) -> String {
     let first_line = draft.lines().next().unwrap_or("");
@@ -449,6 +652,52 @@ mod tests {
         assert_eq!(command_id_from_draft("Git Status --short\n"), "git-status");
         assert_eq!(command_id_from_draft("   "), "cmd");
         assert_eq!(command_id_from_draft("kubectl"), "kubectl");
+    }
+
+    #[test]
+    fn builtin_quick_commands_match_shell_family() {
+        let win = builtin_quick_commands(Some("cmd.exe"), Some("local"));
+        assert_eq!(win[0].template, "ipconfig");
+        assert_eq!(win[1].template, "hostname");
+        assert!(win.iter().all(|c| c.id.starts_with("builtin:") && !c.needs_args));
+
+        let posix = builtin_quick_commands(Some("/bin/bash"), Some("local"));
+        assert_eq!(posix[0].template, "ip addr");
+        let ssh = builtin_quick_commands(None, Some("ssh"));
+        assert_eq!(ssh[0].template, "ip addr");
+    }
+
+    #[test]
+    fn update_quick_command_edits_name_and_command_preserving_rest() {
+        let base = "schema_version: 1\nid: dev\nquick_commands:\n  - id: logs\n    name: 查看日志\n    command: tail -f app.log\n    confirm: true\n  - id: ip\n    name: IP\n    command: |\n      ip addr\n      hostname\nterminal:\n  cwd: ~\n";
+        let updated = update_quick_command_yaml(base, "logs", "看日志", "tail -n 50 app.log").unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&updated).unwrap();
+        assert_eq!(parsed["quick_commands"][0]["name"].as_str(), Some("看日志"));
+        assert_eq!(parsed["quick_commands"][0]["command"].as_str(), Some("tail -n 50 app.log"));
+        assert_eq!(parsed["quick_commands"][0]["confirm"].as_bool(), Some(true));
+        assert_eq!(parsed["quick_commands"][1]["command"].as_str(), Some("ip addr\nhostname\n"));
+        assert!(updated.contains("terminal:\n  cwd: ~"));
+
+        let updated = update_quick_command_yaml(&updated, "logs", "日志", "echo a\necho b").unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&updated).unwrap();
+        assert_eq!(parsed["quick_commands"][0]["command"].as_str(), Some("echo a\necho b\n"));
+        assert_eq!(parsed["quick_commands"][1]["name"].as_str(), Some("IP"));
+        assert!(updated.contains("confirm: true"));
+
+        // Flow style / unknown id cannot be edited in place.
+        assert!(update_quick_command_yaml("quick_commands: [{id: a, command: b}]\n", "a", "x", "y").is_none());
+        assert!(update_quick_command_yaml(base, "missing", "x", "y").is_none());
+    }
+
+    #[test]
+    fn add_quick_command_to_gui_e2e_profile_shape_parses() {
+        let base = "schema_version: 1\nid: gui-local\nkind: terminal\nname: A GUI Local\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n    args: [\"/Q\"]\n  cwd: 'C:/work'\nquick_commands:\n  - id: chip\n    command: echo CHIP_RESULT_%Q%\n    name: Chip\n";
+        let out = add_quick_command_yaml(base, "ipcheck", "ipcheck", "echo QUICKADD_OK");
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&out).expect("valid yaml");
+        assert_eq!(parsed["quick_commands"][1]["id"].as_str(), Some("ipcheck"));
+        let meta = crate::profile_parse::parse_profile_meta(&out);
+        assert_eq!(meta.quick_commands.len(), 2);
+        assert_eq!(meta.quick_commands[1].label, "ipcheck");
     }
 
     #[test]

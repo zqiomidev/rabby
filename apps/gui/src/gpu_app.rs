@@ -69,8 +69,8 @@ use crate::keymap::{
 };
 use crate::profile_parse::{is_terminal_kind, parse_profile_meta, ProfileMeta};
 use crate::quickbar_logic::{
-    add_quick_command_yaml as append_quick_command, decide_send, encode_command_input,
-    resolve_target, CommandHistory, SendDecision,
+    add_quick_command_yaml as append_quick_command, builtin_quick_commands, decide_send,
+    encode_command_input, resolve_target, update_quick_command_yaml, CommandHistory, SendDecision,
 };
 use crate::terminal_element::TerminalMetrics;
 use crate::terminal_layout::{cell_at, pixel_size, TerminalFontSpec};
@@ -123,7 +123,13 @@ pub(super) enum Pending {
     ConflictMerge { id: String },
     ConflictOverwriteFetch { id: String },
     DuplicateFetch { source_id: String },
-    QuickCommandFetch { profile_id: String, command_id: String, label: String, template: String },
+    QuickCommandFetch {
+        profile_id: String,
+        edit_id: Option<String>,
+        command_id: String,
+        label: String,
+        command: String,
+    },
     QuickCommandSave { profile_id: String, command_id: String },
     DataPlaneAttach { session_id: String },
 }
@@ -233,6 +239,19 @@ pub(super) struct SidebarMenu {
     pub profile_id: String,
     pub x: f32,
     pub y: f32,
+}
+
+/// Shared add/edit dialog state for quick commands (name + command content).
+#[derive(Clone)]
+pub(super) struct QuickCommandDialog {
+    pub profile_id: String,
+    /// `Some(id)` when editing an existing Profile quick command; `None` adds
+    /// a new one (also used when customizing a built-in fallback).
+    pub edit_id: Option<String>,
+    pub name: String,
+    pub command: String,
+    pub error: Option<String>,
+    pub busy: bool,
 }
 
 /// Terminal right-click context menu anchor (window coordinates).
@@ -345,6 +364,9 @@ pub struct GuiApp {
     pub(super) applied_chip: Option<String>,
     pub(super) command_history: CommandHistory,
     pub(super) notice: Option<Notice>,
+    pub(super) quick_dialog: Option<QuickCommandDialog>,
+    pub(super) quick_name_input: Option<Entity<InputState>>,
+    pub(super) quick_command_input: Option<Entity<TextareaState>>,
 
     // Editor
     pub(super) editor: Option<EditorSurface>,
@@ -449,6 +471,9 @@ impl GuiApp {
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),
             notice: None,
+            quick_dialog: None,
+            quick_name_input: None,
+            quick_command_input: None,
             editor: None,
             editor_state: None,
             editor_entity: None,
@@ -489,6 +514,13 @@ impl GuiApp {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("picker.placeholder")));
         let term_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder")));
+        let quick_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("bottom.name_placeholder")));
+        let quick_command_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 8)
+                .placeholder(t("bottom.command_placeholder"))
+        });
         let editor_state = {
             let initial_theme = app.theme.clone();
             cx.new(|cx| {
@@ -531,6 +563,18 @@ impl GuiApp {
             |this, input, event, window, cx| this.on_term_search_event(input, event, window, cx),
         ));
         app.subscriptions.push(cx.subscribe_in(
+            &quick_name_input,
+            window,
+            |this, input, event, window, cx| this.on_quick_name_event(input, event, window, cx),
+        ));
+        app.subscriptions.push(cx.subscribe_in(
+            &quick_command_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_quick_command_event(input, event, window, cx)
+            },
+        ));
+        app.subscriptions.push(cx.subscribe_in(
             &editor_state,
             window,
             |this, _editor, event, window, cx| this.on_editor_input_event(event, window, cx),
@@ -539,6 +583,8 @@ impl GuiApp {
         app.command_input = Some(command_input);
         app.picker_input = Some(picker_input);
         app.term_search_entity = Some(term_search_input);
+        app.quick_name_input = Some(quick_name_input);
+        app.quick_command_input = Some(quick_command_input);
         app.editor_state = Some(editor_state.clone());
         app.editor_entity = Some(editor_state);
         app.pending_focus = Some(FocusTarget::Terminal);
@@ -608,6 +654,12 @@ impl GuiApp {
 
     pub(super) fn focus_command_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.command_input {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    pub(super) fn focus_quick_name(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.quick_name_input {
             input.update(cx, |state, cx| state.focus(window, cx));
         }
     }
@@ -683,6 +735,56 @@ impl GuiApp {
                     return;
                 }
                 self.send_command(*secondary, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_quick_name_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &BaseInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            BaseInputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                if let Some(dialog) = &mut self.quick_dialog {
+                    dialog.name = value;
+                    dialog.error = None;
+                }
+                cx.notify();
+            }
+            BaseInputEvent::PressEnter { shift, .. } => {
+                if !*shift {
+                    self.submit_quick_dialog(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_quick_command_event(
+        &mut self,
+        input: &Entity<TextareaState>,
+        event: &BaseInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            BaseInputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                if let Some(dialog) = &mut self.quick_dialog {
+                    dialog.command = value;
+                    dialog.error = None;
+                }
+                cx.notify();
+            }
+            BaseInputEvent::PressEnter { secondary, .. } => {
+                if *secondary {
+                    self.submit_quick_dialog(window, cx);
+                }
             }
             _ => {}
         }
@@ -784,6 +886,21 @@ impl GuiApp {
             command_focused: self.command_input_focused(window, cx),
             terminal_focused: self.terminal_focused(window, cx) && !self.editor_focused(window, cx),
         };
+
+        // Quick-command add/edit dialog owns the keyboard while open.
+        if self.quick_dialog.is_some() {
+            if key == "escape" {
+                self.close_quick_dialog(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if key == "enter" && (mods.ctrl || mods.platform) && !mods.shift && !mods.alt {
+                self.submit_quick_dialog(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            return;
+        }
 
         // Escape closes the bottom-bar menu / sidebar context menu first.
         if self.profile_picker_open && key == "backspace" && self.picker.query.is_empty() && !mods.ctrl && !mods.alt {
@@ -995,7 +1112,7 @@ impl GuiApp {
             }
             Shortcut::SaveQuickCommand => {
                 if self.command_input_focused(window, cx) {
-                    self.save_draft_as_quick_command(cx);
+                    self.save_draft_as_quick_command(window, cx);
                 } else {
                     return false;
                 }
@@ -1506,49 +1623,214 @@ impl GuiApp {
         cx.notify();
     }
 
-    pub(super) fn save_draft_as_quick_command(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn display_quick_chips(&self) -> Vec<dotterm_ui_kit::QuickChip> {
+        if !self.quick_bar.chips.is_empty() {
+            return self.quick_bar.chips.clone();
+        }
+        let meta = self
+            .active_profile_id()
+            .or_else(|| self.profiles.selected.clone())
+            .and_then(|id| self.profile_meta.get(&id));
+        if let Some(meta) = meta {
+            if !meta.quick_commands.is_empty() {
+                return meta.quick_commands.clone();
+            }
+        }
+        builtin_quick_commands(
+            meta.and_then(|m| m.shell_program.as_deref()),
+            meta.and_then(|m| m.connection_type.as_deref()),
+        )
+    }
+
+    fn quick_profile_id(&self) -> Option<String> {
+        self.active_profile_id().or_else(|| self.profiles.selected.clone())
+    }
+
+    pub(super) fn save_draft_as_quick_command(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_quick_add_dialog(window, cx);
+    }
+
+    pub(super) fn open_quick_add_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_save_quick"));
+            cx.notify();
             return;
         }
-        let draft = self.command_draft(cx);
-        if draft.trim().is_empty() {
-            self.notice_info(t("notices.quick_enter_first"));
-            return;
-        }
-        let Some(profile_id) = self.active_profile_id().or_else(|| self.profiles.selected.clone()) else {
+        let Some(profile_id) = self.quick_profile_id() else {
             self.notice_warning(t("notices.no_selected_profile"));
+            cx.notify();
             return;
         };
-        let base_id = command_id_from_draft_hint(&draft);
-        let existing: HashSet<String> = self
-            .profile_meta
-            .get(&profile_id)
-            .map(|m| m.quick_commands.iter().map(|c| c.id.clone()).collect())
-            .unwrap_or_default();
-        let mut command_id = base_id.clone();
-        let mut n = 2;
-        while existing.contains(&command_id) {
-            command_id = format!("{base_id}-{n}");
-            n += 1;
+        let draft = self.command_draft(cx);
+        let name: String = if draft.trim().is_empty() {
+            String::new()
+        } else {
+            draft
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(24)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        self.open_quick_dialog(
+            window,
+            cx,
+            QuickCommandDialog {
+                profile_id,
+                edit_id: None,
+                name,
+                command: draft,
+                error: None,
+                busy: false,
+            },
+        );
+    }
+
+    pub(super) fn open_quick_edit_dialog(
+        &mut self,
+        chip_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_save_quick"));
+            cx.notify();
+            return;
         }
-        let label: String = draft
-            .lines()
-            .next()
-            .unwrap_or(&command_id)
-            .chars()
-            .take(24)
-            .collect();
-        let rid = self.ipc.profile_read(&profile_id);
+        let Some(chip) = self.display_quick_chips().into_iter().find(|c| c.id == chip_id) else {
+            return;
+        };
+        let Some(profile_id) = self.quick_profile_id() else {
+            self.notice_warning(t("notices.no_selected_profile"));
+            cx.notify();
+            return;
+        };
+        let edit_id = if chip.id.starts_with("builtin:") {
+            None
+        } else {
+            Some(chip.id.clone())
+        };
+        self.open_quick_dialog(
+            window,
+            cx,
+            QuickCommandDialog {
+                profile_id,
+                edit_id,
+                name: chip.label,
+                command: chip.template,
+                error: None,
+                busy: false,
+            },
+        );
+    }
+
+    fn open_quick_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        dialog: QuickCommandDialog,
+    ) {
+        if let Some(input) = &self.quick_name_input {
+            input.update(cx, |state, cx| state.set_value(dialog.name.clone(), window, cx));
+        }
+        if let Some(input) = &self.quick_command_input {
+            input.update(cx, |state, cx| state.set_value(dialog.command.clone(), window, cx));
+        }
+        self.quick_dialog = Some(dialog);
+        self.bottom_menu_open = false;
+        self.focus_quick_name(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_quick_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quick_dialog.take().is_none() {
+            return;
+        }
+        if self.bottom_bar_visible() {
+            self.focus_command_input(window, cx);
+        } else {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn submit_quick_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.quick_dialog.clone() else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
+        let name = dialog.name.trim().to_string();
+        let command = dialog.command.trim().to_string();
+        if name.is_empty() || command.is_empty() {
+            if let Some(active) = self.quick_dialog.as_mut() {
+                active.error = Some(t("notices.quick_fields_required"));
+            }
+            cx.notify();
+            return;
+        }
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            if let Some(active) = self.quick_dialog.as_mut() {
+                active.error = Some(t("notices.core_offline_save_quick"));
+            }
+            cx.notify();
+            return;
+        }
+        let command_id = match &dialog.edit_id {
+            Some(id) => id.clone(),
+            None => {
+                let from_name = command_id_from_draft_hint(&name);
+                let base_id = if from_name == "cmd" {
+                    command_id_from_draft_hint(&command)
+                } else {
+                    from_name
+                };
+                let existing: HashSet<String> = self
+                    .profile_meta
+                    .get(&dialog.profile_id)
+                    .map(|m| m.quick_commands.iter().map(|c| c.id.clone()).collect())
+                    .unwrap_or_default();
+                let mut command_id = base_id.clone();
+                let mut n = 2;
+                while existing.contains(&command_id) {
+                    command_id = format!("{base_id}-{n}");
+                    n += 1;
+                }
+                command_id
+            }
+        };
+        if let Some(active) = self.quick_dialog.as_mut() {
+            active.busy = true;
+            active.error = None;
+        }
+        let rid = self.ipc.profile_read(&dialog.profile_id);
         self.track(
             rid,
             Pending::QuickCommandFetch {
-                profile_id,
+                profile_id: dialog.profile_id,
+                edit_id: dialog.edit_id,
                 command_id,
-                label: label.trim().to_string(),
-                template: draft,
+                label: name,
+                command,
             },
         );
+        cx.notify();
     }
 
     pub(super) fn open_session_for_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
@@ -2310,6 +2592,10 @@ impl GuiApp {
     }
 
     fn apply_meta_for_profile(&mut self, profile_id: &str) {
+        let active = self.active_profile_id();
+        if active.as_deref().is_some_and(|active| active != profile_id) {
+            return;
+        }
         if let Some(meta) = self.profile_meta.get(profile_id).cloned() {
             self.quick_bar.set_chips(meta.quick_commands);
             self.applied_chip = None;
@@ -2723,20 +3009,20 @@ impl GuiApp {
     }
 
     pub(super) fn on_chip_click(&mut self, chip_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chip) = self.quick_bar.chip(&chip_id).cloned() else {
+        let Some(chip) = self.display_quick_chips().into_iter().find(|c| c.id == chip_id) else {
             return;
         };
+        let is_builtin = chip.id.starts_with("builtin:");
         // Templates with arguments or a confirm flag need review/input first.
         if chip.needs_args || chip.template.contains("${") || chip.confirm {
-            if self.quick_bar.apply_chip_template(&chip_id) {
-                let template = self.quick_bar.draft.clone();
-                self.applied_chip = Some(chip_id);
-                if let Some(input) = &self.command_input {
-                    input.update(cx, |state, cx| state.set_value(template, window, cx));
-                }
-                self.focus_command_input(window, cx);
-                cx.notify();
+            let template = chip.template.clone();
+            self.quick_bar.draft = template.clone();
+            self.applied_chip = if is_builtin { None } else { Some(chip_id) };
+            if let Some(input) = &self.command_input {
+                input.update(cx, |state, cx| state.set_value(template, window, cx));
             }
+            self.focus_command_input(window, cx);
+            cx.notify();
             return;
         }
         // Plain quick command: send immediately (like pressing its chip).
@@ -2761,8 +3047,14 @@ impl GuiApp {
             Target::Active => Target::Session(active_id.clone()),
             other => other,
         };
-        let rid = self.ipc.command_run(&profile_id, &chip.id, BTreeMap::new(), cmd_target);
-        self.track(rid, Pending::CommandRun);
+        if is_builtin {
+            let bytes = encode_command_input(&chip.template);
+            let rid = self.ipc.session_input(&active_id, cmd_target, &bytes);
+            self.track(rid, Pending::SessionInput { session_id: active_id });
+        } else {
+            let rid = self.ipc.command_run(&profile_id, &chip.id, BTreeMap::new(), cmd_target);
+            self.track(rid, Pending::CommandRun);
+        }
         self.command_history.record(&chip.template);
         self.applied_chip = None;
         cx.notify();
@@ -3153,13 +3445,25 @@ impl GuiApp {
                 self.stats_in_flight = false;
             }
             Pending::QuickCommandFetch { profile_id, .. } => {
-                self.notice_error(t_args(
+                let msg = t_args(
                     "notices.read_profile_for_quick_failed",
                     &[("profile", profile_id.clone()), ("message", message.to_string())],
-                ));
+                );
+                if let Some(dialog) = self.quick_dialog.as_mut() {
+                    dialog.busy = false;
+                    dialog.error = Some(msg.clone());
+                } else {
+                    self.notice_error(msg);
+                }
             }
             Pending::QuickCommandSave { .. } => {
-                self.notice_error(t_args("notices.save_quick_failed", &[("message", message.to_string())]));
+                let msg = t_args("notices.save_quick_failed", &[("message", message.to_string())]);
+                if let Some(dialog) = self.quick_dialog.as_mut() {
+                    dialog.busy = false;
+                    dialog.error = Some(msg.clone());
+                } else {
+                    self.notice_error(msg);
+                }
             }
             Pending::DuplicateFetch { .. } => {
                 self.notice_error(t_args("notices.duplicate_failed", &[("message", message.to_string())]));
@@ -3286,7 +3590,7 @@ impl GuiApp {
             }
         }
         self.rebuild_picker_items();
-        if let Some(selected) = self.profiles.selected.clone() {
+        if let Some(selected) = self.active_profile_id().or_else(|| self.profiles.selected.clone()) {
             self.apply_meta_for_profile(&selected);
         }
         self.profiles_loaded = true;
@@ -3594,21 +3898,49 @@ impl GuiApp {
                 self.pending_focus = Some(FocusTarget::Editor);
                 self.refresh_theme(cx);
             }
-            Pending::QuickCommandFetch { profile_id, command_id, label, template } => {
-                let updated = append_quick_command(&doc.content, &command_id, &label, &template);
-                if updated == doc.content {
-                    self.notice_warning(t("notices.quick_inline_cannot_append"));
-                } else if matches!(self.connection, ConnectionStatus::Online { .. }) {
-                    let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
-                    self.track(rid, Pending::QuickCommandSave { profile_id, command_id });
-                } else {
-                    self.notice_error(t("notices.core_offline_save_quick"));
+            Pending::QuickCommandFetch { profile_id, edit_id, command_id, label, command } => {
+                let updated = match &edit_id {
+                    Some(id) => update_quick_command_yaml(&doc.content, id, &label, &command),
+                    None => {
+                        let next = append_quick_command(&doc.content, &command_id, &label, &command);
+                        if next == doc.content {
+                            None
+                        } else {
+                            Some(next)
+                        }
+                    }
+                };
+                match updated {
+                    None => {
+                        let msg = if edit_id.is_some() {
+                            t("notices.quick_not_editable")
+                        } else {
+                            t("notices.quick_inline_cannot_append")
+                        };
+                        if let Some(dialog) = self.quick_dialog.as_mut() {
+                            dialog.busy = false;
+                            dialog.error = Some(msg.clone());
+                        }
+                        self.notice_warning(msg);
+                    }
+                    Some(updated) => {
+                        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+                            let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
+                            self.track(rid, Pending::QuickCommandSave { profile_id, command_id });
+                        } else {
+                            let msg = t("notices.core_offline_save_quick");
+                            if let Some(dialog) = self.quick_dialog.as_mut() {
+                                dialog.busy = false;
+                                dialog.error = Some(msg.clone());
+                            }
+                            self.notice_error(msg);
+                        }
+                    }
                 }
             }
             _ => {
-                if self.active_profile_id().as_deref() == Some(doc_id.as_str())
-                    || self.profiles.selected.as_deref() == Some(doc_id.as_str())
-                {
+                let target = self.active_profile_id().or_else(|| self.profiles.selected.clone());
+                if target.as_deref() == Some(doc_id.as_str()) {
                     self.apply_meta_for_profile(&doc_id);
                 }
                 self.rebuild_picker_items();
@@ -3681,6 +4013,18 @@ impl GuiApp {
                 }
             }
             Pending::QuickCommandSave { profile_id, command_id } => {
+                if self
+                    .quick_dialog
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.profile_id == profile_id)
+                {
+                    self.quick_dialog = None;
+                    self.pending_focus = Some(if self.bottom_bar_visible() {
+                        FocusTarget::Command
+                    } else {
+                        FocusTarget::Terminal
+                    });
+                }
                 let rid = self.ipc.profile_read(&profile_id);
                 self.track(rid, Pending::ProfileMeta { id: profile_id.clone() });
                 let rid = self.ipc.profile_list();

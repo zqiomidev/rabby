@@ -585,6 +585,7 @@ impl Render for GuiApp {
         let bottom_menu = self.render_bottom_menu(cx);
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
+        let quick_dialog = self.render_quick_dialog_overlay(cx);
         let root_focus = self.root_focus.clone();
 
         // Right main column: terminal body + floating command-bar card +
@@ -639,6 +640,6 @@ impl Render for GuiApp {
                 .track_focus(&handle)
                 .capture_key_down(cx.listener(GuiApp::on_global_key_down));
         }
-        root.children(picker).children(menu).children(bottom_menu).children(term_menu).children(notice)
+        root.children(picker).children(menu).children(bottom_menu).children(term_menu).children(notice).children(quick_dialog)
     }
 }

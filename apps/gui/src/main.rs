@@ -27,10 +27,17 @@ mod tests {
         assert!(main_panel.contains("flex_col"));
         assert!(bottom.contains("flex_col"));
         assert!(bottom.contains("QUICK_COMMANDS_ROW_HEIGHT"));
-        assert!(bottom.contains("input_box_h"));
-        assert!(bottom.contains("command input block"));
+        assert!(bottom.contains("render_quick_dialog_overlay"));
         assert!(bottom.contains("bottom-resizer"));
         assert!(bottom.contains("quick-add"));
+        // Single panel with two stacked regions: no nested input box, no send
+        // button, no persistent hint strip.
+        assert!(!bottom.contains("send-button"));
+        assert!(!bottom.contains("hints_row"));
+        assert!(!bottom.contains("input_box_h"));
+        assert!(app.contains("open_quick_add_dialog"));
+        assert!(app.contains("open_quick_edit_dialog"));
+        assert!(app.contains("builtin_quick_commands"));
         // Sidebar supports drag-resize 180–480 and can be hidden from top bar.
         let sidebar = include_str!("gpu_app/sidebar.rs");
         assert!(sidebar.contains("sidebar-resizer"));
@@ -193,17 +200,15 @@ mod tests {
         assert!(sidebar.contains("profile_icons"));
         assert!(editor_view.contains("text_size(px(14.5))"));
         assert!(editor_view.contains("w(px(252.))"));
-        for hint in [
-            "bottom.hint_prev",
-            "bottom.hint_next",
-            "bottom.hint_send",
-            "bottom.hint_close",
-            "\"Enter\"",
-            "Esc",
-        ] {
-            assert!(bottom.contains(hint), "missing bottom-bar hint {hint}");
+        // No visible shortcut/hint strip in the command bar; Enter/Shift+Enter
+        // behavior lives in the textarea handler, not as text in the UI.
+        for forbidden in ["bottom.hint_prev", "bottom.hint_next", "bottom.hint_send", "bottom.hint_close", "send-button"] {
+            assert!(!bottom.contains(forbidden), "unexpected bottom-bar hint {forbidden}");
         }
         assert!(bottom.contains("key_context(\"CommandBar\")"));
+        assert!(bottom.contains("quick-dialog-name"));
+        assert!(bottom.contains("quick-dialog-command"));
+        assert!(bottom.contains("quick-dialog-save"));
         assert!(app.contains("sync_open_profiles"));
         assert!(app.contains("open_profiles"));
     }
