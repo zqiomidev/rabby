@@ -28,7 +28,7 @@
 | `bash scripts/e2e/run-plugin-e2e.sh` | 通过：20 checks（含注释保留断言） |
 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -BinDir D:/Workplace/Codes/.cargo-target/debug` | 通过：75 checks（真实窗口/键盘鼠标/IPC/PTY；无侧边栏/编辑器、选择器无模板单击连接、打开文件夹/外部编辑热加载、紧凑 toast 自动消失、底部 dock 按会话显隐、自动检测 Profile、Alt+1/2、重启恢复；截图 `target/gui-e2e`） |
 | 资源基线（`scripts/perf/RESOURCE-BASELINE.md`） | debug/release CPU/内存/多会话/1M 行/Release 体积基线已记录 |
-| Release 体积（`docs/19-release-size-optimization.md`） | `cgu=1 + lto=fat` + 拆分构建：core 14,277,632 / cli 10,514,944 / mcp-server 9,746,432 / gui 17,529,344 字节 |
+| Release 体积（`docs/19-release-size-optimization.md`） | `cgu=1 + lto=fat`；合并后 master `cargo build --release --workspace` 实测 core 14,726,656 / cli 11,082,752 / mcp-server 10,192,384 / gui 15,784,960 字节（拆分打包可进一步避免 feature 统一开销） |
 | 真实 WSL sshd / telnetd（此前轮次实测） | 通过：private_key/password/keyboard-interactive/known_hosts/转发/重连；telnetd 登录/交互/快照 |
 
 ## 未完成事项优先级排序（2026-12-24）
