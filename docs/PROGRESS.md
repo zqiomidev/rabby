@@ -8,26 +8,27 @@
 | 项 | 值 |
 | --- | --- |
 | 更新时间 | 2026-12-25 |
-| 分支 / 提交 | `master` 本地（未推送；按用户约束未经明确指示不 push）：已线性合入 `feat/bottom-bar`、`feat/p2-remaining`（scrollback + 资源基线）、`feat/p2-sdk`（SDK Phase 0/1）、`feat/p2-plugin`（插件/Hook v1）与 tmux 风格界面重构；所有 worktree 槽位（`../terminal-wt-1/2/3`）保留空闲 |
-| 本轮状态 | tmux 风格界面（移除独立会话顶部工具栏，底部 26px 分段状态栏整合会话块/连接目标/速率/重连/录制；平铺命令 dock 默认 108px、等宽 `[chip]` 快速命令、`❯` 输入区）；SDK Phase 0/1；插件 Manifest/Host、`session.read`、观察型 Hook v1 与 GUI 状态栏「更多」插件动作；scrollback 恢复与资源/Release 体积基线 |
-| 测试状态 | 非 GUI 全量测试通过（core 46 passed/7 ignored、plugin 26、SDK 17 等）；GUI 69+3（非 GPU）/78+4（GPU）；core e2e 244 断言、MCP e2e 21、SDK e2e 14、插件 e2e 19、GUI 实机 e2e 71 检查通过；资源基线见 `scripts/perf/RESOURCE-BASELINE.md` |
-| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`，禁止反复新建/删除）；短命分支合并到主分支采用线性合并（rebase/cherry-pick，不产生 merge commit） |
+| 分支 / 提交 | `master` 本地（未推送；按用户约束未经明确指示不 push）：已线性合入 `feat/data-layout-yaml`、`feat/ui-simplify`、`feat/auto-detect`、`feat/size-mcp-research` 等全部并行分支；worktree 槽位 `../terminal-wt-1/2/3/4` 保留空闲 |
+| 本轮状态 | 便携数据目录（`crates/paths`：`data/{profiles,logs,state,plugins}` + 回退/迁移）；全部用户可见 YAML man 风格注释与保存保留；GUI 移除侧边栏与内置编辑器、Profile 选择器唯一入口 + 打开文件夹/外部编辑器（`app.editor`）、紧凑自动消失 toast 与冗余提示清理；Tabby 式自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口只读 auto Profile）；release `cgu=1 + lto=fat` 体积优化；MCP 插件化与编辑器选型调研文档 |
+| 测试状态 | 非 GUI 全量测试通过（core 47 passed/7 ignored、plugin 27、profile-detect 22、paths 12、profile-store 19、SDK 17 等）；GUI 76+3+5（非 GPU）/85+4+5（GPU）；core e2e 248 断言、MCP e2e 21、SDK e2e 14、插件 e2e 20、GUI 实机 e2e 75 检查通过；资源基线见 `scripts/perf/RESOURCE-BASELINE.md`；release 体积见 `docs/19-release-size-optimization.md` |
+| 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1/2/3/4`，共享 target `D:/Workplace/Codes/.cargo-target`，禁止反复新建/删除）；短命分支合并到主分支采用线性合并（rebase/cherry-pick，不产生 merge commit） |
 
 ### 验证命令与当前结果
 
 | 命令 | 结果 |
 | --- | --- |
 | `cargo check --workspace --exclude dotterm-gui` | 通过 |
-| `cargo test --workspace --exclude dotterm-gui` | 全部通过（0 failed；`dotterm-core` 37 passed / 7 ignored） |
-| `cargo test -p dotterm-gui --no-default-features` | 69 + 3 通过（2 ignored） |
-| `cargo test -p dotterm-gui`（默认 `gpu`） | 78 + 4 通过（2 ignored） |
+| `cargo test --workspace --exclude dotterm-gui` | 全部通过（0 failed；core 47 passed / 7 ignored，plugin 27、profile-detect 22、paths 12、profile-store 19 等） |
+| `cargo test -p dotterm-gui --no-default-features` | lib 76 + main 3 + yaml_comments 5 通过（2 ignored） |
+| `cargo test -p dotterm-gui`（默认 `gpu`） | lib 85 + main 4 + yaml_comments 5 通过（2 ignored） |
 | `cargo check -p dotterm-gui` / `cargo build -p dotterm-gui` | 通过（无 warning） |
-| `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (244 assertions)` |
+| `bash scripts/e2e/run-core-e2e.sh` | 通过：`ALL E2E CHECKS PASSED (248 assertions)`（含数据目录断言） |
 | `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：21/21 |
-| `bash scripts/e2e/run-sdk-e2e.sh` | 通过：14 checks（握手/协商、`source=sdk`、会话输入输出、`core_unavailable` 不拉起 Core） |
-| `bash scripts/e2e/run-plugin-e2e.sh` | 通过：19 checks（validate/enable/disable/list、禁止权限、热启停与声明式贡献） |
-| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -BinDir D:/Workplace/Codes/.cargo-target/debug` | 通过：71 checks（真实窗口/键盘鼠标/IPC/PTY；底部 dock 默认隐藏且按会话切换、紧凑状态栏操作段、无角标输入框静态提示、快速命令添加/编辑弹窗、Alt+1/2 切标签、侧栏持久化与重启恢复；截图 `target/gui-e2e`） |
-| 资源基线（`scripts/perf/RESOURCE-BASELINE.md`） | 已完成 debug/release CPU/内存/多会话/1M 行/Release 体积基线（并行负载下吞吐数值仅作参考） |
+| `bash scripts/e2e/run-sdk-e2e.sh` | 通过：14 checks |
+| `bash scripts/e2e/run-plugin-e2e.sh` | 通过：20 checks（含注释保留断言） |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -BinDir D:/Workplace/Codes/.cargo-target/debug` | 通过：75 checks（真实窗口/键盘鼠标/IPC/PTY；无侧边栏/编辑器、选择器无模板单击连接、打开文件夹/外部编辑热加载、紧凑 toast 自动消失、底部 dock 按会话显隐、自动检测 Profile、Alt+1/2、重启恢复；截图 `target/gui-e2e`） |
+| 资源基线（`scripts/perf/RESOURCE-BASELINE.md`） | debug/release CPU/内存/多会话/1M 行/Release 体积基线已记录 |
+| Release 体积（`docs/19-release-size-optimization.md`） | `cgu=1 + lto=fat` + 拆分构建：core 14,277,632 / cli 10,514,944 / mcp-server 9,746,432 / gui 17,529,344 字节 |
 | 真实 WSL sshd / telnetd（此前轮次实测） | 通过：private_key/password/keyboard-interactive/known_hosts/转发/重连；telnetd 登录/交互/快照 |
 
 ## 未完成事项优先级排序（2026-12-24）
@@ -49,15 +50,17 @@
 4. **主题与图标个性化补全（已完成）**：Profile `icon`/`icon_color`/自定义 SVG 资源校验、主题 `icons` 调色板（`extends` 深合并）、内置语义图标覆盖、`appearance.opacity`/`padding` 接入；docs/09/docs/04 同步。
 5. **国际化（i18n）（已完成）**：接入 `rust-i18n`，嵌入 `zh-CN`/`en-US` 资源，`global.app.locale` > 系统 locale > zh-CN，Profile 热切换，GUI/菜单/通知/编辑器文档迁移，稳定错误码与缺失 key 测试；新增 docs/16-i18n.md。
 6. **GUI 体验收尾**：GUI scrollback 内容恢复、真实桌面/键鼠 e2e 稳定性、三平台/读屏人工复核（按环境分批）。
-   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮置于每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读；移除居中弹窗式连接提示条；优化播放/暂停图标并放大配置齿轮；i18n 分支同步加固 e2e 焦点重试；scrollback 历史查询/持久化恢复（`session.history`、`include_scrollback`、16 MiB 上限与控制字符剥离，已合入）；底部命令栏改为单面板双区域（轻量 chip 区 + 无框输入区，去发送按钮/键位提示条，Enter 发送/Shift+Enter 换行，内置两条快速命令，添加/编辑共用双字段弹窗，已合入）。
-   - 剩余：三平台/读屏人工复核（按环境分批）。
+   - 已完成：会话状态栏/重连/录制开关/悬浮底部栏/侧栏默认收起/标签去序号/Profile 去连接状态/终端右键菜单（`feat/gui-status-reconnect` 合入 master `ea2a81d`）；会话操作按钮置于每个终端顶部、窗口顶栏下方的会话工具栏右侧，底部状态栏只读；移除居中弹窗式连接提示条；优化播放/暂停图标并放大配置齿轮；i18n 分支同步加固 e2e 焦点重试；scrollback 历史查询/持久化恢复（`session.history`、`include_scrollback`、16 MiB 上限与控制字符剥离，已合入）；底部命令栏改为单面板双区域（轻量 chip 区 + 无框输入区，去发送按钮/键位提示条，Enter 发送/Shift+Enter 换行，内置两条快速命令，添加/编辑共用双字段弹窗，已合入）；tmux 风格底部 dock + 分段状态栏；**移除侧边栏与内置 YAML 编辑器**，Profile 选择器唯一入口（无模板、单击连接、打开文件夹、外部编辑器配置 `app.editor`）、紧凑自动消失 toast、冗余提示清理；自动检测本机 Shell/`~/.ssh/config`/WSL/串口只读 Profile；便携数据目录与全部用户可见 YAML man 风格注释；release 体积优化（`cgu=1 + lto=fat`）。
+   - 剩余：三平台/读屏人工复核（按环境分批）；编辑器后续可选 `dotterm-gui --editor <profile>`（docs/18 调研）。
 
 ### P2：功能扩展与工程完善
 
 7. **外部 SDK / 插件 / Hook**：按 `docs/15-plugin-sdk.md` 分阶段实现；2026-12-25 拍板 v1 精选插件能力面（§6.4）：声明式工具栏/动作注册、终端数据只读读取（`session.read`）、批量 `terminal.output` 订阅（默认关闭）、观察型 Hook、声明式数据贡献、权限门控（未声明拒绝、密钥硬禁止、不开放任意 GUI/DOM 与连接适配器扩展）。
    - 已完成：Phase 0（协议兼容性加固：`ClientSource::Sdk/Plugin`、能力协商 `system.negotiate`、未知字段/事件/错误码容错、宽松 IPC 解码与兼容夹具）与 Phase 1（`dotterm-sdk` 外部 SDK、事件订阅、示例与 SDK e2e 14 checks）已线性合入 master。
-   - 已完成（v1）：Phase 2/3（`crates/plugin` Manifest/诊断/权限/发现/外部进程 Host、`global.yaml` `plugins` 授权、`plugin.hello/list/status/action`、`session.read` 有界只读、`hooks.subscribe` 观察型 Hook、权限强制与审计、CLI 插件命令、GUI 状态栏「更多」插件动作；插件 e2e 19 checks）已线性合入 master；后续增量（`command.before/after` 等事件、多语言 SDK 绑定、插件签名/分发）见 docs/15 已知限制。
+   - 已完成（v1）：Phase 2/3（`crates/plugin` Manifest/诊断/权限/发现/外部进程 Host、`global.yaml` `plugins` 授权、`plugin.hello/list/status/action`、`session.read` 有界只读、`hooks.subscribe` 观察型 Hook、权限强制与审计、CLI 插件命令、GUI 状态栏「更多」插件动作；插件 e2e 20 checks）已线性合入 master；后续增量（`command.before/after` 等事件、多语言 SDK 绑定、插件签名/分发）见 docs/15 已知限制。
+   - 调研结论（docs/17）：MCP Server 不应/不能做成 Core 插件，也不应基于 `dotterm-sdk` 重写；MCP 与 SDK 统一复用 `core-client`；CLI/GUI 不适合插件化；后续补 SDK plugin/hooks API、视需要决定是否安装 `dotterm-mcp-server.exe`。
 8. **CLI/MCP 与连接增强**：MCP 流式通知/Resources（后续）、SSH `cwd` 无回显、SOCKS5 认证、GUI OTP 独立挑战、`app_log` 独立日志视图。
+   - 本轮已完成：便携数据目录（`crates/paths`、`DOTTERM_DATA_DIR`/`data/`/用户目录回退/旧配置复制迁移）；全部用户可见 YAML man 注释与保存保留；自动检测 Profile（`crates/profile-detect`，Shell/SSH config/WSL/串口，只读+5s TTL+用户覆盖）；release 体积优化（core/cli/mcp/gui 约 14.3/10.5/9.7/17.5 MB）；外部编辑器配置与打开文件夹（`app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认）；轻量编辑器选型调研（docs/18：短期外部编辑器，中期可选复用 GPUI 做 `dotterm-gui --editor`）。
 9. **真实设备/环境矩阵**：Windows ssh-agent/Pageant、Serial 热拔出、Telnet 设备兼容矩阵。
 
 ### P3：暂缓/后续
@@ -71,31 +74,32 @@
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| `docs/00`–`15` | ✅ | 设计文档定稿；`docs/08` 已补全 14 个 MCP 工具接口/焦点规则/编辑流程/错误码/调用串示例；`docs/15` 为 SDK/插件/Hook 设计草案 |
-| 根 `Cargo.toml` | ✅ | 工作区含 `apps/core`、`apps/cli`、`apps/gui`、`apps/mcp-server`；子 crate 继承元信息 |
-| `crates/protocol` | ✅ | 新增 `session.focus` 请求/响应（`SessionFocus`）；历史 MCP DTO 保留反序列化但 Core 返回 `unsupported_capability`；8 测试通过 |
-| `crates/ipc` | ✅ | 长度前缀 JSON IPC、阻塞/异步连接与事件读取；9 测试通过 |
-| `crates/profile` | ✅ | canonical operations 14 个（新增 `session.focus`）；Profile 解析容忍 UTF-8 BOM 且 Span 行列对齐；`AuthMethod`/known_hosts/ProxyJump/转发/2FA 模型；50 测试通过 |
-| `crates/profile-store` | ✅ | YAML-only 发现/校验/热更新/原子保存/冲突/extends 深合并；8 测试通过 |
-| `crates/secrets` | ✅ | keyring 原生持久后端（Windows Credential Manager / macOS Keychain / Linux Secret Service）+ 串行 blocking worker + 拒绝 mock 内存后端；`secret://` 明文不回显 |
-| `crates/terminal-model` / `crates/session` | ✅ | 基线/样式表；`runtime.reconnect` 重连、`runtime.restore` 持久化基础；Supervisor 聚焦会话（`Target::Active` 优先聚焦会话，关闭自动回退/清空）；34 测试通过 |
-| `crates/adapter-pty` | ✅ | 本地 PTY（ConPTY/forkpty）+ Windows Job Object `KILL_ON_JOB_CLOSE`；10 测试通过 |
-| `crates/adapter-ssh` | ✅ | ProxyJump、Local/Remote/Dynamic(SOCKS5 CONNECT) 转发、`@cert-authority` 主机证书校验、多轮 keyboard-interactive、传输重连、`ask` 确认详情；42 单测 + 真实 WSL sshd 实测；剩余环境受限项见「已知问题」 |
-| `crates/adapter-serial` | 🟡 | `tokio-serial` 5.5.0；配置/行结束/UTF-8 lossy/幂等 close + 重连；12 单测；COM3 ESP8266EX 实测通过；热拔出未实测 |
-| `crates/adapter-telnet` | 🟡 | 受控 Tokio TCP Telnet 子集（IAC/NAWS/TTYPE/NVT、畸形包防护、缓冲上限）+ 重连；20 单测 + 真实 WSL `inetutils-telnetd` 登录/交互；无真实设备矩阵 |
-| `apps/mcp-server` | ✅ | `rmcp` 3.17 Server：stdio + Streamable HTTP（loopback + Bearer Token）、工具权限 allow/deny/default/硬禁止密钥、14 工具（新增 `session_focus`）、固定 `source=mcp`、结构化错误；26 单测 + 20 e2e |
-| `crates/mcp` / `apps/mcp-client` | ✅ | 旧 MCP Client 线已彻底删除，不再存在 |
-| `apps/core` | ✅ | 组合根：Local PTY / SSH / WSL / Serial / Telnet；聚焦会话状态与 `session.focus` RPC；重连、`runtime.restore`、优雅退出 `close_all`；34 测试（29 通过 + 5 环境 ignored）+ 双 IPC 客户端集成 + 生命周期验证 |
-| `apps/cli` | ✅ | 全量核心命令（含 `session focus`、`session list` 返回 `focused_session_id`、secret/wait/stream/watch/attach/import/migrate/mcp）；15 单测 + core e2e 192 断言 |
-| `scripts/e2e` / `scripts/runtime` | ✅ | core e2e 192 断言、MCP e2e 20 项、GUI 实机 e2e 50 检查；新增 `run-gui-e2e.ps1` 与一键 `run-all-e2e.sh`；runtime 的 WSL 重连/压测/Windows 生命周期已验证 |
-| `apps/gui`（非 gpu 部分） | ✅ | 真实 IPC（cancel-safe 解帧）+ terminal_layout/style/keymap/workspace_config/editor_logic/profile_icons 等纯逻辑；58（非 GPU 构建）/59（GPU 构建）测试通过 |
-| `apps/gui`（gpu 界面） | ✅ | Tabby 无边框界面、彩色 Shell 徽标、默认终端 + 快速选择器、彩色图标、编辑器放大字号/缩进、底栏主列布局与内嵌键位提示、IME/宽字符光标对齐、会话记录与重启恢复；真实窗口 e2e 50 检查通过；剩余：分屏（暂缓）、scrollback 恢复、三平台/读屏人工复核 |
+| `docs/00`–`19` | ✅ | 设计文档与调研（docs/15 SDK/插件/Hook 已实现 v1；docs/16 i18n；docs/17 MCP 插件化/SDK 调研；docs/18 编辑器选型；docs/19 release 体积）；docs/04 含自动检测 Profile 规范 |
+| 根 `Cargo.toml` | ✅ | 工作区含 `apps/core`、`apps/cli`、`apps/gui`、`apps/mcp-server` 与 20 个 crates；共享 target 配置；release `cgu=1 + lto=fat` |
+| `crates/protocol` | ✅ | `session.focus`/`session.history`/`ClientSource::Sdk/Plugin`/`system.negotiate`/插件与 Hook 消息；`ProfileSummary.auto` additive 字段；兼容性夹具 |
+| `crates/ipc` | ✅ | 长度前缀 JSON IPC + 宽松解码（`LenientFrame`）；17+2 测试通过 |
+| `crates/profile` | ✅ | YAML-only、BOM 容错、`app.editor` 字段；Auth/known_hosts/ProxyJump/转发/2FA；56 测试通过 |
+| `crates/profile-store` | ✅ | YAML-only 发现/校验/热更新/原子保存/冲突/extends；自动检测 Profile 合并（`ProfileScope::Auto`、5s TTL、覆盖/只读）；man 注释模板；19 测试通过 |
+| `crates/paths` | ✅ | 统一数据根解析（`DOTTERM_DATA_DIR` > 可写 `data/` > 用户目录回退；开发态检测）；12 测试通过 |
+| `crates/profile-detect` | ✅ | 本机 Shell / `~/.ssh/config` / WSL / 串口自动检测（只读、安全、超时/缓存）；22 测试通过 |
+| `crates/secrets` | ✅ | keyring 原生持久后端 + 串行 blocking worker + 拒绝 mock 内存后端；`secret://` 明文不回显 |
+| `crates/terminal-model` / `crates/session` | ✅ | 基线/样式表；`runtime.reconnect`、`runtime.restore` + scrollback；Supervisor 聚焦；39 测试通过 |
+| `crates/plugin` / `crates/sdk` | ✅ | 插件 Manifest/权限/Host 与观察型 Hook v1；SDK Phase 0/1（ops/events/error/示例）；均含集成测试与 e2e |
+| `crates/adapter-pty` / `serial` / `ssh` / `telnet` / `wsl` | ✅/🟡 | PTY/SSH/WSL 完整；Serial/Telnet 真实设备矩阵待补（COM3/WSL telnetd 已验） |
+| `apps/mcp-server` | ✅ | 16 工具、stdio + Streamable HTTP、Bearer Token、权限/硬禁止密钥、`source=mcp`；27 单测 + 21 e2e |
+| `apps/core` | ✅ | 组合根（Local/SSH/WSL/Serial/Telnet/插件/Hook/自动检测/数据目录）；47 passed / 7 ignored；core e2e 248 断言 |
+| `apps/cli` | ✅ | 全量命令 + `mcp` 单命令 + `plugin list/validate/enable/disable`；16 单测 + core e2e 248 断言 |
+| `scripts/e2e` / `scripts/runtime` / `packaging` | ✅ | core e2e 248、MCP 21、SDK 14、插件 20、GUI 实机 75；runtime/packaging 适配数据目录与共享 target、release 拆分构建 |
+| `apps/gui` | ✅ | 无侧边栏/内置编辑器；顶部 Profile 选择器唯一入口（无模板、打开文件夹、外部编辑器 `app.editor`、右键编辑/设为默认）；tmux 风格 dock + 分段状态栏；紧凑自动消失 toast；自动检测 Profile 接入；76+3+5（非 GPU）/85+4+5（GPU）测试、GUI e2e 75 checks |
 
 ### 已知问题 / 待办（环境/范围限制）
 
 - **环境受限的实机项**：Windows ssh-agent/Pageant（服务 Disabled、无权限启动；mock agent 单测覆盖）；Serial 热拔出实测；Telnet 真实设备兼容矩阵；三平台（macOS/Linux）实机验证；真实 GPU 桌面帧率复核与读屏软件人工复核。
-- **功能增强/暂缓**：终端分屏（暂缓）；GUI Workspace scrollback 内容恢复（布局已支持）；GUI 多因子 OTP 独立挑战交互；`app_log` 独立日志视图（匹配引擎已就绪）；SSH `cwd` 仍 `cd --`（无便携无回显方案）；SOCKS5 CONNECT 无认证。
-- **后续个性化/扩展待办（用户拍板）**：外部 SDK + 插件 + Hook 事件体系（后续处理）；主题/图标可定制完善（Profile `icon`/`icon_color`、主题 `icons` 调色板、自定义图标包、`appearance.opacity/padding` GUI 接入），排在当前 GUI/性能并行任务合并后的下一轮补全。
+- **功能增强/暂缓**：终端分屏（暂缓）；GUI 多因子 OTP 独立挑战交互；`app_log` 独立日志视图（匹配引擎已就绪）；SSH `cwd` 仍 `cd --`（无便携无回显方案）；SOCKS5 CONNECT 无认证；MCP 流式通知/Resources。
+- **自动检测已知限制**（docs/04 §6.7）：`Include` 仅支持简单 `*`/`?` 通配；`Match` 块忽略；`ProxyJump` 仅映射配置内其他别名；`%u` 等 token 未展开；WSL 发行版名仅 ASCII；`extends` auto id 未纳入 `known_ids`；auto 条目 revision 固定 1、无 `profile.changed` 事件（5 秒 TTL）。
+- **编辑器与外部工具（docs/18）**：内置编辑器/侧边栏已移除；外部编辑 `global.yaml app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认；外部编辑器绕过了乐观锁/实时诊断，依赖 Core 校验/watch 与 CLI `profile validate`；短期不引入 WebView/CodeMirror 新编辑器栈；中期可选 `dotterm-gui --editor <profile>`。
+- **MCP/插件边界（docs/17）**：MCP Server 保持独立入口（stdio/HTTP）并复用 `core-client`，不改为 Core 插件、也不基于 SDK 重写；插件 v1 不开放 Profile/会话生命周期管理；后续补 SDK `plugin`/`hooks` API，安装版目前不含 `dotterm-mcp-server.exe`。
+- **已知构建/数据注意**：共享 target（`.cargo-target`）下多 worktree 并行构建可能互相覆盖/锁等待，合并后已 `cargo clean` 并重建验证；便携 `data/` 布局仅在安装根可写或 `.portable`/`DOTTERM_PORTABLE=1` 时启用，只读安装目录自动回退用户目录；旧 `~/.config/dotterm` 仅复制迁移不删除。
 - **GUI 实机 e2e 环境依赖**：Windows 桌面交互会话；脚本会临时将 GUI 置顶、关闭测试窗口并恢复/释放临时 Core；截图输出到 `target/gui-e2e`。测试主机若被中文 IME 占用，脚本会临时对测试窗口解除 IME 绑定（不改系统输入法）。
 - **测试环境**：WSL `Ubuntu-24.04` 的 sshd（2222）/ telnetd（2323）为临时启动，WSL 重启后需重新按 `scripts/runtime/wsl-test-env.sh` 启动。
 

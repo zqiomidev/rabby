@@ -25,11 +25,11 @@
 - **简洁第一：能少一个控件就少一个**；默认只保留主流程必需控件，次要操作放右键/下拉/更多菜单、hover 或快捷键。
 - **去掉大量小字**：默认 UI 文本 ≥13px；12px 仅限确有必要；不得用 10–11px 装饰小字堆叠信息。
 - **图标 + 正常字号文字**交互；图标带 tooltip/可访问名称。
-- **禁止在界面文字中显示快捷键串**（按钮、占位符、状态栏、空状态、侧栏、速查条都不行）；只放 tooltip/菜单/帮助。
+- **禁止在界面文字中显示快捷键串**（按钮、占位符、状态栏、空状态、侧栏、速查条都不行）；只放 tooltip/菜单/帮助。例外：底部命令输入框允许静态提示“输入命令，回车发送，Shift+Enter 换行”。
 - **禁止重复信息/重复入口**：同一 Profile/状态/按钮只出现一次；删除装饰性微标签、计数、英文标语、类型双层徽标、`valid` 小字、底部快捷键速查、重复主题名/Core 状态等。
 - **非必要信息不显示**：完整路径/ID/技术字段默认隐藏或放 tooltip/展开面板；空状态只留图标 + 短标题 + 最多 1–2 个主操作。
-- 侧边栏与底部命令栏支持拖拽调整大小并持久化到 `global.yaml` `workspace`；**底部命令栏必须支持隐藏/折叠**并持久化 `workspace.bottom_bar_hidden`。
-- GUI 必须保留：Profile 侧栏、Profile 编辑器（YAML 高亮/行号/折叠/大纲/诊断/补全/Hover/格式化/保存冲突/secret 引用/保存并连接）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能。**分屏暂缓**。
+- 底部命令 dock 支持拖拽调整高度并持久化到 `global.yaml` `workspace.bottom_bar_height`；**默认隐藏，显隐状态跟随当前会话**（每个会话独立记住，`workspace.bottom_bar_hidden` 不再作为显隐来源）。
+- GUI 必须保留：顶部标签栏与 **Profile 选择器（唯一连接/管理入口，含打开 Profile 文件夹、外部编辑器打开、右键设为默认/编辑文件）**、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、外部编辑器配置（`global.yaml` `app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast。**侧边栏与内置 YAML 编辑器已按用户决定移除**；Profile 通过外部编辑器/CLI 模板/`profile validate` 维护，不再内置编辑器。**分屏暂缓**。
 - 界面只展示 YAML（不再有 TOML 徽标/模板/高亮分支）。
 
 ## 4. 文档与进度
@@ -37,13 +37,13 @@
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 关键规范：`docs/02-architecture.md`（架构/通信）、`docs/03-ui-design.md`（UI 硬性规则）、`docs/04-profile-spec.md`（YAML Profile）、`docs/08-mcp-server.md`（MCP Server）、`docs/13-logging.md`（日志，低优先级）、`docs/14-naming-and-packaging.md`（Dotterm 命名/安装布局）。
-- 开发产物：`target/debug/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`、`dotterm-mcp-server.exe`；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/14-naming-and-packaging.md`。
+- 关键规范：`docs/02-architecture.md`（架构/通信）、`docs/03-ui-design.md`（UI 硬性规则）、`docs/04-profile-spec.md`（YAML Profile）、`docs/08-mcp-server.md`（MCP Server）、`docs/13-logging.md`（日志，低优先级）、`docs/14-naming-and-packaging.md`（Dotterm 命名/安装布局）、`docs/15-plugin-sdk.md`（SDK/插件/Hook）、`docs/17-mcp-plugin-sdk-research.md`、`docs/18-editor-options-research.md`、`docs/19-release-size-optimization.md`。
+- 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`、`dotterm-mcp-server.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/14-naming-and-packaging.md`。
 
 ## 5. 开发流程（并行 Agent）
 
 - 在独立 git worktree/分支工作；开始前先核对自己的文件所有权，**不要修改其他并行任务正在改的目录**。
-- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3` 为三个固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`），目录与 `target/` 缓存保留以节省磁盘和编译时间；不要反复 `git worktree add/remove`。
+- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`、`../terminal-wt-4` 为固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`）；各 worktree 的 `.cargo/config.toml` 指向共享 target `D:/Workplace/Codes/.cargo-target`，不要反复 `git worktree add/remove`。
 - 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
 - 禁止在功能分支修改 `docs/PROGRESS.md` 或 `CHANGELOG.md`，统一由主智能体合并后更新。
 - 提交前必须自测并贴出真实结果；不要伪造测试或 UI 验证。提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。

@@ -2,6 +2,16 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-25（便携数据目录、YAML 注释、GUI 精简、自动检测与 release 体积优化）
+
+- **便携数据目录**（`c2d6224`）：新增 `crates/paths`（`dotterm-paths`），统一解析 `<data-root>/{profiles,logs,state,plugins}`；优先级 `DOTTERM_DATA_DIR` > 可写安装目录 `data/`（支持 `.portable`/`DOTTERM_PORTABLE`，安装根为 GUI exe 目录或 `bin/dotterm.exe` 的父级）> 用户数据目录回退（Windows `%LOCALAPPDATA%\dotterm`、macOS Application Support、Linux XDG）；开发态/共享 target 自动使用用户目录；旧 `~/.config/dotterm/{profiles,plugins}` 复制迁移不删原文件；Core/CLI/GUI/Logging/ProfileStore/Plugin 接入；e2e/runtime/packaging 脚本适配共享 target 与数据根；新增 4 项 core e2e 数据目录断言。
+- **全部用户可见 YAML 加 man 风格注释**：local/ssh/wsl/telnet/serial 连接模板、`global.yaml`、内置主题、示例插件均加入中文头部说明/最小必填/字段注释/安全提醒；修复 `profile import --id`、`profile migrate`、`plugin enable/disable`、GUI global workspace/theme patch 以保留已有注释；补 `save`/patch/模板校验/防漂移测试（`apps/gui/tests/yaml_comments.rs` 等）。
+- **GUI 精简与提示改造**（`5189a5d`）：按用户决定删除侧边栏与内置 YAML 编辑器（保留纯模板/解析逻辑）；顶部 Profile 选择器成为唯一入口，移除 Built-in 模板分组、仅显示可连接 Profile、单击即连接；底部新增“打开文件夹”，右键可外部编辑 Profile；顶栏齿轮用外部编辑器打开 `global.yaml`；外部编辑器配置优先级 `global.yaml app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认打开方式（支持 `{path}` 占位/引号参数/`.cmd/.bat`）；toast 改为紧凑单行（34px、最大宽 340、省略+tooltip、信息/成功 2s、警告 4s、错误保留手动关闭，generation 防旧定时器误清）；删除“已回到终端底部”、复制/粘贴成功、专注模式等冗余提示；GUI 实机 e2e 扩至 75 checks（含 toast 自动消失、无模板选择器、外部编辑器/热加载、打开文件夹）。
+- **Tabby 式内置自动检测**（`8d82be2`、`91ff1a1`）：新增 `crates/profile-detect`，动态发现本机 Shell（Windows PowerShell/cmd 等）、`~/.ssh/config` 主机（多别名/HostName/User/Port/IdentityFile/ProxyJump/Include，跳过通配 Host，不读取私钥内容）、WSL 发行版（UTF-16LE 解析，过滤 docker-desktop）、串口（Windows SERIALCOMM+SetupAPI 友好名、Linux ttyUSB/ttyACM、macOS cu.*）；自动 Profile 只读不写盘（`ProfileSummary.auto: true`、`profile.read` 合成 YAML、`profile.save` 返回 `builtin_read_only`、用户同 id 覆盖自动项）、5 秒 TTL 缓存、检测失败静默降级；实测检测到 WSL Ubuntu-24.04、COM1、cmd/powershell 及临时 `.ssh/config` 主机；新增 22 项检测单测与 core auto list/read/open/save 测试。
+- **Release 体积优化**（`a7a21f6`、`9fb22a2`）：`[profile.release]` 启用 `codegen-units = 1` + `lto = "fat"`（实测 `strip` 在 MSVC 无 exe 收益、`opt-level=s/z` 体积大但未做性能基准、`panic=abort` 破坏 secrets `catch_unwind` 不采纳）；打包脚本拆分为 core/cli 与 gui 两次 release 构建避免 GUI feature 统一污染；最终 release 体积 core **14,277,632**、cli **10,514,944**、mcp-server **9,746,432**、gui **17,529,344** 字节（非 GUI 合计较基线 -18.82%）；详表见 `docs/19-release-size-optimization.md`。
+- **调研文档**：`docs/17-mcp-plugin-sdk-research.md`（结论：MCP Server 不应/不能做成 Core 插件、也不应基于 SDK 重写，二者统一复用 `core-client`；CLI/GUI 不适合插件化；建议固化 MCP 来源与权限，后续补 SDK plugin/hooks API）；`docs/18-editor-options-research.md`（短期采用配置化外部编辑器；不引入 WebView/CodeMirror 等新编辑器栈；中期可选复用 GPUI 做 `dotterm-gui --editor <profile>`）。
+- **验证**：非 GUI workspace 测试全部通过（core 47 passed/7 ignored、plugin 27、profile-detect 22、paths 12、profile-store 19、SDK 17 等）；GUI 76+3+5（非 GPU）/85+4+5（GPU）；core e2e 248 断言、MCP e2e 21、SDK e2e 14、插件 e2e 20、GUI 实机 e2e 75 checks 通过；本地提交未推送（按用户要求仅本地保留）。
+
 ### 2026-12-25（底部命令栏重构、scrollback 恢复、资源基线与 SDK Phase 0/1）
 
 - **底部命令栏重构**（`464408b`）：单个悬浮卡片内分上下两个区域——上方轻量快速命令 chip 区（无逐个边框；Profile 未定义时显示内置 `ipconfig`/`ip addr` 与 `hostname`），下方 `❯` + 无框多行输入区；移除发送按钮、输入框独立边框与常驻键位提示条；`Enter` 发送、`Shift+Enter` 换行。新增“添加/编辑快速命令”共用双字段对话框（名称 + 命令内容），`+` 打开添加、右键 chip 打开编辑，保存经 Core `profile.read`→修改 YAML→`profile.save` 写回当前 Profile；修复 `profile_meta` 刷新时误用侧栏选中 Profile 导致快速命令 chips 丢失/回退内置项的问题；新增 `update_quick_command_yaml` 与单测；GUI 实机 e2e 增加增改弹窗与内置/编辑发送检查（67 checks 通过）。
