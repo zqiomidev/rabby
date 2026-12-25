@@ -236,14 +236,20 @@ impl Terminal {
     /// in the response.
     pub fn history_snapshot(&mut self, max_lines: usize) -> TerminalHistory {
         let total = self.history_size();
-        let take = if max_lines == 0 { total } else { max_lines.min(total) };
+        // `LineDelta::row` is a u16 order index; never return more rows than
+        // can be addressed unambiguously (older lines are dropped first).
+        let row_cap = u16::MAX as usize + 1;
+        let mut take = if max_lines == 0 { total } else { max_lines.min(total) };
+        if take > row_cap {
+            take = row_cap;
+        }
         let start = total - take;
         let cols = self.cols() as usize;
         let mut lines = Vec::with_capacity(take);
         for (idx, line_idx) in (-(total as i32)..0).skip(start).enumerate() {
             let runs = self.runs_for_grid_line(line_idx, 0, cols);
             lines.push(LineDelta {
-                row: idx.min(u16::MAX as usize) as u16,
+                row: idx as u16,
                 runs,
             });
         }
@@ -843,5 +849,19 @@ mod tests {
         let (restored_text, _) = restored.scrollback_text(0, 1024 * 1024);
         assert!(restored_text.contains("restore-line-0"), "{restored_text}");
         assert!(restored_text.contains("restore-line-19"), "{restored_text}");
+    }
+
+    #[test]
+    fn scrollback_text_byte_cap_keeps_valid_utf8_boundary() {
+        let mut terminal = Terminal::with_history("s", 20, 4, 100);
+        for i in 0..10 {
+            terminal.feed(format!("中文行-{i}\r\n").as_bytes());
+        }
+        for cap in [1usize, 2, 3, 5, 7, 11, 16, 31] {
+            let (text, truncated) = terminal.scrollback_text(0, cap);
+            assert!(truncated, "cap {cap} must mark truncation");
+            assert!(text.len() <= cap, "cap {cap} exceeded: {} bytes", text.len());
+            assert!(std::str::from_utf8(text.as_bytes()).is_ok(), "cap {cap} broke UTF-8");
+        }
     }
 }

@@ -1,13 +1,13 @@
 //! Conservative runtime-state persistence foundation for session / workspace
 //! recovery (docs/04 §10 `runtime.restore`, docs/11 §5 phase 3).
 //!
-//! Scope boundary: the docs do not yet pin down a complete restore/scrollback
-//! re-injection contract, so this module only persists session metadata and the
-//! active session-id list as one atomically-replaced JSON file. Workspace layout
+//! Scope boundary: this module persists session metadata and the active
+//! session-id list as one atomically-replaced JSON file. Workspace layout
 //! itself stays in `global.yaml` and remains GUI-owned (docs/02 §7); Core never
-//! interprets or writes layout there. Scrollback content is not persisted or
-//! re-injected; `runtime.restore.include_scrollback` / `max_scrollback_mb` are
-//! honored by callers as opt-in flags only (Core leaves them untouched).
+//! interprets or writes layout there. Opt-in scrollback persistence
+//! (`runtime.restore.include_scrollback`) is stored as bounded plain text
+//! (no style table, no control sequences) on each session entry; Core captures
+//! it only on graceful shutdown and re-injects it when restoring the session.
 
 use std::{
     fs::{self, File},

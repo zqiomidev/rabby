@@ -2627,15 +2627,15 @@ impl GuiApp {
         let mut applied = false;
         let mut need_history = false;
         if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
-            // Preserve local scrollback across reconnect/resizes: the new grid
-            // starts with the previous history, then Core history (if any) is
-            // fetched when the local history is empty (e.g. after GUI restart).
-            let old_history = session.grid.take_history();
-            let old_len = old_history.len();
+            // Preserve local scrollback across reconnect/resizes: only after
+            // the new grid accepted the snapshot, carry the previous history
+            // over. Core history is fetched once when the local history is
+            // still empty (e.g. after GUI/Core restart).
             let mut grid = TerminalGrid::new(snapshot.cols.max(1), snapshot.rows.max(1));
             if grid.apply_snapshot(snapshot).is_ok() {
                 grid.set_max_history(TerminalGrid::DEFAULT_MAX_HISTORY);
-                if old_len > 0 {
+                let old_history = session.grid.take_history();
+                if !old_history.is_empty() {
                     grid.set_history(old_history);
                 }
                 session.grid = grid;
@@ -2650,7 +2650,10 @@ impl GuiApp {
         if applied {
             self.ipc.observe_delta(&snapshot.session_id, snapshot.seq);
             if need_history {
-                let rid = self.ipc.session_history(&snapshot.session_id, 0);
+                // Only the newest local-scrollback budget is needed; the full
+                // Core history may be far larger.
+                let max_lines = TerminalGrid::DEFAULT_MAX_HISTORY as u32;
+                let rid = self.ipc.session_history(&snapshot.session_id, max_lines);
                 self.track(
                     rid,
                     Pending::SessionHistory {
@@ -2669,13 +2672,20 @@ impl GuiApp {
     }
 
     /// Seed a session's local scrollback from Core's `session.history`
-    /// response (only when local history is still empty).
+    /// response. If deltas already accumulated local rows that Core's capture
+    /// covers (`grid.seq() <= history.seq`), replace them with the complete
+    /// Core history; otherwise prepend Core's older rows in front of them.
     fn apply_history(&mut self, history: dotterm_protocol::TerminalHistory) {
         if let Some(session) = self.sessions.get_mut(&history.session_id) {
             session.history_in_flight = false;
             session.history_loaded = true;
-            if session.grid.history_len() == 0 && !history.lines.is_empty() {
+            if history.lines.is_empty() {
+                return;
+            }
+            if session.grid.history_len() == 0 || session.grid.seq() <= history.seq {
                 let _ = session.grid.seed_history(&history);
+            } else {
+                let _ = session.grid.prepend_history(&history);
             }
         }
     }

@@ -1044,7 +1044,8 @@ impl TerminalActor {
                 if !matches!(drained, Drained::Idle) {
                     // Make drained output visible to the replay.
                     self.state.flush_delta();
-                }                let state = &mut self.state;
+                }
+                let state = &mut self.state;
                 let needs_snapshot = state
                     .ring
                     .front()
@@ -1157,32 +1158,44 @@ impl TerminalActor {
     }
 }
 
-/// Normalize plain-text scrollback into CRLF-terminated terminal input so each
-/// restored line starts at column 0 (LF alone only moves the cursor down).
+/// Hard cap for restored scrollback (docs/02 §6, docs/04 §10: 16 MiB).
+const MAX_RESTORED_SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// Normalize persisted plain-text scrollback into safe CRLF-terminated
+/// terminal input so each restored line starts at column 0 (LF alone only
+/// moves the cursor down). Every CR/LF form (CRLF, bare CR, bare LF) becomes a
+/// single CRLF line break, and all other control characters (ESC, C0/C1) are
+/// stripped so a tampered or corrupted `runtime-state.json` cannot inject
+/// escape/control sequences into the terminal model. Output is capped at
+/// [`MAX_RESTORED_SCROLLBACK_BYTES`] from the newest end.
 fn normalize_scrollback_bytes(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len() + 16);
-    let mut prev_cr = false;
-    for ch in text.chars() {
+    let mut out = Vec::with_capacity(text.len().min(MAX_RESTORED_SCROLLBACK_BYTES) + 16);
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
             '\r' => {
-                out.push(b'\r');
-                prev_cr = true;
-            }
-            '\n' => {
-                if !prev_cr {
-                    out.push(b'\r');
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
                 }
-                out.push(b'\n');
-                prev_cr = false;
+                out.extend_from_slice(b"\r\n");
             }
+            '\n' => out.extend_from_slice(b"\r\n"),
+            c if c.is_control() => {}
             c => {
-                out.extend_from_slice(c.to_string().as_bytes());
-                prev_cr = false;
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
             }
         }
     }
     if !out.ends_with(b"\n") {
         out.extend_from_slice(b"\r\n");
+    }
+    if out.len() > MAX_RESTORED_SCROLLBACK_BYTES {
+        let mut cut = out.len() - MAX_RESTORED_SCROLLBACK_BYTES;
+        while cut < out.len() && (out[cut] & 0b1100_0000) == 0b1000_0000 {
+            cut += 1;
+        }
+        out.drain(..cut);
     }
     out
 }
@@ -2190,5 +2203,41 @@ mod tests {
         wait_for_state(&states, SessionState::Closed, Duration::from_secs(2)).await;
         assert_eq!(*states.lock().unwrap(), vec![SessionState::Closed]);
         assert!(handle.input(b"x".to_vec()).await.is_err());
+    }
+
+    #[test]
+    fn normalize_scrollback_strips_controls_and_normalizes_line_endings() {
+        // CRLF, bare CR and bare LF all become one CRLF line break.
+        assert_eq!(normalize_scrollback_bytes("a\nb\rc\r\nd"), b"a\r\nb\r\nc\r\nd\r\n");
+        // A trailing newline is not doubled.
+        assert_eq!(normalize_scrollback_bytes("a\r\n"), b"a\r\n");
+        assert_eq!(normalize_scrollback_bytes("a\n"), b"a\r\n");
+        // ESC/C0/C1 control characters cannot re-inject terminal sequences.
+        let injected = "safe\x1b[2J\x1b]52;c;c2VjcmV0\x07\u{9b}31mstill-safe\n";
+        let normalized = normalize_scrollback_bytes(injected);
+        assert!(!normalized.contains(&0x1b), "ESC must be stripped: {normalized:?}");
+        assert!(!normalized.contains(&0x07), "BEL must be stripped: {normalized:?}");
+        assert!(
+            !normalized.iter().any(|b| *b == 0x9b || (*b < 0x20 && *b != b'\r' && *b != b'\n')),
+            "control bytes must be stripped: {normalized:?}"
+        );
+        assert_eq!(
+            normalized,
+            concat!("safe[2J]52;c;c2VjcmV0", "31mstill-safe\r\n").as_bytes()
+        );
+        // UTF-8 payload survives intact.
+        assert_eq!(normalize_scrollback_bytes("中文\n"), "中文\r\n".as_bytes());
+    }
+
+    #[test]
+    fn normalize_scrollback_caps_from_newest_end() {
+        let mut huge = String::new();
+        huge.push_str(&"old\n".repeat(MAX_RESTORED_SCROLLBACK_BYTES / 4 + 16));
+        huge.push_str("NEWEST-MARKER\n");
+        let normalized = normalize_scrollback_bytes(&huge);
+        assert!(normalized.len() <= MAX_RESTORED_SCROLLBACK_BYTES);
+        assert!(normalized.ends_with(b"NEWEST-MARKER\r\n"));
+        // Must stay valid UTF-8 after the tail cut.
+        assert!(std::str::from_utf8(&normalized).is_ok());
     }
 }

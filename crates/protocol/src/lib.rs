@@ -587,7 +587,8 @@ mod tests {
     }
 
     #[test]
-    fn new_perf_p0_messages_roundtrip_and_legacy_defaults_hold() {        let slice = Response::SnapshotSlice(TerminalSnapshotSlice {
+    fn new_perf_p0_messages_roundtrip_and_legacy_defaults_hold() {
+        let slice = Response::SnapshotSlice(TerminalSnapshotSlice {
             session_id: "s1".into(),
             seq: 9,
             revision: 2,

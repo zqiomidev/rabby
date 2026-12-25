@@ -494,7 +494,7 @@ GUI **不持有**：
 - 会话级 `runtime.restore`（Core `--state-dir`/`--restore-sessions`）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
   - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
   - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
-  - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表），可见网格仍由 `session.snapshot` 提供。GUI 在收到 snapshot 后若本地滚动历史为空则拉取一次 `session.history` 填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）。旧 Core 不支持该能力时 GUI 静默跳过，不回退报错。
+  - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表，`max_lines` 默认 0 表示全部，超过 IPC 单帧上限时保留最新行并置 `truncated`），可见网格仍由 `session.snapshot` 提供。GUI 在收到 snapshot 后若本地滚动历史为空则按本地滚动缓冲容量拉取一次 `session.history` 填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）；若拉取期间已有 delta 累积则按 `history.seq` 合并（覆盖或前置），旧 Core 不支持该能力时 GUI 静默跳过，不回退报错。
 
 - 若未来需要多客户端共享布局，再评估跨客户端同步方案；MVP 不做。
 

@@ -708,6 +708,35 @@ impl TerminalGrid {
     /// content that the visible-viewport snapshot does not carry. Existing
     /// history is replaced; returns the number of lines loaded.
     pub fn seed_history(&mut self, history: &TerminalHistory) -> usize {
+        let lines = self.history_draw_lines(history);
+        let count = lines.len();
+        self.set_history(lines);
+        count
+    }
+
+    /// Insert Core history in front of locally accumulated scrollback lines
+    /// (used when deltas kept arriving between the snapshot and the history
+    /// response, so some rows were already captured locally). Trims the oldest
+    /// rows to stay within `max_history`.
+    pub fn prepend_history(&mut self, history: &TerminalHistory) -> usize {
+        let lines = self.history_draw_lines(history);
+        let count = lines.len();
+        if count == 0 {
+            return 0;
+        }
+        let existing = std::mem::take(&mut self.history);
+        let mut combined = std::collections::VecDeque::with_capacity(count + existing.len());
+        combined.extend(lines);
+        combined.extend(existing);
+        while combined.len() > self.max_history {
+            combined.pop_front();
+        }
+        self.history = combined;
+        self.history_offset = self.history_offset.min(self.history.len());
+        count
+    }
+
+    fn history_draw_lines(&self, history: &TerminalHistory) -> Vec<DrawLine> {
         let mut styles = StyleTable::new();
         styles.apply_snapshot(&history.styles);
         let cols = self.cols as usize;
@@ -731,9 +760,7 @@ impl TerminalGrid {
                 spans: build_spans(&slots[..end], &styles),
             });
         }
-        let count = lines.len();
-        self.set_history(lines);
-        count
+        lines
     }
 
     /// Number of lines scrolled up from the live viewport (0 = bottom).
@@ -2000,5 +2027,74 @@ mod tests {
         next.scroll_lines(1);
         let frame = next.frame();
         assert_eq!(line_text(&frame.lines[0]).trim_end(), "a");
+    }
+
+    #[test]
+    fn prepend_history_keeps_core_rows_before_local_rows_and_trims_oldest() {
+        let history_with = |rows: &[&str]| TerminalHistory {
+            session_id: "s".into(),
+            seq: 7,
+            revision: 0,
+            cols: 20,
+            lines: rows
+                .iter()
+                .enumerate()
+                .map(|(i, text)| LineDelta { row: i as u16, runs: vec![run(0, text, 0)] })
+                .collect(),
+            styles: StyleTableUpdate::default(),
+            total_lines: rows.len(),
+            truncated: false,
+        };
+        // Build a local grid (4 visible rows) with 2 locally captured rows.
+        let mut live = TerminalGrid::new(20, 4);
+        live.set_max_history(4);
+        live.apply_snapshot(&snapshot(
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "l0", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "l1", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "l2", 0)] },
+                LineDelta { row: 3, runs: vec![run(0, "l3", 0)] },
+            ],
+            20,
+            4,
+        ))
+        .unwrap();
+        live.apply_delta(&delta(
+            11,
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "l1", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "l2", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "l3", 0)] },
+                LineDelta { row: 3, runs: vec![run(0, "l4", 0)] },
+            ],
+        ))
+        .unwrap();
+        live.apply_delta(&delta(
+            12,
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "l2", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "l3", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "l4", 0)] },
+                LineDelta { row: 3, runs: vec![run(0, "l5", 0)] },
+            ],
+        ))
+        .unwrap();
+        assert_eq!(live.history_len(), 2);
+
+        let texts_of = |grid: &mut TerminalGrid, up: isize| -> Vec<String> {
+            grid.scroll_lines(up);
+            let frame = grid.frame();
+            frame.lines.iter().take(up as usize).map(|l| line_text(l).trim_end().to_string()).collect()
+        };
+
+        // Core history ("c1", "c2") is older: prepend before local rows.
+        assert_eq!(live.prepend_history(&history_with(&["c1", "c2"])), 2);
+        assert_eq!(live.history_len(), 4);
+        assert_eq!(texts_of(&mut live, 4), vec!["c1", "c2", "l0", "l1"]);
+
+        // Capacity trims the oldest rows (Core rows dropped first).
+        assert_eq!(live.prepend_history(&history_with(&["c0"])), 1);
+        assert_eq!(live.history_len(), 4);
+        assert_eq!(texts_of(&mut live, 4), vec!["c1", "c2", "l0", "l1"]);
     }
 }

@@ -39,6 +39,65 @@ pub enum ShellFamily {
     Cmd,
 }
 
+/// Keep the newest `max_bytes` UTF-8 bytes of a restored scrollback string so
+/// a tampered or legacy state file cannot exceed the Profile byte budget.
+/// Returns the bounded suffix and whether older bytes were dropped.
+fn truncate_utf8_tail(text: &str, max_bytes: usize) -> (&str, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut cut = text.len() - max_bytes;
+    while cut < text.len() && !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    (&text[cut..], true)
+}
+
+/// Keep a `session.history` response within the IPC frame limit. Extremely
+/// styled scrollback can serialize larger than `MAX_FRAME_BYTES`; drop the
+/// oldest lines (marking `truncated`) so the response never fails the writer
+/// and kills the client connection. Typical histories are returned unchanged.
+fn fit_history_frame(
+    history: dotterm_protocol::TerminalHistory,
+) -> dotterm_protocol::TerminalHistory {
+    const MARGIN_BYTES: usize = 16 * 1024;
+    let budget = dotterm_protocol::MAX_FRAME_BYTES.saturating_sub(MARGIN_BYTES);
+    let serialized_len = |h: &dotterm_protocol::TerminalHistory| {
+        serde_json::to_vec(h).map(|v| v.len()).unwrap_or(usize::MAX)
+    };
+    if serialized_len(&history) <= budget {
+        return history;
+    }
+    let total = history.lines.len();
+    let build = |keep: usize| dotterm_protocol::TerminalHistory {
+        session_id: history.session_id.clone(),
+        seq: history.seq,
+        revision: history.revision,
+        cols: history.cols,
+        lines: history.lines[total.saturating_sub(keep)..].to_vec(),
+        styles: history.styles.clone(),
+        total_lines: history.total_lines,
+        truncated: true,
+    };
+    let (mut lo, mut hi) = (0usize, total);
+    while lo < hi {
+        let mid = lo + (hi - lo + 1) / 2;
+        if serialized_len(&build(mid)) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let mut fitted = build(lo);
+    if serialized_len(&fitted) > budget {
+        // Even the style table alone exceeds a frame (pathological history).
+        fitted.lines.clear();
+        fitted.styles = dotterm_protocol::StyleTableUpdate::default();
+        fitted.truncated = true;
+    }
+    fitted
+}
+
 pub const CAPABILITIES: &[&str] = &[
     "profile.list",
     "profile.read",
@@ -256,8 +315,21 @@ impl CoreState {
             let scrollback_text = restore_cfg
                 .filter(|r| r.include_scrollback)
                 .and_then(|_| persisted.scrollback.as_ref())
-                .map(|s| s.text.clone())
-                .filter(|text| !text.is_empty());
+                .map(|s| s.text.as_str())
+                .filter(|text| !text.is_empty())
+                .map(|text| {
+                    let max_bytes = Self::restore_scrollback_limit_bytes(&resolved.profile);
+                    let (bounded, dropped) = truncate_utf8_tail(text, max_bytes);
+                    if dropped {
+                        warn!(
+                            profile = %persisted.profile_id,
+                            max_bytes,
+                            kept_bytes = bounded.len(),
+                            "persisted scrollback exceeded max_scrollback_mb; restoring newest bytes only"
+                        );
+                    }
+                    bounded.to_string()
+                });
             match self.session_open(&persisted.profile_id).await {
                 Response::Session(info) => {
                     if let Some(text) = scrollback_text {
@@ -533,7 +605,7 @@ impl CoreState {
             },
             Request::SessionHistory { session_id, max_lines } => {
                 match self.supervisor.history(&session_id, max_lines).await {
-                    Ok(history) => Response::History(history),
+                    Ok(history) => Response::History(fit_history_frame(history)),
                     Err(e) => rpc_err(e),
                 }
             }
@@ -1338,7 +1410,8 @@ mod tests {
         line.runs.iter().map(|r| r.text.as_str()).collect::<String>().trim_end().to_string()
     }
 
-    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {        snap.lines
+    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {
+        snap.lines
             .iter()
             .map(|line| {
                 line.runs
@@ -2364,6 +2437,75 @@ mod tests {
         assert!(combined.contains("END-OLD-MARKER"), "restored scrollback missing marker: {combined}");
         assert!(combined.contains("NEW-BANNER"), "new session output missing: {combined}");
         let _ = call(&state2, Request::SessionClose { session_id: sid }).await;
+    }
+
+    #[test]
+    fn truncate_utf8_tail_keeps_newest_bytes_on_char_boundary() {
+        assert_eq!(truncate_utf8_tail("abcdef", 6), ("abcdef", false));
+        assert_eq!(truncate_utf8_tail("abcdef", 10), ("abcdef", false));
+        assert_eq!(truncate_utf8_tail("abcdef", 3), ("def", true));
+        // Never split a multi-byte character: "a" + 3-byte char + "b".
+        let text = "a中b";
+        let (kept, dropped) = truncate_utf8_tail(text, 3);
+        assert!(dropped);
+        assert!(kept.len() <= 3);
+        assert!(std::str::from_utf8(kept.as_bytes()).is_ok());
+        assert!(kept.ends_with('b') || kept.is_empty());
+    }
+
+    #[test]
+    fn fit_history_frame_truncates_oversized_history_to_newest_lines() {
+        use dotterm_protocol::{GlyphRun, LineDelta, StyleTableUpdate, TerminalHistory};
+        let make_line = |row: usize, width: usize| LineDelta {
+            row: row as u16,
+            runs: vec![GlyphRun { column: 0, text: "x".repeat(width), style: 0 }],
+        };
+        // Small histories pass through untouched.
+        let small = TerminalHistory {
+            session_id: "s".into(),
+            seq: 1,
+            revision: 0,
+            cols: 80,
+            lines: vec![make_line(0, 8), make_line(1, 8)],
+            styles: StyleTableUpdate::default(),
+            total_lines: 2,
+            truncated: false,
+        };
+        let fitted = fit_history_frame(small.clone());
+        assert_eq!(fitted.lines.len(), 2);
+        assert!(!fitted.truncated);
+        assert_eq!(fitted.lines[0].runs[0].text, small.lines[0].runs[0].text);
+
+        // ~9 MiB of lines: exceeds MAX_FRAME_BYTES, so only the newest lines stay.
+        let line_bytes = 128 * 1024;
+        let count = 72; // ~9 MiB
+        let mut lines = Vec::with_capacity(count);
+        for row in 0..count {
+            let mut line = make_line(row, line_bytes - 8);
+            line.runs[0].text = format!("{row:06}-{}", "y".repeat(line_bytes - 8));
+            lines.push(line);
+        }
+        let huge = TerminalHistory {
+            session_id: "s".into(),
+            seq: 2,
+            revision: 0,
+            cols: u16::MAX,
+            lines,
+            styles: StyleTableUpdate::default(),
+            total_lines: count,
+            truncated: false,
+        };
+        let fitted = fit_history_frame(huge.clone());
+        assert!(fitted.truncated);
+        assert!(fitted.lines.len() < count);
+        assert!(!fitted.lines.is_empty());
+        assert!(serde_json::to_vec(&fitted).unwrap().len() <= dotterm_protocol::MAX_FRAME_BYTES);
+        assert_eq!(fitted.total_lines, count);
+        // Kept lines are the newest suffix, in order.
+        let first_kept = fitted.lines[0].runs[0].text[..6].parse::<usize>().unwrap();
+        assert_eq!(first_kept, count - fitted.lines.len());
+        let last_kept = fitted.lines.last().unwrap().runs[0].text[..6].parse::<usize>().unwrap();
+        assert_eq!(last_kept, count - 1);
     }
 
     fn rss_mib() -> f64 {
