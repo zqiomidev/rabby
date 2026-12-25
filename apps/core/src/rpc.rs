@@ -3079,11 +3079,15 @@ mod tests {
     async fn session_history_and_scrollback_restore_roundtrip() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        async fn spawn_banner_server(lines: usize, banner: &'static str) -> u16 {
+        async fn spawn_banner_server(lines: usize, banner: &'static str, wait_for_input: bool) -> u16 {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
             tokio::spawn(async move {
                 if let Ok((mut socket, _)) = listener.accept().await {
+                    if wait_for_input {
+                        let mut trigger = [0u8; 64];
+                        let _ = socket.read(&mut trigger).await;
+                    }
                     let mut payload = String::new();
                     for i in 0..lines {
                         payload.push_str(&format!("SCROLL-OLD-{i}\r\n"));
@@ -3098,7 +3102,7 @@ mod tests {
             port
         }
 
-        let port1 = spawn_banner_server(60, "END-OLD-MARKER\r\n").await;
+        let port1 = spawn_banner_server(60, "END-OLD-MARKER\r\n", false).await;
         let yaml1 = format!(
             "schema_version: 1\nid: telnet-scroll\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port1}\n  connect_timeout_seconds: 5\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: true\n    max_scrollback_mb: 1\n"
         );
@@ -3181,7 +3185,7 @@ mod tests {
         assert!(saved.text.len() <= 1024 * 1024, "max_scrollback_mb bound exceeded");
 
         // 3) Restore opens a fresh session and seeds the persisted scrollback.
-        let port2 = spawn_banner_server(0, "NEW-BANNER\r\n").await;
+        let port2 = spawn_banner_server(0, "NEW-BANNER\r\n", true).await;
         let yaml2 = format!(
             "schema_version: 1\nid: telnet-scroll\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port2}\n  connect_timeout_seconds: 5\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: true\n    max_scrollback_mb: 1\n"
         );
@@ -3194,6 +3198,36 @@ mod tests {
         let restored = state2.supervisor.list();
         assert_eq!(restored.len(), 1);
         let sid = restored[0].id.clone();
+        // Wait for the restored transport and seeded scrollback before asking the
+        // server to emit its new banner; otherwise the banner can arrive first
+        // and be pushed out of the viewport by the seeded history.
+        let connected_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let connected = state2
+                .supervisor
+                .list()
+                .into_iter()
+                .any(|s| s.id == sid && s.state == dotterm_protocol::SessionState::Connected);
+            if connected {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < connected_deadline,
+                "restored telnet session did not connect"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let response = call(
+            &state2,
+            Request::SessionInput {
+                session_id: sid.clone(),
+                target: Target::Session(sid.clone()),
+                data_base64: BASE64.encode(b"trigger\r"),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok), "trigger input failed: {response:?}");
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             let snap = state2.supervisor.snapshot(&sid).await.unwrap();
