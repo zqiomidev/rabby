@@ -15,6 +15,7 @@
   - `dotterm-mcp-server.exe`：12,382,720 → **9,746,432** 字节（**-21.3%**）
   - `dotterm-gui.exe`：现有共享构建 20,511,232 → **17,529,344** 字节（**-14.5%**；基线未干净重建，见 §2 说明）
   - 安装布局三二进制（core + cli + gui）合计：51,608,064 → **42,321,920** 字节（**-18.0%**，基线取共享 target 现有三二进制）。
+  - `dotterm-core.exe` 内嵌 MCP Streamable HTTP 后新基线（2026-12-25，分支 `feat/embed-mcp-http`）：**14,277,632 → 19,473,920** 字节（**+5,196,288 / +36.4%**）；原因是 Core 复用 `dotterm-mcp-server` 库而引入 `rmcp` + `axum`/`hyper`/`tower`/`schemars` HTTP 栈（`scripts/e2e` 实测可选内嵌功能，默认 `auto_start: false` 不监听）。测量命令：`CARGO_TARGET_DIR=<isolated> cargo build --release -p dotterm-core`（同一 `codegen-units=1` + `lto="fat"` 配置；基线取本文件 §1 的 master 8275b9a 干净重建值）。
 - **不保留**：
   - `strip = "symbols"`：MSVC 下对 exe 体积无可见收益（约 0–1 KB，PDB 与 COFF 符号独立），不保留（非 Windows 发布包如需可单独开启）。
   - `lto = "thin"`：在 `opt-level = 3` 下反而比仅 `codegen-units = 1` 更大（thin 注入额外内联体积），不推荐。
