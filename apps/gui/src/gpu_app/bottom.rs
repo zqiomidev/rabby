@@ -1,9 +1,10 @@
-//! Bottom command bar: a single floating card with two stacked regions — the
-//! quick-command chips area on top and the borderless multi-line command input
-//! below. Enter sends, Shift+Enter inserts a newline; there is no send button
-//! and no persistent key-hint strip. Quick commands can be added/edited through
-//! one shared two-field dialog (name + command). Resizable 96–320 px (default
-//! 152 px) and hideable from the top bar. The quiet notice toast lives here too.
+//! tmux-style bottom command dock: a flat, edge-to-edge panel with two stacked
+//! regions — bracketed monospace quick commands on top and the borderless
+//! command input below. Enter sends, Shift+Enter inserts a newline; there is no
+//! send button and no persistent key-hint strip. Quick commands can be
+//! added/edited through one shared two-field dialog (name + command). Resizable
+//! 96–320 px (default 108 px), hideable from the top bar; the segmented status
+//! bar below owns identity/actions. The quiet notice toast lives here too.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement as _,
@@ -13,7 +14,7 @@ use gpui::{
 use dotterm_ui_kit::layout;
 
 use super::icons::icon;
-use super::util::{status_dot, tip, DragGhost, Palette};
+use super::util::{mono_font, status_dot, tip, DragGhost, Palette};
 use super::{DragKind, GuiApp, NoticeKind, TOP_BAR_HEIGHT};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
@@ -68,13 +69,12 @@ impl GuiApp {
                 .id(SharedString::from(format!("chip-{safe_id}")))
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .h(px(26.))
-                .px(px(9.))
+                .h(px(24.))
+                .px(px(5.))
                 .flex_shrink_0()
-                .rounded(px(6.))
-                .bg(if applied { p.accent_tint } else { p.bg_surface })
+                .rounded(px(3.))
                 .cursor_pointer()
+                .font_family(mono_font())
                 .text_size(px(13.))
                 .text_color(if applied { p.accent } else { p.text_secondary })
                 .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
@@ -87,7 +87,9 @@ impl GuiApp {
                         this.open_quick_edit_dialog(&edit_id, window, cx);
                     }),
                 )
-                .child(SharedString::from(label));
+                .child(div().text_color(p.text_muted).child(SharedString::from("[")))
+                .child(SharedString::from(label))
+                .child(div().text_color(p.text_muted).child(SharedString::from("]")));
             chip_elements.push(tip(chip, chip_tip, &p).into_any_element());
         }
 
@@ -115,16 +117,19 @@ impl GuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(26.))
-                .h(px(26.))
+                .h(px(24.))
+                .px(px(5.))
                 .flex_shrink_0()
-                .rounded(px(6.))
+                .rounded(px(3.))
                 .cursor_pointer()
-                .hover(|s| s.bg(p.bg_hover))
+                .font_family(mono_font())
+                .text_size(px(13.))
+                .text_color(p.text_muted)
+                .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.open_quick_add_dialog(window, cx);
                 }))
-                .child(icon("plus", 16.0, p.text_secondary)),
+                .child(SharedString::from("[+]")),
             &t("bottom.add_quick"),
             &p,
         );
@@ -133,9 +138,11 @@ impl GuiApp {
             .h(px(layout::QUICK_COMMANDS_ROW_HEIGHT as f32))
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
+            .gap(px(4.))
+            .px(px(12.))
             .flex_shrink_0()
+            .border_b_1()
+            .border_color(p.border_subtle)
             .child(
                 div()
                     .flex()
@@ -151,15 +158,12 @@ impl GuiApp {
                     .flex_shrink_0()
                     .px(px(6.))
                     .py(px(2.))
-                    .rounded(px(5.))
-                    .bg(p.warning_tint)
                     .text_size(px(13.))
+                    .font_family(mono_font())
                     .text_color(p.warning)
                     .child(SharedString::from(hint))
             }))
             .child(add_button);
-
-        let divider = div().h(px(1.)).mx(px(10.)).flex_shrink_0().bg(p.border_subtle);
 
         let command_input = self.command_input.clone();
         let input_row = div()
@@ -167,8 +171,8 @@ impl GuiApp {
             .flex_1()
             .min_h(px(0.))
             .items_start()
-            .gap(px(8.))
-            .px(px(12.))
+            .gap(px(9.))
+            .px(px(14.))
             .pt(px(8.))
             .pb(px(8.))
             .on_mouse_down(
@@ -184,8 +188,10 @@ impl GuiApp {
                 div()
                     .flex_shrink_0()
                     .pt(px(1.))
-                    .text_size(px(13.))
-                    .text_color(p.accent)
+                    .font_family(mono_font())
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(p.success)
                     .child(SharedString::from("❯")),
             )
             .child(
@@ -199,14 +205,12 @@ impl GuiApp {
                     .children(command_input.map(|input| super::util::textarea_widget(&input))),
             );
 
-        // One floating rounded card with two stacked regions; no inner boxes.
+        // Flat dock flush to the main column/status bar (tmux-style); the
+        // segmented status bar below owns identity, traffic and session actions.
         div()
             .id("bottom-shell")
             .w_full()
             .flex_shrink_0()
-            .px(px(super::BOTTOM_CARD_SIDE_MARGIN))
-            .pt(px(super::BOTTOM_CARD_GAP))
-            .pb(px(super::BOTTOM_CARD_GAP))
             .child(
                 div()
                     .id("bottom-bar")
@@ -215,11 +219,9 @@ impl GuiApp {
                     .flex_col()
                     .flex_shrink_0()
                     .h(px(bottom_height))
-                    .rounded(px(12.))
                     .bg(p.bg_surface)
-                    .border_1()
-                    .border_color(p.border_default)
-                    .shadow_md()
+                    .border_t_1()
+                    .border_color(p.border_subtle)
                     .overflow_hidden()
                     // Top resize handle (drag 96–320 px, double click resets to default).
                     .child(
@@ -255,7 +257,6 @@ impl GuiApp {
                             ),
                     )
                     .child(quick_row)
-                    .child(divider)
                     .child(input_row),
             )
             .into_any_element()

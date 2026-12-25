@@ -36,13 +36,13 @@ impl GuiApp {
             }
             DragKind::BottomBarResize => {
                 let vh = self.viewport.1;
-                // Card top = vh - status_bar - bottom_gap - card_height.
+                // Dock top = vh - status_bar - dock_height.
                 let status_h = if self.status_bar_visible() {
                     dotterm_ui_kit::layout::STATUS_BAR_HEIGHT as f32
                 } else {
                     0.0
                 };
-                let height = (vh - status_h - super::BOTTOM_CARD_GAP - f32::from(pos.y))
+                let height = (vh - status_h - f32::from(pos.y))
                     .round()
                     .max(0.0) as u32;
                 self.settings.layout.set_bottom_bar_height(height);
@@ -508,17 +508,9 @@ impl GuiApp {
         }
         if let Some(session_id) = self.active_session_id() {
             if self.sessions.contains_key(&session_id) {
-                let toolbar = self.render_session_toolbar(&session_id, cx);
-                let terminal = self.render_terminal(&session_id, window, cx);
-                return div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .min_h(px(0.))
-                    .child(toolbar)
-                    .child(terminal)
-                    .into_any_element();
+                // No separate session toolbar row: identity/actions live in the
+                // tmux-style status bar at the bottom (`docs/03` §8/§9).
+                return self.render_terminal(&session_id, window, cx);
             }
         }
         self.render_empty_state(cx)
@@ -588,8 +580,8 @@ impl Render for GuiApp {
         let quick_dialog = self.render_quick_dialog_overlay(cx);
         let root_focus = self.root_focus.clone();
 
-        // Right main column: terminal body + floating command-bar card +
-        // bottom session status bar (status bar stays when the bar is hidden).
+        // Right main column: terminal body + flat bottom command dock +
+        // tmux-style session status bar (status bar stays when the dock hides).
         // Sidebar spans the full content height and is never covered.
         let right = div()
             .flex()

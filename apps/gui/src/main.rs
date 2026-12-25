@@ -116,40 +116,41 @@ mod tests {
         assert!(!main_panel.contains("first-toml"));
         assert!(!main_panel.contains("quick-connect"));
         assert!(!main_panel.contains("Ctrl+N"));
-        // Session status bar lives at the bottom of the main column (below the
-        // floating command card) and stays visible when the bottom bar hides.
+        // tmux-style segmented status bar lives at the bottom of the main column
+        // (below the docked command bar) and stays visible when the dock hides;
+        // it owns session identity, traffic and the reconnect/record actions.
         let status_bar = include_str!("gpu_app/status_bar.rs");
-        let session_toolbar = include_str!("gpu_app/session_toolbar.rs");
         let term_menu = include_str!("gpu_app/term_menu.rs");
         assert!(!app.contains("recompute_status_bar"));
+        assert!(!app.contains("mod session_toolbar"));
         assert!(main_panel.contains("render_status_bar"));
-        assert!(main_panel.contains("render_session_toolbar"));
+        assert!(!main_panel.contains("render_session_toolbar"));
         assert!(status_bar.contains("render_status_bar"));
         assert!(status_bar.contains("status-stats"));
         assert!(status_bar.contains("已连接"));
         assert!(status_bar.contains("重连中"));
         assert!(status_bar.contains("session-status-bar"));
-        // Status bar is read-only; session actions live in the per-session
-        // toolbar directly below the window top bar.
-        assert!(!status_bar.contains("status-reconnect"));
-        assert!(!status_bar.contains("status-recording"));
-        assert!(!status_bar.contains("on_click"));
-        assert!(session_toolbar.contains("session-toolbar"));
-        assert!(session_toolbar.contains("session-toolbar-reconnect"));
-        assert!(session_toolbar.contains("session-toolbar-logging"));
-        assert!(session_toolbar.contains("重新连接"));
-        assert!(session_toolbar.contains("录制中：点击暂停录制"));
-        assert!(session_toolbar.contains("暂停"));
+        assert!(status_bar.contains("status-reconnect"));
+        assert!(status_bar.contains("status-recording"));
+        assert!(status_bar.contains("on_click"));
+        assert!(status_bar.contains("重新连接"));
+        assert!(status_bar.contains("录制中：点击暂停录制"));
+        assert!(status_bar.contains("暂停"));
+        assert!(status_bar.contains("font_family(mono_font())"));
         assert!(!topbar.contains("top-reconnect-session"));
         assert!(!topbar.contains("top-recording-toggle"));
         assert!(topbar.contains("GEAR_ICON_SIZE"));
         let icons = include_str!("gpu_app/icons.rs");
         assert!(icons.contains("\"pause\""));
-        // Floating bottom command card (rounded, bordered, shadowed) + resizer.
+        // Flat docked tmux-style bottom bar: no floating card/rounded corners,
+        // monospace bracketed quick commands and flat prompt input.
         assert!(bottom.contains("bottom-shell"));
-        assert!(bottom.contains("rounded(px(12.))"));
-        assert!(bottom.contains("shadow_md"));
-        assert!(bottom.contains("border_1"));
+        assert!(bottom.contains("border_t_1"));
+        assert!(!bottom.contains("rounded(px(12.))"));
+        assert!(!bottom.contains("BOTTOM_CARD_SIDE_MARGIN"));
+        assert!(bottom.contains("[+]"));
+        assert!(bottom.contains("❯"));
+        assert!(bottom.contains("font_family(mono_font())"));
         // Right-click terminal context menu.
         assert!(term_menu.contains("term-menu-backdrop"));
         assert!(term_menu.contains("term-menu-copy"));

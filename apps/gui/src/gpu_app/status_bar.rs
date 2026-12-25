@@ -1,21 +1,24 @@
-//! Read-only session status bar at the bottom of the main column (below the
-//! floating command bar, always visible while a session is active).
+//! tmux-style segmented session status bar at the bottom of the main column
+//! (`docs/03` §8 / §9). One flat bar: active-session block (state dot + name +
+//! state), connection target, traffic rates, then right-aligned reconnect and
+//! log-recording segments (the only session-action entry points).
 //!
-//! Left: connection state (dot + normal-size text).
-//! Right: up/down rates, cumulative I/O bytes, control and out-of-band counts
-//! sampled from Core (`session.stats`). Session actions (reconnect and log
-//! recording) live in the top bar's upper-right action group; this bar only
-//! reports state and never contains clickable buttons.
+//! All chrome text uses the monospace UI family so the bar reads like a
+//! classic terminal statusline rather than a toolbar card.
 
 use gpui::{
-    div, px, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, Styled as _,
+    div, px, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
 use dotterm_protocol::{SessionState, SessionStats};
 use dotterm_ui_kit::layout;
 
-use super::util::{status_dot, tip, Palette};
+use super::icons::icon;
+use super::util::{mono_font, status_dot, tip, Palette};
 use super::GuiApp;
+
+const RECONNECT_SEG_WIDTH: f32 = 92.0;
+const RECORDING_SEG_WIDTH: f32 = 76.0;
 
 /// Sampled per-session counters plus derived byte rates (GUI-only view state).
 #[derive(Debug, Default)]
@@ -75,8 +78,17 @@ fn state_label(state: &SessionState) -> &'static str {
     }
 }
 
+fn shorten(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
 impl GuiApp {
-    pub(super) fn render_status_bar(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_status_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::from_theme(&self.theme);
         let Some(session_id) = self.active_session_id() else {
             return div().into_any_element();
@@ -85,46 +97,97 @@ impl GuiApp {
             return div().into_any_element();
         };
         let state = session.info.state.clone();
-        let label = state_label(&state);
-        let state_color = match state {
-            SessionState::Connected => p.success,
-            SessionState::Starting | SessionState::Reconnecting => p.warning,
-            SessionState::Disconnected | SessionState::Failed => p.danger,
-            SessionState::Closed => p.text_muted,
+        let recording = session.info.recording;
+        let profile_id = session.info.profile_id.clone();
+        let raw_name = if session.name.trim().is_empty() {
+            profile_id.clone()
+        } else {
+            session.name.clone()
         };
-        let left = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .flex_shrink_0()
-            .child(status_dot(state_color, 7.0))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(label)),
-            );
+        let name = shorten(&raw_name, 22);
+        let label = state_label(&state);
+        let (block_bg, state_color) = match state {
+            SessionState::Connected => (p.success_tint, p.success),
+            SessionState::Starting | SessionState::Reconnecting => (p.warning_tint, p.warning),
+            SessionState::Disconnected | SessionState::Failed => (p.danger_tint, p.danger),
+            SessionState::Closed => (p.bg_active, p.text_muted),
+        };
+
+        let meta = self.profile_meta.get(&profile_id);
+        let target = meta
+            .and_then(|m| {
+                m.host.as_ref().map(|host| match m.port {
+                    Some(port) => format!("{host}:{port}"),
+                    None => host.clone(),
+                })
+            })
+            .or_else(|| meta.and_then(|m| m.shell_program.clone()))
+            .or_else(|| meta.and_then(|m| m.connection_type.clone()))
+            .unwrap_or_else(|| profile_id.clone());
+        let target = shorten(&target, 34);
+
+        let identity = tip(
+            div()
+                .id("status-identity")
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .h_full()
+                .px(px(10.))
+                .flex_shrink_0()
+                .bg(block_bg)
+                .child(status_dot(state_color, 6.0))
+                .child(
+                    div()
+                        .max_w(px(170.))
+                        .overflow_hidden()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(name.clone())),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(state_color)
+                        .child(SharedString::from(label)),
+                ),
+            format!("{raw_name} · {label} · {profile_id}"),
+            &p,
+        );
+
+        let target_seg = tip(
+            div()
+                .id("status-target")
+                .flex()
+                .items_center()
+                .h_full()
+                .px(px(10.))
+                .border_r_1()
+                .border_color(p.border_subtle)
+                .min_w(px(0.))
+                .overflow_hidden()
+                .text_size(px(13.))
+                .text_color(p.text_secondary)
+                .child(SharedString::from(target.clone())),
+            format!("连接目标：{target}（{profile_id}）"),
+            &p,
+        );
 
         let view = self.session_stats.get(&session_id);
         let stats = view.map(|v| v.stats).unwrap_or_default();
         let in_rate = view.map(|v| v.input_rate).unwrap_or(0.0);
         let out_rate = view.map(|v| v.output_rate).unwrap_or(0.0);
-        let stats_line = format!(
-            "↑ {}  ↓ {}   ↑ {}  ↓ {}   控制 {}  带外 {}",
-            format_rate(in_rate),
-            format_rate(out_rate),
-            format_bytes(stats.input_bytes),
-            format_bytes(stats.output_bytes),
-            stats.control_events,
-            stats.oob_events,
-        );
+        let stats_line = format!("↑ {}  ↓ {}", format_rate(in_rate), format_rate(out_rate));
         let stats_group = tip(
             div()
                 .id("status-stats")
                 .flex()
                 .items_center()
-                .min_w(px(0.))
-                .overflow_hidden()
+                .gap(px(12.))
+                .h_full()
+                .px(px(10.))
+                .flex_shrink_0()
                 .text_size(px(13.))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stats_line)),
@@ -139,20 +202,97 @@ impl GuiApp {
             &p,
         );
 
+        let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
+        let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
+        let reconnect_id = session_id.clone();
+        let reconnect_tip = if can_reconnect {
+            "重新连接当前会话（保留标签与输出）"
+        } else {
+            "重新连接当前会话"
+        };
+        let reconnect = tip(
+            div()
+                .id("status-reconnect")
+                .role(Role::Button)
+                .aria_label("重新连接")
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(5.))
+                .w(px(RECONNECT_SEG_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .border_l_1()
+                .border_color(p.border_subtle)
+                .cursor_pointer()
+                .hover(|s| s.bg(p.bg_hover))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.reconnect_session(&reconnect_id, cx);
+                }))
+                .child(icon("rotate", 14.0, reconnect_color))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(reconnect_color)
+                        .child(SharedString::from("重连")),
+                ),
+            reconnect_tip,
+            &p,
+        );
+
+        let rec_id = session_id.clone();
+        let (rec_icon, rec_color, rec_tip, rec_label, rec_aria) = if recording {
+            ("pause", p.danger, "录制中：点击暂停录制", "暂停", "暂停录制")
+        } else {
+            ("play", p.text_secondary, "点击开始录制会话输出", "录制", "开始录制")
+        };
+        let mut rec_button = div()
+            .id("status-recording")
+            .role(Role::Button)
+            .aria_label(rec_aria)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(5.))
+            .w(px(RECORDING_SEG_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(p.border_subtle)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.bg_hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.toggle_session_logging(&rec_id, cx);
+            }))
+            .child(icon(rec_icon, 14.0, rec_color))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rec_color)
+                    .child(SharedString::from(rec_label)),
+            );
+        if recording {
+            rec_button = rec_button.bg(p.danger_tint);
+        }
+        let recording = tip(rec_button, rec_tip, &p);
+
         div()
             .id("session-status-bar")
             .flex()
-            .items_center()
-            .gap(px(12.))
+            .items_stretch()
             .h(px(layout::STATUS_BAR_HEIGHT as f32))
-            .px(px(12.))
+            .w_full()
             .flex_shrink_0()
             .bg(p.bg_surface)
             .border_t_1()
             .border_color(p.border_subtle)
-            .child(left)
+            .font_family(mono_font())
+            .child(identity)
+            .child(target_seg)
             .child(div().flex_1().min_w(px(4.)))
             .child(stats_group)
+            .child(reconnect)
+            .child(recording)
             .into_any_element()
     }
 }
@@ -202,5 +342,11 @@ mod tests {
         assert_eq!(state_label(&SessionState::Reconnecting), "重连中");
         assert_eq!(state_label(&SessionState::Failed), "失败");
         assert_eq!(state_label(&SessionState::Closed), "已关闭");
+    }
+
+    #[test]
+    fn shorten_keeps_short_text_and_ellipsizes_long_text() {
+        assert_eq!(shorten("ubuntu", 10), "ubuntu");
+        assert_eq!(shorten("0123456789", 5), "0123…");
     }
 }

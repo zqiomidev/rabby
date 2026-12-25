@@ -10,7 +10,6 @@ mod icons;
 mod main_panel;
 mod picker;
 mod profile_icons;
-mod session_toolbar;
 mod sidebar;
 mod status_bar;
 mod term_menu;
@@ -86,10 +85,6 @@ fn command_id_from_draft_hint(draft: &str) -> String {
 }
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
-pub(super) const SESSION_TOOLBAR_HEIGHT: f32 = 34.0;
-/// Vertical gap above/below the floating command bar card and side margin.
-pub(super) const BOTTOM_CARD_GAP: f32 = 8.0;
-pub(super) const BOTTOM_CARD_SIDE_MARGIN: f32 = 10.0;
 
 gpui::actions!(
     dotterm_command_bar,
@@ -2256,26 +2251,20 @@ impl GuiApp {
             && self.active_session_id().is_some()
     }
 
-    /// Total vertical space occupied by the floating bottom card (card height
-    /// plus top/bottom gaps). Zero when the command bar is hidden.
+    /// Total vertical space occupied by the docked bottom command bar. Zero
+    /// when the command bar is hidden.
     pub(super) fn bottom_bar_outer_height(&self) -> f32 {
         if self.bottom_bar_visible() {
-            self.settings.layout.bottom_bar_height as f32 + BOTTOM_CARD_GAP * 2.0
+            self.settings.layout.bottom_bar_height as f32
         } else {
             0.0
         }
     }
 
-    /// Session status bar below the command bar (main column bottom). Stays
+    /// tmux-style session status bar below the dock (main column bottom). Stays
     /// visible when the bottom command bar is hidden.
     pub(super) fn status_bar_visible(&self) -> bool {
         !self.focus_mode && !self.show_editor && self.active_session_id().is_some()
-    }
-
-    /// Per-session toolbar at the top of the terminal pane (below the window
-    /// top bar); hidden in editor/empty states.
-    pub(super) fn session_toolbar_visible(&self) -> bool {
-        !self.show_editor && self.active_session_id().is_some()
     }
 
     pub(super) fn status_bar_height(&self) -> f32 {
@@ -4273,20 +4262,15 @@ impl GuiApp {
             self.settings.layout.effective_sidebar_width() as f32
         };
         let bottom = self.bottom_chrome_height();
-        let toolbar = if self.session_toolbar_visible() {
-            SESSION_TOOLBAR_HEIGHT
-        } else {
-            0.0
-        };
         let main_w = (vw - sidebar).max(1.0);
-        let main_h = (vh - TOP_BAR_HEIGHT - toolbar - bottom).max(1.0);
+        let main_h = (vh - TOP_BAR_HEIGHT - bottom).max(1.0);
         let pad = self.active_terminal_padding();
         let content_w = (main_w - pad * 2.0).max(1.0);
         let content_h = (main_h - pad * 2.0).max(1.0);
         let (cols, rows) = metrics.grid_size_for(px(content_w), px(content_h));
         self.term_geometry = TermGeometry {
             origin_x: sidebar + pad,
-            origin_y: TOP_BAR_HEIGHT + toolbar + pad,
+            origin_y: TOP_BAR_HEIGHT + pad,
             cols,
             rows,
             cell_width: f32::from(metrics.cell_width),

@@ -95,6 +95,18 @@ impl Palette {
     }
 }
 
+/// Monospace family for the tmux-style status strip and bracketed quick
+/// commands (`docs/03` §8).
+pub(super) fn mono_font() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "DejaVu Sans Mono"
+    }
+}
+
 /// Small floating pill shown while dragging (tabs, profiles, resize handles).
 pub(super) struct DragGhost {
     label: SharedString,

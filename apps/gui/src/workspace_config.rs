@@ -540,7 +540,7 @@ keymap:
             vec!["gui-local".to_string(), "gui-second".to_string()]
         );
         assert_eq!(parsed.layout.sidebar_width, 240);
-        assert_eq!(parsed.layout.bottom_bar_height, 152);
+        assert_eq!(parsed.layout.bottom_bar_height, 108);
         assert!(parsed.layout.sidebar_collapsed, "restore_layout:false uses default collapsed sidebar");
         // Ligatures are opt-out via app.font.ligatures.
         let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
@@ -654,7 +654,7 @@ keymap:
         let patched = patch_global_workspace(existing, &layout);
         let parsed = parse_global_settings(&patched);
         assert_eq!(parsed.layout.sidebar_width, 200);
-        assert_eq!(parsed.layout.bottom_bar_height, 152);
+        assert_eq!(parsed.layout.bottom_bar_height, 108);
         assert!(!parsed.layout.bottom_bar_hidden);
         assert!(parsed.layout.sidebar_collapsed);
         assert!(patched.contains("sidebar_collapsed: true"));

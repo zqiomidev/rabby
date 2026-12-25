@@ -26,8 +26,8 @@ pub mod layout {
     pub const QUICK_BAR_HEIGHT: u32 = QUICK_COMMANDS_ROW_HEIGHT + COMMAND_INPUT_HEIGHT;
     pub const BOTTOM_BAR_MIN_HEIGHT: u32 = 96;
     pub const BOTTOM_BAR_MAX_HEIGHT: u32 = 320;
-    pub const BOTTOM_BAR_DEFAULT_HEIGHT: u32 = 152;
-    pub const STATUS_BAR_HEIGHT: u32 = 28;
+    pub const BOTTOM_BAR_DEFAULT_HEIGHT: u32 = 108;
+    pub const STATUS_BAR_HEIGHT: u32 = 26;
     pub const SIDEBAR_ITEM_HEIGHT: u32 = 32;
     pub const SIDEBAR_GROUP_HEADER_HEIGHT: u32 = 24;
     pub const TERMINAL_PADDING: u32 = 12;
@@ -879,10 +879,10 @@ mod tests {
         layout.toggle_collapsed();
         assert!(!layout.sidebar_collapsed);
         assert_eq!(layout.effective_sidebar_width(), 240);
-        assert_eq!(layout.bottom_bar_height, 152);
-        assert_eq!(layout.input_block_height(), 114);
+        assert_eq!(layout.bottom_bar_height, 108);
+        assert_eq!(layout.input_block_height(), 70);
         assert!(!layout.bottom_bar_hidden);
-        assert_eq!(layout.effective_bottom_bar_height(), 152);
+        assert_eq!(layout.effective_bottom_bar_height(), 108);
 
         layout.set_sidebar_width(10);
         assert_eq!(layout.sidebar_width, 180);
@@ -903,8 +903,8 @@ mod tests {
         assert_eq!(layout.effective_bottom_bar_height(), 0);
         layout.set_bottom_bar_hidden(false);
         assert_eq!(layout.effective_bottom_bar_height(), 320);
-        layout.set_bottom_bar_height(152);
-        assert_eq!(layout.effective_bottom_bar_height(), 152);
+        layout.set_bottom_bar_height(108);
+        assert_eq!(layout.effective_bottom_bar_height(), 108);
 
         let normalized = WorkspaceLayout {
             sidebar_width: 5,

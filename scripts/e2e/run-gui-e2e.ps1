@@ -608,25 +608,23 @@ logging:
   function Top-GearX { return [int]($script:Width - $TopWinControlsW - ($TopGearW / 2)) }
   function Top-SidebarToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - ($TopActionW / 2)) }
   function Top-BottomToggleX { return [int]($script:Width - $TopWinControlsW - $TopGearW - $TopActionW - ($TopActionW / 2)) }
-  # Per-session toolbar below the 38px window top bar (34px tall): right-aligned
-  # [重新连接 96px] [录制/暂停 76px], padding 8px, gap 4px.
-  $ToolbarY = 38 + 17
-  $ToolbarPad = 8
-  $ToolbarGap = 4
-  $ToolbarReconnectW = 96
-  $ToolbarLoggingW = 76
-  function Toolbar-LoggingX { return [int]($script:Width - $ToolbarPad - ($ToolbarLoggingW / 2)) }
-  function Toolbar-ReconnectX { return [int]($script:Width - $ToolbarPad - $ToolbarLoggingW - $ToolbarGap - ($ToolbarReconnectW / 2)) }
-  # Bottom bar is a floating card (sidebar expanded = 240px): card top is
-  # Height - 28(status) - 8(bottom gap) - 152(card). Quick row center y =
-  # card top + 5(resizer) + 16; chip starts after 10(side margin)+12(padding).
-  $DefaultBottomH = 152
+  # tmux-style chrome: no per-session top toolbar; status bar at the very
+  # bottom (26px) owns reconnect/record; bottom dock is flush (no card gap).
+  # Dock top = Height - 26(status) - 108(dock). Quick row center y =
+  # dock top + 5(resizer) + 16; first bracketed chip starts at 12px padding.
+  $DefaultBottomH = 108
   $DefaultSidebarW = 240
-  $StatusH = 28
-  $CardGap = 8
+  $StatusH = 26
+  $CardGap = 0
   $CardTop = $script:Height - $StatusH - $CardGap - $DefaultBottomH
   $QuickChipY = $CardTop + 5 + 16
-  $QuickChipX = $DefaultSidebarW + 10 + 12 + 24
+  $QuickChipX = $DefaultSidebarW + 12 + 16
+  # Right-aligned status-bar action segments: [重连 92px][录制/暂停 76px].
+  $StatusBarY = [int]($script:Height - ($StatusH / 2))
+  $StatusReconnectW = 92
+  $StatusLoggingW = 76
+  function Status-LoggingX { return [int]($script:Width - ($StatusLoggingW / 2)) }
+  function Status-ReconnectX { return [int]($script:Width - $StatusLoggingW - ($StatusReconnectW / 2)) }
 
   # -------------------------------------------------------------------------
   # 1. Startup auto-opens the configured default terminal (gui-local)
@@ -711,20 +709,20 @@ logging:
   Check ($snapStill.data.text -match "OKWIN_9f3a") "context-menu clear is local-only and keeps the Core session/output"
 
   # -------------------------------------------------------------------------
-  # 2c. Session-toolbar recording toggle (click start, click stop; real log file)
+  # 2c. Status-bar recording toggle (click start, click stop; real log file)
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 2c. session-toolbar recording toggle"
-  # Session actions live in the per-session toolbar at the top of the
-  # terminal pane (below the window top bar); the bottom status bar is read-only.
-  $recX = Toolbar-LoggingX
+  Write-Host "[gui-e2e] 2c. status-bar recording toggle"
+  # Session actions live in the tmux-style segmented status bar at the very
+  # bottom of the main column; the top area is terminal-only.
+  $recX = Status-LoggingX
   $recBefore = Invoke-Cli @("session", "logging", $sid1)
-  Check (-not $recBefore.data.recording) "recording is off before clicking session-toolbar toggle"
-  Click-Rel $recX $ToolbarY
+  Check (-not $recBefore.data.recording) "recording is off before clicking status-bar toggle"
+  Click-Rel $recX $StatusBarY
   $null = Wait-Until {
     $r = Invoke-Cli @("session", "logging", $sid1)
     if ($r.data.recording -eq $true) { $r } else { $null }
-  } 5000 "session-toolbar recording on"
-  Pass "session-toolbar recording toggle starts live recording"
+  } 5000 "status-bar recording on"
+  Pass "status-bar recording toggle starts live recording"
   Shot "recording-on"
   Click-Rel 620 320
   Start-Sleep -Milliseconds 150
@@ -734,12 +732,12 @@ logging:
   Wait-Until {
     try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", $recMarker, "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
   } 10000 "recorded marker rendered" | Out-Null
-  Click-Rel $recX $ToolbarY
+  Click-Rel $recX $StatusBarY
   $null = Wait-Until {
     $r = Invoke-Cli @("session", "logging", $sid1)
     if ($r.data.recording -eq $false) { $r } else { $null }
-  } 5000 "session-toolbar recording off"
-  Pass "session-toolbar recording toggle stops live recording"
+  } 5000 "status-bar recording off"
+  Pass "status-bar recording toggle stops live recording"
   $null = Wait-Until {
     $hit = $false
     if (Test-Path $LogsDir) {
@@ -819,7 +817,7 @@ logging:
   Write-Host "[gui-e2e] 4. quick command chip direct send"
   $snapBefore = Invoke-Cli @("session", "snapshot", $sid1)
   Check (-not ($snapBefore.data.text -match "CHIP_RESULT_CHIP")) "chip marker absent before click"
-  # bottom bar default 152px floating card inside main column.
+  # bottom bar default 108px docked under the main column.
   Click-Rel ($QuickChipX) ($QuickChipY)
   Wait-Until {
     try { $null = Invoke-Cli @("session", "wait", $sid1, "--text", "CHIP_RESULT_CHIP", "--timeout-ms", "800", "--interval-ms", "80"); $true } catch { $false }
@@ -864,7 +862,7 @@ logging:
   } 5000 "sidebar_collapsed false"
   Pass "sidebar restored persisted to global.yaml"
 
-  # Drag-resize sidebar (240 -> ~304) and bottom bar (152 -> ~240), then
+  # Drag-resize sidebar (240 -> ~304) and bottom bar (108 -> ~240), then
   # double-click each resizer to restore the defaults.
   Write-Host "[gui-e2e] 5b. sidebar/bottom drag resize"
   Drag-Rel $DefaultSidebarW 400 304 400
@@ -885,7 +883,7 @@ logging:
   Pass "sidebar double-click resizer restored default width"
 
   # Drag the floating card's top edge down by ~72px then double-click its top
-  # edge to restore 152px.
+  # edge to restore 108px.
   $dragToY = $script:Height - $StatusH - $CardGap - 224
   Drag-Rel 700 ($CardTop + 2) 700 $dragToY
   $bottomH = Wait-Until {
@@ -901,14 +899,14 @@ logging:
   DoubleClick-Rel 700 ($resizedCardTop + 2)
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "bottom_bar_height:\s*152\b") { $p } else { $null }
+    if ($p.data.content -match "bottom_bar_height:\s*108\b") { $p } else { $null }
   } 5000 "bottom_bar_height reset"
-  Pass "bottom bar double-click resizer restored default height (152)"
+  Pass "bottom bar double-click resizer restored default height (108)"
 
   # 5c. Quick command add/edit shared dialog (name + command content).
-  # `+` sits at the right end of the quick row; the modal is centered.
+  # `[+]` sits at the right end of the bracketed quick row; the modal is centered.
   Write-Host "[gui-e2e] 5c. quick command add/edit dialog"
-  Click-Rel ($script:Width - 33) $QuickChipY
+  Click-Rel ($script:Width - 29) $QuickChipY
   Start-Sleep -Milliseconds 350
   Shot "quick-dialog-add"
   $DlgLeft = [int](($script:Width - 460) / 2)
@@ -931,7 +929,7 @@ logging:
   Shot "quick-dialog-saved"
 
   # Right-click the new chip (second in the row) opens the shared edit dialog.
-  $SecondChipX = $DefaultSidebarW + 10 + 10 + 46 + 2 + 33
+  $SecondChipX = $DefaultSidebarW + 12 + 57 + 2 + 40
   Click-Rel $SecondChipX $QuickChipY 1
   Start-Sleep -Milliseconds 350
   Shot "quick-dialog-edit"
@@ -1079,8 +1077,8 @@ logging:
   Start-Sleep -Milliseconds 300
   Shot "sidebar-opened"
 
-  # In-place reconnect from the session toolbar: same session id, old output kept.
-  Write-Host "[gui-e2e] 8b-reconnect. session-toolbar reconnect preserves session id and history"
+  # In-place reconnect from the tmux-style status bar: same session id, old output kept.
+  Write-Host "[gui-e2e] 8b-reconnect. status-bar reconnect preserves session id and history"
   Click-Rel 620 320
   Start-Sleep -Milliseconds 150
   Type-Ascii "set R=RECONN"
@@ -1107,9 +1105,9 @@ logging:
   Shot "term-menu-disconnected"
   Key $VK.Esc
   Start-Sleep -Milliseconds 250
-  # Reconnect button lives in the per-session toolbar at the top of the terminal pane.
-  $reconnectX = Toolbar-ReconnectX
-  Click-Rel $reconnectX $ToolbarY
+  # Reconnect button lives in the tmux-style status bar at the very bottom.
+  $reconnectX = Status-ReconnectX
+  Click-Rel $reconnectX $StatusBarY
   $reconnected = Wait-Until {
     $s = Get-Sessions
     $hit = $s.data | Where-Object { $_.id -eq $sidebarSid -and $_.state -eq "Connected" }
@@ -1129,7 +1127,7 @@ logging:
   $recSnap = Invoke-Cli @("session", "snapshot", $sidebarSid)
   Check ($recSnap.data.text -match "RECONN_A7") "reconnect preserved previous terminal output"
   Check ($recSnap.data.text -match "AFTER_RECONNECT_9e") "reconnected shell accepts input/output"
-  Pass "session-toolbar reconnect reuses session id and keeps scrollback"
+  Pass "status-bar reconnect reuses session id and keeps scrollback"
 
   Combo @($VK.Ctrl) ([byte][char]'W')
   $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "sidebar session closed"
