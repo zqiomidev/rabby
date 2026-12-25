@@ -458,6 +458,34 @@ Windows 示例设备：`COM3`。
 
 内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
 
+### 6.7 自动检测的内置 Profile（只读）
+
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存。
+
+- **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`，additive 字段，旧客户端忽略）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
+- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑/migrate 操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
+- **刷新与性能**：检测在 `profile.list`/`profile.read`/`resolve` 等访问时按需执行并短 TTL 缓存（默认 5 秒），避免每次请求都启动子进程；WSL 子进程每个命令有 2.5 秒超时，失败/超时/无权限/无工具/解析错误一律静默降级为空结果，不影响用户 Profile 与 Core 稳定性。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
+
+检测来源与生成规则：
+
+| 来源 | Profile id | 名称 / 关键字段 | 说明 |
+| --- | --- | --- | --- |
+| 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `Windows PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash` 已覆盖）；静态内置项保持不变 |
+| `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 别名为 `host` 时取别名，否则 `<alias> (<user>@<host>)`；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
+| WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
+| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: crlf` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
+
+`~/.ssh/config` 解析细节（Windows 使用 `%USERPROFILE%\.ssh\config`，Unix 使用 `$HOME/.ssh/config`）：
+
+- 支持 `Host`（一行多个别名，每个别名生成一个 Profile）、`HostName`、`User`、`Port`、`IdentityFile`（可多次出现）、`ProxyJump`；关键字大小写不敏感，支持 `Key value` / `Key=value`、单/双引号、行首与空白后的 `#` 注释，未知/畸形行忽略。
+- 含 `*`、`?`、`!`、`[`、`]` 的通配 `Host` 不会生成 Profile；匹配别名的通配块（如 `Host *`）作为未显式指定字段的回退默认值（优先级：具体 Host 块 > 匹配的通配块 > 全局段）；`Match` 条件块忽略到下一个 `Host`。
+- `IdentityFile` 只做路径存在性检查（`metadata`，**绝不打开/读取私钥内容或 passphrase**）：首个存在的文件生成 `auth.method: private_key` 与 `private_key: <解析后的本地绝对路径>`（`~`/`%d` 展开为本地主目录）；否则回退 `auth.method: agent`。`known_hosts.policy` 固定 `accept-new`。
+- `ProxyJump`：按逗号拆分的目标若（去除 `user@` / `:port` 后）匹配配置中另一个可连接别名，则映射为该自动 Profile 的 `jump_hosts: [{id: auto-ssh-<slug>}]`；自引用/环会被丢弃，无法映射的目标忽略。schema 仅支持 Profile id 引用，因此不会为未声明的堡垒机动态合成 Profile。
+- `Include`（可选）：支持递归包含，相对路径按 `~/.ssh` 解析，文件名末尾支持简单 `*`/`?` 通配；深度上限 8、最多 64 个文件、忽略循环包含与不可读/超大（>512 KiB）文件。`Include` 位于 `Host` 块内时延续当前块上下文。
+- 文件不存在或无具体 `Host` 时无结果；解析过程不输出配置内容。
+
+环境覆盖（测试/定制）：`DOTTERM_SSH_CONFIG` 指定 ssh config 路径；`DOTTERM_AUTO_DETECT=0|false|off` 关闭全部自动检测；`DOTTERM_WSL_LIST_VERBOSE=1` 跳过 `--list --quiet` 仅走 verbose 回退。
+
 ## 7. `terminal` 公共配置
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |

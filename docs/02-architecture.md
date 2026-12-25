@@ -72,7 +72,7 @@ GUI 直连会导致：
 
 - Profile 发现、解析、继承、Schema 校验、语义校验。
 
-- Profile Registry 与 revision 管理。
+- Profile Registry 与 revision 管理；含只读动态自动检测（本机 Shell、`~/.ssh/config`、WSL 发行版、串口设备），以 `auto-*` Profile 暴露在同一个 Registry（不写盘，详见 `04-profile-spec.md` §6.7）。
 
 - Session 创建、关闭、重连、输入、resize、快照、事件流。
 
@@ -208,7 +208,8 @@ GUI **不持有**：
     core-client/       # 共享操作层：CLI/MCP/SDK 共用的参数校验、操作、错误、结果
     sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅（docs/15）
     profile/           # Profile 模型、Schema、解析、继承、校验
-    profile-store/     # 文件发现、watch、原子保存、revision
+    profile-detect/    # 动态自动检测（本机 Shell / ssh config / WSL / 串口，只读 auto Profile）
+    profile-store/     # 文件发现、watch、原子保存、revision、自动检测合并与 TTL 缓存
     session/           # Session Supervisor、状态机、重连
     terminal-model/    # alacritty_terminal / vte 封装
     terminal-render/   # GPUI 自定义 Element：网格、字形、背景、选区
@@ -232,6 +233,8 @@ GUI **不持有**：
 - `protocol` 不依赖 Tokio、GPUI 或任何适配器。
 
 - `profile` 不依赖 GUI。
+
+- `profile-detect` 只产生只读 `AutoProfile`（id/name/合成 YAML），不依赖适配器、GUI 或 Core；`profile-store` 依赖 `profile-detect` 并按 5 秒 TTL 缓存合并进 `profile.list`/`profile.read`/`resolve`（用户同 id Profile 优先，自动项对保存只读）。GUI 仍只消费 `profile.list`/`profile.read`，不直接执行检测。
 
 - `session` 依赖 `profile`、`protocol` 和适配器 trait，不依赖具体 SSH/PTY 实现。
 
