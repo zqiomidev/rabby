@@ -194,6 +194,13 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
 
+  plugins:                    # 插件启用与显式授权（docs/15 §6.4；默认关闭/默认拒绝）
+    entries:
+      com.example.notifier:
+        enabled: true
+        operations: [session.list, session.read, hooks.subscribe]
+        events: [session.opened, session.state_changed]
+
   status_bar:                 # 旧状态栏字段：保留解析但不再渲染（新会话状态栏见 docs/03 §9）
     fields:
       - profile
@@ -257,6 +264,14 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置侧栏/底栏等几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 右键侧栏 Profile 菜单中的“设为默认终端”会更新 `default_profile` 并持久化。
+
+`plugins` 段（Profile-first，仅 `kind: global` 有效；docs/15 §6.4）：
+
+- `entries.<plugin-id>`：`enabled`（默认 `false`）、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。有效权限 = 插件 Manifest 声明 ∩ 此处显式授权。
+- 仅允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
+- 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
+- 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停插件进程并重新计算权限。
+- 插件目录：`~/.config/dotterm/plugins`、安装目录 `<core>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/14 §4、docs/15 §6.4.1）。
 
 `keymap` 规则（docs/03 §11）：
 

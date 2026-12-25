@@ -82,6 +82,8 @@ GUI 直连会导致：
 
 - `global.mcp_server` 配置的校验与读取下发（认证 Token 引用、工具权限配置）；MCP Tool 调用统一经 `session.input` / `command.run` 路由并记录来源 `mcp` 审计。
 
+- 插件 Host 与 Hook 分发（docs/15）：发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部插件进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制；插件代码永不进入 Core/GUI 进程，密钥解析能力对插件/ Hook 硬禁止。
+
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 
 - 结构化日志、指标与审计（时间戳与轮转、日志分类与脱敏规则见 [13-logging.md](13-logging.md)）。
@@ -522,6 +524,8 @@ GUI **不持有**：
 - 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `13-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
+
+- 插件（docs/15 §6.4）：始终是独立外部进程，只通过 IPC（`plugin.hello` 绑定身份 + 权限校验）或 Host 的 stdio 动作协议与 Core 交互；Manifest/`global.yaml` 授权默认拒绝，`secret`/`keychain` 等能力在协议 allowlist 中不存在且硬拒绝；声明式贡献仅下发数据，GUI 只渲染图标+文字并调用 `plugin.action`，不加载插件 UI/DOM 代码；插件崩溃/超时/恶意输出只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 为新增审计来源（由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`）。
 
 ## 9. 可参考架构
 

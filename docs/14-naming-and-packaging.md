@@ -43,6 +43,7 @@
 
 - IPC socket / named pipe 基名：`dotterm`。
 - 默认用户 Profile 目录：`~/.config/dotterm/profiles`；项目级：`.dotterm/profiles`。
+- 默认插件目录（docs/15 §6.4.1）：用户 `~/.config/dotterm/plugins`（一级子目录为插件，含 `plugin.yaml`）；安装/系统 `<core 可执行文件目录>/plugins`（存在时加载）；`dotterm-core --plugin-dir DIR`（可重复）与 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）追加，优先级：显式目录 → 环境变量 → 用户 → 安装目录（重复 id 取先发现者并报错）。插件启用/授权状态保存在用户 `global.yaml` 的 `plugins.entries`，不写入安装目录。
 - 默认日志：Windows `%LOCALAPPDATA%\dotterm\logs`；macOS `~/Library/Logs/dotterm`；Linux `$XDG_STATE_HOME/dotterm/logs`（缺省 `~/.local/state/dotterm/logs`）。
 - keyring 服务名：`dotterm`（**不做旧服务名回退**）。
 

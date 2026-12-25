@@ -1,6 +1,6 @@
 # 外部 SDK、插件与 Hook 设计
 
-> 状态：**Phase 0（协议兼容性加固）与 Phase 1（外部 SDK `dotterm-sdk`）已实现**；Phase 2 插件 Manifest/Host 与 Phase 3 观察型 Hook 实现中（2026-12-25）；§6.4 为 2026-12-25 拍板的 v1 精选能力面。用于固定兼容性契约与边界，避免后续推翻。
+> 状态：设计定稿 + 已实现 v1（2026-12-25）：Phase 0/1（协议兼容性加固 + `dotterm-sdk`）与 Phase 2/3 v1 精选能力面（`crates/plugin` Manifest/Host、声明式贡献、`session.read`、`plugin.hello`/权限强制/审计、观察型 Hook）均已落地；§6.4/§6.4.1/§7.4/§8 记录实际 API 与限制。
 >
 > 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[04-profile-spec.md](04-profile-spec.md)、[08-mcp-server.md](08-mcp-server.md)、[09-theme-design.md](09-theme-design.md)。
 
@@ -292,6 +292,81 @@ v1 能力面（Manifest `permissions` / `contributes` 声明，未声明默认�
 
 v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥读取/keychain/secret 解析（永远硬禁止）；直接访问 PTY/终端模型/Profile 文件；拦截型 Hook（`before_*`）；连接适配器/协议扩展（后续单独 capability 与安全评审）。所有插件动作、读取与 Hook 投递记录来源 `plugin_id` 与审计摘要（不含载荷秘密）。
 
+> 实现对应（2026-12-25）：上表权限列映射到实际 Manifest 字段——`session.read`/`session.input`/`hooks.subscribe` 写入 `permissions.operations`；`terminal.output` 与 `session.input` 的高频订阅写入 `permissions.events` 并由用户在 `global.yaml` 显式授权（默认关闭）；`contributes.toolbar`/`actions` 的声明本身即启用声明式按钮，点击动作由 Core 校验 `contributes.actions` 后投递给插件进程，没有额外的 `ui.toolbar`/`actions.invoke` 操作名；`contributes.status_bar`/`quick_commands`/`profiles`/`themes`/`icons` 为纯数据贡献。
+
+### 6.4.1 v1 实际实现（2026-12-25）
+
+**crate 与分层**：新增 `crates/plugin`（包名 `dotterm-plugin`，只依赖 `dotterm-protocol`/`dotterm-profile`/tokio/serde 等，不依赖 Core/GUI/适配器），提供 Manifest 解析校验、权限模型、目录发现、`global.yaml` 配置补丁与外部进程 Host；Core 的 `apps/core/src/plugins.rs` 负责注册表、启动/停止、握手、动作调用与审计环；`apps/core/src/hooks.rs` 负责 Hook 分发、合并窗口、防循环与指标。
+
+**目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `~/.config/dotterm/plugins` → 安装目录 `<core 可执行文件目录>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
+
+**Manifest 实际字段**（`schema_version: 1`、`api_version: "1"` 必填；未知字段/未知贡献类型产生 warning 诊断并忽略，不使插件整体失败）：
+
+```yaml
+schema_version: 1
+api_version: "1"
+id: com.example.notifier          # 1–128 位小写 [a-z0-9._-]
+name: Desktop Notifier
+version: 1.2.0                    # MAJOR.MINOR.PATCH
+description: 可选
+runtime:
+  type: executable                # v1 唯一类型；缺省按 executable
+  command: ["bin/plugin.ps1"]     # command[0] 相对路径；支持 .exe/.cmd/.bat/.ps1/.sh（Windows 下 .ps1 经 powershell.exe -File，.cmd/.bat 经 cmd.exe /C）
+  args: []
+  timeout_ms: 5000                # 100..=60000，默认 5000
+permissions:
+  operations: [session.list, session.snapshot, session.read, session.input, hooks.subscribe]
+  events: [session.opened, session.closed, session.state_changed, session.reconnected,
+           session.focus_changed, session.input, terminal.output, command.run,
+           profile.saved, profile.changed, theme.updated, workspace.updated]
+contributes:
+  actions:                        # 动作声明（供 toolbar/status_bar 引用）
+    - { id: refresh, label: 刷新, description: 可选 }
+  toolbar:
+    - { id: refresh-btn, label: 刷新, icon: rotate, location: session_toolbar_more, action: refresh, tooltip: 可选 }
+  status_bar:
+    - { id: status, text: Ready, icon: terminal, action: refresh }
+  quick_commands:
+    - { id: tail-logs, name: 查看日志, command: "tail -f app.log" }
+  profiles: [templates/hello-terminal.yaml]   # 相对 YAML 模板路径
+  themes: []                                  # 相对 YAML 主题路径
+  icons: [assets/hello.svg]                   # 相对安全 SVG 路径
+```
+
+- 贡献 `toolbar.location` 仅允许 `session_toolbar_more`（默认）/`top_bar_menu`/`command_palette`；未知位置/未知动作引用/重复 id 为 error 诊断（该贡献项被跳过）。
+- 权限 allowlist 定义在 `crates/protocol`：`PLUGIN_OPERATIONS` / `PLUGIN_EVENTS` / `is_plugin_forbidden_permission`；任何含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限在 Manifest 产生 `plugin.manifest.forbidden_permission` **error**（插件不可启用），在 `global.yaml` 产生 `profile.semantic.plugin_forbidden_permission` **error**，且 `PermissionSet` 永远过滤掉，不可能通过配置开启。
+- 示例插件：`examples/plugins/hello-plugin/`（含 `plugin.yaml`、PowerShell/POSIX 入口、Profile 模板与 SVG 图标，并有 `checked_in_example_plugin_is_valid` 测试）。
+
+**启用与授权（Profile-first）**：放在用户 `global.yaml` 的 `plugins` 段（`docs/04` §5），默认关闭、默认拒绝；有效权限 = Manifest 声明 ∩ 用户显式授权：
+
+```yaml
+plugins:
+  entries:
+    com.example.notifier:
+      enabled: true
+      operations: [session.list, session.read, hooks.subscribe]
+      events: [session.opened, session.state_changed]
+```
+
+`dotterm plugin enable <id> [--operation OP]... [--event EVENT]...` / `dotterm plugin disable <id>` 本地编辑用户 `~/.config/dotterm/profiles/global.yaml`（无用户文件时从内置 global 生成；保留其他段；未知/禁止权限返回 `invalid_argument`）；`dotterm plugin validate <dir|plugin.yaml>` 本地校验；`dotterm plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
+
+**外部进程 Host 协议**（`dotterm_plugin::PluginProcess`，`apps/core` 托管）：独立子进程（Windows `CREATE_NO_WINDOW`），stdio 逐行 JSON；启动后 Host 发送 `{"type":"hello","plugin_id","manifest_digest","api_version","protocol_version":1,"socket"}`，插件须回复 `{"type":"ready","plugin_id":"<id>"}`；动作请求为 `{"type":"action","request_id","plugin_id","action_id","session_id","args"}`，插件回复 `{"type":"action_result","request_id","ok","message"}`。约束：单插件串行处理（并发调用返回 `plugin_busy`）；动作超时按 `runtime.timeout_ms` 终止并重启；stdout 单行 ≤ 64 KiB（`BoundedLineReader`，超限视为协议错误并重启，内存有界）；非 JSON 行忽略；握手失败/崩溃有限次指数退避重启（默认 3 次、250ms 起、上限 5s），超过后置 `Failed` 等待显式重启；`stderr` 丢弃；插件崩溃/超时/恶意输出不影响 Core 与终端；Core 优雅退出时 `stop_all()` 终止全部插件进程。进程环境仅传 `DOTTERM_PLUGIN_ID`/`DOTTERM_PLUGIN_DIR`/`DOTTERM_PLUGIN_API_VERSION`/`DOTTERM_SOCKET`，不传任何秘密。
+
+**协议增量（均登记 `system.hello` capabilities：`plugins.manifest-v1`、`plugins.actions`、`session.read`、`hooks.subscribe`、`hooks.observe-only`、`hooks.high-frequency`；`ClientSource` 新增 `sdk`/`plugin`；全部字段 `#[serde(default)]` 向后兼容）**：
+
+| 方法 | 请求 → 响应 | 说明 |
+| --- | --- | --- |
+| `plugin.hello` | `PluginHello { plugin_id, manifest_digest, sdk_version, api_version }` → `PluginHello { granted_operations, granted_events, ... }` | 连接须先 `system.hello { client_source: "plugin" }`；校验发现摘要、API 主版本、启用状态；绑定连接身份；失败错误码 `plugin_not_found` / `plugin_invalid` / `plugin_disabled` / `plugin_digest_mismatch` / `plugin_api_incompatible` |
+| `plugin.list` / `plugin.status` | `PluginList` → `{ plugins: PluginStatus[] }`；`PluginStatus { plugin_id }` → `PluginStatus` | 仅 GUI/CLI/SDK 管理（插件连接调用返回 `permission_denied`）；`PluginStatus` 含 declared/granted/effective 权限、runtime 状态、诊断、声明式贡献、最近审计摘要（≤20 条） |
+| `plugin.action` | `PluginAction { plugin_id, action_id, session_id?, args? }` → `PluginActionResult` | 仅已启用且声明该动作；向插件进程投递 action 并有界等待；错误码 `plugin_action_unknown` / `plugin_disabled` / `plugin_not_running` / `plugin_busy` / `plugin_timeout` / `plugin_crashed` / `plugin_protocol_error` |
+| `session.read` | `SessionRead { session_id, max_lines?, max_bytes?, filter? }` → `SessionReadResult { session_id, seq, text, line_count, byte_len, truncated }` | 复用 `session.snapshot` 文本；默认 50 行/8 KiB，硬上限 **200 行 / 64 KiB**（超限 `invalid_argument`）；尾部截取、可选子串过滤（≤256 字节）、UTF-8 字符边界截断；插件需 `session.read` |
+| `hooks.subscribe` / `hooks.unsubscribe` | `HooksSubscribe { events?, session_id?, profile_id? }` → `HooksSubscribed { events }`；`HooksUnsubscribe` → `Ok` | 仅绑定插件连接；需 `hooks.subscribe` 操作 + 每个事件在有效事件 allowlist 内；`events` 为空表示全部已授权事件；未知/未授权事件返回 `permission_denied` |
+| `Event::HookEvent` | `{"event":"hookEvent","data": HookEvent}` | 信封字段：`id`、`seq`（同连接单调递增）、`name`（点分）、`version`（当前 1）、`emitted_at_ms`、`plugin_id`（触发该事件的来源插件，无则为 `null`）、`session_id`、`profile_id`、`data` |
+
+**权限强制与审计**：Core 对绑定 `plugin.hello` 的连接按当前 `PluginStatus` 的有效权限逐请求校验（每次重新读取 `global.yaml`，撤销即时生效）；`SessionList`→`session.list`、`SessionSnapshot`/`SessionSnapshotSlice`→`session.snapshot`、`SessionRead`→`session.read`、`SessionInput`→`session.input`、`HooksSubscribe`→`hooks.subscribe`；其余请求（Profile/Lifecycle/Command/Plugin 管理等）一律 `permission_denied`。`SessionInput` 的 `source` 对插件连接强制为 `plugin`（忽略伪造值）并记录 `session.input` 审计与 hook 来源；所有插件连接请求记录 `PluginAuditEntry { at_ms, plugin_id, operation, outcome, detail? }`（操作名/结果码/摘要，不含输入载荷、命令参数或秘密），最近 20 条随 `PluginStatus.audit` 返回，同时写结构化日志 `audit="plugin"`。插件声明或配置 `secret`/`keychain` 等能力被硬拒绝（见上）；`profile.read`/`profile.save` 等不在 v1 插件 allowlist，插件无法经 Core 读取 Profile 或 keychain。
+
+**GUI 接入**：`apps/gui/src/gpu_app/plugin_actions.rs` 读取 `plugin.list`，仅展示 `enabled && valid` 且 `location: session_toolbar_more` 且动作已声明的工具栏项；会话工具栏在存在此类项时显示单个「更多」按钮（图标 + 13px 文字 + tooltip），弹出菜单按「图标 + 标签 + tooltip」渲染并调用 `plugin.action`（带当前 session id）。没有插件贡献时不增加任何控件；不显示快捷键串；不加载插件 UI 代码。`top_bar_menu`/`command_palette` 位置与 `status_bar` 贡献当前仅下发数据、未渲染（后续按需接入）。
+
 ## 7. Hook 事件体系
 
 ### 7.1 事件分类（建议命名）
@@ -319,7 +394,30 @@ v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥�
 - **失败隔离**：插件发送/连接失败仅记录审计与状态，不阻塞 Core；后续 `hook.before_*` 拦截型 Hook 必须单独 capability、显式超时与 fail-open 策略（非关键路径不等待、绝不阻塞终端 I/O 和 GUI）。
 - **可观测**：Core 记录 Hook 订阅数、投递成功/丢弃/失败计数（不含事件载荷/秘密），CLI `core metrics` 或日志可查。
 
-### 7.3 目标 API 示例（Phase 3，尚未实现）
+### 7.4 v1 实际实现与限制（2026-12-25）
+
+- **交付语义**：观察型、at-most-once、无跨重启重放；同一订阅连接 `seq` 单调递增（可因丢弃跳号）；不同连接/插件独立序号。`plugin.hello` 绑定后通过 `hooks.subscribe` 注册，`hooks.unsubscribe` 或连接断开清理（已建立的订阅在权限撤销后不会即时回收，重连/重新订阅时按最新授权重新校验）。
+- **过滤**：`events`（空=全部已授权事件）、`session_id`、`profile_id`；事件名与操作均来自 `crates/protocol` 的 `PLUGIN_EVENTS`/`PLUGIN_OPERATIONS` allowlist，必须同时出现在 Manifest 与用户 `global.yaml` 授权中（默认关闭；高频 `terminal.output`、`session.input` 同样需要显式授权）。
+- **有界队列与丢弃**：每个订阅连接在 `ClientOutbox` 内有独立 hook 队列（容量 64），与终端 delta 队列隔离；队列满或单窗口输出超限时丢弃事件（不阻塞 Core/终端/其他订阅），按订阅聚合计数并发送 `hook.dropped` 信封（`data: { name, dropped_count, last_seq }`，每订阅至多每 100ms 一条，走控制队列保证送达）。`hook.dropped` 不要求订阅者声明。`terminal.output` 按 50ms 合并窗口批量投递（`data: { text, chunks, last_seq }`），单窗口字节上限 16 KiB，超出丢块并报 `hook.dropped`；订阅者应使用 `session.read`/`session.snapshot` 补齐。
+- **防循环**：插件操作（`session.input`）会在对应会话记录来源插件（TTL 1s）；由该会话产生的 `terminal.output` 携带 `plugin_id` 作为来源，不回送给同一插件（`exclude_origin` 行为默认开启）；跨插件 Hook → 操作 → 事件的来源链深度超过 4 时丢弃后续事件并报告并 `hook.dropped`。只记录插件触发的操作，不追踪普通 GUI/CLI 输入来源。
+- **已实现事件映射**（来自现有 Core `Event` 与 rpc 触发点）：
+  - `session.opened`（`Event::SessionCreated`；`data: {state, connection_type, profile_revision}`）
+  - `session.state_changed`（`Event::SessionStateChanged`；`data: {state, previous_state}`）
+  - `session.closed`（状态转移为 Closed；`data: {}`）
+  - `session.reconnected`（Reconnecting → Connected；`data: {state}`）
+  - `session.focus_changed`（`session.focus`/带焦点 `session.open` 实际改变焦点；`data: {focused}`）
+  - `session.input`（`session.input` 成功；`data: {bytes, source, target}`，**不含输入内容**）
+  - `terminal.output`（`Event::TerminalDelta` 可见行文本合并；`data: {text, chunks, last_seq}`；需显式授权）
+  - `command.run`（`command.run` 成功；`data: {command_id, profile_id, source, byte_len}`，**不含展开命令/参数**）
+  - `profile.saved`（`profile.save` 成功；`data: {revision}`）
+  - `profile.changed`（`Event::ProfileChanged`；`data: {revision}`）
+  - `theme.updated`（`kind: theme` Profile 变化或 `global` 变化；`data: {revision}`；为可观测投影，非精确字段级 diff）
+  - `workspace.updated`（`global` Profile 变化；`data: {revision}`；同上）
+- **未实现事件（如实标注）**：`command.before`/`command.after`、`profile.before_save`、`profile.validated`、`plugin.error`、`session.focus` 的关闭/回退焦点事件；拦截型 `before_*` Hook 未开放。
+- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `dotterm core metrics` 可查。
+- **失败隔离**：投递只写每连接有界队列，从不等待插件响应；订阅连接断开/关闭只增加失败计数并清理订阅，不影响 Core 事件循环与终端 I/O。
+
+### 7.5 目标 API 示例（后续）
 
 ```rust
 use dotterm_sdk::{hook, HookEvent, HookFilter};
@@ -396,9 +494,40 @@ while let Some(event) = hooks.next().await {
 - [x] 破坏性变更零发生：本轮仅新增 `ClientSource` 变体、`Request::SystemNegotiate`、`system.negotiate` 与能力名；既有 v1 请求/响应/事件线格式保持不变。
 - [x] 秘密扫描测试：SDK 输入/快照/事件/错误/Debug 不出现秘密值；不提供密钥读取 API。
 
+### Phase 2/3 已落地验收（v1 精选能力面，2026-12-25）
+
+- [x] `plugin.yaml` 解析/校验/容错诊断（未知字段/未知贡献类型 warning、禁止权限 error、重复 id/路径/资产/SVG/入口校验）。
+- [x] 插件目录发现（显式/`DOTTERM_PLUGIN_DIRS`/用户/安装目录、数量与大小上限、路径安全）。
+- [x] 权限模型（Manifest ∩ `global.yaml` 授权、默认拒绝、secret/keychain 硬禁止、动态撤销）。
+- [x] Plugin Host（外部进程、握手、动作调用、有界超时、崩溃/恶意输出隔离、有限退避重启、停止/重启、审计环）。
+- [x] 声明式贡献暴露（`plugin.list`/`plugin.status`：toolbar/actions/status_bar/quick_commands/profiles/themes/icons）与 GUI 会话工具栏「更多」菜单触发 action；CLI `plugin list/validate/enable/disable`。
+- [x] `session.read` 有界只读读取（200 行 / 64 KiB 硬上限、尾部/过滤/UTF-8 截断、权限与审计）。
+- [x] 观察型 Hook（过滤、同连接 seq、有界队列、`hook.dropped`、`terminal.output` 合并窗口与字节上限、`session.input` 显式权限、来源排除与深度限制、指标）。
+- [x] 单测 + Core 集成测试（临时目录/独立 `CoreState`）：安全硬禁止、权限拒绝、审计不含载荷、未知字段/事件、溢出丢弃、防循环、慢插件不阻塞、崩溃重启隔离；示例插件校验。
+- [x] 端到端冒烟脚本 `scripts/e2e/run-plugin-e2e.sh`：隔离 HOME/Profile/插件目录与独立 socket，验证 CLI `plugin validate/enable/disable/list`、禁止权限拒绝、Core watcher 热启停插件进程与声明式贡献下发。
+- [ ] 拦截型 Hook（`before_*`）、`plugin.error` 等未实现事件、`top_bar_menu`/`command_palette`/状态栏渲染、SDK 侧 `hooks`/`plugin` 模块（Phase 0/1 并行分支）、跨进程安装/打包分发。
+
+### 插件/权限错误码（v1，稳定字符串）
+
+| code | 场景 |
+| --- | --- |
+| `permission_denied` | 插件未声明/未授权操作或事件、未完成 `plugin.hello`、非插件连接调用 `plugin.hello`/`hooks.subscribe`、插件调用管理/Profile/会话生命周期操作 |
+| `plugin_not_found` | 插件 id 未发现 |
+| `plugin_invalid` | Manifest 校验失败（含 secret/keychain 权限、资产/入口错误） |
+| `plugin_disabled` | 插件未在 `global.yaml` 启用，或运行期间被撤销权限/禁用 |
+| `plugin_digest_mismatch` | `plugin.hello` 的 `manifest_digest` 与磁盘 `plugin.yaml` 不一致 |
+| `plugin_api_incompatible` | `plugin.hello` 的 `api_version` 主版本不受支持 |
+| `plugin_action_unknown` | 动作未在 Manifest `contributes.actions` 声明 |
+| `plugin_not_running` | 插件进程未就绪/已停止/失败 |
+| `plugin_busy` | 插件进程正在处理上一个动作（单插件串行） |
+| `plugin_timeout` | 动作超过 `runtime.timeout_ms`（进程被终止并有限退避重启） |
+| `plugin_crashed` | 插件进程在响应前退出（隔离并重启） |
+| `plugin_protocol_error` | 帧超长/握手标识不符/未知动作等协议错误 |
+| `invalid_argument` | `session.read` 的 `max_lines`/`max_bytes` 超硬上限或 `session_id` 为空；非法插件配置命令 |
+
 ## 10. 待定问题
 
 - 插件分发/签名与自动更新策略（后续单独 ADR，不阻塞 SDK v1）。
 - 拦截型 Hook 能修改哪些操作结果/输入（需要单独安全评审，不进入 v1）。
 - 多语言 SDK（C ABI / Node / Python / 本地 HTTP 网关）的优先级；建议先稳定 Rust SDK 与 JSON IPC 文档，再按需求追加绑定。
-- 插件权限覆盖是在 `global.yaml` 新增 `plugins` 段还是独立插件状态文件（需遵守 Profile-first 原则后定稿）。
+- ~~插件权限覆盖是在 `global.yaml` 新增 `plugins` 段还是独立插件状态文件~~（已定稿：遵循 Profile-first，放在 `global.yaml` 的 `plugins.entries.<id>`，见 §6.4.1 与 `docs/04` §5；改动经 Core Profile watcher 热生效）。
