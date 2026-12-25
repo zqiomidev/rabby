@@ -867,15 +867,27 @@ try {
             $savedProfile = $env:USERPROFILE
             $env:HOME = $envBackup.HOME
             $env:USERPROFILE = $envBackup.USERPROFILE
+            # Windows PowerShell 5.1 turns native stderr (cargo progress) into
+            # NativeCommandError under ErrorActionPreference=Stop when redirected;
+            # keep EAP Continue for this invocation and rely on $LASTEXITCODE.
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
             try {
                 & bash $packScript *> (Join-Path $temp 'package.log')
                 $packRc = $LASTEXITCODE
             } finally {
+                $ErrorActionPreference = $prevEap
                 $env:HOME = $savedHome
                 $env:USERPROFILE = $savedProfile
                 Pop-Location
             }
-            if ($packRc -ne 0) { throw "package-windows.sh failed (see $temp\package.log)" }
+            if ($packRc -ne 0) {
+                $packLog = ''
+                if (Test-Path (Join-Path $temp 'package.log')) {
+                    $packLog = (Get-Content (Join-Path $temp 'package.log') -Raw -ErrorAction SilentlyContinue)
+                }
+                throw "package-windows.sh failed (rc=$packRc): $packLog"
+            }
             $distDir = Join-Path $script:Root 'dist\Dotterm'
             $distFiles = [ordered]@{}
             $total = 0
