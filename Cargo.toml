@@ -98,6 +98,13 @@ sys-locale = "0.3"
 proptest = "1"
 criterion = "0.5"
 
+# Dev builds are not incremental and keep only line tables, keeping
+# `target/debug/incremental` + `.pdb` volume under control (shared target dir
+# lives outside the repo; see `.cargo/config.toml`).
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+
 # Performance: keep the GPU text/render hot path (GPUI glyph painting) optimized
 # even in `cargo build` dev binaries, so interactive input latency is not
 # dominated by unoptimized debug rendering in `target/debug/dotterm-gui.exe`.
