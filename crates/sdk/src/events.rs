@@ -162,6 +162,10 @@ impl From<dotterm_protocol::Event> for Event {
                 data_json,
             },
             P::CoreShutdown => Self::CoreShutdown,
+            P::HookEvent(hook) => Self::Unknown {
+                name: "hookEvent".into(),
+                raw: serde_json::to_value(hook).unwrap_or(Value::Null),
+            },
         }
     }
 }

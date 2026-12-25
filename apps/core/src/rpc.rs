@@ -173,9 +173,11 @@ enum PluginDecision {
 
 fn plugin_decision(request: &Request) -> PluginDecision {
     match request {
-        Request::SystemHello { .. } | Request::SystemStatus | Request::PluginHello { .. } | Request::HooksUnsubscribe => {
-            PluginDecision::NoPermission
-        }
+        Request::SystemHello { .. }
+        | Request::SystemNegotiate { .. }
+        | Request::SystemStatus
+        | Request::PluginHello { .. }
+        | Request::HooksUnsubscribe => PluginDecision::NoPermission,
         Request::SessionList => PluginDecision::Operation("session.list"),
         Request::SessionSnapshot { .. } | Request::SessionSnapshotSlice { .. } => {
             PluginDecision::Operation("session.snapshot")
@@ -206,6 +208,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::PluginList => PluginDecision::Denied("plugin.list"),
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
         Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
+        Request::SessionHistory { .. } => PluginDecision::Denied("session.history"),
     }
 }
 
@@ -213,6 +216,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
 fn audit_operation_name(request: &Request) -> &'static str {
     match request {
         Request::SystemHello { .. } => "system.hello",
+        Request::SystemNegotiate { .. } => "system.negotiate",
         Request::SystemStatus => "system.status",
         Request::ProfileList => "profile.list",
         Request::ProfileRead { .. } => "profile.read",
@@ -245,6 +249,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::SessionRead { .. } => "session.read",
         Request::HooksSubscribe { .. } => "hooks.subscribe",
         Request::HooksUnsubscribe => "hooks.unsubscribe",
+        Request::SessionHistory { .. } => "session.history",
     }
 }
 
