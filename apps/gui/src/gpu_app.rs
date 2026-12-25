@@ -149,6 +149,9 @@ pub(super) struct SessionView {
     pub selection: Option<Selection>,
     pub selecting: bool,
     pub last_error: Option<String>,
+    /// Per-session bottom command dock visibility (default hidden; follows the
+    /// session when switching tabs — `docs/03` §8).
+    pub bottom_bar_visible: bool,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
 }
@@ -1063,12 +1066,14 @@ impl GuiApp {
                 if self.focus_mode {
                     self.focus_mode = false;
                 }
-                if self.settings.layout.bottom_bar_hidden {
-                    self.settings.layout.set_bottom_bar_hidden(false);
-                    self.mark_settings_dirty();
-                    self.sync_command_rows(cx);
-                    self.save_settings_now(cx);
+                let Some(active_id) = self.active_session_id() else {
+                    return false;
+                };
+                if let Some(session) = self.sessions.get_mut(&active_id) {
+                    session.bottom_bar_visible = true;
                 }
+                self.bottom_menu_open = false;
+                self.sync_command_rows(cx);
                 self.focus_command_input(window, cx);
             }
             Shortcut::SendAllSplits => {
@@ -1153,10 +1158,13 @@ impl GuiApp {
         if !self.bottom_bar_visible() {
             return;
         }
-        self.settings.layout.set_bottom_bar_hidden(true);
-        self.mark_settings_dirty();
+        if let Some(active_id) = self.active_session_id() {
+            if let Some(session) = self.sessions.get_mut(&active_id) {
+                session.bottom_bar_visible = false;
+            }
+        }
+        self.bottom_menu_open = false;
         self.sync_command_rows(cx);
-        self.save_settings_now(cx);
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -2251,13 +2259,16 @@ impl GuiApp {
         }
     }
 
-    /// Whether the bottom command bar occupies vertical space: it needs an
-    /// active session, must not be hidden by the user, and is hidden in focus
-    /// mode. The state is persisted as `global.workspace.bottom_bar_hidden`.
+    /// Whether the bottom command dock is visible for the active session: it
+    /// is hidden by default and each session keeps its own toggle state
+    /// (follows the session when switching tabs). Also hidden in focus mode.
     pub(super) fn bottom_bar_visible(&self) -> bool {
         !self.focus_mode
-            && !self.settings.layout.bottom_bar_hidden
-            && self.active_session_id().is_some()
+            && self
+                .active_session_id()
+                .and_then(|id| self.sessions.get(&id))
+                .map(|session| session.bottom_bar_visible)
+                .unwrap_or(false)
     }
 
     /// Total vertical space occupied by the docked bottom command bar. Zero
@@ -2513,6 +2524,7 @@ impl GuiApp {
                 selection: None,
                 selecting: false,
                 last_error: None,
+                bottom_bar_visible: false,
                 shape_cache: Rc::new(RefCell::new(
                     crate::terminal_element::TerminalShapeCache::default(),
                 )),

@@ -9,7 +9,7 @@
 use gpui::{
     div, px, AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _,
-    Styled as _,
+    Styled as _, Window,
 };
 use dotterm_ui_kit::layout;
 
@@ -20,12 +20,22 @@ use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
 
 impl GuiApp {
-    pub(super) fn toggle_bottom_bar(&mut self, cx: &mut Context<Self>) {
-        self.settings.layout.toggle_bottom_bar_hidden();
+    pub(super) fn toggle_bottom_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active_id) = self.active_session_id() else {
+            return;
+        };
+        let mut now_visible = false;
+        if let Some(session) = self.sessions.get_mut(&active_id) {
+            session.bottom_bar_visible = !session.bottom_bar_visible;
+            now_visible = session.bottom_bar_visible;
+        }
         self.bottom_menu_open = false;
-        self.mark_settings_dirty();
         self.sync_command_rows(cx);
-        self.save_settings_now(cx);
+        if now_visible {
+            self.focus_command_input(window, cx);
+        } else {
+            self.focus_terminal(window, cx);
+        }
         cx.notify();
     }
 
@@ -171,7 +181,6 @@ impl GuiApp {
             .flex_1()
             .min_h(px(0.))
             .items_start()
-            .gap(px(9.))
             .px(px(14.))
             .pt(px(8.))
             .pb(px(8.))
@@ -183,16 +192,6 @@ impl GuiApp {
                     this.term_menu = None;
                     cx.notify();
                 }),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .pt(px(1.))
-                    .font_family(mono_font())
-                    .text_size(px(14.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(p.success)
-                    .child(SharedString::from("❯")),
             )
             .child(
                 div()

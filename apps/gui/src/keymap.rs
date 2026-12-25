@@ -373,6 +373,14 @@ pub fn resolve_shortcut(
     }
 
     if mods.alt {
+        // Alt+1..9 switch tabs (top-row number keys); other Alt combos are
+        // left to widgets/terminal.
+        if !ctrl && !mods.shift && !mods.platform && key.len() == 1 {
+            let b = key.as_bytes()[0];
+            if b.is_ascii_digit() && b >= b'1' {
+                return Some(Shortcut::SwitchSurface((b - b'1') as usize));
+            }
+        }
         return None;
     }
     if key == "f11" && !ctrl && !mods.shift {
@@ -496,6 +504,10 @@ mod tests {
         assert_eq!(resolve_shortcut("1", ctrl, ctx), Some(Shortcut::SwitchSurface(0)));
         assert_eq!(resolve_shortcut("9", ctrl, ctx), Some(Shortcut::SwitchSurface(8)));
         assert_eq!(resolve_shortcut("0", ctrl, ctx), None);
+        let alt = mods(false, true, false, false);
+        assert_eq!(resolve_shortcut("1", alt, ctx), Some(Shortcut::SwitchSurface(0)));
+        assert_eq!(resolve_shortcut("9", alt, ctx), Some(Shortcut::SwitchSurface(8)));
+        assert_eq!(resolve_shortcut("0", alt, ctx), None);
         assert_eq!(resolve_shortcut("f11", plain, ctx), Some(Shortcut::ToggleFocusMode));
         assert_eq!(resolve_shortcut("f", ctrl, ctx), Some(Shortcut::ToggleTerminalSearch));
         assert_eq!(resolve_shortcut("c", ctrl_shift, ctx), Some(Shortcut::CopySelection));

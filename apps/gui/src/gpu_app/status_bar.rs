@@ -17,8 +17,8 @@ use super::icons::icon;
 use super::util::{mono_font, status_dot, tip, Palette};
 use super::GuiApp;
 
-const RECONNECT_SEG_WIDTH: f32 = 92.0;
-const RECORDING_SEG_WIDTH: f32 = 76.0;
+const RECONNECT_SEG_WIDTH: f32 = 64.0;
+const RECORDING_SEG_WIDTH: f32 = 64.0;
 
 /// Sampled per-session counters plus derived byte rates (GUI-only view state).
 #[derive(Debug, Default)]
@@ -219,7 +219,7 @@ impl GuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(5.))
+                .gap(px(4.))
                 .w(px(RECONNECT_SEG_WIDTH))
                 .h_full()
                 .flex_shrink_0()
@@ -230,7 +230,7 @@ impl GuiApp {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.reconnect_session(&reconnect_id, cx);
                 }))
-                .child(icon("rotate", 14.0, reconnect_color))
+                .child(icon("rotate", 13.0, reconnect_color))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -254,7 +254,7 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(5.))
+            .gap(px(4.))
             .w(px(RECORDING_SEG_WIDTH))
             .h_full()
             .flex_shrink_0()
@@ -265,7 +265,7 @@ impl GuiApp {
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.toggle_session_logging(&rec_id, cx);
             }))
-            .child(icon(rec_icon, 14.0, rec_color))
+            .child(icon(rec_icon, 13.0, rec_color))
             .child(
                 div()
                     .text_size(px(13.))

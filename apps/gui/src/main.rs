@@ -149,7 +149,10 @@ mod tests {
         assert!(!bottom.contains("rounded(px(12.))"));
         assert!(!bottom.contains("BOTTOM_CARD_SIDE_MARGIN"));
         assert!(bottom.contains("[+]"));
-        assert!(bottom.contains("❯"));
+        // Input has no prompt glyph; focused Textarea renders a blinking caret.
+        assert!(!bottom.contains("❯"));
+        assert!(app.contains("bottom.placeholder"));
+        assert!(app.contains("bottom_bar_visible"));
         assert!(bottom.contains("font_family(mono_font())"));
         // Right-click terminal context menu.
         assert!(term_menu.contains("term-menu-backdrop"));
@@ -175,10 +178,9 @@ mod tests {
         assert!(!bottom.contains("target-selector"));
         // Quick command chips send directly (args/confirm fill input first).
         assert!(bottom.contains("bottom.click_send") && bottom.contains("bottom.click_fill"));
-        // Bottom bar can be hidden and the state is persisted.
+        // Bottom dock visibility is per-session (default hidden, follows tabs).
         assert!(bottom.contains("toggle_bottom_bar"));
         assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));
-        assert!(app.contains("bottom_bar_hidden"));
         assert!(app.contains("bottom_bar_visible"));
         // GUI editor / metadata parsing only speak YAML.
         assert!(!editor_view.to_lowercase().contains("toml"));

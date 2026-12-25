@@ -1,8 +1,8 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
 //! overflow, connection selector (`+`), sidebar/bottom-bar toggles, global
 //! config gear and custom Windows caption buttons. Acts as the window title bar.
-//! Per-session actions (reconnect / log recording) live in the session toolbar
-//! directly below this bar at the top of each terminal pane.
+//! Per-session actions (reconnect / log recording) live in the tmux-style
+//! segmented status bar at the bottom of the main column.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, Context, Div, InteractiveElement as _,
@@ -18,22 +18,21 @@ use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
 use crate::i18n::{t, t_args};
 use dotterm_protocol::ConnectionType;
 
-const TOP_ACTION_WIDTH: f32 = 36.0;
+const TOP_ACTION_WIDTH: f32 = 38.0;
 const TOP_ICON_SIZE: f32 = 18.0;
 const GEAR_ACTION_WIDTH: f32 = 42.0;
-const GEAR_ICON_SIZE: f32 = 21.0;
+const GEAR_ICON_SIZE: f32 = 20.0;
 const WINDOW_CONTROL_WIDTH: f32 = 46.0;
+const WINDOW_CONTROL_ICON_SIZE: f32 = 14.0;
 
 fn action_button(
     id: &'static str,
     icon_name: &'static str,
     p: &Palette,
     tooltip: impl Into<gpui::SharedString>,
-    active: bool,
     width: f32,
     icon_size: f32,
 ) -> Stateful<Div> {
-    let color = if active { p.text_primary } else { p.text_secondary };
     tip(
         div()
             .id(id)
@@ -45,7 +44,7 @@ fn action_button(
             .flex_shrink_0()
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
-            .child(icon(icon_name, icon_size, color)),
+            .child(icon(icon_name, icon_size, p.text_secondary)),
         tooltip,
         p,
     )
@@ -56,9 +55,8 @@ fn tab_action_button(
     icon_name: &'static str,
     p: &Palette,
     tooltip: impl Into<gpui::SharedString>,
-    active: bool,
 ) -> Stateful<Div> {
-    action_button(id, icon_name, p, tooltip, active, TOP_ACTION_WIDTH, TOP_ICON_SIZE)
+    action_button(id, icon_name, p, tooltip, TOP_ACTION_WIDTH, TOP_ICON_SIZE)
 }
 
 fn window_control_button(
@@ -67,7 +65,6 @@ fn window_control_button(
     p: &Palette,
     area: WindowControlArea,
     close: bool,
-    icon_size: f32,
 ) -> Stateful<Div> {
     let base = div()
         .id(id)
@@ -79,7 +76,7 @@ fn window_control_button(
         .flex_shrink_0()
         .cursor_pointer()
         .window_control_area(area)
-        .child(icon(icon_name, icon_size, p.text_secondary));
+        .child(icon(icon_name, WINDOW_CONTROL_ICON_SIZE, p.text_secondary));
     if close {
         base.hover(|s| s.bg(p.danger))
     } else {
@@ -317,18 +314,12 @@ impl GuiApp {
         // Overflow dropdown button + popup.
         let hidden_count = hidden_idx.len();
         let overflow_button = if hidden_count > 0 {
-            let active_hidden = self
-                .tab_bar
-                .active_index
-                .map(|i| hidden_idx.contains(&i))
-                .unwrap_or(false);
             Some(
                 tab_action_button(
                     "tab-overflow",
                     "chevron-down",
                     &p,
                     t("topbar.more_tabs"),
-                    self.overflow_open || active_hidden,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
                     this.overflow_open = !this.overflow_open;
@@ -415,7 +406,6 @@ impl GuiApp {
             None
         };
 
-        let picker_open = self.profile_picker_open;
         let sidebar_hidden = self.settings.layout.sidebar_collapsed;
         let bottom_visible = self.bottom_bar_visible();
         let new_terminal_tip = self
@@ -440,7 +430,7 @@ impl GuiApp {
             // `+` creates a new default terminal; the adjacent browsers button
             // opens the quick Profile selector (Tabby-style split).
             .child(
-                tab_action_button("new-default-tab", "plus", &p, new_terminal_tip, false)
+                tab_action_button("new-default-tab", "plus", &p, new_terminal_tip)
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                         this.open_default_terminal(window, cx);
                     })),
@@ -451,7 +441,6 @@ impl GuiApp {
                     "browsers",
                     &p,
                     t("topbar.select_profile"),
-                    picker_open,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     if this.profile_picker_open {
@@ -476,10 +465,9 @@ impl GuiApp {
                     "panel-bottom",
                     &p,
                     if bottom_visible { t("topbar.hide_command_bar") } else { t("topbar.show_command_bar") },
-                    bottom_visible,
                 )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                    this.toggle_bottom_bar(cx);
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.toggle_bottom_bar(window, cx);
                 })),
             )
             // Sidebar toggle + config button sit together on the far right.
@@ -489,7 +477,6 @@ impl GuiApp {
                     "panel-left",
                     &p,
                     if sidebar_hidden { t("topbar.show_sidebar") } else { t("topbar.hide_sidebar") },
-                    !sidebar_hidden,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
                     this.focus_mode = false;
@@ -505,7 +492,6 @@ impl GuiApp {
                     "gear",
                     &p,
                     t("topbar.global_config"),
-                    false,
                     GEAR_ACTION_WIDTH,
                     GEAR_ICON_SIZE,
                 )
@@ -522,7 +508,6 @@ impl GuiApp {
                     &p,
                     WindowControlArea::Min,
                     false,
-                    14.0,
                 ))
                 .child(window_control_button(
                     "win-max",
@@ -530,7 +515,6 @@ impl GuiApp {
                     &p,
                     WindowControlArea::Max,
                     false,
-                    13.0,
                 ))
                 .child(window_control_button(
                     "win-close",
@@ -538,7 +522,6 @@ impl GuiApp {
                     &p,
                     WindowControlArea::Close,
                     true,
-                    14.0,
                 ));
         }
 

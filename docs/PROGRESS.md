@@ -10,7 +10,7 @@
 | 更新时间 | 2026-12-25 |
 | 分支 / 提交 | `master` 本地（未推送；按用户约束未经明确指示不 push）：已线性合入 `feat/bottom-bar`、`feat/p2-remaining`（scrollback + 资源基线）、`feat/p2-sdk`（SDK Phase 0/1）、`feat/p2-plugin`（插件/Hook v1）与 tmux 风格界面重构；所有 worktree 槽位（`../terminal-wt-1/2/3`）保留空闲 |
 | 本轮状态 | tmux 风格界面（移除独立会话顶部工具栏，底部 26px 分段状态栏整合会话块/连接目标/速率/重连/录制；平铺命令 dock 默认 108px、等宽 `[chip]` 快速命令、`❯` 输入区）；SDK Phase 0/1；插件 Manifest/Host、`session.read`、观察型 Hook v1 与 GUI 状态栏「更多」插件动作；scrollback 恢复与资源/Release 体积基线 |
-| 测试状态 | 非 GUI 全量测试通过（core 46 passed/7 ignored、plugin 26、SDK 17 等）；GUI 69+3（非 GPU）/78+4（GPU）；core e2e 244 断言、MCP e2e 21、SDK e2e 14、插件 e2e 19、GUI 实机 e2e 67 检查通过；资源基线见 `scripts/perf/RESOURCE-BASELINE.md` |
+| 测试状态 | 非 GUI 全量测试通过（core 46 passed/7 ignored、plugin 26、SDK 17 等）；GUI 69+3（非 GPU）/78+4（GPU）；core e2e 244 断言、MCP e2e 21、SDK e2e 14、插件 e2e 19、GUI 实机 e2e 71 检查通过；资源基线见 `scripts/perf/RESOURCE-BASELINE.md` |
 | 开发方式 | 单一事实来源 + 常驻复用 worktree 槽位（`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`，禁止反复新建/删除）；短命分支合并到主分支采用线性合并（rebase/cherry-pick，不产生 merge commit） |
 
 ### 验证命令与当前结果
@@ -26,7 +26,7 @@
 | `bash scripts/e2e/run-mcp-server-e2e.sh`（`SKIP_BUILD=1`） | 通过：21/21 |
 | `bash scripts/e2e/run-sdk-e2e.sh` | 通过：14 checks（握手/协商、`source=sdk`、会话输入输出、`core_unavailable` 不拉起 Core） |
 | `bash scripts/e2e/run-plugin-e2e.sh` | 通过：19 checks（validate/enable/disable/list、禁止权限、热启停与声明式贡献） |
-| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1` | 通过：67 checks（真实窗口/键盘鼠标/IPC/PTY；含底部单面板、快速命令添加/编辑弹窗与编辑后发送；截图 `target/gui-e2e`） |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -BinDir D:/Workplace/Codes/.cargo-target/debug` | 通过：71 checks（真实窗口/键盘鼠标/IPC/PTY；底部 dock 默认隐藏且按会话切换、紧凑状态栏操作段、无角标输入框静态提示、快速命令添加/编辑弹窗、Alt+1/2 切标签、侧栏持久化与重启恢复；截图 `target/gui-e2e`） |
 | 资源基线（`scripts/perf/RESOURCE-BASELINE.md`） | 已完成 debug/release CPU/内存/多会话/1M 行/Release 体积基线（并行负载下吞吐数值仅作参考） |
 | 真实 WSL sshd / telnetd（此前轮次实测） | 通过：private_key/password/keyboard-interactive/known_hosts/转发/重连；telnetd 登录/交互/快照 |
 

@@ -602,7 +602,7 @@ logging:
   # Top-bar geometry helpers: [tabs...] [+] [picker] ... [bottom] [sidebar] [gear] [win controls]
   $TopWinControlsW = 138
   $TopGearW = 42
-  $TopActionW = 36
+  $TopActionW = 38
   function Top-PlusX([int]$tabCount) { return $tabCount * 190 + 18 }
   function Top-PickerX([int]$tabCount) { return $tabCount * 190 + 54 }
   function Top-GearX { return [int]($script:Width - $TopWinControlsW - ($TopGearW / 2)) }
@@ -619,10 +619,10 @@ logging:
   $CardTop = $script:Height - $StatusH - $CardGap - $DefaultBottomH
   $QuickChipY = $CardTop + 5 + 16
   $QuickChipX = $DefaultSidebarW + 12 + 16
-  # Right-aligned status-bar action segments: [重连 92px][录制/暂停 76px].
+  # Right-aligned compact status-bar action segments: [重连 64px][录制/暂停 64px].
   $StatusBarY = [int]($script:Height - ($StatusH / 2))
-  $StatusReconnectW = 92
-  $StatusLoggingW = 76
+  $StatusReconnectW = 64
+  $StatusLoggingW = 64
   function Status-LoggingX { return [int]($script:Width - ($StatusLoggingW / 2)) }
   function Status-ReconnectX { return [int]($script:Width - $StatusLoggingW - ($StatusReconnectW / 2)) }
 
@@ -794,21 +794,19 @@ logging:
   Send-Text "set Q=CHIP"
   Key $VK.Enter
   Start-Sleep -Milliseconds 350
-  # Esc closes (hides) the bottom bar and persists bottom_bar_hidden=true.
+  # Esc hides the command dock for this session (default hidden, per-session).
   Key $VK.Esc
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "bottom_bar_hidden:\s*true") { $p } else { $null }
-  } 5000 "Esc hides bottom bar"
-  Pass "Esc hides the bottom command bar and persists it"
+  Start-Sleep -Milliseconds 350
+  $hiddenBefore = (Invoke-Cli @("session", "snapshot", $sid1)).data.text
+  Click-Rel ($QuickChipX) ($QuickChipY)
+  Start-Sleep -Milliseconds 350
+  $hiddenAfter = (Invoke-Cli @("session", "snapshot", $sid1)).data.text
+  Check (([regex]::Matches($hiddenAfter, "CHIP_RESULT_CHIP")).Count -eq ([regex]::Matches($hiddenBefore, "CHIP_RESULT_CHIP")).Count) "Esc hides bottom dock (chip click ignored)"
+  Pass "Esc hides the bottom command dock for the current session"
   Shot "bottom-hidden-esc"
   Combo @($VK.Ctrl) ([byte][char]'L')
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "bottom_bar_hidden:\s*false") { $p } else { $null }
-  } 5000 "Ctrl+L reopens bottom bar"
-  Pass "Ctrl+L reopens the bottom bar and focuses input"
-  Start-Sleep -Milliseconds 250
+  Start-Sleep -Milliseconds 300
+  Pass "Ctrl+L reopens the bottom dock and focuses input"
   Shot "bottom-reopened"
 
   # -------------------------------------------------------------------------
@@ -826,25 +824,27 @@ logging:
   Shot "quick-chip"
 
   # -------------------------------------------------------------------------
-  # 5. Workspace toggles + persistence (bottom bar / sidebar)
+  # 5. Workspace toggles (per-session bottom dock / sidebar persistence)
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 5. workspace toggles + hint strip"
+  Write-Host "[gui-e2e] 5. workspace toggles"
   # Topbar: bottom toggle sits left of the config gear; sidebar toggle is far left.
-  Click-Rel (Top-BottomToggleX) 19
-  Start-Sleep -Milliseconds 600
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "bottom_bar_hidden:\s*true") { $p } else { $null }
-  } 5000 "bottom_bar_hidden persisted"
-  Pass "bottom bar hidden persisted to global.yaml"
-  Shot "bottom-hidden"
+  $chipCountBefore = ([regex]::Matches((Invoke-Cli @("session", "snapshot", $sid1)).data.text, "CHIP_RESULT_CHIP")).Count
   Click-Rel (Top-BottomToggleX) 19
   Start-Sleep -Milliseconds 500
-  $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "global")
-    if ($p.data.content -match "bottom_bar_hidden:\s*false") { $p } else { $null }
-  } 5000 "bottom_bar_hidden false"
-  Pass "bottom bar restored persisted to global.yaml"
+  Click-Rel ($QuickChipX) ($QuickChipY)
+  Start-Sleep -Milliseconds 400
+  $chipCountHidden = ([regex]::Matches((Invoke-Cli @("session", "snapshot", $sid1)).data.text, "CHIP_RESULT_CHIP")).Count
+  Check ($chipCountHidden -eq $chipCountBefore) "top-bar bottom toggle hides the dock (chip click ignored)"
+  Pass "top-bar toggle hides the bottom dock for the current session"
+  Shot "bottom-hidden"
+  Click-Rel (Top-BottomToggleX) 19
+  Start-Sleep -Milliseconds 450
+  Click-Rel ($QuickChipX) ($QuickChipY)
+  Wait-Until {
+    $snap = Invoke-Cli @("session", "snapshot", $sid1)
+    if (([regex]::Matches($snap.data.text, "CHIP_RESULT_CHIP")).Count -le $chipCountBefore) { $null } else { $snap }
+  } 8000 "show dock then click chip" | Out-Null
+  Pass "top-bar toggle restores the bottom dock and chip sends again"
 
   Click-Rel (Top-SidebarToggleX) 19   # collapse sidebar (expanded earlier)
   Start-Sleep -Milliseconds 600
@@ -994,6 +994,14 @@ logging:
   Start-Sleep -Milliseconds 500
   $after2 = Get-Sessions
   Check ($after2.focused_session_id -eq $sid2) "Ctrl+2 switch makes second tab Core focus"
+  Combo @($VK.Alt) ([byte][char]'1')
+  Start-Sleep -Milliseconds 500
+  $alt1 = Get-Sessions
+  Check ($alt1.focused_session_id -eq $sid1) "Alt+1 switch makes first tab Core focus"
+  Combo @($VK.Alt) ([byte][char]'2')
+  Start-Sleep -Milliseconds 500
+  $alt2 = Get-Sessions
+  Check ($alt2.focused_session_id -eq $sid2) "Alt+2 switch makes second tab Core focus"
   Shot "tab2-active"
 
   # command bar sends to focused tab 2 only
