@@ -107,6 +107,23 @@ pub fn resolve_editor_template(
         .map(str::to_string)
 }
 
+/// Whether an external editor command is configured (pure helper).
+pub fn editor_configured(
+    configured: Option<&str>,
+    dotterm_editor: Option<&str>,
+    editor_env: Option<&str>,
+) -> bool {
+    resolve_editor_template(configured, dotterm_editor, editor_env).is_some()
+}
+
+/// Whether an external editor is configured via `app.editor` /
+/// `DOTTERM_EDITOR` / `EDITOR` (controls the secondary external entry).
+pub fn external_editor_configured(configured: Option<&str>) -> bool {
+    let dotterm_editor = std::env::var(EDITOR_ENV).ok();
+    let editor_env = std::env::var("EDITOR").ok();
+    editor_configured(configured, dotterm_editor.as_deref(), editor_env.as_deref())
+}
+
 /// Platform default handler for opening a file with its associated app.
 pub fn default_open_spec(path: &Path) -> LaunchSpec {
     let path_text = path.to_string_lossy().into_owned();
@@ -239,6 +256,9 @@ mod tests {
             Some("nano")
         );
         assert_eq!(resolve_editor_template(None, Some(""), Some(" ")), None);
+        assert!(editor_configured(Some("code -w"), None, None));
+        assert!(editor_configured(None, None, Some("nano")));
+        assert!(!editor_configured(Some("  "), Some(""), None));
     }
 
     #[test]

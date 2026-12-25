@@ -395,8 +395,8 @@ impl GuiApp {
                     this.toggle_bottom_bar(window, cx);
                 })),
             )
-            // Config gear sits next to the window controls: opens global.yaml
-            // in the configured external editor (or platform default handler).
+            // Config gear sits next to the window controls: opens user
+            // global.yaml in the built-in editor window.
             .child(
                 action_button(
                     "open-global",
@@ -406,8 +406,8 @@ impl GuiApp {
                     GEAR_ACTION_WIDTH,
                     GEAR_ICON_SIZE,
                 )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                    this.open_global_in_editor(cx);
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.open_global_in_editor(window, cx);
                 })),
             );
 

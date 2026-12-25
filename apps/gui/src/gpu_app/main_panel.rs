@@ -409,8 +409,8 @@ impl GuiApp {
                         .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _, _, cx| {
                             this.open_session_for_profile(&retry_id.clone(), cx);
                         }))
-                        .child(self.action_button(&p, "failed-edit", &t("main.edit_profile"), "", false, cx, move |this, _, _, cx| {
-                            this.open_profile_in_editor(&edit_id.clone(), cx);
+                        .child(self.action_button(&p, "failed-edit", &t("main.edit_profile"), "", false, cx, move |this, _, window, cx| {
+                            this.open_profile_in_editor(&edit_id.clone(), window, cx);
                         })),
                 );
             return center_card(p, card);

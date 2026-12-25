@@ -338,8 +338,12 @@ impl GuiApp {
         let p = Palette::from_theme(&self.theme);
         let (vw, vh) = self.viewport;
         let edit_id = menu.profile_id.clone();
+        let external_id = menu.profile_id.clone();
         let default_id = menu.profile_id.clone();
-        let height = PICKER_MENU_ROW_HEIGHT * 2.0 + 10.0;
+        let external_configured =
+            crate::external_open::external_editor_configured(self.settings.editor.as_deref());
+        let row_count = if external_configured { 3.0 } else { 2.0 };
+        let height = PICKER_MENU_ROW_HEIGHT * row_count + 10.0;
         let left = menu.x.min(vw - PICKER_MENU_WIDTH - 4.0).max(4.0);
         let top = menu.y.min(vh - height - 4.0).max(4.0);
         let row = |id: &'static str, icon_name: &'static str, label: String, p: Palette| {
@@ -405,9 +409,21 @@ impl GuiApp {
                             )
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.close_profile_picker(window, cx);
-                                this.open_profile_in_editor(&edit_id.clone(), cx);
+                                this.open_profile_in_editor(&edit_id.clone(), window, cx);
                             })),
                         )
+                        .children(external_configured.then(|| {
+                            row(
+                                "picker-menu-edit-external",
+                                "external",
+                                t("picker.edit_external"),
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.close_profile_picker(window, cx);
+                                this.open_profile_in_external_editor(&external_id.clone(), cx);
+                            }))
+                        }))
                         .child(
                             row(
                                 "picker-menu-set-default",

@@ -5,6 +5,8 @@
 //! `status_bar`) which share this module's private state.
 
 mod bottom;
+mod editor_view;
+mod editor_window;
 mod icons;
 mod main_panel;
 mod picker;
@@ -15,6 +17,8 @@ mod term_menu;
 mod topbar;
 mod util;
 
+use editor_window::EditorWindow;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -23,7 +27,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     px, App, AppContext, Bounds, Context, Entity, EntityInputHandler, FocusHandle,
     Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollEvent, Subscription, UTF16Selection, Window, WindowBounds, WindowOptions,
+    Pixels, ScrollEvent, Subscription, UTF16Selection, Window, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 use gpui_kit::base::input::{
     InputEvent as BaseInputEvent, InputState, TextareaState,
@@ -43,6 +48,7 @@ use dotterm_ui_kit::{
 };
 
 use crate::editor_logic::default_user_profiles_dir;
+use crate::editor_support::configure_editor_languages;
 use crate::external_open;
 use crate::frame_pipeline::{
     flush_delay, FrameCoalescer, FrameTiming, FRAME_FLUSH_INTERVAL,
@@ -324,6 +330,8 @@ pub struct GuiApp {
     // Input entities and focus
     pub(super) command_input: Option<Entity<TextareaState>>,
     pub(super) picker_input: Option<Entity<InputState>>,
+    /// Independent in-process Profile editor windows (one per file).
+    pub(super) editor_windows: Vec<WindowHandle<EditorWindow>>,
     pub(super) root_focus: Option<FocusHandle>,
     pub(super) terminal_focus: Option<FocusHandle>,
     pub(super) pending_focus: Option<FocusTarget>,
@@ -418,6 +426,7 @@ impl GuiApp {
             terminal_ime: TerminalImeState::new(),
             command_input: None,
             picker_input: None,
+            editor_windows: Vec::new(),
             root_focus: None,
             terminal_focus: None,
             pending_focus: None,
@@ -502,6 +511,12 @@ impl GuiApp {
             })
             .detach();
         }
+        let main_weak = cx.weak_entity();
+        window.on_window_should_close(&**cx, move |_window, cx| {
+            main_weak
+                .update(cx, |app, cx| app.allow_main_close(cx))
+                .unwrap_or(true)
+        });
         app
     }
 
@@ -1666,30 +1681,151 @@ impl GuiApp {
         }
     }
 
-    /// Top-bar gear: open global.yaml in the configured external editor
-    /// (or the platform default handler).
-    pub(super) fn open_global_in_editor(&mut self, cx: &mut Context<Self>) {
-        let path = self
-            .global_doc
-            .as_ref()
-            .map(|doc| std::path::PathBuf::from(&doc.path))
-            .filter(|path| !path.as_os_str().is_empty())
-            .or_else(|| {
-                default_user_profiles_dir().map(|dir| dir.join("global.yaml"))
-            });
-        let Some(path) = path else {
-            self.notice_error(t("notices.no_home_dir"), cx);
-            return;
-        };
-        self.open_file_with_editor(&path, cx);
+    pub(super) fn prune_editor_windows(&mut self, cx: &mut Context<Self>) {
+        self.editor_windows
+            .retain(|handle| handle.read_with(&*cx, |_, _| ()).is_ok());
     }
 
-    /// Open a Profile YAML file from the selector context menu.
-    pub(super) fn open_profile_in_editor(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn push_editor_appearance(&mut self, cx: &mut Context<Self>) {
+        if self.editor_windows.is_empty() {
+            return;
+        }
+        let theme = self.theme.clone();
+        let settings = self.settings.clone();
+        self.editor_windows.retain(|handle| {
+            handle
+                .update(cx, |view, _window, cx| {
+                    view.apply_appearance(theme.clone(), settings.clone(), cx);
+                })
+                .is_ok()
+        });
+    }
+
+    /// Main window close hook: veto while an editor has unsaved changes
+    /// (bring the dirty editor to the front), otherwise close clean editor
+    /// windows together with the main window.
+    pub(super) fn allow_main_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.prune_editor_windows(cx);
+        let blocking = self
+            .editor_windows
+            .iter()
+            .copied()
+            .find(|handle| {
+                handle
+                    .read_with(&*cx, |view, _| view.blocks_main_close())
+                    .unwrap_or(false)
+            });
+        if let Some(handle) = blocking {
+            let _ = handle.update(cx, |view, window, cx| view.activate(window, cx));
+            return false;
+        }
+        for handle in self.editor_windows.drain(..) {
+            let _ = handle.update(cx, |view, window, _cx| view.close_now(window));
+        }
+        true
+    }
+
+    /// Open a Profile in the in-process built-in editor window. Repeating the
+    /// request for a file that already has a window focuses that window.
+    pub(super) fn open_editor_window(
+        &mut self,
+        profile_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = window;
+        self.prune_editor_windows(cx);
+        let existing = self.editor_windows.iter().copied().find(|handle| {
+            handle
+                .read_with(&*cx, |view, _| view.profile_id() == profile_id)
+                .unwrap_or(false)
+        });
+        if let Some(handle) = existing {
+            let _ = handle.update(cx, |view, window, cx| view.activate(window, cx));
+            cx.notify();
+            return;
+        }
+        let theme = self.theme.clone();
+        let settings = self.settings.clone();
+        let main = cx.weak_entity();
+        let online = matches!(self.connection, ConnectionStatus::Online { .. });
+        let id = profile_id.to_string();
+        let title_id = id.clone();
+        let size = gpui::size(px(1180.), px(760.));
+        let bounds = Bounds::centered(None, size, &**cx);
+        let opened = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(format!("Dotterm — {title_id}.yaml").into()),
+                    // Editor window keeps the native OS titlebar for familiar
+                    // window controls, dragging and IME positioning.
+                    appears_transparent: false,
+                    ..Default::default()
+                }),
+                window_background: gpui::WindowBackgroundAppearance::Opaque,
+                focus: true,
+                show: true,
+                window_min_size: Some(gpui::size(px(720.), px(480.))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let profile_id = id.clone();
+                let theme = theme.clone();
+                let settings = settings.clone();
+                let main = main.clone();
+                cx.new(|cx| {
+                    EditorWindow::new(window, cx, profile_id, theme, settings, main, online)
+                })
+            },
+        );
+        match opened {
+            Ok(handle) => {
+                self.editor_windows.push(handle);
+                cx.notify();
+            }
+            Err(err) => {
+                self.notice_error(
+                    t_args("notices.editor_open_failed", &[("message", err.to_string())]),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Top-bar gear: open the user's global.yaml in the built-in editor
+    /// window (materializing a user copy when only the built-in exists).
+    pub(super) fn open_global_in_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editor_window("global", window, cx);
+    }
+
+    /// Open a Profile YAML file from the selector context menu in the
+    /// built-in editor window.
+    pub(super) fn open_profile_in_editor(
+        &mut self,
+        profile_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editor_window(profile_id, window, cx);
+    }
+
+    /// Optional external editor action kept for configured `app.editor` /
+    /// `DOTTERM_EDITOR` / `EDITOR` users.
+    pub(super) fn open_profile_in_external_editor(
+        &mut self,
+        profile_id: &str,
+        cx: &mut Context<Self>,
+    ) {
         let path = self
             .profile_meta
             .get(profile_id)
             .and_then(|meta| meta.path.as_deref())
+            .filter(|path| !path.starts_with("builtin://") && !path.starts_with("auto://"))
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 default_user_profiles_dir().map(|dir| dir.join(format!("{profile_id}.yaml")))
@@ -2472,15 +2608,15 @@ impl GuiApp {
 
     pub(super) fn refresh_theme(&mut self, cx: &mut Context<Self>) {
         let target = self.resolve_active_theme_id();
-        if target == self.theme_id {
-            return;
+        if target != self.theme_id {
+            if let Ok(resolved) = self.theme_registry.resolve(&target) {
+                self.theme = resolved;
+                self.theme_id = target;
+                self.cached_metrics = None;
+                cx.notify();
+            }
         }
-        if let Ok(resolved) = self.theme_registry.resolve(&target) {
-            self.theme = resolved;
-            self.theme_id = target;
-            self.cached_metrics = None;
-            cx.notify();
-        }
+        self.push_editor_appearance(cx);
     }
 
     pub(super) fn mark_settings_dirty(&mut self) {
@@ -3080,6 +3216,29 @@ impl GuiApp {
                     self.theme_id.clear();
                     self.refresh_theme(cx);
                     self.sync_command_rows(cx);
+                } else {
+                    // Hot-reload display settings (theme/font/editor/locale)
+                    // when global.yaml changes, e.g. after saving from the
+                    // built-in editor window or an external editor.
+                    let parsed = parse_global_settings(&doc.content);
+                    let local_layout = self.settings.layout.clone();
+                    let layout_dirty = self.settings_dirty || self.settings_save_in_flight;
+                    let old_base = self.base_theme_id.clone();
+                    self.settings = parsed;
+                    if layout_dirty {
+                        self.settings.layout = local_layout;
+                    }
+                    self.base_theme_id = self
+                        .settings
+                        .theme
+                        .clone()
+                        .unwrap_or_else(|| "graphite-dark".into());
+                    if old_base != self.base_theme_id {
+                        self.theme_id.clear();
+                    }
+                    self.sync_command_rows(cx);
+                    self.refresh_theme(cx);
+                    self.push_editor_appearance(cx);
                 }
                 self.global_doc = Some(doc);
                 if self.settings_dirty {
@@ -3599,6 +3758,7 @@ pub fn run() {
     }
     application().run(|cx: &mut App| {
         gpui_kit::init(cx);
+        configure_editor_languages(cx);
         // Command-bar key bindings override the textarea's cursor movement for
         // Up/Down/Esc only while focus is inside the bottom input (its wrapper
         // carries the `CommandBar` key context).
