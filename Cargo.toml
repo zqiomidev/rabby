@@ -100,6 +100,13 @@ sys-locale = "0.3"
 proptest = "1"
 criterion = "0.5"
 
+# Release size: a single codegen unit is the dominant safe win (fewer
+# duplicated monomorphizations / unused code); fat LTO trims a bit more at the
+# cost of longer release links. Measured matrix: docs/19-release-size-optimization.md.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+
 # Dev builds are not incremental and keep only line tables, keeping
 # `target/debug/incremental` + `.pdb` volume under control (shared target dir
 # lives outside the repo; see `.cargo/config.toml`).

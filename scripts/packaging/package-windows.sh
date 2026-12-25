@@ -36,7 +36,12 @@ DIST="$ROOT/dist/Dotterm"
 
 cd "$ROOT"
 if [ "$PROFILE" = "release" ]; then
-  cargo build --release -p dotterm-cli -p dotterm-core -p dotterm-gui
+  # Build non-GUI binaries separately from the GPUI app so Cargo feature
+  # unification does not pull GUI-only features (gpui-pre enables
+  # serde_json `preserve_order`/`raw_value`) into core/CLI. Measured ~0.6 MB
+  # smaller shipped core+CLI; see docs/19-release-size-optimization.md.
+  cargo build --release -p dotterm-cli -p dotterm-core
+  cargo build --release -p dotterm-gui
 else
   cargo build -p dotterm-cli -p dotterm-core -p dotterm-gui
 fi
