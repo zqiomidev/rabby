@@ -4,21 +4,24 @@ use std::time::{Duration, Instant};
 
 use dotterm_ipc::BlockingConnection;
 use dotterm_protocol::{
-    ClientSource, CoreMetrics, Request, Response, TerminalSnapshot, TerminalSnapshotSlice,
+    ClientSource, CoreMetrics, PluginActionResult, PluginStatus, Request, Response,
+    SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use serde_json::json;
 
 use crate::dto::{
-    source_name, CommandRunResult, PluginListResult, ProfileListResult, ProfileSaveResult,
-    ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
-    SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
-    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
+    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
+    ProfileSaveResult, ProfileShowResult, ProfileValidateResult, SessionCloseResult,
+    SessionFocusResult, SessionInputResult, SessionListResult, SessionLoggingResult,
+    SessionOpenResult, SessionReconnectResult, SessionResizeResult, SessionSnapshotResult,
+    SessionStatsResult, SystemStatus, WaitMatch,
 };
 use crate::error::{unexpected_response, ClientError};
 use crate::params::{
-    CommandRunParams, ProfileIdParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams,
-    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReconnectParams,
-    SessionResizeParams, SessionSnapshotParams, SessionWaitParams,
+    CommandRunParams, PluginActionParams, PluginStatusParams, ProfileIdParams, ProfileSaveParams,
+    SessionCloseParams, SessionFocusParams, SessionHistoryParams, SessionInputParams,
+    SessionLoggingParams, SessionOpenParams, SessionReadParams, SessionReconnectParams,
+    SessionResizeParams, SessionSnapshotParams, SessionStatsParams, SessionWaitParams,
 };
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
@@ -69,17 +72,7 @@ impl BlockingClient {
 
     /// Handshake + status (`system.status`).
     pub fn system_status(&mut self) -> Result<SystemStatus, ClientError> {
-        let hello = self.call(Request::SystemHello {
-            client_name: source_name(self.source).to_string(),
-            client_source: self.source,
-        })?;
-        let (protocol_version, capabilities) = match hello {
-            Response::Hello {
-                protocol_version,
-                capabilities,
-            } => (protocol_version, capabilities),
-            other => return Err(unexpected_response("hello", &other)),
-        };
+        let hello = self.system_hello()?;
         match self.call(Request::SystemStatus)? {
             Response::Status {
                 version,
@@ -89,10 +82,28 @@ impl BlockingClient {
                 version,
                 uptime_seconds,
                 session_count,
+                protocol_version: hello.protocol_version,
+                capabilities: hello.capabilities,
+            }),
+            other => Err(unexpected_response("status", &other)),
+        }
+    }
+
+    /// `system.hello` without negotiation.
+    pub fn system_hello(&mut self) -> Result<HelloInfo, ClientError> {
+        let hello = self.call(Request::SystemHello {
+            client_name: source_name(self.source).to_string(),
+            client_source: self.source,
+        })?;
+        match hello {
+            Response::Hello {
+                protocol_version,
+                capabilities,
+            } => Ok(HelloInfo {
                 protocol_version,
                 capabilities,
             }),
-            other => Err(unexpected_response("status", &other)),
+            other => Err(unexpected_response("hello", &other)),
         }
     }
 
@@ -110,6 +121,37 @@ impl BlockingClient {
         match self.call(Request::PluginList)? {
             Response::PluginList { plugins } => Ok(PluginListResult { plugins }),
             other => Err(unexpected_response("pluginList", &other)),
+        }
+    }
+
+    /// Query one plugin's status (`plugin.status`).
+    pub fn plugin_status(
+        &mut self,
+        params: PluginStatusParams,
+    ) -> Result<PluginStatus, ClientError> {
+        params.validate()?;
+        match self.call(Request::PluginStatus {
+            plugin_id: params.plugin_id,
+        })? {
+            Response::PluginStatus(status) => Ok(status),
+            other => Err(unexpected_response("pluginStatus", &other)),
+        }
+    }
+
+    /// Invoke a declared plugin action (`plugin.action`).
+    pub fn plugin_action(
+        &mut self,
+        params: PluginActionParams,
+    ) -> Result<PluginActionResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::PluginAction {
+            plugin_id: params.plugin_id,
+            action_id: params.action_id,
+            session_id: params.session_id,
+            args: params.args,
+        })? {
+            Response::PluginAction(result) => Ok(result),
+            other => Err(unexpected_response("pluginAction", &other)),
         }
     }
 
@@ -246,6 +288,55 @@ impl BlockingClient {
                 Ok(SessionReconnectResult { accepted, session })
             }
             other => Err(unexpected_response("sessionReconnect", &other)),
+        }
+    }
+
+    /// Query per-session I/O and control counters (`session.stats`).
+    pub fn session_stats(
+        &mut self,
+        params: SessionStatsParams,
+    ) -> Result<SessionStatsResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionStats {
+            session_id: params.session_id.clone(),
+        })? {
+            Response::SessionStats { session_id, stats } => {
+                Ok(SessionStatsResult { session_id, stats })
+            }
+            other => Err(unexpected_response("sessionStats", &other)),
+        }
+    }
+
+    /// Return scrollback history above the visible viewport (`session.history`).
+    pub fn session_history(
+        &mut self,
+        params: SessionHistoryParams,
+    ) -> Result<TerminalHistory, ClientError> {
+        params.validate()?;
+        let max_lines = params.max_lines_or_all();
+        match self.call(Request::SessionHistory {
+            session_id: params.session_id,
+            max_lines,
+        })? {
+            Response::History(history) => Ok(history),
+            other => Err(unexpected_response("history", &other)),
+        }
+    }
+
+    /// Bounded read-only terminal tail read (`session.read`, docs/15 §6.4).
+    pub fn session_read(
+        &mut self,
+        params: SessionReadParams,
+    ) -> Result<SessionReadResult, ClientError> {
+        let resolved = params.resolve()?;
+        match self.call(Request::SessionRead {
+            session_id: resolved.session_id,
+            max_lines: Some(resolved.max_lines),
+            max_bytes: Some(resolved.max_bytes),
+            filter: resolved.filter,
+        })? {
+            Response::SessionRead(result) => Ok(result),
+            other => Err(unexpected_response("sessionRead", &other)),
         }
     }
 

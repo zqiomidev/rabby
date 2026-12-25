@@ -2,16 +2,20 @@
 //! operation/event modules.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dotterm_core_client::{
-    AsyncClient, AsyncEventConnection, ClientError, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT,
+    AsyncClient, AsyncEventConnection, ClientError, HelloInfo, DEFAULT_CALL_TIMEOUT,
+    DEFAULT_CONNECT_TIMEOUT,
 };
 use dotterm_protocol::{ClientSource, CAP_SDK_HANDSHAKE, CAP_SDK_SOURCE};
+use tokio::sync::watch;
 
 use crate::error::{ErrorCode, SdkError};
 use crate::events::{Events, SDK_VERSION};
 use crate::ops::{CommandOps, ProfileOps, SessionOps, SystemOps};
+use crate::plugin::PluginOps;
 
 /// Retry policy for explicit idempotent reads and `session.reconnect`.
 /// Default is disabled (`max_retries = 0`); write operations are never retried
@@ -160,6 +164,111 @@ impl Handshake {
     }
 }
 
+/// Cooperative cancellation token for long-running SDK operations (e.g.
+/// [`crate::SessionOps::wait_with`]). Cloneable; calling [`Self::cancel`] wakes
+/// every waiter.
+#[derive(Debug, Clone)]
+pub struct Cancellation {
+    tx: Arc<watch::Sender<bool>>,
+}
+
+impl Default for Cancellation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Cancellation {
+    pub fn new() -> Self {
+        let (tx, _rx) = watch::channel(false);
+        Self {
+            tx: Arc::new(tx),
+        }
+    }
+
+    /// Request cancellation; idempotent.
+    pub fn cancel(&self) {
+        // `send` fails when no receiver is currently subscribed, so use
+        // `send_replace` to update the stored value unconditionally.
+        let _ = self.tx.send_replace(true);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+
+    /// Resolves once [`Self::cancel`] has been called (immediately when already
+    /// cancelled).
+    pub async fn cancelled(&self) {
+        let mut rx = self.tx.subscribe();
+        loop {
+            if *rx.borrow() {
+                return;
+            }
+            if rx.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Resolve the socket/pipe name for `options` (explicit > `DOTTERM_SOCKET` >
+/// default per-user local socket).
+pub(crate) fn resolve_socket(options: &ClientOptions) -> String {
+    dotterm_core_client::resolve_socket_name(options.socket.as_deref())
+}
+
+/// Explicitly opt-in Core auto-start (`ensure_core_running`); default no-op.
+pub(crate) async fn maybe_auto_start_core(
+    options: &ClientOptions,
+    socket: &str,
+) -> Result<(), SdkError> {
+    if !options.auto_start_core {
+        return Ok(());
+    }
+    let probe_socket = socket.to_string();
+    tokio::task::spawn_blocking(move || dotterm_core_client::ensure_core_running(&probe_socket))
+        .await
+        .map_err(|e| {
+            SdkError::new(
+                ErrorCode::CoreUnavailable,
+                format!("Core auto-start worker failed: {e}"),
+            )
+        })?
+        .map_err(SdkError::from)
+        .map(|_| ())
+}
+
+/// Open a long-lived event connection, run the SDK handshake and verify the
+/// Core speaks a compatible protocol version.
+///
+/// For `ClientSource::Plugin`, only `system.hello` is sent: Core requires
+/// `plugin.hello` to be the very next request on a plugin connection, so the
+/// capability-gated `system.negotiate` step is skipped (the hello response
+/// already carries capabilities).
+pub(crate) async fn connect_event_connection(
+    socket: &str,
+    options: &ClientOptions,
+    source: ClientSource,
+) -> Result<(AsyncEventConnection, HelloInfo), SdkError> {
+    let mut conn = AsyncEventConnection::connect_with_timeouts(
+        socket,
+        source,
+        options.connect_timeout,
+        options.call_timeout,
+    )
+    .await
+    .map_err(SdkError::from)?;
+    conn = conn.with_client_name(options.client_name.clone());
+    let hello = if source == ClientSource::Plugin {
+        conn.handshake_hello_only().await
+    } else {
+        conn.handshake(SDK_VERSION).await
+    }
+    .map_err(SdkError::from)?;
+    Ok((conn, hello))
+}
+
 /// Dotterm SDK client. Cheap to clone; operations are safe to call
 /// concurrently (each request uses its own IPC connection in the shared
 /// operation layer, matching the MCP Server; event subscriptions hold a
@@ -178,21 +287,8 @@ impl Client {
     /// Fails with `core_unavailable` when Core is not reachable; Core is not
     /// launched unless [`ClientOptions::auto_start_core`] is explicitly enabled.
     pub async fn connect(options: ClientOptions) -> Result<Self, SdkError> {
-        let socket = dotterm_core_client::resolve_socket_name(options.socket.as_deref());
-        if options.auto_start_core {
-            let probe_socket = socket.clone();
-            tokio::task::spawn_blocking(move || {
-                dotterm_core_client::ensure_core_running(&probe_socket)
-            })
-            .await
-            .map_err(|e| {
-                SdkError::new(
-                    ErrorCode::CoreUnavailable,
-                    format!("Core auto-start worker failed: {e}"),
-                )
-            })?
-            .map_err(SdkError::from)?;
-        }
+        let socket = resolve_socket(&options);
+        maybe_auto_start_core(&options, &socket).await?;
         let inner = AsyncClient::new(socket.clone(), ClientSource::Sdk)
             .with_call_timeout(options.call_timeout)
             .with_connect_timeout(options.connect_timeout)
@@ -280,6 +376,11 @@ impl Client {
         CommandOps::new(self)
     }
 
+    /// `plugin.list` / `plugin.status` / `plugin.action` management handle.
+    pub fn plugins(&self) -> PluginOps<'_> {
+        PluginOps::new(self)
+    }
+
     /// Event subscription handle.
     pub fn events(&self) -> Events<'_> {
         Events::new(self)
@@ -287,10 +388,6 @@ impl Client {
 
     pub(crate) fn async_client(&self) -> &AsyncClient {
         &self.inner
-    }
-
-    pub(crate) fn handshake_capabilities(&self) -> &[String] {
-        &self.handshake.capabilities
     }
 
     pub(crate) fn require_capability(&self, capability: &str) -> Result<(), SdkError> {
@@ -302,20 +399,13 @@ impl Client {
     }
 
     pub(crate) async fn open_event_connection(&self) -> Result<AsyncEventConnection, SdkError> {
-        let mut conn = AsyncEventConnection::connect_with_timeouts(
-            &self.socket,
-            ClientSource::Sdk,
-            self.options.connect_timeout,
-            self.options.call_timeout,
-        )
-        .await
-        .map_err(SdkError::from)?;
-        conn = conn.with_client_name(self.options.client_name.clone());
-        let hello = conn
-            .handshake(SDK_VERSION)
-            .await
-            .map_err(SdkError::from)?;
-        if !hello.capabilities.iter().any(|cap| cap == CAP_SDK_SOURCE) {
+        let (conn, hello) =
+            connect_event_connection(&self.socket, &self.options, ClientSource::Sdk).await?;
+        if !hello
+            .capabilities
+            .iter()
+            .any(|cap| cap == CAP_SDK_SOURCE)
+        {
             return Err(SdkError::unsupported_capability(CAP_SDK_SOURCE));
         }
         Ok(conn)

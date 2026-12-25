@@ -177,14 +177,14 @@ GUI **不持有**：
 
 为避免 CLI、MCP Server 各自拼参数导致行为漂移，抽出一层共享操作层：
 
-- 定义 canonical operation 目录：`system.status`、`profile.*`、`session.*`、`command.run`。
+- 定义 canonical operation 目录：`system.*`、`profile.*`、`session.*`、`command.run`、`dataPlane.*`、`plugin.*`、`hooks.*`（插件/管理面操作由 Core 按连接来源与权限决定可见性）。
 
-- 统一参数校验、`target` 解析、结果 DTO、错误 `{code, message}`、`session.wait` 轮询与 snapshot 文本化、超时/重试规则。
+- 统一参数校验、`target` 解析、结果 DTO、错误 `{code, message}`、`session.wait` 轮询与 snapshot 文本化、超时/重试规则；扩展操作（`session.logging/stats/history/read/snapshotSlice`、`profile.read/watch`、`plugin.list/status/action`、`plugin.hello`、`hooks.subscribe/unsubscribe`、`dataPlane.attach/detach`）同样在共享层完成参数校验/能力门控/DTO/错误映射，CLI、MCP、SDK 不重复实现。
 
 - 持有/管理 IPC 连接；适配器只负责协议转换：
   - CLI：argv → operation；
   - MCP Server：tool call → operation；
-  - 外部 SDK（`dotterm-sdk`，docs/15）：稳定 DTO/选项 → operation，固定 `source=sdk`；
+  - 外部 SDK（`dotterm-sdk`，docs/15）：稳定 DTO/选项 → operation，常规 `Client` 固定 `source=sdk`，插件侧 `PluginClient` 固定 `source=plugin`（`plugin.hello` 绑定 + 受限操作 + Hooks）；支持异步与阻塞门面、`Cancellation` 协作取消与可选共享内存数据面 `DataPlaneSession`；
   - 各适配器固定各自的 `source`（`cli` / `mcp` / `sdk` / `plugin`），不接受调用方伪造。
 
 - 版本/能力协商：`system.hello` 保持 v1 线格式；SDK 在 Core 声明 `sdk.handshake` 能力后发送 `system.negotiate` 报告客户端版本与目标协议版本，不匹配返回 `unsupported_protocol_version`。新增操作/事件必须登记 capability 并在客户端发送前门控。未知事件名由 IPC 宽松解码保留（`LenientFrame`），旧严格路径不受影响。
@@ -380,10 +380,19 @@ GUI **不持有**：
 | `session.resize` | 修改 rows/cols/pixel size |
 | `session.subscribe` | 订阅终端 delta 与状态事件 |
 | `session.snapshot` | 请求可见网格与滚动历史 |
+| `session.history` | 查询可见视口上方的滚动历史（`max_lines: 0` 为全部配置滚动区） |
+| `session.snapshotSlice` | 分页可见网格快照切片（减少首屏大帧） |
+| `session.setVisible` | 连接级设置可见/活跃会话集合，用于 delta 推送过滤 |
 | `session.reconnect` | 同会话原地重连（保留 session id/输出/滚动历史；Local/SSH/WSL/Serial/Telnet；重复请求合并；失败可重试） |
 | `session.stats` | 查询会话输入/输出/控制/带外计数（不含内容或秘密） |
 | `session.logging` | 查询或实时开关会话日志录制（安全日志目录；不记录秘密/默认不记录输入） |
+| `session.read` | 有界只读终端尾部读取（`max_lines`/`max_bytes` 硬上限，可选过滤，供插件/自动化使用） |
 | `command.run` | 按 Profile 展开快速命令模板并写入 Session（Agent 自动化主入口） |
+| `dataPlane.attach` / `dataPlane.detach` | 可选共享内存数据面（默认关闭；`session.dataplane.shm` 能力门控；JSON IPC 始终保留为控制面与回退） |
+| `plugin.hello` | 插件连接身份绑定（需先 `system.hello{client_source:"plugin"}`；校验 manifest 摘要/API 版本/启用状态） |
+| `plugin.list` / `plugin.status` / `plugin.action` | 插件发现/状态/声明式动作调用（管理面，需对应能力；插件连接不可调用） |
+| `hooks.subscribe` / `hooks.unsubscribe` | 已绑定插件连接订阅/退订观察型 Hook（按事件名/会话/Profile 过滤） |
+| `mcp.invoke` / `mcp.status` | 历史兼容请求，Core 返回 `unsupported_capability`（旧 MCP Client 已移除，SDK 不暴露） |
 
 **Agent 输入契约**：大模型 Agent 不经过 GUI 自由输入框，而是通过外部 MCP Host 连接本产品的 **MCP Server**（或脚本直接使用 CLI）调用 Core 的 `session.input` / `command.run`。CLI 与 MCP Server 共用 `core-client` 共享操作层，因此：
 
@@ -410,11 +419,15 @@ GUI **不持有**：
 | `session.created` | 会话创建 |
 | `session.stateChanged` | 状态机迁移 |
 | `terminal.delta` | 终端网格增量 |
+| `terminal.deltaShm` | 共享内存数据面通知（载荷由 `dataPlane.attach` 返回的 segment 读取；未启用时走 `terminal.delta`） |
+| `terminal.resync` | delta 队列溢出/重同步请求（客户端取新 snapshot；数据面会话转为 `data_plane_error(reason=resync)`） |
 | `terminal.titleChanged` | OSC 标题变化 |
 | `terminal.bell` | 铃声 |
+| `hookEvent` | 观察型 Hook 信封（`HookEvent`：`id/seq/name/version/emitted_at_ms/plugin_id/session_id/profile_id/data`；含 `hook.dropped`、`terminal.output`） |
+| `mcp.requested` / `mcp.result` | 历史兼容事件（Core 已不产生；SDK 保留映射以便旧线格式解析） |
 | `core.shutdown` | Core 即将退出 |
 
-事件/错误码沿革遵循 `docs/15` 兼容性契约：只增不删、未知字段忽略；未知事件名由 IPC 宽松解码保留（`LenientFrame::UnknownEvent`），SDK 映射为 `Event::Unknown { name, raw }`（GUI 仍使用严格解码，后续可迁移）；未知错误码原样保留为字符串。
+事件/错误码沿革遵循 `docs/15` 兼容性契约：只增不删、未知字段忽略；未知事件名由 IPC 宽松解码保留（`LenientFrame::UnknownEvent`），SDK 映射为 `Event::Unknown { name, raw }`（GUI 仍使用严格解码，后续可迁移）；未知错误码原样保留为字符串。SDK 完整操作/事件覆盖与不暴露理由见 `docs/15 §4.4`。
 
 ### 5.5 并发与背压
 

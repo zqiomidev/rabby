@@ -11,14 +11,35 @@ use std::time::Duration;
 
 use dotterm_ipc::{read_frame_lenient_async, write_frame_async, IpcConnection, LenientFrame};
 use dotterm_protocol::{
-    ClientSource, Message, Request, Response, TerminalSnapshot, CAP_SDK_HANDSHAKE,
-    PROTOCOL_VERSION,
+    ClientSource, DataPlaneInfo, Message, Request, Response, SessionReadResult, TerminalSnapshot,
+    TerminalSnapshotSlice, CAP_SDK_HANDSHAKE, PROTOCOL_VERSION,
 };
 use serde_json::Value;
 
 use crate::client_async::{DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT};
-use crate::dto::{source_name, HelloInfo};
+use crate::dto::{
+    source_name, HelloInfo, HooksSubscribedResult, PluginHelloResult, SessionInputResult,
+    SessionListResult,
+};
 use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
+use crate::input::encode_base64;
+use crate::params::{
+    HooksSubscribeParams, PluginHelloParams, SessionInputParams, SessionReadParams,
+};
+use crate::target::target_to_string;
+
+fn check_protocol_version(info: HelloInfo) -> Result<HelloInfo, ClientError> {
+    if info.protocol_version != PROTOCOL_VERSION {
+        return Err(ClientError::new(
+            "unsupported_protocol_version",
+            format!(
+                "Core speaks protocol version {}, this client supports {}",
+                info.protocol_version, PROTOCOL_VERSION
+            ),
+        ));
+    }
+    Ok(info)
+}
 
 /// One item delivered on an [`AsyncEventConnection`].
 #[derive(Debug, Clone)]
@@ -141,23 +162,14 @@ impl AsyncEventConnection {
     }
 
     /// Capability-gated handshake for an event connection.
+    ///
+    /// Plugin connections are an exception to the `system.negotiate` step:
+    /// Core requires `plugin.hello` immediately after `system.hello` for
+    /// `client_source: "plugin"` connections, so no other request may be sent
+    /// before binding. Use [`Self::handshake_hello_only`] followed by
+    /// [`Self::plugin_hello`] in that case.
     pub async fn handshake(&mut self, client_version: &str) -> Result<HelloInfo, ClientError> {
-        let hello = self
-            .call(Request::SystemHello {
-                client_name: self.client_name.clone(),
-                client_source: self.source,
-            })
-            .await?;
-        let mut info = match hello {
-            Response::Hello {
-                protocol_version,
-                capabilities,
-            } => HelloInfo {
-                protocol_version,
-                capabilities,
-            },
-            other => return Err(unexpected_response("hello", &other)),
-        };
+        let mut info = self.send_hello().await?;
         if info.capabilities.iter().any(|c| c == CAP_SDK_HANDSHAKE) {
             let negotiated = self
                 .call(Request::SystemNegotiate {
@@ -176,19 +188,39 @@ impl AsyncEventConnection {
                     protocol_version,
                     capabilities,
                 },
-                other => return Err(unexpected_response("hello", &other)),
+                other => return Err(unexpected_response("negotiate", &other)),
             };
         }
-        if info.protocol_version != PROTOCOL_VERSION {
-            return Err(ClientError::new(
-                "unsupported_protocol_version",
-                format!(
-                    "Core speaks protocol version {}, this client supports {}",
-                    info.protocol_version, PROTOCOL_VERSION
-                ),
-            ));
+        check_protocol_version(info)
+    }
+
+    /// Send only `system.hello` (no `system.negotiate`).
+    ///
+    /// Required for plugin connections, where Core rejects any request other
+    /// than `plugin.hello` between `system.hello` and binding. Callers that
+    /// are not binding a plugin identity should prefer [`Self::handshake`].
+    pub async fn handshake_hello_only(&mut self) -> Result<HelloInfo, ClientError> {
+        let info = self.send_hello().await?;
+        check_protocol_version(info)
+    }
+
+    async fn send_hello(&mut self) -> Result<HelloInfo, ClientError> {
+        let hello = self
+            .call(Request::SystemHello {
+                client_name: self.client_name.clone(),
+                client_source: self.source,
+            })
+            .await?;
+        match hello {
+            Response::Hello {
+                protocol_version,
+                capabilities,
+            } => Ok(HelloInfo {
+                protocol_version,
+                capabilities,
+            }),
+            other => Err(unexpected_response("hello", &other)),
         }
-        Ok(info)
     }
 
     /// Declare visible sessions for delta push filtering.
@@ -196,6 +228,203 @@ impl AsyncEventConnection {
         match self
             .call(Request::SessionSetVisible {
                 session_ids: session_ids.to_vec(),
+            })
+            .await?
+        {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Request Profile change/diagnostic events on this connection
+    /// (`profile.watch`). Core broadcasts events to connected clients; callers
+    /// then read them via [`Self::next_event`].
+    pub async fn profile_watch(&mut self) -> Result<(), ClientError> {
+        match self.call(Request::ProfileWatch).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Bind this connection to a plugin identity (`plugin.hello`). The
+    /// connection must already have sent `system.hello` with
+    /// [`ClientSource::Plugin`].
+    pub async fn plugin_hello(
+        &mut self,
+        params: PluginHelloParams,
+    ) -> Result<PluginHelloResult, ClientError> {
+        params.validate()?;
+        match self
+            .call(Request::PluginHello {
+                plugin_id: params.plugin_id,
+                manifest_digest: params.manifest_digest,
+                sdk_version: params.sdk_version,
+                api_version: params.api_version,
+            })
+            .await?
+        {
+            Response::PluginHello {
+                plugin_id,
+                manifest_digest,
+                api_version,
+                granted_operations,
+                granted_events,
+            } => Ok(PluginHelloResult {
+                plugin_id,
+                manifest_digest,
+                api_version,
+                granted_operations,
+                granted_events,
+            }),
+            other => Err(unexpected_response("pluginHello", &other)),
+        }
+    }
+
+    /// List sessions on this connection (`session.list`, plugin-allowed).
+    pub async fn session_list(&mut self) -> Result<SessionListResult, ClientError> {
+        match self.call(Request::SessionList).await? {
+            Response::Sessions(sessions) => Ok(SessionListResult {
+                sessions,
+                // Plugins cannot query focus (`session.focus` is denied).
+                focused_session_id: None,
+            }),
+            other => Err(unexpected_response("sessions", &other)),
+        }
+    }
+
+    /// Fetch a raw terminal snapshot on this connection.
+    pub async fn terminal_snapshot(&mut self, session_id: &str) -> Result<TerminalSnapshot, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self
+            .call(Request::SessionSnapshot {
+                session_id: session_id.to_string(),
+            })
+            .await?
+        {
+            Response::Snapshot(snapshot) => Ok(snapshot),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    /// Fetch one paginated visible-grid snapshot slice on this connection.
+    pub async fn session_snapshot_slice(
+        &mut self,
+        session_id: &str,
+        start_row: u16,
+        max_rows: u16,
+    ) -> Result<TerminalSnapshotSlice, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self
+            .call(Request::SessionSnapshotSlice {
+                session_id: session_id.to_string(),
+                start_row,
+                max_rows,
+            })
+            .await?
+        {
+            Response::SnapshotSlice(slice) => Ok(slice),
+            other => Err(unexpected_response("snapshotSlice", &other)),
+        }
+    }
+
+    /// Bounded read-only terminal tail read on this connection (`session.read`).
+    pub async fn session_read(
+        &mut self,
+        params: SessionReadParams,
+    ) -> Result<SessionReadResult, ClientError> {
+        let resolved = params.resolve()?;
+        match self
+            .call(Request::SessionRead {
+                session_id: resolved.session_id,
+                max_lines: Some(resolved.max_lines),
+                max_bytes: Some(resolved.max_bytes),
+                filter: resolved.filter,
+            })
+            .await?
+        {
+            Response::SessionRead(result) => Ok(result),
+            other => Err(unexpected_response("sessionRead", &other)),
+        }
+    }
+
+    /// Write input on this connection (`session.input`, plugin-allowed). The
+    /// audit source is the connection source; `ClientSource::Plugin`
+    /// connections are forced to `plugin` by Core.
+    pub async fn session_input(
+        &mut self,
+        params: SessionInputParams,
+    ) -> Result<SessionInputResult, ClientError> {
+        let prepared = params.prepare()?;
+        match self
+            .call(Request::SessionInput {
+                session_id: prepared.session_id.clone(),
+                target: prepared.target.clone(),
+                data_base64: encode_base64(&prepared.bytes),
+                source: self.source,
+            })
+            .await?
+        {
+            Response::Ok => Ok(SessionInputResult {
+                sent: true,
+                session_id: prepared.session_id,
+                target: target_to_string(&prepared.target),
+                bytes: prepared.bytes.len(),
+                source: source_name(self.source).to_string(),
+            }),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Subscribe this (plugin-bound) connection to observe-only Hook events
+    /// (`hooks.subscribe`).
+    pub async fn hooks_subscribe(
+        &mut self,
+        params: HooksSubscribeParams,
+    ) -> Result<HooksSubscribedResult, ClientError> {
+        params.validate()?;
+        match self
+            .call(Request::HooksSubscribe {
+                events: params.events,
+                session_id: params.session_id,
+                profile_id: params.profile_id,
+            })
+            .await?
+        {
+            Response::HooksSubscribed { events } => Ok(HooksSubscribedResult { events }),
+            other => Err(unexpected_response("hooksSubscribed", &other)),
+        }
+    }
+
+    /// Remove this connection's Hook subscription (`hooks.unsubscribe`).
+    pub async fn hooks_unsubscribe(&mut self) -> Result<(), ClientError> {
+        match self.call(Request::HooksUnsubscribe).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    /// Opt into the shared-memory data plane for `session_id` on this
+    /// connection (`dataPlane.attach`).
+    pub async fn data_plane_attach(&mut self, session_id: &str) -> Result<DataPlaneInfo, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self
+            .call(Request::DataPlaneAttach {
+                session_id: session_id.to_string(),
+            })
+            .await?
+        {
+            Response::DataPlane(info) => Ok(info),
+            other => Err(unexpected_response("dataPlane", &other)),
+        }
+    }
+
+    /// Detach from the shared-memory data plane (`dataPlane.detach`; JSON
+    /// deltas resume automatically).
+    pub async fn data_plane_detach(&mut self, session_id: &str) -> Result<(), ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self
+            .call(Request::DataPlaneDetach {
+                session_id: session_id.to_string(),
             })
             .await?
         {

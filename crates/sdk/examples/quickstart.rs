@@ -11,7 +11,8 @@
 //! SDK never launches Core by default; unreachable Core returns `core_unavailable`.
 
 use dotterm_sdk::{
-    Client, ClientOptions, SdkError, SessionCloseOptions, SessionOpenOptions, SessionWaitOptions,
+    Client, ClientOptions, SdkError, SessionCloseOptions, SessionHistoryOptions, SessionOpenOptions,
+    SessionReadOptions, SessionWaitOptions,
 };
 
 #[tokio::main]
@@ -35,6 +36,12 @@ async fn run() -> Result<(), SdkError> {
         client.handshake().negotiated
     );
 
+    let hello = client.system().hello().await?;
+    println!(
+        "system hello: protocol={} capabilities={}",
+        hello.protocol_version,
+        hello.capabilities.len()
+    );
     let status = client.system().status().await?;
     println!(
         "status: version={} uptime={}s sessions={} capabilities={}",
@@ -43,17 +50,34 @@ async fn run() -> Result<(), SdkError> {
         status.session_count,
         status.capabilities.len()
     );
+    let metrics = client.system().metrics().await?;
+    println!(
+        "metrics: frames_sent={} hook_subscriptions={}",
+        metrics.frames_sent, metrics.hook_subscriptions
+    );
 
     let profiles = client.profiles().list().await?;
     println!("profiles: {}", profiles.profiles.len());
     for profile in &profiles.profiles {
         println!("  - {} ({})", profile.id, profile.name);
     }
+    let plugins = client.plugins().list().await?;
+    println!("plugins: {}", plugins.plugins.len());
 
     let Some(profile_id) = args.first() else {
         println!("pass a profile id to open a session and send a command");
         return Ok(());
     };
+
+    let diagnostics = client.profiles().validate(profile_id).await?;
+    println!("profile diagnostics: {}", diagnostics.diagnostics.len());
+    let profile = client.profiles().read(profile_id).await?;
+    println!(
+        "profile read: id={} revision={} bytes={}",
+        profile.id,
+        profile.revision,
+        profile.content.len()
+    );
 
     // Non-focusing open: does not steal Core focus or GUI tabs.
     let session = client
@@ -66,6 +90,19 @@ async fn run() -> Result<(), SdkError> {
         session.profile_id,
         session.state.as_str()
     );
+    let logging = client.sessions().logging(&session.session_id).await?;
+    println!("logging: recording={}", logging.recording);
+    let focus = client.sessions().focus(None).await?;
+    println!(
+        "focus: session={}",
+        focus
+            .session_id
+            .as_ref()
+            .map(|id| id.as_str())
+            .unwrap_or("-")
+    );
+    let resized = client.sessions().resize(&session.session_id, 80, 24).await?;
+    println!("resize: resized={} cols={} rows={}", resized.resized, resized.cols, resized.rows);
 
     client
         .sessions()
@@ -85,6 +122,46 @@ async fn run() -> Result<(), SdkError> {
     }
     let snapshot = client.sessions().snapshot(&session.session_id).await?;
     println!("--- snapshot ---\n{}", snapshot.text);
+
+    let stats = client.sessions().stats(&session.session_id).await?;
+    println!(
+        "stats: input_bytes={} output_bytes={}",
+        stats.stats.input_bytes, stats.stats.output_bytes
+    );
+    let read = client
+        .sessions()
+        .read_with(
+            &session.session_id,
+            SessionReadOptions::new().max_lines(20).max_bytes(4096),
+        )
+        .await?;
+    println!(
+        "read: lines={} bytes={} truncated={}",
+        read.line_count, read.byte_len, read.truncated
+    );
+    let history = client
+        .sessions()
+        .history_with(
+            &session.session_id,
+            SessionHistoryOptions::new().max_lines(50),
+        )
+        .await?;
+    println!(
+        "history: lines={} total={} truncated={}",
+        history.lines.len(),
+        history.total_lines,
+        history.truncated
+    );
+    let slice = client
+        .sessions()
+        .snapshot_slice(&session.session_id, 0, 8)
+        .await?;
+    println!(
+        "slice: start_row={} rows={} done={}",
+        slice.start_row,
+        slice.lines.len(),
+        slice.done
+    );
 
     client
         .sessions()

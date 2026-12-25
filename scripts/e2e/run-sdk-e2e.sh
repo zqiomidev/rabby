@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# End-to-end smoke test for the external `dotterm-sdk` example against a real
-# isolated Core instance (docs/15 §9 Phase 1).
+# End-to-end smoke test for the external `dotterm-sdk` examples against a real
+# isolated Core instance (docs/15 §4, §9).
 #
 #   scripts/e2e/run-sdk-e2e.sh
 #
-# Prerequisites: cargo build -p dotterm-core -p dotterm-sdk --example quickstart
+# Prerequisites: cargo build -p dotterm-core -p dotterm-sdk --examples
 # Uses an isolated temp directory, unique socket name and always cleans up.
+# Covers: system/profile/session/plugin management operations, plugin-side
+# `plugin.hello` binding + observe-only Hooks + `session.read`, and the stable
+# `core_unavailable` behavior when Core is unreachable.
 
 set -u
 
@@ -37,9 +40,10 @@ esac
 if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
 CORE="$BIN_DIR/dotterm-core$EXE"
 SDK_EXAMPLE="$BIN_DIR/examples/quickstart$EXE"
-for bin in "$CORE" "$SDK_EXAMPLE"; do
+PLUGIN_EXAMPLE="$BIN_DIR/examples/plugin_hooks$EXE"
+for bin in "$CORE" "$SDK_EXAMPLE" "$PLUGIN_EXAMPLE"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-sdk --example quickstart)" >&2
+    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-sdk --examples)" >&2
     exit 2
   fi
 done
@@ -52,7 +56,13 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/pt-sdk-e2e.XXXXXX")"
 PROFILES="$TMP/profiles"
 HOME_DIR="$TMP/home"
 DATA_DIR="$TMP/data"
-mkdir -p "$PROFILES" "$HOME_DIR" "$DATA_DIR"
+PLUGINS_DIR="$TMP/plugins"
+mkdir -p "$PROFILES" "$HOME_DIR" "$DATA_DIR" "$PLUGINS_DIR"
+cp -R "$ROOT/examples/plugins/hello-plugin" "$PLUGINS_DIR/hello-plugin"
+# Example defaults to the PowerShell entry on Windows; on POSIX point at the .sh wrapper.
+if [ "$IS_WINDOWS" = "0" ]; then
+  sed -i 's#bin/hello-plugin.ps1#bin/hello-plugin.sh#' "$PLUGINS_DIR/hello-plugin/plugin.yaml"
+fi
 SOCKET="pt-sdk-e2e-$$-$RANDOM"
 CORE_PID=""
 CHECKS=0
@@ -77,16 +87,34 @@ fail() {
   cat "$TMP/sdk.out" 2>/dev/null >&2
   echo "  --- SDK stderr ---" >&2
   cat "$TMP/sdk.err" 2>/dev/null >&2
+  echo "  --- plugin SDK output ---" >&2
+  cat "$TMP/plugin.out" 2>/dev/null >&2
+  echo "  --- plugin SDK stderr ---" >&2
+  cat "$TMP/plugin.err" 2>/dev/null >&2
   echo "  --- core log tail ---" >&2
-  tail -n 40 "$TMP/core.log" 2>/dev/null >&2
+  tail -n 60 "$TMP/core.log" 2>/dev/null >&2
   exit 1
 }
 expect_out() { case "$SDK_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1')" ;; esac; }
+expect_plugin_out() { case "$PLUGIN_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1')" ;; esac; }
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$1" | awk '{print $NF}'
+  else
+    echo ""
+  fi
+}
 
 PROFILE_DIR_NATIVE="$(to_native "$PROFILES")"
 TMP_NATIVE="$(to_native "$TMP")"
 HOME_NATIVE="$(to_native "$HOME_DIR")"
 DATA_NATIVE="$(to_native "$DATA_DIR")"
+PLUGINS_NATIVE="$(to_native "$PLUGINS_DIR")"
 # Isolate the shared data layout (profiles/logs/state/plugins) for Core.
 export DOTTERM_DATA_DIR="$DATA_NATIVE"
 
@@ -115,6 +143,12 @@ name: Global
 logging:
   sessions:
     enabled: false
+plugins:
+  entries:
+    com.dotterm.example.hello:
+      enabled: true
+      operations: [session.list, session.read, hooks.subscribe]
+      events: [session.opened, session.closed]
 EOF
 
 cat > "$PROFILES/sdk-e2e.yaml" <<EOF
@@ -132,7 +166,8 @@ EOF
 
 cd "$TMP" || exit 2
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" "$CORE" \
-  --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info \
+  --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" \
+  --plugin-dir "$PLUGINS_NATIVE" --log-level info \
   >"$TMP/core.out" 2>"$TMP/core.log" &
 CORE_PID=$!
 
@@ -153,17 +188,29 @@ expect_out "connected: core=" "handshake reports Core version"
 expect_out "protocol=1" "handshake reports protocol version 1"
 expect_out "source=sdk" "audit source is fixed to sdk"
 expect_out "negotiated=true" "capability-gated negotiate was used"
+expect_out "system hello: protocol=1" "system.hello operation works"
+expect_out "metrics: frames_sent=" "system.metrics operation works"
 expect_out "profiles: " "profile list returned"
 expect_out "sdk-e2e" "profile id listed"
+expect_out "plugins: " "plugin.list operation works"
 
 echo "[2] open session, input, wait, snapshot and close via SDK"
 run_sdk sdk-e2e
 if [ "$SDK_RC" != "0" ]; then
   fail "quickstart with profile failed (exit $SDK_RC)"
 fi
+expect_out "profile diagnostics: " "profile.validate operation works"
+expect_out "profile read: id=sdk-e2e revision=" "profile.read operation works"
 expect_out "opened session s-" "session opened via SDK"
+expect_out "logging: recording=" "session.logging query works"
+expect_out "focus: session=" "session.focus query works"
+expect_out "resize: resized=true cols=80 rows=24" "session.resize operation works"
 expect_out "matched text at seq" "session.wait matched output"
 expect_out "DOTTERM_SDK_OK" "terminal output rendered in snapshot"
+expect_out "stats: input_bytes=" "session.stats operation works"
+expect_out "read: lines=" "session.read operation works"
+expect_out "history: lines=" "session.history operation works"
+expect_out "slice: start_row=" "session.snapshotSlice operation works"
 expect_out "closed session s-" "session closed via SDK"
 
 echo "[3] Core log records SDK negotiation/source"
@@ -178,7 +225,36 @@ else
   fail "Core log missing Sdk source"
 fi
 
-echo "[4] unreachable Core returns stable core_unavailable without spawning"
+echo "[4] plugin management + plugin.hello + hooks + session.read via SDK"
+PLUGIN_ID="com.dotterm.example.hello"
+PLUGIN_DIGEST="$(sha256_file "$PLUGINS_DIR/hello-plugin/plugin.yaml")"
+if [ -z "$PLUGIN_DIGEST" ]; then
+  fail "could not compute manifest digest for the example plugin"
+fi
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" \
+  "$PLUGIN_EXAMPLE" "$PLUGIN_ID" "$PLUGIN_DIGEST" sdk-e2e \
+  >"$TMP/plugin.out" 2>"$TMP/plugin.err"
+PLUGIN_RC=$?
+PLUGIN_OUT="$(cat "$TMP/plugin.out" 2>/dev/null)"
+if [ "$PLUGIN_RC" != "0" ]; then
+  fail "plugin_hooks example failed (exit $PLUGIN_RC)"
+fi
+expect_plugin_out "plugin: id=$PLUGIN_ID source=plugin" "plugin.hello bound fixed plugin source"
+expect_plugin_out "session.read" "plugin.hello reports granted operations"
+expect_plugin_out "hooks.subscribe" "plugin.hello reports granted hooks capability"
+expect_plugin_out "plugins: count=" "SDK plugin.list works against real Core"
+expect_plugin_out "plugin status: enabled=true valid=true" "SDK plugin.status works against real Core"
+expect_plugin_out "plugin action: ok=true" "SDK plugin.action invokes the plugin process"
+expect_plugin_out "hooks subscribed:" "hooks.subscribe works on plugin connection"
+expect_plugin_out "trigger opened: session=s-" "regular SDK opened the trigger session"
+expect_plugin_out "hook: name=session.opened" "session.opened hook delivered to SDK"
+expect_plugin_out "plugin session list: sessions=" "plugin session.list works"
+expect_plugin_out "plugin read: lines=" "plugin session.read works"
+expect_plugin_out "trigger closed: session=s-" "regular SDK closed the trigger session"
+expect_plugin_out "hook: name=session.closed" "session.closed hook delivered to SDK"
+expect_plugin_out "hooks unsubscribed" "hooks.unsubscribe works"
+
+echo "[5] unreachable Core returns stable core_unavailable without spawning"
 SDK_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" \
   DOTTERM_SOCKET="pt-sdk-e2e-missing-$$-$RANDOM" "$SDK_EXAMPLE" 2>&1)"
 SDK_RC=$?

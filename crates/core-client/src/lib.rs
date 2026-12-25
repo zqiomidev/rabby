@@ -24,11 +24,11 @@ pub mod target;
 pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT};
 pub use client_blocking::BlockingClient;
 pub use dto::{
-    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
-    ProfileSaveResult,
-    ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
-    SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
-    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
+    source_name, CommandRunResult, HelloInfo, HooksSubscribedResult, PluginHelloResult,
+    PluginListResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
+    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
+    SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
+    SessionResizeResult, SessionSnapshotResult, SessionStatsResult, SystemStatus, WaitMatch,
 };
 pub use error::{
     response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
@@ -41,9 +41,11 @@ pub use launch::{
     CoreStartOutcome, EnsureOptions, CORE_ENV_VAR, DEFAULT_START_POLL_MS, DEFAULT_START_TIMEOUT_MS,
 };
 pub use params::{
-    require_non_empty, CommandRunParams, PreparedSessionInput, ProfileIdParams, ProfileSaveParams,
-    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionLoggingParams,
-    SessionOpenParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
+    require_non_empty, CommandRunParams, HooksSubscribeParams, PluginActionParams, PluginHelloParams,
+    PluginStatusParams, PreparedSessionInput, ProfileIdParams, ProfileSaveParams,
+    ResolvedSessionRead, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
+    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
+    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams, SnapshotFormat, WaitOptions,
 };
 pub use permissions::{PermissionDenied, PermissionPolicy};

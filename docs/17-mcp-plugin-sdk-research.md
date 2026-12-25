@@ -11,7 +11,7 @@
 | 问题 | 结论 |
 | --- | --- |
 | ① MCP Server 能否作为“内置插件”由 Core Plugin Host 管理？ | **不应/不能直接做**。生命周期方向、stdio 协议、权限面、审计来源、密钥边界五处冲突；保留独立 `apps/mcp-server` 进程与 `dotterm mcp` 集成入口。 |
-| ② 能否/应否基于 `dotterm-sdk` 重写 MCP Server？ | **不应**。二者已共享 `dotterm-core-client` 操作层；SDK 缺少 MCP 必需能力（`session_logging`、取消语义、插件握手、`mcp` 来源固定），且 SDK 明确不暴露密钥/配置解析。继续让 MCP 直接使用 `core-client`，SDK 作为外部用户/插件门面。 |
+| ② 能否/应否基于 `dotterm-sdk` 重写 MCP Server？ | **不应**。二者已共享 `dotterm-core-client` 操作层；SDK 现已补齐 `session_logging`、取消语义、`plugin`/`hooks` 模块与插件侧身份，但仍**不提供** MCP 必需的 `source=mcp` 固定身份、MCP JSON Schema 参数结构、本地默认会话语义及 MCP 认证/密钥解析（设计上永不暴露）；继续让 MCP 直接使用 `core-client`，SDK 作为外部用户/插件门面。 |
 | ③ CLI / 其它组件是否适合插件化？ | **CLI、GUI、Core 都不适合**；真正适合插件体系的是通知、日志导出/转发、状态栏/工具栏数据、主题/图标包、Profile 模板与快速命令、观察型 Hook 等轻量扩展。 |
 | 推荐方案 | 保持“独立 MCP Server + 共享 `core-client`”；补齐 `dotterm-sdk` 的 plugin/hooks/logging/read 能力供第三方插件与 SDK 用户使用；分发层面决定是否随包提供 `dotterm-mcp-server.exe`（或统一文档化 `dotterm mcp` 入口）；不做 Core 内嵌 HTTP MCP、不扩插件 allowlist 到 Profile/会话生命周期、不新增可伪造 `source`。 |
 
@@ -30,14 +30,13 @@
 
 ### 2.2 `crates/sdk`（`dotterm-sdk`）
 
-- 定位：外部程序/脚本/插件的稳定 Rust 门面；薄封装 `dotterm-core-client::AsyncClient`，固定 `ClientSource::Sdk`（`Client::source()` 返回 `"sdk"`，`AsyncClient` 为 `pub(crate)`，外部无法绕过或改源）。
-- 已覆盖操作：`system.status/metrics`、`profile.list/show/validate/save`、`session.open/list/close/focus/reconnect/input/resize/snapshot/wait/subscribe`、`command.run`；事件订阅（有界队列、`Event::Unknown`、`Event::Lagged`）；能力门控（`session.background`/`session.focus`/`session.reconnect`/`session.subscribe`）与 `system.negotiate` 握手；可选 `RetryPolicy`（写操作永不重试）；`auto_start_core` 默认 `false`。
-- 关键缺口（相对 MCP 与插件 v1）：
-  - **无 `session_logging`**、**无 `session.read`**（有界只读尾部读取）；
-  - **无 `plugin` 模块**（`plugin.hello` 身份绑定 / manifest digest / api_version）与 **无 `hooks` 模块**（`hooks.subscribe`、`HookEvent` 消费）——docs/15 §9 已将其列为未完成；示例插件当前只是 stdio hello/ready/action，不连接 Core；
-  - 无 MCP 参数所需的 `JsonSchema` 派生（SDK 用独立 typed options）；
-  - `session_wait` 未暴露可取消句柄（调用方需丢弃 future 实现取消）；
-  - 无密钥读取（设计上永远不提供）、不解析 Profile / 不解析 keychain。
+> 2026-12-25 补全后现状：本节原列缺口已全部关闭，详见 docs/15 §4.4 覆盖矩阵与 §9 验收。
+
+- 定位：外部程序/脚本/插件的稳定 Rust 门面；薄封装 `dotterm-core-client`，常规 `Client` 固定 `ClientSource::Sdk`（`Client::source()` 返回 `"sdk"`），`PluginClient` 固定 `ClientSource::Plugin`（`source()` 返回 `"plugin"`）；`AsyncClient` 为 `pub(crate)`，外部无法绕过或改源。
+- 已覆盖操作：`system.hello/negotiate/status/metrics`、`profile.list/show/read/validate/save/watch`、`session.open/list/close/focus/reconnect/logging/stats/history/read/snapshot/snapshotSlice/input/resize/wait/subscribe`（`session.setVisible` 经 `Events::subscribe_with_visible`）、`dataPlane.attach/detach`、`command.run`、`plugin.list/status/action`（`PluginOps`）；插件侧 `PluginClient` 覆盖 `plugin.hello` + `session.list/snapshot/snapshotSlice/read/input` + `hooks.subscribe/unsubscribe`；事件订阅覆盖全部协议事件（有界队列、`Event::Unknown`、`Event::Lagged`、强类型 `HookEvent`/`HookDropped`/`TerminalOutputBatch`）；`SdkError` 与共享层错误码一致。
+- 连接/安全：能力门控（`session.background/focus/reconnect/subscribe/visible/stats/logging/history/read/snapshot.slice`、`profile.watch`、`plugins.*`、`hooks.subscribe`、`session.dataplane.shm`）；`system.negotiate` 握手（插件连接按 Core 要求跳过，先 `plugin.hello`）；可选 `RetryPolicy`（写操作永不重试）；`Cancellation` 协作取消 `session.wait`；`auto_start_core` 默认 `false`；阻塞门面 `BlockingClient`/`BlockingPluginClient` 与异步版共用实现。
+- 仍不提供（设计边界，非缺口）：MCP `JsonSchema` 派生与本地默认会话解析；`source` 伪造/可选入口；任何 secret/keychain/MCP Token 读取或 Profile 文件直接访问；MCP Server 的 `mcp_server` 配置/鉴权逻辑。
+- 原缺口状态（均已实现）：`session_logging`（查询 + 开关）、`session.read`（有界只读）、`plugin` 模块（`PluginOps` 管理 + `PluginClient` 绑定/权限查询）、`hooks` 模块（`HookFilter`/`HookEvent`）、`session_wait` 取消句柄（`Cancellation` + `cancelled`）、真实连接 Core 的示例 `crates/sdk/examples/plugin_hooks.rs`。
 
 ### 2.3 `crates/plugin` + `apps/core/src/plugins.rs`（Core Plugin Host）
 
@@ -78,12 +77,12 @@
 理由与数据：
 
 1. **统一操作层目标已经实现**：MCP 的所有业务操作都经 `dotterm-core-client`（参数结构、`target` 解析、snapshot 文本化、`session.wait` 轮询、输入编码、错误码、权限策略）；SDK 也只是 `AsyncClient` 的 typed 封装（`crates/sdk/src/ops.rs` 注释明确“delegates … to dotterm-core-client，不能漂移”）。再叠一层 SDK 不会减少重复代码，只增加映射层。
-2. **SDK 能力缺口正好是 MCP 的核心需求**：
-   - `session_logging` 不在 SDK；
-   - `session_wait` 的 MCP 取消依赖 `CancellationToken` + `select!`；SDK 未暴露取消接口（丢弃 future 与显式取消语义/响应码 `cancelled` 不同）；
-   - MCP 的参数 JSON Schema 来自 `core-client` 参数结构 + `schemars`；SDK 的 options 是 builder 类型且无 `JsonSchema`，重写需要重复 schema 或改造 SDK 公开类型；
-   - 插件/插件握手、`session.read`、hooks 不在 SDK；MCP 也不需要这些。
-3. **来源固定冲突**：`dotterm_sdk::Client` 硬编码 `ClientSource::Sdk`，`source()` 固定 `"sdk"`，且 `AsyncClient` 不可公开获取。MCP 必须记录 `source=mcp`（MCP e2e、Core 审计、docs/08 验收）。若为迁移在 SDK 上加 `source` 参数/构造器，任何外部 SDK 调用方都可伪造 `cli`/`mcp`/`plugin` 来源，直接违反 AGENTS §1 与 docs/02/15 的不可伪造约束。
+2. **SDK 的定位与 MCP 核心需求不同**（原列缺口已在 2026-12-25 补全，但以下边界仍在）：
+   - `session_logging`、`session.read`、`session_wait` 取消（`Cancellation`）、`plugin`/`hooks` 模块已实现，**不再**是重写理由；
+   - MCP 的参数 JSON Schema 来自 `core-client` 参数结构 + `schemars`；SDK 的 options 是稳定 builder 类型且无 `JsonSchema`，重写需要重复 schema 或让公共 SDK 耦合 schema 生成；
+   - MCP 的 `ServerContext` 本地默认会话/焦点回退解析与 `--background` 覆盖属于 MCP 适配器语义，SDK 只接受显式 `session_id`/选项，不内置该状态；
+   - 插件绑定/握手已由 `PluginClient` 提供，但它是**插件权限面**（仅 `session.list/snapshot/snapshotSlice/read/input` + hooks），不是 MCP 的完整操作面。
+3. **来源固定冲突**：`dotterm_sdk::Client` 硬编码 `ClientSource::Sdk`（`source()` 固定 `"sdk"`），`PluginClient` 硬编码 `ClientSource::Plugin`；MCP 必须记录 `source=mcp`（MCP e2e、Core 审计、docs/08 验收）。若为迁移在 SDK 上加 `source` 参数/构造器，任何外部 SDK 调用方都可伪造 `cli`/`mcp`/`plugin` 来源，直接违反 AGENTS §1 与 docs/02/15 的不可伪造约束。SDK 不提供 `mcp` 身份入口是设计选择，不是待补能力。
 4. **配置/认证/密钥不属于 SDK**：MCP 需读取 `global` Profile 的 `mcp_server` 段（经 Core `profile.show` + 本地 `profile` 解析）、用 `dotterm-secrets` 解析 keyring Token、承载 rmcp 传输与 HTTP 中间件；docs/15 §8 明确 SDK/Plugin/Hook 不提供任何 secret/keychain 入口。把 MCP 认证塞进 SDK 会破坏公共 SDK 的安全契约。
 5. **体积/依赖无收益**：SDK 依赖 `core-client`；MCP 改用 SDK 后依赖集合（rmcp、axum、schemars、profile、secrets）基本不变，`dotterm-mcp-server.exe` 与 `dotterm.exe` 体积不会下降。
 6. **错误与控制粒度**：MCP 的 `ToolError` 需要保留 `ClientError.extra` 细节、`authorize` 双重校验、本地默认会话语义、`--background` 覆盖等；通过 SDK 的 `SdkError` 再映射会丢失或增加转换成本。
@@ -109,7 +108,7 @@
 ## 6. 分阶段实施建议
 
 - **阶段 A（本轮，不改代码）**：在文档中固化边界：MCP Server 不是插件；CLI/GUI 不是插件；统一层是 `core-client`（MCP/SDK 并行适配，不互相依赖）。
-- **阶段 B（建议下一阶段）**：`dotterm-sdk` 补齐 v1 插件所需 API——`session_logging`、`session.read`、`plugin` 模块（`system.hello source=plugin` + `plugin.hello` + granted 权限）、`hooks` 订阅；补一个真实使用 SDK 连接 Core 的示例插件（替换当前仅回答 stdio action 的 PowerShell 示例或作为第二个示例）；增加 SDK×Plugin Host 集成测试。保持 `source` 固定，`secret/keychain` 永不进入 SDK。
+- **已完成（2026-12-25）**：`dotterm-sdk` 补齐 `session_logging`、`session.stats/history/read/snapshotSlice`、`profile.read/watch`、`dataPlane`、`plugin` 模块（`PluginOps` 管理 + `PluginClient` 的 `system.hello source=plugin` + `plugin.hello` + 授权查询 + 受限操作）与 `hooks` 订阅（`HookFilter`/`HookEvent`/`HookDropped`/`TerminalOutputBatch`）、`Cancellation` 取消语义、阻塞门面；新增真实使用 SDK 连接 Core 的示例 `crates/sdk/examples/plugin_hooks.rs`；扩展 SDK×Plugin Host/real-Core e2e（`scripts/e2e/run-sdk-e2e.sh`）与 fake-Core 集成测试。保持 `source` 固定（`sdk`/`plugin` 两个独立入口），`secret/keychain` 永不进入 SDK。覆盖矩阵见 docs/15 §4.4。
 - **阶段 C（分发决策）**：确认安装布局是否增加 `dotterm-mcp-server.exe`：
   - 方案 1：继续只发 `bin/dotterm.exe`，文档统一写 MCP Host 命令为 `dotterm mcp --profile <id>`（当前 `package-windows.sh` 即此形态，零改动）；
   - 方案 2：安装包同时提供 `dotterm-mcp-server.exe`，便于直接配置 MCP Host 与独立 HTTP；需更新 `docs/14`、打包脚本、体积基线（+约 12.4 MB）。若采用，HTTP 模式仍由用户手动启停，Core 不托管。
@@ -119,4 +118,4 @@
 
 - 不做：Core 内嵌 rmcp/HTTP MCP；Plugin Host 托管 MCP 进程；扩展插件 allowlist 到 Profile 读写/会话生命周期/命令/插件管理；给 SDK 增加可伪造 `source` / secret 解析入口；MCP Client、MCP 管理面板、聊天 UI（AGENTS §1 / docs/08）。
 - 风险（如强行插件化）：权限模型放宽导致审计与最小权限失效；Token 进入插件进程或 Core 扩大密钥面；stdio 生命周期被 Core 与 MCP Host 双重管理产生孤儿/误杀；Core 依赖膨胀与体积回退；现有 MCP e2e（stdio/HTTP、权限矩阵、来源 `mcp`、Bearer 鉴权、`core_unavailable` 等）断言需整体重写。
-- 文档缺口：`docs/15-plugin-sdk.md` §9 的 Phase 2/3 复选框仍标“未实现”，与 §6.4.1/§7.4 的实际落地状态不一致，建议主智能体合并后统一更新；本调研不修改 `docs/PROGRESS.md`/`CHANGELOG.md`。
+- 文档缺口（已处理）：`docs/15-plugin-sdk.md` §9 的 Phase 1/2/3 复选框、§4.4 覆盖矩阵与 §7.4/§7.5 实际 API 已由 2026-12-25 补全同步；本调研不修改 `docs/PROGRESS.md`/`CHANGELOG.md`。

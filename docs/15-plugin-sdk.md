@@ -1,6 +1,6 @@
 # 外部 SDK、插件与 Hook 设计
 
-> 状态：设计定稿 + 已实现 v1（2026-12-25）：Phase 0/1（协议兼容性加固 + `dotterm-sdk`）与 Phase 2/3 v1 精选能力面（`crates/plugin` Manifest/Host、声明式贡献、`session.read`、`plugin.hello`/权限强制/审计、观察型 Hook）均已落地；§6.4/§6.4.1/§7.4/§8 记录实际 API 与限制。
+> 状态：设计定稿 + 已实现（2026-12-25 补全）：Phase 0/1（协议兼容性加固 + `dotterm-sdk`）与 Phase 2/3 v1 能力面（`crates/plugin` Manifest/Host、声明式贡献、`session.read`、`plugin.hello`/权限强制/审计、观察型 Hook）均已落地；SDK 现已覆盖全部可安全暴露的 Core 操作/事件（含 `session.logging/stats/history/read/snapshotSlice`、`profile.watch`、插件管理、`PluginClient` 插件侧绑定、强类型 `HookEvent`、可选共享内存数据面、取消与阻塞门面），见 §4.4 覆盖矩阵。
 >
 > 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[04-profile-spec.md](04-profile-spec.md)、[08-mcp-server.md](08-mcp-server.md)、[09-theme-design.md](09-theme-design.md)。
 
@@ -95,14 +95,16 @@ crate：`crates/sdk`，包名 `dotterm-sdk`，依赖 `dotterm-core-client`、`do
 
 | 模块 | 内容 |
 | --- | --- |
-| `client` | `Client`、`ClientOptions`、`RetryPolicy`、`Handshake`、连接/超时/能力门控版本握手、`system()/profiles()/sessions()/commands()/events()` |
+| `client` | `Client`、`ClientOptions`、`RetryPolicy`、`Handshake`、`Cancellation`、连接/超时/能力门控版本握手、`system()/profiles()/sessions()/commands()/plugins()/events()` |
 | `ops` | `SystemOps` / `ProfileOps` / `SessionOps` / `CommandOps` 与会话选项；对应 canonical operation |
-| `events` | `Events` / `EventFilter` / `Event` / `Subscription` / `SessionSubscription`、有界队列 `Lagged`、未知事件 `Event::Unknown` |
-| `plugin` | 插件 Manifest、`plugin.hello`、权限声明、贡献声明（Phase 2 v1 已实现） |
-| `hooks` | Hook 事件订阅/过滤/回调（Phase 3 v1 观察型已实现） |
+| `events` | `Events` / `EventFilter` / `Event` / `Subscription` / `SessionSubscription`、`next_timeout`、有界队列 `Lagged`、未知事件 `Event::Unknown`、强类型 `Event::HookEvent` |
+| `plugin` | 插件管理 `PluginOps`（`plugin.list`/`plugin.status`/`plugin.action`）、插件侧 `PluginClient`（固定 `source=plugin`、`plugin.hello` 绑定、`session.list/snapshot/snapshotSlice/read/input`、`hooks.subscribe/unsubscribe`）、Manifest/状态/权限/贡献 DTO |
+| `hooks` | `HookEvent`、`HookFilter`、`HookDropped`、`TerminalOutputBatch`、`HooksSubscribed`（观察型 Hook，含 `hook.dropped` 与 `terminal.output` 类型化辅助） |
+| `data_plane` | `DataPlaneSession`：可选共享内存数据面 `dataPlane.attach/detach`、`terminalDeltaShm` 读取、JSON `terminalDelta` 回退与 `terminalResync` 重同步错误 |
+| `blocking` | `BlockingClient` 及 `Blocking*Ops`、`BlockingSubscription`、`BlockingPluginClient`、`BlockingDataPlaneSession`：驱动同一异步实现，语义/错误码/取消/重试不漂移 |
 | `types` / `error` | 稳定 DTO、`SessionId`/`ProfileId`、`ErrorCode`/`SdkError` |
 
-> 当前 Phase 1 以 Tokio 异步 `Client` 为主 API（文档示例）；阻塞门面列为后续可选特性（不改变主 API 稳定性）。`Debug` 对输入/终端内容/快照等敏感字段脱敏；SDK 不提供任何 secret/keychain 读取或解析 API。
+> 异步 `Client` 为主 API，阻塞门面已实现（可选特性，不改变主 API 稳定性）；`Debug` 对输入/终端内容/快照/事件标题/Hook 载荷等敏感字段脱敏；SDK 不提供任何 secret/keychain/MCP Token 读取或解析 API。
 
 ### 4.2 连接与操作示例（已实现 API）
 
@@ -148,23 +150,101 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 }
 ```
 
-操作面遵循“单一操作目录”原则，与 CLI/MCP 一致的语义至少包括：
+操作面遵循“单一操作目录”原则，与 CLI/MCP 一致的语义包括：
 
-- `system.status` / `system.metrics`
-- `profile.list/show/validate/save`（不提供 secret 解析；Profile 内容只含 `secret://` 引用）
-- `session.open/list/close/focus/reconnect`
-- `session.input/resize/snapshot/wait/subscribe`（`subscribe` 返回初始 snapshot + 会话事件订阅）
+- `system.hello` / `system.negotiate` / `system.status` / `system.metrics`
+- `profile.list/show/read/validate/save/watch`（不提供 secret 解析；Profile 内容只含 `secret://` 引用）
+- `session.open/list/close/focus/reconnect/logging/stats/history/read/snapshot/snapshotSlice/input/resize/wait/subscribe`
+- `session.setVisible`：通过 `events().subscribe_with_visible(filter, session_ids)`（或 `subscribe` 按 `filter.session_id` 自动设置）生效；该请求是**连接级**状态，单次请求连接上设置无意义，因此 SDK 不提供误导性的独立一次性方法。
+- `dataPlane.attach/detach`：`sessions().attach_data_plane()` 返回 `DataPlaneSession`（`session.dataplane.shm` 能力门控；默认关闭，JSON IPC 始终是控制面与回退）。
 - `command.run`
+- `plugin.list/status/action`（常规 `sdk` 连接）；`plugin.hello` + 插件侧受限操作与 `hooks.subscribe/unsubscribe` 仅通过 `PluginClient`（固定 `source=plugin` 的持久连接；Core 要求该连接先 `system.hello{client_source:"plugin"}` 后立即 `plugin.hello`，随后按插件有效权限逐请求校验）。
 - 后台非聚焦语义：会话操作默认接受显式 `session_id`；选项 `background(true)` 不改变 Core focused session、GUI 标签与焦点，且需要 `session.background` capability。
-- 另见示例程序：`crates/sdk/examples/quickstart.rs`（`cargo run -p dotterm-sdk --example quickstart -- <profile-id>`）。
+- 示例程序：
+  - `crates/sdk/examples/quickstart.rs`（扩展后的全操作冒烟：`cargo run -p dotterm-sdk --example quickstart -- <profile-id>`）；
+  - `crates/sdk/examples/plugin_hooks.rs`（插件侧 `PluginClient` + 真实 `session.opened`/`session.closed` Hook + 插件管理/`session.read`：`cargo run -p dotterm-sdk --example plugin_hooks -- <plugin-id> <manifest-sha256> <profile-id>`）。
 
-### 4.3 错误与并发
+### 4.3 错误、并发、取消与事件语义
 
-- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/08 §5.4.5`），未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`）。`retryable` 仅表示瞬时传输类错误，SDK 不会因此自动重试写操作。
-- 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`，理由是需要传统 CLI/桌面嵌入式调用方时显式选择）。
-- 事件队列：`Subscription` 为有界队列；消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
-- 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait`、`Client::connect` 握手）与 `session.reconnect` 可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`command.run`）永不自动重试，避免重复输入。
-- 当前限制：阻塞客户端门面、SDK 侧 `plugin`/`hooks` 模块、拦截型 Hook 与部分事件尚未实现；Phase 2/3 v1 服务端能力已落地（见 §6.4.1/§7.4 与下方验收）；GUI 的 IPC 解码仍为严格路径（未知事件容错覆盖 IPC 宽松路径、CLI 事件流与 SDK）。
+- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/08 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
+- 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅/`profile.watch`/数据面/插件绑定使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `socket`、`client_name`、`call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`）。`PluginClient` 与 SDK 一样默认不拉起 Core。
+- 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`hooks.subscribe`、`session.dataplane.shm` 等）；旧 Core 不会收到无法解析的方法。
+- 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
+- 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait/stats/logging` 查询、`session.history/read/snapshotSlice`、`plugin.list/status`）与 `session.reconnect`、`Client::connect` 握手可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`session.logging` 开关、`command.run`、`plugin.action`）永不自动重试，避免重复输入/动作。
+- 事件语义：`Event` 覆盖全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`CoreShutdown`），未知事件名保留为 `Event::Unknown { name, raw }`，Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
+- 数据面：默认关闭。`attach_data_plane` 只在 Core 声明 `session.dataplane.shm` 时可用；成功后 `DataPlaneSession::next_delta()` 自动读取 `terminalDeltaShm { seq }` 对应的共享内存载荷，也接受 JSON `terminalDelta` 回退；`terminalResync` 返回 `data_plane_error`（`details.reason="resync"`）提示调用方取新快照；`read_delta` 的 `not_ready`/`gap`/`decode`/`detached` 均带结构化 details；`detach()` 后同连接恢复 JSON delta。共享内存名称不出现在 `Debug` 输出。
+- 阻塞门面：`BlockingClient` / `BlockingPluginClient` 在私有 Tokio runtime（单 worker，保证后台事件任务持续读取）上调用同一异步方法，不复制任何校验/错误/重试逻辑；方法名与异步版一一对应（`next`/`next_timeout`/`try_next`、`BlockingSubscription`、`BlockingSessionSubscription`、`BlockingDataPlaneSession`）。
+- 当前限制：拦截型 `before_*` Hook 未开放；`McpInvoke`/`McpStatus` 仅作协议历史兼容（Core 返回 `unsupported_capability`，SDK 不提供 MCP Client 入口）；GUI 的 IPC 解码仍为严格路径（未知事件容错覆盖 IPC 宽松路径、CLI 事件流、SDK 与插件连接）。
+
+### 4.4 Core 操作/事件覆盖矩阵
+
+> 审计基线：`crates/protocol` 的 `Request`/`Response`/`Event` 与 `crates/core-client` 共享操作层。除下表“不暴露”项（均有硬性理由）外，SDK 均提供强类型入口；阻塞门面（`BlockingClient`/`BlockingPluginClient`）与异步版一一对应，不单列。
+
+#### 4.4.1 请求/响应
+
+| 协议请求 → 响应 | SDK 入口（异步） | 状态 | 门控/说明 |
+| --- | --- | --- | --- |
+| `system.hello` → `Hello` | `Client::connect` 握手、`SystemOps::hello()` | 已支持 | 固定 `source=sdk`；`PluginClient` 仅发送 hello 后立即 `plugin.hello` |
+| `system.negotiate` → `Hello` | `Client::connect` 握手、`SystemOps::negotiate()` | 已支持 | 能力 `sdk.handshake`；插件连接不发送（Core 要求先绑定 `plugin.hello`） |
+| `system.status` → `Status` | `SystemOps::status()` | 已支持 | 幂等读，可重试 |
+| `system.metrics` → `Metrics` | `SystemOps::metrics()` | 已支持 | 含 `hook_*` 与 shm 指标；不含终端内容/秘密 |
+| `profile.list` → `Profiles` | `profiles().list()` | 已支持 | 读，可重试 |
+| `profile.read` → `Profile` | `profiles().read()`（返回 `ProfileDocument`） | 已支持 | 只含 `secret://` 引用；不解析秘密 |
+| `profile.validate` → `Diagnostics` | `profiles().validate()` | 已支持 | 读，可重试 |
+| `profile.save` → `Saved` | `profiles().save()` | 已支持 | 写，乐观锁，永不自动重试 |
+| `profile.watch` → `Ok` + 事件 | `profiles().watch()` | 已支持 | 能力 `profile.watch`；独立连接 + `Subscription`，过滤 `profileChanged`/`profileDiagnostics` |
+| `session.open` → `Session` | `sessions().open(profile, SessionOpenOptions)` | 已支持 | 写；`background(true)` 需 `session.background` |
+| `session.list` → `Sessions` | `sessions().list()` | 已支持 | 读；`SessionListResult.focused_session_id` |
+| `session.close` → `Ok` | `sessions().close()` | 已支持 | 写；`background` 可选 |
+| `session.focus` → `SessionFocus` | `sessions().focus(Some/None)` | 已支持 | 能力 `session.focus`；查询 `None` 为读，设置写 |
+| `session.input` → `Ok` | `sessions().input()/input_with()` | 已支持 | 写；`SessionInput::{text,raw_text,bytes,base64}`、`Target`、`background`；`source=sdk`（插件连接由 Core 强制 `plugin`） |
+| `session.resize` → `Ok` | `sessions().resize()/resize_with()` | 已支持 | 写；像素尺寸可选 |
+| `session.subscribe` → `Snapshot` + 事件 | `sessions().subscribe(session_id, last_seq)` | 已支持 | 能力 `session.subscribe`；返回初始 snapshot + 会话 `Subscription`；按需设置 `session.visible` |
+| `session.snapshot` → `Snapshot` | `sessions().snapshot()/snapshot_with()` | 已支持 | 读；`SnapshotFormat::{Text,Json}` |
+| `session.history` → `History` | `sessions().history()/history_with()` | 已支持 | 能力 `session.history`；`max_lines(0)` 表示全部滚动历史 |
+| `session.reconnect` → `SessionReconnect` | `sessions().reconnect()` | 已支持 | 能力 `session.reconnect`；幂等读语义，可选重试 |
+| `session.stats` → `SessionStats` | `sessions().stats()` | 已支持 | 能力 `session.stats`；读，可重试 |
+| `session.logging` → `SessionLogging` | `sessions().logging()/set_logging()/logging_with()` | 已支持 | 能力 `session.logging`；查询为读（可重试），开关为写（不重试） |
+| `session.snapshotSlice` → `SnapshotSlice` | `sessions().snapshot_slice()/snapshot_slice_with()` | 已支持 | 能力 `session.snapshot.slice`；读，可重试 |
+| `session.setVisible` → `Ok` | `events().subscribe_with_visible(filter, ids)`；`subscribe` 自动按 `filter.session_id` 设置 | 已支持（连接级） | 能力 `session.visible`；不提供一次性独立方法（新连接上无效果） |
+| `dataPlane.attach` → `DataPlane` | `sessions().attach_data_plane(session_id)` | 已支持 | 能力 `session.dataplane.shm`；返回 `DataPlaneSession` |
+| `dataPlane.detach` → `Ok` | `DataPlaneSession::detach()` | 已支持 | 恢复 JSON delta |
+| `command.run` → `CommandRun` | `commands().run()/run_with()` | 已支持 | 写；参数校验/转义复用共享层；`source=sdk` |
+| `plugin.hello` → `PluginHello` | `PluginClient::connect(options, PluginIdentity)` | 已支持 | 仅 `ClientSource::Plugin` 持久连接；校验 digest/API 版本/启用状态；返回授权操作与事件 |
+| `plugin.list` → `PluginList` | `plugins().list()`（`PluginOps`） | 已支持 | 能力 `plugins.manifest-v1`；读，可重试 |
+| `plugin.status` → `PluginStatus` | `plugins().status(plugin_id)` | 已支持 | 同上；未知插件 `plugin_not_found` |
+| `plugin.action` → `PluginAction` | `plugins().action()/action_with()` | 已支持 | 能力 `plugins.actions`；写，不重试；参数 Debug 脱敏 |
+| `session.read` → `SessionRead` | `sessions().read()/read_with()`；`PluginClient::session_read()` | 已支持 | 能力 `session.read`；`max_lines`/`max_bytes` 经 `core-client` 校验并映射硬上限错误 |
+| `hooks.subscribe` → `HooksSubscribed` | `PluginClient::hooks_subscribe(HookFilter)` | 已支持 | 仅绑定 `plugin.hello` 的连接；能力/授权 `hooks.subscribe`；事件名由 `HookFilter` 构造并复用共享参数校验 |
+| `hooks.unsubscribe` → `Ok` | `PluginClient::hooks_unsubscribe()` | 已支持 | 写；断开连接时 Core 亦清理订阅 |
+| `mcp.invoke` / `mcp.status` → `McpResult`/`McpStatus` | — | 不暴露 | Core 旧 MCP Client 已移除，返回 `unsupported_capability`；产品不再做 MCP Client（AGENTS §1），仅为旧线格式反序列化兼容保留 |
+
+#### 4.4.2 事件
+
+| 协议事件 | SDK `Event` 变体 / 入口 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| `profileChanged` / `profileDiagnostics` | `Event::{ProfileChanged, ProfileDiagnostics}` | 已支持 | `events().subscribe*` 或 `profiles().watch()` |
+| `sessionCreated` / `sessionStateChanged` | `Event::{SessionCreated, SessionStateChanged}` | 已支持 | `session_id()`/`profile_id()` 可查询 |
+| `terminalDelta` | `Event::TerminalDelta(TerminalDelta)` | 已支持 | 高频；默认被 `EventFilter` 过滤；`Debug` 脱敏 |
+| `terminalResync` | `Event::TerminalResync { session_id, latest_seq }` | 已支持 | 溢出/重同步通知；`DataPlaneSession::next_delta` 转为结构化 `data_plane_error` |
+| `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |
+| `terminalDeltaShm` | `Event::TerminalDeltaShm { session_id, seq }`；`DataPlaneSession::{next_event,next_delta,read_delta}` | 已支持 | 需 `session.dataplane.shm`；`next_delta` 自动读 SHM，失败可回退 JSON |
+| `mcpRequested` / `mcpResult` | `Event::{McpRequested, McpResult}` | 兼容映射 | Core 新版本不再产生；保留变体避免旧协议帧解析丢失，`Debug` 不打印内容 |
+| `hookEvent` | `Event::HookEvent(HookEvent)`；`PluginClient::next_hook_event()` | 已支持 | 强类型 `HookEvent` + `HookFilter`；`hook.dropped`/`terminal.output` 类型化辅助；`Debug` 脱敏 |
+| `coreShutdown` | `Event::CoreShutdown` | 已支持 | 事件管线通知；`Subscription` 随后以 `ipc_error` 结束/由调用方重连 |
+| 未知未来事件 | `Event::Unknown { name, raw }` | 已支持 | IPC 宽松解码；`next_hook_event` 跳过非 Hook 事件，`next_event` 保留 |
+| （SDK 本地）队列溢出 | `Event::Lagged { dropped }` | 已支持 | 有界队列合并丢弃计数，不阻塞 Core |
+| 非 Hook 事件穿越 Hook 过滤 | `EventFilter::matches` 同时匹配 `hookEvent` 线名与内部 Hook 名（如 `session.opened`） | 已支持 | `include_terminal_output(false)` 过滤 `terminal.output` |
+
+#### 4.4.3 不暴露能力与硬性理由
+
+| 能力 | 状态 | 理由 |
+| --- | --- | --- |
+| `secret://` 解析、keychain/keyring 读取、SSH 密码/passphrase、MCP HTTP Token 读取 | 永不暴露 | 安全红线（AGENTS §1、docs/15 §8）：协议无此能力，SDK/插件/Hook 不可经配置或权限开启；秘密永不进入日志/错误/Debug/事件 |
+| 直接读写 PTY/终端模型/Profile 文件、直接访问 Core 内部状态 | 永不暴露 | SDK 是薄客户端，所有操作必须经 Core IPC；`ClientSource` 由 SDK/`PluginClient` 固定，外部不可伪造 |
+| 以 `sdk` 连接调用 `plugin.hello`/`hooks.subscribe` 或插件管理越权 | 不暴露（由 Core 拒绝） | Core 要求插件身份绑定在 `plugin` 来源连接上；SDK 不提供伪造 `source` 的参数，插件连接也不暴露 Profile/生命周期/命令/插件管理 |
+| `plugin` 连接调用 `session.open/close/input` 等 allowlist 外操作 | 不暴露（由 Core 拒绝） | 插件最小权限 allowlist（docs/15 §6.4.1）；`PluginClient` 只封装 `session.list/snapshot/snapshotSlice/read/input` 与 hooks |
+| `mcp.invoke` / `mcp.status` | 不暴露 | 见 §4.4.1：历史兼容请求，Core 返回 `unsupported_capability`；产品不做 MCP Client |
 
 ## 5. 协议增量
 
@@ -176,10 +256,13 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 | `sdk.handshake` | `SystemNegotiate`（返回 `Hello`） | 已实现 | 能力门控版本/客户端版本协商；不支持协议版本返回 `unsupported_protocol_version`；旧 Core 不会收到未知方法 |
 | `session.background` | `SessionOpen` 等可选 `background: bool`（默认 false） | 已实现 | 与 CLI/MCP 后台模式共用 core-client 语义，不切换焦点/GUI；SDK 调用前校验该能力 |
 | `session.focus` / `session.reconnect` / `session.subscribe` | 既有请求 | 已实现 | SDK 调用前按 capability 门控，并复用 core-client 语义 |
-| `plugins.manifest-v1` | `PluginHello` / `PluginStatus` / `PluginList`（内部管理用） | Phase 2 | 插件身份、manifest 摘要、权限与状态；不在 Core 内加载插件代码 |
-| `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::Hook` | Phase 3 | 只读观察型 Hook；按事件名/会话/Profile 过滤 |
+| `session.logging` / `session.stats` / `session.history` / `session.read` / `session.snapshot.slice` / `session.visible` | 既有请求（`session.read` 为 Phase 2 新增） | 已实现 | SDK 提供强类型读/写/查询与连接级可见会话设置（`subscribe_with_visible`） |
+| `session.dataplane.shm` | `DataPlaneAttach` / `DataPlaneDetach` + `terminalDeltaShm` / `terminalResync` | 已实现 | 可选共享内存数据面，默认关闭；SDK `DataPlaneSession` 读取 SHM 并支持 JSON 回退 |
+| `plugins.manifest-v1` | `PluginHello` / `PluginStatus` / `PluginList`（管理面 + 插件侧绑定） | 已实现 | 插件身份、manifest 摘要、权限与状态；SDK `PluginClient` 负责绑定与受限访问，`PluginOps` 负责管理 |
+| `plugins.actions` | `PluginAction` → `PluginAction` 响应 | 已实现 | 外部调用插件声明式 action（有界超时/隔离）；SDK `plugins().action*()`，写操作不重试 |
+| `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::HookEvent` | 已实现 | 只读观察型 Hook；SDK `PluginClient` + `HookFilter` + 强类型 `HookEvent`/`HookDropped`/`TerminalOutputBatch` |
 
-事件信封目标字段（Phase 3 Hook 计划；当前 SDK 事件为协议事件 + `Event::Unknown { name, raw }` + `Event::Lagged { dropped }`）：
+> SDK 侧覆盖全部可安全暴露的请求/响应/事件及不暴露理由见 §4.4；插件/数据面能力均在发送前门控。
 
 ```json
 {
@@ -199,7 +282,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 ```
 
 - `name` 使用点分命名空间、只增不改语义；`data` 按事件 schema 演进。
-- 已知事件可在 SDK 中强类型化，未知事件保留原始 JSON/名称。
+- 已知事件在 SDK 中强类型化（如 `HookEvent`、`hook.dropped`、`terminal.output`）；未知事件保留原始 JSON/名称（`Event::Unknown`）。HTTP/日志/审计永不含 Hook 原始载荷。
 
 ## 6. 插件模型（外部进程）
 
@@ -417,25 +500,50 @@ plugins:
 - **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `dotterm core metrics` 可查。
 - **失败隔离**：投递只写每连接有界队列，从不等待插件响应；订阅连接断开/关闭只增加失败计数并清理订阅，不影响 Core 事件循环与终端 I/O。
 
-### 7.5 目标 API 示例（后续）
+### 7.5 SDK 侧 Hook 实际 API（已实现）
 
 ```rust
-use dotterm_sdk::{hook, HookEvent, HookFilter};
+use dotterm_sdk::{HookFilter, PluginClient, PluginIdentity};
 
-let filter = HookFilter::builder()
-    .events(["session.state_changed", "session.closed"])
-    .profile_id("dev-server")
-    .build();
+let mut plugin = PluginClient::connect(
+    ClientOptions::default(),
+    PluginIdentity::new("com.example.notifier", manifest_digest),
+).await?;
+let subscribed = plugin
+    .hooks_subscribe(HookFilter::new().events(["session.state_changed", "session.closed"]))
+    .await?;
+println!("subscribed: {}", subscribed.events.join(","));
 
-let mut hooks = client.hooks().subscribe(filter).await?;
-while let Some(event) = hooks.next().await {
-    let event: HookEvent = event?;
-    if event.name == "session.state_changed" {
-        // 通过 SDK 调 Core，遵守插件权限
-        let _ = client.sessions().list().await?;
+loop {
+    let event = match plugin.next_hook_event().await {
+        Ok(event) => event,
+        Err(err) => {
+            eprintln!("hook stream ended: {err}");
+            break;
+        }
+    };
+    if event.is_dropped() {
+        let dropped = event.dropped().unwrap();
+        eprintln!("dropped {} x{} (last_seq {})", dropped.name, dropped.dropped_count, dropped.last_seq);
+        continue;
     }
+    if let Some(batch) = event.terminal_output() {
+        println!("terminal output: {} chunks ({} chars)", batch.chunks, batch.text.len());
+        continue;
+    }
+    if event.name == "session.state_changed" {
+        // 观察型 Hook：通过同一插件连接或常规 SDK Client 调 Core，遵守插件权限。
+        let _ = plugin.session_list().await?;
+    }
+    let _ = &event.data; // 原始 JSON 载荷（Debug 不打印内容）
 }
+plugin.hooks_unsubscribe().await?;
 ```
+
+- `HookFilter` 支持 `event(s)`、`session_id`、`profile_id`，映射到 `HooksSubscribe` 共享参数并由 `core-client` 校验（空 `events` 表示全部已授权事件）。
+- `HookEvent::data` 保留原始 JSON（`Debug` 只显示字节长度）；`hook.dropped` 与 `terminal.output` 提供类型化辅助方法；`EventFilter::matches` 同时匹配线名 `hookEvent` 与内部 Hook 名，并在 `include_terminal_output(false)` 时过滤 `terminal.output`。
+- 常规 `Client`（`source=sdk`）不能订阅 Hook 或绑定 `plugin.hello`：Core 要求插件绑定连接；`Client` 只提供 `plugins().list/status/action` 管理面。`PluginClient` 的授权操作/事件可从 `hello()` / `granted_operations()` / `granted_events()` 与 `can_operate` / `can_subscribe` 读取。
+- `session.input` 在插件连接上由 Core 强制 `source=plugin` 并记录审计；SDK 不提供覆盖入口。
 
 节点侧（Core/Plugin Host）流程：
 
@@ -448,12 +556,12 @@ while let Some(event) = hooks.next().await {
 
 ## 8. 安全、权限与审计
 
-1. **秘密硬禁止**：任何 SDK/Plugin/Hook 接口都不提供 secret 解析、keychain 读取、MCP Token 读取；`profile_show` 只返回 `secret://` 引用；错误与日志脱敏。
-2. **来源固定与审计**：`Sdk`/`Plugin` 来源由传输/握手固定；Core 审计记录来源、plugin_id、操作、目标 session/profile 与结果摘要；Hook 载荷不写审计详情。
-3. **最小权限**：插件 operation/event allowlist；未声明默认拒绝；HTTP/stdio MCP 权限模型保持独立不变。
+1. **秘密硬禁止**：任何 SDK/Plugin/Hook 接口都不提供 secret 解析、keychain 读取、MCP Token 读取；`profile_show`/`profile.read` 只返回 `secret://` 引用；SDK `Debug`、错误、日志与事件不打印秘密/终端内容/Hook 原始载荷（见 §4.3 与秘密扫描测试）；该能力不存在于协议与 SDK，无法通过配置或权限开启。
+2. **来源固定与审计**：`Sdk`/`Plugin` 来源由传输/握手固定（`Client` 固定 `sdk`、`PluginClient` 固定 `plugin`），不存在调用方可传入的 `source` 参数；Core 审计记录来源、plugin_id、操作、目标 session/profile 与结果摘要；Hook 载荷不写审计详情。
+3. **最小权限与边界分离**：插件 operation/event allowlist；未声明默认拒绝；`PluginClient` 只封装插件允许的操作，`Client` 的完整操作能力来自固定 `sdk` 身份而非插件授权；HTTP/stdio MCP 权限模型保持独立不变。SDK 不直接读写 PTY、终端模型、SSH 连接或 Profile 文件，所有调用经 Core IPC。
 4. **进程隔离**：插件外部进程，崩溃、死循环、慢响应都不拖垮 Core/GUI；Plugin Host 负责超时终止/退避重启。
 5. **本地信任边界**：首版为单用户本地 daemon，OS 本地 socket 仅同用户可连；插件权限是产品级能力控制与审计边界，不是内核沙箱；未来若需要强隔离再引入 OS 沙箱/签名分发。
-6. **输出数据敏感性**：终端输出/输入 Hook 可能携带用户命令与数据，必须显式授权、默认关闭、可见提示；不自动上传任何数据。
+6. **输出数据敏感性**：终端输出/输入 Hook 可能携带用户命令与数据，必须显式授权、默认关闭、可见提示；不自动上传任何数据；SDK 默认过滤高频终端输出事件。
 
 ## 9. 实现阶段与验收
 
@@ -464,15 +572,17 @@ while let Some(event) = hooks.next().await {
 - [x] `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（`sdk`/`plugin`），贯穿 `system.hello` / `system.negotiate` / `session.input` / `command.run` 与测试。
 - [x] 兼容性测试夹具（`crates/protocol/tests/fixtures/`）与离线矩阵脚本（`scripts/e2e/run-compat-matrix.sh`）。
 
-### Phase 1：外部 SDK（`dotterm-sdk`）— 已完成（异步主 API）
+### Phase 1：外部 SDK（`dotterm-sdk`）— 已完成（异步主 API + 阻塞门面）
 
 - [x] 封装连接、超时、版本握手/能力门控，以及 `system.*` / `profile.*` / `session.*` / `command.run` 操作与事件订阅；全部复用 `core-client` 语义，来源固定 `sdk`。
-- [x] 事件订阅有界队列、`Event::Lagged { dropped }`、未知事件 `Event::Unknown { name, raw }`；`session.subscribe` 返回初始 snapshot + 会话事件订阅。
-- [x] `SdkError { code, message, details?, retryable? }`；写操作不自动重试，幂等读/重连按 `RetryPolicy` 可选重试。
-- [x] 文档示例、错误码表与 fake-Core 集成测试（`crates/sdk/tests/integration.rs`）；真实独立 Core e2e（`scripts/e2e/run-sdk-e2e.sh`）。
-- [x] 可直接运行的示例外部程序：`crates/sdk/examples/quickstart.rs`。
-- [x] 秘密/敏感内容 `Debug` 脱敏与测试（输入、快照、终端事件；Profile 仅返回 `secret://` 引用）；SDK 不提供任何密钥读取入口。
-- [ ] 阻塞客户端门面（作为后续可选特性；不影响异步主 API 稳定性）。
+- [x] 事件订阅有界队列、`Event::Lagged { dropped }`、未知事件 `Event::Unknown { name, raw }`；`session.subscribe` 返回初始 snapshot + 会话事件订阅；`EventFilter` 名称/会话/Profile 过滤与高频终端输出排除。
+- [x] `SdkError { code, message, details?, retryable? }`；写操作不自动重试，幂等读/重连按 `RetryPolicy` 可选重试；完整错误码映射（含插件/数据面/日志/配置类，未知 → `Other`）。
+- [x] 补全 Core 可安全暴露操作：`system.hello/negotiate`、`profile.read/watch`、`session.logging/stats/history/read/snapshotSlice`、`session.setVisible`（订阅连接）、`dataPlane.attach/detach`；`PluginOps` 管理插件、`PluginClient` 插件侧 `plugin.hello` + 受限操作、`HookFilter`/`HookEvent`/`HookDropped`/`TerminalOutputBatch` 观察型 Hook；覆盖矩阵与不暴露理由见 §4.4。
+- [x] `Cancellation` 协作取消（`session.wait` 返回 `cancelled`）与 `next_timeout`；可选共享内存 `DataPlaneSession`（`terminalDeltaShm` 读取、JSON 回退、`terminalResync` 结构化错误）。
+- [x] 文档示例、错误码表与 fake-Core 集成测试（`crates/sdk/tests/integration.rs`）；真实独立 Core e2e（`scripts/e2e/run-sdk-e2e.sh`，含插件管理/`plugin.hello`/真实 Hook/会话读取/不可达 Core）。
+- [x] 可直接运行的示例外部程序：`crates/sdk/examples/quickstart.rs`（扩展操作冒烟）与 `crates/sdk/examples/plugin_hooks.rs`（插件侧 Hook + 管理）。
+- [x] 秘密/敏感内容 `Debug` 脱敏与测试（输入、快照、终端事件、Hook 载荷、插件 action 参数；Profile 仅返回 `secret://` 引用）；SDK 不提供任何密钥/keychain/MCP Token 读取入口。
+- [x] 阻塞客户端门面（`BlockingClient`/`BlockingPluginClient`/`BlockingSubscription`/`BlockingDataPlaneSession`），与异步版共用同一实现与错误语义。
 
 ### Phase 2：插件 Manifest 与 Host — 已完成（v1）
 
@@ -482,7 +592,7 @@ while let Some(event) = hooks.next().await {
 
 ### Phase 3：Hook 事件体系 — 已完成（v1 观察型）
 
-- [x] 观察型 Hook 订阅（session/profile/command 基础事件）；过滤、有界队列、丢弃通知、防循环；
+- [x] 观察型 Hook 订阅（session/profile/command 基础事件）；过滤、有界队列、丢弃通知、防循环；SDK `PluginClient` + `HookEvent` 强类型消费（含 `hook.dropped`、`terminal.output` 辅助与过滤）。
 - [x] 高频输入输出 Hook 的显式授权、合并/背压；
 - [ ] 后续再评估拦截型 Hook（`before_*`）单独协议与安全评审。
 
@@ -505,7 +615,7 @@ while let Some(event) = hooks.next().await {
 - [x] 观察型 Hook（过滤、同连接 seq、有界队列、`hook.dropped`、`terminal.output` 合并窗口与字节上限、`session.input` 显式权限、来源排除与深度限制、指标）。
 - [x] 单测 + Core 集成测试（临时目录/独立 `CoreState`）：安全硬禁止、权限拒绝、审计不含载荷、未知字段/事件、溢出丢弃、防循环、慢插件不阻塞、崩溃重启隔离；示例插件校验。
 - [x] 端到端冒烟脚本 `scripts/e2e/run-plugin-e2e.sh`：隔离 HOME/Profile/插件目录与独立 socket，验证 CLI `plugin validate/enable/disable/list`、禁止权限拒绝、Core watcher 热启停插件进程与声明式贡献下发。
-- [ ] 拦截型 Hook（`before_*`）、`plugin.error` 等未实现事件、`top_bar_menu`/`command_palette`/状态栏渲染、SDK 侧 `hooks`/`plugin` 模块（Phase 0/1 并行分支）、跨进程安装/打包分发。
+- [ ] 拦截型 Hook（`before_*`）、`plugin.error` 等未实现事件、`top_bar_menu`/`command_palette`/状态栏渲染、跨进程安装/打包分发。（SDK 侧 `hooks`/`plugin` 模块已由 Phase 1 补全，见 §4.4。）
 
 ### 插件/权限错误码（v1，稳定字符串）
 
@@ -524,6 +634,10 @@ while let Some(event) = hooks.next().await {
 | `plugin_crashed` | 插件进程在响应前退出（隔离并重启） |
 | `plugin_protocol_error` | 帧超长/握手标识不符/未知动作等协议错误 |
 | `invalid_argument` | `session.read` 的 `max_lines`/`max_bytes` 超硬上限或 `session_id` 为空；非法插件配置命令 |
+| `unsupported_capability` | 当前 Core 未声明所需能力（details 含 `capability`/`required_by`）；SDK 在发送请求前门控 |
+| `cancelled` | 调用方通过 `Cancellation` 取消 `session.wait`（不撤销已发送终端输入） |
+| `data_plane_unavailable` | Core 未启用共享内存数据面（`--data-plane shm`）或打开 segment 失败 |
+| `data_plane_error` | 共享内存 delta `not_ready`/`gap`/`decode`/`detached`，或 `terminalResync`（details.reason=`resync`） |
 
 ## 10. 待定问题
 

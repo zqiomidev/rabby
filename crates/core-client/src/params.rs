@@ -7,7 +7,10 @@
 
 use std::collections::BTreeMap;
 
-use dotterm_protocol::Target;
+use dotterm_protocol::{
+    Target, SESSION_READ_DEFAULT_BYTES, SESSION_READ_DEFAULT_LINES, SESSION_READ_MAX_BYTES,
+    SESSION_READ_MAX_LINES,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -141,6 +144,202 @@ pub struct SessionLoggingParams {
 impl SessionLoggingParams {
     pub fn validate(&self) -> Result<(), ClientError> {
         require_non_empty("session_id", &self.session_id)
+    }
+}
+
+/// Parameters for `session_stats`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionStatsParams {
+    /// Session id whose counters should be queried.
+    pub session_id: String,
+}
+
+impl SessionStatsParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)
+    }
+}
+
+/// Parameters for `session_history` (`max_lines: None` requests the full
+/// configured scrollback).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionHistoryParams {
+    /// Session id whose scrollback history should be returned.
+    pub session_id: String,
+    /// Maximum newest history lines to return (`None` = all retained lines).
+    #[serde(default)]
+    pub max_lines: Option<u32>,
+}
+
+impl SessionHistoryParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)
+    }
+
+    /// Protocol value: `0` requests the actor's full configured scrollback.
+    pub fn max_lines_or_all(&self) -> u32 {
+        self.max_lines.unwrap_or(0)
+    }
+}
+
+/// Parameters for `session_read` (bounded read-only tail read, docs/15 §6.4).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionReadParams {
+    /// Session id to read from.
+    pub session_id: String,
+    /// Maximum lines to return (default 50, hard cap 200).
+    #[serde(default)]
+    pub max_lines: Option<u32>,
+    /// Maximum UTF-8 bytes to return (default 8 KiB, hard cap 64 KiB).
+    #[serde(default)]
+    pub max_bytes: Option<u32>,
+    /// Optional substring filter (trimmed; at most 256 bytes).
+    #[serde(default)]
+    pub filter: Option<String>,
+}
+
+/// Validated (defaults applied) `session_read` parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSessionRead {
+    pub session_id: String,
+    pub max_lines: u32,
+    pub max_bytes: u32,
+    pub filter: Option<String>,
+}
+
+impl SessionReadParams {
+    pub fn resolve(&self) -> Result<ResolvedSessionRead, ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        let max_lines = self.max_lines.unwrap_or(SESSION_READ_DEFAULT_LINES);
+        if max_lines == 0 || max_lines > SESSION_READ_MAX_LINES {
+            return Err(ClientError::invalid_argument(format!(
+                "max_lines must be between 1 and {SESSION_READ_MAX_LINES} (default {SESSION_READ_DEFAULT_LINES})"
+            )));
+        }
+        let max_bytes = self.max_bytes.unwrap_or(SESSION_READ_DEFAULT_BYTES);
+        if max_bytes == 0 || max_bytes > SESSION_READ_MAX_BYTES {
+            return Err(ClientError::invalid_argument(format!(
+                "max_bytes must be between 1 and {SESSION_READ_MAX_BYTES} (default {SESSION_READ_DEFAULT_BYTES})"
+            )));
+        }
+        let filter = self
+            .filter
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(filter) = &filter {
+            if filter.len() > 256 {
+                return Err(ClientError::invalid_argument(
+                    "filter must be at most 256 bytes",
+                ));
+            }
+        }
+        Ok(ResolvedSessionRead {
+            session_id: self.session_id.clone(),
+            max_lines,
+            max_bytes,
+            filter,
+        })
+    }
+}
+
+/// Parameters for `plugin.status`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginStatusParams {
+    pub plugin_id: String,
+}
+
+impl PluginStatusParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("plugin_id", &self.plugin_id)
+    }
+}
+
+/// Parameters for `plugin.action`.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginActionParams {
+    pub plugin_id: String,
+    pub action_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub args: BTreeMap<String, String>,
+}
+
+impl PluginActionParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("plugin_id", &self.plugin_id)?;
+        require_non_empty("action_id", &self.action_id)?;
+        if let Some(session_id) = &self.session_id {
+            require_non_empty("session_id", session_id)?;
+        }
+        Ok(())
+    }
+}
+
+/// Parameters for `plugin.hello` (plugin identity handshake on a connection
+/// whose `system.hello` declared `client_source: "plugin"`).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginHelloParams {
+    pub plugin_id: String,
+    pub manifest_digest: String,
+    pub sdk_version: String,
+    pub api_version: String,
+}
+
+impl PluginHelloParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("plugin_id", &self.plugin_id)?;
+        require_non_empty("manifest_digest", &self.manifest_digest)?;
+        require_non_empty("api_version", &self.api_version)
+    }
+}
+
+/// Parameters for `hooks.subscribe` (observe-only Hook subscription on a
+/// connection bound with `plugin.hello`).
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HooksSubscribeParams {
+    /// Hook event names (`session.opened`, ...). Empty = all granted events.
+    #[serde(default)]
+    pub events: Vec<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+}
+
+impl HooksSubscribeParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        if let Some(session_id) = &self.session_id {
+            if session_id.trim().is_empty() {
+                return Err(ClientError::invalid_argument(
+                    "session_id must not be empty when provided",
+                ));
+            }
+        }
+        if let Some(profile_id) = &self.profile_id {
+            if profile_id.trim().is_empty() {
+                return Err(ClientError::invalid_argument(
+                    "profile_id must not be empty when provided",
+                ));
+            }
+        }
+        for event in &self.events {
+            if event.trim().is_empty() {
+                return Err(ClientError::invalid_argument(
+                    "event names must not be empty",
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -588,5 +787,111 @@ mod tests {
             "format": "yaml"
         }))
         .is_err());
+    }
+
+    #[test]
+    fn extended_session_params_validate_and_default_like_core() {
+        let read = SessionReadParams {
+            session_id: "s1".into(),
+            max_lines: None,
+            max_bytes: None,
+            filter: Some("  ".into()),
+        };
+        let resolved = read.resolve().unwrap();
+        assert_eq!(resolved.max_lines, SESSION_READ_DEFAULT_LINES);
+        assert_eq!(resolved.max_bytes, SESSION_READ_DEFAULT_BYTES);
+        assert_eq!(resolved.filter, None);
+
+        let read = SessionReadParams {
+            session_id: "s1".into(),
+            max_lines: Some(SESSION_READ_MAX_LINES),
+            max_bytes: Some(SESSION_READ_MAX_BYTES),
+            filter: Some(" error ".into()),
+        };
+        let resolved = read.resolve().unwrap();
+        assert_eq!(resolved.filter.as_deref(), Some("error"));
+
+        for bad in [
+            SessionReadParams { session_id: " ".into(), ..read.clone() },
+            SessionReadParams { max_lines: Some(0), ..read.clone() },
+            SessionReadParams { max_lines: Some(SESSION_READ_MAX_LINES + 1), ..read.clone() },
+            SessionReadParams { max_bytes: Some(SESSION_READ_MAX_BYTES + 1), ..read.clone() },
+            SessionReadParams { filter: Some("x".repeat(257)), ..read.clone() },
+        ] {
+            assert_eq!(bad.resolve().unwrap_err().code, "invalid_argument");
+        }
+
+        let history = SessionHistoryParams {
+            session_id: "s1".into(),
+            max_lines: None,
+        };
+        history.validate().unwrap();
+        assert_eq!(history.max_lines_or_all(), 0);
+        assert_eq!(
+            SessionHistoryParams { session_id: "s1".into(), max_lines: Some(5) }.max_lines_or_all(),
+            5
+        );
+        assert_eq!(
+            SessionHistoryParams { session_id: "".into(), max_lines: None }
+                .validate()
+                .unwrap_err()
+                .code,
+            "invalid_argument"
+        );
+        assert_eq!(
+            SessionStatsParams { session_id: "s1".into() }.validate().unwrap(),
+            ()
+        );
+    }
+
+    #[test]
+    fn plugin_and_hook_params_validation() {
+        PluginStatusParams { plugin_id: "p".into() }.validate().unwrap();
+        assert_eq!(
+            PluginStatusParams { plugin_id: " ".into() }.validate().unwrap_err().code,
+            "invalid_argument"
+        );
+        let action = PluginActionParams {
+            plugin_id: "p".into(),
+            action_id: "a".into(),
+            session_id: Some("s1".into()),
+            args: BTreeMap::new(),
+        };
+        action.validate().unwrap();
+        let bad = PluginActionParams {
+            plugin_id: "p".into(),
+            action_id: "".into(),
+            ..action.clone()
+        };
+        assert_eq!(bad.validate().unwrap_err().code, "invalid_argument");
+        let bad = PluginActionParams {
+            session_id: Some("".into()),
+            ..action
+        };
+        assert_eq!(bad.validate().unwrap_err().code, "invalid_argument");
+
+        let hello = PluginHelloParams {
+            plugin_id: "com.example.p".into(),
+            manifest_digest: "abc".into(),
+            sdk_version: String::new(),
+            api_version: "1".into(),
+        };
+        hello.validate().unwrap();
+        let bad = PluginHelloParams { manifest_digest: " ".into(), ..hello };
+        assert_eq!(bad.validate().unwrap_err().code, "invalid_argument");
+
+        HooksSubscribeParams::default().validate().unwrap();
+        HooksSubscribeParams {
+            events: vec!["session.opened".into()],
+            session_id: Some("s1".into()),
+            profile_id: Some("p1".into()),
+        }
+        .validate()
+        .unwrap();
+        let bad = HooksSubscribeParams {
+            events: vec!["".into()],
+            ..Default::default()
+        };
+        assert_eq!(bad.validate().unwrap_err().code, "invalid_argument");
     }
 }

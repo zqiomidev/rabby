@@ -89,6 +89,29 @@ pub struct SessionListResult {
     pub focused_session_id: Option<String>,
 }
 
+/// `session.stats` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStatsResult {
+    pub session_id: String,
+    pub stats: dotterm_protocol::SessionStats,
+}
+
+/// `plugin.hello` result (plugin identity binding + effective grants).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginHelloResult {
+    pub plugin_id: String,
+    pub manifest_digest: String,
+    pub api_version: String,
+    pub granted_operations: Vec<String>,
+    pub granted_events: Vec<String>,
+}
+
+/// `hooks.subscribe` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HooksSubscribedResult {
+    pub events: Vec<String>,
+}
+
 /// `session.close` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionCloseResult {

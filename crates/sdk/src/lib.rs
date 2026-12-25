@@ -1,12 +1,17 @@
 //! # dotterm-sdk
 //!
-//! Stable Rust SDK for external programs, scripts and (in a later phase)
-//! plugins to control Dotterm Core (docs/15-plugin-sdk.md).
+//! Stable Rust SDK for external programs, scripts and plugin processes to
+//! control Dotterm Core (docs/15-plugin-sdk.md).
 //!
 //! The SDK is a thin facade over `dotterm-core-client`: parameter validation,
 //! routing targets, snapshot rendering, wait polling and error codes are shared
-//! with the CLI and MCP Server, so behavior cannot drift. Every call uses the
-//! fixed audit source `sdk`; secrets/keychain values are never exposed.
+//! with the CLI and MCP Server, so behavior cannot drift.
+//!
+//! Implemented: Phase 0 (protocol compatibility hardening), Phase 1 (external
+//! SDK) and Phase 2/3 v1 SDK surfaces (plugin management, plugin-side
+//! `plugin.hello` binding, `session.read`, observe-only Hooks, optional data
+//! plane, blocking facade). Every call uses the fixed audit source `sdk`
+//! (`plugin` for [`PluginClient`]); secrets/keychain values are never exposed.
 //!
 //! ```no_run
 //! use dotterm_sdk::{Client, ClientOptions, SessionOpenOptions};
@@ -46,31 +51,51 @@
 //!
 //! ## Scope
 //!
-//! Implemented: Phase 0 (protocol compatibility hardening) and Phase 1
-//! (external SDK). Plugin Manifest/Host (Phase 2) and Hook subscriptions
-//! (Phase 3) are not included yet.
+//! See docs/15-plugin-sdk.md §4 for the full Core operation/event coverage
+//! matrix, error codes and plugin/hook boundaries. Secret/keychain resolution
+//! and MCP token access are intentionally absent and cannot be enabled.
 
+pub mod blocking;
 pub mod client;
+pub mod data_plane;
 pub mod error;
 pub mod events;
+pub mod hooks;
 pub mod ops;
+pub mod plugin;
 pub mod types;
 
-pub use client::{Client, ClientOptions, Handshake, RetryPolicy};
+pub use blocking::{
+    BlockingClient, BlockingCommandOps, BlockingDataPlaneSession, BlockingEvents,
+    BlockingPluginClient, BlockingPluginOps, BlockingProfileOps, BlockingSessionOps,
+    BlockingSessionSubscription, BlockingSubscription, BlockingSystemOps,
+};
+pub use client::{Cancellation, Client, ClientOptions, Handshake, RetryPolicy};
+pub use data_plane::DataPlaneSession;
 pub use error::{ErrorCode, SdkError};
-pub use events::{
-    Event, EventFilter, Events, Subscription, SDK_API_VERSION, SDK_VERSION,
+pub use events::{Event, EventFilter, Events, Subscription, SDK_API_VERSION, SDK_VERSION};
+pub use hooks::{
+    HookDropped, HookEvent, HookFilter, HooksSubscribed, TerminalOutputBatch, HOOK_DROPPED_EVENT,
+    HOOK_EVENT_VERSION, TERMINAL_OUTPUT_EVENT,
 };
 pub use ops::{
-    CommandOps, CommandRunOptions, ProfileOps, SessionCloseOptions, SessionInput,
-    SessionInputOptions, SessionOpenOptions, SessionOps, SessionResizeOptions, SessionSubscription,
-    SessionSnapshotOptions, SessionWaitOptions, SystemOps,
+    CommandOps, CommandRunOptions, ProfileOps, SessionCloseOptions, SessionHistoryOptions,
+    SessionInput, SessionInputOptions, SessionLoggingOptions, SessionOpenOptions, SessionOps,
+    SessionReadOptions, SessionResizeOptions, SessionSnapshotOptions, SessionSubscription,
+    SessionWaitOptions, SnapshotSliceOptions, SystemOps,
+};
+pub use plugin::{
+    PluginActionItem, PluginActionOptions, PluginActionResult, PluginAuditEntry, PluginClient,
+    PluginContributions, PluginDiagnostic, PluginHelloResult, PluginIdentity, PluginListResult,
+    PluginOps, PluginRuntimeState, PluginStatus, PluginStatusBarItem, PluginToolbarItem,
 };
 pub use types::{
-    CellStyle, CommandRunResult, ConnectionType, CoreMetrics, CursorPosition, Diagnostic, GlyphRun,
-    LineDelta, ProfileDocument, ProfileId, ProfileListResult, ProfileSaveResult, ProfileShowResult,
-    ProfileSummary, ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionId,
-    SessionInfo, SessionInputResult, SessionListResult, SessionOpenResult, SessionReconnectResult,
-    SessionResizeResult, SessionSnapshot, SessionState, SnapshotFormat, StyleColor, StyleTableUpdate,
-    SystemStatus, Target, TerminalDelta, WaitMatch,
+    CellStyle, CommandRunResult, ConnectionType, CoreMetrics, CursorPosition, DataPlaneInfo,
+    Diagnostic, GlyphRun, HelloInfo, LineDelta, ProfileDocument, ProfileId, ProfileListResult,
+    ProfileSaveResult, ProfileShowResult, ProfileSummary, ProfileValidateResult,
+    SessionCloseResult, SessionFocusResult, SessionHistory, SessionId, SessionInfo,
+    SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
+    SessionReadResult, SessionReconnectResult, SessionResizeResult, SessionSnapshot,
+    SessionSnapshotSlice, SessionState, SessionStats, SessionStatsResult, SnapshotFormat,
+    StyleColor, StyleTableUpdate, SystemStatus, Target, TerminalDelta, WaitMatch,
 };

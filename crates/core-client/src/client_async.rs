@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use dotterm_ipc::IpcConnection;
 use dotterm_protocol::{
-    ClientSource, CoreMetrics, Request, Response, TerminalSnapshot, TerminalSnapshotSlice,
+    ClientSource, CoreMetrics, PluginActionResult, PluginStatus, Request, Response,
+    SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use tokio::time::Instant;
 
@@ -18,13 +19,15 @@ use crate::dto::{
     ProfileSaveResult,
     ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
     SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
-    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
+    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SessionStatsResult,
+    SystemStatus, WaitMatch,
 };
 use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
 use crate::params::{
-    CommandRunParams, ProfileIdParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams,
-    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReconnectParams,
-    SessionResizeParams, SessionSnapshotParams, SessionWaitParams,
+    CommandRunParams, PluginActionParams, PluginStatusParams, ProfileIdParams, ProfileSaveParams,
+    SessionCloseParams, SessionFocusParams, SessionHistoryParams, SessionInputParams,
+    SessionLoggingParams, SessionOpenParams, SessionReadParams, SessionReconnectParams,
+    SessionResizeParams, SessionSnapshotParams, SessionStatsParams, SessionWaitParams,
 };
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
@@ -243,6 +246,35 @@ impl AsyncClient {
         Ok(info)
     }
 
+    /// Legacy `system.hello` handshake without negotiation (`HelloInfo`).
+    pub async fn system_hello(&self) -> Result<HelloInfo, ClientError> {
+        let mut conn = self.connect().await?;
+        let response = conn
+            .call(Request::SystemHello {
+                client_name: self.client_name.clone(),
+                client_source: self.source,
+            })
+            .await?;
+        match response {
+            Response::Hello {
+                protocol_version,
+                capabilities,
+            } => Ok(HelloInfo {
+                protocol_version,
+                capabilities,
+            }),
+            other => Err(unexpected_response("hello", &other)),
+        }
+    }
+
+    /// `system.hello` + capability-gated `system.negotiate` with explicit
+    /// client version. Rejects incompatible protocol versions with
+    /// `unsupported_protocol_version`.
+    pub async fn system_negotiate(&self, client_version: &str) -> Result<HelloInfo, ClientError> {
+        let mut conn = self.connect().await?;
+        self.hello_on(&mut conn, client_version).await
+    }
+
     pub async fn system_status(&self) -> Result<SystemStatus, ClientError> {
         let mut conn = self.connect().await?;
         let hello = conn
@@ -283,6 +315,14 @@ impl AsyncClient {
         }
     }
 
+    pub async fn profile_watch(&self) -> Result<(), ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::ProfileWatch).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
     /// List discovered plugins with validation diagnostics, grants, runtime
     /// state and declarative contributions (`plugin.list`).
     pub async fn plugin_list(&self) -> Result<PluginListResult, ClientError> {
@@ -290,6 +330,45 @@ impl AsyncClient {
         match conn.call(Request::PluginList).await? {
             Response::PluginList { plugins } => Ok(PluginListResult { plugins }),
             other => Err(unexpected_response("pluginList", &other)),
+        }
+    }
+
+    /// Query one plugin's status (`plugin.status`).
+    pub async fn plugin_status(
+        &self,
+        params: PluginStatusParams,
+    ) -> Result<PluginStatus, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::PluginStatus {
+                plugin_id: params.plugin_id,
+            })
+            .await?
+        {
+            Response::PluginStatus(status) => Ok(status),
+            other => Err(unexpected_response("pluginStatus", &other)),
+        }
+    }
+
+    /// Invoke a declared plugin action (`plugin.action`).
+    pub async fn plugin_action(
+        &self,
+        params: PluginActionParams,
+    ) -> Result<PluginActionResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::PluginAction {
+                plugin_id: params.plugin_id,
+                action_id: params.action_id,
+                session_id: params.session_id,
+                args: params.args,
+            })
+            .await?
+        {
+            Response::PluginAction(result) => Ok(result),
+            other => Err(unexpected_response("pluginAction", &other)),
         }
     }
 
@@ -450,6 +529,67 @@ impl AsyncClient {
                 Ok(SessionReconnectResult { accepted, session })
             }
             other => Err(unexpected_response("sessionReconnect", &other)),
+        }
+    }
+
+    /// Query per-session I/O and control counters (`session.stats`).
+    pub async fn session_stats(
+        &self,
+        params: SessionStatsParams,
+    ) -> Result<SessionStatsResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionStats {
+                session_id: params.session_id.clone(),
+            })
+            .await?
+        {
+            Response::SessionStats { session_id, stats } => {
+                Ok(SessionStatsResult { session_id, stats })
+            }
+            other => Err(unexpected_response("sessionStats", &other)),
+        }
+    }
+
+    /// Return scrollback history above the visible viewport (`session.history`).
+    pub async fn session_history(
+        &self,
+        params: SessionHistoryParams,
+    ) -> Result<TerminalHistory, ClientError> {
+        params.validate()?;
+        let max_lines = params.max_lines_or_all();
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionHistory {
+                session_id: params.session_id,
+                max_lines,
+            })
+            .await?
+        {
+            Response::History(history) => Ok(history),
+            other => Err(unexpected_response("history", &other)),
+        }
+    }
+
+    /// Bounded read-only terminal tail read (`session.read`, docs/15 §6.4).
+    pub async fn session_read(
+        &self,
+        params: SessionReadParams,
+    ) -> Result<SessionReadResult, ClientError> {
+        let resolved = params.resolve()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionRead {
+                session_id: resolved.session_id,
+                max_lines: Some(resolved.max_lines),
+                max_bytes: Some(resolved.max_bytes),
+                filter: resolved.filter,
+            })
+            .await?
+        {
+            Response::SessionRead(result) => Ok(result),
+            other => Err(unexpected_response("sessionRead", &other)),
         }
     }
 

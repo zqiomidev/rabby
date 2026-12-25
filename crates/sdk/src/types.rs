@@ -668,6 +668,252 @@ pub struct CoreMetrics {
     pub shm_frames_sent: u64,
     pub shm_bytes_sent: u64,
     pub shm_fallbacks: u64,
+    pub hook_subscriptions: u64,
+    pub hook_events_delivered: u64,
+    pub hook_events_dropped: u64,
+    pub hook_events_failed: u64,
+}
+
+/// `system.hello` / `system.negotiate` result (protocol version + capabilities).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct HelloInfo {
+    pub protocol_version: u32,
+    pub capabilities: Vec<String>,
+}
+
+impl From<dotterm_core_client::HelloInfo> for HelloInfo {
+    fn from(value: dotterm_core_client::HelloInfo) -> Self {
+        Self {
+            protocol_version: value.protocol_version,
+            capabilities: value.capabilities,
+        }
+    }
+}
+
+/// `session.logging` result (query or toggle live recording state).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct SessionLoggingResult {
+    pub session_id: SessionId,
+    pub recording: bool,
+}
+
+/// Per-session I/O and control counters (never terminal contents or secrets).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct SessionStats {
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub control_events: u64,
+    pub oob_events: u64,
+    pub oob_bytes: u64,
+}
+
+impl From<dotterm_protocol::SessionStats> for SessionStats {
+    fn from(value: dotterm_protocol::SessionStats) -> Self {
+        Self {
+            input_bytes: value.input_bytes,
+            output_bytes: value.output_bytes,
+            control_events: value.control_events,
+            oob_events: value.oob_events,
+            oob_bytes: value.oob_bytes,
+        }
+    }
+}
+
+/// `session.stats` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct SessionStatsResult {
+    pub session_id: SessionId,
+    pub stats: SessionStats,
+}
+
+impl From<dotterm_core_client::SessionStatsResult> for SessionStatsResult {
+    fn from(value: dotterm_core_client::SessionStatsResult) -> Self {
+        Self {
+            session_id: value.session_id.into(),
+            stats: value.stats.into(),
+        }
+    }
+}
+
+/// Bounded read-only terminal tail read (`session.read`).
+/// `Debug` never prints terminal text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct SessionReadResult {
+    pub session_id: SessionId,
+    /// Snapshot sequence the read was taken at.
+    #[serde(default)]
+    pub seq: u64,
+    pub text: String,
+    /// Number of lines returned after tail/filter/byte limits.
+    pub line_count: u32,
+    /// UTF-8 byte length of `text`.
+    pub byte_len: u32,
+    /// True when lines/bytes were trimmed by requested or hard limits.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+impl fmt::Debug for SessionReadResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionReadResult")
+            .field("session_id", &self.session_id)
+            .field("seq", &self.seq)
+            .field("text_len", &self.text.len())
+            .field("line_count", &self.line_count)
+            .field("byte_len", &self.byte_len)
+            .field("truncated", &self.truncated)
+            .finish()
+    }
+}
+
+impl From<dotterm_protocol::SessionReadResult> for SessionReadResult {
+    fn from(value: dotterm_protocol::SessionReadResult) -> Self {
+        Self {
+            session_id: value.session_id.into(),
+            seq: value.seq,
+            text: value.text,
+            line_count: value.line_count,
+            byte_len: value.byte_len,
+            truncated: value.truncated,
+        }
+    }
+}
+
+/// Paginated visible-grid snapshot slice (`session.snapshotSlice`).
+/// `Debug` never prints terminal text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct SessionSnapshotSlice {
+    pub session_id: SessionId,
+    pub seq: u64,
+    pub revision: u64,
+    pub cols: u16,
+    pub rows: u16,
+    pub start_row: u16,
+    pub total_rows: u16,
+    pub lines: Vec<LineDelta>,
+    pub cursor: CursorPosition,
+    pub styles: StyleTableUpdate,
+    pub done: bool,
+}
+
+impl fmt::Debug for SessionSnapshotSlice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionSnapshotSlice")
+            .field("session_id", &self.session_id)
+            .field("seq", &self.seq)
+            .field("revision", &self.revision)
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
+            .field("start_row", &self.start_row)
+            .field("total_rows", &self.total_rows)
+            .field("lines", &self.lines.len())
+            .field("cursor", &self.cursor)
+            .field("done", &self.done)
+            .finish()
+    }
+}
+
+impl From<dotterm_protocol::TerminalSnapshotSlice> for SessionSnapshotSlice {
+    fn from(value: dotterm_protocol::TerminalSnapshotSlice) -> Self {
+        Self {
+            session_id: value.session_id.into(),
+            seq: value.seq,
+            revision: value.revision,
+            cols: value.cols,
+            rows: value.rows,
+            start_row: value.start_row,
+            total_rows: value.total_rows,
+            lines: value.lines.into_iter().map(Into::into).collect(),
+            cursor: CursorPosition {
+                row: value.cursor_row,
+                column: value.cursor_column,
+            },
+            styles: value.styles.into(),
+            done: value.done,
+        }
+    }
+}
+
+/// Scrollback history above the visible viewport (`session.history`).
+/// `Debug` never prints terminal text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct SessionHistory {
+    pub session_id: SessionId,
+    pub seq: u64,
+    pub revision: u64,
+    pub cols: u16,
+    pub lines: Vec<LineDelta>,
+    pub styles: StyleTableUpdate,
+    pub total_lines: usize,
+    pub truncated: bool,
+}
+
+impl fmt::Debug for SessionHistory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionHistory")
+            .field("session_id", &self.session_id)
+            .field("seq", &self.seq)
+            .field("revision", &self.revision)
+            .field("cols", &self.cols)
+            .field("lines", &self.lines.len())
+            .field("total_lines", &self.total_lines)
+            .field("truncated", &self.truncated)
+            .finish()
+    }
+}
+
+impl From<dotterm_protocol::TerminalHistory> for SessionHistory {
+    fn from(value: dotterm_protocol::TerminalHistory) -> Self {
+        Self {
+            session_id: value.session_id.into(),
+            seq: value.seq,
+            revision: value.revision,
+            cols: value.cols,
+            lines: value.lines.into_iter().map(Into::into).collect(),
+            styles: value.styles.into(),
+            total_lines: value.total_lines,
+            truncated: value.truncated,
+        }
+    }
+}
+
+/// Shared-memory data-plane segment info (`dataPlane.attach`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct DataPlaneInfo {
+    pub session_id: SessionId,
+    /// Platform object name (Windows `Local\...` mapping) to open.
+    pub segment_name: String,
+    pub slot_count: u32,
+    pub slot_size: u32,
+    pub version: u32,
+}
+
+impl From<dotterm_protocol::DataPlaneInfo> for DataPlaneInfo {
+    fn from(value: dotterm_protocol::DataPlaneInfo) -> Self {
+        Self {
+            session_id: value.session_id.into(),
+            segment_name: value.segment_name,
+            slot_count: value.slot_count,
+            slot_size: value.slot_size,
+            version: value.version,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +951,10 @@ impl From<dotterm_protocol::CoreMetrics> for CoreMetrics {
             shm_frames_sent: value.shm_frames_sent,
             shm_bytes_sent: value.shm_bytes_sent,
             shm_fallbacks: value.shm_fallbacks,
+            hook_subscriptions: value.hook_subscriptions,
+            hook_events_delivered: value.hook_events_delivered,
+            hook_events_dropped: value.hook_events_dropped,
+            hook_events_failed: value.hook_events_failed,
         }
     }
 }

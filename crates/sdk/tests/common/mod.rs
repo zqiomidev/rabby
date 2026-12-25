@@ -10,8 +10,10 @@ use dotterm_ipc::{build_frame, IpcConnection, IpcListener};
 use dotterm_protocol::Message;
 use dotterm_protocol::{
     ClientSource, ConnectionType, CoreMetrics, Diagnostic, Event as ProtoEvent, GlyphRun, LineDelta,
-    ProfileDocument, ProfileSummary, Request, Response, SessionInfo, SessionState,
-    StyleTableUpdate, Target, TerminalSnapshot, PROTOCOL_VERSION,
+    PluginActionResult, PluginContributions, PluginRuntimeState, PluginStatus, ProfileDocument,
+    ProfileSummary, Request, Response, SessionInfo, SessionReadResult, SessionState, SessionStats,
+    StyleTableUpdate, Target, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -30,10 +32,20 @@ pub fn new_capabilities() -> Vec<String> {
         "session.focus",
         "session.background",
         "session.reconnect",
+        "session.stats",
+        "session.logging",
         "session.subscribe",
         "session.visible",
+        "session.snapshot.slice",
+        "session.history",
         "command.run",
         "system.metrics",
+        "plugins.manifest-v1",
+        "plugins.actions",
+        "session.read",
+        "hooks.subscribe",
+        "hooks.observe-only",
+        "hooks.high-frequency",
     ]
     .into_iter()
     .map(str::to_string)
@@ -77,6 +89,19 @@ pub struct FakeConfig {
     pub profile_list_error: Option<(String, String)>,
     pub profile_list_failures: Arc<AtomicUsize>,
     pub profile_save_failures: Arc<AtomicUsize>,
+    /// Raw JSON event frames written after the `profileWatch` response.
+    pub profile_watch_events: Vec<Value>,
+    /// Raw JSON event frames written after a plugin `plugin.hello` response.
+    pub hook_events_after_plugin_hello: Vec<Value>,
+    /// Raw JSON event frames written after a `hooks.subscribe` response.
+    pub hook_events_after_subscribe: Vec<Value>,
+    /// Optional error returned by `plugin.hello`.
+    pub plugin_hello_error: Option<(String, String)>,
+    /// When set, `dataPlane.attach` succeeds with this info (the test owns the
+    /// real shared-memory segment); otherwise it returns `data_plane_unavailable`.
+    pub data_plane_info: Option<dotterm_protocol::DataPlaneInfo>,
+    /// Raw JSON event frames written after the `dataPlane.attach` response.
+    pub events_after_data_plane_attach: Vec<Value>,
 }
 
 impl Default for FakeConfig {
@@ -91,6 +116,12 @@ impl Default for FakeConfig {
             profile_list_error: None,
             profile_list_failures: Arc::new(AtomicUsize::new(0)),
             profile_save_failures: Arc::new(AtomicUsize::new(0)),
+            profile_watch_events: Vec::new(),
+            hook_events_after_plugin_hello: Vec::new(),
+            hook_events_after_subscribe: Vec::new(),
+            plugin_hello_error: None,
+            data_plane_info: None,
+            events_after_data_plane_attach: Vec::new(),
         }
     }
 }
@@ -99,6 +130,7 @@ struct FakeState {
     config: FakeConfig,
     requests: Arc<Mutex<Vec<Request>>>,
     sessions: Mutex<Vec<SessionInfo>>,
+    recording: Mutex<std::collections::HashSet<String>>,
     next_session: AtomicUsize,
 }
 
@@ -127,6 +159,7 @@ pub async fn spawn_fake_core(config: FakeConfig) -> FakeCore {
         config: config.clone(),
         requests: Arc::clone(&requests),
         sessions: Mutex::new(Vec::new()),
+        recording: Mutex::new(std::collections::HashSet::new()),
         next_session: AtomicUsize::new(1),
     });
     let task = tokio::spawn(async move {
@@ -169,6 +202,8 @@ async fn send_events(conn: &mut IpcConnection, events: &[Value]) {
 
 async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
     let mut hello_events_sent = false;
+    let mut conn_source: Option<ClientSource> = None;
+    let mut plugin_bound = false;
     loop {
         let request = match conn.read_message().await {
             Ok(Message::Request { id, body }) => (id, body),
@@ -179,8 +214,28 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
         state.requests.lock().unwrap().push(body.clone());
 
         let mut after_response: Vec<Value> = Vec::new();
+        // Mirror Core: a plugin connection must bind via plugin.hello before
+        // any other request (including system.negotiate).
+        if conn_source == Some(ClientSource::Plugin)
+            && !plugin_bound
+            && !matches!(
+                body,
+                Request::SystemHello { .. } | Request::PluginHello { .. }
+            )
+        {
+            let response = Response::Error {
+                code: "permission_denied".into(),
+                message: "plugin connection must complete plugin.hello before calling other operations"
+                    .into(),
+            };
+            write_message(&mut conn, &Message::Response { id, body: response }).await;
+            continue;
+        }
         let response = match body {
-            Request::SystemHello { .. } => {
+            Request::SystemHello {
+                client_source, ..
+            } => {
+                conn_source = Some(client_source);
                 if !hello_events_sent {
                     hello_events_sent = true;
                     after_response = state.config.events_after_hello.clone();
@@ -273,6 +328,10 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     }
                 }
             }
+            Request::ProfileWatch => {
+                after_response = state.config.profile_watch_events.clone();
+                Response::Ok
+            }
             Request::SessionOpen {
                 profile_id,
                 background: _,
@@ -341,6 +400,193 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
             | Request::SessionResize { .. }
             | Request::SessionSetVisible { .. }
             | Request::CommandRun { .. } => Response::Ok,
+            Request::SessionLogging { session_id, enabled } => {
+                let mut recording = state.recording.lock().unwrap();
+                let value = match enabled {
+                    Some(flag) => {
+                        if flag {
+                            recording.insert(session_id.clone());
+                        } else {
+                            recording.remove(&session_id);
+                        }
+                        flag
+                    }
+                    None => recording.contains(&session_id),
+                };
+                Response::SessionLogging {
+                    session_id,
+                    recording: value,
+                }
+            }
+            Request::SessionStats { session_id } => Response::SessionStats {
+                session_id,
+                stats: SessionStats {
+                    input_bytes: 11,
+                    output_bytes: 22,
+                    control_events: 3,
+                    oob_events: 4,
+                    oob_bytes: 5,
+                },
+            },
+            Request::SessionHistory {
+                session_id,
+                max_lines,
+            } => Response::History(TerminalHistory {
+                session_id,
+                seq: 9,
+                revision: 2,
+                cols: 80,
+                lines: vec![LineDelta {
+                    row: 0,
+                    runs: vec![GlyphRun {
+                        column: 0,
+                        text: format!("HISTORY(max_lines={max_lines})"),
+                        style: 0,
+                    }],
+                }],
+                styles: StyleTableUpdate::default(),
+                total_lines: 1,
+                truncated: false,
+            }),
+            Request::SessionSnapshotSlice {
+                session_id,
+                start_row,
+                max_rows,
+            } => {
+                let _ = max_rows;
+                let snapshot = snapshot_for(&session_id, &state.config.snapshot_text);
+                Response::SnapshotSlice(TerminalSnapshotSlice {
+                    session_id,
+                    seq: snapshot.seq,
+                    revision: snapshot.revision,
+                    cols: snapshot.cols,
+                    rows: snapshot.rows,
+                    start_row,
+                    total_rows: snapshot.rows,
+                    lines: snapshot.lines,
+                    cursor_row: snapshot.cursor_row,
+                    cursor_column: snapshot.cursor_column,
+                    styles: snapshot.styles,
+                    done: true,
+                })
+            }
+            Request::SessionRead {
+                session_id,
+                max_lines,
+                max_bytes,
+                filter,
+            } => {
+                let _ = (max_lines, max_bytes);
+                let text = match filter.as_deref() {
+                    Some(filter) if !state.config.snapshot_text.contains(filter) => String::new(),
+                    _ => state.config.snapshot_text.clone(),
+                };
+                let line_count = if text.is_empty() {
+                    0
+                } else {
+                    text.split('\n').count() as u32
+                };
+                Response::SessionRead(SessionReadResult {
+                    session_id,
+                    seq: 9,
+                    byte_len: text.len() as u32,
+                    line_count,
+                    text,
+                    truncated: false,
+                })
+            }
+            Request::PluginList => Response::PluginList {
+                plugins: vec![sample_plugin_status("com.example.demo")],
+            },
+            Request::PluginStatus { plugin_id } => {
+                if plugin_id == "missing" {
+                    Response::Error {
+                        code: "plugin_not_found".into(),
+                        message: format!("plugin '{plugin_id}' is not installed or discovered"),
+                    }
+                } else {
+                    Response::PluginStatus(sample_plugin_status(&plugin_id))
+                }
+            }
+            Request::PluginAction {
+                plugin_id,
+                action_id,
+                ..
+            } => {
+                if action_id == "missing" {
+                    Response::Error {
+                        code: "plugin_action_unknown".into(),
+                        message: format!("plugin '{plugin_id}' does not declare action '{action_id}'"),
+                    }
+                } else {
+                    Response::PluginAction(PluginActionResult {
+                        plugin_id,
+                        action_id,
+                        request_id: "act-1".into(),
+                        ok: true,
+                        message: Some("done".into()),
+                        elapsed_ms: 7,
+                    })
+                }
+            }
+            Request::PluginHello {
+                plugin_id,
+                manifest_digest,
+                api_version,
+                ..
+            } => {
+                if conn_source != Some(ClientSource::Plugin) {
+                    Response::Error {
+                        code: "permission_denied".into(),
+                        message: "plugin.hello requires client_source=plugin".into(),
+                    }
+                } else if let Some((code, message)) = state.config.plugin_hello_error.clone() {
+                    Response::Error { code, message }
+                } else {
+                    plugin_bound = true;
+                    after_response = state.config.hook_events_after_plugin_hello.clone();
+                    Response::PluginHello {
+                        plugin_id,
+                        manifest_digest,
+                        api_version,
+                        granted_operations: vec![
+                            "session.list".into(),
+                            "session.snapshot".into(),
+                            "session.read".into(),
+                            "session.input".into(),
+                            "hooks.subscribe".into(),
+                        ],
+                        granted_events: vec![
+                            "session.opened".into(),
+                            "session.closed".into(),
+                            "session.state_changed".into(),
+                            "hook.dropped".into(),
+                        ],
+                    }
+                }
+            }
+            Request::HooksSubscribe { events, .. } => {
+                if conn_source != Some(ClientSource::Plugin) || !plugin_bound {
+                    Response::Error {
+                        code: "permission_denied".into(),
+                        message: "hooks.subscribe requires a plugin connection bound with plugin.hello".into(),
+                    }
+                } else {
+                    after_response = state.config.hook_events_after_subscribe.clone();
+                    let granted = if events.is_empty() {
+                        vec![
+                            "session.opened".into(),
+                            "session.closed".into(),
+                            "session.state_changed".into(),
+                            "hook.dropped".into(),
+                        ]
+                    } else {
+                        events
+                    };
+                    Response::HooksSubscribed { events: granted }
+                }
+            }
+            Request::HooksUnsubscribe => Response::Ok,
             Request::SessionSnapshot { session_id } => Response::Snapshot(snapshot_for(
                 &session_id,
                 &state.config.snapshot_text,
@@ -354,6 +600,18 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                 after_response = state.config.events_after_subscribe_response.clone();
                 Response::Snapshot(snapshot_for(&session_id, &state.config.snapshot_text))
             }
+            Request::DataPlaneAttach { .. } => {
+                if let Some(info) = state.config.data_plane_info.clone() {
+                    after_response = state.config.events_after_data_plane_attach.clone();
+                    Response::DataPlane(info)
+                } else {
+                    Response::Error {
+                        code: "data_plane_unavailable".into(),
+                        message: "shared-memory data plane is disabled on fake Core".into(),
+                    }
+                }
+            }
+            Request::DataPlaneDetach { .. } => Response::Ok,
             _ => Response::Error {
                 code: "unsupported_capability".into(),
                 message: "fake core does not implement this request".into(),
@@ -381,6 +639,46 @@ fn take_failure(counter: &AtomicUsize) -> bool {
             Ok(_) => return true,
             Err(actual) => current = actual,
         }
+    }
+}
+
+fn sample_plugin_status(plugin_id: &str) -> PluginStatus {
+    PluginStatus {
+        id: plugin_id.to_string(),
+        name: "Demo Plugin".into(),
+        version: "1.2.3".into(),
+        description: Some("fake plugin".into()),
+        manifest_digest: "digest-abc".into(),
+        enabled: true,
+        valid: true,
+        state: PluginRuntimeState::Running,
+        declared_operations: vec!["session.list".into(), "session.read".into()],
+        declared_events: vec!["session.opened".into()],
+        granted_operations: vec!["session.list".into(), "session.read".into()],
+        granted_events: vec!["session.opened".into()],
+        effective_operations: vec!["session.list".into(), "session.read".into()],
+        effective_events: vec!["session.opened".into()],
+        diagnostics: vec![],
+        contributions: PluginContributions {
+            toolbar: vec![dotterm_protocol::PluginToolbarItem {
+                id: "demo-btn".into(),
+                label: "Demo".into(),
+                icon: Some("terminal".into()),
+                location: "session_toolbar_more".into(),
+                action: "greet".into(),
+                tooltip: Some("Demo action".into()),
+            }],
+            ..Default::default()
+        },
+        last_error: None,
+        restart_count: 0,
+        audit: vec![dotterm_protocol::PluginAuditEntry {
+            at_ms: 1,
+            plugin_id: plugin_id.to_string(),
+            operation: "session.list".into(),
+            outcome: "ok".into(),
+            detail: None,
+        }],
     }
 }
 

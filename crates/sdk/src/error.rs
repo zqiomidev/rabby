@@ -25,6 +25,26 @@ pub enum ErrorCode {
     UnexpectedResponse,
     UnsupportedCapability,
     UnsupportedProtocolVersion,
+    UnsupportedConnection,
+    PermissionDenied,
+    UnknownCommand,
+    DataPlaneUnavailable,
+    DataPlaneError,
+    SessionLogError,
+    BuiltinReadOnly,
+    ExtendsError,
+    InternalError,
+    PluginNotFound,
+    PluginInvalid,
+    PluginDisabled,
+    PluginDigestMismatch,
+    PluginApiIncompatible,
+    PluginActionUnknown,
+    PluginNotRunning,
+    PluginBusy,
+    PluginTimeout,
+    PluginCrashed,
+    PluginProtocolError,
     /// Any code this SDK build does not know yet (original string preserved).
     Other(String),
 }
@@ -46,6 +66,26 @@ impl ErrorCode {
             "unexpected_response" => Self::UnexpectedResponse,
             "unsupported_capability" => Self::UnsupportedCapability,
             "unsupported_protocol_version" => Self::UnsupportedProtocolVersion,
+            "unsupported_connection" => Self::UnsupportedConnection,
+            "permission_denied" => Self::PermissionDenied,
+            "unknown_command" => Self::UnknownCommand,
+            "data_plane_unavailable" => Self::DataPlaneUnavailable,
+            "data_plane_error" => Self::DataPlaneError,
+            "session_log_error" => Self::SessionLogError,
+            "builtin_read_only" => Self::BuiltinReadOnly,
+            "extends_error" => Self::ExtendsError,
+            "internal_error" => Self::InternalError,
+            "plugin_not_found" => Self::PluginNotFound,
+            "plugin_invalid" => Self::PluginInvalid,
+            "plugin_disabled" => Self::PluginDisabled,
+            "plugin_digest_mismatch" => Self::PluginDigestMismatch,
+            "plugin_api_incompatible" => Self::PluginApiIncompatible,
+            "plugin_action_unknown" => Self::PluginActionUnknown,
+            "plugin_not_running" => Self::PluginNotRunning,
+            "plugin_busy" => Self::PluginBusy,
+            "plugin_timeout" => Self::PluginTimeout,
+            "plugin_crashed" => Self::PluginCrashed,
+            "plugin_protocol_error" => Self::PluginProtocolError,
             other => Self::Other(other.to_string()),
         }
     }
@@ -66,6 +106,26 @@ impl ErrorCode {
             Self::UnexpectedResponse => "unexpected_response",
             Self::UnsupportedCapability => "unsupported_capability",
             Self::UnsupportedProtocolVersion => "unsupported_protocol_version",
+            Self::UnsupportedConnection => "unsupported_connection",
+            Self::PermissionDenied => "permission_denied",
+            Self::UnknownCommand => "unknown_command",
+            Self::DataPlaneUnavailable => "data_plane_unavailable",
+            Self::DataPlaneError => "data_plane_error",
+            Self::SessionLogError => "session_log_error",
+            Self::BuiltinReadOnly => "builtin_read_only",
+            Self::ExtendsError => "extends_error",
+            Self::InternalError => "internal_error",
+            Self::PluginNotFound => "plugin_not_found",
+            Self::PluginInvalid => "plugin_invalid",
+            Self::PluginDisabled => "plugin_disabled",
+            Self::PluginDigestMismatch => "plugin_digest_mismatch",
+            Self::PluginApiIncompatible => "plugin_api_incompatible",
+            Self::PluginActionUnknown => "plugin_action_unknown",
+            Self::PluginNotRunning => "plugin_not_running",
+            Self::PluginBusy => "plugin_busy",
+            Self::PluginTimeout => "plugin_timeout",
+            Self::PluginCrashed => "plugin_crashed",
+            Self::PluginProtocolError => "plugin_protocol_error",
             Self::Other(code) => code,
         }
     }
@@ -227,6 +287,43 @@ mod tests {
 
         let value = sdk_value(&unknown);
         assert_eq!(value["code"], "future_code");
+    }
+
+    #[test]
+    fn extended_codes_map_stably_and_unknown_ones_are_preserved() {
+        for (wire, expected) in [
+            ("permission_denied", ErrorCode::PermissionDenied),
+            ("plugin_not_found", ErrorCode::PluginNotFound),
+            ("plugin_invalid", ErrorCode::PluginInvalid),
+            ("plugin_disabled", ErrorCode::PluginDisabled),
+            ("plugin_digest_mismatch", ErrorCode::PluginDigestMismatch),
+            ("plugin_api_incompatible", ErrorCode::PluginApiIncompatible),
+            ("plugin_action_unknown", ErrorCode::PluginActionUnknown),
+            ("plugin_not_running", ErrorCode::PluginNotRunning),
+            ("plugin_busy", ErrorCode::PluginBusy),
+            ("plugin_timeout", ErrorCode::PluginTimeout),
+            ("plugin_crashed", ErrorCode::PluginCrashed),
+            ("plugin_protocol_error", ErrorCode::PluginProtocolError),
+            ("data_plane_unavailable", ErrorCode::DataPlaneUnavailable),
+            ("data_plane_error", ErrorCode::DataPlaneError),
+            ("unknown_command", ErrorCode::UnknownCommand),
+            ("session_log_error", ErrorCode::SessionLogError),
+            ("builtin_read_only", ErrorCode::BuiltinReadOnly),
+            ("extends_error", ErrorCode::ExtendsError),
+            ("internal_error", ErrorCode::InternalError),
+            ("unsupported_connection", ErrorCode::UnsupportedConnection),
+        ] {
+            assert_eq!(ErrorCode::parse(wire), expected, "{wire}");
+            assert_eq!(expected.as_str(), wire);
+            assert_eq!(serde_json::to_value(&expected).unwrap(), json!(wire));
+        }
+        // Adapter-specific codes stay verbatim through Other and are not
+        // marked retryable.
+        let err: SdkError =
+            dotterm_core_client::ClientError::new("ssh_host_key_mismatch", "mismatch").into();
+        assert_eq!(err.code, ErrorCode::Other("ssh_host_key_mismatch".into()));
+        assert_eq!(err.code_str(), "ssh_host_key_mismatch");
+        assert!(!err.retryable);
     }
 
     fn sdk_value(error: &SdkError) -> Value {
