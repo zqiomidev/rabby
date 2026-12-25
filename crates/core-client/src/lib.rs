@@ -12,6 +12,7 @@ pub mod client_async;
 pub mod client_blocking;
 pub mod dto;
 pub mod error;
+pub mod events;
 pub mod input;
 pub mod launch;
 pub mod params;
@@ -20,18 +21,19 @@ pub mod snapshot;
 pub mod stream;
 pub mod target;
 
-pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT};
+pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT};
 pub use client_blocking::BlockingClient;
 pub use dto::{
-    source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
-    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
-    SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
-    SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
+    source_name, CommandRunResult, HelloInfo, ProfileListResult, ProfileSaveResult,
+    ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
+    SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
+    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
 };
 pub use error::{
     response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
     IPC_TIMEOUT, MCP_TOOL_NOT_ALLOWED,
 };
+pub use events::{AsyncEventConnection, AsyncEventItem};
 pub use input::{encode_base64, encode_session_input};
 pub use launch::{
     ensure_core_running, ensure_core_running_with, locate_core_binary, probe_core,
@@ -52,3 +54,8 @@ pub use snapshot::{
 };
 pub use stream::{recv_event, spawn_message_reader, stream_events, StreamOutcome};
 pub use target::{parse_target, resolve_command_target, target_to_string};
+
+/// Resolve the local IPC socket/pipe name (explicit > `DOTTERM_SOCKET` > default).
+pub fn resolve_socket_name(explicit: Option<&str>) -> String {
+    dotterm_ipc::resolve_socket_name(explicit)
+}

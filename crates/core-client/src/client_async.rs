@@ -14,10 +14,10 @@ use dotterm_protocol::{
 use tokio::time::Instant;
 
 use crate::dto::{
-    source_name, CommandRunResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
-    ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
-    SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
-    SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
+    source_name, CommandRunResult, HelloInfo, ProfileListResult, ProfileSaveResult,
+    ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
+    SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
+    SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SystemStatus, WaitMatch,
 };
 use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
 use crate::params::{
@@ -32,6 +32,8 @@ use crate::target::target_to_string;
 /// tool calls forever; long polls (`session_wait`) enforce their own overall
 /// timeout per request and poll in short snapshot calls.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Default timeout for establishing a local IPC connection.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One async request/response connection to Core.
 pub struct AsyncConnection {
@@ -42,14 +44,32 @@ pub struct AsyncConnection {
 
 impl AsyncConnection {
     pub async fn connect(socket: &str) -> Result<Self, ClientError> {
-        Self::connect_with_timeout(socket, DEFAULT_CALL_TIMEOUT).await
+        Self::connect_with_timeouts(socket, DEFAULT_CONNECT_TIMEOUT, DEFAULT_CALL_TIMEOUT).await
     }
 
     pub async fn connect_with_timeout(socket: &str, timeout: Duration) -> Result<Self, ClientError> {
-        let conn = IpcConnection::connect(socket)
+        Self::connect_with_timeouts(socket, DEFAULT_CONNECT_TIMEOUT, timeout).await
+    }
+
+    pub async fn connect_with_timeouts(
+        socket: &str,
+        connect_timeout: Duration,
+        call_timeout: Duration,
+    ) -> Result<Self, ClientError> {
+        let conn = tokio::time::timeout(connect_timeout, IpcConnection::connect(socket))
             .await
+            .map_err(|_| {
+                ClientError::core_unavailable(
+                    socket,
+                    format!("connect timed out after {} ms", connect_timeout.as_millis()),
+                )
+            })?
             .map_err(|e| ClientError::core_unavailable(socket, e))?;
-        Ok(Self { conn, next_id: 1, timeout })
+        Ok(Self {
+            conn,
+            next_id: 1,
+            timeout: call_timeout,
+        })
     }
 
     pub async fn call(&mut self, body: Request) -> Result<Response, ClientError> {
@@ -80,17 +100,22 @@ impl AsyncConnection {
 pub struct AsyncClient {
     socket: String,
     source: ClientSource,
+    client_name: String,
     call_timeout: Duration,
+    connect_timeout: Duration,
 }
 
 impl AsyncClient {
     /// Create a client for `socket` with a fixed source (MCP adapter passes
-    /// [`ClientSource::Mcp`]). Never launches Core.
+    /// [`ClientSource::Mcp`], SDK passes [`ClientSource::Sdk`]). Never launches Core.
     pub fn new(socket: impl Into<String>, source: ClientSource) -> Self {
+        let client_name = source_name(source).to_string();
         Self {
             socket: socket.into(),
             source,
+            client_name,
             call_timeout: DEFAULT_CALL_TIMEOUT,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         }
     }
 
@@ -101,8 +126,24 @@ impl AsyncClient {
         self
     }
 
+    /// Override the connect timeout.
+    pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// Override the `client_name` reported to Core in `system.hello`.
+    pub fn with_client_name(mut self, name: impl Into<String>) -> Self {
+        self.client_name = name.into();
+        self
+    }
+
     pub fn call_timeout(&self) -> Duration {
         self.call_timeout
+    }
+
+    pub fn connect_timeout(&self) -> Duration {
+        self.connect_timeout
     }
 
     pub fn socket(&self) -> &str {
@@ -114,14 +155,98 @@ impl AsyncClient {
     }
 
     async fn connect(&self) -> Result<AsyncConnection, ClientError> {
-        AsyncConnection::connect_with_timeout(&self.socket, self.call_timeout).await
+        AsyncConnection::connect_with_timeouts(&self.socket, self.connect_timeout, self.call_timeout)
+            .await
+    }
+
+    /// Perform the full handshake (`system.hello`, optional capability-gated
+    /// `system.negotiate`, then `system.status`). Rejects protocol versions
+    /// this build cannot speak instead of sending incompatible requests.
+    pub async fn handshake(&self, client_version: &str) -> Result<SystemStatus, ClientError> {
+        let mut conn = self.connect().await?;
+        let hello = self.hello_on(&mut conn, client_version).await?;
+        match conn.call(Request::SystemStatus).await? {
+            Response::Status {
+                version,
+                uptime_seconds,
+                session_count,
+            } => Ok(SystemStatus {
+                version,
+                uptime_seconds,
+                session_count,
+                protocol_version: hello.protocol_version,
+                capabilities: hello.capabilities,
+            }),
+            other => Err(unexpected_response("status", &other)),
+        }
+    }
+
+    /// Legacy handshake without negotiation; used by existing
+    /// `system_status()` callers to preserve their exact behavior.
+    async fn hello_on(
+        &self,
+        conn: &mut AsyncConnection,
+        client_version: &str,
+    ) -> Result<HelloInfo, ClientError> {
+        let hello = conn
+            .call(Request::SystemHello {
+                client_name: self.client_name.clone(),
+                client_source: self.source,
+            })
+            .await?;
+        let mut info = match hello {
+            Response::Hello {
+                protocol_version,
+                capabilities,
+            } => HelloInfo {
+                protocol_version,
+                capabilities,
+            },
+            other => return Err(unexpected_response("hello", &other)),
+        };
+        if info
+            .capabilities
+            .iter()
+            .any(|c| c == dotterm_protocol::CAP_SDK_HANDSHAKE)
+        {
+            let negotiated = conn
+                .call(Request::SystemNegotiate {
+                    client_name: self.client_name.clone(),
+                    client_source: self.source,
+                    client_version: client_version.to_string(),
+                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                    capabilities: Vec::new(),
+                })
+                .await?;
+            info = match negotiated {
+                Response::Hello {
+                    protocol_version,
+                    capabilities,
+                } => HelloInfo {
+                    protocol_version,
+                    capabilities,
+                },
+                other => return Err(unexpected_response("hello", &other)),
+            };
+        }
+        if info.protocol_version != dotterm_protocol::PROTOCOL_VERSION {
+            return Err(ClientError::new(
+                "unsupported_protocol_version",
+                format!(
+                    "Core speaks protocol version {}, this client supports {}",
+                    info.protocol_version,
+                    dotterm_protocol::PROTOCOL_VERSION
+                ),
+            ));
+        }
+        Ok(info)
     }
 
     pub async fn system_status(&self) -> Result<SystemStatus, ClientError> {
         let mut conn = self.connect().await?;
         let hello = conn
             .call(Request::SystemHello {
-                client_name: source_name(self.source).to_string(),
+                client_name: self.client_name.clone(),
                 client_source: self.source,
             })
             .await?;
@@ -428,6 +553,30 @@ impl AsyncClient {
             .await?
         {
             Response::Snapshot(snapshot) => Ok(snapshot_payload(&snapshot, include_lines)),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    /// `session.subscribe` handshake (single-shot). Returns the initial
+    /// snapshot when `last_seq == 0` or replay fell behind the delta window;
+    /// callers that need the replayed/live deltas should subscribe over a
+    /// long-lived [`crate::AsyncEventConnection`] instead.
+    pub async fn session_subscribe(
+        &self,
+        session_id: &str,
+        last_seq: u64,
+    ) -> Result<Option<TerminalSnapshot>, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionSubscribe {
+                session_id: session_id.to_string(),
+                last_seq,
+            })
+            .await?
+        {
+            Response::Snapshot(snapshot) => Ok(Some(snapshot)),
+            Response::Ok => Ok(None),
             other => Err(unexpected_response("snapshot", &other)),
         }
     }

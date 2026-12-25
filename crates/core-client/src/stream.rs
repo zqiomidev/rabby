@@ -25,12 +25,15 @@ pub fn spawn_message_reader(
 ) -> mpsc::Receiver<Result<Message, String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || loop {
-        match conn.read_message() {
-            Ok(msg) => {
+        match conn.read_message_lenient() {
+            Ok(dotterm_ipc::LenientFrame::Known(msg)) => {
                 if tx.send(Ok(msg)).is_err() {
                     break;
                 }
             }
+            // Unknown future event names are skipped so one new event type
+            // never breaks existing event-stream commands.
+            Ok(dotterm_ipc::LenientFrame::UnknownEvent { .. }) => continue,
             Err(e) => {
                 let _ = tx.send(Err(e.to_string()));
                 break;

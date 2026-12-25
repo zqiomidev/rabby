@@ -7,12 +7,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::snapshot::SessionSnapshotPayload;
 
-/// `system.status` result (Core handshake + status).
+/// `system.status` + `system.hello` result (shared handshake data).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemStatus {
     pub version: String,
     pub uptime_seconds: u64,
     pub session_count: usize,
+    pub protocol_version: u32,
+    pub capabilities: Vec<String>,
+}
+
+/// Result of the capability-gated `systemNegotiate` extension.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloInfo {
     pub protocol_version: u32,
     pub capabilities: Vec<String>,
 }
@@ -147,12 +154,15 @@ pub struct CommandRunResult {
     pub source: String,
 }
 
-/// Stable wire name for a [`dotterm_protocol::ClientSource`] (`gui`/`cli`/`mcp`).
+/// Stable wire name for a [`dotterm_protocol::ClientSource`]
+/// (`gui`/`cli`/`mcp`/`sdk`/`plugin`).
 pub fn source_name(source: dotterm_protocol::ClientSource) -> &'static str {
     match source {
         dotterm_protocol::ClientSource::Gui => "gui",
         dotterm_protocol::ClientSource::Cli => "cli",
         dotterm_protocol::ClientSource::Mcp => "mcp",
+        dotterm_protocol::ClientSource::Sdk => "sdk",
+        dotterm_protocol::ClientSource::Plugin => "plugin",
     }
 }
 
@@ -165,6 +175,8 @@ mod tests {
         assert_eq!(source_name(dotterm_protocol::ClientSource::Gui), "gui");
         assert_eq!(source_name(dotterm_protocol::ClientSource::Cli), "cli");
         assert_eq!(source_name(dotterm_protocol::ClientSource::Mcp), "mcp");
+        assert_eq!(source_name(dotterm_protocol::ClientSource::Sdk), "sdk");
+        assert_eq!(source_name(dotterm_protocol::ClientSource::Plugin), "plugin");
     }
 
     #[test]

@@ -12,6 +12,15 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Maximum single frame payload size (bytes).
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
+/// Capability names advertised by `system.hello` (docs/15 §3, §5). Existing
+/// names are stable; new capabilities are only appended.
+pub const CAP_SDK_HANDSHAKE: &str = "sdk.handshake";
+pub const CAP_SDK_SOURCE: &str = "sdk.source";
+pub const CAP_SESSION_BACKGROUND: &str = "session.background";
+pub const CAP_SESSION_FOCUS: &str = "session.focus";
+pub const CAP_SESSION_RECONNECT: &str = "session.reconnect";
+pub const CAP_SESSION_SUBSCRIBE: &str = "session.subscribe";
+
 /// Who originated a request. Recorded in audit log, never trusted for auth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -19,6 +28,10 @@ pub enum ClientSource {
     Gui,
     Cli,
     Mcp,
+    /// External programs/scripts using `dotterm-sdk` (fixed by the SDK).
+    Sdk,
+    /// External plugin processes launched by the future Plugin Host.
+    Plugin,
 }
 
 /// Where a command / input should be delivered.
@@ -374,6 +387,25 @@ pub struct McpCallResult {
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
 pub enum Request {
     SystemHello { client_name: String, client_source: ClientSource },
+    /// Capability-gated extension of `system.hello` (capability
+    /// [`CAP_SDK_HANDSHAKE`]): the client reports its SDK/API version and the
+    /// protocol version it targets, and Core responds with the same
+    /// [`Response::Hello`] envelope (or `unsupported_protocol_version`).
+    ///
+    /// Legacy clients never send this request; new clients only send it after
+    /// `system.hello` advertised [`CAP_SDK_HANDSHAKE`], so older Cores never
+    /// receive a method they cannot deserialize.
+    SystemNegotiate {
+        client_name: String,
+        client_source: ClientSource,
+        client_version: String,
+        /// Wire protocol version the client targets (see [`PROTOCOL_VERSION`]).
+        protocol_version: u32,
+        /// Optional capability names the client supports; ignored by Core
+        /// except for diagnostics/forward compatibility.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
+    },
     SystemStatus,
 
     ProfileList,
@@ -1044,6 +1076,139 @@ mod tests {
                 assert_eq!(h.session_id, "s1");
                 assert_eq!(h.lines.len(), 1);
                 assert_eq!(h.lines[0].runs[0].text, "hello");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sdk_and_plugin_client_sources_use_lowercase_wire_names() {
+        for (source, wire) in [
+            (ClientSource::Gui, "gui"),
+            (ClientSource::Cli, "cli"),
+            (ClientSource::Mcp, "mcp"),
+            (ClientSource::Sdk, "sdk"),
+            (ClientSource::Plugin, "plugin"),
+        ] {
+            assert_eq!(serde_json::to_value(source).unwrap(), serde_json::Value::String(wire.into()));
+            let back: ClientSource =
+                serde_json::from_value(serde_json::Value::String(wire.into())).unwrap();
+            assert_eq!(back, source);
+        }
+
+        // Source travels through input/command.run envelopes and survives legacy
+        // parsing when unknown extra fields are present.
+        let input = Request::SessionInput {
+            session_id: "s1".into(),
+            target: Target::Session("s1".into()),
+            data_base64: "ZWNobyBoaQ==".into(),
+            source: ClientSource::Sdk,
+        };
+        let json = serde_json::to_string(&input).unwrap();
+        assert!(json.contains(r#""source":"sdk""#), "{json}");
+        let back: Request = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Request::SessionInput { source: ClientSource::Sdk, .. }));
+
+        let cmd = Request::CommandRun {
+            profile_id: "p".into(),
+            command_id: "c".into(),
+            args: Default::default(),
+            target: Target::Active,
+            source: ClientSource::Plugin,
+        };
+        let json = serde_json::to_string(&cmd).unwrap();
+        assert!(json.contains(r#""source":"plugin""#), "{json}");
+        let back: Request = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Request::CommandRun { source: ClientSource::Plugin, .. }));
+    }
+
+    #[test]
+    fn system_negotiate_is_capability_gated_and_legacy_hello_is_unchanged() {
+        // The legacy hello wire shape stays byte-compatible (GUI/old clients).
+        let legacy = serde_json::json!({
+            "method": "systemHello",
+            "params": {"client_name": "gui", "client_source": "gui"}
+        });
+        let req: Request = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(matches!(req, Request::SystemHello { client_source: ClientSource::Gui, .. }));
+        assert_eq!(serde_json::to_value(&req).unwrap(), legacy);
+
+        // Unknown fields sent by future clients are ignored (forward-compatible).
+        let future = serde_json::json!({
+            "method": "systemHello",
+            "params": {
+                "client_name": "sdk",
+                "client_source": "sdk",
+                "client_version": "9.9.9",
+                "future_field": {"capabilities": ["x"]}
+            }
+        });
+        let req: Request = serde_json::from_value(future).unwrap();
+        assert!(matches!(req, Request::SystemHello { client_source: ClientSource::Sdk, .. }));
+
+        let negotiate = Request::SystemNegotiate {
+            client_name: "dotterm-sdk".into(),
+            client_source: ClientSource::Sdk,
+            client_version: "1.0.0".into(),
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: vec![CAP_SDK_SOURCE.into()],
+        };
+        let json = serde_json::to_string(&negotiate).unwrap();
+        assert!(json.contains(r#""method":"systemNegotiate""#), "{json}");
+        let back: Request = serde_json::from_str(&json).unwrap();
+        match back {
+            Request::SystemNegotiate { client_source, protocol_version, capabilities, .. } => {
+                assert_eq!(client_source, ClientSource::Sdk);
+                assert_eq!(protocol_version, PROTOCOL_VERSION);
+                assert_eq!(capabilities, vec![CAP_SDK_SOURCE.to_string()]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        // Optional capabilities default to empty for older/minimal senders.
+        let minimal: Request = serde_json::from_str(
+            r#"{"method":"systemNegotiate","params":{"client_name":"x","client_source":"sdk","client_version":"1.0.0","protocol_version":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(minimal, Request::SystemNegotiate { ref capabilities, .. } if capabilities.is_empty()));
+        assert_eq!(
+            serde_json::to_value(&minimal).unwrap()["params"].get("capabilities"),
+            None
+        );
+    }
+
+    #[test]
+    fn unknown_fields_extra_event_fields_and_unknown_error_codes_are_tolerated() {
+        // Unknown fields on responses/events are ignored by serde.
+        let status: Response = serde_json::from_str(
+            r#"{"result":"status","data":{"version":"0.1.0","uptime_seconds":3,"session_count":2,"future_field":true}}"#,
+        )
+        .unwrap();
+        assert!(matches!(status, Response::Status { session_count: 2, .. }));
+
+        let hello: Response = serde_json::from_str(
+            r#"{"result":"hello","data":{"protocol_version":1,"capabilities":["sdk.source"],"future":{"x":1}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(hello, Response::Hello { protocol_version: 1, .. }));
+
+        let event: Event = serde_json::from_str(
+            r#"{"event":"sessionStateChanged","data":{"session_id":"s1","state":"Connected","future_field":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            event,
+            Event::SessionStateChanged { ref session_id, state: SessionState::Connected } if session_id == "s1"
+        ));
+
+        // Unknown error codes are preserved verbatim as strings for SDK mapping.
+        let err: Response = serde_json::from_str(
+            r#"{"result":"error","data":{"code":"future_error_code","message":"not known yet","extra":1}}"#,
+        )
+        .unwrap();
+        match err {
+            Response::Error { code, message } => {
+                assert_eq!(code, "future_error_code");
+                assert_eq!(message, "not known yet");
             }
             other => panic!("unexpected: {other:?}"),
         }

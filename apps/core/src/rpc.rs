@@ -99,6 +99,8 @@ fn fit_history_frame(
 }
 
 pub const CAPABILITIES: &[&str] = &[
+    "sdk.handshake",
+    "sdk.source",
     "profile.list",
     "profile.read",
     "profile.validate",
@@ -106,6 +108,7 @@ pub const CAPABILITIES: &[&str] = &[
     "profile.watch",
     "session.input",
     "session.focus",
+    "session.background",
     "session.reconnect",
     "session.stats",
     "session.logging",
@@ -468,6 +471,42 @@ impl CoreState {
         match request {
             Request::SystemHello { client_name, client_source } => {
                 info!(client = %client_name, source = ?client_source, protocol_version = PROTOCOL_VERSION, "system.hello");
+                Response::Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    capabilities: self.capabilities(),
+                }
+            }
+            Request::SystemNegotiate {
+                client_name,
+                client_source,
+                client_version,
+                protocol_version,
+                capabilities,
+            } => {
+                if protocol_version != PROTOCOL_VERSION {
+                    info!(
+                        client = %client_name,
+                        source = ?client_source,
+                        client_version = %client_version,
+                        requested_protocol_version = protocol_version,
+                        protocol_version = PROTOCOL_VERSION,
+                        "system.negotiate rejected: unsupported protocol version"
+                    );
+                    return error(
+                        "unsupported_protocol_version",
+                        format!(
+                            "Core supports protocol version {PROTOCOL_VERSION}, client requested {protocol_version}"
+                        ),
+                    );
+                }
+                info!(
+                    client = %client_name,
+                    source = ?client_source,
+                    client_version = %client_version,
+                    client_capabilities = capabilities.len(),
+                    protocol_version = PROTOCOL_VERSION,
+                    "system.negotiate"
+                );
                 Response::Hello {
                     protocol_version: PROTOCOL_VERSION,
                     capabilities: self.capabilities(),
@@ -1499,6 +1538,73 @@ mod tests {
             }
             other => panic!("unexpected hello response: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn system_negotiate_validates_protocol_and_advertises_sdk_capabilities() {
+        let (_dir, state) = core_state(&[]);
+        // New capabilities are advertised alongside the legacy ones.
+        match call(
+            &state,
+            Request::SystemHello {
+                client_name: "dotterm-sdk".into(),
+                client_source: ClientSource::Sdk,
+            },
+        )
+        .await
+        {
+            Response::Hello { protocol_version, capabilities } => {
+                assert_eq!(protocol_version, PROTOCOL_VERSION);
+                for cap in [
+                    "sdk.handshake",
+                    "sdk.source",
+                    "session.background",
+                    "session.focus",
+                    "session.reconnect",
+                    "session.subscribe",
+                ] {
+                    assert!(capabilities.iter().any(|c| c == cap), "missing {cap}: {capabilities:?}");
+                }
+            }
+            other => panic!("unexpected hello response: {other:?}"),
+        }
+
+        // Matching protocol version succeeds and returns Hello.
+        match call(
+            &state,
+            Request::SystemNegotiate {
+                client_name: "dotterm-sdk".into(),
+                client_source: ClientSource::Sdk,
+                client_version: "1.0.0".into(),
+                protocol_version: PROTOCOL_VERSION,
+                capabilities: vec!["sdk.source".into()],
+            },
+        )
+        .await
+        {
+            Response::Hello { protocol_version, capabilities } => {
+                assert_eq!(protocol_version, PROTOCOL_VERSION);
+                assert!(capabilities.iter().any(|c| c == "sdk.source"));
+            }
+            other => panic!("unexpected negotiate response: {other:?}"),
+        }
+
+        // Mismatched protocol versions get a structured error, not a panic.
+        let (code, message) = expect_error(
+            call(
+                &state,
+                Request::SystemNegotiate {
+                    client_name: "dotterm-sdk".into(),
+                    client_source: ClientSource::Sdk,
+                    client_version: "9.0.0".into(),
+                    protocol_version: PROTOCOL_VERSION + 1,
+                    capabilities: vec![],
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "unsupported_protocol_version");
+        assert!(message.contains("protocol version"), "unexpected message: {message}");
     }
 
     /// Real WSL acceptance through Core's session.open/input/snapshot/resize/
