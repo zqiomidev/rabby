@@ -45,17 +45,20 @@ $ArtifactDir = [System.IO.Path]::GetFullPath($ArtifactDir)
 New-Item -ItemType Directory -Force -Path $ArtifactDir | Out-Null
 
 $Tmp = Join-Path $env:TEMP ("dotterm-gui-e2e-" + [System.Diagnostics.Process]::GetCurrentProcess().Id + "-" + (Get-Random))
-$Profiles = Join-Path $Tmp "profiles"
+$DataRoot = Join-Path $Tmp "data"
+$Profiles = Join-Path $DataRoot "profiles"
 $HomeDir = Join-Path $Tmp "home"
 $WorkDir = Join-Path $Tmp "work"
 $LogsDir = Join-Path $Tmp "logs"
-New-Item -ItemType Directory -Force -Path $Profiles, $HomeDir, $WorkDir, $LogsDir | Out-Null
+New-Item -ItemType Directory -Force -Path $DataRoot, $Profiles, $HomeDir, $WorkDir, $LogsDir | Out-Null
+$env:DOTTERM_DATA_DIR = $DataRoot
 $WorkNative = $WorkDir -replace '\\', '/'
 $LogsNative = $LogsDir -replace '\\', '/'
 $Socket = "dotterm-gui-e2e-" + $PID + "-" + (Get-Random)
 
 $script:CoreProc = $null
 $script:GuiProc = $null
+$script:MainHwnd = [IntPtr]::Zero
 $script:Checks = 0
 $script:Failed = 0
 $script:ShotIndex = 0
@@ -97,12 +100,33 @@ public static class DottermGuiE2E {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")] public static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumerateFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     public static string WindowTitle(IntPtr hWnd) {
         if (hWnd == IntPtr.Zero) return "";
         var sb = new System.Text.StringBuilder(256);
         GetWindowTextW(hWnd, sb, sb.Capacity);
         return sb.ToString();
+    }
+
+    // Top-level visible windows owned by the GUI process (GPUI main + editor windows).
+    public static IntPtr[] VisibleWindowsForPid(uint pid) {
+        var list = new System.Collections.Generic.List<IntPtr>();
+        EnumWindows((h, l) => {
+            if (h == IntPtr.Zero) return true;
+            uint owner = 0;
+            GetWindowThreadProcessId(h, out owner);
+            if (owner != pid) return true;
+            if (!IsWindowVisible(h)) return true;
+            if (WindowTitle(h).Length == 0) return true;
+            list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
@@ -335,7 +359,9 @@ function Focus-Gui {
     Start-Sleep -Milliseconds 250
     # Click a harmless background point inside the window so the OS delivers
     # subsequent keyboard input to the GPUI window.
-    [DottermGuiE2E]::SetCursorPos($script:Left + 1200, $script:Top + 250) | Out-Null
+    $safeX = [int][Math]::Min(1200, [Math]::Max(60, $script:Width - 100))
+    $safeY = [int][Math]::Min(250, [Math]::Max(60, $script:Height - 100))
+    [DottermGuiE2E]::SetCursorPos($script:Left + $safeX, $script:Top + $safeY) | Out-Null
     Start-Sleep -Milliseconds 80
     [DottermGuiE2E]::Mouse(0x0002)
     Start-Sleep -Milliseconds 40
@@ -378,34 +404,148 @@ function Start-GuiWindow {
   while ([DateTime]::UtcNow -lt $deadline) {
     $script:GuiProc.Refresh()
     if ($script:GuiProc.HasExited) { Fail "GUI exited early with code $($script:GuiProc.ExitCode)" }
-    if ($script:GuiProc.MainWindowHandle -ne [IntPtr]::Zero) {
-      $hwnd = $script:GuiProc.MainWindowHandle
-      break
+    # Find the actual main window by title instead of trusting MainWindowHandle,
+    # which can briefly point at another top-level window created first.
+    foreach ($h in [DottermGuiE2E]::VisibleWindowsForPid([uint32]$script:GuiProc.Id)) {
+      if ([DottermGuiE2E]::WindowTitle($h) -eq "Dotterm") { $hwnd = $h; break }
     }
+    if ($hwnd -ne [IntPtr]::Zero) { break }
     Start-Sleep -Milliseconds 120
   }
-  if ($hwnd -eq [IntPtr]::Zero) { Fail "GUI main window did not appear" }
-  $script:Hwnd = $hwnd
+  if ($hwnd -eq [IntPtr]::Zero) {
+    $titles = @([DottermGuiE2E]::VisibleWindowsForPid([uint32]$script:GuiProc.Id) | ForEach-Object { [DottermGuiE2E]::WindowTitle($_) })
+    Write-Host "[gui-e2e] visible windows without Dotterm main: $($titles -join ' | ')"
+    Fail "GUI main window did not appear"
+  }
+  $script:MainHwnd = $hwnd
+  Use-Window $hwnd
   # Let the first frame finish painting and mounting hitboxes/focus handles
   # before injecting any input (debug builds may take >1s to render).
   Start-Sleep -Milliseconds 3000
-  $client = New-Object DottermGuiE2E+RECT
-  [DottermGuiE2E]::GetClientRect($script:Hwnd, [ref]$client) | Out-Null
-  $origin = New-Object DottermGuiE2E+POINT
-  $origin.X = 0; $origin.Y = 0
-  [DottermGuiE2E]::ClientToScreen($script:Hwnd, [ref]$origin) | Out-Null
-  $script:Rect = $client
-  $script:Left = $origin.X
-  $script:Top = $origin.Y
-  $script:Width = $client.Right - $client.Left
-  $script:Height = $client.Bottom - $client.Top
-  Write-Host "[gui-e2e] client origin=$($origin.X),$($origin.Y) size=$($script:Width)x$($script:Height)"
+  Use-Window $hwnd
+  Write-Host "[gui-e2e] client origin=$($script:Left),$($script:Top) size=$($script:Width)x$($script:Height)"
   Disable-Ime
   Start-Sleep -Milliseconds 200
   Focus-Gui
   # Focusing/activating the window may re-associate the default IME; disable again.
   Disable-Ime
   Start-Sleep -Milliseconds 150
+}
+
+# Point the shared click/keyboard/screenshot helpers at any top-level window
+# owned by the GUI process (main window or an independent editor window).
+function Use-Window([IntPtr]$h) {
+  if ($h -eq [IntPtr]::Zero) { throw "invalid window handle" }
+  $script:Hwnd = $h
+  $client = New-Object DottermGuiE2E+RECT
+  [DottermGuiE2E]::GetClientRect($h, [ref]$client) | Out-Null
+  $origin = New-Object DottermGuiE2E+POINT
+  $origin.X = 0; $origin.Y = 0
+  [DottermGuiE2E]::ClientToScreen($h, [ref]$origin) | Out-Null
+  $script:Rect = $client
+  $script:Left = $origin.X
+  $script:Top = $origin.Y
+  $script:Width = $client.Right - $client.Left
+  $script:Height = $client.Bottom - $client.Top
+}
+
+function Use-MainWindow {
+  Use-Window $script:MainHwnd
+}
+
+function Get-EditorWindows {
+  $out = @()
+  foreach ($h in [DottermGuiE2E]::VisibleWindowsForPid([uint32]$script:GuiProc.Id)) {
+    if ($h -ne $script:MainHwnd) { $out += $h }
+  }
+  return $out
+}
+
+function Find-EditorWindow([string]$titleNeedle, [int]$TimeoutMs = 8000) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    foreach ($h in [DottermGuiE2E]::VisibleWindowsForPid([uint32]$script:GuiProc.Id)) {
+      if ($h -eq $script:MainHwnd) { continue }
+      $title = [DottermGuiE2E]::WindowTitle($h)
+      if ($title -like "*$titleNeedle*") { return $h }
+    }
+    Start-Sleep -Milliseconds 120
+  }
+  Fail "editor window containing '$titleNeedle' did not appear"
+}
+
+function Send-WindowClose([IntPtr]$h) {
+  [DottermGuiE2E]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+}
+
+function Read-EditorClipboard([IntPtr]$editorHwnd) {
+  Use-Window $editorHwnd
+  Disable-Ime
+  Start-Sleep -Milliseconds 220
+  Click-Rel 360 220
+  Start-Sleep -Milliseconds 120
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 120
+  Combo @($VK.Ctrl) ([byte][char]'C')
+  Start-Sleep -Milliseconds 200
+  return (Get-Clipboard -Raw)
+}
+
+function Wait-EditorContains([IntPtr]$editorHwnd, [string]$needle, [int]$TimeoutMs = 8000, [string]$what = "editor content") {
+  return (Wait-Until {
+    $text = Read-EditorClipboard $editorHwnd
+    if ($text -and $text.Contains($needle)) { $text } else { $null }
+  } $TimeoutMs $what)
+}
+
+function Click-ConfirmButton([IntPtr]$editorHwnd, [string]$which) {
+  Use-Window $editorHwnd
+  $cardLeft = [int](($script:Width - 420) / 2)
+  $cardTop = [int](($script:Height - 176) / 2)
+  $right = $cardLeft + 420 - 20
+  $y = $cardTop + 176 - 20 - 16
+  switch ($which) {
+    "save" { $x = $right - 42 }
+    "discard" { $x = $right - 134 }
+    default { $x = $right - 220 }
+  }
+  Click-Rel $x $y
+}
+
+function Set-EditorBuffer([IntPtr]$editorHwnd, [string]$content, [int]$waitMs = 300) {
+  Use-Window $editorHwnd
+  Disable-Ime
+  Start-Sleep -Milliseconds 180
+  Click-Rel 360 220
+  Start-Sleep -Milliseconds 120
+  Set-ClipboardText $content
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 100
+  Combo @($VK.Ctrl) ([byte][char]'V')
+  Start-Sleep -Milliseconds $waitMs
+}
+
+function Set-EditorContentAndSave([IntPtr]$editorHwnd, [string]$profileId, [string]$content, [string]$waitNeedle, [string]$what) {
+  Set-EditorBuffer $editorHwnd $content 300
+  Combo @($VK.Ctrl) ([byte][char]'S')
+  Start-Sleep -Milliseconds 300
+  return (Wait-Until {
+    $p = Invoke-Cli @("profile", "show", $profileId)
+    if ($p.data.content -match [regex]::Escape($waitNeedle)) { $p } else { $null }
+  } 9000 $what)
+}
+
+function Open-EditorFromPicker([string]$profileId, [string]$titleNeedle, [int]$timeoutMs = 9000) {
+  Use-MainWindow
+  Disable-Ime
+  Start-Sleep -Milliseconds 150
+  Open-ProfilePicker
+  Send-Text $profileId
+  Start-Sleep -Milliseconds 300
+  Click-Rel $PickerRowX $PickerRowY 1
+  Start-Sleep -Milliseconds 350
+  Click-Rel ($PickerRowX + 80) ($PickerRowY + 20)
+  return (Find-EditorWindow $titleNeedle $timeoutMs)
 }
 
 function Close-GuiWindow {
@@ -555,6 +695,7 @@ try {
   # Fixtures
   # -------------------------------------------------------------------------
   $localYaml = @"
+# e2e-local-comment: keep me after save
 schema_version: 1
 id: gui-local
 kind: terminal
@@ -571,6 +712,7 @@ quick_commands:
     name: Chip
 "@
   $secondYaml = @"
+# e2e-second-comment: keep me
 schema_version: 1
 id: gui-second
 kind: terminal
@@ -590,6 +732,7 @@ connection:
   $helperBody = "@echo off`r`necho %*>> `"$EditorMarker`"`r`n"
   Write-Utf8NoBom $EditorHelper $helperBody
   $globalYaml = @"
+# e2e-global-comment: keep me after save
 schema_version: 1
 id: global
 kind: global
@@ -1045,46 +1188,265 @@ logging:
   Pass "input/output routed to active tab $sid2 only"
 
   # -------------------------------------------------------------------------
-  # 7. External editing: gear opens global.yaml via app.editor; picker row
-  # right-click opens the Profile YAML; external edit is hot-loaded by Core;
-  # picker footer opens the Profile folder.
+  # 7. In-process built-in editor window: gear -> global.yaml, picker context
+  #    menu -> Profile editor, repeat open focuses existing, file switch,
+  #    save/watcher/comment preservation, Core + local diagnostics, dirty
+  #    close cancel/discard/save, reopen, builtin materialization, external
+  #    editor fallback and open-folder footer.
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 7. external editor + open folder"
-  # Top-bar gear opens global.yaml with the configured app.editor helper.
-  Click-Rel (Top-GearX) 19
-  Wait-EditorMarker "global.yaml" 6000
-  Check ((Get-Content $EditorMarker -Raw) -match "global\.yaml") "gear opened global.yaml via configured external editor"
-  Shot "external-global"
-  Ensure-Foreground
-  Start-Sleep -Milliseconds 200
+  Write-Host "[gui-e2e] 7. built-in independent editor window"
+  $guiBefore = Get-Process -Id $script:GuiProc.Id
+  $memBefore = $guiBefore.WorkingSet64
+  $mainDpi = [DottermGuiE2E]::GetDpiForWindow($script:MainHwnd)
+  Write-Host "[gui-e2e] main dpi=$mainDpi workingSet=$memBefore"
 
-  # Picker row right-click -> first menu item opens that Profile YAML externally.
+  # 7a. Top-bar gear opens global.yaml in an independent in-process window.
+  Use-MainWindow
+  Click-Rel (Top-GearX) 19
+  $globalEditor = Find-EditorWindow "global.yaml" 10000
+  $globalEditorTitle = [DottermGuiE2E]::WindowTitle($globalEditor)
+  $globalDpi = [DottermGuiE2E]::GetDpiForWindow($globalEditor)
+  $editors = @(Get-EditorWindows)
+  Check ($globalEditorTitle -like "*global.yaml*") "gear opened independent editor window for global.yaml ($globalEditorTitle)"
+  Check ($editors.Count -eq 1) "exactly one editor window opened in the GUI process (pid $($script:GuiProc.Id))"
+  Check ($globalDpi -gt 0) "editor window reports DPI (editor=$globalDpi, main=$mainDpi)"
+  Use-Window $globalEditor
+  $globalText = Wait-EditorContains $globalEditor "e2e-global-comment" 9000 "global.yaml loaded in built-in editor"
+  Check ($globalText.Contains("id: global")) "built-in editor loaded YAML content from Core"
+  $memOneEditor = (Get-Process -Id $script:GuiProc.Id).WorkingSet64
+  Write-Host "[gui-e2e] memory after one editor: workingSet=$memOneEditor (+$([int](($memOneEditor - $memBefore) / 1KB)) KiB)"
+  Shot "editor-global"
+
+  # 7b. Save from the editor reaches Core and keeps YAML comments.
+  $beforeGlobal = Invoke-Cli @("profile", "show", "global")
+  $revGlobalBefore = [int]$beforeGlobal.data.revision
+  $globalEdited = ($globalYaml -replace "name: Global", "name: Global Editor Saved")
+  Set-EditorBuffer $globalEditor $globalEdited 350
+  Combo @($VK.Ctrl) ([byte][char]'S')
+  $savedGlobal = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ([int]$p.data.revision -gt $revGlobalBefore -and $p.data.content -match "Global Editor Saved") { $p } else { $null }
+  } 9000 "global.yaml saved through Core"
+  Check ($savedGlobal.data.content -match "e2e-global-comment") "editor save preserved YAML comments"
+  Start-Sleep -Milliseconds 300
+  Shot "editor-global-saved"
+
+  # 7c. Repeating the gear request focuses the existing global editor window.
+  Use-MainWindow
+  Disable-Ime
+  Start-Sleep -Milliseconds 150
+  Click-Rel (Top-GearX) 19
+  Start-Sleep -Milliseconds 900
+  $editors = @(Get-EditorWindows)
+  Check ($editors.Count -eq 1) "repeat open did not create a duplicate editor window"
+  Check ([DottermGuiE2E]::GetForegroundWindow() -eq $globalEditor) "repeat open focused the existing global editor window"
+  Pass "gear opens global.yaml in an independent window and repeat open focuses it"
+  # Minimize the global editor so subsequent picker clicks on the main window
+  # are not physically covered by this top-level window. It stays alive.
+  [DottermGuiE2E]::ShowWindow($globalEditor, 6) | Out-Null
+  Start-Sleep -Milliseconds 350
+
+  # 7d. Picker context menu first row opens gui-local in a second editor window.
+  $editorLocal = Open-EditorFromPicker "gui-local" "gui-local.yaml"
+  $editors = @(Get-EditorWindows)
+  Check ($editors.Count -eq 2) "picker built-in edit opened a second independent editor window (minimized global + local)"
+  Use-Window $editorLocal
+  $localText = Wait-EditorContains $editorLocal "e2e-local-comment" 9000 "gui-local loaded in built-in editor"
+  Check ($localText.Contains("id: gui-local")) "second editor window loaded gui-local.yaml"
+  Shot "editor-local"
+
+  # 7e. Main terminal remains interactive while an editor window is open.
+  Use-MainWindow
+  Disable-Ime
+  Start-Sleep -Milliseconds 150
+  Combo @($VK.Ctrl) ([byte][char]'L')
+  Start-Sleep -Milliseconds 250
+  $aliveMarker = "EDITOR_ALIVE_5d1"
+  Send-Text "echo $aliveMarker"
+  Key $VK.Enter
+  $aliveSnap = Wait-Until {
+    $s = Invoke-Cli @("session", "snapshot", $sid2)
+    if ($s.data.text -match $aliveMarker) { $s } else { $null }
+  } 10000 "main terminal output while editor window is open"
+  Check ($aliveSnap.data.text -match $aliveMarker) "main terminal still accepts input/output while editor window is open"
+  Shot "editor-main-alive"
+
+  # 7f. File switcher in one editor window loads another Profile from Core.
+  Use-Window $editorLocal
+  Disable-Ime
+  Click-Rel 80 23
+  Start-Sleep -Milliseconds 300
+  Shot "editor-file-menu"
+  # Files are sorted by stem: global(68), gui-local(98), gui-second(128).
+  Click-Rel 116 128
+  $null = Wait-Until {
+    if ([DottermGuiE2E]::WindowTitle($editorLocal) -like "*gui-second.yaml*") { $true } else { $null }
+  } 6000 "editor title switched to gui-second.yaml"
+  $secondText = Wait-EditorContains $editorLocal "e2e-second-comment" 9000 "gui-second loaded via file switcher"
+  Check ($secondText.Contains("id: gui-second")) "file switcher loaded gui-second.yaml in the same window"
+  $editors = @(Get-EditorWindows)
+  Check ($editors.Count -eq 2 -and ($editors -contains $editorLocal)) "file switch reused the window instead of opening another"
+  Shot "editor-second"
+  Click-Rel 80 23
+  Start-Sleep -Milliseconds 250
+  Click-Rel 116 98
+  $null = Wait-Until {
+    if ([DottermGuiE2E]::WindowTitle($editorLocal) -like "*gui-local.yaml*") { $true } else { $null }
+  } 6000 "editor title switched back to gui-local.yaml"
+  $null = Wait-EditorContains $editorLocal "e2e-local-comment" 9000 "gui-local reloaded via file switcher"
+  Shot "editor-switched-back"
+
+  # 7g. External on-disk edit: Core watcher reloads the clean editor buffer and
+  # keeps YAML comments.
+  $diskLocal = (Invoke-Cli @("profile", "show", "gui-local")).data
+  $revLocalBefore = [int]$diskLocal.revision
+  $externallyEdited = $diskLocal.content -replace "(?m)^name: A GUI Local.*$", "name: A GUI Local Watched"
+  if ($externallyEdited -eq $diskLocal.content) { Fail "failed to craft external edit for gui-local" }
+  Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $externallyEdited
+  $watched = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "gui-local")
+    if ([int]$p.data.revision -gt $revLocalBefore -and $p.data.content -match "A GUI Local Watched") { $p } else { $null }
+  } 9000 "external edit hot-loaded by Core watcher"
+  Check ($watched.data.content -match "e2e-local-comment") "external edit kept YAML comments"
+  $watchedEditor = Wait-Until {
+    $text = Read-EditorClipboard $editorLocal
+    if ($text -and $text.Contains("A GUI Local Watched")) { $text } else { $null }
+  } 9000 "clean editor buffer refreshed from Core watcher"
+  Check ($watchedEditor.Contains("e2e-local-comment")) "editor watcher refresh kept YAML comments"
+  Shot "editor-watcher-refresh"
+
+  # 7h. Core semantic diagnostics (unknown icon) render in Problems panel.
+  $coreDiagContent = $watched.data.content.TrimEnd() + "`nicon: e2e-unknown-icon`n"
+  $revDiagBefore = [int]$watched.data.revision
+  Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $coreDiagContent
+  $diagDoc = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "gui-local")
+    if ([int]$p.data.revision -gt $revDiagBefore -and $p.data.content -match "e2e-unknown-icon") { $p } else { $null }
+  } 9000 "profile with unknown icon reloaded"
+  $null = Wait-EditorContains $editorLocal "e2e-unknown-icon" 9000 "editor reloaded Core-diagnostic content"
+  $validated = Invoke-Cli @("profile", "validate", "gui-local")
+  Check ([bool]($validated.data | Where-Object { $_.code -eq "profile.semantic.icon_unknown" })) "Core reports unknown-icon semantic diagnostic"
+  Start-Sleep -Milliseconds 900
+  Use-Window $editorLocal
+  Disable-Ime
+  $panelBefore = Get-RegionHash 900 90 260 260
+  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'M')
+  Start-Sleep -Milliseconds 450
+  $panelShown = Get-RegionHash 900 90 260 260
+  Check ($panelShown -ne $panelBefore) "Core diagnostic warning rendered after toggling Problems panel"
+  Shot "editor-core-diagnostics"
+  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'M')
+  Start-Sleep -Milliseconds 400
+
+  # 7i. Local syntax diagnostics render and block saving invalid YAML.
+  $invalidYaml = "schema_version: 1`nid: gui-local`nname: [unclosed`n"
+  Set-EditorBuffer $editorLocal $invalidYaml 500
+  $panelBeforeLocal = Get-RegionHash 900 90 260 260
+  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'M')
+  Start-Sleep -Milliseconds 450
+  $localPanel = Get-RegionHash 900 90 260 260
+  Check ($localPanel -ne $panelBeforeLocal) "local YAML syntax diagnostic rendered by Problems panel"
+  Shot "editor-local-diagnostics"
+  $revBlocked = [int](Invoke-Cli @("profile", "show", "gui-local")).data.revision
+  Combo @($VK.Ctrl) ([byte][char]'S')
+  Start-Sleep -Milliseconds 700
+  $blocked = Invoke-Cli @("profile", "show", "gui-local")
+  Check ([int]$blocked.data.revision -eq $revBlocked -and $blocked.data.content -match "e2e-unknown-icon") "local syntax error blocked Ctrl+S (Core unchanged)"
+
+  # 7j. Dirty close confirmation: WM_CLOSE shows modal; Cancel keeps the
+  # window, Discard closes it without writing the invalid buffer to Core.
+  $preCloseHash = Get-RegionHash 100 120 700 400
+  Send-WindowClose $editorLocal
+  Start-Sleep -Milliseconds 450
+  $postCloseHash = Get-RegionHash 100 120 700 400
+  Check ((@(Get-EditorWindows) -contains $editorLocal)) "dirty WM_CLOSE kept the editor window open"
+  Check ($postCloseHash -ne $preCloseHash) "dirty close confirmation modal is visible"
+  Shot "editor-unsaved-confirm"
+  Click-ConfirmButton $editorLocal "cancel"
+  Start-Sleep -Milliseconds 450
+  Check ((@(Get-EditorWindows) -contains $editorLocal)) "Cancel kept the dirty editor window open"
+  Send-WindowClose $editorLocal
+  Start-Sleep -Milliseconds 450
+  Shot "editor-unsaved-confirm-discard"
+  Click-ConfirmButton $editorLocal "discard"
+  $null = Wait-Until {
+    if ((@(Get-EditorWindows) -notcontains $editorLocal)) { $true } else { $null }
+  } 6000 "Discard closed editor window"
+  $afterDiscard = Invoke-Cli @("profile", "show", "gui-local")
+  Check ([int]$afterDiscard.data.revision -eq $revBlocked -and $afterDiscard.data.content -match "e2e-unknown-icon") "Discard closed editor without writing invalid buffer to Core"
+
+  # 7k. Reopen, make a valid edit, confirm Save on close (Core updated,
+  # comments kept, window closes); then reopen clean to verify the content and
+  # close immediately without a confirmation modal.
+  $editorLocal2 = Open-EditorFromPicker "gui-local" "gui-local.yaml"
+  Use-Window $editorLocal2
+  $reopened = Wait-EditorContains $editorLocal2 "e2e-local-comment" 9000 "gui-local reopened in fresh editor"
+  Check ($reopened.Contains("e2e-unknown-icon")) "reopened editor loaded current Core content"
+  $cleanBase = ($afterDiscard.data.content -replace "(?m)^icon: e2e-unknown-icon\r?\n?", "")
+  $saveCloseContent = (($cleanBase -replace "(?m)^name: A GUI Local.*$", "name: A GUI Local SaveClose").TrimEnd()) + "`n# e2e-save-close-comment: keep me`n"
+  $revSaveClose = [int]$afterDiscard.data.revision
+  Set-EditorBuffer $editorLocal2 $saveCloseContent 450
+  Send-WindowClose $editorLocal2
+  Start-Sleep -Milliseconds 450
+  Shot "editor-unsaved-confirm-save"
+  Click-ConfirmButton $editorLocal2 "save"
+  $savedOnClose = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "gui-local")
+    if ([int]$p.data.revision -gt $revSaveClose -and $p.data.content -match "A GUI Local SaveClose") { $p } else { $null }
+  } 9000 "Save on close wrote valid buffer to Core"
+  Check ($savedOnClose.data.content -match "e2e-local-comment" -and $savedOnClose.data.content -match "e2e-save-close-comment") "save-on-close preserved YAML comments"
+  Check ($savedOnClose.data.content -notmatch "e2e-unknown-icon") "save-on-close wrote the corrected valid Profile"
+  $null = Wait-Until {
+    if ((@(Get-EditorWindows) -notcontains $editorLocal2)) { $true } else { $null }
+  } 6000 "Save on close closed editor window"
+  Check ((@(Get-EditorWindows) -notcontains $editorLocal2)) "Save on close closed the editor after Core confirmed the save"
+  $editorLocal3 = Open-EditorFromPicker "gui-local" "gui-local.yaml"
+  Use-Window $editorLocal3
+  $reopenedClean = Wait-EditorContains $editorLocal3 "A GUI Local SaveClose" 9000 "gui-local reopened after save-on-close"
+  Check ($reopenedClean.Contains("e2e-save-close-comment")) "reopen loaded saved content and comments"
+  Send-WindowClose $editorLocal3
+  $null = Wait-Until {
+    if ((@(Get-EditorWindows) -notcontains $editorLocal3)) { $true } else { $null }
+  } 6000 "clean close closed editor immediately"
+  Check ((@(Get-EditorWindows) -notcontains $editorLocal3)) "clean WM_CLOSE closed the editor without a confirmation modal"
+
+  # 7l. Opening a read-only builtin Profile materializes a new user copy in the
+  # configured data profiles directory, then opens and edits that user file.
+  $localDefaultUser = Join-Path $Profiles "local-default.yaml"
+  if (Test-Path -LiteralPath $localDefaultUser) { Remove-Item -LiteralPath $localDefaultUser -Force }
+  $editorBuiltin = Open-EditorFromPicker "local-default" "local-default.yaml"
+  $materialized = Wait-Until {
+    if (Test-Path -LiteralPath $localDefaultUser) { Get-Content -LiteralPath $localDefaultUser -Raw } else { $null }
+  } 9000 "user copy of builtin local-default materialized"
+  Check ($materialized -match "id: local-default") "opening builtin local-default materialized a user copy under data profiles dir"
+  Use-Window $editorBuiltin
+  $builtinText = Wait-EditorContains $editorBuiltin "id: local-default" 9000 "materialized local-default loaded from user path"
+  Check ($builtinText.Contains("kind: terminal")) "materialized builtin editor loaded editable user YAML"
+  $editors = @(Get-EditorWindows)
+  Check ($editors.Count -eq 2) "builtin editor added one window while minimized global editor remained"
+  Shot "editor-builtin-materialized"
+  Send-WindowClose $editorBuiltin
+  $null = Wait-Until {
+    if ((@(Get-EditorWindows) -notcontains $editorBuiltin)) { $true } else { $null }
+  } 6000 "builtin editor closed cleanly"
+  Check ((@(Get-EditorWindows) -notcontains $editorBuiltin)) "materialized editor closed cleanly with WM_CLOSE"
+
+  # 7m. External editor path remains available via picker context menu row 2.
+  if (Test-Path -LiteralPath $EditorMarker) { Remove-Item -LiteralPath $EditorMarker -Force }
+  Use-MainWindow
+  Disable-Ime
   Open-ProfilePicker
   Send-Text "gui-local"
   Start-Sleep -Milliseconds 300
-  Shot "picker-filtered-local"
   Click-Rel $PickerRowX $PickerRowY 1
   Start-Sleep -Milliseconds 350
-  Shot "picker-context-menu"
-  Click-Rel ($PickerRowX + 80) ($PickerRowY + 20)
+  Shot "picker-context-menu-external"
+  Click-Rel ($PickerRowX + 80) ($PickerRowY + 50)
   Wait-EditorMarker "gui-local.yaml" 6000
-  Check ((Get-Content $EditorMarker -Raw) -match "gui-local\.yaml") "picker right-click Edit Profile opened gui-local.yaml externally"
+  Check ((Get-Content $EditorMarker -Raw) -match "gui-local\.yaml") "picker external-edit row still opens gui-local.yaml via configured app.editor"
   Shot "external-profile"
   Ensure-Foreground
   Start-Sleep -Milliseconds 200
-
-  # Simulate the external editor saving a changed Profile; Core watcher reloads it.
-  $beforeEdit = Invoke-Cli @("profile", "show", "gui-local")
-  $revBefore = [int]$beforeEdit.data.revision
-  $edited = $localYaml -replace "name: A GUI Local", "name: A GUI Local Edited"
-  Write-Utf8NoBom (Join-Path $Profiles "gui-local.yaml") $edited
-  $afterEdit = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "gui-local")
-    if ([int]$p.data.revision -gt $revBefore -and $p.data.content -match "A GUI Local Edited") { $p } else { $null }
-  } 8000 "external profile edit hot-loaded by Core"
-  Check ($afterEdit.data.content -match "A GUI Local Edited") "external YAML edit is picked up by Core watcher"
-  $validated = Invoke-Cli @("profile", "validate", "gui-local")
-  Check ($validated.data.Count -eq 0) "externally edited profile validates cleanly"
 
   # Picker footer "打开文件夹" opens the Profile directory without crashing.
   Open-ProfilePicker
@@ -1101,6 +1463,25 @@ logging:
   Start-Sleep -Milliseconds 250
   Key $VK.Esc
   Start-Sleep -Milliseconds 350
+
+  # Restore and cleanly close the minimized global editor, then report memory.
+  [DottermGuiE2E]::ShowWindow($globalEditor, 9) | Out-Null
+  Start-Sleep -Milliseconds 450
+  Use-Window $globalEditor
+  Disable-Ime
+  Send-WindowClose $globalEditor
+  $null = Wait-Until {
+    if ((@(Get-EditorWindows) -notcontains $globalEditor)) { $true } else { $null }
+  } 6000 "global editor closed cleanly"
+  Check ((@(Get-EditorWindows) -notcontains $globalEditor)) "restored global editor closed cleanly; no editor windows remain"
+  $memAfter = (Get-Process -Id $script:GuiProc.Id).WorkingSet64
+  $guiCount = @(Get-Process -Name "dotterm-gui" -ErrorAction SilentlyContinue).Count
+  Write-Host "[gui-e2e] memory before editors=$memBefore; with one editor=$memOneEditor; after closing=$memAfter; dotterm-gui processes=$guiCount"
+  Check ($guiCount -eq 1) "editor windows are in-process (exactly one dotterm-gui process)"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "GUI process alive after editor window lifecycle"
+  Use-MainWindow
+  Pass "built-in independent-window editor lifecycle verified in a single process"
 
   # -------------------------------------------------------------------------
   # 8. Close tabs: Ctrl+W closes active, Core focus falls back; last close clears
@@ -1202,8 +1583,8 @@ logging:
   Click-Rel $PickerRowX $PickerRowY 1
   Start-Sleep -Milliseconds 350
   Shot "picker-context-menu-default"
-  # Menu rows: 编辑 Profile 文件 / 设为默认终端 (second row center +50).
-  Click-Rel ($PickerRowX + 80) ($PickerRowY + 50)
+  # Menu rows: 编辑 Profile 文件(+20) / 用外部编辑器打开(+50) / 设为默认终端(+80).
+  Click-Rel ($PickerRowX + 80) ($PickerRowY + 80)
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")
     if ($p.data.content -match "default_profile:\s*gui-second") { $p } else { $null }
