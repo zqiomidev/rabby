@@ -4,6 +4,8 @@
 
 ### 2026-12-26（MCP Token 与配置页改造；配置和连接真实逻辑）
 
+- **设置页控件统一与细节修复**（`2e16f5c`）：常规/外观/终端页下拉框统一为 200px 紧凑宽度；修复配置和连接页高级设置/弹窗/默认配置下拉重复点击因遮罩先关闭再触发 click 导致无法收起（“刷新”）的问题；配置页默认配置行补充顶部间距，避免贴近页签分隔线；已安装插件容器为空时显示「当前暂无已安装的插件」；配置文件页移除左下角保存状态文字。
+
 - **隐藏 Local Shell (Auto) 兼容项**（`513677f`）：将仅作 Core 内部兜底的 `local-default` 从顶部选择器、配置和连接页、默认配置下拉与重复模板列表中隐藏；未配置默认终端时改为优先选用检测到的具体本地 Shell（Windows：Windows PowerShell → Command Prompt → PowerShell 7/Bash；Unix：zsh/fish/Bash），旧 `open_profiles`/`default_profile: local-default` 自动映射到具体 Shell；Core Shell 集成同样跳过显式 `local-default`。
 
 
