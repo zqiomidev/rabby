@@ -47,6 +47,21 @@ public static class DottermGuiE2E {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    public static IntPtr RootWindowAt(int x, int y) {
+        POINT p; p.X = x; p.Y = y;
+        IntPtr h = WindowFromPoint(p);
+        if (h == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr root = GetAncestor(h, 2);
+        return root != IntPtr.Zero ? root : h;
+    }
+    public static bool PointHitsWindow(IntPtr hWnd, int x, int y) {
+        return RootWindowAt(x, y) == hWnd;
+    }
+    public static void RaiseTop(IntPtr hWnd) {
+        SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+    }
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extraInfo);
@@ -600,9 +615,26 @@ function Click-Until {
 # ---------------------------------------------------------------------------
 # Screenshots / screen probes
 # ---------------------------------------------------------------------------
+function Test-OwnWindowCovered {
+  param([int]$X = -1, [int]$Y = -1)
+  $e = $script:E2E
+  if ($e.Hwnd -eq [IntPtr]::Zero -or $e.Width -le 0) { return $false }
+  if ($X -lt 0) { $X = [int]($e.Width / 2) }
+  if ($Y -lt 0) { $Y = 19 }
+  return (-not [DottermGuiE2E]::PointHitsWindow($e.Hwnd, $e.Left + $X, $e.Top + $Y))
+}
+
 function Shot([string]$name) {
   $e = $script:E2E
   if ($e.Width -le 0 -or $e.Height -le 0) { return }
+  # Another agent GUI (or a stale topmost window) at the same screen region
+  # would be captured instead of our window; raise ours first.
+  if (Test-OwnWindowCovered) {
+    $e.FocusRetries++
+    Write-Diag "screenshot window covered by another topmost window; raising ours"
+    [DottermGuiE2E]::RaiseTop($e.Hwnd)
+    Start-Sleep -Milliseconds 160
+  }
   $e.ShotIndex++
   $file = Join-Path $e.ArtifactDir ("{0:d2}-{1}.png" -f $e.ShotIndex, $name)
   $w = $e.Width
@@ -798,7 +830,15 @@ function Ensure-Foreground {
   $e = $script:E2E
   if ($e.Hwnd -eq [IntPtr]::Zero) { return }
   $info = Get-GuiForegroundInfo
-  if (Test-ForegroundInfo $info) { return }
+  if (Test-ForegroundInfo $info) {
+    if (Test-OwnWindowCovered) {
+      $e.FocusRetries++
+      Write-Diag "our window is covered by another topmost window; raising it"
+      [DottermGuiE2E]::RaiseTop($e.Hwnd)
+      Start-Sleep -Milliseconds 140
+    }
+    return
+  }
   for ($attempt = 0; $attempt -lt 5; $attempt++) {
     $e.FocusRetries++
     Write-Diag "foreground mismatch (attempt $($attempt + 1)); refocusing"
@@ -863,16 +903,24 @@ function Type-Ascii([string]$text) {
 
 function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
   $e = $script:E2E
-  for ($attempt = 1; $attempt -le 2; $attempt++) {
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
     Ensure-Foreground
     [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
     [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
     Start-Sleep -Milliseconds 160
-    # Another window may steal focus while the cursor settles; re-check right
-    # before injecting the click instead of clicking into the wrong window.
+    # Another window may steal focus or cover the target while the cursor
+    # settles; verify both activation and hit-testing right before clicking.
     if ([DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
       $e.FocusRetries++
       Write-Diag "foreground changed before click at $x,$y (attempt $attempt)"
+      continue
+    }
+    if (-not [DottermGuiE2E]::PointHitsWindow($e.Hwnd, $e.Left + $x, $e.Top + $y)) {
+      $e.FocusRetries++
+      Write-Diag "click target $x,$y covered by another window (attempt $attempt); raising ours"
+      [DottermGuiE2E]::RaiseTop($e.Hwnd)
+      [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+      Start-Sleep -Milliseconds 140
       continue
     }
     if ($button -eq 0) {
@@ -881,6 +929,13 @@ function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
       [DottermGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0010)
     }
     Start-Sleep -Milliseconds 150
+    # Focus may be stolen mid-click (external overlay popping up); the press
+    # then never reached the GUI. Retry instead of silently losing the click.
+    if ([DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
+      $e.FocusRetries++
+      Write-Diag "foreground changed during click at $x,$y (attempt $attempt)"
+      continue
+    }
     return
   }
   Write-Diag "click at $x,$y skipped after focus retries"
@@ -1134,6 +1189,7 @@ function Get-UiLayout {
 
   # --- settings navigation (y centers for the 1440x900 compact density) ---
   # Nav rows: 34px high + 1px gap, top padding 20 below the 38px top bar.
+  # Vault / Shell / SSH placeholders were removed; Window / Config file shift up.
   $settingsNav = @{
     X = 100
     application = 75
@@ -1145,24 +1201,86 @@ function Get-UiLayout {
     hotkeys = 285
     mcp = 320
     plugins = 355
-    shell = 390
-    ssh = 425
-    vault = 460
-    window = 495
-    "config-file" = 530
+    window = 390
+    "config-file" = 425
   }
-  # Application page "enable animations" row toggle (reduce_motion=false baseline).
-  $settingsAppToggle = @{ X = 1153; Y = 443 }
+  # Content column: nav 222 + max width 820 with 32px horizontal padding.
+  # Controls are right-aligned at content right (1010); normal column 320
+  # (center 850), wide column 400 (center 810), toggles right-inset 19 (991).
+  $settingsContentLeft = 222 + 32
+  $settingsContentRight = 222 + 820 - 32
+  $settingsControlX = $settingsContentRight - 160
+  $settingsWideControlX = $settingsContentRight - 200
+  $settingsToggleX = $settingsContentRight - 19
+  $settingsDropdown = @{
+    TriggerHeight = 34
+    RowHeight = 34
+    OffsetY = 4
+    Border = 1
+    Padding = 4
+  }
+  # Page control centers (measured on the 1440x900 compact layout; row heights
+  # follow docs/12-ui-design.md: title 30+16, FormRow min 48/py8, section 22+24+8).
+  $settingsApplication = @{
+    LanguageSelect = @{ X = $settingsControlX; Y = 304 }
+    # Link cards: logo 240 + gap 32 after content left, cards 400 wide x 52 high
+    # starting below the title.
+    FolderLink = @{ X = ($settingsContentLeft + 240 + 32 + 200); Y = 234 }
+  }
+  $settingsAppearance = @{
+    FontFamily = @{ X = $settingsWideControlX; Y = 129 }
+    FontSize = @{ X = $settingsWideControlX; Y = 179 }
+    Ligatures = @{ X = $settingsToggleX; Y = 228 }
+    Fallback = @{ X = $settingsWideControlX; Y = 280 }
+    LineHeight = @{ X = $settingsControlX; Y = 336 }
+  }
+  $settingsTerminal = @{
+    ScrollOnInput = @{ X = $settingsToggleX; Y = 186 }
+    RightClick = @{ X = $settingsControlX; Y = 293 }
+    PasteMiddle = @{ X = $settingsToggleX; Y = 342 }
+    CopyOnSelect = @{ X = $settingsToggleX; Y = 444 }
+  }
+  $settingsColors = @{
+    ModeAuto = @{ X = 675; Y = 129 }
+    ModeDark = @{ X = 810; Y = 129 }
+    ModeLight = @{ X = 944; Y = 129 }
+    TabDark = @{ X = 290; Y = 334 }
+    TabLight = @{ X = 370; Y = 334 }
+    Search = @{ X = 400; Y = 386 }
+    FirstDarkCard = @{ X = 554; Y = 500 }
+  }
+  $settingsHotkeys = @{
+    Search = @{ X = 420; Y = 121 }
+    AddFirstRow = @{ X = 984; Y = 174 }
+    # Configured chip (112px) precedes the built-in default chip and add chip.
+    RemoveFirstConfigured = @{ X = 838; Y = 174 }
+  }
+  $settingsWindow = @{
+    DensityCompact = @{ X = 675; Y = 132 }
+    DensityCozy = @{ X = 810; Y = 132 }
+    DensityComfortable = @{ X = 944; Y = 132 }
+    UiFont = @{ X = $settingsWideControlX; Y = 188 }
+    UiSize = @{ X = $settingsControlX; Y = 244 }
+    RestoreLayout = @{ X = $settingsToggleX; Y = 300 }
+  }
+  $settingsConfigFile = @{
+    Editor = @{ X = 500; Y = 320 }
+    Defaults = @{ X = 705; Y = 649 }
+    OpenFile = @{ X = 828; Y = 649 }
+    Save = @{ X = 954; Y = 649 }
+  }
+  $settingsConfigSync = @{
+    Folder = @{ X = 632; Y = 293 }
+  }
 
   # --- settings -> plugins page (measured on 1440x900 compact layout) ---
   # Row 1 (command-bar) top = 113, height 116, gap 8; toggle center = row top
-  # + 20, right-aligned at content right - 30 - 14 - 19.
-  $settingsContentRight = 222 + 980 - 30
+  # + 20, right-aligned at inner content right - 14 - 19.
   $pluginsToggleX = $settingsContentRight - 14 - 19
   $settingsPlugins = @{
     ToggleX = $pluginsToggleX
-    CommandBarToggle = @{ X = $pluginsToggleX; Y = 134 }
-    LoggingToggle = @{ X = $pluginsToggleX; Y = 259 }
+    CommandBarToggle = @{ X = $pluginsToggleX; Y = 125 }
+    LoggingToggle = @{ X = $pluginsToggleX; Y = 250 }
   }
 
   # --- settings -> connections page ---
@@ -1242,7 +1360,20 @@ function Get-UiLayout {
     Settings = @{
       NavX = $settingsNav.X
       Nav = $settingsNav
-      AppAnimationsToggle = $settingsAppToggle
+      ContentLeft = $settingsContentLeft
+      ContentRight = $settingsContentRight
+      ControlX = $settingsControlX
+      WideControlX = $settingsWideControlX
+      ToggleX = $settingsToggleX
+      Dropdown = $settingsDropdown
+      Application = $settingsApplication
+      Appearance = $settingsAppearance
+      Terminal = $settingsTerminal
+      Colors = $settingsColors
+      Hotkeys = $settingsHotkeys
+      Window = $settingsWindow
+      ConfigFile = $settingsConfigFile
+      ConfigSync = $settingsConfigSync
       Plugins = $settingsPlugins
     }
     Connections = $connections
@@ -1257,6 +1388,15 @@ function Get-UiLayout {
     CenterProbe = @{ X = [int]($w / 2 - 100); Y = [int]($h / 2 - 60); W = 200; H = 100 }
     Probe = @{ X = $w - 220; Y = 60; W = 120; H = 80 }
   }
+}
+
+# Anchored select dropdown option center: attached directly below the trigger
+# (same width), offset 4px, 1px border + 4px padding, 34px rows.
+function Get-SettingsDropdownOptionPoint {
+  param([hashtable]$Trigger, [int]$Index = 0)
+  $D = (Get-UiLayout).Settings.Dropdown
+  $y = $Trigger.Y + ($D.TriggerHeight / 2) + $D.OffsetY + $D.Border + $D.Padding + ($D.RowHeight / 2) + ($Index * $D.RowHeight)
+  return @{ X = [int]$Trigger.X; Y = [int]$y }
 }
 
 function Get-ConnectionRowPoint {

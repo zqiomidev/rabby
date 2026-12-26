@@ -7,11 +7,13 @@
 //! first. Saving is serialized through one optimistic content queue so rapid
 //! edits never race each other or the workspace layout save.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{AppContext as _, Bounds, Context, Entity, Pixels, Window};
 use gpui_kit::base::input::{
     InputEvent as BaseInputEvent, InputState, TextareaState,
 };
@@ -20,10 +22,10 @@ use super::{ConnectionStatus, GuiApp, Pending};
 use crate::i18n::{apply_locale, t, t_args};
 use crate::keymap::KeymapBindings;
 use crate::settings_config::{
-    bindings_for_action, combo_in_use, config_text_is_valid, format_float, format_hotkey_combo,
+    bindings_for_action, combo_conflicts, config_text_is_valid, format_float, format_hotkey_combo,
     list_to_text, mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form,
-    parse_mcp_settings, patch_app_density, patch_app_locale, patch_app_reduce_motion,
-    patch_app_theme, patch_app_theme_light, patch_app_theme_mode, patch_font_cjk_fallback,
+    parse_mcp_settings, patch_app_density, patch_app_locale, patch_app_theme,
+    patch_app_theme_light, patch_app_theme_mode, patch_font_cjk_fallback,
     patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
     patch_font_ui, patch_font_ui_size, patch_keymap_bindings, patch_mcp_settings,
     patch_plugin_enabled, patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
@@ -36,6 +38,10 @@ use crate::workspace_config::{
 };
 
 /// Left navigation categories, in Tabby's settings order.
+///
+/// Only pages backed by real configuration/controls are listed; the former
+/// Vault / Shell / SSH placeholder pages were removed because they had no
+/// behavior of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettingsPage {
     Application,
@@ -47,15 +53,12 @@ pub(super) enum SettingsPage {
     Hotkeys,
     Mcp,
     Plugins,
-    Shell,
-    Ssh,
-    Vault,
     Window,
     ConfigFile,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 14] = [
+    pub const ALL: [SettingsPage; 11] = [
         SettingsPage::Application,
         SettingsPage::Appearance,
         SettingsPage::Connections,
@@ -65,9 +68,6 @@ impl SettingsPage {
         SettingsPage::Hotkeys,
         SettingsPage::Mcp,
         SettingsPage::Plugins,
-        SettingsPage::Shell,
-        SettingsPage::Ssh,
-        SettingsPage::Vault,
         SettingsPage::Window,
         SettingsPage::ConfigFile,
     ];
@@ -83,9 +83,6 @@ impl SettingsPage {
             Self::Hotkeys => "hotkeys",
             Self::Mcp => "mcp",
             Self::Plugins => "plugins",
-            Self::Shell => "shell",
-            Self::Ssh => "ssh",
-            Self::Vault => "vault",
             Self::Window => "window",
             Self::ConfigFile => "config-file",
         }
@@ -102,9 +99,6 @@ impl SettingsPage {
             Self::Hotkeys => "settings.nav.hotkeys",
             Self::Mcp => "settings.nav.mcp",
             Self::Plugins => "settings.nav.plugins",
-            Self::Shell => "settings.nav.shell",
-            Self::Ssh => "settings.nav.ssh",
-            Self::Vault => "settings.nav.vault",
             Self::Window => "settings.nav.window",
             Self::ConfigFile => "settings.nav.config_file",
         }
@@ -121,9 +115,6 @@ impl SettingsPage {
             Self::Hotkeys => "keyboard",
             Self::Mcp => "list",
             Self::Plugins => "puzzle",
-            Self::Shell => "bars",
-            Self::Ssh => "globe",
-            Self::Vault => "key",
             Self::Window => "window",
             Self::ConfigFile => "code",
         }
@@ -201,18 +192,23 @@ pub(super) enum SaveStatus {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum SettingsDropdownKind {
     Language,
     RightClick,
 }
 
+/// Open anchored dropdown state. Positioning comes from the trigger bounds
+/// captured during prepaint (`dropdown_anchors`), never from click
+/// coordinates.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SettingsDropdown {
     pub kind: SettingsDropdownKind,
-    pub x: f32,
-    pub y: f32,
+    pub highlighted: usize,
 }
+
+pub(super) type DropdownAnchors =
+    Rc<RefCell<HashMap<SettingsDropdownKind, Bounds<Pixels>>>>;
 
 /// Single-line inputs owned by the settings view (persistent entities so
 /// focus/IME behave like any other GPUI input).
@@ -298,6 +294,8 @@ pub(super) struct SettingsUi {
     pub open: bool,
     pub page: SettingsPage,
     pub dropdown: Option<SettingsDropdown>,
+    /// Window-space bounds of each select trigger, used to anchor its panel.
+    pub dropdown_anchors: DropdownAnchors,
     pub color_tab: ColorSchemeTab,
     pub hotkey_filter: String,
     pub color_search: String,
@@ -332,6 +330,7 @@ impl SettingsUi {
             open: false,
             page: SettingsPage::Application,
             dropdown: None,
+            dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
             color_tab: ColorSchemeTab::Dark,
             hotkey_filter: String::new(),
             color_search: String::new(),
@@ -672,7 +671,6 @@ impl GuiApp {
         let extra: ExtraSettings = parse_extra_settings(content);
         self.theme_light = extra.theme_light;
         self.theme_mode = extra.theme_mode;
-        self.reduce_motion = extra.reduce_motion;
         self.density = extra.density;
         self.terminal_ui = extra.terminal;
         self.base_theme_id = self
@@ -1010,11 +1008,115 @@ impl GuiApp {
         });
     }
 
-    pub(super) fn set_animations_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let reduce = !enabled;
-        self.settings_apply_patch(cx, true, move |yaml| {
-            patch_app_reduce_motion(yaml, reduce)
+    // ------------------------------------------------------------------
+    // Anchored select dropdowns
+    // ------------------------------------------------------------------
+
+    pub(super) fn settings_dropdown_options(
+        &self,
+        kind: SettingsDropdownKind,
+    ) -> Vec<(String, bool)> {
+        match kind {
+            SettingsDropdownKind::Language => {
+                let current = self.settings.locale.as_deref();
+                let normalized = current.and_then(crate::i18n::normalize_locale);
+                vec![
+                    (t("settings.language.auto"), current.is_none()),
+                    ("中文（简体）".to_string(), normalized == Some("zh-CN")),
+                    ("English".to_string(), normalized == Some("en-US")),
+                ]
+            }
+            SettingsDropdownKind::RightClick => {
+                let current = self.terminal_ui.right_click;
+                [
+                    (RightClickMode::Off, t("settings.terminal.right_click.off")),
+                    (RightClickMode::Menu, t("settings.terminal.right_click.menu")),
+                    (RightClickMode::Paste, t("settings.terminal.right_click.paste")),
+                    (
+                        RightClickMode::Clipboard,
+                        t("settings.terminal.right_click.clipboard"),
+                    ),
+                ]
+                .into_iter()
+                .map(|(mode, label)| (label, current == mode))
+                .collect()
+            }
+        }
+    }
+
+    pub(super) fn toggle_settings_dropdown(
+        &mut self,
+        kind: SettingsDropdownKind,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .settings_ui
+            .dropdown
+            .is_some_and(|open| open.kind == kind)
+        {
+            self.settings_ui.dropdown = None;
+            cx.notify();
+            return;
+        }
+        let options = self.settings_dropdown_options(kind);
+        let highlighted = options
+            .iter()
+            .position(|(_, selected)| *selected)
+            .unwrap_or(0);
+        self.settings_ui.dropdown = Some(SettingsDropdown { kind, highlighted });
+        cx.notify();
+    }
+
+    pub(super) fn move_settings_dropdown_highlight(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(open) = self.settings_ui.dropdown else {
+            return;
+        };
+        if delta == 0 {
+            return;
+        }
+        let len = self.settings_dropdown_options(open.kind).len();
+        if len == 0 {
+            return;
+        }
+        let next = (open.highlighted as i32 + delta).rem_euclid(len as i32) as usize;
+        self.settings_ui.dropdown = Some(SettingsDropdown {
+            kind: open.kind,
+            highlighted: next,
         });
+        cx.notify();
+    }
+
+    pub(super) fn confirm_settings_dropdown_highlight(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.settings_ui.dropdown else {
+            return;
+        };
+        self.apply_settings_dropdown_choice(open.kind, open.highlighted, cx);
+    }
+
+    pub(super) fn apply_settings_dropdown_choice(
+        &mut self,
+        kind: SettingsDropdownKind,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.dropdown = None;
+        match kind {
+            SettingsDropdownKind::Language => match index {
+                0 => self.set_app_locale(None, cx),
+                1 => self.set_app_locale(Some("zh-CN"), cx),
+                _ => self.set_app_locale(Some("en-US"), cx),
+            },
+            SettingsDropdownKind::RightClick => {
+                let mode = match index {
+                    0 => RightClickMode::Off,
+                    1 => RightClickMode::Menu,
+                    2 => RightClickMode::Paste,
+                    _ => RightClickMode::Clipboard,
+                };
+                self.set_terminal_right_click(mode, cx);
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn set_density(&mut self, density: UiDensity, cx: &mut Context<Self>) {
@@ -1320,7 +1422,7 @@ impl GuiApp {
             // Bare modifiers / unsupported keys: keep waiting.
             return true;
         };
-        if combo_in_use(&self.settings.keymap_bindings, &combo) {
+        if combo_conflicts(&self.settings.keymap_bindings, &combo) {
             let msg = t_args(
                 "settings.hotkeys.duplicate",
                 &[("keys", combo.clone())],

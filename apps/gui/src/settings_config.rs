@@ -1708,6 +1708,26 @@ pub fn combo_in_use(bindings: &[(String, String)], combo: &str) -> bool {
     })
 }
 
+/// True when `combo` would shadow another binding: either a custom
+/// `keymap.bindings` entry or a built-in default shown on the Hotkeys page.
+/// The GUI refuses capture with a visible conflict message so the page's
+/// configured/default chips always match what the resolver actually does.
+pub fn combo_conflicts(bindings: &[(String, String)], combo: &str) -> bool {
+    if combo_in_use(bindings, combo) {
+        return true;
+    }
+    let Some(target) = parse_key_combo(combo) else {
+        return false;
+    };
+    HOTKEY_ACTIONS.iter().any(|spec| {
+        spec.default_keys.iter().any(|keys| {
+            parse_key_combo(keys)
+                .map(|default| default == target)
+                .unwrap_or(false)
+        })
+    })
+}
+
 /// Remove one binding entry (first exact match of action + keys).
 pub fn remove_binding(bindings: &mut Vec<(String, String)>, action: &str, keys: &str) -> bool {
     if let Some(idx) = bindings
@@ -2108,6 +2128,12 @@ terminal:
         let bindings = vec![("terminal.copy".to_string(), "Ctrl+Shift+C".to_string())];
         assert!(combo_in_use(&bindings, "shift+ctrl+c"));
         assert!(!combo_in_use(&bindings, "Alt+C"));
+        // Conflicts include built-in defaults so a capture never silently
+        // shadows a default shown on the Hotkeys page.
+        assert!(combo_conflicts(&bindings, "Ctrl+Shift+C"));
+        assert!(combo_conflicts(&bindings, "Ctrl+Shift+P"));
+        assert!(combo_conflicts(&bindings, "F11"));
+        assert!(!combo_conflicts(&bindings, "Ctrl+Alt+Shift+K"));
         assert_eq!(bindings_for_action(&bindings, "terminal.copy"), vec!["Ctrl+Shift+C"]);
         let mut bindings = bindings;
         assert!(remove_binding(&mut bindings, "terminal.copy", "Ctrl+Shift+C"));

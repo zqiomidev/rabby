@@ -365,9 +365,6 @@ settings:
     hotkeys: "快捷键"
     mcp: "MCP"
     plugins: "插件"
-    shell: "Shell"
-    ssh: "SSH"
-    vault: "保险库"
     window: "窗口"
     config_file: "配置文件"
   language:
@@ -375,9 +372,6 @@ settings:
     description: "界面显示语言；切换后立即生效"
     auto: "自动"
   app:
-    section: "应用程序设置"
-    accessibility: "辅助功能"
-    enable_animations: "开启动画效果"
     link_github: "GitHub"
     link_github_desc: "查看源代码与问题追踪"
     link_issues: "报告问题"
@@ -386,7 +380,9 @@ settings:
     link_folder_desc: "在系统文件管理器中打开配置目录"
   appearance:
     font: "字体"
+    font_size: "字号"
     ligatures: "启用连结字"
+    preview: "预览"
     fallback: "备用字体"
     fallback_desc: "首选字体缺失时使用备选字体显示字符（逗号分隔）"
     line_height: "行间距"
@@ -394,16 +390,11 @@ settings:
     font_required: "字体不能为空"
     invalid_size: "字号需在 6–48 之间"
     invalid_line_height: "行间距需在 0.8–2.5 之间"
-  connections:
-    placeholder_title: "配置和连接"
-    placeholder_desc: "配置与连接的管理界面将由配置管理页面提供；可通过顶部选择器连接已有配置，或打开配置文件夹维护 YAML 文件。"
   terminal:
     group:
-      render: "渲染"
       keyboard: "键盘"
       mouse: "鼠标"
       clipboard: "剪贴板"
-    render_note: "当前版本使用内置终端渲染与固定回滚策略，不提供前端切换与 Sixel 选项。"
     scroll_on_input: "输入时滚动"
     scroll_on_input_desc: "在用户输入时，将终端滚动至底部"
     right_click_label: "右键点击"
@@ -432,7 +423,8 @@ settings:
     remove: "移除快捷键"
     default_hint: "内置默认快捷键"
     capture_hint: "请按下快捷键（Esc 取消）"
-    duplicate: "%{keys} 已被其他动作占用"
+    duplicate: "%{keys} 已被占用"
+    no_matches: "没有匹配的快捷键"
     action:
       profile_open: "选择配置"
       session_new_local: "新建本地终端"
@@ -544,22 +536,12 @@ settings:
       error: "错误"
       warning: "警告"
     last_error: "最近错误：%{message}"
-  vault:
-    title: "使用系统密钥库"
-    desc: "密码、口令与 Token 由操作系统密钥库保存，配置中只写入 secret:// 引用；界面不读取、也不显示密钥明文。可使用 CLI 管理密钥。"
   config_sync:
-    title: "不启用云同步"
-    desc: "Dotterm 为本地单用户应用，配置唯一保存在本机 global.yaml，不提供云同步或配置同步主机。"
-  open_connections: "打开配置和连接"
-  shell:
-    title: "Shell 配置"
-    desc: "本地 Shell 通过各终端配置文件的 connection 段配置；全局没有单独的 Shell 选项。"
-  ssh:
-    title: "SSH 配置"
-    desc: "SSH 主机、认证、主机密钥策略、跳板机与端口转发在各配置文件的 connection 段中配置；全局没有单独的 SSH 开关。"
+    title: "配置保存在本机"
+    desc: "当前配置仅保存在本机的 global.yaml，实际同步能力将在后续版本提供；可使用下方按钮打开配置文件夹。"
   window:
     density: "间隔"
-    density_desc: "控制界面元素之间的间隔（app.density）"
+    density_desc: "控制界面导航高度与终端内边距（app.density）"
     density_option:
       compact: "紧凑"
       cozy: "舒适"
@@ -573,6 +555,7 @@ settings:
     restore_layout_desc: "启动时恢复上次布局尺寸；关闭后使用默认布局"
     invalid_ui_size: "界面字号需在 8–32 之间"
   config_file:
+    description: "直接编辑 global.yaml；保存后立即生效并保留注释。"
     save: "保存并应用"
     invalid_syntax: "语法错误"
     show_defaults: "显示默认值"

@@ -754,11 +754,15 @@ mod tests {
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
+        let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
         let config = include_str!("settings_config.rs");
+        let zh = include_str!("../locales/zh-CN.yaml");
+        let en = include_str!("../locales/en-US.yaml");
 
         // Settings shell modules and integration points.
         assert!(app.contains("mod settings;"));
         assert!(app.contains("mod settings_view;"));
+        assert!(app.contains("mod settings_widgets;"));
         assert!(app.contains("settings_ui: settings::SettingsUi"));
         assert!(app.contains("handle_hotkey_capture"));
         assert!(main_panel.contains("render_main"));
@@ -774,7 +778,8 @@ mod tests {
         assert!(topbar.contains("tab-settings"));
         assert!(topbar.contains("close_settings"));
 
-        // Tabby category order + icons.
+        // Tabby category order + icons. Vault / Shell / SSH placeholder pages
+        // were removed; Config sync stays as a real local-folder entry.
         let order = [
             "Application",
             "Appearance",
@@ -785,9 +790,6 @@ mod tests {
             "Hotkeys",
             "Mcp",
             "Plugins",
-            "Shell",
-            "Ssh",
-            "Vault",
             "Window",
             "ConfigFile",
         ];
@@ -800,6 +802,12 @@ mod tests {
             assert!(idx >= last, "navigation order broken at {needle}");
             last = idx;
         }
+        for removed in ["Shell", "Ssh", "Vault"] {
+            assert!(
+                !settings.contains(&format!("SettingsPage::{removed}")),
+                "removed placeholder page still present: {removed}"
+            );
+        }
         for key in [
             "settings.nav.application",
             "settings.nav.appearance",
@@ -810,14 +818,64 @@ mod tests {
             "settings.nav.hotkeys",
             "settings.nav.mcp",
             "settings.nav.plugins",
-            "settings.nav.shell",
-            "settings.nav.ssh",
-            "settings.nav.vault",
             "settings.nav.window",
             "settings.nav.config_file",
         ] {
             assert!(settings.contains(key), "missing nav title key {key}");
         }
+        for removed in [
+            "settings.nav.shell",
+            "settings.nav.ssh",
+            "settings.nav.vault",
+            "render_settings_shell",
+            "render_settings_ssh",
+            "render_settings_vault",
+            "settings.app.enable_animations",
+            "settings-terminal-render",
+            "render_note",
+        ] {
+            assert!(
+                !settings_view.contains(removed),
+                "removed placeholder control/page still rendered: {removed}"
+            );
+        }
+        for removed in ["\n  vault:", "\n  shell:", "\n  ssh:"] {
+            assert!(!zh.contains(removed), "removed zh locale section still present: {removed}");
+            assert!(!en.contains(removed), "removed en locale section still present: {removed}");
+        }
+
+        // Shared Tabby widgets: FormRow grid, TabStrip tabs, anchored
+        // SelectDropdown (attached to trigger bounds, never click coordinates).
+        assert!(settings_widgets.contains("pub(super) struct FormRow"));
+        assert!(settings_widgets.contains("pub(super) fn tab_strip"));
+        assert!(settings_widgets.contains("pub(super) fn select_dropdown"));
+        assert!(settings_widgets.contains("select_dropdown_panel"));
+        assert!(settings_widgets.contains("on_children_prepainted"));
+        assert!(settings_widgets.contains("CONTENT_MAX_WIDTH: f32 = 820.0"));
+        assert!(settings_widgets.contains("CONTROL_WIDTH: f32 = 320.0"));
+        assert!(settings_widgets.contains("WIDE_CONTROL_WIDTH: f32 = 400.0"));
+        assert!(settings_widgets.contains("DROPDOWN_ROW_HEIGHT"));
+        assert!(settings_view.contains("anchored()"));
+        assert!(settings_view.contains("FormRow::new"));
+        assert!(settings_view.contains("tab_strip("));
+        assert!(settings_view.contains("select_dropdown("));
+        assert!(!settings_view.contains("select_button"));
+        assert!(!settings_view.contains("dd.x"));
+        assert!(!settings_view.contains("dd.y"));
+        assert!(settings.contains("SettingsDropdownKind::Language"));
+        assert!(settings.contains("SettingsDropdownKind::RightClick"));
+        assert!(settings.contains("move_settings_dropdown_highlight"));
+        assert!(settings.contains("confirm_settings_dropdown_highlight"));
+        assert!(settings.contains("combo_conflicts"));
+        assert!(config.contains("pub fn combo_conflicts"));
+        assert!(zh.contains("no_matches:"));
+        assert!(en.contains("no_matches:"));
+        assert!(zh.contains("config_file:\n    description:"));
+        assert!(en.contains("config_file:\n    description:"));
+        assert!(zh.contains("font_size:"));
+        assert!(en.contains("font_size:"));
+        assert!(zh.contains("  config_sync:\n    title:"));
+        assert!(en.contains("  config_sync:\n    title:"));
 
         // Core-backed persistence: comment-preserving patches, builtin global
         // materialisation via profile.create, revision conflict handling.
@@ -935,5 +993,147 @@ mod tests {
             assert!(!settings.contains(removed), "settings.rs references removed editor: {removed}");
             assert!(!settings_view.contains(removed), "settings_view.rs references removed editor: {removed}");
         }
+    }
+
+    #[test]
+    fn regular_settings_controls_are_wired_and_inert_ones_removed() {
+        let settings = include_str!("gpu_app/settings.rs");
+        let view = include_str!("gpu_app/settings_view.rs");
+        let config = include_str!("settings_config.rs");
+
+        // Every retained page/control id and the state + Core patch it drives.
+        let wired: &[(&str, &[&str])] = &[
+            (
+                "application/language",
+                &[
+                    "\"settings-language\"",
+                    "SettingsDropdownKind::Language",
+                    "set_app_locale",
+                    "patch_app_locale",
+                ],
+            ),
+            (
+                "application/links",
+                &[
+                    "\"settings-link-github\"",
+                    "\"settings-link-issues\"",
+                    "\"settings-link-folder\"",
+                    "open_external_url",
+                    "open_profiles_folder",
+                ],
+            ),
+            (
+                "appearance/controls",
+                &[
+                    "\"settings-appearance-ligatures\"",
+                    "SettingsField::FontFamily",
+                    "SettingsField::FontSize",
+                    "SettingsField::FontFallback",
+                    "SettingsField::LineHeight",
+                    "set_font_ligatures",
+                    "patch_font_mono",
+                    "patch_font_mono_size",
+                    "patch_font_cjk_fallback",
+                    "patch_font_line_height",
+                ],
+            ),
+            (
+                "terminal/controls",
+                &[
+                    "\"settings-terminal-scroll-on-input\"",
+                    "\"settings-terminal-right-click\"",
+                    "\"settings-terminal-middle-paste\"",
+                    "\"settings-terminal-copy-on-select\"",
+                    "SettingsDropdownKind::RightClick",
+                    "set_terminal_right_click",
+                    "set_terminal_scroll_on_input",
+                    "set_terminal_paste_on_middle_click",
+                    "set_terminal_copy_on_select",
+                ],
+            ),
+            (
+                "colors/controls",
+                &[
+                    "\"settings-color-mode\"",
+                    "\"settings-colors-tab-dark\"",
+                    "\"settings-colors-tab-light\"",
+                    "\"settings-theme-{}",
+                    "set_theme_mode_pref",
+                    "select_color_theme",
+                    "toggle_color_tab",
+                    "SettingsField::ColorSearch",
+                ],
+            ),
+            (
+                "hotkeys/controls",
+                &[
+                    "\"hotkey-add-{}",
+                    "\"hotkey-remove-{}-{}",
+                    "\"hotkey-capture-{}",
+                    "SettingsField::HotkeySearch",
+                    "begin_hotkey_capture",
+                    "remove_hotkey_binding",
+                    "handle_hotkey_capture",
+                    "combo_conflicts",
+                    "patch_keymap_bindings",
+                ],
+            ),
+            (
+                "window/controls",
+                &[
+                    "\"settings-window-density\"",
+                    "\"settings-window-restore-layout\"",
+                    "SettingsField::UiFont",
+                    "SettingsField::UiSize",
+                    "set_density",
+                    "patch_app_density",
+                    "set_restore_layout",
+                    "patch_workspace_restore_layout",
+                    "patch_font_ui",
+                    "patch_font_ui_size",
+                ],
+            ),
+            (
+                "config-file/controls",
+                &[
+                    "\"settings-config-editor\"",
+                    "\"settings-config-defaults\"",
+                    "\"settings-config-save\"",
+                    "\"settings-config-show-defaults\"",
+                    "\"settings-config-open-file\"",
+                    "save_config_text",
+                    "toggle_config_defaults",
+                    "open_global_in_editor",
+                ],
+            ),
+            (
+                "config-sync/controls",
+                &["\"settings-config-sync-folder\"", "render_settings_config_sync"],
+            ),
+        ];
+        for (name, needles) in wired {
+            for needle in *needles {
+                let source = if settings.contains(needle) {
+                    settings
+                } else if view.contains(needle) {
+                    view
+                } else if config.contains(needle) {
+                    config
+                } else {
+                    panic!("{name}: control/wiring missing: {needle}");
+                };
+                let _ = source;
+            }
+        }
+        // Inert animation toggle and its state were removed; interactive
+        // controls never render disabled placeholders or fake switches.
+        assert!(!view.contains("settings-animations"));
+        assert!(!view.contains("enable_animations"));
+        assert!(!settings.contains("set_animations_enabled"));
+        assert!(!settings.contains("reduce_motion"));
+        assert!(!include_str!("gpu_app.rs").contains("reduce_motion"));
+        // Config sync stays reachable and opens the real profiles folder.
+        assert!(view.contains("settings-config-sync-folder"));
+        assert!(view.contains("open_profiles_folder"));
     }
 }

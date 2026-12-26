@@ -3,12 +3,10 @@
 //! intentionally cropped instead of rendered as inert switches.
 
 use std::collections::HashMap;
-use std::rc::Rc;
-
 use gpui::{
-    div, px, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    anchored, deferred, div, point, px, AnyElement, Anchor, ClickEvent, Context, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use dotterm_theme::{ThemeMode, TokenKey};
 
@@ -16,6 +14,7 @@ use super::icons::icon;
 use super::settings::{
     ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
 };
+use super::settings_widgets::*;
 use super::util::{mono_font, tip, to_gpui, Palette};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
@@ -25,16 +24,12 @@ use crate::settings_config::{
 };
 use crate::workspace_config::GuiSettings;
 
-const CONTENT_MAX_WIDTH: f32 = 980.0;
-const CONTROL_WIDTH: f32 = 240.0;
-const WIDE_CONTROL_WIDTH: f32 = 320.0;
 /// Fixed MCP tab geometry: 5 tabs × 104px, 40px strip, 64px form rows.
 /// Keep in sync with `scripts/e2e/gui-e2e/modules/mcp.ps1`.
 const MCP_TAB_WIDTH: f32 = 104.0;
 const MCP_TAB_HEIGHT: f32 = 40.0;
 const MCP_ROW_HEIGHT: f32 = 64.0;
 const MCP_BODY_MIN_HEIGHT: f32 = 332.0;
-
 impl GuiApp {
     pub(super) fn render_settings_view(
         &mut self,
@@ -66,9 +61,6 @@ impl GuiApp {
                 SettingsPage::Hotkeys => self.render_settings_hotkeys(&p, density, cx),
                 SettingsPage::Mcp => self.render_settings_mcp(&p, density, cx),
                 SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
-                SettingsPage::Shell => self.render_settings_shell(&p, density, cx),
-                SettingsPage::Ssh => self.render_settings_ssh(&p, density, cx),
-                SettingsPage::Vault => self.render_settings_vault(&p, density, cx),
                 SettingsPage::Window => self.render_settings_window(&p, density, cx),
                 SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
             };
@@ -86,7 +78,7 @@ impl GuiApp {
                         .flex_col()
                         .w_full()
                         .max_w(px(CONTENT_MAX_WIDTH))
-                        .px(px(30.))
+                        .px(px(CONTENT_PADDING_X))
                         .pt(px(20.))
                         .pb(px(40.))
                         .child(content),
@@ -179,24 +171,31 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let version = env!("CARGO_PKG_VERSION");
-        let repo_url = "https://github.com/dotterm/dotterm";
-        let issues_url = "https://github.com/dotterm/dotterm/issues";
+        let repo_url = env!("CARGO_PKG_REPOSITORY");
+        let issues_url = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
 
-        let logo = div().flex().flex_col().items_start().gap(px(6.)).w(px(300.)).flex_shrink_0()
+        let logo = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(6.))
+            .w(px(240.))
+            .flex_shrink_0()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(62.))
-                    .h(px(62.))
+                    .w(px(58.))
+                    .h(px(58.))
                     .rounded(px(14.))
                     .bg(p.accent)
-                    .child(icon("terminal", 36.0, p.text_inverse)),
+                    .child(icon("terminal", 34.0, p.text_inverse)),
             )
             .child(
                 div()
-                    .text_size(px(30.))
+                    .text_size(px(28.))
+                    .line_height(px(34.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from("Dotterm")),
@@ -204,6 +203,7 @@ impl GuiApp {
             .child(
                 div()
                     .text_size(px(13.))
+                    .line_height(px(18.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(version.to_string())),
             );
@@ -213,7 +213,7 @@ impl GuiApp {
             .flex_col()
             .flex_1()
             .min_w(px(0.))
-            .max_w(px(420.))
+            .max_w(px(400.))
             .child(link_card(
                 p,
                 "settings-link-github",
@@ -249,56 +249,41 @@ impl GuiApp {
                 _ => "中文（简体）".to_string(),
             },
         };
-        let language_select = select_button(
+        let language_open = self
+            .settings_ui
+            .dropdown
+            .is_some_and(|dd| dd.kind == SettingsDropdownKind::Language);
+        let language_select = self.select_dropdown(
             p,
             "settings-language",
             locale_label,
             SettingsDropdownKind::Language,
+            language_open,
+            false,
             cx,
         );
-        let language_row = form_line(
-            p,
-            t("settings.language.title"),
-            Some(t("settings.language.description")),
-            CONTROL_WIDTH,
-            language_select,
-        );
-
-        let animations = !self.reduce_motion;
-        let anim_toggle = toggle_switch(
-            "settings-animations",
-            p,
-            animations,
-            cx,
-            move |this, cx| this.set_animations_enabled(!animations, cx),
-        );
-        let anim_row = form_line(
-            p,
-            t("settings.app.enable_animations"),
-            None,
-            CONTROL_WIDTH,
-            anim_toggle,
-        );
+        let language_row = FormRow::new(t("settings.language.title"))
+            .description(t("settings.language.description"))
+            .width(CONTROL_WIDTH)
+            .control(language_select)
+            .render(p);
 
         div()
             .flex()
             .flex_col()
             .w_full()
+            .child(page_title(&t("settings.nav.application"), p))
             .child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(36.))
+                    .gap(px(32.))
                     .w_full()
+                    .mb(px(16.))
                     .child(logo)
                     .child(links),
             )
-            .child(page_title(&t("settings.app.section"), p))
             .child(language_row)
-            .child(
-                page_title_at(&t("settings.app.accessibility"), p, px(28.)),
-            )
-            .child(anim_row)
             .into_any_element()
     }
 
@@ -309,7 +294,7 @@ impl GuiApp {
     fn render_settings_appearance(
         &mut self,
         p: &Palette,
-        density: UiDensity,
+        _density: UiDensity,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font_input = self.settings_input(SettingsField::FontFamily);
@@ -321,40 +306,24 @@ impl GuiApp {
         let fallback_error = self.settings_field_error("font_fallback");
         let line_error = self.settings_field_error("line_height");
 
-        let mut errors: Vec<AnyElement> = Vec::new();
-        for err in [font_error.clone(), size_error.clone()].into_iter().flatten() {
-            errors.push(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.danger)
-                    .child(SharedString::from(err))
-                    .into_any_element(),
-            );
-        }
-        let font_control = div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(px(4.))
-            .w(px(WIDE_CONTROL_WIDTH))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .w_full()
-                    .child(input_box(p, font_input, WIDE_CONTROL_WIDTH - 92.0, font_error.is_some()))
-                    .child(input_box(p, size_input, 86.0, size_error.is_some())),
-            )
-            .children(errors)
-            .into_any_element();
-        let font_row = form_line(
-            p,
-            t("settings.appearance.font"),
-            None,
-            WIDE_CONTROL_WIDTH,
-            font_control,
-        );
+        let font_row = FormRow::new(t("settings.appearance.font"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                font_input,
+                WIDE_CONTROL_WIDTH,
+                font_error,
+            ))
+            .render(p);
+        let size_row = FormRow::new(t("settings.appearance.font_size"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                size_input,
+                WIDE_CONTROL_WIDTH,
+                size_error,
+            ))
+            .render(p);
 
         let ligatures = self.settings.ligatures;
         let ligature_toggle = toggle_switch(
@@ -364,54 +333,50 @@ impl GuiApp {
             cx,
             move |this, cx| this.set_font_ligatures(!ligatures, cx),
         );
-        let ligature_row = form_line(
-            p,
-            t("settings.appearance.ligatures"),
-            None,
-            CONTROL_WIDTH,
-            ligature_toggle,
-        );
+        let ligature_row = FormRow::new(t("settings.appearance.ligatures"))
+            .control(ligature_toggle)
+            .render(p);
 
-        let preview = render_font_preview(self.settings.clone(), &self.theme, p);
-        let top = div()
-            .flex()
-            .items_start()
-            .gap(px(28.))
-            .w_full()
-            .mb(px(8.))
-            .child(div().flex().flex_col().flex_1().min_w(px(0.)).child(ligature_row))
-            .child(div().w(px(330.)).flex_shrink_0().child(preview));
-
-        let fallback_row = form_line(
-            p,
-            t("settings.appearance.fallback"),
-            Some(t("settings.appearance.fallback_desc")),
-            WIDE_CONTROL_WIDTH,
-            text_input_control(
+        let fallback_row = FormRow::new(t("settings.appearance.fallback"))
+            .description(t("settings.appearance.fallback_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(text_input_control(
                 p,
                 fallback_input,
                 WIDE_CONTROL_WIDTH,
                 fallback_error,
-            ),
-        );
-        let line_row = form_line(
-            p,
-            t("settings.appearance.line_height"),
-            Some(t("settings.appearance.line_height_desc")),
-            WIDE_CONTROL_WIDTH,
-            text_input_control(p, line_height_input, WIDE_CONTROL_WIDTH, line_error),
-        );
+            ))
+            .render(p);
+        let line_row = FormRow::new(t("settings.appearance.line_height"))
+            .description(t("settings.appearance.line_height_desc"))
+            .width(CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                line_height_input,
+                CONTROL_WIDTH,
+                line_error,
+            ))
+            .render(p);
 
-        let _ = density;
+        let preview = render_font_preview(self.settings.clone(), &self.theme, p);
+
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.appearance"), p))
             .child(font_row)
-            .child(top)
+            .child(size_row)
+            .child(ligature_row)
             .child(fallback_row)
             .child(line_row)
+            .child(section_title(&t("settings.appearance.preview"), p))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(560.))
+                    .child(preview),
+            )
             .into_any_element()
     }
 
@@ -433,13 +398,10 @@ impl GuiApp {
             cx,
             move |this, cx| this.set_terminal_scroll_on_input(!scroll, cx),
         );
-        let scroll_row = form_line(
-            p,
-            t("settings.terminal.scroll_on_input"),
-            Some(t("settings.terminal.scroll_on_input_desc")),
-            CONTROL_WIDTH,
-            scroll_toggle,
-        );
+        let scroll_row = FormRow::new(t("settings.terminal.scroll_on_input"))
+            .description(t("settings.terminal.scroll_on_input_desc"))
+            .control(scroll_toggle)
+            .render(p);
 
         let right_click = self.terminal_ui.right_click;
         let right_click_label = match right_click {
@@ -448,20 +410,22 @@ impl GuiApp {
             RightClickMode::Paste => t("settings.terminal.right_click.paste"),
             RightClickMode::Clipboard => t("settings.terminal.right_click.clipboard"),
         };
-        let right_click_select = select_button(
+        let right_click_open = self
+            .settings_ui
+            .dropdown
+            .is_some_and(|dd| dd.kind == SettingsDropdownKind::RightClick);
+        let right_click_select = self.select_dropdown(
             p,
             "settings-terminal-right-click",
             right_click_label,
             SettingsDropdownKind::RightClick,
+            right_click_open,
+            false,
             cx,
         );
-        let right_click_row = form_line(
-            p,
-            t("settings.terminal.right_click_label"),
-            None,
-            CONTROL_WIDTH,
-            right_click_select,
-        );
+        let right_click_row = FormRow::new(t("settings.terminal.right_click_label"))
+            .control(right_click_select)
+            .render(p);
 
         let middle = self.terminal_ui.paste_on_middle_click;
         let middle_toggle = toggle_switch(
@@ -471,13 +435,9 @@ impl GuiApp {
             cx,
             move |this, cx| this.set_terminal_paste_on_middle_click(!middle, cx),
         );
-        let middle_row = form_line(
-            p,
-            t("settings.terminal.paste_on_middle_click"),
-            None,
-            CONTROL_WIDTH,
-            middle_toggle,
-        );
+        let middle_row = FormRow::new(t("settings.terminal.paste_on_middle_click"))
+            .control(middle_toggle)
+            .render(p);
 
         let cos = self.terminal_ui.copy_on_select;
         let cos_toggle = toggle_switch(
@@ -487,27 +447,15 @@ impl GuiApp {
             cx,
             move |this, cx| this.set_terminal_copy_on_select(!cos, cx),
         );
-        let cos_row = form_line(
-            p,
-            t("settings.terminal.copy_on_select"),
-            None,
-            CONTROL_WIDTH,
-            cos_toggle,
-        );
+        let cos_row = FormRow::new(t("settings.terminal.copy_on_select"))
+            .control(cos_toggle)
+            .render(p);
 
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.terminal"), p))
-            .child(section_title(&t("settings.terminal.group.render"), p))
-            .child(
-                div()
-                    .pb(px(6.))
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("settings.terminal.render_note"))),
-            )
             .child(section_title(&t("settings.terminal.group.keyboard"), p))
             .child(scroll_row)
             .child(section_title(&t("settings.terminal.group.mouse"), p))
@@ -564,13 +512,10 @@ impl GuiApp {
                 this.set_theme_mode_pref(mode, cx);
             },
         );
-        let mode_row = form_line(
-            p,
-            t("settings.colors.switch"),
-            None,
-            300.0,
-            mode_control,
-        );
+        let mode_row = FormRow::new(t("settings.colors.switch"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(mode_control)
+            .render(p);
 
         // Current scheme card.
         let current_name = self
@@ -589,7 +534,8 @@ impl GuiApp {
             .flex_col()
             .gap(px(8.))
             .w_full()
-            .max_w(px(560.))
+            .max_w(px(600.))
+            .mb(px(16.))
             .child(
                 div()
                     .flex()
@@ -612,27 +558,28 @@ impl GuiApp {
             .child(current_preview);
 
         let tab = self.settings_ui.color_tab;
-        let tab_strip = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .mt(px(18.))
-            .child(color_tab_button(
-                p,
-                "settings-colors-tab-dark",
-                t("settings.colors.tab.dark"),
-                tab == ColorSchemeTab::Dark,
-                cx,
-                |this, cx| this.toggle_color_tab(ColorSchemeTab::Dark, cx),
-            ))
-            .child(color_tab_button(
-                p,
-                "settings-colors-tab-light",
-                t("settings.colors.tab.light"),
-                tab == ColorSchemeTab::Light,
-                cx,
-                |this, cx| this.toggle_color_tab(ColorSchemeTab::Light, cx),
-            ));
+        let tab_strip = tab_strip(
+            p,
+            vec![
+                TabStripItem {
+                    id: "settings-colors-tab-dark",
+                    label: t("settings.colors.tab.dark"),
+                    active: tab == ColorSchemeTab::Dark,
+                    on_click: Box::new(|this, cx| {
+                        this.toggle_color_tab(ColorSchemeTab::Dark, cx)
+                    }),
+                },
+                TabStripItem {
+                    id: "settings-colors-tab-light",
+                    label: t("settings.colors.tab.light"),
+                    active: tab == ColorSchemeTab::Light,
+                    on_click: Box::new(|this, cx| {
+                        this.toggle_color_tab(ColorSchemeTab::Light, cx)
+                    }),
+                },
+            ],
+            cx,
+        );
 
         let search_entity = self.settings_input(SettingsField::ColorSearch);
         let search_box = search_input_box(p, search_entity);
@@ -686,9 +633,9 @@ impl GuiApp {
                 .flex_col()
                 .gap(px(6.))
                 .w_full()
-                .max_w(px(560.))
-                .p(px(10.))
-                .rounded(px(6.))
+                .max_w(px(600.))
+                .p(px(12.))
+                .rounded(px(8.))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(if selected { p.accent } else { p.border_subtle })
@@ -734,14 +681,13 @@ impl GuiApp {
             .child(mode_row)
             .child(current_card)
             .child(tab_strip)
-            .child(div().w_full().max_w(px(560.)).mt(px(12.)).child(search_box))
+            .child(div().w_full().max_w(px(600.)).mb(px(12.)).child(search_box))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.))
                     .w_full()
-                    .mt(px(14.))
                     .children(rows),
             )
             .into_any_element()
@@ -895,33 +841,35 @@ impl GuiApp {
                         .into_any_element(),
                 );
             }
-            let row = div()
+            let chips_box = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(20.))
-                .min_h(px(42.))
+                .justify_end()
+                .gap(px(6.))
+                .w_full()
+                .children(chips);
+            let row = div()
                 .w_full()
                 .border_b_1()
                 .border_color(p.border_subtle)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(14.))
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(label)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.))
-                        .w(px(360.))
-                        .flex_shrink_0()
-                        .children(chips),
+                    FormRow::new(label)
+                        .width(WIDE_CONTROL_WIDTH)
+                        .control(chips_box)
+                        .render(p),
                 );
             rows.push(row.into_any_element());
+        }
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .py(px(20.))
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.hotkeys.no_matches")))
+                    .into_any_element(),
+            );
         }
 
         div()
@@ -929,11 +877,12 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.hotkeys"), p))
-            .child(div().w_full().max_w(px(640.)).child(search_box))
+            .child(div().w_full().max_w(px(600.)).child(search_box))
             .children(capture_error.map(|message| {
                 div()
                     .mt(px(8.))
                     .text_size(px(13.))
+                    .line_height(px(18.))
                     .text_color(p.danger)
                     .child(SharedString::from(message))
             }))
@@ -1623,27 +1572,6 @@ impl GuiApp {
             .into_any_element()
     }
 
-    fn render_settings_vault(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.vault"), p))
-            .child(info_card(
-                p,
-                "key",
-                t("settings.vault.title"),
-                t("settings.vault.desc"),
-                None,
-            ))
-            .into_any_element()
-    }
-
     fn render_settings_config_sync(
         &mut self,
         p: &Palette,
@@ -1669,82 +1597,6 @@ impl GuiApp {
                 t("settings.config_sync.title"),
                 t("settings.config_sync.desc"),
                 Some(folder_button),
-            ))
-            .into_any_element()
-    }
-
-    fn render_settings_shell(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let connections_button = primary_button(
-            p,
-            "settings-shell-connections",
-            t("settings.open_connections"),
-            "window-restore",
-            true,
-            cx,
-            |this, window, cx| this.open_section(SettingsPage::Connections, window, cx),
-        );
-        let folder_button = secondary_button(
-            p,
-            "settings-shell-folder",
-            t("settings.app.link_folder"),
-            "folder",
-            cx,
-            |this, _window, cx| this.open_profiles_folder(cx),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.shell"), p))
-            .child(info_card(
-                p,
-                "bars",
-                t("settings.shell.title"),
-                t("settings.shell.desc"),
-                Some(div().flex().items_center().gap(px(8.)).child(connections_button).child(folder_button).into_any_element()),
-            ))
-            .into_any_element()
-    }
-
-    fn render_settings_ssh(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let connections_button = primary_button(
-            p,
-            "settings-ssh-connections",
-            t("settings.open_connections"),
-            "window-restore",
-            true,
-            cx,
-            |this, window, cx| this.open_section(SettingsPage::Connections, window, cx),
-        );
-        let folder_button = secondary_button(
-            p,
-            "settings-ssh-folder",
-            t("settings.app.link_folder"),
-            "folder",
-            cx,
-            |this, _window, cx| this.open_profiles_folder(cx),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.ssh"), p))
-            .child(info_card(
-                p,
-                "globe",
-                t("settings.ssh.title"),
-                t("settings.ssh.desc"),
-                Some(div().flex().items_center().gap(px(8.)).child(connections_button).child(folder_button).into_any_element()),
             ))
             .into_any_element()
     }
@@ -1794,39 +1646,45 @@ impl GuiApp {
             move |this, cx| this.set_restore_layout(!restore, cx),
         );
 
+        let density_row = FormRow::new(t("settings.window.density"))
+            .description(t("settings.window.density_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(density_control)
+            .render(p);
+        let ui_font_row = FormRow::new(t("settings.window.ui_font"))
+            .description(t("settings.window.ui_font_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                ui_font_input,
+                WIDE_CONTROL_WIDTH,
+                ui_font_error,
+            ))
+            .render(p);
+        let ui_size_row = FormRow::new(t("settings.window.ui_size"))
+            .description(t("settings.window.ui_size_desc"))
+            .width(CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                ui_size_input,
+                CONTROL_WIDTH,
+                ui_size_error,
+            ))
+            .render(p);
+        let restore_row = FormRow::new(t("settings.window.restore_layout"))
+            .description(t("settings.window.restore_layout_desc"))
+            .control(restore_toggle)
+            .render(p);
+
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.window"), p))
-            .child(form_line(
-                p,
-                t("settings.window.density"),
-                Some(t("settings.window.density_desc")),
-                WIDE_CONTROL_WIDTH,
-                density_control,
-            ))
-            .child(form_line(
-                p,
-                t("settings.window.ui_font"),
-                Some(t("settings.window.ui_font_desc")),
-                WIDE_CONTROL_WIDTH,
-                text_input_control(p, ui_font_input, WIDE_CONTROL_WIDTH, ui_font_error),
-            ))
-            .child(form_line(
-                p,
-                t("settings.window.ui_size"),
-                Some(t("settings.window.ui_size_desc")),
-                WIDE_CONTROL_WIDTH,
-                text_input_control(p, ui_size_input, WIDE_CONTROL_WIDTH, ui_size_error),
-            ))
-            .child(form_line(
-                p,
-                t("settings.window.restore_layout"),
-                Some(t("settings.window.restore_layout_desc")),
-                CONTROL_WIDTH,
-                restore_toggle,
-            ))
+            .child(density_row)
+            .child(ui_font_row)
+            .child(ui_size_row)
+            .child(restore_row)
             .into_any_element()
     }
 
@@ -1972,6 +1830,7 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.config_file"), p))
+            .child(page_description(&t("settings.config_file.description"), p))
             .child(
                 div()
                     .flex()
@@ -1983,14 +1842,29 @@ impl GuiApp {
                 div()
                     .flex()
                     .items_center()
-                    .flex_wrap()
-                    .gap(px(8.))
+                    .justify_between()
+                    .gap(px(12.))
                     .w_full()
                     .mt(px(12.))
-                    .child(save_button)
-                    .child(defaults_button)
-                    .child(open_button)
-                    .children(status),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .min_w(px(0.))
+                            .children(status),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap(px(8.))
+                            .flex_shrink_0()
+                            .child(defaults_button)
+                            .child(open_button)
+                            .child(save_button),
+                    ),
             )
             .child(
                 div()
@@ -2005,7 +1879,7 @@ impl GuiApp {
     }
 
     // ------------------------------------------------------------------
-    // Dropdown overlay (language / right click)
+    // Anchored dropdown overlay (language / right click)
     // ------------------------------------------------------------------
 
     pub(super) fn render_settings_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2015,88 +1889,42 @@ impl GuiApp {
         let dd = self.settings_ui.dropdown?;
         let p = Palette::from_theme(&self.theme);
         let (vw, vh) = self.viewport;
-        let options: Vec<(String, bool)> = match dd.kind {
-            SettingsDropdownKind::Language => {
-                let current = self.settings.locale.as_deref();
-                vec![
-                    (t("settings.language.auto"), current.is_none()),
-                    (
-                        "中文（简体）".to_string(),
-                        current.is_some_and(|l| crate::i18n::normalize_locale(l) == Some("zh-CN")),
-                    ),
-                    (
-                        "English".to_string(),
-                        current.is_some_and(|l| crate::i18n::normalize_locale(l) == Some("en-US")),
-                    ),
-                ]
-            }
-            SettingsDropdownKind::RightClick => {
-                let current = self.terminal_ui.right_click;
-                [
-                    (RightClickMode::Off, t("settings.terminal.right_click.off")),
-                    (RightClickMode::Menu, t("settings.terminal.right_click.menu")),
-                    (RightClickMode::Paste, t("settings.terminal.right_click.paste")),
-                    (
-                        RightClickMode::Clipboard,
-                        t("settings.terminal.right_click.clipboard"),
-                    ),
-                ]
-                .into_iter()
-                .map(|(mode, label)| (label, current == mode))
-                .collect()
-            }
+        let options = self.settings_dropdown_options(dd.kind);
+        let anchor = self
+            .settings_ui
+            .dropdown_anchors
+            .borrow()
+            .get(&dd.kind)
+            .copied();
+        let width = anchor
+            .map(|bounds| f32::from(bounds.size.width))
+            .unwrap_or(CONTROL_WIDTH)
+            .clamp(160.0, 520.0);
+        let panel = self.select_dropdown_panel(&p, dd.kind, width, options, dd.highlighted, cx);
+        let menu = match anchor {
+            Some(target) => deferred(
+                anchored()
+                    .attach(target, Anchor::BottomLeft)
+                    .anchor(Anchor::TopLeft)
+                    .offset(point(px(0.), px(DROPDOWN_OFFSET_Y)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(panel),
+            )
+            .with_priority(10)
+            .into_any_element(),
+            None => deferred(
+                anchored()
+                    .position(point(px(254.), px(120.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(panel),
+            )
+            .with_priority(10)
+            .into_any_element(),
         };
-        let width = 210.0;
-        let row_h = 32.0;
-        let height = options.len() as f32 * row_h + 10.0;
-        let left = dd.x.min(vw - width - 8.0).max(8.0);
-        let top = (dd.y + 4.0).min(vh - height - 8.0).max(8.0);
-        let kind = dd.kind;
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (idx, (label, selected)) in options.into_iter().enumerate() {
-            let row = div()
-                .id(SharedString::from(format!("settings-dropdown-{idx}")))
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_selected(selected)
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(row_h))
-                .px(px(10.))
-                .rounded(px(4.))
-                .text_size(px(13.))
-                .text_color(if selected { p.text_primary } else { p.text_secondary })
-                .cursor_pointer()
-                .hover(|style| style.bg(p.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.settings_ui.dropdown = None;
-                    match kind {
-                        SettingsDropdownKind::Language => match idx {
-                            0 => this.set_app_locale(None, cx),
-                            1 => this.set_app_locale(Some("zh-CN"), cx),
-                            _ => this.set_app_locale(Some("en-US"), cx),
-                        },
-                        SettingsDropdownKind::RightClick => {
-                            let mode = match idx {
-                                0 => RightClickMode::Off,
-                                1 => RightClickMode::Menu,
-                                2 => RightClickMode::Paste,
-                                _ => RightClickMode::Clipboard,
-                            };
-                            this.set_terminal_right_click(mode, cx);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .child(if selected {
-                    icon("check", 13.0, p.accent).into_any_element()
-                } else {
-                    div().w(px(13.)).into_any_element()
-                })
-                .child(SharedString::from(label));
-            rows.push(row.into_any_element());
-        }
+        let close_dropdown = |this: &mut GuiApp, _event: &gpui::MouseDownEvent, _window: &mut Window, cx: &mut Context<GuiApp>| {
+            this.settings_ui.dropdown = None;
+            cx.notify();
+        };
         Some(
             div()
                 .id("settings-dropdown-backdrop")
@@ -2105,31 +1933,9 @@ impl GuiApp {
                 .top(px(0.))
                 .w(px(vw))
                 .h(px(vh))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.settings_ui.dropdown = None;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .id("settings-dropdown")
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(width))
-                        .p(px(5.))
-                        .flex()
-                        .flex_col()
-                        .rounded(px(6.))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .children(rows),
-                )
+                .on_mouse_down(MouseButton::Left, cx.listener(close_dropdown))
+                .on_mouse_down(MouseButton::Right, cx.listener(close_dropdown))
+                .child(menu)
                 .into_any_element(),
         )
     }
@@ -2191,507 +1997,6 @@ fn plugin_contributions_summary(
     }
     parts
 }
-
-fn page_title(text: &str, p: &Palette) -> Div {
-    div()
-        .mb(px(16.))
-        .text_size(px(24.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(SharedString::from(text.to_string()))
-}
-
-fn page_title_at(text: &str, p: &Palette, mt: gpui::Pixels) -> Div {
-    div()
-        .mt(mt)
-        .mb(px(14.))
-        .text_size(px(24.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(SharedString::from(text.to_string()))
-}
-
-fn section_title(text: &str, p: &Palette) -> Div {
-    div()
-        .mt(px(20.))
-        .mb(px(8.))
-        .text_size(px(19.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(SharedString::from(text.to_string()))
-}
-
-fn form_line(
-    p: &Palette,
-    title: String,
-    description: Option<String>,
-    control_width: f32,
-    control: AnyElement,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(24.))
-        .w_full()
-        .min_h(px(50.))
-        .py(px(8.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .flex_1()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(title)),
-                )
-                .children(description.map(|desc| {
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(desc))
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .w(px(control_width))
-                .flex_shrink_0()
-                .child(control),
-        )
-        .into_any_element()
-}
-
-fn input_box(
-    p: &Palette,
-    entity: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
-    width: f32,
-    invalid: bool,
-) -> AnyElement {
-    div()
-        .w(px(width))
-        .h(px(34.))
-        .flex()
-        .items_center()
-        .px(px(10.))
-        .rounded(px(4.))
-        .bg(p.bg_surface)
-        .border_1()
-        .border_color(if invalid { p.danger } else { p.border_default })
-        .text_size(px(13.))
-        .text_color(p.text_primary)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .children(entity.map(|input| super::util::input_widget(&input))),
-        )
-        .into_any_element()
-}
-
-fn text_input_control(
-    p: &Palette,
-    entity: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
-    width: f32,
-    error: Option<String>,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(px(4.))
-        .child(input_box(p, entity, width, error.is_some()))
-        .children(error.map(|msg| {
-            div()
-                .text_size(px(13.))
-                .text_color(p.danger)
-                .child(SharedString::from(msg))
-        }))
-        .into_any_element()
-}
-
-fn search_input_box(
-    p: &Palette,
-    entity: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .w_full()
-        .h(px(38.))
-        .px(px(10.))
-        .rounded(px(4.))
-        .bg(p.bg_surface)
-        .border_1()
-        .border_color(p.border_default)
-        .child(icon("search", 16.0, p.text_secondary))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(px(13.))
-                .text_color(p.text_primary)
-                .children(entity.map(|input| super::util::input_widget(&input))),
-        )
-        .into_any_element()
-}
-
-fn toggle_switch(
-    id: impl Into<SharedString>,
-    p: &Palette,
-    checked: bool,
-    cx: &mut Context<GuiApp>,
-    on_toggle: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    let knob = if checked {
-        div()
-            .absolute()
-            .right(px(3.))
-            .top(px(2.))
-            .w(px(14.))
-            .h(px(14.))
-            .rounded_full()
-            .bg(p.text_inverse)
-    } else {
-        div()
-            .absolute()
-            .left(px(3.))
-            .top(px(2.))
-            .w(px(14.))
-            .h(px(14.))
-            .rounded_full()
-            .bg(p.text_secondary)
-    };
-    div()
-        .id(id.into())
-        .role(Role::Button)
-        .aria_selected(checked)
-        .relative()
-        .flex()
-        .items_center()
-        .w(px(38.))
-        .h(px(20.))
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(if checked { p.accent } else { p.bg_active })
-        .border_1()
-        .border_color(if checked { p.accent } else { p.border_default })
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_toggle(this, cx)))
-        .child(knob)
-        .into_any_element()
-}
-
-fn segmented_control(
-    p: &Palette,
-    id_prefix: &'static str,
-    options: Vec<(String, bool)>,
-    cx: &mut Context<GuiApp>,
-    on_select: impl Fn(&mut GuiApp, usize, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    let on_select = Rc::new(on_select);
-    let mut children: Vec<AnyElement> = Vec::new();
-    for (idx, (label, selected)) in options.into_iter().enumerate() {
-        let cb = Rc::clone(&on_select);
-        children.push(
-            div()
-                .id(SharedString::from(format!("{id_prefix}-{idx}")))
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_selected(selected)
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(32.))
-                .px(px(12.))
-                .text_size(px(13.))
-                .text_color(if selected { p.text_primary } else { p.text_secondary })
-                .bg(if selected { p.bg_active } else { p.bg_surface })
-                .border_1()
-                .border_color(if selected { p.border_strong } else { p.border_subtle })
-                .cursor_pointer()
-                .hover(|style| style.bg(p.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    cb(this, idx, cx);
-                }))
-                .child(SharedString::from(label))
-                .into_any_element(),
-        );
-    }
-    div()
-        .flex()
-        .items_center()
-        .rounded(px(4.))
-        .overflow_hidden()
-        .children(children)
-        .into_any_element()
-}
-
-fn select_button(
-    p: &Palette,
-    id: &'static str,
-    label: String,
-    kind: SettingsDropdownKind,
-    cx: &mut Context<GuiApp>,
-) -> AnyElement {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .w_full()
-        .h(px(34.))
-        .px(px(10.))
-        .rounded(px(4.))
-        .bg(p.bg_surface)
-        .border_1()
-        .border_color(p.border_default)
-        .cursor_pointer()
-        .text_size(px(13.))
-        .text_color(p.text_primary)
-        .hover(|style| style.border_color(p.border_strong))
-        .on_click(cx.listener(move |this, ev: &ClickEvent, _window, cx| {
-            let pos = ev.position();
-            this.settings_ui.dropdown = Some(super::settings::SettingsDropdown {
-                kind,
-                x: f32::from(pos.x),
-                y: f32::from(pos.y),
-            });
-            cx.notify();
-        }))
-        .child(SharedString::from(label))
-        .child(icon("chevron-down", 14.0, p.text_secondary))
-        .into_any_element()
-}
-
-fn primary_button(
-    p: &Palette,
-    id: &'static str,
-    label: String,
-    icon_name: &'static str,
-    enabled: bool,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(32.))
-        .px(px(14.))
-        .rounded(px(6.))
-        .bg(if enabled { p.accent } else { p.bg_active })
-        .text_size(px(13.))
-        .text_color(if enabled { p.text_inverse } else { p.text_muted })
-        .cursor_pointer()
-        .hover(|style| style.opacity(if enabled { 0.92 } else { 1.0 }))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            if enabled {
-                on_click(this, window, cx);
-            }
-        }))
-        .child(icon(icon_name, 14.0, if enabled { p.text_inverse } else { p.text_muted }))
-        .child(SharedString::from(label))
-        .into_any_element()
-}
-
-fn secondary_button(
-    p: &Palette,
-    id: &'static str,
-    label: String,
-    icon_name: &'static str,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(32.))
-        .px(px(12.))
-        .rounded(px(6.))
-        .bg(p.bg_surface)
-        .border_1()
-        .border_color(p.border_default)
-        .text_size(px(13.))
-        .text_color(p.text_primary)
-        .cursor_pointer()
-        .hover(|style| style.bg(p.bg_hover))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| on_click(this, window, cx)))
-        .child(icon(icon_name, 14.0, p.text_secondary))
-        .child(SharedString::from(label))
-        .into_any_element()
-}
-
-fn link_card(
-    p: &Palette,
-    id: &'static str,
-    icon_name: &'static str,
-    title: String,
-    description: String,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(title.clone())
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .w_full()
-        .h(px(54.))
-        .px(px(10.))
-        .rounded(px(4.))
-        .cursor_pointer()
-        .hover(|style| style.bg(p.bg_hover))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(20.))
-                .child(icon(icon_name, 17.0, p.text_secondary)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .flex_1()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(title)),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(description)),
-                ),
-        )
-        .into_any_element()
-}
-
-fn info_card(
-    p: &Palette,
-    icon_name: &'static str,
-    title: String,
-    description: String,
-    action: Option<AnyElement>,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(10.))
-        .w_full()
-        .py(px(36.))
-        .px(px(24.))
-        .rounded(px(8.))
-        .bg(p.bg_surface)
-        .border_1()
-        .border_color(p.border_subtle)
-        .child(icon(icon_name, 38.0, p.text_secondary))
-        .child(
-            div()
-                .text_size(px(18.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child(SharedString::from(title)),
-        )
-        .child(
-            div()
-                .max_w(px(520.))
-                .text_size(px(13.))
-                .text_color(p.text_muted)
-                .child(SharedString::from(description)),
-        )
-        .children(action.map(|el| div().mt(px(6.)).child(el)))
-        .into_any_element()
-}
-
-fn color_tab_button(
-    p: &Palette,
-    id: &'static str,
-    label: String,
-    active: bool,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(active)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(6.))
-        .px(px(12.))
-        .pt(px(6.))
-        .cursor_pointer()
-        .text_size(px(14.))
-        .text_color(if active { p.text_primary } else { p.text_secondary })
-        .hover(|style| style.text_color(p.text_primary))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
-        .child(SharedString::from(label))
-        .child(
-            div()
-                .w_full()
-                .h(px(2.))
-                .bg(if active { p.accent } else { p.bg_canvas }),
-        )
-        .into_any_element()
-}
-
-fn render_save_status(
-    p: &Palette,
-    status: SaveStatus,
-    error: Option<&str>,
-) -> Option<AnyElement> {
-    let (text, color) = match status {
-        SaveStatus::Idle => return None,
-        SaveStatus::Dirty => (t("settings.status.unsaved"), p.text_muted),
-        SaveStatus::Saving => (t("settings.status.saving"), p.text_secondary),
-        SaveStatus::Saved => (t("settings.status.saved"), p.success),
-        SaveStatus::Error => (
-            error
-                .map(str::to_string)
-                .unwrap_or_else(|| t("settings.status.error")),
-            p.danger,
-        ),
-    };
-    Some(
-        div()
-            .text_size(px(13.))
-            .text_color(color)
-            .child(SharedString::from(text))
-            .into_any_element(),
-    )
-}
-
 fn mcp_issue_message(issue: &McpIssue) -> String {
     let key = format!("settings.mcp.error.{}", issue.code);
     if issue.detail.is_empty() {

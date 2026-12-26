@@ -15,6 +15,7 @@ mod profile_icons;
 mod quick_connect;
 mod settings;
 mod settings_view;
+mod settings_widgets;
 mod status_bar;
 mod term_menu;
 mod topbar;
@@ -292,8 +293,6 @@ pub struct GuiApp {
     pub(super) theme_mode: ThemeModePref,
     /// Whether the OS currently reports a dark appearance (`auto` mode).
     pub(super) system_dark: bool,
-    /// `app.reduce_motion` (inverse of the "enable animations" toggle).
-    pub(super) reduce_motion: bool,
     /// `app.density` (UI spacing preset).
     pub(super) density: UiDensity,
     /// GUI-consumed `terminal.*` defaults (copy on select, right click, ...).
@@ -434,7 +433,6 @@ impl GuiApp {
             theme_light: None,
             theme_mode: ThemeModePref::Unset,
             system_dark: true,
-            reduce_motion: false,
             density: UiDensity::Compact,
             terminal_ui: TerminalUiSettings::default(),
             keymap_bindings: KeymapBindings::default(),
@@ -988,11 +986,32 @@ impl GuiApp {
                 cx.stop_propagation();
                 return;
             }
-            if key == "escape" && self.settings_ui.dropdown.is_some() {
-                self.settings_ui.dropdown = None;
-                cx.stop_propagation();
-                cx.notify();
-                return;
+            // Anchored select dropdown owns Up/Down/Enter/Esc while open.
+            if self.settings_ui.dropdown.is_some() {
+                match key.as_str() {
+                    "escape" => {
+                        self.settings_ui.dropdown = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    "up" if !mods.ctrl && !mods.alt && !mods.shift => {
+                        self.move_settings_dropdown_highlight(-1, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    "down" if !mods.ctrl && !mods.alt && !mods.shift => {
+                        self.move_settings_dropdown_highlight(1, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    "enter" if !mods.ctrl && !mods.alt && !mods.shift => {
+                        self.confirm_settings_dropdown_highlight(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    _ => {}
+                }
             }
             if key == "escape" {
                 self.close_settings(window, cx);
@@ -4135,7 +4154,6 @@ impl GuiApp {
             let extra: ExtraSettings = parse_extra_settings(&doc.content);
             self.theme_light = extra.theme_light;
             self.theme_mode = extra.theme_mode;
-            self.reduce_motion = extra.reduce_motion;
             self.density = extra.density;
             self.terminal_ui = extra.terminal;
             self.base_theme_id = parsed

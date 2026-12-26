@@ -365,9 +365,6 @@ settings:
     hotkeys: "Hotkeys"
     mcp: "MCP"
     plugins: "Plugins"
-    shell: "Shell"
-    ssh: "SSH"
-    vault: "Vault"
     window: "Window"
     config_file: "Config file"
   language:
@@ -375,9 +372,6 @@ settings:
     description: "Interface language; applies immediately"
     auto: "Automatic"
   app:
-    section: "Application settings"
-    accessibility: "Accessibility"
-    enable_animations: "Enable animations"
     link_github: "GitHub"
     link_github_desc: "View source code and issue tracker"
     link_issues: "Report a problem"
@@ -386,7 +380,9 @@ settings:
     link_folder_desc: "Open the configuration directory in the file manager"
   appearance:
     font: "Font"
+    font_size: "Font size"
     ligatures: "Enable font ligatures"
+    preview: "Preview"
     fallback: "Fallback font"
     fallback_desc: "Fonts used when the primary font lacks a glyph (comma separated)"
     line_height: "Line height"
@@ -394,16 +390,11 @@ settings:
     font_required: "Font is required"
     invalid_size: "Font size must be between 6 and 48"
     invalid_line_height: "Line height must be between 0.8 and 2.5"
-  connections:
-    placeholder_title: "Connections"
-    placeholder_desc: "The connection management page will be provided here; use the top selector to connect existing configurations or open the config folder to manage YAML files."
   terminal:
     group:
-      render: "Rendering"
       keyboard: "Keyboard"
       mouse: "Mouse"
       clipboard: "Clipboard"
-    render_note: "This build uses the built-in terminal renderer and fixed scrollback policy; frontend switching and Sixel are not offered."
     scroll_on_input: "Scroll on input"
     scroll_on_input_desc: "Scroll the terminal to the bottom on user input"
     right_click_label: "Right click"
@@ -432,7 +423,8 @@ settings:
     remove: "Remove hotkey"
     default_hint: "Built-in default hotkey"
     capture_hint: "Press a hotkey (Esc to cancel)"
-    duplicate: "%{keys} is already bound to another action"
+    duplicate: "%{keys} is already in use"
+    no_matches: "No matching hotkeys"
     action:
       profile_open: "Select config"
       session_new_local: "New local terminal"
@@ -544,22 +536,12 @@ settings:
       error: "Error"
       warning: "Warning"
     last_error: "Last error: %{message}"
-  vault:
-    title: "Uses the system keychain"
-    desc: "Passwords, passphrases and tokens are stored in the OS keychain and only secret:// references are written to config; the UI never reads or displays secret values. Use the CLI to manage secrets."
   config_sync:
-    title: "Cloud sync is not enabled"
-    desc: "Dotterm is a local single-user app; configuration lives only in the local global.yaml and no sync host is provided."
-  open_connections: "Open connections"
-  shell:
-    title: "Shell configuration"
-    desc: "Local shells are configured per terminal configuration (connection.type: local); there is no separate global Shell option."
-  ssh:
-    title: "SSH configuration"
-    desc: "SSH host, auth, host-key policy, jump hosts and forwards are configured in each configuration's connection section; there is no separate global SSH switch."
+    title: "Config lives on this device"
+    desc: "Configuration is stored only in the local global.yaml; real sync support will come later. Use the button below to open the config folder."
   window:
     density: "Spaciness"
-    density_desc: "Controls the amount of space between elements (app.density)"
+    density_desc: "Controls settings navigation height and terminal padding (app.density)"
     density_option:
       compact: "Compact"
       cozy: "Cozy"
@@ -573,6 +555,7 @@ settings:
     restore_layout_desc: "Restore the saved layout geometry on startup; disabled uses defaults"
     invalid_ui_size: "UI font size must be between 8 and 32"
   config_file:
+    description: "Edit global.yaml directly; saving applies immediately and preserves comments."
     save: "Save and apply"
     invalid_syntax: "Invalid syntax"
     show_defaults: "Show defaults"
