@@ -1,5 +1,5 @@
 ---
-id: 0005-ssh-known-hosts-and-auth
+id: 05-ssh-known-hosts-and-auth
 title: "SSH known_hosts 与认证策略"
 summary: "SSH 主机密钥校验、认证方式、ProxyJump 与转发策略"
 type: adr
@@ -8,8 +8,7 @@ updated: 2026-12-26
 related: [05-terminal-adapters, 03-profile-spec]
 ---
 
-# ADR-0005：SSH known_hosts 与认证策略
-
+# ADR-05：SSH known_hosts 与认证策略
 
 ## 背景
 
@@ -26,7 +25,7 @@ SSH 适配器需兼容 OpenSSH 生态并防止中间人攻击；认证凭据不�
 ## 后果
 
 - 安全默认严格，首次连接需用户确认或显式 `accept-new`。
-- 未在实机验证的项（Windows agent、真实 TTY 交互、多因子 OTP、hashed/revoked/cert-authority 真实夹具）必须列为待验证，不伪造结果（见 ADR-0011）。
+- 未在实机验证的项（Windows agent、真实 TTY 交互、多因子 OTP、hashed/revoked/cert-authority 真实夹具）必须列为待验证，不伪造结果（见 ADR-11）。
 
 ## 验证
 

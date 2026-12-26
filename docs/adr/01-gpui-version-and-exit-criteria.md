@@ -1,5 +1,5 @@
 ---
-id: 0001-gpui-version-and-exit-criteria
+id: 01-gpui-version-and-exit-criteria
 title: "GPUI / GPUI Kit 版本与 GUI 后端退出条件"
 summary: "固定 GPUI 与 gpui-kit 版本，明确 GUI 后端退出条件与验证门槛"
 type: adr
@@ -9,8 +9,7 @@ updated: 2026-12-26
 related: [02-architecture]
 ---
 
-# ADR-0001：GPUI / GPUI Kit 版本与 GUI 后端退出条件
-
+# ADR-01：GPUI / GPUI Kit 版本与 GUI 后端退出条件
 
 ## 背景
 

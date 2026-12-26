@@ -1,5 +1,5 @@
 ---
-id: 0003-ipc-protocol-and-versioning
+id: 03-ipc-protocol-and-versioning
 title: "IPC 协议与版本策略"
 summary: "同用户长度前缀 JSON IPC 协议、版本协商与事件流策略"
 type: adr
@@ -8,8 +8,7 @@ updated: 2026-12-26
 related: [02-architecture]
 ---
 
-# ADR-0003：IPC 协议与版本策略
-
+# ADR-03：IPC 协议与版本策略
 
 ## 背景
 

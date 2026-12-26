@@ -1,5 +1,5 @@
 ---
-id: 0009-license-and-third-party-policy
+id: 09-license-and-third-party-policy
 title: "应用许可证与第三方代码政策"
 summary: "Apache-2.0 许可证与第三方代码/资产政策"
 type: adr
@@ -8,8 +8,7 @@ updated: 2026-12-26
 related: [02-architecture, 09-naming-and-packaging]
 ---
 
-# ADR-0009：应用许可证与第三方代码政策
-
+# ADR-09：应用许可证与第三方代码政策
 
 ## 背景
 

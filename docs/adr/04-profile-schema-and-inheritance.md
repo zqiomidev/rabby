@@ -1,5 +1,5 @@
 ---
-id: 0004-profile-schema-and-inheritance
+id: 04-profile-schema-and-inheritance
 title: "Profile Schema 与继承语义"
 summary: "YAML-only Profile Schema、继承合并与结构校验语义"
 type: adr
@@ -8,8 +8,7 @@ updated: 2026-12-26
 related: [03-profile-spec, 04-config-system]
 ---
 
-# ADR-0004：Profile Schema 与继承语义
-
+# ADR-04：Profile Schema 与继承语义
 
 ## 背景
 

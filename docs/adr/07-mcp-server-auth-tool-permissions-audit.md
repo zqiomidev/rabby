@@ -1,5 +1,5 @@
 ---
-id: 0007-mcp-server-auth-tool-permissions-audit
+id: 07-mcp-server-auth-tool-permissions-audit
 title: "MCP Server 认证、工具权限与审计"
 summary: "MCP Server 认证、工具权限、审计与 Core 内嵌 HTTP 安全配置"
 type: adr
@@ -9,13 +9,13 @@ updated: 2026-12-26
 related: [06-mcp-server]
 ---
 
-# ADR-0007：MCP Server 认证、工具权限与审计
-
-- 修订（2026-12-25，用户新决策）：允许 Core 在 `global.mcp_server.http.auto_start: true`（默认 false）时**进程内嵌**运行 Streamable HTTP 监听，复用 `crates/mcp-server` 共享库并通过本地 IPC 自连保持 `source=mcp` 与单一操作层；新增 IP/CIDR allow/deny、可信代理、Host/Origin、请求体/并发/超时/限速等 `global.yaml` 可配置安全项，鉴权/权限/审计与脱敏原则不变；stdio 由 `dotterm mcp` 提供（2026-12-26 起独立 MCP 可执行程序已移除，HTTP 仅由 Core 内嵌提供）。当前契约以 `06-mcp-server.md` §4 与 `03-profile-spec.md` §12.1 为准。
+# ADR-07：MCP Server 认证、工具权限与审计
 
 ## 背景
 
 产品对外只做 **MCP Server**（供外部 Agent 驱动终端），不做 MCP Client。MCP Server 是独立进程，本质是 Core 的薄客户端；若被未授权访问或工具权限配置错误，可能造成任意命令执行或密钥泄露。
+
+修订（2026-12-25，用户新决策）：允许 Core 在 `global.mcp_server.http.auto_start: true`（默认 false）时**进程内嵌**运行 Streamable HTTP 监听，复用 `crates/mcp-server` 共享库并通过本地 IPC 自连保持 `source=mcp` 与单一操作层；新增 IP/CIDR allow/deny、可信代理、Host/Origin、请求体/并发/超时/限速等 `global.yaml` 可配置安全项，鉴权/权限/审计与脱敏原则不变；stdio 由 `dotterm mcp` 提供（2026-12-26 起独立 MCP 可执行程序已移除，HTTP 仅由 Core 内嵌提供）。当前契约以 `06-mcp-server.md` §4 与 `03-profile-spec.md` §12.1 为准。
 
 ## 决策
 

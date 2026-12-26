@@ -1,5 +1,5 @@
 ---
-id: 0011-real-device-test-matrix
+id: 11-real-device-test-matrix
 title: "真实设备与真实服务器测试矩阵（限制说明）"
 summary: "真实设备与真实服务器测试矩阵的分档记录与限制说明"
 type: adr
@@ -9,8 +9,7 @@ updated: 2026-12-26
 related: [05-terminal-adapters]
 ---
 
-# ADR-0011：真实设备与真实服务器测试矩阵（限制说明）
-
+# ADR-11：真实设备与真实服务器测试矩阵（限制说明）
 
 ## 背景
 
@@ -18,7 +17,9 @@ related: [05-terminal-adapters]
 
 ## 决策
 
-测试结果按“已实测 / 部分实测 / 未实测（受限）”三档记录，未实测项不得写成通过；CI 与本地脚本只运行环境可用的部分，真实设备验证以报告与脚本输出为准。
+1. 测试结果按“已实测 / 部分实测 / 未实测（受限）”三档记录，未实测项不得写成通过；CI 与本地脚本只运行环境可用的部分，真实设备验证以报告与脚本输出为准。
+
+当前测试矩阵：
 
 | 适配器 | 已实测（真实环境） | 部分/夹具实测 | 未实测（受限原因） |
 | --- | --- | --- | --- |
@@ -33,7 +34,7 @@ related: [05-terminal-adapters]
 - `docs/PROGRESS.md` 中 Serial 真机、Telnet 真实设备矩阵保持未勾选，直到有硬件/设备环境验证。
 - 任何新增“已实测”项需附脚本或可复现命令与输出摘要（如 `scripts/perf/README.md`）。
 
-## 复现命令
+## 验证
 
 - WSL：`cargo build -p dotterm-core -p dotterm-cli && bash scripts/runtime/run-wsl-e2e.sh`
 - Windows 生命周期：`bash scripts/runtime/run-windows-lifecycle.sh`

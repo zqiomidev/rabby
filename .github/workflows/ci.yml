@@ -6,7 +6,7 @@ name: CI
 #       * Windows：`cargo check -p dotterm-gui` 为强制项（当前主要开发/验证平台）
 #       * Linux / macOS：`cargo check -p dotterm-gui` 为 best-effort（continue-on-error），
 #         因为 GPUI 平台后端/系统图形依赖尚未在 CI 环境验证，不阻塞 Core/CLI 线；
-#         GUI 三平台实机验收仍按 ADR-0001 在阶段 0 单独跟踪。
+#         GUI 三平台实机验收仍按 ADR-01 在阶段 0 单独跟踪。
 #   - 真实环境测试（WSL e2e、Windows 生命周期、SSH 压测、性能）依赖本机 WSL/桌面环境，
 #     不进托管 runner：本地执行 scripts/runtime/run-wsl-e2e.sh、
 #     scripts/runtime/run-windows-lifecycle.sh、scripts/runtime/run-ssh-stress.sh、

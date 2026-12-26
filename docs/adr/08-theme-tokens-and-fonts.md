@@ -1,5 +1,5 @@
 ---
-id: 0008-theme-tokens-and-fonts
+id: 08-theme-tokens-and-fonts
 title: "主题 Token 与字体分发"
 summary: "主题 Token 分组、内置主题与字体分发策略"
 type: adr
@@ -8,8 +8,7 @@ updated: 2026-12-26
 related: [07-theme-design]
 ---
 
-# ADR-0008：主题 Token 与字体分发
-
+# ADR-08：主题 Token 与字体分发
 
 ## 背景
 
@@ -21,7 +20,7 @@ related: [07-theme-design]
 2. 主题解析在 `crates/theme` 完成，GUI 只做 token → GPUI 颜色/样式的映射；切换主题不重启 Core 或 GUI。
 3. 字体：UI 英文首选 Inter、终端首选 JetBrains Mono（均为 SIL OFL），中文使用系统 fallback（PingFang SC / Microsoft YaHei / Noto Sans CJK SC）不随应用分发；图标使用 Lucide（ISC）或其内置几何图标。
 4. 字体配置来自 `global.yaml` 的 `app.font`（`ui`/`mono`/`cjk_fallback`/字号/行高/连字）；缺失字体按回退链解析。
-5. 若随应用分发 OFL 字体，必须附带许可证文件（见 ADR-0009）。
+5. 若随应用分发 OFL 字体，必须附带许可证文件（见 ADR-09）。
 
 ## 后果
 

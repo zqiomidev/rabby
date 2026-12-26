@@ -25,7 +25,7 @@ PT_PERF_SSH=1 bash scripts/perf/run-perf.sh
 | 4 | Core 关闭客户端收到事件 | ≤ 3 s | 真实 Core + `cli session stream` 后台客户端；Ctrl+Break 优雅退出后测量客户端进程退出（含 PowerShell helper 启动开销，属保守上界） |
 | 5 | 10 个 SSH 会话并发 | Core 内存稳定、吞吐正常 | 复用 `scripts/runtime/run-ssh-stress.sh`（不改动）；`PT_PERF_SSH=1` 时由本脚本调用，或单独运行查看其吞吐/RSS/latency 摘要 |
 
-GUI 渲染帧率（100k 行 ≥ 60fps、p95 ≤ 16ms）和 GUI 重连 1s 不在本脚本内：依赖 GUI 实机环境，按 ADR-0001/`docs/PROGRESS.md` 单独验收。
+GUI 渲染帧率（100k 行 ≥ 60fps、p95 ≤ 16ms）和 GUI 重连 1s 不在本脚本内：依赖 GUI 实机环境，按 ADR-01/`docs/PROGRESS.md` 单独验收。
 
 ## 实测结果（2026-12-23，Windows 11 x64，rustc 1.98.1，debug 构建，WSL2 Ubuntu-24.04）
 
@@ -70,7 +70,7 @@ SSH STRESS CHECKS PASSED
 
 ## 真实设备/环境限制
 
-见 `docs/adr/0011-real-device-test-matrix.md`：Serial 无真实硬件、Telnet 仅本机 `inetutils-telnetd` + fixture、SSH agent/Pageant/真实 TTY/2FA 受限、GUI 帧率需实机；本脚本不覆盖这些项。
+见 `docs/adr/11-real-device-test-matrix.md`：Serial 无真实硬件、Telnet 仅本机 `inetutils-telnetd` + fixture、SSH agent/Pageant/真实 TTY/2FA 受限、GUI 帧率需实机；本脚本不覆盖这些项。
 
 ---
 

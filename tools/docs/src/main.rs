@@ -53,6 +53,7 @@ struct Doc {
     rel: String,
     filename: String,
     meta: Meta,
+    body_headings: Vec<String>,
     is_adr: bool,
     number: Option<String>,
 }
@@ -243,15 +244,19 @@ fn load_doc(docs_dir: &Path, path: &Path, is_adr: bool, docs: &mut Vec<Doc>, err
         }
     };
     match parse_front_matter(&content) {
-        Ok(meta) => {
+        Ok((meta, body)) => {
             let number = number_prefix(&filename);
-            docs.push(Doc { rel, filename, meta, is_adr, number });
+            let body_headings = body
+                .lines()
+                .filter_map(|line| line.strip_prefix("## ").map(|h| h.trim().to_string()))
+                .collect();
+            docs.push(Doc { rel, filename, meta, body_headings, is_adr, number });
         }
         Err(err) => errors.push(format!("{rel}: {err}")),
     }
 }
 
-fn parse_front_matter(content: &str) -> Result<Meta, String> {
+fn parse_front_matter(content: &str) -> Result<(Meta, String), String> {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut lines = content.lines();
     if lines.next().map(str::trim) != Some("---") {
@@ -270,7 +275,14 @@ fn parse_front_matter(content: &str) -> Result<Meta, String> {
     if !closed {
         return Err("unterminated YAML front matter (missing closing `---`)".into());
     }
-    serde_yaml::from_str::<Meta>(&header).map_err(|e| format!("invalid front matter: {e}"))
+    let meta = serde_yaml::from_str::<Meta>(&header)
+        .map_err(|e| format!("invalid front matter: {e}"))?;
+    let mut body = String::new();
+    for line in lines {
+        body.push_str(line);
+        body.push('\n');
+    }
+    Ok((meta, body))
 }
 
 fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<String>) {
@@ -338,10 +350,17 @@ fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<Stri
                 ));
             }
             match &doc.number {
-                Some(number) if number.len() == 4 && doc.filename.starts_with(&format!("{number}-")) => {}
+                Some(number) if number.len() == 2 && doc.filename.starts_with(&format!("{number}-")) => {}
                 _ => errors.push(format!(
-                    "{rel}: ADR filename must be NNNN-kebab-case.md (0001-...)"
+                    "{rel}: ADR filename must be NN-kebab-case.md (01-...)"
                 )),
+            }
+            let expected = ["背景", "决策", "后果", "验证"];
+            let actual: Vec<&str> = doc.body_headings.iter().map(String::as_str).collect();
+            if actual.as_slice() != expected {
+                errors.push(format!(
+                    "{rel}: ADR sections must be exactly `## 背景`, `## 决策`, `## 后果`, `## 验证` in order (found: {actual:?})"
+                ));
             }
         } else {
             if meta.kind == "adr" || !LIVING_KINDS.contains(&meta.kind.as_str()) {
@@ -645,7 +664,7 @@ mod tests {
 
     #[test]
     fn front_matter_parses_and_rejects_unknown_fields() {
-        let meta = parse_front_matter(
+        let (meta, _) = parse_front_matter(
             "---\nid: 01-demo\ntitle: Demo\nsummary: A short summary\ntype: guide\nstatus: current\norder: 1\nupdated: 2026-12-26\n---\n\n# Body\n",
         )
         .expect("front matter parsed");

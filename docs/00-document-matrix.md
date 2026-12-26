@@ -39,11 +39,12 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 
 <!-- DOC_INDEX:END -->
 
-架构决策记录见 [adr/README.md](adr/README.md)；ADR 只增不改（4 位编号永不重排），现行文档（2 位编号）描述当前系统，两者冲突时以现行文档为准并更新/废弃对应 ADR。
+架构决策记录见 [adr/README.md](adr/README.md)；ADR 只增不改（两位编号不重排），现行文档描述当前系统，两者冲突时以现行文档为准并更新/废弃对应 ADR。
 
 ## 3. 文档规范
 
-- **命名**：现行文档 `docs/NN-kebab-case.md`（两位序号，可随文档增删重排并同步引用）；ADR `docs/adr/NNNN-kebab-case.md`（四位递增 ID，append-only 不重排）；`PROGRESS.md` 固定名；小写 ASCII、连字符分隔，禁止空格/下划线。
+- **命名**：现行文档 `docs/NN-kebab-case.md`（两位序号，可随文档增删重排并同步引用）；ADR `docs/adr/NN-kebab-case.md`（两位递增编号，append-only 不重排；`adr/README.md` 为自动索引）；`PROGRESS.md` 固定名；小写 ASCII、连字符分隔，禁止空格/下划线。
+- **ADR 结构**：正文固定四个二级章节，顺序为 `## 背景`、`## 决策`、`## 后果`、`## 验证`（由 `dotterm-docs` 强校验，不得增删/改名）；编号、标题、状态写 front matter，正文不再重复“状态/相关”列表。
 - **元信息**：每个 `docs/**/*.md`（`docs/adr/README.md` 除外）顶部必须有 YAML front matter，脚本据此生成索引与校验；正文不再重复维护“状态/相关文档”清单。
 - **索引生成**：[00-document-matrix.md](00-document-matrix.md) 与 [adr/README.md](adr/README.md) 的索引表位于标记区块内，只能由 `cargo run -p dotterm-docs -- --write` 生成；`--check` 用于本地/CI 校验（索引过期、字段缺失、链接失效、命名重复均非 0 退出）。
 - **摘要**：`summary` 写一句话有效信息（建议 20–80 字、不超过 160 字），索引直接展示；禁止空值/换行。
@@ -52,7 +53,7 @@ Front matter 字段（`tools/docs` 读取并校验）：
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `id` | 是 | 唯一 ID，等于文件名去掉 `.md`（如 `03-profile-spec`、`0007-mcp-server-auth-tool-permissions-audit`） |
+| `id` | 是 | 唯一 ID，等于文件名去掉 `.md`（如 `03-profile-spec`、`07-mcp-server-auth-tool-permissions-audit`） |
 | `title` | 是 | 文档标题（中文），显示在索引 |
 | `summary` | 是 | 一句话摘要（单行、≤160 字），显示在索引 |
 | `type` | 是 | `spec` / `guide` / `reference` / `process` / `progress` / `adr` |
