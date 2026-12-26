@@ -496,7 +496,9 @@ mod tests {
         assert!(bottom.contains("border_t_1"));
         assert!(!bottom.contains("rounded(px(12.))"));
         assert!(!bottom.contains("BOTTOM_CARD_SIDE_MARGIN"));
-        assert!(bottom.contains("[+]"));
+        assert!(bottom.contains("icon(\"plus\""));
+        assert!(bottom.contains("rp(30.)"));
+        assert!(bottom.contains("icon(\"plus\", 18.0"));
         // Input has no prompt glyph; focused Textarea renders a blinking caret.
         assert!(!bottom.contains("❯"));
         assert!(app.contains("quick_commands_store.placeholder()"));
@@ -1465,8 +1467,12 @@ mod tests {
             assert!(settings_view.contains(needle), "MCP tabbed UI missing {needle}");
         }
         assert!(settings.contains("settings.mcp.tab.basic"));
+        assert!(settings.contains("settings.mcp.tab.sessions"));
         assert!(settings_view.contains("settings.mcp.section.access"));
-        assert!(settings_view.contains("settings.mcp.section.sessions"));
+        assert!(settings_view.contains("McpTab::Sessions"));
+        assert!(settings_view.contains("McpTab::Permissions"));
+        assert!(config.contains("\"session_access\" | \"session_access.groups\""));
+        assert!(!settings_view.contains("settings.mcp.section.sessions"));
         assert!(settings.contains("pub(super) enum McpTab"));
         assert!(settings.contains("pub mcp_tab: McpTab"));
         assert!(settings.contains("set_mcp_tab"));
@@ -1489,10 +1495,16 @@ mod tests {
             assert!(zh_locale.contains(key), "missing zh locale key {key}");
             assert!(en_locale.contains(key), "missing en locale key {key}");
         }
-        for label in ["基本", "连接", "权限", "限额"] {
+        for label in ["基本", "连接", "会话权限", "工具权限", "限额"] {
             assert!(zh_locale.contains(label), "missing zh MCP tab label {label}");
         }
-        for label in ["Basic", "Connect", "Permissions", "Limits"] {
+        for label in [
+            "Basic",
+            "Connect",
+            "Session permissions",
+            "Tool permissions",
+            "Limits",
+        ] {
             assert!(en_locale.contains(label), "missing en MCP tab label {label}");
         }
         for text in [
@@ -2152,9 +2164,13 @@ mod tests {
             assert!(!panels.contains(removed), "user-facing id field still present: {removed}");
         }
 
-        // Quick commands: name + command only; group binding remains group-level.
-        assert!(panels.contains("settings.quick_commands.field.name"));
-        assert!(panels.contains("settings.quick_commands.field.command"));
+        // Quick commands: name + command only; the same shared dialog window
+        // is reused by the bottom command dock and Settings -> Quick commands.
+        let bottom_source = include_str!("gpu_app/bottom.rs");
+        assert!(bottom_source.contains("settings.quick_commands.field.name"));
+        assert!(bottom_source.contains("settings.quick_commands.field.command"));
+        assert!(panels.contains("open_settings_quick_command_dialog"));
+        assert!(!panels.contains("CmdDialog"));
         assert!(!panels.contains("settings.quick_commands.field.id"));
         assert!(panels.contains("PanelDropdown::CmdGroup"));
         assert!(panels.contains("PanelDropdown::CmdSession"));

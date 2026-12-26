@@ -1276,9 +1276,10 @@ pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
         | "limits.max_concurrent_requests"
         | "limits.request_timeout_ms"
         | "limits.rate_limit_per_minute" => "limits",
+        "session_access" | "session_access.groups" | "session_access.profiles"
+        | "session_access.allow_temporary" => "sessions",
         "permissions.default" | "permissions.tools_allow" | "permissions.tools_deny"
-        | "permissions" | "session_access" | "session_access.groups"
-        | "session_access.profiles" | "session_access.allow_temporary" => "permissions",
+        | "permissions" => "permissions",
         _ => "basic",
     }
 }
@@ -3470,9 +3471,9 @@ logging:
             ("permissions.default", "permissions"),
             ("permissions.tools_allow", "permissions"),
             ("permissions.tools_deny", "permissions"),
-            ("session_access.groups", "permissions"),
-            ("session_access.profiles", "permissions"),
-            ("session_access.allow_temporary", "permissions"),
+            ("session_access.groups", "sessions"),
+            ("session_access.profiles", "sessions"),
+            ("session_access.allow_temporary", "sessions"),
         ] {
             assert_eq!(mcp_tab_for_issue_field(field), tab, "tab for {field}");
         }

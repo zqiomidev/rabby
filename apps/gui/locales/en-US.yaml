@@ -384,6 +384,7 @@ settings:
     error: "Save failed"
   common:
     inherit_global: "Inherit global"
+    ungrouped: "Ungrouped"
     inherit_group: "Inherit group"
     default_on: "On by default"
     default_off: "Off by default"
@@ -492,7 +493,8 @@ settings:
     tab:
       basic: "Basic"
       connect: "Connect"
-      permissions: "Permissions"
+      sessions: "Session permissions"
+      permissions: "Tool permissions"
       limits: "Limits"
     enabled: "Enable MCP Server"
     enabled_desc: "When off, no MCP service is exposed"
@@ -533,6 +535,7 @@ settings:
     column:
       scope: "Group / Session"
       access: "Allow MCP control"
+    empty_sessions: "No configurable sessions"
     session_groups:
       empty: "No session groups configured"
     saved_toast: "MCP settings saved"

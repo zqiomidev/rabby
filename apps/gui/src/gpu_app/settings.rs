@@ -173,21 +173,23 @@ impl AppearanceTab {
     }
 }
 
-/// Top-level tabs of the MCP settings page (4 tabs: basic / connect /
-/// permissions / limits).
+/// Top-level tabs of the MCP settings page (5 tabs: basic / connect /
+/// session permissions / tool permissions / limits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum McpTab {
     #[default]
     Basic,
     Connect,
+    Sessions,
     Permissions,
     Limits,
 }
 
 impl McpTab {
-    pub const ALL: [McpTab; 4] = [
+    pub const ALL: [McpTab; 5] = [
         McpTab::Basic,
         McpTab::Connect,
+        McpTab::Sessions,
         McpTab::Permissions,
         McpTab::Limits,
     ];
@@ -196,6 +198,7 @@ impl McpTab {
         match self {
             Self::Basic => "basic",
             Self::Connect => "connect",
+            Self::Sessions => "sessions",
             Self::Permissions => "permissions",
             Self::Limits => "limits",
         }
@@ -205,6 +208,7 @@ impl McpTab {
         match self {
             Self::Basic => "settings.mcp.tab.basic",
             Self::Connect => "settings.mcp.tab.connect",
+            Self::Sessions => "settings.mcp.tab.sessions",
             Self::Permissions => "settings.mcp.tab.permissions",
             Self::Limits => "settings.mcp.tab.limits",
         }
@@ -213,8 +217,9 @@ impl McpTab {
     pub fn from_id(id: &str) -> Self {
         match id {
             "connect" | "listen-auth" | "access" => Self::Connect,
+            "sessions" | "session-access" | "session_access" => Self::Sessions,
             "limits" => Self::Limits,
-            "permissions" => Self::Permissions,
+            "permissions" | "tools" | "tool-permissions" => Self::Permissions,
             _ => Self::Basic,
         }
     }
@@ -2386,15 +2391,15 @@ mod tests {
 
     #[test]
     fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {
-        assert_eq!(McpTab::ALL.len(), 4);
+        assert_eq!(McpTab::ALL.len(), 5);
         let mut ids: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 4);
+        assert_eq!(ids.len(), 5);
         let mut titles: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.title_key()).collect();
         titles.sort();
         titles.dedup();
-        assert_eq!(titles.len(), 4);
+        assert_eq!(titles.len(), 5);
         for tab in McpTab::ALL {
             assert_eq!(McpTab::from_id(tab.id()), tab);
         }
@@ -2405,6 +2410,9 @@ mod tests {
         assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Connect);
         assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Connect);
         assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Limits);
+        assert_eq!(McpTab::for_issue_field("session_access.groups"), McpTab::Sessions);
+        assert_eq!(McpTab::for_issue_field("session_access.profiles"), McpTab::Sessions);
+        assert_eq!(McpTab::for_issue_field("session_access.allow_temporary"), McpTab::Sessions);
         assert_eq!(
             McpTab::for_issue_field("permissions.tools_allow"),
             McpTab::Permissions

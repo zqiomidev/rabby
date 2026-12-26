@@ -384,6 +384,7 @@ settings:
     error: "保存失败"
   common:
     inherit_global: "继承全局"
+    ungrouped: "未分组"
     inherit_group: "继承分组"
     default_on: "默认开启"
     default_off: "默认关闭"
@@ -492,7 +493,8 @@ settings:
     tab:
       basic: "基本"
       connect: "连接"
-      permissions: "权限"
+      sessions: "会话权限"
+      permissions: "工具权限"
       limits: "限额"
     enabled: "启用 MCP Server"
     enabled_desc: "关闭后不对外提供 MCP 服务"
@@ -533,6 +535,7 @@ settings:
     column:
       scope: "分组 / 会话"
       access: "允许 MCP 控制"
+    empty_sessions: "暂无可配置的会话"
     session_groups:
       empty: "尚未配置任何会话分组"
     saved_toast: "MCP 设置已保存"

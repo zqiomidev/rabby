@@ -81,14 +81,9 @@ use crate::workspace_config::{
     Appearance, GuiSettings,
 };
 use crate::settings_config::{
-    parse_extra_settings, ExtraSettings, RightClickMode, TerminalUiSettings, ThemeModePref,
-    UiDensity, WasmDefaults,
+    parse_extra_settings, unique_id_from_name, ExtraSettings, RightClickMode,
+    TerminalUiSettings, ThemeModePref, UiDensity, WasmDefaults,
 };
-
-/// Internal helper used by the quick-command dialog to derive command ids.
-fn command_id_from_draft_hint(draft: &str) -> String {
-    crate::quickbar_logic::command_id_from_draft(draft)
-}
 
 const TOP_BAR_HEIGHT: f32 = 38.0;
 
@@ -246,12 +241,22 @@ enum PickerRowSelection {
     Quick { kind: String, query: String },
 }
 
-/// Shared add/edit dialog state for quick commands (name + command content).
+/// Where the shared quick-command dialog was opened from (controls focus
+/// restoration and the success notice after saving).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum QuickDialogOrigin {
+    Bottom,
+    Settings,
+}
+
+/// Shared add/edit dialog state for quick commands (name + command content),
+/// reused by the bottom command dock and the Settings -> Quick commands page.
 #[derive(Clone)]
 pub(super) struct QuickCommandDialog {
-    pub profile_id: String,
-    /// `Some(id)` when editing an existing Profile quick command; `None` adds
-    /// a new one (also used when customizing a built-in fallback).
+    pub origin: QuickDialogOrigin,
+    /// Target command group id inside `quick_commands.json`.
+    pub group_id: String,
+    /// `Some(id)` when editing an existing command; `None` adds a new one.
     pub edit_id: Option<String>,
     pub name: String,
     pub command: String,
@@ -1945,6 +1950,62 @@ impl GuiApp {
         self.active_profile_id().or_else(|| self.profiles.selected.clone())
     }
 
+    /// Command group that the bottom command dock is currently showing for the
+    /// active session (explicit session binding -> profile group -> default).
+    fn quick_dialog_group_for_profile(&self, profile_id: &str) -> String {
+        let file = self.quick_commands_store.quick_commands_file();
+        if profile_id.is_empty() || !self.profile_is_bindable_session(profile_id) {
+            return file.default_group.clone();
+        }
+        let profile_group = self
+            .profile_meta
+            .get(profile_id)
+            .and_then(|meta| meta.group.clone());
+        file.resolve_group_for(profile_id, profile_group.as_deref())
+            .map(|group| group.id.clone())
+            .unwrap_or(file.default_group)
+    }
+
+    /// Open the shared quick-command dialog from the Settings -> Quick commands
+    /// page for a specific command group (same window as the bottom dock).
+    pub(super) fn open_settings_quick_command_dialog(
+        &mut self,
+        group_id: &str,
+        edit_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = edit_id.and_then(|id| {
+            self.quick_commands_store
+                .quick_commands_file()
+                .groups
+                .into_iter()
+                .find(|g| g.id == group_id)
+                .and_then(|g| g.commands.into_iter().find(|c| c.id == id))
+        });
+        let (edit_id, name, command) = match existing {
+            Some(c) => (
+                Some(c.id),
+                c.name.unwrap_or_default(),
+                c.command,
+            ),
+            None => (None, String::new(), String::new()),
+        };
+        self.open_quick_dialog(
+            window,
+            cx,
+            QuickCommandDialog {
+                origin: QuickDialogOrigin::Settings,
+                group_id: group_id.to_string(),
+                edit_id,
+                name,
+                command,
+                error: None,
+                busy: false,
+            },
+        );
+    }
+
     pub(super) fn save_draft_as_quick_command(
         &mut self,
         window: &mut Window,
@@ -1972,11 +2033,14 @@ impl GuiApp {
                 .trim()
                 .to_string()
         };
+        let profile_id = self.quick_profile_id().unwrap_or_default();
+        let group_id = self.quick_dialog_group_for_profile(&profile_id);
         self.open_quick_dialog(
             window,
             cx,
             QuickCommandDialog {
-                profile_id: self.quick_profile_id().unwrap_or_default(),
+                origin: QuickDialogOrigin::Bottom,
+                group_id,
                 edit_id: None,
                 name,
                 command: draft,
@@ -2000,11 +2064,14 @@ impl GuiApp {
         } else {
             Some(chip.id.clone())
         };
+        let profile_id = self.quick_profile_id().unwrap_or_default();
+        let group_id = self.quick_dialog_group_for_profile(&profile_id);
         self.open_quick_dialog(
             window,
             cx,
             QuickCommandDialog {
-                profile_id: self.quick_profile_id().unwrap_or_default(),
+                origin: QuickDialogOrigin::Bottom,
+                group_id,
                 edit_id,
                 name: chip.label,
                 command: chip.template,
@@ -2014,7 +2081,7 @@ impl GuiApp {
         );
     }
 
-    fn open_quick_dialog(
+    pub(super) fn open_quick_dialog(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2037,10 +2104,12 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.quick_dialog.take().is_none() {
+        let Some(dialog) = self.quick_dialog.take() else {
             return;
-        }
-        if self.bottom_bar_visible() {
+        };
+        if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.open {
+            self.focus_root(window, cx);
+        } else if self.bottom_bar_visible() {
             self.focus_command_input(window, cx);
         } else {
             self.focus_terminal(window, cx);
@@ -2064,13 +2133,31 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        // Quick commands live in `<data-root>/state/quick_commands.json`.
-        let mut commands = self.quick_commands_store.quick_commands();
+        // Quick commands live in `<data-root>/state/quick_commands.json` (v2
+        // groups). The shared dialog edits the group it was opened for.
+        let mut file = self.quick_commands_store.quick_commands_file();
+        let target_group = if file.groups.iter().any(|g| g.id == dialog.group_id) {
+            dialog.group_id.clone()
+        } else {
+            file.default_group.clone()
+        };
+        let Some(group) = file.groups.iter_mut().find(|g| g.id == target_group) else {
+            let msg = t("notices.quick_not_editable");
+            if let Some(active) = self.quick_dialog.as_mut() {
+                active.busy = false;
+                active.error = Some(msg.clone());
+            }
+            self.notice_warning(msg, cx);
+            cx.notify();
+            return;
+        };
+        let existing_ids: Vec<String> = group.commands.iter().map(|c| c.id.clone()).collect();
         let command_id = match &dialog.edit_id {
             Some(id) => {
-                let Some(existing) = commands.iter_mut().find(|item| &item.id == id) else {
+                let Some(existing) = group.commands.iter_mut().find(|item| &item.id == id) else {
                     let msg = t("notices.quick_not_editable");
                     if let Some(active) = self.quick_dialog.as_mut() {
+                        active.busy = false;
                         active.error = Some(msg.clone());
                     }
                     self.notice_warning(msg, cx);
@@ -2082,52 +2169,55 @@ impl GuiApp {
                 id.clone()
             }
             None => {
-                let from_name = command_id_from_draft_hint(&name);
-                let base_id = if from_name == "cmd" {
-                    command_id_from_draft_hint(&command)
-                } else {
-                    from_name
-                };
-                let existing: HashSet<String> =
-                    commands.iter().map(|item| item.id.clone()).collect();
-                let mut command_id = base_id.clone();
-                let mut n = 2;
-                while existing.contains(&command_id) {
-                    command_id = format!("{base_id}-{n}");
-                    n += 1;
-                }
-                commands.push(dotterm_protocol::PluginQuickCommandItem {
-                    id: command_id.clone(),
+                let id = unique_id_from_name(&name, "cmd", |candidate| {
+                    existing_ids.iter().any(|existing| existing == candidate)
+                });
+                group.commands.push(dotterm_protocol::PluginQuickCommandItem {
+                    id: id.clone(),
                     name: Some(name),
                     command,
                     description: None,
                 });
-                command_id
+                id
             }
         };
         if let Some(active) = self.quick_dialog.as_mut() {
             active.busy = true;
             active.error = None;
         }
-        match self.quick_commands_store.save_quick_commands(&commands) {
+        match self.quick_commands_store.save_quick_commands_file(&file) {
             Ok(()) => {
+                let origin = dialog.origin;
                 self.quick_dialog = None;
                 self.applied_chip = None;
-                self.pending_focus = Some(if self.bottom_bar_visible() {
+                self.quick_bar.set_chips(Vec::new());
+                self.pending_focus = Some(if origin == QuickDialogOrigin::Settings
+                    || self.settings_ui.open
+                {
+                    FocusTarget::Root
+                } else if self.bottom_bar_visible() {
                     FocusTarget::Command
                 } else {
                     FocusTarget::Terminal
                 });
-                self.notice_success(
-                    t_args(
-                        "notices.saved_quick_command",
-                        &[("command", command_id.to_string())],
-                    ),
-                    cx,
-                );
+                if origin == QuickDialogOrigin::Settings {
+                    self.notice_success(t("settings.quick_commands.saved"), cx);
+                } else {
+                    self.notice_success(
+                        t_args(
+                            "notices.saved_quick_command",
+                            &[("command", command_id.to_string())],
+                        ),
+                        cx,
+                    );
+                }
             }
             Err(msg) => {
-                let text = t_args("notices.save_quick_failed", &[("message", msg)]);
+                let text = if dialog.origin == QuickDialogOrigin::Settings {
+                    t_args("settings.quick_commands.save_failed", &[("message", msg)])
+                } else {
+                    t_args("notices.save_quick_failed", &[("message", msg)])
+                };
                 if let Some(active) = self.quick_dialog.as_mut() {
                     active.busy = false;
                     active.error = Some(text.clone());
@@ -4915,11 +5005,7 @@ impl GuiApp {
                 self.on_global_saved(content, revision, true, cx);
             }
             Pending::QuickCommandSave { profile_id, command_id } => {
-                if self
-                    .quick_dialog
-                    .as_ref()
-                    .is_some_and(|dialog| dialog.profile_id == profile_id)
-                {
+                if self.quick_dialog.is_some() {
                     self.quick_dialog = None;
                     self.pending_focus = Some(if self.bottom_bar_visible() {
                         FocusTarget::Command

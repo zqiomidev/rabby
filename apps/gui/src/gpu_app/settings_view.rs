@@ -11,7 +11,10 @@ use gpui::{
 use dotterm_theme::{ThemeMode, TokenKey};
 
 use super::icons::icon;
-use super::config_panels::{panel_card, panel_group_dot, panel_table_header, panel_table_row};
+use super::config_panels::{
+    panel_card, panel_group_dot, panel_table_child_row, panel_table_group_row,
+    panel_table_header,
+};
 use super::settings::{
     cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
     ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
@@ -1104,7 +1107,7 @@ impl GuiApp {
             &self.settings_ui.mcp_issues,
             &self.settings_ui.diagnostics,
         );
-        let mut issue_tabs = [false; 4];
+        let mut issue_tabs = [false; 5];
         for field in inline_errors.keys() {
             let tab_id = crate::settings_config::mcp_tab_for_issue_field(field);
             if let Some(idx) = McpTab::ALL.iter().position(|tab| tab.id() == tab_id) {
@@ -1400,9 +1403,8 @@ impl GuiApp {
                     ));
                 }
             }
-            McpTab::Permissions => {
-                // ---- 会话权限 ---------------------------------------------------
-                rows.push(mcp_section_row(p, t("settings.mcp.section.sessions")));
+            McpTab::Sessions => {
+                // 会话权限：按用户分组 / 会话允许 MCP 控制（独立 Tab）
                 let groups = self.panel_profile_groups();
                 let ungrouped = self.panel_group_sessions(None);
                 let mut table = panel_card(p);
@@ -1424,14 +1426,12 @@ impl GuiApp {
                             this.set_mcp_session_group(group_id.clone(), !group_allowed, cx);
                         },
                     );
-                    table = table.child(panel_table_row(
+                    table = table.child(panel_table_group_row(
                         p,
                         first,
-                        false,
                         Some(panel_group_dot(p, &group.color)),
                         group.name.clone(),
-                        true,
-                        group_toggle,
+                        Some(group_toggle),
                     ));
                     first = false;
                     let sessions = self.panel_group_sessions(Some(&group.id));
@@ -1456,16 +1456,18 @@ impl GuiApp {
                                 this.set_mcp_session_profile(profile_id.clone(), !allowed, cx);
                             },
                         );
-                        table = table.child(panel_table_row(
-                            p,
-                            false,
-                            true,
-                            None,
-                            name,
-                            false,
-                            toggle,
-                        ));
+                        table = table.child(panel_table_child_row(p, name, toggle));
                     }
+                }
+                if !ungrouped.is_empty() {
+                    table = table.child(panel_table_group_row(
+                        p,
+                        first,
+                        None,
+                        t("settings.common.ungrouped"),
+                        None,
+                    ));
+                    first = false;
                 }
                 for (id, name) in ungrouped {
                     let allowed = form
@@ -1483,16 +1485,21 @@ impl GuiApp {
                             this.set_mcp_session_profile(profile_id.clone(), !allowed, cx);
                         },
                     );
-                    table = table.child(panel_table_row(
-                        p,
-                        first,
-                        false,
-                        None,
-                        name,
-                        false,
-                        toggle,
-                    ));
-                    first = false;
+                    table = table.child(panel_table_child_row(p, name, toggle));
+                }
+                if first {
+                    table = table.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w_full()
+                            .h(gpui::rems(56.0 / 13.0))
+                            .text_size(p.text(13.0))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.mcp.empty_sessions")))
+                            .into_any_element(),
+                    );
                 }
                 rows.push(table.into_any_element());
                 let allow_temp = form.allow_temporary_sessions;
@@ -1512,8 +1519,9 @@ impl GuiApp {
                     mcp_errors_for(&inline_errors, "session_access.allow_temporary"),
                 ));
 
-                // ---- 工具权限 ---------------------------------------------------
-                rows.push(mcp_section_row(p, t("settings.mcp.section.tools")));
+            }
+            McpTab::Permissions => {
+                // 工具权限：4 组工具开关
                 for (idx, group) in crate::settings_config::MCP_TOOL_GROUPS
                     .iter()
                     .enumerate()
@@ -2269,7 +2277,7 @@ fn mcp_inline_errors(
 fn mcp_tab_strip(
     p: &Palette,
     active: McpTab,
-    issue_tabs: [bool; 4],
+    issue_tabs: [bool; 5],
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
     let items = McpTab::ALL

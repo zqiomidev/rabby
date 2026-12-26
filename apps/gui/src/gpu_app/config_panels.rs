@@ -27,14 +27,13 @@ use gpui::{
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
 
 use dotterm_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
-use dotterm_protocol::PluginQuickCommandItem;
 
 use super::icons::icon;
 use super::settings_widgets::{
     dropdown_panel, icon_button, input_box, page_title, primary_button, readonly_field,
     secondary_button, toggle_switch, DropdownItem, FormRow, IconButtonOptions,
 };
-use super::util::{rp, mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::{rp, mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
@@ -159,8 +158,6 @@ pub(super) struct ConfigPanelsUi {
     pub hl_group_dialog: Option<GroupDialog>,
     /// Command group being viewed.
     pub cmd_group: String,
-    /// Dialog for adding/editing a quick command.
-    pub cmd_dialog: Option<CmdDialog>,
     /// Dialog for adding/renaming a command group.
     pub cmd_group_dialog: Option<GroupDialog>,
     pub log_tab: LogTab,
@@ -191,14 +188,6 @@ pub(super) struct HlRuleDialog {
 pub(super) struct GroupDialog {
     pub edit_id: Option<String>,
     pub name: String,
-    pub error: Option<String>,
-}
-
-#[derive(Default, Clone)]
-pub(super) struct CmdDialog {
-    pub edit_id: Option<String>,
-    pub name: String,
-    pub command: String,
     pub error: Option<String>,
 }
 
@@ -347,6 +336,32 @@ fn panel_line(
         .width(PANEL_CONTROL_WIDTH)
         .control(control)
         .render(p)
+}
+
+fn icon_action_button_window(
+    p: &Palette,
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    aria: String,
+    cx: &mut Context<GuiApp>,
+    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
+) -> AnyElement {
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(aria)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(rp(28.))
+        .h(rp(28.))
+        .rounded(rp(RADIUS_SM))
+        .text_color(p.text_secondary)
+        .cursor_pointer()
+        .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| on_click(this, window, cx)))
+        .child(icon(icon_name, 14.0, p.text_secondary))
+        .into_any_element()
 }
 
 fn icon_action_button(
@@ -1044,75 +1059,145 @@ pub(super) fn panel_table_header(p: &Palette, left: String, right: String) -> An
         .justify_between()
         .gap(gpui::rems(10.0 / 13.0))
         .w_full()
-        .min_h(gpui::rems(32.0 / 13.0))
+        .h(rp(PANEL_TREE_ROW_H))
         .px(gpui::rems(14.0 / 13.0))
         .border_b_1()
         .border_color(p.border_subtle)
+        .bg(p.bg_canvas)
         .text_size(p.text(12.5))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(p.text_muted)
         .child(SharedString::from(left))
         .child(SharedString::from(right))
         .into_any_element()
 }
 
-pub(super) fn panel_table_row(
+const PANEL_TREE_ROW_H: f32 = 46.0;
+const PANEL_TREE_GUTTER_W: f32 = 34.0;
+
+fn panel_control_col(control: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .w(gpui::rems(PANEL_SELECT_WIDTH / 13.0))
+        .flex_shrink_0()
+        .child(control)
+        .into_any_element()
+}
+
+/// Group header row for the session-group trees (logging / highlights /
+/// quick commands / MCP session access). Uses a distinct tinted band, group
+/// color dot and semibold title so the parent/child hierarchy is obvious.
+pub(super) fn panel_table_group_row(
     p: &Palette,
     first: bool,
-    indent: bool,
     dot: Option<gpui::Rgba>,
     name: String,
-    bold: bool,
-    control: AnyElement,
+    control: Option<AnyElement>,
 ) -> AnyElement {
-    let mut main = div()
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(gpui::rems(10.0 / 13.0))
+        .w_full()
+        .h(rp(PANEL_TREE_ROW_H))
+        .px(gpui::rems(14.0 / 13.0))
+        .bg(p.bg_canvas);
+    if !first {
+        row = row.border_t_1().border_color(p.border_default);
+    }
+    let mut label = div()
         .flex()
         .items_center()
         .gap(gpui::rems(8.0 / 13.0))
         .flex_1()
         .min_w(gpui::rems(0.0 / 13.0));
-    if indent {
-        main = main
-            .pl(rp(18.))
-            .child(
-                div()
-                    .text_size(p.text(12.0))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from("└")),
-            );
-    }
     if let Some(color) = dot {
-        main = main.child(
+        label = label.child(
             div()
-                .w(rp(8.))
-                .h(rp(8.))
+                .w(rp(10.))
+                .h(rp(10.))
                 .rounded_full()
                 .flex_shrink_0()
-                .bg(color),
+                .bg(color)
+                .border_1()
+                .border_color(p.border_strong),
         );
     }
-    let name_el = div()
-        .text_size(p.text(13.0))
-        .text_color(p.text_primary)
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .text_ellipsis()
-        .child(SharedString::from(name));
-    let name_el = if bold {
-        name_el.font_weight(FontWeight::SEMIBOLD)
-    } else {
-        name_el
-    };
-    panel_row_container(p, first)
-        .child(main.child(name_el))
+    label = label.child(
+        div()
+            .min_w(gpui::rems(0.0 / 13.0))
+            .text_size(p.text(13.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text_primary)
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .text_ellipsis()
+            .child(SharedString::from(name)),
+    );
+    row = row.child(label);
+    if let Some(control) = control {
+        row = row.child(panel_control_col(control));
+    }
+    row.into_any_element()
+}
+
+/// Child session row under a group header: tree guide + branch connector in
+/// the gutter, normal-weight name, right-aligned control.
+pub(super) fn panel_table_child_row(
+    p: &Palette,
+    name: String,
+    control: AnyElement,
+) -> AnyElement {
+    let gutter = div()
+        .relative()
+        .w(rp(PANEL_TREE_GUTTER_W))
+        .h(rp(PANEL_TREE_ROW_H))
+        .flex_shrink_0()
+        .child(
+            div()
+                .absolute()
+                .left(rp(7.))
+                .top(rp(0.))
+                .bottom(rp(0.))
+                .w(rp(1.))
+                .bg(p.border_strong),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(rp(7.))
+                .top(rp(PANEL_TREE_ROW_H / 2.0))
+                .w(rp(11.))
+                .h(rp(1.))
+                .bg(p.border_strong),
+        );
+    div()
+        .flex()
+        .items_center()
+        .gap(gpui::rems(8.0 / 13.0))
+        .w_full()
+        .h(rp(PANEL_TREE_ROW_H))
+        .pr(gpui::rems(14.0 / 13.0))
+        .border_t_1()
+        .border_color(p.border_subtle)
+        .bg(p.bg_surface)
+        .child(gutter)
         .child(
             div()
                 .flex()
                 .items_center()
-                .justify_end()
-                .w(gpui::rems(PANEL_SELECT_WIDTH / 13.0))
-                .flex_shrink_0()
-                .child(control),
+                .flex_1()
+                .min_w(gpui::rems(0.0 / 13.0))
+                .text_size(p.text(13.0))
+                .text_color(p.text_primary)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(name)),
         )
+        .child(panel_control_col(control))
         .into_any_element()
 }
 
@@ -1469,14 +1554,12 @@ impl GuiApp {
                             this.set_logging_group_default(&gid, !group_enabled, cx);
                         },
                     );
-                    table = table.child(panel_table_row(
+                    table = table.child(panel_table_group_row(
                         p,
                         first,
-                        false,
                         Some(panel_group_dot(p, &group.color)),
                         group.name,
-                        true,
-                        group_toggle,
+                        Some(group_toggle),
                     ));
                     first = false;
                     for (id, name) in sessions {
@@ -1500,16 +1583,17 @@ impl GuiApp {
                                 this.set_logging_profile_default(&pid, !enabled, cx);
                             },
                         );
-                        table = table.child(panel_table_row(
-                            p,
-                            false,
-                            true,
-                            None,
-                            name,
-                            false,
-                            toggle,
-                        ));
+                        table = table.child(panel_table_child_row(p, name, toggle));
                     }
+                }
+                if !ungrouped.is_empty() {
+                    table = table.child(panel_table_group_row(
+                        p,
+                        first,
+                        None,
+                        t("settings.common.ungrouped"),
+                        None,
+                    ));
                 }
                 for (id, name) in ungrouped {
                     let enabled = form
@@ -1527,16 +1611,7 @@ impl GuiApp {
                             this.set_logging_profile_default(&pid, !enabled, cx);
                         },
                     );
-                    table = table.child(panel_table_row(
-                        p,
-                        first,
-                        false,
-                        None,
-                        name,
-                        false,
-                        toggle,
-                    ));
-                    first = false;
+                    table = table.child(panel_table_child_row(p, name, toggle));
                 }
                 body.push(table.into_any_element());
             }
@@ -2095,14 +2170,12 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_row(
+                    table = table.child(panel_table_group_row(
                         p,
                         first,
-                        false,
                         Some(panel_group_dot(p, &group.color)),
                         group.name,
-                        true,
-                        select,
+                        Some(select),
                     ));
                     first = false;
                     for (id, name) in sessions {
@@ -2136,16 +2209,17 @@ impl GuiApp {
                             open_kind.as_ref() == Some(&kind),
                             cx,
                         );
-                        table = table.child(panel_table_row(
-                            p,
-                            false,
-                            true,
-                            None,
-                            name,
-                            false,
-                            select,
-                        ));
+                        table = table.child(panel_table_child_row(p, name, select));
                     }
+                }
+                if !ungrouped.is_empty() {
+                    table = table.child(panel_table_group_row(
+                        p,
+                        first,
+                        None,
+                        t("settings.common.ungrouped"),
+                        None,
+                    ));
                 }
                 for (id, name) in ungrouped {
                     let label = if let Some((gid, cfg)) = self
@@ -2178,22 +2252,13 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_row(
-                        p,
-                        first,
-                        false,
-                        None,
-                        name,
-                        false,
-                        select,
-                    ));
-                    first = false;
+                    table = table.child(panel_table_child_row(p, name, select));
                 }
                 body.push(table.into_any_element());
             }
         }
 
-        let header_toggle = toggle_switch(
+        let master_toggle = toggle_switch(
             "settings-highlights-enabled",
             p,
             enabled,
@@ -2204,37 +2269,30 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(gpui::rems(16.0 / 13.0))
-                    .w_full()
-                    .mb(gpui::rems(8.0 / 13.0))
-                    .child(page_title(&t("settings.nav.highlights"), p))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(gpui::rems(10.0 / 13.0))
-                            .pr(gpui::rems(2.0 / 13.0))
-                            .child(
-                                div()
-                                    .text_size(p.text(13.0))
-                                    .text_color(p.text_secondary)
-                                    .child(SharedString::from(t("settings.highlights.enabled"))),
-                            )
-                            .child(header_toggle),
-                    ),
-            )
+            .child(page_title(&t("settings.nav.highlights"), p))
             .child(tabs)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .w_full()
-                    .pt(gpui::rems(4.0 / 13.0))
+                    .mt(gpui::rems(10.0 / 13.0))
+                    .child(
+                        panel_card(p).child(panel_card_form_row(
+                            p,
+                            true,
+                            t("settings.highlights.enabled"),
+                            Some(t("settings.highlights.master_desc")),
+                            master_toggle,
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .pt(gpui::rems(8.0 / 13.0))
                     .children(body),
             )
             .into_any_element()
@@ -2443,8 +2501,8 @@ impl GuiApp {
                     Some("plus"),
                     true,
                     cx,
-                    move |this, _window, cx| {
-                        this.open_command_dialog(&add_cmd_group, None, cx);
+                    move |this, window, cx| {
+                        this.open_command_dialog(&add_cmd_group, None, window, cx);
                     },
                 );
                 body.push(panel_section_header(
@@ -2504,14 +2562,14 @@ impl GuiApp {
                                             .child(SharedString::from(template)),
                                     ),
                             )
-                            .child(icon_action_button(
+                            .child(icon_action_button_window(
                                 p,
                                 SharedString::from(format!("cmd-edit-{idx}")),
                                 "edit",
                                 t("common.edit"),
                                 cx,
-                                move |this, cx| {
-                                    this.open_command_dialog(&sel, Some(&cid_edit), cx);
+                                move |this, window, cx| {
+                                    this.open_command_dialog(&sel, Some(&cid_edit), window, cx);
                                 },
                             ))
                             .child(icon_action_button(
@@ -2566,14 +2624,12 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_row(
+                    table = table.child(panel_table_group_row(
                         p,
                         first,
-                        false,
                         Some(panel_group_dot(p, &group.color)),
                         group.name,
-                        true,
-                        select,
+                        Some(select),
                     ));
                     first = false;
                     for (id, name) in sessions {
@@ -2593,16 +2649,17 @@ impl GuiApp {
                             open_kind.as_ref() == Some(&kind),
                             cx,
                         );
-                        table = table.child(panel_table_row(
-                            p,
-                            false,
-                            true,
-                            None,
-                            name,
-                            false,
-                            select,
-                        ));
+                        table = table.child(panel_table_child_row(p, name, select));
                     }
+                }
+                if !ungrouped.is_empty() {
+                    table = table.child(panel_table_group_row(
+                        p,
+                        first,
+                        None,
+                        t("settings.common.ungrouped"),
+                        None,
+                    ));
                 }
                 for (id, name) in ungrouped {
                     let label = file_groups
@@ -2621,16 +2678,7 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_row(
-                        p,
-                        first,
-                        false,
-                        None,
-                        name,
-                        false,
-                        select,
-                    ));
-                    first = false;
+                    table = table.child(panel_table_child_row(p, name, select));
                 }
                 body.push(table.into_any_element());
             }
@@ -2962,72 +3010,11 @@ impl GuiApp {
         &mut self,
         group: &str,
         edit_id: Option<&str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let existing = edit_id.and_then(|id| {
-            self.quick_commands_store
-                .quick_commands_file()
-                .groups
-                .into_iter()
-                .find(|g| g.id == group)
-                .and_then(|g| g.commands.into_iter().find(|c| c.id == id))
-        });
-        let dialog = match existing {
-            Some(c) => CmdDialog {
-                edit_id: Some(c.id.clone()),
-                name: c.name.clone().unwrap_or_default(),
-                command: c.command.clone(),
-                error: None,
-            },
-            None => CmdDialog::default(),
-        };
-        self.settings_ui.config_panels.cmd_dialog = Some(dialog);
-        cx.notify();
-    }
-
-    fn submit_command_dialog(&mut self, cx: &mut Context<Self>) {
-        let Some(mut d) = self.settings_ui.config_panels.cmd_dialog.clone() else {
-            return;
-        };
-        let panels = &mut self.settings_ui.config_panels;
-        let fill = |key: &str, dst: &mut String| {
-            if let Some(v) = panels.values.get(key) {
-                *dst = v.clone();
-            }
-        };
-        fill("cmd-d-name", &mut d.name);
-        fill("cmd-d-command", &mut d.command);
-        d.name = d.name.trim().to_string();
-        d.command = d.command.trim().to_string();
-        if d.name.is_empty() || d.command.is_empty() {
-            d.error = Some(t("settings.quick_commands.invalid_command"));
-            self.settings_ui.config_panels.cmd_dialog = Some(d);
-            cx.notify();
-            return;
-        }
-        let mut file = self.quick_commands_store.quick_commands_file();
-        let group_id = self.settings_ui.config_panels.cmd_group.clone();
-        if let Some(group) = file.groups.iter_mut().find(|g| g.id == group_id) {
-            let existing_ids: Vec<String> = group.commands.iter().map(|c| c.id.clone()).collect();
-            let id = d.edit_id.clone().unwrap_or_else(|| {
-                unique_id_from_name(&d.name, "cmd", |candidate| {
-                    existing_ids.iter().any(|id| id == candidate)
-                })
-            });
-            let item = PluginQuickCommandItem {
-                id: id.clone(),
-                name: Some(d.name.clone()),
-                command: d.command.clone(),
-                description: None,
-            };
-            if let Some(existing) = group.commands.iter_mut().find(|c| c.id == id) {
-                *existing = item;
-            } else {
-                group.commands.push(item);
-            }
-        }
-        self.settings_ui.config_panels.cmd_dialog = None;
-        self.commit_command_groups(file, cx);
+        // Reuse the same quick-command window as the bottom command dock.
+        self.open_settings_quick_command_dialog(group, edit_id, window, cx);
     }
 
     fn delete_quick_command(&mut self, group: &str, cmd_id: &str, cx: &mut Context<Self>) {
@@ -3067,7 +3054,6 @@ impl GuiApp {
         let p = &self.settings_ui.config_panels;
         p.hl_rule_dialog.is_some()
             || p.hl_group_dialog.is_some()
-            || p.cmd_dialog.is_some()
             || p.cmd_group_dialog.is_some()
     }
 
@@ -3079,7 +3065,6 @@ impl GuiApp {
     ) -> AnyElement {
         let hl_rule = self.settings_ui.config_panels.hl_rule_dialog.clone();
         let hl_group = self.settings_ui.config_panels.hl_group_dialog.clone();
-        let cmd = self.settings_ui.config_panels.cmd_dialog.clone();
         let cmd_group = self.settings_ui.config_panels.cmd_group_dialog.clone();
 
         let (title, content, cancel, ok): (
@@ -3200,25 +3185,6 @@ impl GuiApp {
             (t("settings.highlights.add_group"), self.render_group_dialog_body(p, "hl", &d, window, cx),
                 Box::new(|this, cx| { this.settings_ui.config_panels.hl_group_dialog = None; cx.notify(); }),
                 Box::new(|this, _window, cx| this.submit_group_dialog(GroupDialogKind::Highlight, cx)))
-        } else if let Some(d) = cmd {
-            let reset = d.edit_id.is_none();
-            let name = self.config_field_box("cmd-d-name", &d.name, reset, PANEL_CONTROL_WIDTH, p, window, cx);
-            let command = self.config_field_box("cmd-d-command", &d.command, reset, PANEL_CONTROL_WIDTH, p, window, cx);
-            let error = d.error.clone();
-            let content = div()
-                .flex()
-                .flex_col()
-                .gap(rp(4.))
-                .child(panel_line(p, t("settings.quick_commands.field.name"), None, name))
-                .child(panel_line(p, t("settings.quick_commands.field.command"), None, command))
-                .children(error.map(|msg| {
-                    div().text_size(p.text(13.)).text_color(p.danger)
-                        .child(SharedString::from(msg)).into_any_element()
-                }))
-                .into_any_element();
-            (t("settings.quick_commands.add_command"), content,
-                Box::new(|this, cx| { this.settings_ui.config_panels.cmd_dialog = None; cx.notify(); }),
-                Box::new(|this, _window, cx| this.submit_command_dialog(cx)))
         } else if let Some(d) = cmd_group {
             (t("settings.quick_commands.add_group"), self.render_group_dialog_body(p, "cmd", &d, window, cx),
                 Box::new(|this, cx| { this.settings_ui.config_panels.cmd_group_dialog = None; cx.notify(); }),

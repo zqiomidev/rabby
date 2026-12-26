@@ -8,7 +8,7 @@
 
 use gpui::{
     div, px, AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _,
+    IntoElement, MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
 };
 use dotterm_ui_kit::layout;
@@ -18,7 +18,7 @@ use super::settings_widgets::{
     elevated_panel, icon_button, input_box_styled, primary_button, secondary_button,
     textarea_box, IconButtonOptions, InputBoxStyle,
 };
-use super::util::{mono_font, status_dot, tip, DragGhost, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::{mono_font, rp, status_dot, tip, DragGhost, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
@@ -130,17 +130,17 @@ impl GuiApp {
             .child(tip(
                 div()
                     .id("quick-add")
+                    .role(Role::Button)
+                    .aria_label(t("bottom.add_quick"))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .h(gpui::rems(24.0 / 13.0))
-                    .px(gpui::rems(5.0 / 13.0))
+                    .w(rp(30.))
+                    .h(rp(30.))
                     .flex_shrink_0()
-                    .rounded(gpui::rems(RADIUS_SM / 13.0))
+                    .rounded(rp(RADIUS_MD))
                     .cursor_pointer()
-                    .font_family(mono_font())
-                    .text_size(p.text(13.0))
-                    .text_color(p.text_muted)
+                    .text_color(p.text_secondary)
                     .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         if this.quick_dialog.is_some() {
@@ -149,7 +149,7 @@ impl GuiApp {
                             this.open_quick_add_dialog(window, cx);
                         }
                     }))
-                    .child(SharedString::from("[+]")),
+                    .child(icon("plus", 18.0, p.text_secondary)),
                 &t("bottom.add_quick"),
                 &p,
             ))
@@ -281,9 +281,9 @@ impl GuiApp {
         let p = self.palette();
         let (vw, vh) = self.viewport;
         let factor = self.ui_scale_factor();
-        let width = (460.0 * factor).min((vw - 32.0).max(280.0));
+        let width = (580.0 * factor).min((vw - 32.0).max(320.0));
         let left = ((vw - width) / 2.0).max(8.0);
-        let top = ((vh - 268.0 * factor) / 2.0).max(self.top_bar_height() + 24.0 * factor);
+        let top = ((vh - 410.0 * factor) / 2.0).max(self.top_bar_height() + 24.0 * factor);
         let title = if dialog.edit_id.is_some() {
             t("bottom.dialog_edit_title")
         } else {
@@ -334,35 +334,65 @@ impl GuiApp {
                         .left(px(left))
                         .top(px(top))
                         .w(px(width))
-                        .gap(gpui::rems(10.0 / 13.0))
-                        .p(gpui::rems(16.0 / 13.0))
+                        .gap(rp(10.))
+                        .p(rp(20.))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
-                                .text_size(p.text(15.0))
+                                .text_size(p.text(16.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(title)),
                         )
-                        .child(input_box_styled(
-                            &p,
-                            name_input,
-                            InputBoxStyle {
-                                id: Some("quick-dialog-name".into()),
-                                height: 36.0,
-                                ..Default::default()
-                            },
-                        ))
-                        .child(textarea_box(
-                            &p,
-                            command_input,
-                            InputBoxStyle {
-                                id: Some("quick-dialog-command".into()),
-                                height: 104.0,
-                                ..Default::default()
-                            },
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(rp(5.))
+                                .child(
+                                    div()
+                                        .text_size(p.text(13.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(p.text_secondary)
+                                        .child(SharedString::from(t(
+                                            "settings.quick_commands.field.name",
+                                        ))),
+                                )
+                                .child(input_box_styled(
+                                    &p,
+                                    name_input,
+                                    InputBoxStyle {
+                                        id: Some("quick-dialog-name".into()),
+                                        height: 42.0,
+                                        ..Default::default()
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(rp(5.))
+                                .child(
+                                    div()
+                                        .text_size(p.text(13.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(p.text_secondary)
+                                        .child(SharedString::from(t(
+                                            "settings.quick_commands.field.command",
+                                        ))),
+                                )
+                                .child(textarea_box(
+                                    &p,
+                                    command_input,
+                                    InputBoxStyle {
+                                        id: Some("quick-dialog-command".into()),
+                                        height: 172.0,
+                                        ..Default::default()
+                                    },
+                                )),
+                        )
                         .children(error.map(|message| {
                             div()
                                 .text_size(p.text(13.0))
