@@ -593,12 +593,9 @@ settings:
     restore_layout_desc: "Restore the saved layout geometry on startup; disabled uses defaults"
     invalid_ui_size: "UI font size must be between 8 and 20"
   config_file:
-    description: "Saving applies immediately and preserves comments."
     save: "Save and apply"
     invalid_syntax: "Invalid syntax"
-    show_defaults: "Show defaults"
-    hide_defaults: "Hide defaults"
-    show_file: "Show config file"
+    show_folder: "Show config file folder"
 
 connections_ui:
   page_title: "Configs"

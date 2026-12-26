@@ -8,7 +8,7 @@
 #     Color scheme tab (mode segmented control, tabs, theme cards, search)
 #   - Terminal: anchored right-click dropdown (click + keyboard), toggles save
 #   - Hotkeys: search filter, capture add, conflict (custom/default), remove
-#   - Config file: show defaults, show file (external editor marker), save edit
+#   - Config file: editor fills height (comments hidden), open config folder, save edit
 #   - Config sync: retained info-only page (no duplicate folder button)
 # Top-bar ? help popover: version/repo/issues/open config folder; closes on
 # outside click, Esc (without closing settings) or clicking the button again.
@@ -463,34 +463,22 @@ function Invoke-GuiE2ESettings {
   Shot "settings-general-edited"
 
   # ------------------------------------------------------------------
-  # Config file: show defaults, external editor, raw YAML save
+  # Config file: fills window height, hides YAML comments, open config folder, raw YAML save
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] config file show defaults, show file and save"
+  Write-Host "[gui-e2e][settings] config file open folder, clean YAML save"
   Open-SettingsPage "config-file"
   Start-Sleep -Milliseconds 300
   $cf = $S.ConfigFile
-  $defaultsProbe = @{ X = 500; Y = 170; W = 500; H = 400 }
-  $defaultsOffHash = Get-RegionHash $defaultsProbe.X $defaultsProbe.Y $defaultsProbe.W $defaultsProbe.H
-  Click-Rel $cf.Defaults.X $cf.Defaults.Y
-  $defaultsShown = Wait-For {
-    $h = Get-RegionHash $defaultsProbe.X $defaultsProbe.Y $defaultsProbe.W $defaultsProbe.H
-    if ($h -ne $defaultsOffHash) { $h } else { $null }
-  } 3000
-  Check ($null -ne $defaultsShown) "show-defaults button reveals the default template pane"
-  Shot "settings-config-file-defaults"
-  Click-Rel $cf.Defaults.X $cf.Defaults.Y
-  Start-Sleep -Milliseconds 350
-  $defaultsHiddenHash = Get-RegionHash $defaultsProbe.X $defaultsProbe.Y $defaultsProbe.W $defaultsProbe.H
-  Check ($defaultsHiddenHash -eq $defaultsOffHash) "show-defaults button hides the default template pane again"
-  $markerBefore = if (Test-Path -LiteralPath $script:E2E.EditorMarker) { Get-Content -LiteralPath $script:E2E.EditorMarker -Raw -ErrorAction SilentlyContinue } else { "" }
-  Click-Rel $cf.OpenFile.X $cf.OpenFile.Y
-  $editorLaunched = Wait-For {
-    if (Test-Path -LiteralPath $script:E2E.EditorMarker) {
-      $text = Get-Content -LiteralPath $script:E2E.EditorMarker -Raw -ErrorAction SilentlyContinue
-      if ($text -and $text -ne $markerBefore -and $text -match "global\.yaml") { $text } else { $null }
-    } else { $null }
-  } 6000
-  Check ($null -ne $editorLaunched) "show-config-file button launched the configured external editor for global.yaml"
+  $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
+  Close-ExplorerWindowForPath $dataProfilesDir
+  Start-Sleep -Milliseconds 250
+  Click-Rel $cf.OpenFolder.X $cf.OpenFolder.Y
+  $configFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
+  Check ($null -ne $configFolderOpened) "config-file open-folder button opened the profiles folder in Explorer"
+  Close-ExplorerWindowForPath $dataProfilesDir
+  Start-Sleep -Milliseconds 300
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 120
   Click-Rel $cf.Editor.X $cf.Editor.Y
   Start-Sleep -Milliseconds 250
   Combo @($VK.Ctrl) ([byte]0x23)
@@ -500,10 +488,10 @@ function Invoke-GuiE2ESettings {
   Start-Sleep -Milliseconds 250
   Shot "settings-config-file-edited"
   Click-Rel $cf.Save.X $cf.Save.Y
-  $savedEdit = Wait-E2ESettingsGlobal "# e2e-settings-edit" 5000
+  $savedEdit = Wait-E2ESettingsGlobal "e2e-settings-edit" 5000
   Check ($null -ne $savedEdit) "config-file save button persisted the edited YAML text"
   if ($null -ne $savedEdit) {
-    Check ($savedEdit -match "# e2e-global-comment") "config-file save preserved existing YAML comments"
+    Check ($savedEdit -notmatch "e2e-global-comment") "config-file editor hides existing YAML comments and save drops them"
   }
   Shot "settings-config-file-saved"
 

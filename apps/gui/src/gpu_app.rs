@@ -2136,33 +2136,6 @@ impl GuiApp {
         }
     }
 
-    fn open_file_with_editor(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        if let Err(err) = external_open::open_in_editor(path, self.settings.editor.as_deref()) {
-            self.notice_error(
-                t_args("notices.open_file_failed", &[("message", err)]),
-                cx,
-            );
-        }
-    }
-
-    /// Settings → config file: open global.yaml in the configured external
-    /// editor (or the platform default handler).
-    pub(super) fn open_global_in_editor(&mut self, cx: &mut Context<Self>) {
-        let path = self
-            .global_doc
-            .as_ref()
-            .map(|doc| std::path::PathBuf::from(&doc.path))
-            .filter(|path| !path.as_os_str().is_empty())
-            .or_else(|| {
-                Some(dotterm_paths::profiles_dir().join("global.yaml"))
-            });
-        let Some(path) = path else {
-            self.notice_error(t("notices.no_home_dir"), cx);
-            return;
-        };
-        self.open_file_with_editor(&path, cx);
-    }
-
     pub(super) fn set_default_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
         let already = self.settings.layout.default_profile.as_deref() == Some(profile_id);
         self.settings.layout.default_profile = Some(profile_id.to_string());

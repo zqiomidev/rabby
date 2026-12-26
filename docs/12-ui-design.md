@@ -71,7 +71,7 @@ tags: [ui, design, tabby]
   - Shell 集成：资源管理器目录/目录背景右键「Open Dotterm here」调用当前 GUI `--open-dir <目录>`；已有 GUI 窗口时经本地 GUI 握手 socket 在现有窗口新开终端并置前，未运行时启动 GUI 后在目录打开终端；Core 选择默认终端 Profile 时要求其为本地终端（local），若默认是 SSH/WSL/串口/Telnet 等则回退到检测到的本地 PowerShell/CMD（再回退 `local-default`），并仅对本次会话覆盖 `cwd` 为所选目录。
   - `配置同步` 页保留（后续再设计实际同步能力），只保留说明信息卡，不再放置打开配置文件夹按钮。
   - 删除 `保险库（Vault）`、`Shell`、`SSH` 占位页面（无真实配置项）；对应导航、locale、测试同步清理。
-  - `配置文件` 原始 YAML 编辑页暂时保留并统一视觉；YAML 编辑框与「显示默认值」对比框高度 600px，填满窗口可用高度。
+  - `配置文件` 原始 YAML 编辑页不显示页面说明与「显示默认值」按钮；YAML 编辑框随窗口可用高度自适应拉伸（标题/状态栏固定，编辑框占满剩余高度），加载时隐藏所有 YAML 注释（保留引号/块标量内的 `#`），右侧按钮为「显示配置文件所在文件夹」（打开 global.yaml 所在配置目录）与「保存并应用」。设置左侧导航栏不出现内部滚动条。
 - **顶部栏帮助浮层**：齿轮按钮左侧新增 `?` 帮助图标按钮（42px 命中区、20px 图标，带 tooltip/aria label）；点击后在按钮下方以 anchored/deferred 浮层打开帮助卡片（不新开设置标签页、不影响设置页状态、无全屏暗色遮罩），展示应用图标、Dotterm、版本号、GitHub 仓库、报告问题与「打开配置文件夹」。再次点击按钮、点击浮层外部或按 `Esc` 关闭（`Esc` 优先于关闭设置页/其他菜单）；「打开配置文件夹」入口仅在帮助浮层保留。
 - **MCP 页**：使用顶部 Tab 分页——`基本`（enabled/stdio/streamable-http/auto_start）、`监听与认证`（监听 IP 下拉（本机回环/IPv6 回环/本机局域网/所有网卡/自定义）+ `IP:PORT` 输入、allow_non_loopback、认证 Token 掩码输入 + 显示/隐藏眼睛按钮 +「生成」64 位随机 Token +「复制安装提示词」）、`访问控制`（allow/deny/hosts/origins/trusted_proxies）、`限额`（max_body_bytes/max_concurrent/request_timeout/rate_limit）、`工具权限`（4 个工具分组开关：会话与终端/输入与命令/配置读取/配置写入；关闭的组写入 deny 列表）。每页统一 FormRow 网格与底部保存/重置，保存成功显示紧凑 toast；Token 可为 `secret://` 引用或 64 位高熵 base64 明文，校验失败绝不回显明文。
 - **配置和连接页**（真实 Core 数据）：

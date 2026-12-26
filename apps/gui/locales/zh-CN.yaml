@@ -593,12 +593,9 @@ settings:
     restore_layout_desc: "启动时恢复上次布局尺寸；关闭后使用默认布局"
     invalid_ui_size: "界面字号需在 8–20 之间"
   config_file:
-    description: "保存后立即生效并保留注释。"
     save: "保存并应用"
     invalid_syntax: "语法错误"
-    show_defaults: "显示默认值"
-    hide_defaults: "隐藏默认值"
-    show_file: "显示配置文件"
+    show_folder: "显示配置文件所在文件夹"
 
 connections_ui:
   page_title: "配置"

@@ -69,7 +69,7 @@ mod tests {
         assert!(!topbar.contains("editor-tab"));
         assert!(topbar.contains("browsers"));
         assert!(topbar.contains("open_default_terminal"));
-        assert!(!topbar.contains("open_global_in_editor"));
+        assert!(!topbar.contains("open_profiles_folder"));
         assert!(!topbar.contains("open_profile_editor"));
         assert!(!topbar.contains("open-picker"));
         assert!(!topbar.contains("theme-toggle"));
@@ -601,7 +601,7 @@ mod tests {
         assert!(zh.contains("串口"));
         assert!(zh.contains("密码错误"));
         assert!(en.contains("Wrong password"));
-        assert!(zh.contains("show_file: \"显示配置文件\""));
+        assert!(zh.contains("show_folder: \"显示配置文件所在文件夹\""));
     }
 
     #[test]
@@ -825,8 +825,8 @@ mod tests {
         assert!(topbar.contains("open-help"));
         assert!(topbar.contains("HELP_ACTION_WIDTH"));
         assert!(topbar.contains("HELP_ICON_SIZE"));
-        assert!(!topbar.contains("open_global_in_editor"));
-        assert!(settings_view.contains("open_global_in_editor"));
+        assert!(!topbar.contains("open_profiles_folder"));
+        assert!(settings_view.contains("open_profiles_folder"));
         assert!(topbar.contains("tab-settings"));
         assert!(topbar.contains("close_settings"));
 
@@ -957,8 +957,8 @@ mod tests {
         assert!(config.contains("pub fn combo_conflicts"));
         assert!(zh.contains("no_matches:"));
         assert!(en.contains("no_matches:"));
-        assert!(zh.contains("config_file:\n    description:"));
-        assert!(en.contains("config_file:\n    description:"));
+        assert!(zh.contains("config_file:\n    save:"));
+        assert!(en.contains("config_file:\n    save:"));
         assert!(zh.contains("font_size:"));
         assert!(en.contains("font_size:"));
         assert!(zh.contains("  config_sync:\n    title:"));
@@ -1209,13 +1209,11 @@ mod tests {
                 "config-file/controls",
                 &[
                     "\"settings-config-editor\"",
-                    "\"settings-config-defaults\"",
                     "\"settings-config-save\"",
-                    "\"settings-config-show-defaults\"",
-                    "\"settings-config-open-file\"",
+                    "\"settings-config-open-folder\"",
                     "save_config_text",
-                    "toggle_config_defaults",
-                    "open_global_in_editor",
+                    "open_profiles_folder",
+                    "strip_yaml_comments",
                 ],
             ),
             (
@@ -1262,15 +1260,21 @@ mod tests {
         }
         // Inert animation toggle and its state were removed; interactive
         // controls never render disabled placeholders or fake switches.
+        // Config file page: no description/defaults button, editor fills window
+        // height directly, comments are stripped for display, folder button.
+        assert!(view.contains("fills_height"));
+        assert!(!view.contains("settings-config-defaults"));
+        assert!(!view.contains("settings-config-show-defaults"));
+        assert!(!view.contains("settings.config_file.description"));
+        assert!(settings.contains("strip_yaml_comments"));
         assert!(!view.contains("settings-animations"));
         assert!(!view.contains("enable_animations"));
         assert!(!settings.contains("set_animations_enabled"));
         assert!(!settings.contains("reduce_motion"));
         assert!(!include_str!("gpu_app.rs").contains("reduce_motion"));
-        // Config sync keeps only its info card; the config-folder button moved
-        // exclusively to the top-bar help overlay.
+        // Config sync keeps only its info card; folder opening lives in the
+        // top-bar help overlay and the config-file page.
         assert!(!view.contains("settings-config-sync-folder"));
-        assert!(!view.contains("open_profiles_folder"));
         assert!(!view.contains("settings-link-folder"));
         assert!(help.contains("help-link-folder"));
         // Help overlay is anchored/deferred at window root and closable via

@@ -55,15 +55,6 @@ pub(super) fn page_title(text: &str, p: &Palette) -> Div {
         .child(SharedString::from(text.to_string()))
 }
 
-/// Optional single-line page description below the page title.
-pub(super) fn page_description(text: &str, p: &Palette) -> Div {
-    div()
-        .mb(gpui::rems(16.0 / 13.0))
-        .text_size(gpui::rems(1.0))
-        .line_height(gpui::rems(19.0 / 13.0))
-        .text_color(p.text_muted)
-        .child(SharedString::from(text.to_string()))
-}
 
 /// Section heading (16px semibold), 24px above the previous block.
 pub(super) fn section_title(text: &str, p: &Palette) -> Div {

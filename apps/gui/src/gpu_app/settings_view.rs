@@ -66,26 +66,30 @@ impl GuiApp {
                 SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
                 SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
             };
-            div()
+            let fills_height = page == SettingsPage::ConfigFile;
+            let column = div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .max_w(gpui::rems(CONTENT_MAX_WIDTH / 13.0))
+                .px(gpui::rems(CONTENT_PADDING_X / 13.0))
+                .pt(gpui::rems(20.0 / 13.0))
+                .pb(gpui::rems((if fills_height { 20.0 } else { 40.0 }) / 13.0))
+                .child(content);
+            let column = if fills_height { column.h_full() } else { column };
+            let scroll = div()
                 .id("settings-content-scroll")
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w(gpui::rems(0.0 / 13.0))
-                .min_h(gpui::rems(0.0 / 13.0))
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .max_w(gpui::rems(CONTENT_MAX_WIDTH / 13.0))
-                        .px(gpui::rems(CONTENT_PADDING_X / 13.0))
-                        .pt(gpui::rems(20.0 / 13.0))
-                        .pb(gpui::rems(40.0 / 13.0))
-                        .child(content),
-                )
-                .into_any_element()
+                .min_h(gpui::rems(0.0 / 13.0));
+            let scroll = if fills_height {
+                scroll.overflow_hidden()
+            } else {
+                scroll.overflow_y_scroll()
+            };
+            scroll.child(column).into_any_element()
         };
         div()
             .id("settings-view")
@@ -94,6 +98,7 @@ impl GuiApp {
             .w_full()
             .min_w(gpui::rems(0.0 / 13.0))
             .min_h(gpui::rems(0.0 / 13.0))
+            .overflow_hidden()
             .bg(p.bg_canvas)
             .child(nav)
             .child(right)
@@ -157,7 +162,7 @@ impl GuiApp {
             .flex_shrink_0()
             .py(gpui::rems(20.0 / 13.0))
             .px(gpui::rems(10.0 / 13.0))
-            .overflow_y_scroll()
+            .overflow_hidden()
             .children(items)
             .into_any_element()
     }
@@ -1835,8 +1840,6 @@ impl GuiApp {
         let text = self.settings_ui.config_text.clone();
         let valid = crate::settings_config::config_text_is_valid(&text);
         let config_input = self.settings_ui.config_input.clone();
-        let defaults_input = self.settings_ui.config_defaults_input.clone();
-        let show_defaults = self.settings_ui.show_config_defaults;
         let status = render_save_status(
             p,
             self.settings_ui.save_status,
@@ -1850,13 +1853,16 @@ impl GuiApp {
             .map(|d| (d.severity.clone(), d.message.clone()))
             .collect();
 
+        // The editor fills the remaining window height directly: header,
+        // status/footer and diagnostics are fixed, the YAML box takes the rest.
         let editor_box = div()
             .id("settings-config-editor")
             .flex()
             .flex_col()
             .flex_1()
+            .w_full()
             .min_w(gpui::rems(0.0 / 13.0))
-            .h(gpui::rems(600.0 / 13.0))
+            .min_h(gpui::rems(0.0 / 13.0))
             .rounded(gpui::rems(4.0 / 13.0))
             .bg(p.bg_surface)
             .border_1()
@@ -1874,35 +1880,6 @@ impl GuiApp {
                     .items_start()
                     .children(config_input.map(|input| super::util::textarea_widget(&input))),
             );
-
-        let mut columns: Vec<AnyElement> = vec![editor_box.into_any_element()];
-        if show_defaults {
-            let defaults_box = div()
-                .id("settings-config-defaults")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(gpui::rems(0.0 / 13.0))
-                .h(gpui::rems(600.0 / 13.0))
-                .rounded(gpui::rems(4.0 / 13.0))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_subtle)
-                .p(gpui::rems(10.0 / 13.0))
-                .overflow_hidden()
-                .font_family(mono_font())
-                .text_size(gpui::rems(1.0))
-                .text_color(p.text_secondary)
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h(gpui::rems(0.0 / 13.0))
-                        .items_start()
-                        .children(defaults_input.map(|input| super::util::textarea_widget(&input))),
-                );
-            columns.push(defaults_box.into_any_element());
-        }
 
         let save_button = if valid {
             primary_button(
@@ -1925,26 +1902,13 @@ impl GuiApp {
                 |_, _, _| {},
             )
         };
-        let defaults_toggle_label = if show_defaults {
-            t("settings.config_file.hide_defaults")
-        } else {
-            t("settings.config_file.show_defaults")
-        };
-        let defaults_button = secondary_button(
+        let open_folder_button = secondary_button(
             p,
-            "settings-config-show-defaults",
-            defaults_toggle_label,
-            "book",
+            "settings-config-open-folder",
+            t("settings.config_file.show_folder"),
+            "folder",
             cx,
-            |this, _window, cx| this.toggle_config_defaults(cx),
-        );
-        let open_button = secondary_button(
-            p,
-            "settings-config-open-file",
-            t("settings.config_file.show_file"),
-            "external-link",
-            cx,
-            |this, _window, cx| this.open_global_in_editor(cx),
+            |this, _window, cx| this.open_profiles_folder(cx),
         );
 
         let mut diagnostic_rows: Vec<AnyElement> = Vec::new();
@@ -1962,16 +1926,11 @@ impl GuiApp {
         div()
             .flex()
             .flex_col()
+            .flex_1()
             .w_full()
+            .min_h(gpui::rems(0.0 / 13.0))
             .child(page_title(&t("settings.nav.config_file"), p))
-            .child(page_description(&t("settings.config_file.description"), p))
-            .child(
-                div()
-                    .flex()
-                    .gap(gpui::rems(12.0 / 13.0))
-                    .w_full()
-                    .children(columns),
-            )
+            .child(editor_box)
             .child(
                 div()
                     .flex()
@@ -1995,8 +1954,7 @@ impl GuiApp {
                             .justify_end()
                             .gap(gpui::rems(8.0 / 13.0))
                             .flex_shrink_0()
-                            .child(defaults_button)
-                            .child(open_button)
+                            .child(open_folder_button)
                             .child(save_button),
                     ),
             )

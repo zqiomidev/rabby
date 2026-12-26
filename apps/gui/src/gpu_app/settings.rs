@@ -33,7 +33,7 @@ use crate::settings_config::{
     patch_terminal_cursor_shape, patch_terminal_paste_on_middle_click,
     patch_terminal_right_click, patch_terminal_scroll_on_input, patch_wasm_default_max_fuel,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
-    patch_workspace_restore_layout, remove_binding, text_to_list, CursorShapePref,
+    patch_workspace_restore_layout, remove_binding, strip_yaml_comments, text_to_list, CursorShapePref,
     ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
     MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS, MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
@@ -502,7 +502,6 @@ pub(super) struct SettingsUi {
     pub mcp_token_revealed: bool,
     pub config_text: String,
     pub config_dirty: bool,
-    pub show_config_defaults: bool,
     pub diagnostics: Vec<dotterm_protocol::Diagnostic>,
     /// Latest desired `global.yaml` content not yet confirmed by Core.
     pub desired_content: Option<String>,
@@ -514,7 +513,6 @@ pub(super) struct SettingsUi {
     pub pending_input_sync: bool,
     pub inputs: HashMap<SettingsField, Entity<InputState>>,
     pub config_input: Option<Entity<TextareaState>>,
-    pub config_defaults_input: Option<Entity<TextareaState>>,
     pub field_errors: HashMap<&'static str, String>,
 }
 
@@ -539,7 +537,6 @@ impl SettingsUi {
             mcp_token_revealed: false,
             config_text: String::new(),
             config_dirty: false,
-            show_config_defaults: false,
             diagnostics: Vec::new(),
             desired_content: None,
             save_seq: 0,
@@ -549,7 +546,6 @@ impl SettingsUi {
             pending_input_sync: false,
             inputs: HashMap::new(),
             config_input: None,
-            config_defaults_input: None,
             field_errors: HashMap::new(),
         }
     }
@@ -593,17 +589,7 @@ impl GuiApp {
             },
         );
         self.subscriptions.push(subscription);
-        let defaults = cx.new(|cx| TextareaState::new(window, cx).rows(24));
-        defaults.update(cx, |state, cx| {
-            state.set_value(
-                crate::workspace_config::global_template_with_theme("graphite-dark"),
-                window,
-                cx,
-            );
-            state.set_readonly(true, cx);
-        });
         self.settings_ui.config_input = Some(config_input);
-        self.settings_ui.config_defaults_input = Some(defaults);
         self.settings_ui.pending_input_sync = true;
     }
 
@@ -859,9 +845,10 @@ impl GuiApp {
             self.settings_ui.mcp_issues.clear();
         }
         if !self.settings_ui.config_dirty {
-            self.settings_ui.config_text = content.unwrap_or_else(|| {
+            let text = content.unwrap_or_else(|| {
                 crate::workspace_config::global_template_with_theme("graphite-dark")
             });
+            self.settings_ui.config_text = strip_yaml_comments(&text);
         }
         self.settings_ui.pending_input_sync = true;
     }
@@ -875,9 +862,10 @@ impl GuiApp {
     }
 
     fn sync_config_text_from_doc(&mut self) {
-        self.settings_ui.config_text = self.doc_content().unwrap_or_else(|| {
+        let text = self.doc_content().unwrap_or_else(|| {
             crate::workspace_config::global_template_with_theme("graphite-dark")
         });
+        self.settings_ui.config_text = strip_yaml_comments(&text);
         self.settings_ui.pending_input_sync = true;
     }
 
@@ -1977,11 +1965,6 @@ impl GuiApp {
         self.settings_ui.save_error = None;
         self.apply_global_content_locally(&content, cx);
         self.flush_global_save(cx);
-    }
-
-    pub(super) fn toggle_config_defaults(&mut self, cx: &mut Context<Self>) {
-        self.settings_ui.show_config_defaults = !self.settings_ui.show_config_defaults;
-        cx.notify();
     }
 
     // ------------------------------------------------------------------

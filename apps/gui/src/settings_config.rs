@@ -2137,6 +2137,137 @@ pub fn config_text_is_valid(text: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Remove YAML comments for display in the raw config editor. Drops comment
+/// lines and trailing comments while preserving `#` inside quoted scalars,
+/// block scalars and plain values without preceding whitespace.
+pub fn strip_yaml_comments(source: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut block_parent: Option<usize> = None;
+    let mut pending_blank = false;
+    for raw in source.lines() {
+        let line = raw.trim_end_matches('\r');
+        let indent = line.chars().take_while(|c| *c == ' ').count();
+        if let Some(parent) = block_parent {
+            if line.trim().is_empty() {
+                pending_blank = true;
+                continue;
+            }
+            if indent > parent {
+                if pending_blank && !out.is_empty() {
+                    out.push(String::new());
+                }
+                pending_blank = false;
+                out.push(line.trim_end().to_string());
+                continue;
+            }
+            block_parent = None;
+        }
+        if line.trim().is_empty() {
+            pending_blank = true;
+            continue;
+        }
+        let code = strip_yaml_line_comment(line).trim_end();
+        if code.trim().is_empty() {
+            // Comment-only line: hide it without inserting a blank separator.
+            continue;
+        }
+        if pending_blank && !out.is_empty() {
+            out.push(String::new());
+        }
+        pending_blank = false;
+        out.push(code.to_string());
+        if yaml_line_opens_block_scalar(code) {
+            block_parent = Some(indent);
+        }
+    }
+    while out.last().is_some_and(|line| line.is_empty()) {
+        out.pop();
+    }
+    if out.is_empty() {
+        return String::new();
+    }
+    let mut result = out.join("\n");
+    if source.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+fn strip_yaml_line_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut iter = line.char_indices().peekable();
+    while let Some((idx, ch)) = iter.next() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                if matches!(iter.peek(), Some((_, '\''))) {
+                    iter.next();
+                } else {
+                    in_single = false;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' if can_start_yaml_quote(line, idx) => {
+                if ch == '"' {
+                    in_double = true;
+                } else {
+                    in_single = true;
+                }
+            }
+            '#' => {
+                let at_start_or_space = idx == 0
+                    || line[..idx]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c == ' ' || c == '\t');
+                if at_start_or_space {
+                    return &line[..idx];
+                }
+            }
+            _ => {}
+        }
+    }
+    line
+}
+
+fn can_start_yaml_quote(line: &str, idx: usize) -> bool {
+    idx == 0
+        || line[..idx]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_whitespace() || matches!(c, ':' | '[' | '{' | ',' | '-'))
+}
+
+fn yaml_line_opens_block_scalar(code: &str) -> bool {
+    let trimmed = code.trim_end();
+    let mut chars = trimmed.chars().rev().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_ascii_digit() || matches!(c, '+' | '-') {
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    if !matches!(chars.peek(), Some('|') | Some('>')) {
+        return false;
+    }
+    chars.next();
+    matches!(chars.next(), None | Some(' ') | Some('\t') | Some(':'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2897,6 +3028,27 @@ logging:
         let extra = parse_extra_settings(&patched);
         assert_eq!(extra.terminal.cursor_shape, CursorShapePref::Underline);
         assert!(!extra.terminal.cursor_blink);
+    }
+
+    #[test]
+    fn strip_yaml_comments_hides_comments_but_keeps_values() {
+        let source = "# header\nschema_version: 1\nid: global\nkind: global\n# section\napp:\n  locale: zh-CN # inline\n  color: '#FF6B6B'\n  note: \"a # b\"\n  tag: foo#bar\n  script: |\n    # shell comment kept\n    echo hi # shell inline kept\n\nworkspace:\n  restore_layout: true # trailing\n# tail\n";
+        let stripped = strip_yaml_comments(source);
+        assert!(!stripped.contains("header"), "{stripped}");
+        assert!(!stripped.contains("section"), "{stripped}");
+        assert!(!stripped.contains("# inline"), "{stripped}");
+        assert!(!stripped.contains("# trailing"), "{stripped}");
+        assert!(!stripped.contains("tail"), "{stripped}");
+        assert!(stripped.contains("schema_version: 1"), "{stripped}");
+        assert!(stripped.contains("locale: zh-CN"), "{stripped}");
+        assert!(stripped.contains("color: '#FF6B6B'"), "{stripped}");
+        assert!(stripped.contains("note: \"a # b\""), "{stripped}");
+        assert!(stripped.contains("tag: foo#bar"), "{stripped}");
+        assert!(stripped.contains("    # shell comment kept"), "{stripped}");
+        assert!(stripped.contains("    echo hi # shell inline kept"), "{stripped}");
+        assert!(stripped.contains("restore_layout: true"), "{stripped}");
+        assert!(stripped.ends_with('\n'));
+        assert!(config_text_is_valid(&stripped), "{stripped}");
     }
 
     #[test]

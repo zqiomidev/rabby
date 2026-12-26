@@ -1269,11 +1269,12 @@ function Get-UiLayout {
     # Configured chip (112px) precedes the built-in default chip and add chip.
     RemoveFirstConfigured = @{ X = 838; Y = 174 }
   }
+  # Config file page: editor fills the remaining window height; footer is
+  # anchored at the bottom (right-aligned folder button + save button).
   $settingsConfigFile = @{
     Editor = @{ X = 500; Y = 320 }
-    Defaults = @{ X = 705; Y = 649 }
-    OpenFile = @{ X = 828; Y = 649 }
-    Save = @{ X = 954; Y = 649 }
+    OpenFolder = @{ X = 800; Y = 863 }
+    Save = @{ X = 955; Y = 863 }
   }
   # Config sync keeps only an info card (the config-folder entry moved to the
   # top-bar help popover).
