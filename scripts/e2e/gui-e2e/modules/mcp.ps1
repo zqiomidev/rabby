@@ -4,16 +4,17 @@
 # global`, `profile validate global`, `core status` (embedded HTTP reload)
 # and page/tab reopen behavior.
 #
-# Geometry mirrors apps/gui/src/gpu_app/settings_view.rs:
-#   content inner left = 222 + 30 = 252, inner right = 222 + 980 - 30 = 1172
+# Geometry mirrors apps/gui/src/gpu_app/settings_view.rs + settings_widgets.rs
+# (docs/12-ui-design.md layout: content max width 820, horizontal padding 32):
+#   content inner left = 222 + 32 = 254, inner right = 222 + 820 - 32 = 1010
 #   page top = 38 (top bar) + 20 (content pt) = 58
 #   title 36 + description 20 + 10 gap => tabs top 124, height 40
 #   body pt 12 => row 0 top 176, row height 64, content min-height 332
 #   action bar: mt 16, height 52 => button center y = 176 + 320 + 16 + 26 = 538
 
 function Get-McpUi {
-  $contentLeft = 222 + 30
-  $contentRight = 222 + 980 - 30
+  $contentLeft = 222 + 32
+  $contentRight = 222 + 820 - 32
   $tabTop = 38 + 20 + 36 + 20 + 10
   $tabW = 104
   $rowTop = $tabTop + 40 + 12
@@ -32,17 +33,18 @@ function Get-McpUi {
     Tabs = $tabPoints
     ContentLeft = $contentLeft
     ContentRight = $contentRight
-    RowX = ($contentRight - 172)
+    RowX = ($contentRight - 200)
     ToggleX = ($contentRight - 19)
     RowTop = $rowTop
     RowH = $rowH
     RowClickOffset = 24
-    SegmentAllow = @{ X = ($contentRight - 75); Y = ($rowTop + 24) }
-    SegmentDeny = @{ X = ($contentRight - 25); Y = ($rowTop + 24) }
+    # segmented_control fills the 400px wide control column (2 flex_1 options).
+    SegmentAllow = @{ X = ($contentRight - 302); Y = ($rowTop + 24) }
+    SegmentDeny = @{ X = ($contentRight - 98); Y = ($rowTop + 24) }
     Save = @{ X = ($contentRight - 37); Y = $actionY }
-    Reset = @{ X = ($contentRight - 37 - 74 - 10 - 35); Y = $actionY }
-    ContentProbe = @{ X = $contentLeft; Y = $rowTop; W = 920; H = 320 }
-    ActionProbe = @{ X = $contentLeft; Y = $actionTop; W = 920; H = 52 }
+    Reset = @{ X = ($contentRight - 119); Y = $actionY }
+    ContentProbe = @{ X = $contentLeft; Y = $rowTop; W = 756; H = 320 }
+    ActionProbe = @{ X = $contentLeft; Y = $actionTop; W = 756; H = 52 }
   }
 }
 
@@ -72,12 +74,12 @@ function Click-McpTab([hashtable]$Ui, [string]$Name) {
 
 function Set-McpInput([hashtable]$Ui, [int]$RowIndex, [string]$Value) {
   $y = $Ui.RowTop + $RowIndex * $Ui.RowH + $Ui.RowClickOffset
-  # Probe the fixed 320px control column of this row: typing must visibly
+  # Probe the fixed 400px wide control column of this row: typing must visibly
   # change the input, otherwise the click lost focus or the page was wrong.
   $region = @{
-    X = ($Ui.ContentRight - 322)
+    X = ($Ui.ContentRight - 402)
     Y = ($Ui.RowTop + $RowIndex * $Ui.RowH + 5)
-    W = 324
+    W = 404
     H = 38
   }
   for ($attempt = 1; $attempt -le 3; $attempt++) {

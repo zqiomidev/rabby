@@ -1279,8 +1279,8 @@ function Get-UiLayout {
   $pluginsToggleX = $settingsContentRight - 14 - 19
   $settingsPlugins = @{
     ToggleX = $pluginsToggleX
-    CommandBarToggle = @{ X = $pluginsToggleX; Y = 125 }
-    LoggingToggle = @{ X = $pluginsToggleX; Y = 250 }
+    CommandBarToggle = @{ X = $pluginsToggleX; Y = 152 }
+    LoggingToggle = @{ X = $pluginsToggleX; Y = 252 }
   }
 
   # --- settings -> connections page ---

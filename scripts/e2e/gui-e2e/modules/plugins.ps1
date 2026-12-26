@@ -48,15 +48,11 @@ function Ensure-PluginsPage([hashtable]$S, [string]$ExpectedHash) {
 function Invoke-GuiE2EPlugins {
   $L = Get-UiLayout
   $S = $L.Settings
-  # Settings -> Plugins page (1440x900 compact layout): content inner right =
-  # 222 + 980 - 30 = 1172; page top = 38 + 20 = 58; fixed 60px header + 12px
-  # gap puts row 1 top at 130; rows are 92px min-height with 8px gap; the
-  # 96px right column right-aligns the 38px toggle at x = 1172 - 14 - 19 = 1139
-  # and toggle center y = row top + 12 + 10 = row top + 22.
-  $pluginToggleX = 222 + 980 - 30 - 14 - 19
+  # Settings -> Plugins page follows the shared 820px settings layout
+  # (content inner right = 222 + 820 - 32 = 1010, toggle x = 977).
   $P = @{
-    CommandBarToggle = @{ X = $pluginToggleX; Y = (130 + 22) }
-    LoggingToggle = @{ X = $pluginToggleX; Y = (130 + 92 + 8 + 22) }
+    CommandBarToggle = $S.Plugins.CommandBarToggle
+    LoggingToggle = $S.Plugins.LoggingToggle
   }
   $cbId = "com.dotterm.builtin.command-bar"
   $lgId = "com.dotterm.builtin.logging"
@@ -328,7 +324,7 @@ function Invoke-GuiE2EPlugins {
   Open-Settings
   Ensure-PluginsPage $S $pluginsHeaderHash
   $pluginsDir = Join-Path $script:E2E.DataDir "plugins"
-  $folderButton = @{ X = (222 + 980 - 30 - 50); Y = (38 + 20 + 16) }
+  $folderButton = @{ X = (222 + 820 - 32 - 50); Y = (38 + 20 + 16) }
   Click-Rel $folderButton.X $folderButton.Y
   Start-Sleep -Milliseconds 900
   Shot "plugins-folder-opened"
