@@ -42,7 +42,7 @@ fn action_row(
         .h(px(32.))
         .px(px(10.))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(gpui::rems(1.0))
         .text_color(p.text_primary)
         .cursor_pointer()
         .hover(|s| s.bg(p.bg_hover))

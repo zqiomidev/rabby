@@ -782,7 +782,7 @@ impl GuiApp {
                     .flex_1()
                     .min_w(px(0.))
                     .overflow_hidden()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_primary)
                     .children(search_input.map(|input| input_widget(&input))),
             );
@@ -808,7 +808,7 @@ impl GuiApp {
             .child(icon("plus", 14.0, p.text_inverse))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.text_inverse)
                     .child(SharedString::from(t("connections.new"))),
@@ -840,7 +840,7 @@ impl GuiApp {
                     .child(icon("folder", 15.0, p.text_muted))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(title)),
@@ -972,7 +972,7 @@ impl GuiApp {
                             .flex_shrink_0()
                             .max_w(px(210.))
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(item.name.clone())),
@@ -982,7 +982,7 @@ impl GuiApp {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(item.description.clone())),
                     );
@@ -1128,7 +1128,7 @@ impl GuiApp {
                 .child(icon("terminal", 26.0, p.text_muted))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(p.text_muted)
                         .child(SharedString::from(if filter_empty {
                             t("connections.empty")
@@ -1162,7 +1162,7 @@ impl GuiApp {
             .h(px(32.))
             .w_full()
             .mb(px(16.))
-            .text_size(px(24.))
+            .text_size(gpui::rems(24.0 / 13.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(p.text_primary)
             .child(SharedString::from(t("connections.title")));
@@ -1480,7 +1480,7 @@ impl GuiApp {
                     .px(px(MODAL_PAD_X))
                     .pb(px(10.))
                     .flex_shrink_0()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.danger)
                     .child(icon("alert", 15.0, p.danger))
                     .child(SharedString::from(message))
@@ -1513,7 +1513,7 @@ impl GuiApp {
             .min_w(px(0.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(gpui::rems(16.0 / 13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(title)),
@@ -1523,7 +1523,7 @@ impl GuiApp {
                 div()
                     .min_w(px(0.))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(header_meta)),
             );
@@ -1558,7 +1558,7 @@ impl GuiApp {
                     .px(px(14.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_secondary)
                     .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1579,7 +1579,7 @@ impl GuiApp {
                     .rounded(px(6.))
                     .bg(if can_save { p.accent } else { p.bg_active })
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(if can_save { p.text_inverse } else { p.text_muted })
                     .hover(|s| s.opacity(0.92))
@@ -1700,7 +1700,7 @@ impl GuiApp {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(15.))
+                            .text_size(gpui::rems(15.0 / 13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(title)),
@@ -1708,7 +1708,7 @@ impl GuiApp {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(t("connections.delete_confirm_hint"))),
             )
@@ -1730,7 +1730,7 @@ impl GuiApp {
                             .px(px(14.))
                             .rounded(px(6.))
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_secondary)
                             .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -1750,7 +1750,7 @@ impl GuiApp {
                             .rounded(px(6.))
                             .bg(p.danger)
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(p.text_inverse)
                             .hover(|s| s.opacity(0.92))
@@ -1847,7 +1847,7 @@ fn connection_type_badge(kind: Option<ConnectionKind>, p: &Palette) -> Option<An
             .px(px(7.))
             .rounded(px(4.))
             .bg(bg)
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 13.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(p.text_inverse)
             .flex_shrink_0()
@@ -1867,7 +1867,7 @@ fn modal_error_text(message: String, p: &Palette) -> AnyElement {
         .gap(px(4.))
         .w_full()
         .min_w(px(0.))
-        .text_size(px(13.))
+        .text_size(gpui::rems(1.0))
         .text_color(p.danger)
         .child(
             div()
@@ -1902,7 +1902,7 @@ fn modal_input_box(
         .bg(p.bg_canvas)
         .border_1()
         .border_color(if invalid { p.danger } else { p.border_default })
-        .text_size(px(13.))
+        .text_size(gpui::rems(1.0))
         .text_color(p.text_primary)
         .child(
             div()
@@ -1936,7 +1936,7 @@ fn modal_textarea_box(
                 .flex_1()
                 .min_h(px(0.))
                 .items_start()
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_primary)
                 .children(input.map(|input| textarea_widget(&input))),
         )
@@ -1960,7 +1960,7 @@ fn modal_left_text_field(
         .child(
             div()
                 .h(px(18.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text_primary)
                 .child(SharedString::from(t(field.label_key()))),
@@ -2019,7 +2019,7 @@ fn modal_left_icon_field(
         .child(
             div()
                 .h(px(18.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text_primary)
                 .child(SharedString::from(t(FormField::Icon.label_key()))),
@@ -2078,7 +2078,7 @@ fn modal_left_color_field(
         .child(
             div()
                 .h(px(18.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.text_primary)
                 .child(SharedString::from(t(FormField::IconColor.label_key()))),
@@ -2129,7 +2129,7 @@ fn modal_form_row(
                 .min_w(px(0.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 13.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(p.text_primary)
                         .child(SharedString::from(title)),
@@ -2168,7 +2168,7 @@ fn modal_text_row(
             div()
                 .w_full()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_muted)
                 .child(SharedString::from(text))
         }))
@@ -2246,7 +2246,7 @@ fn modal_choice_grid(
             .bg(if selected { p.accent } else { p.bg_canvas })
             .border_1()
             .border_color(if selected { p.accent } else { p.border_default })
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .text_color(if selected { p.text_inverse } else { p.text_secondary })
             .cursor_pointer()
             .hover(|s| s.opacity(0.92))
@@ -2293,7 +2293,7 @@ fn modal_kind_selector_row(
             div()
                 .w(px(MODAL_KIND_LABEL_W))
                 .flex_shrink_0()
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_muted)
                 .child(SharedString::from(t("connections.type_heading"))),
         );
@@ -2314,7 +2314,7 @@ fn modal_kind_selector_row(
             .bg(if selected { p.accent } else { p.bg_canvas })
             .border_1()
             .border_color(if selected { p.accent } else { p.border_default })
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .text_color(if selected { p.text_inverse } else { p.text_secondary })
             .cursor_pointer()
             .hover(|s| s.opacity(0.92))
@@ -2354,7 +2354,7 @@ fn modal_tab_strip(
             .w(px(MODAL_TAB_WIDTH))
             .h(px(MODAL_TAB_STRIP_H))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .font_weight(if is_active {
                 gpui::FontWeight::SEMIBOLD
             } else {

@@ -195,13 +195,13 @@ impl GuiApp {
                     .child(
                         div()
                             .w(px(180.))
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_primary)
                             .children(search_input.map(|input| super::util::input_widget(&input))),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(if total == 0 && !query_empty { p.danger } else { p.text_muted })
                             .child(SharedString::from(matches_label)),
                     )
@@ -217,7 +217,7 @@ impl GuiApp {
                             .bg(p.bg_surface)
                             .border_1()
                             .border_color(p.border_subtle)
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_secondary)
                             .cursor_pointer()
                             .hover(|s| s.bg(p.bg_hover))
@@ -238,7 +238,7 @@ impl GuiApp {
                             .bg(p.bg_surface)
                             .border_1()
                             .border_color(p.border_subtle)
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_secondary)
                             .cursor_pointer()
                             .hover(|s| s.bg(p.bg_hover))
@@ -256,7 +256,7 @@ impl GuiApp {
                             .w(px(24.))
                             .h(px(24.))
                             .rounded(px(5.))
-                            .text_size(px(15.))
+                            .text_size(gpui::rems(15.0 / 13.0))
                             .text_color(p.text_muted)
                             .cursor_pointer()
                             .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
@@ -291,7 +291,7 @@ impl GuiApp {
                     .child(
                         div()
                             .id("scrollback-indicator")
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.accent)
                             .child(SharedString::from(t_args(
                                 "main.rolled_back",
@@ -306,7 +306,7 @@ impl GuiApp {
                             .rounded(px(5.))
                             .bg(p.accent)
                             .text_color(p.text_inverse)
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -347,7 +347,7 @@ impl GuiApp {
             .bg(if primary { p.accent } else { p.bg_elevated })
             .border_1()
             .border_color(if primary { p.accent } else { p.border_default })
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .font_weight(if primary { gpui::FontWeight::MEDIUM } else { gpui::FontWeight::NORMAL })
             .text_color(if primary { p.text_inverse } else { p.text_primary })
             .cursor_pointer()
@@ -389,7 +389,7 @@ impl GuiApp {
                 .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
                 .child(
                     div()
-                        .text_size(px(18.))
+                        .text_size(gpui::rems(18.0 / 13.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t("main.cannot_open_profile"))),
@@ -397,7 +397,7 @@ impl GuiApp {
                 .child(
                     div()
                         .max_w(px(520.))
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(format!("{profile_id}：{message}"))),
                 )
@@ -428,7 +428,7 @@ impl GuiApp {
                         .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
                         .child(
                             div()
-                                .text_size(px(18.))
+                                .text_size(gpui::rems(18.0 / 13.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(t("main.no_profiles"))),
@@ -454,7 +454,7 @@ impl GuiApp {
                     .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
                     .child(
                         div()
-                            .text_size(px(18.))
+                            .text_size(gpui::rems(18.0 / 13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("main.no_open_sessions"))),
@@ -553,6 +553,9 @@ impl Render for GuiApp {
         let p = Palette::from_theme(&self.theme);
         let ui_font = self.settings.ui_font.clone();
         let ui_size = self.settings.ui_size.clamp(8.0, 32.0);
+        // UI text sizes are expressed in rems relative to the 13px baseline,
+        // so the `UI font size` setting scales every control/text in the app.
+        window.set_rem_size(px(ui_size));
 
         let top_bar = self.render_top_bar(cx);
         let main = self.render_main(window, cx);

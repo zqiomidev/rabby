@@ -56,16 +56,16 @@ impl GuiApp {
                     .min_w(px(0.))
                     .child(
                         div()
-                            .text_size(px(16.))
-                            .line_height(px(22.))
+                            .text_size(gpui::rems(16.0 / 13.0))
+                            .line_height(gpui::rems(22.0 / 13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from("Dotterm")),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .line_height(px(18.))
+                            .text_size(gpui::rems(1.0))
+                            .line_height(gpui::rems(18.0 / 13.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(version.to_string())),
                     ),

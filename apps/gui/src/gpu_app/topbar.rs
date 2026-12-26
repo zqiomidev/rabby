@@ -213,7 +213,7 @@ impl GuiApp {
                         .min_w(px(0.))
                         .truncate()
                         .pr(px(18.))
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(if active { p.text_primary } else { p.text_secondary })
                         .child(SharedString::from(name)),
                 )
@@ -232,7 +232,7 @@ impl GuiApp {
                         .rounded(px(4.))
                         .opacity(0.0)
                         .group_hover("tab", |style| style.opacity(1.0))
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(15.0 / 13.0))
                         .text_color(p.text_muted)
                         .hover(|style| style.bg(p.bg_active).text_color(p.text_primary))
                         .cursor_pointer()
@@ -272,7 +272,7 @@ impl GuiApp {
                         .min_w(px(0.))
                         .truncate()
                         .pr(px(18.))
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .child(SharedString::from(settings_title)),
                 )
                 .child(
@@ -349,7 +349,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(name)),
                         )
@@ -361,7 +361,7 @@ impl GuiApp {
                                 .justify_center()
                                 .w(px(22.))
                                 .h(px(22.))
-                                .text_size(px(15.))
+                                .text_size(gpui::rems(15.0 / 13.0))
                                 .text_color(p.text_muted)
                                 .hover(|style| style.text_color(p.danger))
                                 .cursor_pointer()

@@ -84,7 +84,7 @@ impl GuiApp {
                 .rounded(px(3.))
                 .cursor_pointer()
                 .font_family(mono_font())
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(if applied { p.accent } else { p.text_secondary })
                 .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -132,7 +132,7 @@ impl GuiApp {
                 .rounded(px(3.))
                 .cursor_pointer()
                 .font_family(mono_font())
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_muted)
                 .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -167,7 +167,7 @@ impl GuiApp {
                     .flex_shrink_0()
                     .px(px(6.))
                     .py(px(2.))
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .font_family(mono_font())
                     .text_color(p.warning)
                     .child(SharedString::from(hint))
@@ -198,7 +198,7 @@ impl GuiApp {
                     .min_w(px(0.))
                     .h_full()
                     .overflow_hidden()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_primary)
                     .children(command_input.map(|input| super::util::textarea_widget(&input))),
             );
@@ -319,7 +319,7 @@ impl GuiApp {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
-                                .text_size(px(15.))
+                                .text_size(gpui::rems(15.0 / 13.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(title)),
@@ -339,7 +339,7 @@ impl GuiApp {
                                     div()
                                         .flex_1()
                                         .min_w(px(0.))
-                                        .text_size(px(13.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(p.text_primary)
                                         .children(name_input.map(|input| {
                                             super::util::input_widget(&input)
@@ -365,7 +365,7 @@ impl GuiApp {
                                         .flex_1()
                                         .min_h(px(0.))
                                         .items_start()
-                                        .text_size(px(13.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(p.text_primary)
                                         .children(command_input.map(|input| {
                                             super::util::textarea_widget(&input)
@@ -374,7 +374,7 @@ impl GuiApp {
                         )
                         .children(error.map(|message| {
                             div()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(p.danger)
                                 .child(SharedString::from(message))
                         }))
@@ -392,7 +392,7 @@ impl GuiApp {
                                         .px(px(12.))
                                         .rounded(px(6.))
                                         .cursor_pointer()
-                                        .text_size(px(13.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(p.text_secondary)
                                         .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                                         .on_click(cx.listener(
@@ -411,7 +411,7 @@ impl GuiApp {
                                         .px(px(14.))
                                         .rounded(px(6.))
                                         .bg(if can_save { p.accent } else { p.bg_active })
-                                        .text_size(px(13.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(if can_save {
                                             p.text_inverse
                                         } else {
@@ -491,7 +491,7 @@ impl GuiApp {
                                 .px(px(10.))
                                 .py(px(7.))
                                 .rounded(px(6.))
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(if draft_empty { p.text_muted } else { p.text_primary })
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.bg_hover))
@@ -545,7 +545,7 @@ impl GuiApp {
                     .min_w(px(0.))
                     .max_w(px(268.))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_primary)
                     .child(SharedString::from(text.clone())),
             )

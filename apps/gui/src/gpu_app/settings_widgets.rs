@@ -28,6 +28,8 @@ pub(super) const CONTENT_PADDING_X: f32 = 32.0;
 pub(super) const CONTROL_WIDTH: f32 = 320.0;
 /// Wide input column width (fonts, addresses, paths).
 pub(super) const WIDE_CONTROL_WIDTH: f32 = 400.0;
+/// Compact select width for short numeric/enum values (font size, spacing).
+pub(super) const NUMERIC_CONTROL_WIDTH: f32 = 160.0;
 /// Control height shared by inputs, selects and buttons.
 pub(super) const CONTROL_HEIGHT: f32 = 34.0;
 /// Row height of an option inside an anchored dropdown menu.
@@ -46,8 +48,8 @@ pub(super) const DROPDOWN_PADDING: f32 = 4.0;
 pub(super) fn page_title(text: &str, p: &Palette) -> Div {
     div()
         .mb(px(16.))
-        .text_size(px(24.))
-        .line_height(px(30.))
+        .text_size(gpui::rems(24.0 / 13.0))
+        .line_height(gpui::rems(30.0 / 13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_primary)
         .child(SharedString::from(text.to_string()))
@@ -57,8 +59,8 @@ pub(super) fn page_title(text: &str, p: &Palette) -> Div {
 pub(super) fn page_description(text: &str, p: &Palette) -> Div {
     div()
         .mb(px(16.))
-        .text_size(px(13.))
-        .line_height(px(19.))
+        .text_size(gpui::rems(1.0))
+        .line_height(gpui::rems(19.0 / 13.0))
         .text_color(p.text_muted)
         .child(SharedString::from(text.to_string()))
 }
@@ -68,8 +70,8 @@ pub(super) fn section_title(text: &str, p: &Palette) -> Div {
     div()
         .mt(px(24.))
         .mb(px(8.))
-        .text_size(px(16.))
-        .line_height(px(22.))
+        .text_size(gpui::rems(16.0 / 13.0))
+        .line_height(gpui::rems(22.0 / 13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_primary)
         .child(SharedString::from(text.to_string()))
@@ -125,16 +127,16 @@ impl FormRow {
             .min_w(px(0.))
             .child(
                 div()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_size(gpui::rems(14.0 / 13.0))
+                    .line_height(gpui::rems(20.0 / 13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(self.title)),
             )
             .children(self.description.map(|desc| {
                 div()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .text_size(gpui::rems(1.0))
+                    .line_height(gpui::rems(18.0 / 13.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(desc))
             }));
@@ -191,8 +193,8 @@ pub(super) fn tab_strip(
             .h(px(40.))
             .px(px(4.))
             .cursor_pointer()
-            .text_size(px(14.))
-            .line_height(px(20.))
+            .text_size(gpui::rems(14.0 / 13.0))
+            .line_height(gpui::rems(20.0 / 13.0))
             .font_weight(if item.active {
                 FontWeight::SEMIBOLD
             } else {
@@ -252,7 +254,7 @@ pub(super) fn input_box(
         .bg(p.bg_surface)
         .border_1()
         .border_color(if invalid { p.danger } else { p.border_default })
-        .text_size(px(13.))
+        .text_size(gpui::rems(1.0))
         .text_color(p.text_primary)
         .child(
             div()
@@ -265,6 +267,7 @@ pub(super) fn input_box(
 }
 
 /// Input + optional 13px danger error message below it.
+#[allow(dead_code)]
 pub(super) fn text_input_control(
     p: &Palette,
     entity: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
@@ -280,8 +283,8 @@ pub(super) fn text_input_control(
         .child(input_box(p, entity, width, error.is_some()))
         .children(error.map(|msg| {
             div()
-                .text_size(px(13.))
-                .line_height(px(18.))
+                .text_size(gpui::rems(1.0))
+                .line_height(gpui::rems(18.0 / 13.0))
                 .text_color(p.danger)
                 .child(SharedString::from(msg))
         }))
@@ -308,7 +311,7 @@ pub(super) fn search_input_box(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_primary)
                 .children(entity.map(|input| super::util::input_widget(&input))),
         )
@@ -390,7 +393,7 @@ pub(super) fn segmented_control(
                 .justify_center()
                 .h(px(CONTROL_HEIGHT))
                 .px(px(10.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(if selected { p.text_inverse } else { p.text_secondary })
                 .bg(if selected { p.accent } else { p.bg_surface })
                 .border_1()
@@ -441,7 +444,7 @@ pub(super) fn primary_button(
         .bg(if enabled { p.accent } else { p.bg_active })
         .border_1()
         .border_color(if enabled { p.accent } else { p.border_subtle })
-        .text_size(px(13.))
+        .text_size(gpui::rems(1.0))
         .text_color(if enabled { p.text_inverse } else { p.text_muted })
         .cursor_pointer()
         .hover(|style| style.opacity(if enabled { 0.92 } else { 1.0 }))
@@ -476,7 +479,7 @@ pub(super) fn secondary_button(
         .bg(p.bg_surface)
         .border_1()
         .border_color(p.border_default)
-        .text_size(px(13.))
+        .text_size(gpui::rems(1.0))
         .text_color(p.text_primary)
         .cursor_pointer()
         .hover(|style| style.bg(p.bg_hover).border_color(p.border_strong))
@@ -525,7 +528,7 @@ impl GuiApp {
                 p.border_default
             })
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .text_color(if disabled { p.text_muted } else { p.text_primary })
             .opacity(if disabled { 0.6 } else { 1.0 })
             .hover(|style| style.border_color(if open { p.accent } else { p.border_strong }))
@@ -575,7 +578,7 @@ impl GuiApp {
                 .h(px(DROPDOWN_ROW_HEIGHT))
                 .px(px(10.))
                 .rounded(px(4.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(if selected || is_highlighted {
                     p.text_primary
                 } else {
@@ -662,15 +665,15 @@ pub(super) fn link_card(
                 .min_w(px(0.))
                 .child(
                     div()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
+                        .text_size(gpui::rems(14.0 / 13.0))
+                        .line_height(gpui::rems(20.0 / 13.0))
                         .text_color(p.text_primary)
                         .child(SharedString::from(title)),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .line_height(px(18.))
+                        .text_size(gpui::rems(1.0))
+                        .line_height(gpui::rems(18.0 / 13.0))
                         .text_color(p.text_muted)
                         .child(SharedString::from(description)),
                 ),
@@ -700,8 +703,8 @@ pub(super) fn info_card(
         .child(icon(icon_name, 38.0, p.text_secondary))
         .child(
             div()
-                .text_size(px(18.))
-                .line_height(px(24.))
+                .text_size(gpui::rems(18.0 / 13.0))
+                .line_height(gpui::rems(24.0 / 13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text_primary)
                 .child(SharedString::from(title)),
@@ -709,8 +712,8 @@ pub(super) fn info_card(
         .child(
             div()
                 .max_w(px(520.))
-                .text_size(px(13.))
-                .line_height(px(19.))
+                .text_size(gpui::rems(1.0))
+                .line_height(gpui::rems(19.0 / 13.0))
                 .text_color(p.text_muted)
                 .child(SharedString::from(description)),
         )
@@ -738,8 +741,8 @@ pub(super) fn render_save_status(
     };
     Some(
         div()
-            .text_size(px(13.))
-            .line_height(px(18.))
+            .text_size(gpui::rems(1.0))
+            .line_height(gpui::rems(18.0 / 13.0))
             .text_color(color)
             .child(SharedString::from(text))
             .into_any_element(),

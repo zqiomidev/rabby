@@ -125,7 +125,7 @@ impl GuiApp {
                 .flex_shrink_0()
                 .rounded(px(6.))
                 .cursor_pointer()
-                .text_size(px(14.))
+                .text_size(gpui::rems(14.0 / 13.0))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -210,8 +210,8 @@ impl GuiApp {
                 .child(control)
                 .children(error.map(|msg| {
                     div()
-                        .text_size(px(13.))
-                        .line_height(px(18.))
+                        .text_size(gpui::rems(1.0))
+                        .line_height(gpui::rems(18.0 / 13.0))
                         .text_color(p.danger)
                         .child(SharedString::from(msg))
                 }))
@@ -231,7 +231,7 @@ impl GuiApp {
         );
         let density_row = FormRow::new(t("settings.window.density"))
             .description(t("settings.window.density_desc"))
-            .width(WIDE_CONTROL_WIDTH)
+            .width(CONTROL_WIDTH)
             .control(density_select)
             .render(p);
 
@@ -247,7 +247,7 @@ impl GuiApp {
         );
         let ui_font_row = FormRow::new(t("settings.window.ui_font"))
             .description(t("settings.window.ui_font_desc"))
-            .width(WIDE_CONTROL_WIDTH)
+            .width(CONTROL_WIDTH)
             .control(select_with_error(ui_font_select, ui_font_error))
             .render(p);
 
@@ -263,7 +263,7 @@ impl GuiApp {
         );
         let ui_size_row = FormRow::new(t("settings.window.ui_size"))
             .description(t("settings.window.ui_size_desc"))
-            .width(CONTROL_WIDTH)
+            .width(NUMERIC_CONTROL_WIDTH)
             .control(select_with_error(ui_size_select, ui_size_error))
             .render(p);
 
@@ -334,10 +334,8 @@ impl GuiApp {
     }
 
     fn render_appearance_font_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let fallback_input = self.settings_input(SettingsField::FontFallback);
         let font_error = self.settings_field_error("font_family");
         let size_error = self.settings_field_error("font_size");
-        let fallback_error = self.settings_field_error("font_fallback");
         let line_error = self.settings_field_error("line_height");
 
         let select_with_error = |control: AnyElement, error: Option<String>| -> AnyElement {
@@ -350,8 +348,8 @@ impl GuiApp {
                 .child(control)
                 .children(error.map(|msg| {
                     div()
-                        .text_size(px(13.))
-                        .line_height(px(18.))
+                        .text_size(gpui::rems(1.0))
+                        .line_height(gpui::rems(18.0 / 13.0))
                         .text_color(p.danger)
                         .child(SharedString::from(msg))
                 }))
@@ -373,7 +371,7 @@ impl GuiApp {
             cx,
         );
         let font_row = FormRow::new(t("settings.appearance.font"))
-            .width(WIDE_CONTROL_WIDTH)
+            .width(CONTROL_WIDTH)
             .control(select_with_error(font_select, font_error))
             .render(p);
 
@@ -387,7 +385,7 @@ impl GuiApp {
             cx,
         );
         let size_row = FormRow::new(t("settings.appearance.font_size"))
-            .width(WIDE_CONTROL_WIDTH)
+            .width(NUMERIC_CONTROL_WIDTH)
             .control(select_with_error(size_select, size_error))
             .render(p);
 
@@ -403,17 +401,6 @@ impl GuiApp {
             .control(ligature_toggle)
             .render(p);
 
-        let fallback_row = FormRow::new(t("settings.appearance.fallback"))
-            .description(t("settings.appearance.fallback_desc"))
-            .width(WIDE_CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                fallback_input,
-                WIDE_CONTROL_WIDTH,
-                fallback_error,
-            ))
-            .render(p);
-
         let line_select = self.select_dropdown(
             p,
             "settings-appearance-line-height",
@@ -425,7 +412,7 @@ impl GuiApp {
         );
         let line_row = FormRow::new(t("settings.appearance.line_height"))
             .description(t("settings.appearance.line_height_desc"))
-            .width(CONTROL_WIDTH)
+            .width(NUMERIC_CONTROL_WIDTH)
             .control(select_with_error(line_select, line_error))
             .render(p);
 
@@ -438,7 +425,6 @@ impl GuiApp {
             .child(font_row)
             .child(size_row)
             .child(ligature_row)
-            .child(fallback_row)
             .child(line_row)
             .child(section_title(&t("settings.appearance.preview"), p))
             .child(preview)
@@ -602,14 +588,14 @@ impl GuiApp {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(gpui::rems(14.0 / 13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.colors.current"))),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_secondary)
                             .child(SharedString::from(current_name)),
                     ),
@@ -640,10 +626,6 @@ impl GuiApp {
             cx,
         );
 
-        let search_entity = self.settings_input(SettingsField::ColorSearch);
-        let search_box = search_input_box(p, search_entity);
-
-        let query = self.settings_ui.color_search.trim().to_ascii_lowercase();
         let themes = self.theme_list();
         let mut rows: Vec<AnyElement> = Vec::new();
         for (id, name, mode) in themes {
@@ -652,12 +634,6 @@ impl GuiApp {
                 (ColorSchemeTab::Dark, ThemeMode::Dark) | (ColorSchemeTab::Light, ThemeMode::Light)
             );
             if !mode_matches {
-                continue;
-            }
-            if !query.is_empty()
-                && !name.to_ascii_lowercase().contains(&query)
-                && !id.to_ascii_lowercase().contains(&query)
-            {
                 continue;
             }
             let selected = match tab {
@@ -711,7 +687,7 @@ impl GuiApp {
                         .w_full()
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(gpui::rems(14.0 / 13.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(name)),
                         )
@@ -724,7 +700,7 @@ impl GuiApp {
             rows.push(
                 div()
                     .py(px(16.))
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.colors.no_matches")))
                     .into_any_element(),
@@ -738,7 +714,6 @@ impl GuiApp {
             .child(mode_row)
             .child(current_card)
             .child(tab_strip)
-            .child(div().w_full().mb(px(12.)).child(search_box))
             .child(
                 div()
                     .flex()
@@ -797,7 +772,7 @@ impl GuiApp {
                         .border_color(p.accent)
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(keys.clone())),
                         )
@@ -846,7 +821,7 @@ impl GuiApp {
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from((*default_key).to_string()));
                 chips.push(tip(chip, t("settings.hotkeys.default_hint"), p).into_any_element());
@@ -865,7 +840,7 @@ impl GuiApp {
                         .bg(p.accent_tint)
                         .border_1()
                         .border_color(p.accent)
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(p.accent)
                         .cursor_pointer()
                         .hover(|style| style.bg(p.bg_hover))
@@ -887,7 +862,7 @@ impl GuiApp {
                         .h(px(28.))
                         .px(px(6.))
                         .rounded(px(4.))
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(p.text_muted)
                         .cursor_pointer()
                         .hover(|style| style.bg(p.bg_hover).text_color(p.text_primary))
@@ -922,7 +897,7 @@ impl GuiApp {
             rows.push(
                 div()
                     .py(px(20.))
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.hotkeys.no_matches")))
                     .into_any_element(),
@@ -938,8 +913,8 @@ impl GuiApp {
             .children(capture_error.map(|message| {
                 div()
                     .mt(px(8.))
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .text_size(gpui::rems(1.0))
+                    .line_height(gpui::rems(18.0 / 13.0))
                     .text_color(p.danger)
                     .child(SharedString::from(message))
             }))
@@ -1269,7 +1244,7 @@ impl GuiApp {
         for (message, is_error) in unmapped_diagnostics {
             diagnostic_rows.push(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(if is_error { p.danger } else { p.warning })
                     .child(SharedString::from(message))
                     .into_any_element(),
@@ -1287,7 +1262,7 @@ impl GuiApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(px(24.))
+                            .text_size(gpui::rems(24.0 / 13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.nav.mcp"))),
@@ -1300,7 +1275,7 @@ impl GuiApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(t("settings.mcp.description"))),
                     ),
@@ -1378,7 +1353,7 @@ impl GuiApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(px(24.))
+                            .text_size(gpui::rems(24.0 / 13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.nav.plugins"))),
@@ -1451,34 +1426,34 @@ impl GuiApp {
                             .gap(px(8.))
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(gpui::rems(14.0 / 13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text_primary)
                                     .child(SharedString::from(plugin.name.clone())),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(gpui::rems(1.0))
                                     .text_color(p.text_muted)
                                     .child(SharedString::from(plugin.version.clone())),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(gpui::rems(1.0))
                                     .text_color(p.text_secondary)
                                     .child(SharedString::from(kind_label)),
                             ),
                     )
                     .children(plugin.description.clone().map(|desc| {
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(desc))
                     }));
                 for (message, is_error) in diagnostics {
                     info = info.child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(if is_error { p.danger } else { p.warning })
                             .child(SharedString::from(message)),
                     );
@@ -1486,7 +1461,7 @@ impl GuiApp {
                 if let Some(error) = plugin.last_error.clone() {
                     info = info.child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.danger)
                             .child(SharedString::from(t_args(
                                 "settings.plugins.last_error",
@@ -1520,7 +1495,7 @@ impl GuiApp {
                             .child(toggle)
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(gpui::rems(1.0))
                                     .text_color(state_color)
                                     .child(SharedString::from(state_label)),
                             ),
@@ -1661,7 +1636,7 @@ impl GuiApp {
             .p(px(10.))
             .overflow_hidden()
             .font_family(mono_font())
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .text_color(p.text_primary)
             .child(
                 div()
@@ -1688,7 +1663,7 @@ impl GuiApp {
                 .p(px(10.))
                 .overflow_hidden()
                 .font_family(mono_font())
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_secondary)
                 .child(
                     div()
@@ -1749,7 +1724,7 @@ impl GuiApp {
             let color = if severity == "warning" { p.warning } else { p.danger };
             diagnostic_rows.push(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(color)
                     .child(SharedString::from(message))
                     .into_any_element(),
@@ -1964,7 +1939,7 @@ fn mcp_tab_strip(
                         .gap(px(6.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .font_weight(if selected {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -2030,14 +2005,14 @@ fn mcp_form_row(
             .pt(px(6.))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(gpui::rems(14.0 / 13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(title)),
             )
             .children(description.map(|desc| {
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(desc))
             })),
@@ -2061,7 +2036,7 @@ fn mcp_form_row(
             )
             .children(errors.into_iter().map(|(message, is_error)| {
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(if is_error { p.danger } else { p.warning })
                     .child(SharedString::from(message))
             })),

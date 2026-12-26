@@ -159,7 +159,7 @@ impl Render for DragGhost {
             .rounded_md()
             .bg(if self.accent { rgb(0x3b6fd4) } else { rgb(0x2a303a) })
             .text_color(rgb(0xffffff))
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .opacity(0.92)
             .shadow_md()
             .child(self.label.clone())
@@ -184,7 +184,7 @@ impl Render for TooltipView {
             .border_1()
             .border_color(self.border)
             .text_color(self.fg)
-            .text_size(px(13.))
+            .text_size(gpui::rems(1.0))
             .whitespace_nowrap()
             .child(self.text.clone())
     }

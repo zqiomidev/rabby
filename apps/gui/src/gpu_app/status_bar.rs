@@ -152,14 +152,14 @@ impl GuiApp {
                     div()
                         .max_w(px(170.))
                         .overflow_hidden()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(name.clone())),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(state_color)
                         .child(SharedString::from(label)),
                 ),
@@ -178,7 +178,7 @@ impl GuiApp {
                 .border_color(p.border_subtle)
                 .min_w(px(0.))
                 .overflow_hidden()
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(target.clone())),
             format!("连接目标：{target}（{profile_id}）"),
@@ -199,7 +199,7 @@ impl GuiApp {
                 .h_full()
                 .px(px(10.))
                 .flex_shrink_0()
-                .text_size(px(13.))
+                .text_size(gpui::rems(1.0))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stats_line)),
             format!(
@@ -272,7 +272,7 @@ impl GuiApp {
                 .child(icon("rotate", 13.0, reconnect_color))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(reconnect_color)
                         .child(SharedString::from("重连")),
                 ),
@@ -331,7 +331,7 @@ impl GuiApp {
             .child(icon("panel-bottom", 13.0, color))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(color)
                     .child(SharedString::from("命令栏")),
             );
@@ -376,7 +376,7 @@ impl GuiApp {
             .child(icon(rec_icon, 13.0, rec_color))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(rec_color)
                     .child(SharedString::from(rec_label)),
             );
@@ -428,7 +428,7 @@ impl GuiApp {
             .child(icon(&icon_name, 13.0, p.text_secondary))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(label.clone())),
             );

@@ -384,7 +384,7 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .text_size(px(15.))
+                                        .text_size(gpui::rems(15.0 / 13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
                                         .child(SharedString::from(title)),
@@ -415,7 +415,7 @@ impl GuiApp {
                                             div()
                                                 .flex_1()
                                                 .min_w(px(0.))
-                                                .text_size(px(14.))
+                                                .text_size(gpui::rems(14.0 / 13.0))
                                                 .text_color(p.text_primary)
                                                 .children(password_input.map(|input| {
                                                     input_widget(&input)
@@ -424,7 +424,7 @@ impl GuiApp {
                                 )
                                 .children(error.map(|message| {
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(p.danger)
                                         .child(SharedString::from(message))
                                 }))
@@ -477,7 +477,7 @@ impl GuiApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.))
+                                                        .text_size(gpui::rems(1.0))
                                                         .text_color(p.text_primary)
                                                         .child(SharedString::from(t(
                                                             "connection.password_remember",
@@ -498,7 +498,7 @@ impl GuiApp {
                                                         .px(px(12.))
                                                         .rounded(px(4.))
                                                         .cursor_pointer()
-                                                        .text_size(px(13.))
+                                                        .text_size(gpui::rems(1.0))
                                                         .text_color(p.text_secondary)
                                                         .hover(|s| {
                                                             s.bg(p.bg_hover)
@@ -531,7 +531,7 @@ impl GuiApp {
                                                         } else {
                                                             p.accent
                                                         })
-                                                        .text_size(px(13.))
+                                                        .text_size(gpui::rems(1.0))
                                                         .text_color(if busy {
                                                             p.text_muted
                                                         } else {
@@ -606,7 +606,7 @@ impl GuiApp {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(p.text_primary)
                             .child(SharedString::from(rate.to_string())),
                     )
@@ -619,7 +619,7 @@ impl GuiApp {
                             .h(px(22.))
                             .rounded(px(3.))
                             .bg(p.bg_canvas)
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from("ENTER →"))
@@ -672,14 +672,14 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .text_size(px(15.))
+                                        .text_size(gpui::rems(15.0 / 13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
                                         .child(SharedString::from(t("connection.baud_title"))),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(p.text_secondary)
                                         .child(SharedString::from(t_args(
                                             "connection.baud_for_device",
@@ -691,7 +691,7 @@ impl GuiApp {
                             div()
                                 .px(px(14.))
                                 .pt(px(8.))
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(p.danger)
                                 .child(SharedString::from(message))
                         }))

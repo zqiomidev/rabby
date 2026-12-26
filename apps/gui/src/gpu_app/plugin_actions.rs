@@ -134,7 +134,7 @@ impl GuiApp {
             .child(icon("chevron-down", 14.0, p.text_secondary))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from("更多")),
             )
@@ -186,7 +186,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(label)),
                         ),

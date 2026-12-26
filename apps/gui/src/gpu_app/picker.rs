@@ -167,7 +167,7 @@ impl GuiApp {
                             .px(px(18.))
                             .pt(px(12.))
                             .pb(px(6.))
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(1.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text_secondary)
                             .child(SharedString::from(t(group.locale_key())))
@@ -228,7 +228,7 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .max_w(px(190.))
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(name_color)
                                 .child(SharedString::from(item.name.clone())),
@@ -238,7 +238,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(desc_color)
                                 .child(SharedString::from(item.description.clone())),
                         );
@@ -253,7 +253,7 @@ impl GuiApp {
                                 .h(px(22.))
                                 .rounded(px(3.))
                                 .bg(p.bg_canvas)
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from("BACKSPACE"))
@@ -270,7 +270,7 @@ impl GuiApp {
                                 .h(px(22.))
                                 .rounded(px(3.))
                                 .bg(p.bg_canvas)
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from("ENTER →")),
@@ -326,7 +326,7 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .max_w(px(240.))
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(name_color)
                                 .child(SharedString::from(title)),
@@ -336,7 +336,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(gpui::rems(1.0))
                                 .text_color(desc_color)
                                 .child(SharedString::from(description)),
                         );
@@ -350,7 +350,7 @@ impl GuiApp {
                                 .h(px(22.))
                                 .rounded(px(3.))
                                 .bg(p.bg_canvas)
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from("ENTER →")),
@@ -389,7 +389,7 @@ impl GuiApp {
                                     .flex_1()
                                     .min_w(px(0.))
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(gpui::rems(1.0))
                                     .text_color(p.text_primary)
                                     .child(SharedString::from(t("picker.clear_recent"))),
                             )
@@ -404,7 +404,7 @@ impl GuiApp {
                 div()
                     .px(px(18.))
                     .py(px(18.))
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("picker.no_matching")))
                     .into_any_element(),
@@ -427,7 +427,7 @@ impl GuiApp {
             .child(icon("folder", 15.0, p.text_secondary))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(t("picker.open_folder"))),
             );
@@ -492,7 +492,7 @@ impl GuiApp {
                                 div()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .text_size(px(16.))
+                                    .text_size(gpui::rems(16.0 / 13.0))
                                     .text_color(p.text_primary)
                                     .children(search_input.map(|input| super::util::input_widget(&input))),
                             ),
