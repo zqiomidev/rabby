@@ -7,7 +7,7 @@
 - 产品名：**Dotterm**（CLI 命令 `dotterm`）。
 - 中文副标题可用“点端 / 端点”，对外主名保持英文 Dotterm。
 - 所有 workspace crate 使用 `dotterm-` 前缀：
-  - Apps：`dotterm-core`、`dotterm-cli`、`dotterm-gui`、`dotterm-mcp-server`
+  - Apps：`dotterm-core`、`dotterm-cli`、`dotterm-gui`（MCP 实现为共享库 `crates/mcp-server`，无独立可执行文件）
   - Crates：`dotterm-protocol`、`dotterm-ipc`、`dotterm-profile`、`dotterm-profile-store`、`dotterm-session`、`dotterm-secrets`、`dotterm-terminal-model`、`dotterm-terminal-input`、`dotterm-terminal-render`、`dotterm-theme`、`dotterm-ui-kit`、`dotterm-adapter-pty`、`dotterm-adapter-ssh`、`dotterm-adapter-serial`、`dotterm-adapter-telnet`、`dotterm-adapter-wsl`、`dotterm-logging`、`dotterm-core-client`
 - Rust extern crate 名相应为 `dotterm_*`（如 `dotterm_protocol`、`dotterm_ipc`、`dotterm_profile`、`dotterm_session`、`dotterm_core_client`）；不使用依赖别名。
 - `[workspace.metadata] brand = "Dotterm"` 标记品牌；Cargo 不继承 `package.name`，因此各成员包名分别显式写为 `dotterm-*`。`[workspace.package]` 统一维护 version/edition/rust-version/license/authors/repository/homepage/description/keywords（`authors = ["Dotterm Contributors"]`、`repository/homepage = https://github.com/dotterm/dotterm`）。
@@ -28,7 +28,7 @@
 - 桌面/开始菜单快捷方式指向根目录 `dotterm-gui.exe`。
 - 运行数据默认采用**便携数据布局**：安装目录可写时放在 `<安装根目录>/data/{profiles,logs,state,plugins}`（“打开 Profile 文件夹”即打开其中 `profiles/`）；安装目录只读（如 Program Files、只读介质）时自动回退用户数据目录（见 §4）。开发/测试二进制（`target/debug|release` 或共享 target）始终使用用户数据目录，不污染源码或构建目录。
 - 打包脚本：`scripts/packaging/package-windows.sh`（默认 release；`--debug` 使用 debug 产物）生成 `dist/Dotterm/` 上述布局，并写入 `.portable` 便携标记；构建产物不入库（`/dist/` 已在 `.gitignore`）。脚本识别 `CARGO_TARGET_DIR` 与 `.cargo/config.toml` 的 `target-dir`（共享 target）。
-- 开发环境产物：`target/debug/dotterm.exe`、`target/debug/dotterm-core.exe`、`target/debug/dotterm-gui.exe`、`target/debug/dotterm-mcp-server.exe`（Cargo 包名 `dotterm-cli` 的 `[[bin]]` 名为 `dotterm`）；共享 target 时实际位于配置的 `target-dir` 下同名路径。
+- 开发环境产物：`target/debug/dotterm.exe`、`target/debug/dotterm-core.exe`、`target/debug/dotterm-gui.exe`（Cargo 包名 `dotterm-cli` 的 `[[bin]]` 名为 `dotterm`；MCP 为 `crates/mcp-server` 共享库，无独立可执行文件）；共享 target 时实际位于配置的 `target-dir` 下同名路径。
 
 ## 3. `bin\dotterm.exe` 行为
 
@@ -95,7 +95,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 
 - [x] 根 `Cargo.toml`：workspace.package 元信息、workspace 依赖、成员包名
 - [x] 所有 crate/app 包名改为 `dotterm-*`，全部 Rust import 改为 `dotterm_*`（无别名）
-- [x] 二进制名：`dotterm`、`dotterm-core`、`dotterm-gui`、`dotterm-mcp-server`；脚本/测试/CI/文档同步
+- [x] 二进制名：`dotterm`、`dotterm-core`、`dotterm-gui`（MCP 实现为 `crates/mcp-server` 共享库，不再有独立 `dotterm-mcp-server` 可执行程序）；脚本/测试/CI/文档同步
 - [x] CLI 新增 `dotterm gui`；打包脚本 `scripts/packaging/package-windows.sh`
 - [x] 默认数据/配置/状态/日志/socket/keyring 名称改为 dotterm（无旧名兼容）
 - [x] 文档/规范/脚本/e2e 更新并复跑通过

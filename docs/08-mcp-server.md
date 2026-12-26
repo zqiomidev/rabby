@@ -2,8 +2,8 @@
 
 > 定位：**本产品作为 MCP Server**，向外部 Agent（Claude、Cursor、脚本化 Agent 等）暴露受控的终端操作能力。
 > 本产品不实现 MCP Client，不连接外部 MCP Server，不提供 MCP 管理面板或聊天 UI。
-> MCP Server 的业务实现位于 `apps/mcp-server`（rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
-> **嵌入式 Streamable HTTP（用户最新决策）**：`global.mcp_server.http.auto_start: true` 时，Core 在**本进程内**复用 `dotterm-mcp-server` 库启动 `/mcp` 监听，并通过本地 IPC **自连** Core（固定 `source=mcp`）。stdio 与外部手动 `mcp-server --transport http` 保持原有独立进程方式不变（见 §4.5）。
+> MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`dotterm-mcp-server`，rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
+> **唯一两种入口**：① **Streamable HTTP 内嵌 Core**：`global.mcp_server.http.auto_start: true` 时由 Core 在本进程内复用 `crates/mcp-server` 库启动 `/mcp` 监听并自连 IPC（固定 `source=mcp`）；② **stdio 由 `dotterm mcp`（CLI 子命令）提供**（嵌入同一库，由 MCP Host 作为子进程拉起）。不再提供独立的 `dotterm-mcp-server.exe` 或外部手动 HTTP 进程。
 
 ## 1. 边界
 
@@ -12,8 +12,8 @@
           │  MCP (stdio / Streamable HTTP)
           ▼
   ┌───────────────────────────────┐   ┌──────────────────────────────┐
-  │ apps/mcp-server（独立进程）     │   │ Core 进程内 embedded HTTP      │
-  │  stdio / 手动 streamable-http │   │  复用同一 rmcp 工具库 + 安全守卫 │
+  │ dotterm mcp（CLI stdio 子进程） │   │ Core 进程内 embedded HTTP      │
+  │  嵌入 crates/mcp-server 库      │   │  复用同一 rmcp 工具库 + 安全守卫 │
   └───────────────┬───────────────┘   └───────────────┬──────────────┘
                   │  共享操作层（core-client，source=mcp） │（本地 IPC 自连，source=mcp）
                   ▼                                   ▼
@@ -22,39 +22,35 @@
 
 - **唯一身份：MCP Server。** 对外暴露 Tools（可选 Resources/Notifications），把调用转成与 CLI 完全一致的 Core 操作。
 - **无 UI 面板。** GUI 不显示/管理 MCP 状态，也不展示 Tool 列表或聊天界面；`dotterm core status` 提供只读 `mcp_http` 状态（§4.4），不修改 GUI。
-- **不持有运行状态。** 独立 MCP Server 进程崩溃或退出不影响 Core、Session 与终端输出；嵌入式监听异常/超时/取消/超大请求被限制隔离，不得拖垮 Core 或影响终端 I/O。
+- **不持有运行状态。** `dotterm mcp` stdio 子进程崩溃或退出不影响 Core、Session 与终端输出；嵌入式监听异常/超时/取消/超大请求被限制隔离，不得拖垮 Core 或影响终端 I/O。
 - **不直接读盘。** Profile 解析、校验、继承、秘密解析全部由 Core 负责；MCP Server 只经 IPC 调用 Core；嵌入式监听同样自连 IPC（settings 由 Core 按同一 YAML 解析逻辑读取，Tool 调用仍全部经 Core RPC）。HTTP Token 与 keychain 读取除外（§4）。
 
 ## 2. 进程与架构
 
-`apps/mcp-server`：
+`crates/mcp-server`（共享库）+ 两个宿主入口：
 
-1. 启动并连接本地 Core IPC（`--socket` 可覆盖，默认与 CLI/GUI 相同的 socket 发现规则）。
-2. 按传输方式对外提供 MCP 服务。
-3. 将 MCP Tool 调用映射为共享操作层调用（见 §5），再把规范化结果/错误返回给 Agent。
-4. 处理会话级超时、工具权限校验结果、审计来源 `mcp` 标记（与 CLI 一致）。
-5. 优雅关闭：停止接受新调用，等待/中止进行中的短操作，断开 Core IPC；不关闭 Core 的 Session。
+1. **stdio**：`dotterm mcp [--socket <sock>] [--profile <id>] [--close-on-exit] [--background]`（CLI 内嵌库）由 MCP Host 作为子进程拉起；stdin/stdout 走 MCP JSON-RPC，日志写 stderr。
+2. **Streamable HTTP**：由 Core 进程内嵌监听（`mcp_server.http.auto_start`）；不再提供独立 HTTP 二进制。
+3. 工具调用全部经共享操作层 `core-client` 转成 Core RPC（`source=mcp` 由适配器固定，不可伪造）。
+4. 优雅关闭：stdio 进程停止接受新调用并断开 Core（默认不关闭已打开 Session，`--close-on-exit` 才关闭）；Core 退出时停止内嵌监听并释放端口。
 
 启动方式（示例）：
 
 ```bash
-# stdio：由 MCP Host 作为子进程拉起（推荐给 Claude Desktop / Cursor 等）
-mcp-server --transport stdio
+# stdio（MCP Host 子进程命令；需 Core 已运行，绝不自动拉起 Core）
+dotterm mcp --profile dev-server
+dotterm mcp --profile dev-server --background
 
-# CLI 集成入口（推荐）：单命令启动 stdio MCP 并自动打开指定 Profile
-terminal mcp --profile dev-server
-# 后台/非聚焦模式：启动默认会话不改变 Core 聚焦会话，所有工具默认 background=true
-terminal mcp --profile dev-server --background
-
-# Streamable HTTP：本地监听，必须配置 Token
-mcp-server --transport http --bind 127.0.0.1:8787
+# Streamable HTTP：在 global.yaml 配置后随 Core 启动
+# mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: secret://mcp/server/token } } }
 ```
 
-- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），Core 启动后自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`，不改变旧行为。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。外部 `mcp-server --transport http` 与 `dotterm-mcp-server --transport stdio` / `terminal mcp` 继续可用且行为不变。
-- `terminal mcp --profile <id>` 是 stdio MCP 的易用入口（可复用 `apps/mcp-server` 的库实现）：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable` 并提示先通过 GUI 或 CLI 启动 Core。
-- **后台/非聚焦模式**：`mcp-server --background` 与 `terminal mcp --background`（或 `cli mcp --background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；工具显式传 `background: false` 仍无法覆盖服务端默认（语义为“参数为 true 或服务端默认开启”），需要显式聚焦时调用 `session_focus`。默认关闭，保持旧行为兼容。
-- **Core 启动边界（强约束）**：只有 GUI 与 CLI（普通用户命令）可以在发现 Core 未运行时自动拉起 Core（detached 后台进程 + 单实例锁 + 等待 socket 就绪）；MCP Server（stdio/HTTP）与 `terminal mcp` 一律不得 spawn Core，避免 MCP Host 的临时生命周期/进程树清理误杀 Core 或产生孤儿进程。
-- MCP 进程退出默认**不关闭**它打开的 Session（终端继续运行，可被 GUI/CLI 附着或再次连接）；传 `--close-on-exit` 才在退出时关闭。
+- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），Core 启动后自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
+- `dotterm mcp --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`。
+- **后台/非聚焦模式**：`dotterm --background mcp --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
+- **Core 启动边界（强约束）**：只有 GUI 与普通 CLI 命令可以在发现 Core 未运行时自动拉起 Core；`dotterm mcp` 与嵌入式 HTTP 监听一律不得 spawn Core（内嵌监听本身随 Core 生命周期）。
+- `dotterm mcp` 退出默认**不关闭**它打开的 Session；传 `--close-on-exit` 才关闭。
+- 人用无 GUI 模式可提供 `dotterm attach <session|profile>`（实时流式输出与键盘输入），与 MCP/CLI 共用共享操作层；与 MCP 协议无关，不是 Agent 入口。
 - 人用无 GUI 模式可提供 `terminal attach <session|profile>`（实时流式输出与键盘输入），与 MCP/CLI 共用共享操作层；它与 MCP 协议无关，不是 Agent 入口。
 
 ## 3. 传输
@@ -112,7 +108,7 @@ mcp-server --transport http --bind 127.0.0.1:8787
 - **热更新**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。
 - **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
 - **优雅退出**：Core shutdown 先停止 HTTP 监听（释放端口、等待/中止在途请求），再停止插件、保存状态并关闭会话；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
-- **与独立进程关系**：嵌入式 + 外部手动 `mcp-server --transport http` 可同时存在（不同端口）但不应指向同一端口；两者共享同一工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`apps/mcp-server/src/security.rs`），不存在第二套工具逻辑。
+- **与 stdio 关系**：嵌入式 HTTP 与 `dotterm mcp` stdio 共用 `crates/mcp-server` 的工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`crates/mcp-server/src/security.rs`），不存在第二套工具逻辑。
 
 ### 4.4 只读状态（`dotterm core status` / `mcp.httpStatus`）
 
@@ -121,9 +117,9 @@ mcp-server --transport http --bind 127.0.0.1:8787
 
 ### 4.5 实现与代码复用（分层）
 
-- Core 仅依赖 `dotterm-mcp-server` **库**（`apps/core` → `apps/mcp-server` → `dotterm-core-client` / `dotterm-profile` / `dotterm-secrets`，无环）；Core 不直接访问 `CoreState` 绕过操作层。
+- Core 仅依赖 `dotterm-mcp-server` **共享库**（`apps/core` → `crates/mcp-server` → `dotterm-core-client` / `dotterm-profile` / `dotterm-secrets`，无环）；Core 不直接访问 `CoreState` 绕过操作层。CLI 的 `dotterm mcp` 同样复用该库。
 - 嵌入式监听使用 `ServerContext::new(core_socket, TransportMode::Http)`，工具调用经 `AsyncClient` 自连本地 IPC，固定 `ClientSource::Mcp`；参数/校验/错误码/权限/`session.input` 与 `command.run` 审计来源 `mcp` 与外部 MCP/CLI 完全一致。
-- 安全守卫、Bearer 鉴权与限额在库层共享：`resolve_runtime_config`、`build_http_router_with_config`、`start_http_listener`；外部 `run_http` 与嵌入式 Core 使用同一实现。
+- 安全守卫、Bearer 鉴权与限额在库层共享：`resolve_runtime_config`、`build_http_router_with_config`、`start_http_listener`；嵌入式 Core HTTP 使用该实现。
 - 受控入口 `dotterm-core --no-mcp-autostart` / `DOTTERM_NO_MCP_AUTOSTART` 仅作用于嵌入式自动启动。
 
 ## 5. 工具与 CLI 一致性（单一操作层）

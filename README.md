@@ -36,7 +36,7 @@ GPU GUI (GPUI)      CLI (dotterm)      External Agent / MCP Host
 
 ```bash
 # 构建
-cargo build --release -p dotterm-cli -p dotterm-core -p dotterm-gui -p dotterm-mcp-server
+cargo build --release -p dotterm-cli -p dotterm-core -p dotterm-gui
 
 # 启动 GUI（Core 未运行时由 GUI/普通 CLI 自动拉起）
 target/release/dotterm-gui.exe
@@ -82,7 +82,7 @@ cargo test  -p dotterm-gui --no-default-features
 cargo check -p dotterm-gui
 
 # 端到端测试（先构建二进制；GUI e2e 需 Windows 桌面交互会话）
-cargo build -p dotterm-core -p dotterm-cli -p dotterm-mcp-server
+cargo build -p dotterm-core -p dotterm-cli
 bash scripts/e2e/run-core-e2e.sh
 bash scripts/e2e/run-mcp-server-e2e.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke
@@ -98,7 +98,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `apps/core` | Core daemon 组合根：Profile、会话/终端 Actor、事件总线、IPC |
 | `apps/gui` | GPUI 桌面客户端（终端、设置 UI、配置和连接、插件界面） |
 | `apps/cli` | JSON CLI 薄客户端，自动拉起 Core（`mcp` 模式除外） |
-| `apps/mcp-server` | 独立 MCP Server（stdio / Streamable HTTP） |
+| `crates/mcp-server` | MCP Server 共享库（16 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `dotterm mcp` stdio 复用） |
+| `apps/cli`（`dotterm mcp`） | stdio MCP 入口（嵌入共享库，不启动 Core） |
 | `crates/protocol` / `crates/ipc` | 长度前缀 JSON IPC 协议与本地传输 |
 | `crates/core-client` | CLI/MCP/GUI 共享操作层（参数校验、错误码、超时） |
 | `crates/profile*` / `crates/theme` / `crates/logging` | Profile、主题与日志 |

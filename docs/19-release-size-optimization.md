@@ -1,6 +1,6 @@
 # Release 二进制体积裁剪实测
 
-> 日期：2026-12-25。范围：Cargo release profile 组合实测、依赖 feature / feature 统一分析、最终安全配置与验证结果。
+> 日期：2026-12-25（2026-12-26 注：独立 `dotterm-mcp-server.exe` 已移除，MCP 改成 `crates/mcp-server` 共享库由 Core 内嵌 HTTP 与 `dotterm mcp` 复用；下方含 `dotterm-mcp-server.exe` 的旧实测矩阵仅作历史参考）。
 >
 > 关联文档：[14-naming-and-packaging.md](14-naming-and-packaging.md)；既有资源基线见 `scripts/perf/RESOURCE-BASELINE.md`（§2/§7 当时未测 LTO/cgu/strip 组合）。
 
@@ -12,7 +12,7 @@
 - **实测收益**（最终配置；非 GUI 三二进制为同一 target 从当前 master 干净重建基线，GUI 对比现有共享构建；基线差异见 §2）：
   - `dotterm-core.exe`：17,794,048 → **14,277,632** 字节（**-19.8%**）
   - `bin/dotterm.exe`：12,369,920 → **10,514,944** 字节（**-15.0%**）
-  - `dotterm-mcp-server.exe`：12,382,720 → **9,746,432** 字节（**-21.3%**）
+  - ~~`dotterm-mcp-server.exe`~~（已移除）：12,382,720 → 9,746,432 字节（**-21.3%**，历史参考）
   - `dotterm-gui.exe`：现有共享构建 20,511,232 → **17,529,344** 字节（**-14.5%**；基线未干净重建，见 §2 说明）
   - 安装布局三二进制（core + cli + gui）合计：51,608,064 → **42,321,920** 字节（**-18.0%**，基线取共享 target 现有三二进制）。
   - `dotterm-core.exe` 内嵌 MCP Streamable HTTP 后新基线（2026-12-25，分支 `feat/embed-mcp-http`）：**14,277,632 → 19,473,920** 字节（**+5,196,288 / +36.4%**）；原因是 Core 复用 `dotterm-mcp-server` 库而引入 `rmcp` + `axum`/`hyper`/`tower`/`schemars` HTTP 栈（`scripts/e2e` 实测可选内嵌功能，默认 `auto_start: false` 不监听）。测量命令：`CARGO_TARGET_DIR=<isolated> cargo build --release -p dotterm-core`（同一 `codegen-units=1` + `lto="fat"` 配置；基线取本文件 §1 的 master 8275b9a 干净重建值）。

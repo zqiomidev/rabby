@@ -103,7 +103,7 @@ Core **不做**：
 
 - 持有 GUI 的本地布局。
 
-- 默认不直接承载 MCP 协议/传输：stdio 与外部手动 Streamable HTTP 由独立 `apps/mcp-server` 薄客户端实现；仅当用户显式配置 `auto_start: true` 时，Core 在进程内复用同一库启动嵌入式 Streamable HTTP 监听（`source=mcp` 自连 IPC；详见 `08-mcp-server.md` §4.5）。
+- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 由 `dotterm mcp`（CLI 内嵌库）提供；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `08-mcp-server.md` §4.5）。不再提供独立 MCP 可执行程序。
 
 - 不做 MCP Client，不连接第三方 MCP Server。
 
@@ -158,11 +158,11 @@ GUI **不持有**：
 
 ### 2.4 MCP Server
 
-独立进程 `apps/mcp-server`（`rmcp` Server），负责：
+共享库 `crates/mcp-server`（`rmcp` Server），由 `dotterm mcp` stdio 入口与 Core 内嵌 HTTP 复用，负责：
 
 - 以 **MCP Server** 身份向外部 Agent 提供 Tools：stdio（默认，含 `terminal mcp --profile <id>` CLI 集成入口）与 Streamable HTTP。
 
-- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；外部 `mcp-server --transport http` 与 stdio 行为不变。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `08-mcp-server.md` §4。Core 通过 `apps/core → apps/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
+- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 由 `dotterm mcp` 复用同一库。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `08-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
 
 - **不启动 Core**：Core 未运行时返回 `core_unavailable` 并提示通过 GUI/CLI 启动；Core 自动拉起只由 GUI 与普通 CLI 命令负责（共享操作层提供启动能力，但 MCP 模式禁用）。
 
@@ -233,7 +233,7 @@ GUI **不持有**：
     observability/     # tracing、指标、审计
   ```
 
-> 注：仓库中旧 `crates/mcp` / `apps/mcp-client` 为历史 MCP Client 产物，已废弃，待清理；新能力一律通过 `apps/mcp-server` + `crates/mcp-server` + `crates/core-client` 实现。
+> 注：历史 MCP Client 产物（旧 `crates/mcp` / `apps/mcp-client`）已移除；当前 MCP 能力通过 `crates/mcp-server` 共享库 + `crates/core-client` 实现。
 
 ### 3.1 依赖方向
 

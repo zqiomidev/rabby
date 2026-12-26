@@ -36,7 +36,7 @@
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
 - 关键规范：`docs/00-document-matrix.md`（文档入口）、`docs/02-architecture.md`（架构/通信）、`docs/03-ui-design.md`（UI 规范）、`docs/04-profile-spec.md`（YAML 配置）、`docs/05-config-system.md`、`docs/08-mcp-server.md`（MCP Server）、`docs/13-logging.md`（日志与内置 logging 插件）、`docs/14-naming-and-packaging.md`、`docs/15-plugin-sdk.md`（SDK/多目标插件/Hook）、`docs/16-i18n.md`、`docs/19-release-size-optimization.md`。
-- 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`、`dotterm-mcp-server.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/14-naming-and-packaging.md`。
+- 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/14-naming-and-packaging.md`。
 
 ## 5. 开发流程（并行 Agent）
 
@@ -62,7 +62,7 @@ cargo check -p dotterm-gui
 cargo build -p dotterm-gui
 
 # 端到端（先构建二进制）
-cargo build -p dotterm-core -p dotterm-cli -p dotterm-mcp-server
+cargo build -p dotterm-core -p dotterm-cli
 bash scripts/e2e/run-core-e2e.sh
 bash scripts/e2e/run-mcp-server-e2e.sh
 # GUI 实机端到端（Windows：真实窗口/键盘鼠标/IPC/PTY；按模块运行，不再每次全流程）
