@@ -2,6 +2,7 @@
 //! field persisted in Core's `global` Profile; unsupported Tabby options are
 //! intentionally cropped instead of rendered as inert switches.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -13,7 +14,7 @@ use dotterm_theme::{ThemeMode, TokenKey};
 
 use super::icons::icon;
 use super::settings::{
-    ColorSchemeTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
+    ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::util::{mono_font, tip, to_gpui, Palette};
 use super::GuiApp;
@@ -27,6 +28,12 @@ use crate::workspace_config::GuiSettings;
 const CONTENT_MAX_WIDTH: f32 = 980.0;
 const CONTROL_WIDTH: f32 = 240.0;
 const WIDE_CONTROL_WIDTH: f32 = 320.0;
+/// Fixed MCP tab geometry: 5 tabs × 104px, 40px strip, 64px form rows.
+/// Keep in sync with `scripts/e2e/gui-e2e/modules/mcp.ps1`.
+const MCP_TAB_WIDTH: f32 = 104.0;
+const MCP_TAB_HEIGHT: f32 = 40.0;
+const MCP_ROW_HEIGHT: f32 = 64.0;
+const MCP_BODY_MIN_HEIGHT: f32 = 332.0;
 
 impl GuiApp {
     pub(super) fn render_settings_view(
@@ -945,111 +952,295 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let form = self.settings_ui.mcp_form.clone();
-        let enabled = form.enabled;
-        let enabled_toggle = toggle_switch(
-            "settings-mcp-enabled",
-            p,
-            enabled,
-            cx,
-            move |this, cx| this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx),
+        let active_tab = self.settings_ui.mcp_tab;
+        let (inline_errors, unmapped_diagnostics) = mcp_inline_errors(
+            &self.settings_ui.mcp_issues,
+            &self.settings_ui.diagnostics,
         );
-        let stdio = form.stdio;
-        let stdio_toggle = toggle_switch(
-            "settings-mcp-stdio",
-            p,
-            stdio,
-            cx,
-            move |this, cx| this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx),
-        );
-        let http = form.streamable_http;
-        let http_toggle = toggle_switch(
-            "settings-mcp-http",
-            p,
-            http,
-            cx,
-            move |this, cx| this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx),
-        );
-        let auto_start = form.auto_start;
-        let auto_toggle = toggle_switch(
-            "settings-mcp-auto-start",
-            p,
-            auto_start,
-            cx,
-            move |this, cx| this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx),
-        );
-        let allow_non_loopback = form.allow_non_loopback;
-        let non_loopback_toggle = toggle_switch(
-            "settings-mcp-allow-non-loopback",
-            p,
-            allow_non_loopback,
-            cx,
-            move |this, cx| {
-                this.set_mcp_form_bool(move |f| f.allow_non_loopback = !allow_non_loopback, cx)
-            },
-        );
-        let deny_default = form.permissions_default_deny;
-        let default_control = segmented_control(
-            p,
-            "settings-mcp-default-policy",
-            vec![
-                (t("settings.mcp.permissions.allow"), !deny_default),
-                (t("settings.mcp.permissions.deny"), deny_default),
-            ],
-            cx,
-            move |this, idx, cx| {
-                this.set_mcp_form_bool(move |f| f.permissions_default_deny = idx == 1, cx);
-            },
-        );
-
-        let bind_input = self.settings_input(SettingsField::McpBind);
-        let token_input = self.settings_input(SettingsField::McpTokenSecret);
-        let allow_input = self.settings_input(SettingsField::McpAccessAllow);
-        let deny_input = self.settings_input(SettingsField::McpAccessDeny);
-        let hosts_input = self.settings_input(SettingsField::McpAllowedHosts);
-        let origins_input = self.settings_input(SettingsField::McpAllowedOrigins);
-        let proxies_input = self.settings_input(SettingsField::McpTrustedProxies);
-        let max_body_input = self.settings_input(SettingsField::McpMaxBodyBytes);
-        let max_concurrent_input = self.settings_input(SettingsField::McpMaxConcurrent);
-        let timeout_input = self.settings_input(SettingsField::McpRequestTimeout);
-        let rate_input = self.settings_input(SettingsField::McpRateLimit);
-        let tools_allow_input = self.settings_input(SettingsField::McpToolsAllow);
-        let tools_deny_input = self.settings_input(SettingsField::McpToolsDeny);
-
-        let issues = self.settings_ui.mcp_issues.clone();
-        let diagnostics: Vec<(String, String)> = self
-            .settings_ui
-            .diagnostics
-            .iter()
-            .filter(|d| {
-                d.pointer.starts_with("/mcp_server")
-                    || d.code.contains("mcp")
-                    || d.message.contains("mcp_server")
-            })
-            .map(|d| (d.severity.clone(), d.message.clone()))
-            .collect();
-        let status = render_save_status(p, self.settings_ui.save_status, self.settings_ui.save_error.as_deref());
-
-        let mut error_rows: Vec<AnyElement> = Vec::new();
-        for issue in &issues {
-            error_rows.push(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.danger)
-                    .child(SharedString::from(mcp_issue_text(issue)))
-                    .into_any_element(),
-            );
-        }
-        for (severity, message) in diagnostics {
-            let color = if severity == "warning" { p.warning } else { p.danger };
-            error_rows.push(
-                div()
-                    .text_size(px(13.))
-                    .text_color(color)
-                    .child(SharedString::from(message))
-                    .into_any_element(),
-            );
+        let mut issue_tabs = [false; 5];
+        for field in inline_errors.keys() {
+            let tab_id = crate::settings_config::mcp_tab_for_issue_field(field);
+            if let Some(idx) = McpTab::ALL.iter().position(|tab| tab.id() == tab_id) {
+                issue_tabs[idx] = true;
+            }
         }
 
+        let mut rows: Vec<AnyElement> = Vec::new();
+        match active_tab {
+            McpTab::Basic => {
+                let enabled = form.enabled;
+                let enabled_toggle = toggle_switch(
+                    "settings-mcp-enabled",
+                    p,
+                    enabled,
+                    cx,
+                    move |this, cx| this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx),
+                );
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.enabled"),
+                    Some(t("settings.mcp.enabled_desc")),
+                    enabled_toggle,
+                    mcp_errors_for(&inline_errors, "enabled"),
+                ));
+
+                let stdio = form.stdio;
+                let stdio_toggle = toggle_switch(
+                    "settings-mcp-stdio",
+                    p,
+                    stdio,
+                    cx,
+                    move |this, cx| this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx),
+                );
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.transport.stdio"),
+                    Some(t("settings.mcp.transport.stdio_desc")),
+                    stdio_toggle,
+                    Vec::new(),
+                ));
+
+                let http = form.streamable_http;
+                let http_toggle = toggle_switch(
+                    "settings-mcp-http",
+                    p,
+                    http,
+                    cx,
+                    move |this, cx| {
+                        this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx)
+                    },
+                );
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.transport.http"),
+                    Some(t("settings.mcp.transport.http_desc")),
+                    http_toggle,
+                    mcp_errors_for(&inline_errors, "transports"),
+                ));
+
+                let auto_start = form.auto_start;
+                let auto_toggle = toggle_switch(
+                    "settings-mcp-auto-start",
+                    p,
+                    auto_start,
+                    cx,
+                    move |this, cx| {
+                        this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx)
+                    },
+                );
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.auto_start"),
+                    Some(t("settings.mcp.auto_start_desc")),
+                    auto_toggle,
+                    mcp_errors_for(&inline_errors, "auto_start"),
+                ));
+            }
+            McpTab::ListenAuth => {
+                let bind_errors = mcp_errors_for(&inline_errors, "bind");
+                let bind_invalid = mcp_has_error(&bind_errors);
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.bind"),
+                    Some(t("settings.mcp.bind_desc")),
+                    input_box(
+                        p,
+                        self.settings_input(SettingsField::McpBind),
+                        WIDE_CONTROL_WIDTH,
+                        bind_invalid,
+                    ),
+                    bind_errors,
+                ));
+
+                let allow_non_loopback = form.allow_non_loopback;
+                let non_loopback_toggle = toggle_switch(
+                    "settings-mcp-allow-non-loopback",
+                    p,
+                    allow_non_loopback,
+                    cx,
+                    move |this, cx| {
+                        this.set_mcp_form_bool(
+                            move |f| f.allow_non_loopback = !allow_non_loopback,
+                            cx,
+                        )
+                    },
+                );
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.allow_non_loopback"),
+                    Some(t("settings.mcp.allow_non_loopback_desc")),
+                    non_loopback_toggle,
+                    mcp_errors_for(&inline_errors, "allow_non_loopback"),
+                ));
+
+                let token_errors = mcp_errors_for(&inline_errors, "token_secret");
+                let token_invalid = mcp_has_error(&token_errors);
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.token_secret"),
+                    Some(t("settings.mcp.token_secret_desc")),
+                    input_box(
+                        p,
+                        self.settings_input(SettingsField::McpTokenSecret),
+                        WIDE_CONTROL_WIDTH,
+                        token_invalid,
+                    ),
+                    token_errors,
+                ));
+            }
+            McpTab::Access => {
+                for (field, settings_field, title_key, desc_key) in [
+                    (
+                        "access.allow",
+                        SettingsField::McpAccessAllow,
+                        "settings.mcp.access.allow",
+                        "settings.mcp.access.allow_desc",
+                    ),
+                    (
+                        "access.deny",
+                        SettingsField::McpAccessDeny,
+                        "settings.mcp.access.deny",
+                        "settings.mcp.access.deny_desc",
+                    ),
+                    (
+                        "access.allowed_hosts",
+                        SettingsField::McpAllowedHosts,
+                        "settings.mcp.access.allowed_hosts",
+                        "settings.mcp.access.allowed_hosts_desc",
+                    ),
+                    (
+                        "access.allowed_origins",
+                        SettingsField::McpAllowedOrigins,
+                        "settings.mcp.access.allowed_origins",
+                        "settings.mcp.access.allowed_origins_desc",
+                    ),
+                    (
+                        "access.trusted_proxies",
+                        SettingsField::McpTrustedProxies,
+                        "settings.mcp.access.trusted_proxies",
+                        "settings.mcp.access.trusted_proxies_desc",
+                    ),
+                ] {
+                    let errors = mcp_errors_for(&inline_errors, field);
+                    let invalid = mcp_has_error(&errors);
+                    rows.push(mcp_form_row(
+                        p,
+                        t(title_key),
+                        Some(t(desc_key)),
+                        input_box(
+                            p,
+                            self.settings_input(settings_field),
+                            WIDE_CONTROL_WIDTH,
+                            invalid,
+                        ),
+                        errors,
+                    ));
+                }
+            }
+            McpTab::Limits => {
+                for (field, settings_field, title_key, desc_key) in [
+                    (
+                        "limits.max_body_bytes",
+                        SettingsField::McpMaxBodyBytes,
+                        "settings.mcp.limits.max_body_bytes",
+                        "settings.mcp.limits.max_body_bytes_desc",
+                    ),
+                    (
+                        "limits.max_concurrent_requests",
+                        SettingsField::McpMaxConcurrent,
+                        "settings.mcp.limits.max_concurrent",
+                        "settings.mcp.limits.max_concurrent_desc",
+                    ),
+                    (
+                        "limits.request_timeout_ms",
+                        SettingsField::McpRequestTimeout,
+                        "settings.mcp.limits.request_timeout",
+                        "settings.mcp.limits.request_timeout_desc",
+                    ),
+                    (
+                        "limits.rate_limit_per_minute",
+                        SettingsField::McpRateLimit,
+                        "settings.mcp.limits.rate_limit",
+                        "settings.mcp.limits.rate_limit_desc",
+                    ),
+                ] {
+                    let errors = mcp_errors_for(&inline_errors, field);
+                    let invalid = mcp_has_error(&errors);
+                    rows.push(mcp_form_row(
+                        p,
+                        t(title_key),
+                        Some(t(desc_key)),
+                        input_box(
+                            p,
+                            self.settings_input(settings_field),
+                            WIDE_CONTROL_WIDTH,
+                            invalid,
+                        ),
+                        errors,
+                    ));
+                }
+            }
+            McpTab::Permissions => {
+                let deny_default = form.permissions_default_deny;
+                let default_control = segmented_control(
+                    p,
+                    "settings-mcp-default-policy",
+                    vec![
+                        (t("settings.mcp.permissions.allow"), !deny_default),
+                        (t("settings.mcp.permissions.deny"), deny_default),
+                    ],
+                    cx,
+                    move |this, idx, cx| {
+                        this.set_mcp_form_bool(
+                            move |f| f.permissions_default_deny = idx == 1,
+                            cx,
+                        );
+                    },
+                );
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.permissions.default"),
+                    Some(t("settings.mcp.permissions.default_desc")),
+                    default_control,
+                    mcp_errors_for(&inline_errors, "permissions.default"),
+                ));
+                for (field, settings_field, title_key, desc_key) in [
+                    (
+                        "permissions.tools_allow",
+                        SettingsField::McpToolsAllow,
+                        "settings.mcp.permissions.tools_allow",
+                        "settings.mcp.permissions.tools_allow_desc",
+                    ),
+                    (
+                        "permissions.tools_deny",
+                        SettingsField::McpToolsDeny,
+                        "settings.mcp.permissions.tools_deny",
+                        "settings.mcp.permissions.tools_deny_desc",
+                    ),
+                ] {
+                    let errors = mcp_errors_for(&inline_errors, field);
+                    let invalid = mcp_has_error(&errors);
+                    rows.push(mcp_form_row(
+                        p,
+                        t(title_key),
+                        Some(t(desc_key)),
+                        input_box(
+                            p,
+                            self.settings_input(settings_field),
+                            WIDE_CONTROL_WIDTH,
+                            invalid,
+                        ),
+                        errors,
+                    ));
+                }
+            }
+        }
+
+        let status = render_save_status(
+            p,
+            self.settings_ui.save_status,
+            self.settings_ui.save_error.as_deref(),
+        );
         let save_button = primary_button(
             p,
             "settings-mcp-save",
@@ -1057,7 +1248,7 @@ impl GuiApp {
             "check",
             self.settings_ui.save_status != SaveStatus::Saving,
             cx,
-            |this, _window, cx| this.save_mcp_form(cx),
+            |this, window, cx| this.save_mcp_form(window, cx),
         );
         let reset_button = secondary_button(
             p,
@@ -1068,174 +1259,83 @@ impl GuiApp {
             |this, _window, cx| this.reset_mcp_form(cx),
         );
 
+        let mut diagnostic_rows: Vec<AnyElement> = Vec::new();
+        for (message, is_error) in unmapped_diagnostics {
+            diagnostic_rows.push(
+                div()
+                    .text_size(px(13.))
+                    .text_color(if is_error { p.danger } else { p.warning })
+                    .child(SharedString::from(message))
+                    .into_any_element(),
+            );
+        }
+
         div()
             .flex()
             .flex_col()
             .w_full()
-            .child(page_title(&t("settings.nav.mcp"), p))
             .child(
                 div()
-                    .mb(px(8.))
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("settings.mcp.description"))),
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text_primary)
+                            .child(SharedString::from(t("settings.nav.mcp"))),
+                    ),
             )
-            .child(form_line(
-                p,
-                t("settings.mcp.enabled"),
-                Some(t("settings.mcp.enabled_desc")),
-                CONTROL_WIDTH,
-                enabled_toggle,
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.transport.stdio"),
-                Some(t("settings.mcp.transport.stdio_desc")),
-                CONTROL_WIDTH,
-                stdio_toggle,
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.transport.http"),
-                Some(t("settings.mcp.transport.http_desc")),
-                CONTROL_WIDTH,
-                http_toggle,
-            ))
-            .child(sub_section_title(&t("settings.mcp.section.http"), p))
-            .child(form_line(
-                p,
-                t("settings.mcp.auto_start"),
-                Some(t("settings.mcp.auto_start_desc")),
-                CONTROL_WIDTH,
-                auto_toggle,
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.bind"),
-                Some(t("settings.mcp.bind_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, bind_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.allow_non_loopback"),
-                Some(t("settings.mcp.allow_non_loopback_desc")),
-                CONTROL_WIDTH,
-                non_loopback_toggle,
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.token_secret"),
-                Some(t("settings.mcp.token_secret_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, token_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(sub_section_title(&t("settings.mcp.section.access"), p))
-            .child(form_line(
-                p,
-                t("settings.mcp.access.allow"),
-                Some(t("settings.mcp.access.allow_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, allow_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.access.deny"),
-                Some(t("settings.mcp.access.deny_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, deny_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.access.allowed_hosts"),
-                Some(t("settings.mcp.access.allowed_hosts_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, hosts_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.access.allowed_origins"),
-                Some(t("settings.mcp.access.allowed_origins_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, origins_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.access.trusted_proxies"),
-                Some(t("settings.mcp.access.trusted_proxies_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, proxies_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(sub_section_title(&t("settings.mcp.section.limits"), p))
-            .child(form_line(
-                p,
-                t("settings.mcp.limits.max_body_bytes"),
-                Some(t("settings.mcp.limits.max_body_bytes_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, max_body_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.limits.max_concurrent"),
-                Some(t("settings.mcp.limits.max_concurrent_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, max_concurrent_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.limits.request_timeout"),
-                Some(t("settings.mcp.limits.request_timeout_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, timeout_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.limits.rate_limit"),
-                Some(t("settings.mcp.limits.rate_limit_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, rate_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(sub_section_title(&t("settings.mcp.section.permissions"), p))
-            .child(form_line(
-                p,
-                t("settings.mcp.permissions.default"),
-                Some(t("settings.mcp.permissions.default_desc")),
-                CONTROL_WIDTH,
-                default_control,
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.permissions.tools_allow"),
-                Some(t("settings.mcp.permissions.tools_allow_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, tools_allow_input, WIDE_CONTROL_WIDTH, false),
-            ))
-            .child(form_line(
-                p,
-                t("settings.mcp.permissions.tools_deny"),
-                Some(t("settings.mcp.permissions.tools_deny_desc")),
-                WIDE_CONTROL_WIDTH,
-                input_box(p, tools_deny_input, WIDE_CONTROL_WIDTH, false),
-            ))
+            .child(
+                div()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.mcp.description"))),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(10.))
+                    .child(mcp_tab_strip(p, active_tab, issue_tabs, cx)),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
                     .w_full()
-                    .mt(px(12.))
-                    .children(error_rows),
+                    .min_h(px(MCP_BODY_MIN_HEIGHT))
+                    .pt(px(12.))
+                    .children(rows),
             )
+            .children((!diagnostic_rows.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .w_full()
+                    .mt(px(8.))
+                    .children(diagnostic_rows)
+            }))
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .justify_end()
                     .gap(px(10.))
                     .w_full()
                     .mt(px(16.))
-                    .child(save_button)
+                    .h(px(52.))
+                    .border_t_1()
+                    .border_color(p.border_subtle)
+                    .children(status)
                     .child(reset_button)
-                    .children(status),
+                    .child(save_button),
             )
             .into_any_element()
     }
@@ -1259,12 +1359,48 @@ impl GuiApp {
             cx,
             |this, _window, cx| this.open_plugins_folder(cx),
         );
+        // Fixed 60px header (title 32 + description 20) keeps row geometry
+        // stable for the plugins e2e module.
         let header = div()
             .flex()
-            .items_center()
+            .items_start()
             .justify_between()
+            .gap(px(24.))
             .w_full()
-            .child(page_title(&t("settings.nav.plugins"), p))
+            .h(px(60.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .h(px(32.))
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(24.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text_primary)
+                                    .child(SharedString::from(t("settings.nav.plugins"))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(p.text_muted)
+                                    .child(SharedString::from(t("settings.plugins.description"))),
+                            ),
+                    ),
+            )
             .child(folder_button);
 
         let body: AnyElement = if plugins.is_empty() {
@@ -1331,7 +1467,10 @@ impl GuiApp {
                     plugin_contributions_summary(&contributions)
                 };
                 let contrib_line = if contrib_summary.is_empty() {
-                    t_args("settings.plugins.contributions", &[("summary", t("settings.plugins.contrib.none"))])
+                    t_args(
+                        "settings.plugins.contributions",
+                        &[("summary", t("settings.plugins.contrib.none"))],
+                    )
                 } else {
                     t_args(
                         "settings.plugins.contributions",
@@ -1362,10 +1501,24 @@ impl GuiApp {
                     move |this, cx| this.set_plugin_enabled(&toggle_id, !enabled, cx),
                 );
 
+                let mut meta = div().flex().items_center().gap(px(12.)).child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.text_secondary)
+                        .child(SharedString::from(contrib_line)),
+                );
+                if !targets_line.is_empty() {
+                    meta = meta.child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(targets_line)),
+                    );
+                }
                 let mut info = div()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(px(2.))
                     .flex_1()
                     .min_w(px(0.))
                     .child(
@@ -1393,24 +1546,13 @@ impl GuiApp {
                                     .child(SharedString::from(kind_label)),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(targets_line)),
-                    )
                     .children(plugin.description.clone().map(|desc| {
                         div()
                             .text_size(px(13.))
                             .text_color(p.text_muted)
                             .child(SharedString::from(desc))
                     }))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(contrib_line)),
-                    );
+                    .child(meta);
                 for (message, is_error) in diagnostics {
                     info = info.child(
                         div()
@@ -1436,9 +1578,9 @@ impl GuiApp {
                     .items_start()
                     .gap(px(12.))
                     .w_full()
-                    .min_h(px(64.))
+                    .min_h(px(92.))
                     .px(px(14.))
-                    .py(px(10.))
+                    .py(px(12.))
                     .rounded(px(8.))
                     .bg(p.bg_surface)
                     .border_1()
@@ -1451,6 +1593,7 @@ impl GuiApp {
                             .flex_col()
                             .items_end()
                             .gap(px(6.))
+                            .w(px(96.))
                             .flex_shrink_0()
                             .child(toggle)
                             .child(
@@ -1476,14 +1619,7 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(header)
-            .child(body)
-            .child(
-                div()
-                    .mt(px(12.))
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("settings.plugins.note"))),
-            )
+            .child(div().w_full().mt(px(12.)).child(body))
             .into_any_element()
     }
 
@@ -2085,16 +2221,6 @@ fn section_title(text: &str, p: &Palette) -> Div {
         .child(SharedString::from(text.to_string()))
 }
 
-fn sub_section_title(text: &str, p: &Palette) -> Div {
-    div()
-        .mt(px(20.))
-        .mb(px(6.))
-        .text_size(px(16.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(SharedString::from(text.to_string()))
-}
-
 fn form_line(
     p: &Palette,
     title: String,
@@ -2566,30 +2692,197 @@ fn render_save_status(
     )
 }
 
-fn mcp_issue_text(issue: &McpIssue) -> String {
-    let field = match issue.field {
-        "transports" => t("settings.mcp.field.transports"),
-        "bind" => t("settings.mcp.field.bind"),
-        "token_secret" => t("settings.mcp.field.token_secret"),
-        "auto_start" => t("settings.mcp.field.auto_start"),
-        "access.allow" => t("settings.mcp.access.allow"),
-        "access.deny" => t("settings.mcp.access.deny"),
-        "access.allowed_hosts" => t("settings.mcp.access.allowed_hosts"),
-        "access.allowed_origins" => t("settings.mcp.access.allowed_origins"),
-        "access.trusted_proxies" => t("settings.mcp.access.trusted_proxies"),
-        "limits.max_body_bytes" => t("settings.mcp.limits.max_body_bytes"),
-        "limits.max_concurrent_requests" => t("settings.mcp.limits.max_concurrent"),
-        "limits.request_timeout_ms" => t("settings.mcp.limits.request_timeout"),
-        "limits.rate_limit_per_minute" => t("settings.mcp.limits.rate_limit"),
-        other => other.to_string(),
-    };
+fn mcp_issue_message(issue: &McpIssue) -> String {
     let key = format!("settings.mcp.error.{}", issue.code);
-    let message = if issue.detail.is_empty() {
+    if issue.detail.is_empty() {
         t(&key)
     } else {
         t_args(&key, &[("detail", issue.detail.clone())])
+    }
+}
+
+fn mcp_errors_for(
+    map: &HashMap<&'static str, Vec<(String, bool)>>,
+    field: &'static str,
+) -> Vec<(String, bool)> {
+    map.get(field).cloned().unwrap_or_default()
+}
+
+fn mcp_has_error(errors: &[(String, bool)]) -> bool {
+    errors.iter().any(|(_, is_error)| *is_error)
+}
+
+fn mcp_inline_errors(
+    issues: &[McpIssue],
+    diagnostics: &[dotterm_protocol::Diagnostic],
+) -> (
+    HashMap<&'static str, Vec<(String, bool)>>,
+    Vec<(String, bool)>,
+) {
+    let mut map: HashMap<&'static str, Vec<(String, bool)>> = HashMap::new();
+    for issue in issues {
+        map.entry(issue.field)
+            .or_default()
+            .push((mcp_issue_message(issue), true));
+    }
+    let mut unmapped: Vec<(String, bool)> = Vec::new();
+    for diag in diagnostics {
+        let is_mcp = diag.pointer.starts_with("/mcp_server")
+            || diag.code.contains("mcp")
+            || diag.message.contains("mcp_server");
+        if !is_mcp || (diag.severity != "error" && diag.severity != "warning") {
+            continue;
+        }
+        let is_error = diag.severity == "error";
+        match crate::settings_config::mcp_issue_field_for_pointer(&diag.pointer) {
+            Some(field) => map
+                .entry(field)
+                .or_default()
+                .push((diag.message.clone(), is_error)),
+            None => unmapped.push((diag.message.clone(), is_error)),
+        }
+    }
+    (map, unmapped)
+}
+
+fn mcp_tab_strip(
+    p: &Palette,
+    active: McpTab,
+    issue_tabs: [bool; 5],
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let mut tabs: Vec<AnyElement> = Vec::new();
+    for (idx, tab) in McpTab::ALL.into_iter().enumerate() {
+        let selected = tab == active;
+        let title = t(tab.title_key());
+        let has_error = issue_tabs[idx];
+        tabs.push(
+            div()
+                .id(SharedString::from(format!("settings-mcp-tab-{}", tab.id())))
+                .role(Role::Button)
+                .aria_label(title.clone())
+                .aria_selected(selected)
+                .flex()
+                .flex_col()
+                .items_center()
+                .w(px(MCP_TAB_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_mcp_tab(tab, window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(if selected {
+                                    p.text_primary
+                                } else {
+                                    p.text_secondary
+                                })
+                                .child(SharedString::from(title)),
+                        )
+                        .children(has_error.then(|| {
+                            div()
+                                .w(px(6.))
+                                .h(px(6.))
+                                .rounded_full()
+                                .bg(p.danger)
+                        })),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(2.))
+                        .bg(if selected { p.accent } else { p.bg_canvas }),
+                )
+                .into_any_element(),
+        );
+    }
+    div()
+        .flex()
+        .items_end()
+        .w_full()
+        .h(px(MCP_TAB_HEIGHT))
+        .border_b_1()
+        .border_color(p.border_subtle)
+        .children(tabs)
+        .into_any_element()
+}
+
+/// Tabby form row for the MCP form: fixed 320px control column aligned across
+/// all five tabs, with inline 13px validation messages under the control.
+fn mcp_form_row(
+    p: &Palette,
+    title: String,
+    description: Option<String>,
+    control: AnyElement,
+    errors: Vec<(String, bool)>,
+) -> AnyElement {
+    let mut row = div().flex().items_start().gap(px(24.)).w_full().py(px(7.));
+    row = if errors.is_empty() {
+        row.h(px(MCP_ROW_HEIGHT))
+    } else {
+        row.min_h(px(MCP_ROW_HEIGHT))
     };
-    format!("{field}：{message}")
+    row.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .flex_1()
+            .min_w(px(0.))
+            .pt(px(6.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(title)),
+            )
+            .children(description.map(|desc| {
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(desc))
+            })),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(4.))
+            .w(px(WIDE_CONTROL_WIDTH))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .w_full()
+                    .h(px(34.))
+                    .child(control),
+            )
+            .children(errors.into_iter().map(|(message, is_error)| {
+                div()
+                    .text_size(px(13.))
+                    .text_color(if is_error { p.danger } else { p.warning })
+                    .child(SharedString::from(message))
+            })),
+    )
+    .into_any_element()
 }
 
 // ---------------------------------------------------------------------------

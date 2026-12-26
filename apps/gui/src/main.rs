@@ -689,10 +689,25 @@ mod tests {
         // with a comment-preserving enable toggle via the settings save queue.
         assert!(settings_view.contains("plugin_page_rows"));
         assert!(settings_view.contains("settings-plugin-toggle-"));
+        assert!(settings_view.contains("settings-plugins-folder"));
+        assert!(settings_view.contains("open_plugins_folder"));
+        assert!(settings.contains("open_plugins_folder"));
         assert!(settings_view.contains("set_plugin_enabled"));
         assert!(settings_view.contains("plugin_contributions_summary"));
         assert!(settings_view.contains("settings.plugins.contributions"));
-        assert!(settings_view.contains("settings.plugins.diagnostic"));
+        assert!(settings_view.contains("settings.plugins.description"));
+        assert!(settings_view.contains("settings.plugins.folder"));
+        assert!(settings_view.contains("settings.plugins.kind.builtin"));
+        assert!(settings_view.contains("settings.plugins.kind.external"));
+        assert!(settings_view.contains("settings.plugins.state.enabled"));
+        assert!(settings_view.contains("settings.plugins.state.disabled"));
+        assert!(settings_view.contains("settings.plugins.state.invalid"));
+        assert!(settings_view.contains("settings.plugins.diagnostic.error"));
+        assert!(settings_view.contains("settings.plugins.diagnostic.warning"));
+        assert!(settings_view.contains("settings.plugins.last_error"));
+        assert!(settings_view.contains("settings.plugins.empty_title"));
+        assert!(settings_view.contains("settings.plugins.empty_desc"));
+        assert!(!settings_view.contains("settings.plugins.note"));
         assert!(settings.contains("set_plugin_enabled"));
         assert!(settings.contains("patch_plugin_enabled"));
         assert!(config.contains("pub fn patch_plugin_enabled"));
@@ -844,6 +859,67 @@ mod tests {
         }
         assert!(settings_view.contains("settings.mcp.token_secret"));
         assert!(settings_view.contains("render_connections_page"));
+
+        // MCP page: 5-tab Tabby strip with inline field errors, aligned form
+        // rows and right-aligned save/reset; drafts survive tab switches.
+        for needle in [
+            "settings-mcp-tab-",
+            "mcp_tab_strip",
+            "mcp_form_row",
+            "mcp_inline_errors",
+            "settings-mcp-save",
+            "settings-mcp-reset",
+            "this.set_mcp_tab(tab, window, cx)",
+            "McpTab::ALL",
+            "MCP_TAB_WIDTH",
+            "MCP_ROW_HEIGHT",
+        ] {
+            assert!(settings_view.contains(needle), "MCP tabbed UI missing {needle}");
+        }
+        assert!(settings.contains("settings.mcp.tab.basic"));
+        assert!(!settings_view.contains("settings.mcp.section"));
+        assert!(settings.contains("pub(super) enum McpTab"));
+        assert!(settings.contains("pub mcp_tab: McpTab"));
+        assert!(settings.contains("set_mcp_tab"));
+        assert!(settings.contains("McpTab::for_issue_field"));
+        assert!(config.contains("pub fn mcp_tab_for_issue_field"));
+        assert!(config.contains("pub fn mcp_issue_field_for_pointer"));
+        let zh_locale = include_str!("../locales/zh-CN.yaml");
+        let en_locale = include_str!("../locales/en-US.yaml");
+        for key in [
+            "listen_auth:",
+            "tools_allow_desc:",
+            "folder:",
+            "empty_title:",
+            "state:",
+            "kind:",
+            "diagnostic:",
+        ] {
+            assert!(zh_locale.contains(key), "missing zh locale key {key}");
+            assert!(en_locale.contains(key), "missing en locale key {key}");
+        }
+        for label in ["基本", "监听与认证", "访问控制", "限额", "工具权限"] {
+            assert!(zh_locale.contains(label), "missing zh MCP tab label {label}");
+        }
+        for label in ["Basic", "Listen & Auth", "Access", "Limits", "Permissions"] {
+            assert!(en_locale.contains(label), "missing en MCP tab label {label}");
+        }
+        for text in [
+            include_str!("../locales/zh-CN.yaml"),
+            include_str!("../locales/en-US.yaml"),
+        ] {
+            assert!(
+                !text.contains("    section:\n      http:"),
+                "removed mcp.section locale block still present"
+            );
+            assert!(
+                !text.contains("    field:\n      transports:"),
+                "removed mcp.field locale block still present"
+            );
+            assert!(!text.contains("    note: \""), "removed plugins.note locale line still present");
+            assert!(!text.contains("内置插件默认启用，外部插件以独立进程运行"));
+            assert!(!text.contains("Built-in plugins are enabled by default and external plugins run as isolated processes"));
+        }
 
         // Real GUI behaviours wired to terminal defaults.
         assert!(app.contains("RightClickMode::Paste"));

@@ -567,7 +567,9 @@ pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
     }
     if let Some(token) = data.token_secret.as_deref() {
         if !is_valid_secret_ref(token) {
-            issues.push(issue("token_secret", "invalid_secret_ref", token.to_string()));
+            // Never echo the offending value: it may be a pasted plaintext
+            // token and must not leak into UI errors/logs.
+            issues.push(issue("token_secret", "invalid_secret_ref", String::new()));
         }
     }
     let token_valid = data
@@ -642,6 +644,75 @@ fn parse_bind_addr(raw: &str) -> Option<std::net::SocketAddr> {
     }
     let addr: std::net::SocketAddr = raw.parse().ok()?;
     (addr.port() != 0).then_some(addr)
+}
+
+/// Which MCP settings tab owns a local validation issue (`McpIssue.field`).
+/// Tab ids match `McpTab::id()` in `gpu_app/settings.rs` and the locale keys.
+pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
+    match field {
+        "enabled" | "transports" | "auto_start" => "basic",
+        "bind" | "allow_non_loopback" | "token_secret" => "listen-auth",
+        "access.allow"
+        | "access.deny"
+        | "access.allowed_hosts"
+        | "access.allowed_origins"
+        | "access.trusted_proxies" => "access",
+        "limits.max_body_bytes"
+        | "limits.max_concurrent_requests"
+        | "limits.request_timeout_ms"
+        | "limits.rate_limit_per_minute" => "limits",
+        "permissions.default" | "permissions.tools_allow" | "permissions.tools_deny" | "permissions" => {
+            "permissions"
+        }
+        _ => "basic",
+    }
+}
+
+/// Map a Core Profile diagnostic JSON pointer under `/mcp_server` to the
+/// canonical form field key used for inline errors and tab switching.
+pub fn mcp_issue_field_for_pointer(pointer: &str) -> Option<&'static str> {
+    let p = pointer;
+    let matches_path = |path: &str| p == path || p.starts_with(&format!("{path}/"));
+    if matches_path("/mcp_server/enabled") {
+        return Some("enabled");
+    }
+    if matches_path("/mcp_server/transports") {
+        return Some("transports");
+    }
+    if matches_path("/mcp_server/http/auto_start") {
+        return Some("auto_start");
+    }
+    if matches_path("/mcp_server/http/bind") || matches_path("/mcp_server/http/allow_non_loopback") {
+        return Some("bind");
+    }
+    if matches_path("/mcp_server/http/auth/token_secret") {
+        return Some("token_secret");
+    }
+    for (path, field) in [
+        ("/mcp_server/http/access/allow", "access.allow"),
+        ("/mcp_server/http/access/deny", "access.deny"),
+        ("/mcp_server/http/access/allowed_hosts", "access.allowed_hosts"),
+        ("/mcp_server/http/access/allowed_origins", "access.allowed_origins"),
+        ("/mcp_server/http/access/trusted_proxies", "access.trusted_proxies"),
+        ("/mcp_server/http/limits/max_body_bytes", "limits.max_body_bytes"),
+        (
+            "/mcp_server/http/limits/max_concurrent_requests",
+            "limits.max_concurrent_requests",
+        ),
+        ("/mcp_server/http/limits/request_timeout_ms", "limits.request_timeout_ms"),
+        (
+            "/mcp_server/http/limits/rate_limit_per_minute",
+            "limits.rate_limit_per_minute",
+        ),
+        ("/mcp_server/permissions/default", "permissions.default"),
+        ("/mcp_server/permissions/tools/allow", "permissions.tools_allow"),
+        ("/mcp_server/permissions/tools/deny", "permissions.tools_deny"),
+    ] {
+        if matches_path(path) {
+            return Some(field);
+        }
+    }
+    None
 }
 
 pub fn is_valid_secret_ref(raw: &str) -> bool {
@@ -2148,6 +2219,10 @@ mcp_server:
         plaintext.token_secret = "hunter2".into();
         let issues = parse_mcp_form(&plaintext).unwrap_err();
         assert!(issues.iter().any(|i| i.code == "invalid_secret_ref"), "{issues:?}");
+        assert!(
+            issues.iter().all(|i| !i.detail.contains("hunter2")),
+            "plaintext token must never be echoed in validation errors: {issues:?}"
+        );
 
         // No transport selected.
         let mut none = McpForm::default();
@@ -2294,6 +2369,68 @@ logging:
         assert_eq!(parsed["mcp_server"]["transports"][0].as_str(), Some("stdio"));
         assert_eq!(parsed["mcp_server"]["http"]["bind"].as_str(), Some(DEFAULT_MCP_BIND));
         assert_eq!(parse_mcp_settings(&patched), data);
+    }
+
+    #[test]
+    fn mcp_issue_tab_and_pointer_mapping_covers_every_field() {
+        for (field, tab) in [
+            ("enabled", "basic"),
+            ("transports", "basic"),
+            ("auto_start", "basic"),
+            ("bind", "listen-auth"),
+            ("allow_non_loopback", "listen-auth"),
+            ("token_secret", "listen-auth"),
+            ("access.allow", "access"),
+            ("access.deny", "access"),
+            ("access.allowed_hosts", "access"),
+            ("access.allowed_origins", "access"),
+            ("access.trusted_proxies", "access"),
+            ("limits.max_body_bytes", "limits"),
+            ("limits.max_concurrent_requests", "limits"),
+            ("limits.request_timeout_ms", "limits"),
+            ("limits.rate_limit_per_minute", "limits"),
+            ("permissions.default", "permissions"),
+            ("permissions.tools_allow", "permissions"),
+            ("permissions.tools_deny", "permissions"),
+        ] {
+            assert_eq!(mcp_tab_for_issue_field(field), tab, "tab for {field}");
+        }
+        assert_eq!(mcp_tab_for_issue_field("unknown"), "basic");
+
+        for (pointer, field) in [
+            ("/mcp_server/enabled", "enabled"),
+            ("/mcp_server/transports", "transports"),
+            ("/mcp_server/transports/0", "transports"),
+            ("/mcp_server/http/auto_start", "auto_start"),
+            ("/mcp_server/http/bind", "bind"),
+            ("/mcp_server/http/allow_non_loopback", "bind"),
+            ("/mcp_server/http/auth/token_secret", "token_secret"),
+            ("/mcp_server/http/access/allow/0", "access.allow"),
+            ("/mcp_server/http/access/deny/0", "access.deny"),
+            ("/mcp_server/http/access/allowed_hosts/0", "access.allowed_hosts"),
+            ("/mcp_server/http/access/allowed_origins/1", "access.allowed_origins"),
+            ("/mcp_server/http/access/trusted_proxies/2", "access.trusted_proxies"),
+            ("/mcp_server/http/limits/max_body_bytes", "limits.max_body_bytes"),
+            (
+                "/mcp_server/http/limits/max_concurrent_requests",
+                "limits.max_concurrent_requests",
+            ),
+            (
+                "/mcp_server/http/limits/request_timeout_ms",
+                "limits.request_timeout_ms",
+            ),
+            (
+                "/mcp_server/http/limits/rate_limit_per_minute",
+                "limits.rate_limit_per_minute",
+            ),
+            ("/mcp_server/permissions/default", "permissions.default"),
+            ("/mcp_server/permissions/tools/allow/0", "permissions.tools_allow"),
+            ("/mcp_server/permissions/tools/deny/0", "permissions.tools_deny"),
+        ] {
+            assert_eq!(mcp_issue_field_for_pointer(pointer), Some(field), "field for {pointer}");
+        }
+        assert_eq!(mcp_issue_field_for_pointer("/app/locale"), None);
+        assert_eq!(mcp_issue_field_for_pointer("/mcp_server/unknown"), None);
     }
 
     #[test]

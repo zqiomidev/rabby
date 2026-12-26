@@ -31,10 +31,33 @@ function Test-GlobalPluginEntry {
   return $false
 }
 
+function Ensure-PluginsPage([hashtable]$S, [string]$ExpectedHash) {
+  # The page header (title + description, above the plugin rows) is stable and
+  # unique to Settings -> Plugins; retry navigation clicks until it renders.
+  $probe = @{ X = 240; Y = 50; W = 420; H = 76 }
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    if ((Get-RegionHash $probe.X $probe.Y $probe.W $probe.H) -eq $ExpectedHash) { return }
+    Click-Rel $S.NavX $S.Nav["plugins"]
+    Start-Sleep -Milliseconds 420
+  }
+  if ((Get-RegionHash $probe.X $probe.Y $probe.W $probe.H) -ne $ExpectedHash) {
+    Fail "settings did not show the plugins page after navigation clicks"
+  }
+}
+
 function Invoke-GuiE2EPlugins {
   $L = Get-UiLayout
   $S = $L.Settings
-  $P = $S.Plugins
+  # Settings -> Plugins page (1440x900 compact layout): content inner right =
+  # 222 + 980 - 30 = 1172; page top = 38 + 20 = 58; fixed 60px header + 12px
+  # gap puts row 1 top at 130; rows are 92px min-height with 8px gap; the
+  # 96px right column right-aligns the 38px toggle at x = 1172 - 14 - 19 = 1139
+  # and toggle center y = row top + 12 + 10 = row top + 22.
+  $pluginToggleX = 222 + 980 - 30 - 14 - 19
+  $P = @{
+    CommandBarToggle = @{ X = $pluginToggleX; Y = (130 + 22) }
+    LoggingToggle = @{ X = $pluginToggleX; Y = (130 + 92 + 8 + 22) }
+  }
   $cbId = "com.dotterm.builtin.command-bar"
   $lgId = "com.dotterm.builtin.logging"
 
@@ -105,6 +128,7 @@ function Invoke-GuiE2EPlugins {
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "settings -> plugins page renders real builtin plugins"
   Check ((Get-PluginStatuses | Where-Object { $_.id -eq $cbId -or $_.id -eq $lgId }).Count -eq 2) "plugins page source (plugin.list) contains both builtin plugins"
+  $pluginsHeaderHash = Get-RegionHash 240 50 420 76
   Pass "settings -> plugins shows builtin logging + command-bar plugins"
 
   Write-Host "[gui-e2e][plugins] disable command-bar via settings toggle"
@@ -150,8 +174,7 @@ function Invoke-GuiE2EPlugins {
 
   Write-Host "[gui-e2e][plugins] re-enable command-bar and send via session.input (source=gui)"
   Open-Settings
-  Click-Rel $S.NavX $S.Nav["plugins"]
-  Start-Sleep -Milliseconds 500
+  Ensure-PluginsPage $S $pluginsHeaderHash
   $cbEnabledRow = Click-Until -Point $P.CommandBarToggle -Attempts 3 -TimeoutMs 5000 -What "command-bar enable toggle" -Cond {
     $row = Get-PluginStatus $cbId
     if ($row -and $row.enabled -and $row.state -eq "running") { $row } else { $null }
@@ -198,8 +221,7 @@ function Invoke-GuiE2EPlugins {
 
   Write-Host "[gui-e2e][plugins] disable logging via settings toggle"
   Open-Settings
-  Click-Rel $S.NavX $S.Nav["plugins"]
-  Start-Sleep -Milliseconds 500
+  Ensure-PluginsPage $S $pluginsHeaderHash
   $lgDisabledRow = Click-Until -Point $P.LoggingToggle -Attempts 3 -TimeoutMs 5000 -What "logging disable toggle" -Cond {
     $row = Get-PluginStatus $lgId
     if ($row -and (-not $row.enabled) -and $row.state -eq "disabled") { $row } else { $null }
@@ -247,8 +269,7 @@ function Invoke-GuiE2EPlugins {
 
   Write-Host "[gui-e2e][plugins] re-enable logging and verify toggle/audit work again"
   Open-Settings
-  Click-Rel $S.NavX $S.Nav["plugins"]
-  Start-Sleep -Milliseconds 500
+  Ensure-PluginsPage $S $pluginsHeaderHash
   $lgEnabledRow = Click-Until -Point $P.LoggingToggle -Attempts 3 -TimeoutMs 5000 -What "logging enable toggle" -Cond {
     $row = Get-PluginStatus $lgId
     if ($row -and $row.enabled -and $row.state -eq "running") { $row } else { $null }
@@ -299,4 +320,25 @@ function Invoke-GuiE2EPlugins {
   $globalFinal = (Invoke-Cli @("profile", "show", "global")).data.content
   Check ($globalFinal -match "# e2e-global-comment") "global.yaml comments preserved through all plugin toggles"
   Shot "plugins-final"
+
+  # Run the folder-button check last: launching Explorer can change the
+  # bottom-right window corner rendering, which earlier status-bar region
+  # hashes compare against the startup baseline.
+  Write-Host "[gui-e2e][plugins] plugins folder button opens the data-root plugins directory"
+  Open-Settings
+  Ensure-PluginsPage $S $pluginsHeaderHash
+  $pluginsDir = Join-Path $script:E2E.DataDir "plugins"
+  $folderButton = @{ X = (222 + 980 - 30 - 50); Y = (38 + 20 + 16) }
+  Click-Rel $folderButton.X $folderButton.Y
+  Start-Sleep -Milliseconds 900
+  Shot "plugins-folder-opened"
+  $script:E2E.GuiProc.Refresh()
+  Check (-not $script:E2E.GuiProc.HasExited) "plugins folder button keeps GUI alive"
+  Check (Test-Path -LiteralPath $pluginsDir) "plugins folder button created/opened data-root plugins directory ($pluginsDir)"
+  Pass "settings -> plugins folder button opens the plugin directory"
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 300
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 400
+  Check ((Get-Sessions).data.Count -ge 1) "Esc closes settings after plugins folder check"
 }

@@ -79,6 +79,13 @@ $Modules = @(
     Desc = "settings pages walkthrough screenshots, application toggle persistence, config-file page, Esc back"
   },
   @{
+    Name = "mcp"
+    File = "mcp.ps1"
+    Function = "Invoke-GuiE2EMcp"
+    Enabled = $true
+    Desc = "settings -> MCP: 5 tabs, all mcp_server controls saved/validated, Core HTTP status hot reload, reload persistence"
+  },
+  @{
     Name = "connections"
     File = "connections.ps1"
     Function = "Invoke-GuiE2EConnections"

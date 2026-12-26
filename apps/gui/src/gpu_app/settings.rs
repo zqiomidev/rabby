@@ -21,15 +21,15 @@ use crate::i18n::{apply_locale, t, t_args};
 use crate::keymap::KeymapBindings;
 use crate::settings_config::{
     bindings_for_action, combo_in_use, config_text_is_valid, format_float, format_hotkey_combo,
-    list_to_text, parse_extra_settings, parse_mcp_form, parse_mcp_settings, patch_app_density,
-    patch_app_locale, patch_app_reduce_motion, patch_app_theme, patch_app_theme_light,
-    patch_app_theme_mode, patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height,
-    patch_font_mono, patch_font_mono_size, patch_font_ui, patch_font_ui_size,
-    patch_keymap_bindings, patch_mcp_settings, patch_plugin_enabled,
-    patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
+    list_to_text, mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form,
+    parse_mcp_settings, patch_app_density, patch_app_locale, patch_app_reduce_motion,
+    patch_app_theme, patch_app_theme_light, patch_app_theme_mode, patch_font_cjk_fallback,
+    patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
+    patch_font_ui, patch_font_ui_size, patch_keymap_bindings, patch_mcp_settings,
+    patch_plugin_enabled, patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
     patch_terminal_right_click, patch_terminal_scroll_on_input,
-    patch_workspace_restore_layout, remove_binding, text_to_list,
-    ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
+    patch_workspace_restore_layout, remove_binding, text_to_list, ExtraSettings, McpForm,
+    McpIssue, RightClickMode, ThemeModePref, UiDensity,
 };
 use crate::workspace_config::{
     parse_global_highlights, parse_global_settings, GuiSettings,
@@ -134,6 +134,61 @@ impl SettingsPage {
 pub(super) enum ColorSchemeTab {
     Dark,
     Light,
+}
+
+/// Top-level tabs of the MCP settings page (docs/12 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum McpTab {
+    #[default]
+    Basic,
+    ListenAuth,
+    Access,
+    Limits,
+    Permissions,
+}
+
+impl McpTab {
+    pub const ALL: [McpTab; 5] = [
+        McpTab::Basic,
+        McpTab::ListenAuth,
+        McpTab::Access,
+        McpTab::Limits,
+        McpTab::Permissions,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Basic => "basic",
+            Self::ListenAuth => "listen-auth",
+            Self::Access => "access",
+            Self::Limits => "limits",
+            Self::Permissions => "permissions",
+        }
+    }
+
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Basic => "settings.mcp.tab.basic",
+            Self::ListenAuth => "settings.mcp.tab.listen_auth",
+            Self::Access => "settings.mcp.tab.access",
+            Self::Limits => "settings.mcp.tab.limits",
+            Self::Permissions => "settings.mcp.tab.permissions",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "listen-auth" => Self::ListenAuth,
+            "access" => Self::Access,
+            "limits" => Self::Limits,
+            "permissions" => Self::Permissions,
+            _ => Self::Basic,
+        }
+    }
+
+    pub fn for_issue_field(field: &str) -> Self {
+        Self::from_id(mcp_tab_for_issue_field(field))
+    }
 }
 
 /// Shared save state shown by the MCP / config-file pages.
@@ -251,6 +306,7 @@ pub(super) struct SettingsUi {
     pub hotkey_capture_error: Option<String>,
     pub mcp_form: McpForm,
     pub mcp_dirty: bool,
+    pub mcp_tab: McpTab,
     pub mcp_issues: Vec<McpIssue>,
     pub config_text: String,
     pub config_dirty: bool,
@@ -283,6 +339,7 @@ impl SettingsUi {
             hotkey_capture_error: None,
             mcp_form: McpForm::default(),
             mcp_dirty: false,
+            mcp_tab: McpTab::Basic,
             mcp_issues: Vec::new(),
             config_text: String::new(),
             config_dirty: false,
@@ -937,6 +994,7 @@ impl GuiApp {
                 }
                 self.settings_ui.mcp_dirty = true;
                 self.settings_ui.mcp_issues.clear();
+                self.clear_mcp_diagnostics();
                 self.settings_ui.save_status = SaveStatus::Dirty;
                 self.settings_ui.save_error = None;
                 cx.notify();
@@ -1072,6 +1130,32 @@ impl GuiApp {
     // MCP save / reset
     // ------------------------------------------------------------------
 
+    pub(super) fn set_mcp_tab(
+        &mut self,
+        tab: McpTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.mcp_tab != tab {
+            self.settings_ui.mcp_tab = tab;
+            // Switching tabs must keep form drafts, but any hidden input that
+            // still owns focus has to release it so typing cannot leak into
+            // another tab's field.
+            if let Some(handle) = &self.root_focus {
+                window.focus(handle, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn clear_mcp_diagnostics(&mut self) {
+        self.settings_ui.diagnostics.retain(|d| {
+            !(d.pointer.starts_with("/mcp_server")
+                || d.code.contains("mcp")
+                || d.message.contains("mcp_server"))
+        });
+    }
+
     pub(super) fn set_mcp_form_bool(
         &mut self,
         update: impl FnOnce(&mut McpForm),
@@ -1080,12 +1164,13 @@ impl GuiApp {
         update(&mut self.settings_ui.mcp_form);
         self.settings_ui.mcp_dirty = true;
         self.settings_ui.mcp_issues.clear();
+        self.clear_mcp_diagnostics();
         self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
         cx.notify();
     }
 
-    pub(super) fn save_mcp_form(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_mcp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
             self.settings_ui.save_error = Some(t("settings.core_offline"));
@@ -1121,6 +1206,19 @@ impl GuiApp {
                 self.flush_global_save(cx);
             }
             Err(issues) => {
+                self.clear_mcp_diagnostics();
+                if let Some(first) = issues.first() {
+                    // Jump to the tab that owns the first problem so the inline
+                    // error is visible immediately, and release any input focus
+                    // left on the now-hidden tab so typing cannot leak into it.
+                    let tab = McpTab::for_issue_field(first.field);
+                    if self.settings_ui.mcp_tab != tab {
+                        self.settings_ui.mcp_tab = tab;
+                        if let Some(handle) = &self.root_focus {
+                            window.focus(handle, cx);
+                        }
+                    }
+                }
                 self.settings_ui.mcp_issues = issues;
                 self.settings_ui.save_status = SaveStatus::Error;
                 self.settings_ui.save_error = Some(t("settings.mcp.validation_failed"));
@@ -1132,6 +1230,8 @@ impl GuiApp {
     pub(super) fn reset_mcp_form(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.mcp_dirty = false;
         self.sync_mcp_form_from_doc();
+        self.settings_ui.mcp_issues.clear();
+        self.clear_mcp_diagnostics();
         self.settings_ui.save_status = SaveStatus::Idle;
         self.settings_ui.save_error = None;
         cx.notify();
@@ -1362,4 +1462,36 @@ fn launch_url(url: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::McpTab;
+
+    #[test]
+    fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {
+        assert_eq!(McpTab::ALL.len(), 5);
+        let mut ids: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 5);
+        let mut titles: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.title_key()).collect();
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), 5);
+        for tab in McpTab::ALL {
+            assert_eq!(McpTab::from_id(tab.id()), tab);
+        }
+        assert_eq!(McpTab::for_issue_field("transports"), McpTab::Basic);
+        assert_eq!(McpTab::for_issue_field("auto_start"), McpTab::Basic);
+        assert_eq!(McpTab::for_issue_field("bind"), McpTab::ListenAuth);
+        assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::ListenAuth);
+        assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Access);
+        assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Access);
+        assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Limits);
+        assert_eq!(
+            McpTab::for_issue_field("permissions.tools_allow"),
+            McpTab::Permissions
+        );
+    }
 }
