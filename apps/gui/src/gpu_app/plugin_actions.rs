@@ -221,7 +221,10 @@ impl GuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{PluginActionItem, PluginContributions, PluginRuntimeState, PluginStatus};
+    use dotterm_protocol::{
+        PluginActionItem, PluginContributions, PluginKind, PluginRuntimeState, PluginStatus,
+        PluginTarget,
+    };
 
     fn plugin(id: &str, enabled: bool, valid: bool, toolbar: Vec<PluginToolbarItem>) -> PluginStatus {
         PluginStatus {
@@ -230,6 +233,8 @@ mod tests {
             version: "1.0.0".into(),
             description: None,
             manifest_digest: "d".into(),
+            kind: PluginKind::External,
+            targets: vec![PluginTarget::Core, PluginTarget::Gui],
             enabled,
             valid,
             state: if enabled { PluginRuntimeState::Running } else { PluginRuntimeState::Disabled },
