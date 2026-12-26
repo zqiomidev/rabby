@@ -26,17 +26,18 @@ pub mod tracing_fmt;
 pub use async_writer::{AsyncLogWriter, LogSink, DROP_FLUSH_TIMEOUT};
 pub use config::{
     default_base_dir, default_log_root, expand_path, home_dir, resolve_app_dir, resolve_dir_path,
-    safe_file_prefix, sanitize_prefix, validate_log_dir, AppLogConfig, AppLogFormat, LogLevel,
-    LoggingConfig, ResolvedAppLog, ResolvedRotation, ResolvedSessionLog, RotationConfig,
+    safe_file_prefix, sanitize_prefix, validate_log_dir, AppLogConfig, AppLogFormat, HighlightGroupConfig,
+    LogLevel, LoggingConfig, ResolvedAppLog, ResolvedRotation, ResolvedSessionLog, RotationConfig,
     RotationSchedule, SessionLogConfig, SessionLogFormat, TerminalLoggingConfig, Timezone,
     DEFAULT_QUEUE_CAPACITY, LOG_DIR_ENV,
 };
 pub use highlights::{
-    compile_highlight_pattern, validate_highlight_rules, CompiledHighlightRule, HighlightAction,
-    HighlightColor, HighlightColorError, HighlightField, HighlightFinding, HighlightFindingKind,
-    HighlightPatternError, HighlightRule, HighlightRuleCache, HighlightRuleSet, HighlightScope,
-    HighlightScopeKind, HighlightSeverity, HighlightStyle, ResolvedHighlightColor,
-    TextHighlightSpan, MAX_HIGHLIGHT_PATTERN_LEN, MAX_HIGHLIGHT_RULES,
+    compile_highlight_pattern, compile_highlight_pattern_for, validate_highlight_rules,
+    CompiledHighlightRule, HighlightAction, HighlightColor, HighlightColorError, HighlightField,
+    HighlightFinding, HighlightFindingKind, HighlightMatchMode, HighlightPatternError,
+    HighlightRule, HighlightRuleCache, HighlightRuleSet, HighlightScope, HighlightScopeKind,
+    HighlightSeverity, HighlightStyle, ResolvedHighlightColor, TextHighlightSpan,
+    MAX_HIGHLIGHT_PATTERN_LEN, MAX_HIGHLIGHT_RULES,
 };
 pub use rotation::RollingWriter;
 pub use session::{LogError, SessionLogSink, SessionLogTarget, SESSION_CLOSE_TIMEOUT};
@@ -81,6 +82,70 @@ mod tests {
         assert_eq!(sess_rot.max_age_days, 30);
         assert!(!sess_rot.compress);
         assert!(cfg.highlights.is_empty());
+        assert!(cfg.highlights_enabled);
+        assert!(cfg.highlight_groups.is_empty());
+    }
+
+    #[test]
+    fn highlight_groups_resolve_by_session_and_enabled() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{
+                "highlights": [{"id":"default","pattern":"DEFAULT"}],
+                "highlight_groups": {
+                    "prod": {
+                        "name": "Prod",
+                        "sessions": ["prod-ssh", "prod-db"],
+                        "rules": [{"id":"prod","pattern":"PROD"}]
+                    },
+                    "web": {
+                        "name": "Web",
+                        "sessions": ["web-app"],
+                        "rules": [{"id":"web","pattern":"WEB"}]
+                    },
+                    "off": {
+                        "enabled": false,
+                        "sessions": ["quiet"],
+                        "rules": [{"id":"never","pattern":"NEVER"}]
+                    }
+                }
+            }"##,
+        )
+        .unwrap();
+        // Unbound session (including built-in ones) -> default group.
+        let r = cfg.resolve_highlight_rules("local-default");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].id, "default");
+        // Session bound to "prod".
+        let r = cfg.resolve_highlight_rules("prod-ssh");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].id, "prod");
+        let r = cfg.resolve_highlight_rules("prod-db");
+        assert_eq!(r[0].id, "prod");
+        // Session bound to "web".
+        let r = cfg.resolve_highlight_rules("web-app");
+        assert_eq!(r[0].id, "web");
+        // Binding to a disabled group turns highlighting off for that session.
+        assert!(cfg.resolve_highlight_rules("quiet").is_empty());
+        // Master switch off -> no highlights anywhere.
+        let mut off = cfg.clone();
+        off.highlights_enabled = false;
+        assert!(off.resolve_highlight_rules("prod-ssh").is_empty());
+    }
+
+    #[test]
+    fn highlight_match_mode_literal_vs_regex() {
+        use crate::highlights::{compile_highlight_pattern_for, HighlightMatchMode};
+        let lit = compile_highlight_pattern_for("a.b[0]", HighlightMatchMode::Literal).unwrap();
+        assert!(lit.is_match("xx a.b[0] yy"));
+        assert!(!lit.is_match("axb0"));
+        let re = compile_highlight_pattern_for("a.b[0]", HighlightMatchMode::Regex).unwrap();
+        assert!(re.is_match("axb0"));
+        assert!(!re.is_match("a.b[0]"));
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{"highlights":[{"id":"lit","pattern":"ERROR [x]","match_mode":"literal"}]}"##,
+        )
+        .unwrap();
+        assert_eq!(cfg.highlights[0].match_mode, HighlightMatchMode::Literal);
     }
 
     #[test]

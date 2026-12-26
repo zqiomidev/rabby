@@ -65,6 +65,9 @@ impl GuiApp {
                 SettingsPage::Mcp => self.render_settings_mcp(&p, density, cx),
                 SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
                 SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
+                SettingsPage::Logging => self.render_config_logging(&p, window, cx),
+                SettingsPage::Highlights => self.render_config_highlights(&p, window, cx),
+                SettingsPage::QuickCommands => self.render_config_quick_commands(&p, window, cx),
             };
             let fills_height = page == SettingsPage::ConfigFile;
             let column = div()

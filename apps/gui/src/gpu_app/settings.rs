@@ -38,7 +38,7 @@ use crate::settings_config::{
     MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS, MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
 use crate::workspace_config::{
-    parse_global_highlights, parse_global_settings, GuiSettings,
+    parse_global_settings, GuiSettings,
 };
 
 /// Left navigation categories, in Tabby's settings order.
@@ -57,10 +57,13 @@ pub(super) enum SettingsPage {
     Mcp,
     Plugins,
     ConfigFile,
+    Logging,
+    Highlights,
+    QuickCommands,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 9] = [
+    pub const ALL: [SettingsPage; 12] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Connections,
@@ -70,6 +73,9 @@ impl SettingsPage {
         SettingsPage::Mcp,
         SettingsPage::Plugins,
         SettingsPage::ConfigFile,
+        SettingsPage::Logging,
+        SettingsPage::Highlights,
+        SettingsPage::QuickCommands,
     ];
 
     pub fn id(self) -> &'static str {
@@ -83,6 +89,9 @@ impl SettingsPage {
             Self::Mcp => "mcp",
             Self::Plugins => "plugins",
             Self::ConfigFile => "config-file",
+            Self::Logging => "logging",
+            Self::Highlights => "highlights",
+            Self::QuickCommands => "quick-commands",
         }
     }
 
@@ -97,6 +106,9 @@ impl SettingsPage {
             Self::Mcp => "settings.nav.mcp",
             Self::Plugins => "settings.nav.plugins",
             Self::ConfigFile => "settings.nav.config_file",
+            Self::Logging => "settings.nav.logging",
+            Self::Highlights => "settings.nav.highlights",
+            Self::QuickCommands => "settings.nav.quick_commands",
         }
     }
 
@@ -111,6 +123,9 @@ impl SettingsPage {
             Self::Mcp => "list",
             Self::Plugins => "puzzle",
             Self::ConfigFile => "code",
+            Self::Logging => "book",
+            Self::Highlights => "palette",
+            Self::QuickCommands => "lightbulb",
         }
     }
 }
@@ -514,6 +529,8 @@ pub(super) struct SettingsUi {
     pub inputs: HashMap<SettingsField, Entity<InputState>>,
     pub config_input: Option<Entity<TextareaState>>,
     pub field_errors: HashMap<&'static str, String>,
+    /// State for the Logging / Highlights / Quick Commands config panels.
+    pub config_panels: super::config_panels::ConfigPanelsUi,
 }
 
 impl SettingsUi {
@@ -547,6 +564,7 @@ impl SettingsUi {
             inputs: HashMap::new(),
             config_input: None,
             field_errors: HashMap::new(),
+            config_panels: super::config_panels::ConfigPanelsUi::new(),
         }
     }
 }
@@ -814,6 +832,13 @@ impl GuiApp {
         if page == SettingsPage::Plugins {
             self.request_plugin_list();
         }
+        if matches!(
+            page,
+            SettingsPage::Logging | SettingsPage::Highlights | SettingsPage::QuickCommands
+        ) {
+            let yaml = self.ui_global_yaml();
+            self.sync_config_panels(&yaml, cx);
+        }
         self.settings_ui.pending_input_sync = true;
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
@@ -885,7 +910,6 @@ impl GuiApp {
             self.settings.layout = previous_layout;
         }
         self.keymap_bindings = KeymapBindings::from_profile(&self.settings.keymap_bindings);
-        self.settings.highlights = parse_global_highlights(content);
         self.highlight_cache.invalidate();
         let extra: ExtraSettings = parse_extra_settings(content);
         self.theme_light = extra.theme_light;
@@ -905,6 +929,12 @@ impl GuiApp {
         self.sync_command_rows(cx);
         self.rebuild_picker_items();
         self.refresh_quick_picker_items();
+        if matches!(
+            self.settings_ui.page,
+            SettingsPage::Logging | SettingsPage::Highlights | SettingsPage::QuickCommands
+        ) {
+            self.sync_config_panels(content, cx);
+        }
         cx.notify();
     }
 

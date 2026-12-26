@@ -42,12 +42,36 @@ pub struct GuiSettings {
     /// Bold terminal text weight (100–900, default 700).
     pub font_weight_bold: u32,
     pub status_bar_fields: Vec<String>,
-    /// Highlight rules from `logging.highlights` (docs/08 §5). Parsed once per
-    /// global document load; invalid entries are skipped here and reported by
-    /// Core Profile diagnostics.
+    /// Highlight rules from `logging.highlights` (default group, docs/08 §5).
+    /// Parsed once per global document load; invalid entries are skipped here
+    /// and reported by Core Profile diagnostics.
     pub highlights: Vec<dotterm_logging::HighlightRule>,
+    /// Master switch for terminal highlighting (`logging.highlights_enabled`).
+    pub highlights_enabled: bool,
+    /// Named highlight groups from `logging.highlight_groups.<id>`, bound to
+    /// non-builtin session (Profile) ids.
+    pub highlight_groups: std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
     /// `keymap.bindings` entries from the global Profile (`action`, `keys`).
     pub keymap_bindings: Vec<(String, String)>,
+}
+
+impl GuiSettings {
+    /// Resolve the effective highlight rules for a session by its profile id.
+    pub fn resolve_highlight_rules(
+        &self,
+        profile_id: &str,
+    ) -> Vec<dotterm_logging::HighlightRule> {
+        if !self.highlights_enabled {
+            return Vec::new();
+        }
+        let cfg = dotterm_logging::LoggingConfig {
+            highlights_enabled: self.highlights_enabled,
+            highlights: self.highlights.clone(),
+            highlight_groups: self.highlight_groups.clone(),
+            ..Default::default()
+        };
+        cfg.resolve_highlight_rules(profile_id)
+    }
 }
 
 impl Default for GuiSettings {
@@ -69,6 +93,8 @@ impl Default for GuiSettings {
             font_weight_bold: 700,
             status_bar_fields: Vec::new(),
             highlights: Vec::new(),
+            highlights_enabled: true,
+            highlight_groups: std::collections::BTreeMap::new(),
             keymap_bindings: Vec::new(),
         }
     }
@@ -235,9 +261,20 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             .map(str::to_string)
             .collect();
     }
-    settings.highlights = parse_highlights_value(
-        value.get("logging").and_then(|logging| logging.get("highlights")),
-    );
+    if let Some(logging) = value.get("logging") {
+        settings.highlights = parse_highlights_value(logging.get("highlights"));
+        settings.highlights_enabled = logging
+            .get("highlights_enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        settings.highlight_groups = parse_highlight_groups_value(
+            logging.get("highlight_groups"),
+        );
+    } else {
+        settings.highlights = Vec::new();
+        settings.highlights_enabled = true;
+        settings.highlight_groups.clear();
+    }
     if let Some(bindings) = value
         .get("keymap")
         .and_then(|k| k.get("bindings"))
@@ -266,6 +303,28 @@ fn parse_highlights_value(value: Option<&Value>) -> Vec<dotterm_logging::Highlig
         .iter()
         .filter_map(|item| serde_yaml::from_value::<dotterm_logging::HighlightRule>(item.clone()).ok())
         .collect()
+}
+
+fn parse_highlight_groups_value(
+    value: Option<&Value>,
+) -> std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig> {
+    let Some(map) = value.and_then(Value::as_mapping) else {
+        return std::collections::BTreeMap::new();
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for (id, group) in map {
+        let Some(id) = id.as_str() else { continue };
+        let Ok(mut cfg) = serde_yaml::from_value::<dotterm_logging::HighlightGroupConfig>(
+            group.clone(),
+        ) else {
+            continue;
+        };
+        if cfg.name.trim().is_empty() {
+            cfg.name = id.to_string();
+        }
+        out.insert(id.to_string(), cfg);
+    }
+    out
 }
 
 /// Parse only `logging.highlights` from a global Profile document (used for

@@ -1205,6 +1205,9 @@ function Get-UiLayout {
     mcp = 285
     plugins = 320
     "config-file" = 355
+    logging = 390
+    highlights = 425
+    "quick-commands" = 460
   }
   # Content column: nav 222 + max width 820 with 32px horizontal padding.
   # Controls are right-aligned at content right (1010); normal column 320

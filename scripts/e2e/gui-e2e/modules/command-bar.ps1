@@ -12,6 +12,12 @@ function Get-E2EQuickCommands {
   try {
     $parsed = (Get-Content -LiteralPath $path -Raw -ErrorAction Stop) | ConvertFrom-Json
     if ($null -eq $parsed) { return @() }
+    if ($null -ne $parsed.groups) {
+      $group = @($parsed.groups | Where-Object { $_.id -eq $parsed.default_group }) | Select-Object -First 1
+      if ($null -eq $group) { $group = @($parsed.groups) | Select-Object -First 1 }
+      if ($null -eq $group) { return @() }
+      return @($group.commands)
+    }
     return @($parsed)
   } catch {
     return @()

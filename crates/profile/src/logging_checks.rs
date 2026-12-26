@@ -351,6 +351,63 @@ fn validate_highlights(
         let pointer = format!("/logging/highlights/{}{suffix}", finding.rule_index);
         push(severity, code, finding.message, &pointer, spans, file, out);
     }
+
+    // Validate rules inside each named highlight group with group-scoped pointers.
+    for (group_id, group) in &logging.highlight_groups {
+        let base = format!("/logging/highlight_groups/{group_id}/rules");
+        if group.rules.len() > MAX_HIGHLIGHT_RULES {
+            push(
+                "warning",
+                "profile.semantic.logging_highlight_too_many",
+                format!(
+                    "highlight group '{group_id}' has {} rules (>{MAX_HIGHLIGHT_RULES})",
+                    group.rules.len()
+                ),
+                &base,
+                spans,
+                file,
+                out,
+            );
+        }
+        for finding in dotterm_logging::validate_highlight_rules(&group.rules) {
+            let severity = match finding.severity {
+                HighlightSeverity::Error => "error",
+                HighlightSeverity::Warning => "warning",
+            };
+            let code = match finding.kind {
+                HighlightFindingKind::EmptyId | HighlightFindingKind::DuplicateId => {
+                    "profile.semantic.logging_highlight_id"
+                }
+                HighlightFindingKind::EmptyPattern => "profile.semantic.logging_highlight_pattern",
+                HighlightFindingKind::PatternTooLong => {
+                    "profile.semantic.logging_highlight_pattern_too_long"
+                }
+                HighlightFindingKind::InvalidRegex => "profile.semantic.logging_highlight_regex",
+                HighlightFindingKind::InvalidFg | HighlightFindingKind::InvalidBg => {
+                    "profile.semantic.logging_highlight_color"
+                }
+                HighlightFindingKind::InvalidScope | HighlightFindingKind::UnknownScope => {
+                    "profile.semantic.logging_highlight_scope"
+                }
+                HighlightFindingKind::InvalidAction
+                | HighlightFindingKind::UnknownAction
+                | HighlightFindingKind::UnsupportedAction => {
+                    "profile.semantic.logging_highlight_action"
+                }
+            };
+            let suffix = match finding.field {
+                Some(HighlightField::Id) => "/id",
+                Some(HighlightField::Pattern) => "/pattern",
+                Some(HighlightField::StyleFg) => "/style/fg",
+                Some(HighlightField::StyleBg) => "/style/bg",
+                Some(HighlightField::Scope) => "/scope",
+                Some(HighlightField::Action) => "/action",
+                Some(HighlightField::Rule) | None => "",
+            };
+            let pointer = format!("{base}/{}{suffix}", finding.rule_index);
+            push(severity, code, finding.message, &pointer, spans, file, out);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

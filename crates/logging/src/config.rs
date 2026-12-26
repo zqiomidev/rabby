@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 use crate::highlights::HighlightRule;
 
 /// Default bounded queue capacity between callers and the background writer.
@@ -293,6 +295,41 @@ pub struct TerminalLoggingConfig {
     pub rotation: Option<RotationConfig>,
 }
 
+/// One named highlight group (`global.logging.highlight_groups.<id>`).
+///
+/// A group binds to one or more **non-builtin session** (Profile) ids. At
+/// runtime a session picks the group whose `sessions` contains its profile id;
+/// when no group matches, the top-level `logging.highlights` acts as the
+/// default group (also used by built-in sessions, which cannot be bound). A
+/// group with `enabled: false` explicitly turns highlighting off for its bound
+/// sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HighlightGroupConfig {
+    /// Human-readable group name.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Bound non-builtin session (Profile) ids.
+    #[serde(default)]
+    pub sessions: Vec<String>,
+    /// Highlight rules owned by this group.
+    #[serde(default)]
+    pub rules: Vec<HighlightRule>,
+}
+
+impl Default for HighlightGroupConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            enabled: true,
+            sessions: Vec::new(),
+            rules: Vec::new(),
+        }
+    }
+}
+
 /// Global logging section (`global.logging`, docs/08 §4.1).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -312,11 +349,17 @@ pub struct LoggingConfig {
     pub app: AppLogConfig,
     #[serde(default)]
     pub sessions: SessionLogConfig,
-    /// Log / terminal highlight rules (docs/08 §5). Strongly typed; validation
-    /// findings are emitted by `crates/profile` and the renderer compiles the
-    /// valid rules (`crate::highlights`).
+    /// Master switch for terminal highlighting (default `true`).
+    #[serde(default = "default_true")]
+    pub highlights_enabled: bool,
+    /// Log / terminal highlight rules for the default group (docs/08 §5).
+    /// Strongly typed; validation findings are emitted by `crates/profile` and
+    /// the renderer compiles the valid rules (`crate::highlights`).
     #[serde(default)]
     pub highlights: Vec<HighlightRule>,
+    /// Named highlight groups bound to config groups / profiles.
+    #[serde(default)]
+    pub highlight_groups: BTreeMap<String, HighlightGroupConfig>,
 }
 
 impl Default for LoggingConfig {
@@ -328,7 +371,9 @@ impl Default for LoggingConfig {
             timezone: Timezone::Local,
             app: AppLogConfig::default(),
             sessions: SessionLogConfig::default(),
+            highlights_enabled: true,
             highlights: Vec::new(),
+            highlight_groups: BTreeMap::new(),
         }
     }
 }
@@ -337,6 +382,33 @@ impl LoggingConfig {
     /// Effective debug log level (defaults to `info`).
     pub fn level(&self) -> LogLevel {
         self.level.unwrap_or_default()
+    }
+
+    /// Resolve the highlight rules for one session.
+    ///
+    /// `profile_id` is the session's profile id. A highlight group binds to
+    /// non-builtin session ids; if `profile_id` matches a group's `sessions`,
+    /// that group wins (and a disabled group explicitly turns highlighting off
+    /// for that session). Otherwise the default `logging.highlights` applies —
+    /// built-in sessions always use the default group since they cannot be
+    /// bound.
+    pub fn resolve_highlight_rules(&self, profile_id: &str) -> Vec<HighlightRule> {
+        if !self.highlights_enabled {
+            return Vec::new();
+        }
+        if !profile_id.is_empty() {
+            // `highlight_groups` is a BTreeMap: deterministic id order on ties.
+            for group in self.highlight_groups.values() {
+                if group.sessions.iter().any(|id| id == profile_id) {
+                    return if group.enabled {
+                        group.rules.clone()
+                    } else {
+                        Vec::new()
+                    };
+                }
+            }
+        }
+        self.highlights.clone()
     }
 
     /// Resolve the app log settings with platform defaults and path expansion.

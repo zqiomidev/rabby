@@ -123,6 +123,9 @@ function Invoke-GuiE2ESettings {
     @{ key = "mcp"; name = "settings-mcp" },
     @{ key = "plugins"; name = "settings-plugins" },
     @{ key = "config-file"; name = "settings-config-file" },
+    @{ key = "logging"; name = "settings-logging" },
+    @{ key = "highlights"; name = "settings-highlights" },
+    @{ key = "quick-commands"; name = "settings-quick-commands" },
     @{ key = "general"; name = "settings-general-return" }
   )
   foreach ($page in $pages) {
@@ -135,7 +138,7 @@ function Invoke-GuiE2ESettings {
     Check (-not $S.Nav.ContainsKey($removed)) "removed placeholder page '$removed' is absent from navigation"
   }
   $navPageCount = @($S.Nav.Keys | Where-Object { $_ -ne "X" }).Count
-  Check ($navPageCount -eq 9) "settings navigation exposes exactly 9 categories"
+  Check ($navPageCount -eq 12) "settings navigation exposes exactly 12 categories"
 
   # ------------------------------------------------------------------
   # General: anchored language dropdown + hot-switch + persistence

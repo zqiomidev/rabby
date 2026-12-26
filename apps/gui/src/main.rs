@@ -863,6 +863,9 @@ mod tests {
             "Mcp",
             "Plugins",
             "ConfigFile",
+            "Logging",
+            "Highlights",
+            "QuickCommands",
         ];
         let mut last = 0usize;
         for page in order {
@@ -889,6 +892,9 @@ mod tests {
             "settings.nav.mcp",
             "settings.nav.plugins",
             "settings.nav.config_file",
+            "settings.nav.logging",
+            "settings.nav.highlights",
+            "settings.nav.quick_commands",
         ] {
             assert!(settings.contains(key), "missing nav title key {key}");
         }

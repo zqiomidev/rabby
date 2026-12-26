@@ -448,6 +448,7 @@ mod tests {
             id: id.into(),
             name: None,
             enabled: true,
+            match_mode: Default::default(),
             pattern: pattern.into(),
             scope: HighlightScope::TerminalOutput,
             style,

@@ -1,11 +1,16 @@
-//! Native GUI command-bar state (docs/12, docs/10 §6.6).
+//! Native GUI command-bar state + quick-command groups (v2).
 //!
 //! The bottom quick-command / input bar is a native GUI feature (no longer a
-//! plugin). Its data lives in `<data-root>/state/quick_commands.json`. On first
-//! load, if a legacy command-bar plugin data file exists at
-//! `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json`,
-//! it is read-only migrated (copied to the new path without deleting the old
-//! file) so users never lose their quick commands.
+//! plugin). Its data lives in `<data-root>/state/quick_commands.json`.
+//! Each named **command group** binds to one or more **non-builtin session**
+//! (Profile) ids, plus a default group fallback; built-in sessions cannot be
+//! bound and always use the default group.
+//!
+//! On first load, a legacy flat quick-commands file (either the native v1
+//! array/object format or the old command-bar plugin data file at
+//! `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json`)
+//! is migrated into the v2 default group (copied read-only; the old file is
+//! not deleted) so users never lose their quick commands.
 //!
 //! Per-session dock visibility is kept in memory; command submission always
 //! goes through the GUI Core client (`session.input`, `source=gui`).
@@ -16,25 +21,198 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use dotterm_protocol::PluginQuickCommandItem;
+use serde::{Deserialize, Serialize};
 
 pub const QUICK_COMMANDS_FILE: &str = "quick_commands.json";
 pub const LEGACY_COMMAND_BAR_PLUGIN_ID: &str = "com.dotterm.builtin.command-bar";
 pub const DEFAULT_PLACEHOLDER: &str = "输入命令，回车发送，Shift+Enter 换行";
 pub const MAX_QUICK_COMMAND_ID_CHARS: usize = 128;
-pub const MAX_QUICK_COMMAND_CHARS: usize = 4096;
+pub const MAX_QUICK_COMMAND_CHARS: usize = 8192;
+pub const QUICK_COMMANDS_VERSION: u32 = 2;
+pub const DEFAULT_GROUP_ID: &str = "default";
+pub const MAX_GROUP_ID_CHARS: usize = 128;
+pub const MAX_GROUP_NAME_CHARS: usize = 128;
+pub const MAX_GROUPS: usize = 64;
+pub const MAX_COMMANDS_PER_GROUP: usize = 100;
 const DEFAULT_VISIBLE_KEY: &str = "__default__";
 
 fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// One named quick-command group bound to non-builtin session (Profile) ids.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickCommandGroup {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Bound non-builtin session (Profile) ids. Empty means the group is never
+    /// selected automatically (the default group is used for fallbacks).
+    #[serde(default)]
+    pub sessions: Vec<String>,
+    #[serde(default)]
+    pub commands: Vec<PluginQuickCommandItem>,
+}
+
+impl Default for QuickCommandGroup {
+    fn default() -> Self {
+        Self {
+            id: DEFAULT_GROUP_ID.to_string(),
+            name: "默认".to_string(),
+            sessions: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+}
+
+/// Versioned quick-commands file (`quick_commands.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickCommandsFile {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default = "default_group_id")]
+    pub default_group: String,
+    #[serde(default)]
+    pub groups: Vec<QuickCommandGroup>,
+}
+
+fn default_version() -> u32 {
+    QUICK_COMMANDS_VERSION
+}
+
+fn default_group_id() -> String {
+    DEFAULT_GROUP_ID.to_string()
+}
+
+impl Default for QuickCommandsFile {
+    fn default() -> Self {
+        Self {
+            version: QUICK_COMMANDS_VERSION,
+            default_group: DEFAULT_GROUP_ID.to_string(),
+            groups: vec![QuickCommandGroup::default()],
+        }
+    }
+}
+
+impl QuickCommandsFile {
+    /// Parse a v2 group document (or migrate a legacy flat v1 document into
+    /// the v2 default group).
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("invalid quick commands JSON: {e}"))?;
+        if value
+            .as_object()
+            .is_some_and(|map| map.get("groups").is_some_and(|g| g.is_array()))
+        {
+            let file: Self = serde_json::from_value(value)
+                .map_err(|e| format!("invalid quick commands JSON: {e}"))?;
+            file.sanitize()
+        } else {
+            let items = parse_flat_quick_commands_value(&value)?;
+            let mut file = Self::default();
+            file.groups[0].commands = items;
+            file.sanitize()
+        }
+    }
+
+    /// Validate group ids / names / bindings and normalize whitespace.
+    pub fn sanitize(self) -> Result<Self, String> {
+        if self.groups.len() > MAX_GROUPS {
+            return Err(format!("too many command groups (max {MAX_GROUPS})"));
+        }
+        let mut seen = HashSet::new();
+        let mut groups = Vec::with_capacity(self.groups.len());
+        for mut group in self.groups {
+            let id = group.id.trim().to_string();
+            if id.is_empty() || id.chars().count() > MAX_GROUP_ID_CHARS {
+                return Err(format!(
+                    "command group id must be 1..={MAX_GROUP_ID_CHARS} characters"
+                ));
+            }
+            if !seen.insert(id.clone()) {
+                return Err(format!("duplicate command group id '{id}'"));
+            }
+            group.id = id;
+            group.name = group.name.trim().to_string();
+            if group.name.chars().count() > MAX_GROUP_NAME_CHARS {
+                return Err(format!(
+                    "command group name too long (max {MAX_GROUP_NAME_CHARS})"
+                ));
+            }
+            if group.name.is_empty() {
+                group.name = group.id.clone();
+            }
+            group.sessions = group
+                .sessions
+                .iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            group.commands = sanitize_quick_commands(&group.commands)?;
+            groups.push(group);
+        }
+        if groups.is_empty() {
+            groups.push(QuickCommandGroup::default());
+        }
+        let default_group = self.default_group.trim();
+        let default_group = if groups.iter().any(|g| g.id == default_group) {
+            default_group.to_string()
+        } else {
+            groups[0].id.clone()
+        };
+        Ok(Self {
+            version: QUICK_COMMANDS_VERSION,
+            default_group,
+            groups,
+        })
+    }
+
+    /// Commands for the default group (used by the quick-command add dialog
+    /// and legacy callers).
+    pub fn default_commands(&self) -> Vec<PluginQuickCommandItem> {
+        self.groups
+            .iter()
+            .find(|g| g.id == self.default_group)
+            .or_else(|| self.groups.first())
+            .map(|g| g.commands.clone())
+            .unwrap_or_default()
+    }
+
+    /// Commands for the group bound to `profile_id`, or the default group.
+    pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
+        self.resolve_group(profile_id)
+            .map(|g| g.commands.clone())
+            .unwrap_or_default()
+    }
+
+    /// Resolve the group bound to `profile_id`, falling back to the default group.
+    pub fn resolve_group(&self, profile_id: &str) -> Option<&QuickCommandGroup> {
+        if !profile_id.is_empty() {
+            for group in &self.groups {
+                if group.sessions.iter().any(|id| id == profile_id) {
+                    return Some(group);
+                }
+            }
+        }
+        self.groups
+            .iter()
+            .find(|g| g.id == self.default_group)
+            .or_else(|| self.groups.first())
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map_err(|e| format!("serialize quick commands: {e}"))
+    }
+}
+
 #[derive(Default)]
 struct QuickCommandsState {
     visible: HashMap<String, bool>,
-    quick_commands: Option<Vec<PluginQuickCommandItem>>,
+    quick_commands: Option<QuickCommandsFile>,
 }
 
-/// Native command-bar data store (quick commands + per-session visibility).
+/// Native command-bar data store (quick-command groups + per-session visibility).
 #[derive(Clone)]
 pub struct QuickCommandsStore {
     /// Test/embedding override for the state directory.
@@ -67,7 +245,10 @@ impl QuickCommandsStore {
     }
 
     pub fn data_file_path(&self) -> Option<PathBuf> {
-        let dir = self.data_dir_override.clone().unwrap_or_else(dotterm_paths::state_dir);
+        let dir = self
+            .data_dir_override
+            .clone()
+            .unwrap_or_else(dotterm_paths::state_dir);
         Some(dir.join(QUICK_COMMANDS_FILE))
     }
 
@@ -98,46 +279,64 @@ impl QuickCommandsStore {
         ]
     }
 
-    /// Load quick commands from the native state path; on first load migrate a
-    /// legacy plugin data file read-only if present. Falls back to defaults.
-    fn load_from_disk(&self) -> Option<Vec<PluginQuickCommandItem>> {
+    fn default_quick_commands_file() -> QuickCommandsFile {
+        let mut file = QuickCommandsFile::default();
+        file.groups[0].commands = Self::default_quick_commands();
+        file
+    }
+
+    /// Load quick-command groups from the native state path; on first load
+    /// migrate a legacy plugin data file read-only if present. Falls back to
+    /// defaults containing the built-in clear/help commands.
+    fn load_from_disk(&self) -> Option<QuickCommandsFile> {
         let path = self.data_file_path()?;
         if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(items) = parse_quick_commands_json(&text) {
-                return Some(items);
+            if let Ok(file) = QuickCommandsFile::parse(&text) {
+                return Some(file);
             }
         }
         if let Some(legacy) = self.legacy_data_file_path() {
             if let Ok(text) = fs::read_to_string(&legacy) {
-                if let Ok(items) = parse_quick_commands_json(&text) {
+                if let Ok(file) = QuickCommandsFile::parse(&text) {
                     if let Some(parent) = path.parent() {
                         if fs::create_dir_all(parent).is_ok() {
-                            let _ = fs::write(&path, &text);
+                            if let Ok(json) = file.to_json() {
+                                let _ = fs::write(&path, json);
+                            }
                         }
                     }
-                    return Some(items);
+                    return Some(file);
                 }
             }
         }
-        None
+        Some(Self::default_quick_commands_file())
     }
 
-    pub fn quick_commands(&self) -> Vec<PluginQuickCommandItem> {
+    /// Full v2 command-groups file (loaded lazily from disk).
+    pub fn quick_commands_file(&self) -> QuickCommandsFile {
         let mut state = lock_or_recover(&self.state);
         if state.quick_commands.is_none() {
             state.quick_commands = Some(
                 self.load_from_disk()
-                    .unwrap_or_else(Self::default_quick_commands),
+                    .unwrap_or_else(Self::default_quick_commands_file),
             );
         }
         state.quick_commands.clone().unwrap_or_default()
     }
 
-    pub fn save_quick_commands(
-        &self,
-        commands: &[PluginQuickCommandItem],
-    ) -> Result<(), String> {
-        let sanitized = sanitize_quick_commands(commands)?;
+    /// Default-group quick commands (legacy callers / quick-command add dialog).
+    pub fn quick_commands(&self) -> Vec<PluginQuickCommandItem> {
+        self.quick_commands_file().default_commands()
+    }
+
+    /// Resolve quick commands for a session's profile id.
+    pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
+        self.quick_commands_file().resolve_commands(profile_id)
+    }
+
+    /// Persist a full v2 command-groups file.
+    pub fn save_quick_commands_file(&self, file: &QuickCommandsFile) -> Result<(), String> {
+        let sanitized = file.clone().sanitize()?;
         let path = self
             .data_file_path()
             .ok_or_else(|| "cannot resolve state directory".to_string())?;
@@ -145,12 +344,33 @@ impl QuickCommandsStore {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create state directory: {e}"))?;
         }
-        let json = serde_json::to_string_pretty(&sanitized)
-            .map_err(|e| format!("serialize quick commands: {e}"))?;
+        let json = sanitized.to_json()?;
         fs::write(&path, json).map_err(|e| format!("write quick commands: {e}"))?;
         let mut state = lock_or_recover(&self.state);
         state.quick_commands = Some(sanitized);
         Ok(())
+    }
+
+    /// Persist a flat quick-command list (updates the default group, preserving
+    /// other groups).
+    pub fn save_quick_commands(
+        &self,
+        commands: &[PluginQuickCommandItem],
+    ) -> Result<(), String> {
+        let sanitized = sanitize_quick_commands(commands)?;
+        let mut file = self.quick_commands_file();
+        let default_id = file.default_group.clone();
+        if let Some(group) = file.groups.iter_mut().find(|g| g.id == default_id) {
+            group.commands = sanitized;
+        } else {
+            file.groups.push(QuickCommandGroup {
+                id: default_id,
+                name: "默认".to_string(),
+                sessions: Vec::new(),
+                commands: sanitized,
+            });
+        }
+        self.save_quick_commands_file(&file)
     }
 
     pub fn visible_for(&self, session_id: &str) -> bool {
@@ -191,11 +411,11 @@ fn session_id_key(session_id: &str) -> &str {
     }
 }
 
-pub fn parse_quick_commands_json(text: &str) -> Result<Vec<PluginQuickCommandItem>, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("invalid quick commands JSON: {e}"))?;
-    let items_value = match &value {
-        serde_json::Value::Array(_) => value,
+fn parse_flat_quick_commands_value(
+    value: &serde_json::Value,
+) -> Result<Vec<PluginQuickCommandItem>, String> {
+    let items_value = match value {
+        serde_json::Value::Array(_) => value.clone(),
         serde_json::Value::Object(map) => map
             .get("quick_commands")
             .or_else(|| map.get("commands"))
@@ -210,9 +430,20 @@ pub fn parse_quick_commands_json(text: &str) -> Result<Vec<PluginQuickCommandIte
     sanitize_quick_commands(&items)
 }
 
+pub fn parse_quick_commands_json(text: &str) -> Result<Vec<PluginQuickCommandItem>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid quick commands JSON: {e}"))?;
+    parse_flat_quick_commands_value(&value)
+}
+
 pub fn sanitize_quick_commands(
     items: &[PluginQuickCommandItem],
 ) -> Result<Vec<PluginQuickCommandItem>, String> {
+    if items.len() > MAX_COMMANDS_PER_GROUP {
+        return Err(format!(
+            "too many commands in a group (max {MAX_COMMANDS_PER_GROUP})"
+        ));
+    }
     let mut out = Vec::with_capacity(items.len());
     let mut seen = HashSet::new();
     for item in items {
@@ -231,13 +462,19 @@ pub fn sanitize_quick_commands(
             .name
             .as_deref()
             .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_string);
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(128).collect::<String>());
+        let description = item
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(512).collect::<String>());
         out.push(PluginQuickCommandItem {
             id,
             name,
             command,
-            description: item.description.clone(),
+            description,
         });
     }
     Ok(out)
@@ -278,6 +515,82 @@ mod tests {
         .unwrap();
         assert_eq!(items[0].id, "a");
         assert!(parse_quick_commands_json(r#"[{"id":"a","command":""}]"#).is_err());
-        assert!(parse_quick_commands_json(r#"[{"id":"a","command":"x"},{"id":"a","command":"y"}]"#).is_err());
+        assert!(parse_quick_commands_json(
+            r#"[{"id":"a","command":"x"},{"id":"a","command":"y"}]"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn v2_groups_resolve_by_session_and_default_fallback() {
+        let file = QuickCommandsFile::parse(
+            r#"{
+                "version": 2,
+                "default_group": "default",
+                "groups": [
+                    {"id":"default","name":"默认","commands":[{"id":"d","command":"echo d"}]},
+                    {"id":"prod","name":"生产","sessions":["prod-ssh","prod-db"],"commands":[{"id":"p","command":"echo p"}]},
+                    {"id":"web","name":"Web","sessions":["web-app"],"commands":[{"id":"w","command":"echo w"}]}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(file.resolve_commands("local-default")[0].id, "d");
+        assert_eq!(file.resolve_commands("prod-ssh")[0].id, "p");
+        assert_eq!(file.resolve_commands("prod-db")[0].id, "p");
+        assert_eq!(file.resolve_commands("web-app")[0].id, "w");
+        // Round-trip.
+        let json = file.to_json().unwrap();
+        assert_eq!(QuickCommandsFile::parse(&json).unwrap(), file);
+    }
+
+    #[test]
+    fn sanitize_rejects_duplicate_group_ids_and_invalid_commands() {
+        let dup = QuickCommandsFile {
+            version: 2,
+            default_group: "default".into(),
+            groups: vec![QuickCommandGroup::default(), QuickCommandGroup::default()],
+        };
+        assert!(dup.sanitize().is_err());
+        let bad = QuickCommandsFile {
+            version: 2,
+            default_group: "default".into(),
+            groups: vec![QuickCommandGroup {
+                commands: vec![PluginQuickCommandItem {
+                    id: "x".into(),
+                    name: None,
+                    command: "   ".into(),
+                    description: None,
+                }],
+                ..Default::default()
+            }],
+        };
+        assert!(bad.sanitize().is_err());
+    }
+
+    #[test]
+    fn legacy_flat_file_is_migrated_and_upgraded_to_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(QUICK_COMMANDS_FILE);
+        fs::write(
+            &path,
+            r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#,
+        )
+        .unwrap();
+        let store = QuickCommandsStore::with_data_dir(dir.path());
+        assert_eq!(store.quick_commands()[0].id, "chip");
+        // Saving a group writes a v2 document back to disk.
+        let mut file = store.quick_commands_file();
+        file.groups.push(QuickCommandGroup {
+            id: "prod".into(),
+            name: "Prod".into(),
+            sessions: vec!["prod-ssh".into()],
+            commands: Vec::new(),
+        });
+        store.save_quick_commands_file(&file).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let reloaded = QuickCommandsFile::parse(&saved).unwrap();
+        assert_eq!(reloaded.resolve_commands("prod-ssh").len(), 0);
+        assert_eq!(reloaded.resolve_commands("plain")[0].id, "chip");
     }
 }

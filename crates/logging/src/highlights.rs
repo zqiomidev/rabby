@@ -335,6 +335,29 @@ impl HighlightStyle {
     }
 }
 
+/// How a rule's `pattern` is interpreted.
+///
+/// `regex` (default, backward compatible) uses the linear-time `regex` engine.
+/// `literal` performs a plain substring match (implemented by escaping the
+/// pattern before compiling), so characters like `.`, `[`, `(`, `*` match
+/// themselves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HighlightMatchMode {
+    #[default]
+    Regex,
+    Literal,
+}
+
+impl HighlightMatchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Regex => "regex",
+            Self::Literal => "literal",
+        }
+    }
+}
+
 /// One `logging.highlights` entry (docs/08 §5.1).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -346,7 +369,11 @@ pub struct HighlightRule {
     pub name: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Rust `regex` pattern (linear-time engine, no backtracking).
+    /// Pattern interpretation: `regex` (default) or `literal` (plain substring).
+    #[serde(default)]
+    pub match_mode: HighlightMatchMode,
+    /// Rust `regex` pattern (linear-time engine, no backtracking) when
+    /// `match_mode: regex`, or a literal substring when `match_mode: literal`.
     pub pattern: String,
     #[serde(default)]
     #[schemars(with = "HighlightScopeSchema")]
@@ -470,7 +497,7 @@ pub fn validate_highlight_rules(rules: &[HighlightRule]) -> Vec<HighlightFinding
                      {MAX_HIGHLIGHT_PATTERN_LEN} characters"
                 ),
             });
-        } else if let Err(err) = compile_highlight_pattern(&rule.pattern) {
+        } else if let Err(err) = compile_highlight_pattern_for(&rule.pattern, rule.match_mode) {
             findings.push(HighlightFinding {
                 rule_index: index,
                 rule_id: id.to_string(),
@@ -552,6 +579,14 @@ pub fn validate_highlight_rules(rules: &[HighlightRule]) -> Vec<HighlightFinding
 
 /// Compile a highlight pattern with the linear-time `regex` engine.
 pub fn compile_highlight_pattern(pattern: &str) -> Result<Regex, HighlightPatternError> {
+    compile_highlight_pattern_for(pattern, HighlightMatchMode::Regex)
+}
+
+/// Compile a rule pattern according to its [`HighlightMatchMode`].
+pub fn compile_highlight_pattern_for(
+    pattern: &str,
+    mode: HighlightMatchMode,
+) -> Result<Regex, HighlightPatternError> {
     if pattern.is_empty() {
         return Err(HighlightPatternError::Empty);
     }
@@ -562,7 +597,11 @@ pub fn compile_highlight_pattern(pattern: &str) -> Result<Regex, HighlightPatter
             max: MAX_HIGHLIGHT_PATTERN_LEN,
         });
     }
-    Regex::new(pattern).map_err(|err| HighlightPatternError::Invalid(err.to_string()))
+    let source = match mode {
+        HighlightMatchMode::Regex => pattern.to_string(),
+        HighlightMatchMode::Literal => regex::escape(pattern),
+    };
+    Regex::new(&source).map_err(|err| HighlightPatternError::Invalid(err.to_string()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -630,7 +669,7 @@ impl HighlightRuleSet {
                 skipped += 1;
                 continue;
             }
-            match compile_highlight_pattern(&rule.pattern) {
+            match compile_highlight_pattern_for(&rule.pattern, rule.match_mode) {
                 Ok(pattern) => compiled.push(CompiledHighlightRule {
                     id: rule.id.clone(),
                     name: rule.name.clone(),
@@ -758,43 +797,65 @@ fn config_fingerprint(config: &[HighlightRule], scope: HighlightScopeKind) -> u6
     hasher.finish()
 }
 
-/// Cached compiled rule set that invalidates when the rule configuration or
-/// scope changes (e.g. after a Profile hot reload).
+/// Cached compiled rule sets keyed by configuration fingerprint + scope.
+///
+/// Multiple highlight groups can be active across different sessions at once,
+/// so the cache keeps a bounded number of compiled rule sets (evicting the
+/// oldest on overflow) and drops everything on [`Self::invalidate`] when the
+/// global Profile changes.
 #[derive(Debug, Clone, Default)]
 pub struct HighlightRuleCache {
-    cached: Option<(u64, HighlightScopeKind, std::sync::Arc<HighlightRuleSet>)>,
+    cached: std::collections::HashMap<
+        (u64, HighlightScopeKind),
+        (u64, std::sync::Arc<HighlightRuleSet>),
+    >,
+    tick: u64,
 }
 
 impl HighlightRuleCache {
+    const MAX_ENTRIES: usize = 32;
+
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Return the compiled rule set, recompiling only when the configuration
-    /// fingerprint or scope differs from the cached version.
+    /// fingerprint or scope is not cached.
     pub fn get(
         &mut self,
         config: &[HighlightRule],
         scope: HighlightScopeKind,
     ) -> std::sync::Arc<HighlightRuleSet> {
         let fingerprint = HighlightRuleSet::fingerprint_for(config, scope);
-        if let Some((cached_fp, cached_scope, rules)) = &self.cached {
-            if *cached_fp == fingerprint && *cached_scope == scope {
-                return rules.clone();
-            }
+        let key = (fingerprint, scope);
+        if let Some((age, rules)) = self.cached.get_mut(&key) {
+            self.tick = self.tick.wrapping_add(1);
+            *age = self.tick;
+            return rules.clone();
         }
         let compiled = std::sync::Arc::new(HighlightRuleSet::compile(config, scope));
-        self.cached = Some((fingerprint, scope, compiled.clone()));
+        self.tick = self.tick.wrapping_add(1);
+        self.cached.insert(key, (self.tick, compiled.clone()));
+        if self.cached.len() > Self::MAX_ENTRIES {
+            if let Some(oldest) = self
+                .cached
+                .iter()
+                .min_by_key(|(_, (tick, _))| *tick)
+                .map(|(k, _)| *k)
+            {
+                self.cached.remove(&oldest);
+            }
+        }
         compiled
     }
 
-    /// Drop the cached compiled rules (next [`Self::get`] recompiles).
+    /// Drop all cached compiled rules (next [`Self::get`] recompiles).
     pub fn invalidate(&mut self) {
-        self.cached = None;
+        self.cached.clear();
     }
 
     pub fn is_cached(&self) -> bool {
-        self.cached.is_some()
+        !self.cached.is_empty()
     }
 }
 
@@ -807,6 +868,7 @@ mod tests {
             id: id.into(),
             name: None,
             enabled: true,
+            match_mode: HighlightMatchMode::Regex,
             pattern: pattern.into(),
             scope: HighlightScope::TerminalOutput,
             style: HighlightStyle::default(),

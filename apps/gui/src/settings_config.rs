@@ -10,6 +10,312 @@ use serde_yaml::Value;
 
 use crate::keymap::{parse_key_combo, ModifierState};
 
+/// Editable form for `global.logging` (docs/08 §4). Strings keep raw user
+/// input so invalid numbers can show inline errors before saving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggingForm {
+    pub level: String,
+    pub timezone: String,
+    pub terminal_input: bool,
+    pub environment: bool,
+    pub app_enabled: bool,
+    pub app_format: String,
+    pub app_dir: String,
+    pub app_schedule: String,
+    pub app_max_size_mb: String,
+    pub app_max_files: String,
+    pub app_max_age_days: String,
+    pub app_compress: bool,
+    pub sessions_enabled: bool,
+    pub sessions_format: String,
+    pub sessions_timestamps: bool,
+    pub sessions_dir: String,
+    pub sessions_schedule: String,
+    pub sessions_max_size_mb: String,
+    pub sessions_max_files: String,
+    pub sessions_max_age_days: String,
+    pub sessions_compress: bool,
+    pub highlights_enabled: bool,
+}
+
+impl Default for LoggingForm {
+    fn default() -> Self {
+        Self {
+            level: "info".into(),
+            timezone: "local".into(),
+            terminal_input: false,
+            environment: false,
+            app_enabled: true,
+            app_format: "text".into(),
+            app_dir: String::new(),
+            app_schedule: "daily".into(),
+            app_max_size_mb: "20".into(),
+            app_max_files: "10".into(),
+            app_max_age_days: "14".into(),
+            app_compress: false,
+            sessions_enabled: false,
+            sessions_format: "raw".into(),
+            sessions_timestamps: true,
+            sessions_dir: String::new(),
+            sessions_schedule: "daily".into(),
+            sessions_max_size_mb: "50".into(),
+            sessions_max_files: "20".into(),
+            sessions_max_age_days: "30".into(),
+            sessions_compress: false,
+            highlights_enabled: true,
+        }
+    }
+}
+
+fn yaml_str<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn yaml_bool(value: &Value, key: &str, default: bool) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn yaml_num(value: &Value, key: &str, default: u64) -> String {
+    value
+        .get(key)
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok())))
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| default.to_string())
+}
+
+/// Parse `global.logging` into an editable [`LoggingForm`] with defaults.
+pub fn parse_logging_form(yaml: &str) -> LoggingForm {
+    let Ok(doc) = serde_yaml::from_str::<Value>(yaml) else {
+        return LoggingForm::default();
+    };
+    let Some(logging) = doc.get("logging") else {
+        return LoggingForm::default();
+    };
+    let app = logging.get("app");
+    let sessions = logging.get("sessions");
+    let app_rot = app.and_then(|a| a.get("rotation"));
+    let sess_rot = sessions.and_then(|s| s.get("rotation"));
+    let mut form = LoggingForm {
+        level: yaml_str(logging, "level").to_string(),
+        timezone: yaml_str(logging, "timezone").to_string(),
+        terminal_input: yaml_bool(logging, "terminal_input", false),
+        environment: yaml_bool(logging, "environment", false),
+        highlights_enabled: yaml_bool(logging, "highlights_enabled", true),
+        ..Default::default()
+    };
+    if form.level.is_empty() {
+        form.level = "info".into();
+    }
+    if form.timezone.is_empty() {
+        form.timezone = "local".into();
+    }
+    if let Some(app) = app {
+        form.app_enabled = yaml_bool(app, "enabled", true);
+        form.app_format = yaml_str(app, "format").to_string();
+        form.app_dir = yaml_str(app, "dir").to_string();
+    }
+    if form.app_format.is_empty() {
+        form.app_format = "text".into();
+    }
+    if let Some(rot) = app_rot {
+        form.app_schedule = yaml_str(rot, "schedule").to_string();
+        form.app_max_size_mb = yaml_num(rot, "max_size_mb", 20);
+        form.app_max_files = yaml_num(rot, "max_files", 10);
+        form.app_max_age_days = yaml_num(rot, "max_age_days", 14);
+        form.app_compress = yaml_bool(rot, "compress", false);
+    }
+    if form.app_schedule.is_empty() {
+        form.app_schedule = "daily".into();
+    }
+    if let Some(sessions) = sessions {
+        form.sessions_enabled = yaml_bool(sessions, "enabled", false);
+        form.sessions_format = yaml_str(sessions, "format").to_string();
+        form.sessions_timestamps = yaml_bool(sessions, "timestamps", true);
+        form.sessions_dir = yaml_str(sessions, "dir").to_string();
+    }
+    if form.sessions_format.is_empty() {
+        form.sessions_format = "raw".into();
+    }
+    if let Some(rot) = sess_rot {
+        form.sessions_schedule = yaml_str(rot, "schedule").to_string();
+        form.sessions_max_size_mb = yaml_num(rot, "max_size_mb", 50);
+        form.sessions_max_files = yaml_num(rot, "max_files", 20);
+        form.sessions_max_age_days = yaml_num(rot, "max_age_days", 30);
+        form.sessions_compress = yaml_bool(rot, "compress", false);
+    }
+    if form.sessions_schedule.is_empty() {
+        form.sessions_schedule = "daily".into();
+    }
+    form
+}
+
+/// Validation errors for a [`LoggingForm`], keyed by field name.
+pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> {
+    let mut errs = Vec::new();
+    let check_num = |field: &'static str, raw: &str, min: u64, max: u64, errs: &mut Vec<_>| {
+        match raw.trim().parse::<u64>() {
+            Ok(v) if (min..=max).contains(&v) => {}
+            _ => errs.push((field, format!("{min}–{max}"))),
+        }
+    };
+    check_num("app_max_size_mb", &form.app_max_size_mb, 1, 4096, &mut errs);
+    check_num("app_max_files", &form.app_max_files, 1, 10000, &mut errs);
+    check_num("app_max_age_days", &form.app_max_age_days, 0, 3650, &mut errs);
+    check_num(
+        "sessions_max_size_mb",
+        &form.sessions_max_size_mb,
+        1,
+        4096,
+        &mut errs,
+    );
+    check_num("sessions_max_files", &form.sessions_max_files, 1, 10000, &mut errs);
+    check_num(
+        "sessions_max_age_days",
+        &form.sessions_max_age_days,
+        0,
+        3650,
+        &mut errs,
+    );
+    for dir in [&form.app_dir, &form.sessions_dir] {
+        if !dir.trim().is_empty() && dotterm_logging::validate_log_dir(dir.trim()).is_err() {
+            errs.push(("dir", "invalid directory".into()));
+        }
+    }
+    errs
+}
+
+fn patch_optional_dir(yaml: String, path: &[&str], dir: &str) -> String {
+    let dir = dir.trim();
+    if dir.is_empty() {
+        // `dir: null` deserializes as `None` -> platform default applies.
+        patch_yaml_path(&yaml, path, PatchValue::Null)
+    } else {
+        patch_yaml_path(&yaml, path, PatchValue::Str(dir.to_string()))
+    }
+}
+
+/// Write a [`LoggingForm`] back to `global.yaml` preserving comments.
+pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
+    let mut out = yaml.to_string();
+    let p = |out: &mut String, path: &[&str], value: PatchValue| {
+        *out = patch_yaml_path(out, path, value);
+    };
+    p(&mut out, &["logging", "level"], PatchValue::Str(form.level.clone()));
+    p(
+        &mut out,
+        &["logging", "timezone"],
+        PatchValue::Str(form.timezone.clone()),
+    );
+    p(
+        &mut out,
+        &["logging", "terminal_input"],
+        PatchValue::Bool(form.terminal_input),
+    );
+    p(
+        &mut out,
+        &["logging", "environment"],
+        PatchValue::Bool(form.environment),
+    );
+    p(
+        &mut out,
+        &["logging", "highlights_enabled"],
+        PatchValue::Bool(form.highlights_enabled),
+    );
+    p(
+        &mut out,
+        &["logging", "app", "enabled"],
+        PatchValue::Bool(form.app_enabled),
+    );
+    p(
+        &mut out,
+        &["logging", "app", "format"],
+        PatchValue::Str(form.app_format.clone()),
+    );
+    out = patch_optional_dir(out, &["logging", "app", "dir"], &form.app_dir);
+    p(
+        &mut out,
+        &["logging", "app", "rotation", "schedule"],
+        PatchValue::Str(form.app_schedule.clone()),
+    );
+    p(
+        &mut out,
+        &["logging", "app", "rotation", "max_size_mb"],
+        PatchValue::Int(form.app_max_size_mb.trim().parse().unwrap_or(20)),
+    );
+    p(
+        &mut out,
+        &["logging", "app", "rotation", "max_files"],
+        PatchValue::Int(form.app_max_files.trim().parse().unwrap_or(10)),
+    );
+    p(
+        &mut out,
+        &["logging", "app", "rotation", "max_age_days"],
+        PatchValue::Int(form.app_max_age_days.trim().parse().unwrap_or(14)),
+    );
+    p(
+        &mut out,
+        &["logging", "app", "rotation", "compress"],
+        PatchValue::Bool(form.app_compress),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "enabled"],
+        PatchValue::Bool(form.sessions_enabled),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "format"],
+        PatchValue::Str(form.sessions_format.clone()),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "timestamps"],
+        PatchValue::Bool(form.sessions_timestamps),
+    );
+    out = patch_optional_dir(out, &["logging", "sessions", "dir"], &form.sessions_dir);
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "schedule"],
+        PatchValue::Str(form.sessions_schedule.clone()),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "max_size_mb"],
+        PatchValue::Int(form.sessions_max_size_mb.trim().parse().unwrap_or(50)),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "max_files"],
+        PatchValue::Int(form.sessions_max_files.trim().parse().unwrap_or(20)),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "max_age_days"],
+        PatchValue::Int(form.sessions_max_age_days.trim().parse().unwrap_or(30)),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "compress"],
+        PatchValue::Bool(form.sessions_compress),
+    );
+    out
+}
+
+/// Serialize `logging.highlights` (default group rules) as a YAML block.
+pub fn render_highlight_rules_yaml(rules: &[dotterm_logging::HighlightRule]) -> String {
+    serde_yaml::to_string(rules).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Serialize `logging.highlight_groups` as a YAML block.
+pub fn render_highlight_groups_yaml(
+    groups: &std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
+) -> String {
+    if groups.is_empty() {
+        return "{}".to_string();
+    }
+    serde_yaml::to_string(groups).unwrap_or_else(|_| "{}".to_string())
+}
+
 pub const DEFAULT_MCP_BIND: &str = "127.0.0.1:8787";
 pub const DEFAULT_MCP_HTTP_ALLOW: &[&str] = &["127.0.0.1/32", "::1/128"];
 
@@ -1052,6 +1358,9 @@ pub enum PatchValue {
     Float(f32),
     Null,
     List(Vec<String>),
+    /// Pre-rendered YAML block (lines without leading parent indent), written
+    /// under the key as a nested block while preserving surrounding comments.
+    Yaml(String),
 }
 
 /// Quote a scalar when YAML would otherwise reinterpret or break it.
@@ -1081,6 +1390,7 @@ fn render_scalar(value: &PatchValue) -> String {
         PatchValue::Float(f) => format_float(*f),
         PatchValue::Null => "null".to_string(),
         PatchValue::List(items) => render_list(items),
+        PatchValue::Yaml(text) => text.clone(),
     }
 }
 
@@ -1238,6 +1548,17 @@ fn ensure_block_header(lines: &mut [String], idx: usize) {
 
 fn render_path_lines(path: &[&str], value: &PatchValue, indent: usize) -> Vec<String> {
     let pad = " ".repeat(indent);
+    if let PatchValue::Yaml(text) = value {
+        let mut out = vec![format!("{pad}{}:", path[0])];
+        let child_pad = " ".repeat(indent + 2);
+        for line in text.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            out.push(format!("{child_pad}{line}"));
+        }
+        return out;
+    }
     if path.len() == 1 {
         return vec![format!("{pad}{}: {}", path[0], render_scalar(value))];
     }
@@ -1249,12 +1570,35 @@ fn render_path_lines(path: &[&str], value: &PatchValue, indent: usize) -> Vec<St
 fn replace_leaf(lines: &mut Vec<String>, idx: usize, key_indent: usize, key: &str, value: &PatchValue) {
     let comment = split_inline_comment(&lines[idx]).1.trim_end().to_string();
     let pad = " ".repeat(key_indent);
-    let mut replacement = format!("{pad}{key}: {}", render_scalar(value));
-    if !comment.is_empty() {
-        replacement.push(' ');
-        replacement.push_str(&comment);
+    let mut replacement = match value {
+        PatchValue::Yaml(text) => {
+            let mut out = vec![format!("{pad}{key}:")];
+            let child_pad = " ".repeat(key_indent + 2);
+            for line in text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                out.push(format!("{child_pad}{line}"));
+            }
+            out
+        }
+        other => {
+            let mut line = format!("{pad}{key}: {}", render_scalar(other));
+            if !comment.is_empty() {
+                line.push(' ');
+                line.push_str(&comment);
+            }
+            vec![line]
+        }
+    };
+    if matches!(value, PatchValue::Yaml(_)) && !comment.is_empty() {
+        // Keep the inline comment attached to the block header.
+        if let Some(first) = replacement.first_mut() {
+            first.push(' ');
+            first.push_str(&comment);
+        }
     }
-    let remove_end = if matches!(value, PatchValue::List(_)) {
+    let remove_end = if matches!(value, PatchValue::List(_) | PatchValue::Yaml(_)) {
         // Existing block sequence under `key:` (if any) is replaced by an
         // inline list so the rest of the document stays untouched. Comments /
         // blank lines between sequence items belong to the sequence and are
@@ -1283,7 +1627,7 @@ fn replace_leaf(lines: &mut Vec<String>, idx: usize, key_indent: usize, key: &st
     } else {
         idx + 1
     };
-    lines.splice(idx..remove_end, [replacement]);
+    lines.splice(idx..remove_end, replacement);
 }
 
 fn patch_recursive(
@@ -3076,5 +3420,76 @@ logging:
         assert!(is_valid_origin_entry("https://example.com/"));
         assert!(!is_valid_origin_entry("http://localhost:3000/path"));
         assert!(!is_valid_origin_entry("ftp://example.com"));
+    }
+
+    #[test]
+    fn logging_form_parse_patch_preserves_comments_and_groups() {
+        let base = "# keep global comment\nlogging:\n  # keep level comment\n  level: debug\n  highlights_enabled: true\n  highlights:\n    - id: errors\n      pattern: '(?i)error'\n      match_mode: regex\n  app:\n    # keep app comment\n    rotation:\n      max_size_mb: 20\n";
+        let mut form = parse_logging_form(base);
+        assert_eq!(form.level, "debug");
+        assert!(form.highlights_enabled);
+        assert_eq!(form.app_max_size_mb, "20");
+        form.level = "warn".into();
+        form.sessions_enabled = true;
+        form.sessions_max_size_mb = "64".into();
+        let patched = patch_logging_form(base, &form);
+        assert!(patched.contains("# keep global comment"), "{patched}");
+        assert!(patched.contains("# keep app comment"), "{patched}");
+        assert!(patched.contains("level: warn"), "{patched}");
+        assert!(patched.contains("max_size_mb: 64"), "{patched}");
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["logging"]["level"].as_str(), Some("warn"));
+        assert_eq!(parsed["logging"]["sessions"]["enabled"].as_bool(), Some(true));
+        assert_eq!(
+            parsed["logging"]["sessions"]["rotation"]["max_size_mb"].as_u64(),
+            Some(64)
+        );
+        assert_eq!(parsed["logging"]["highlights"][0]["id"].as_str(), Some("errors"));
+        assert!(validate_logging_form(&form).is_empty());
+        form.app_max_size_mb = "0".into();
+        assert!(!validate_logging_form(&form).is_empty());
+    }
+
+    #[test]
+    fn patch_yaml_block_replaces_nested_section() {
+        let base = "logging:\n  # keep\n  highlights:\n    - id: old\n      pattern: OLD\n  timezone: utc\n";
+        let groups = std::collections::BTreeMap::from([(
+            "prod".to_string(),
+            dotterm_logging::HighlightGroupConfig {
+                name: "Prod".into(),
+                enabled: true,
+                sessions: vec!["prod-ssh".into()],
+                rules: vec![dotterm_logging::HighlightRule {
+                    id: "err".into(),
+                    name: None,
+                    enabled: true,
+                    match_mode: dotterm_logging::HighlightMatchMode::Literal,
+                    pattern: "ERROR".into(),
+                    scope: dotterm_logging::HighlightScope::Both,
+                    style: dotterm_logging::HighlightStyle::default(),
+                    priority: 0,
+                    action: dotterm_logging::HighlightAction::Highlight,
+                }],
+            },
+        )]);
+        let out = patch_yaml_path(
+            base,
+            &["logging", "highlight_groups"],
+            PatchValue::Yaml(render_highlight_groups_yaml(&groups)),
+        );
+        assert!(out.contains("# keep"), "{out}");
+        assert!(out.contains("timezone: utc"), "{out}");
+        let parsed: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(
+            parsed["logging"]["highlight_groups"]["prod"]["rules"][0]["match_mode"].as_str(),
+            Some("literal")
+        );
+        let out2 = patch_yaml_path(
+            &out,
+            &["logging", "highlight_groups"],
+            PatchValue::Yaml("{}".into()),
+        );
+        let parsed2: Value = serde_yaml::from_str(&out2).unwrap();
+        assert!(parsed2["logging"]["highlight_groups"].as_mapping().unwrap().is_empty());
     }
 }

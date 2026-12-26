@@ -3308,7 +3308,7 @@ fn deep_merge_yaml(base: &mut YamlValue, overlay: &YamlValue) {
 }
 
 impl GuiApp {
-    fn ui_global_yaml(&self) -> String {
+    pub(super) fn ui_global_yaml(&self) -> String {
         self.settings_ui
             .desired_content
             .clone()

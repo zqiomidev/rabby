@@ -5,6 +5,7 @@
 //! `status_bar`) which share this module's private state.
 
 mod bottom;
+mod config_panels;
 mod connection_dialogs;
 mod connections;
 mod connections_ui;
@@ -76,7 +77,7 @@ use crate::terminal_element::TerminalMetrics;
 use crate::terminal_layout::{cell_at, pixel_size, TerminalFontSpec};
 use crate::workspace_config::{
     effective_terminal_font, effective_terminal_opacity, effective_terminal_padding,
-    parse_global_highlights, parse_global_settings, patch_global_theme, patch_global_workspace,
+    parse_global_settings, patch_global_theme, patch_global_workspace,
     Appearance, GuiSettings,
 };
 use crate::settings_config::{
@@ -1869,8 +1870,16 @@ impl GuiApp {
     }
 
     pub(super) fn display_quick_chips(&self) -> Vec<dotterm_ui_kit::QuickChip> {
-        self.quick_commands_store
-            .quick_commands()
+        let profile_id = self
+            .active_profile_id()
+            .or_else(|| self.profiles.selected.clone())
+            .unwrap_or_default();
+        let commands = if self.profile_is_bindable_session(&profile_id) {
+            self.quick_commands_store.resolve_commands(&profile_id)
+        } else {
+            self.quick_commands_store.quick_commands()
+        };
+        commands
             .into_iter()
             .map(|item| {
                 let label = item.name.clone().unwrap_or_else(|| item.id.clone());
@@ -4538,7 +4547,9 @@ impl GuiApp {
             // Hot-switch UI language without restart (docs/11-i18n.md).
             apply_locale(parsed.locale.as_deref());
             self.settings.editor = parsed.editor.clone();
-            self.settings.highlights = parse_global_highlights(&doc.content);
+            self.settings.highlights = parsed.highlights.clone();
+            self.settings.highlights_enabled = parsed.highlights_enabled;
+            self.settings.highlight_groups = parsed.highlight_groups.clone();
             self.highlight_cache.invalidate();
             self.keymap_bindings = KeymapBindings::from_profile(&parsed.keymap_bindings);
             let extra: ExtraSettings = parse_extra_settings(&doc.content);

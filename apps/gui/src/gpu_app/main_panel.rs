@@ -61,14 +61,16 @@ impl GuiApp {
         } else {
             to_gpui_alpha(self.theme.token(TokenKey::BgTerminal), opacity)
         };
-        // Compiled rules are cached by configuration fingerprint and only
-        // recompiled when `logging.highlights` changes in the global Profile.
-        let highlight_rules = self
-            .highlight_cache
-            .get(&self.settings.highlights, dotterm_logging::HighlightScopeKind::TerminalOutput);
         let Some(session) = self.sessions.get(session_id) else {
             return div().into_any_element();
         };
+        // Resolve the highlight group bound to this session's profile id,
+        // then compile/cache by rule fingerprint (multiple groups coexist).
+        let profile_id = session.info.profile_id.clone();
+        let resolved = self.settings.resolve_highlight_rules(&profile_id);
+        let highlight_rules = self
+            .highlight_cache
+            .get(&resolved, dotterm_logging::HighlightScopeKind::TerminalOutput);
         let state = session.info.state.clone();
         let frame = session.grid.frame();
         let selection = session.selection;
@@ -651,6 +653,12 @@ impl Render for GuiApp {
         };
         let settings_overlay = self.render_settings_overlay(cx);
         let help_overlay = self.render_help_overlay(cx);
+        let config_dialog = if self.has_config_panel_dialog() {
+            let p = Palette::from_theme(&self.theme);
+            Some(self.render_config_panel_dialog(&p, window, cx))
+        } else {
+            None
+        };
         let picker = if self.profile_picker_open {
             Some(self.render_picker_overlay(cx))
         } else {
@@ -718,6 +726,7 @@ impl Render for GuiApp {
             .children(quick_dialog)
             .children(settings_overlay)
             .children(help_overlay)
+            .children(config_dialog)
             .children(connection_dialogs)
             .children(connections_modals)
             .children(connections_ui_overlays)
