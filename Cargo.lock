@@ -1970,6 +1970,7 @@ dependencies = [
  "dotterm-paths",
  "dotterm-profile",
  "dotterm-protocol",
+ "dotterm-secrets",
  "dotterm-terminal-input",
  "dotterm-terminal-render",
  "dotterm-theme",

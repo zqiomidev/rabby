@@ -32,28 +32,60 @@ const WIDE_CONTROL_WIDTH: f32 = 320.0;
 impl GuiApp {
     pub(super) fn render_settings_view(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = Palette::from_theme(&self.theme);
         let density = self.density;
         let page = self.settings_ui.page;
         let nav = self.render_settings_nav(&p, density, cx);
-        let content = match page {
-            SettingsPage::Application => self.render_settings_application(&p, density, cx),
-            SettingsPage::Appearance => self.render_settings_appearance(&p, density, cx),
-            SettingsPage::Connections => self.render_connections_page(&p, density, cx),
-            SettingsPage::Terminal => self.render_settings_terminal(&p, density, cx),
-            SettingsPage::ColorScheme => self.render_settings_colors(&p, density, cx),
-            SettingsPage::ConfigSync => self.render_settings_config_sync(&p, density, cx),
-            SettingsPage::Hotkeys => self.render_settings_hotkeys(&p, density, cx),
-            SettingsPage::Mcp => self.render_settings_mcp(&p, density, cx),
-            SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
-            SettingsPage::Shell => self.render_settings_shell(&p, density, cx),
-            SettingsPage::Ssh => self.render_settings_ssh(&p, density, cx),
-            SettingsPage::Vault => self.render_settings_vault(&p, density, cx),
-            SettingsPage::Window => self.render_settings_window(&p, density, cx),
-            SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
+        let right = if page == SettingsPage::Connections {
+            div()
+                .id("settings-content")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .child(self.render_connections_page(window, cx))
+                .into_any_element()
+        } else {
+            let content = match page {
+                SettingsPage::Application => self.render_settings_application(&p, density, cx),
+                SettingsPage::Appearance => self.render_settings_appearance(&p, density, cx),
+                SettingsPage::Connections => unreachable!("handled above"),
+                SettingsPage::Terminal => self.render_settings_terminal(&p, density, cx),
+                SettingsPage::ColorScheme => self.render_settings_colors(&p, density, cx),
+                SettingsPage::ConfigSync => self.render_settings_config_sync(&p, density, cx),
+                SettingsPage::Hotkeys => self.render_settings_hotkeys(&p, density, cx),
+                SettingsPage::Mcp => self.render_settings_mcp(&p, density, cx),
+                SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
+                SettingsPage::Shell => self.render_settings_shell(&p, density, cx),
+                SettingsPage::Ssh => self.render_settings_ssh(&p, density, cx),
+                SettingsPage::Vault => self.render_settings_vault(&p, density, cx),
+                SettingsPage::Window => self.render_settings_window(&p, density, cx),
+                SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
+            };
+            div()
+                .id("settings-content-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_w(px(CONTENT_MAX_WIDTH))
+                        .px(px(30.))
+                        .pt(px(20.))
+                        .pb(px(40.))
+                        .child(content),
+                )
+                .into_any_element()
         };
         div()
             .id("settings-view")
@@ -64,27 +96,7 @@ impl GuiApp {
             .min_h(px(0.))
             .bg(p.bg_canvas)
             .child(nav)
-            .child(
-                div()
-                    .id("settings-content-scroll")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .max_w(px(CONTENT_MAX_WIDTH))
-                            .px(px(30.))
-                            .pt(px(20.))
-                            .pb(px(40.))
-                            .child(content),
-                    ),
-            )
+            .child(right)
             .into_any_element()
     }
 
@@ -394,42 +406,6 @@ impl GuiApp {
             .child(top)
             .child(fallback_row)
             .child(line_row)
-            .into_any_element()
-    }
-
-    // ------------------------------------------------------------------
-    // Connections (placeholder for the connection-management page)
-    // ------------------------------------------------------------------
-
-    /// Integration point for the connection management page owned by the
-    /// connections agent (`gpu_app/connections.rs`). Until merged this renders
-    /// a concise placeholder with real profile-folder access.
-    fn render_connections_page(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let folder_button = secondary_button(
-            p,
-            "settings-connections-folder",
-            t("settings.app.link_folder"),
-            "folder",
-            cx,
-            |this, _window, cx| this.open_profiles_folder(cx),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.connections"), p))
-            .child(info_card(
-                p,
-                "window-restore",
-                t("settings.connections.placeholder_title"),
-                t("settings.connections.placeholder_desc"),
-                Some(folder_button),
-            ))
             .into_any_element()
     }
 

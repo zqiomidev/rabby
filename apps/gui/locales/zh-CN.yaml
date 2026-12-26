@@ -46,6 +46,35 @@ picker:
   open_folder: "打开配置文件夹"
   edit_file: "用外部编辑器打开配置文件"
   set_default: "设为默认终端"
+  group_recent: "最近"
+  group_favorites: "收藏"
+  group_pc: "PC"
+  group_ssh: "SSH"
+  group_remote: "远程"
+  group_builtin: "Built-in"
+  group_other: "其他"
+
+connection:
+  password_title: "输入 %{user}@%{host} 的密码"
+  password_placeholder: "密码"
+  password_remember: "记住密码"
+  password_required: "请输入密码"
+  password_wrong: "密码错误，请重试"
+  password_cancelled: "已取消输入密码"
+  password_store_failed: "无法将密码保存到系统钥匙串：%{message}"
+  ok: "确定"
+  cancel: "取消"
+  baud_title: "波特率"
+  baud_for_device: "选择 %{device} 的波特率"
+  serial_no_device: "无法确定串口设备"
+  kind_ssh: "SSH"
+  kind_serial: "串口"
+  kind_telnet: "Telnet"
+
+quick:
+  connect_to: "连接到 \"%{query}\"..."
+  parse_failed: "无法解析地址：%{query}"
+  create_failed: "创建配置失败：%{message}"
 
 topbar:
   close_tab: "关闭标签"

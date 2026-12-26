@@ -30,6 +30,7 @@ dotterm-logging = { workspace = true }
 dotterm-terminal-input = { workspace = true }
 dotterm-terminal-render = { workspace = true }
 dotterm-theme = { workspace = true }
+dotterm-secrets = { workspace = true }
 dotterm-ui-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

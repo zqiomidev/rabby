@@ -46,6 +46,35 @@ picker:
   open_folder: "Open config folder"
   edit_file: "Open config file in external editor"
   set_default: "Set as default terminal"
+  group_recent: "Recent"
+  group_favorites: "Favorites"
+  group_pc: "PC"
+  group_ssh: "SSH"
+  group_remote: "Remote"
+  group_builtin: "Built-in"
+  group_other: "Other"
+
+connection:
+  password_title: "Password for %{user}@%{host}"
+  password_placeholder: "Password"
+  password_remember: "Remember password"
+  password_required: "Enter a password"
+  password_wrong: "Wrong password, please try again"
+  password_cancelled: "Password prompt cancelled"
+  password_store_failed: "Could not save password to the system keychain: %{message}"
+  ok: "OK"
+  cancel: "Cancel"
+  baud_title: "Baud rate"
+  baud_for_device: "Select a baud rate for %{device}"
+  serial_no_device: "Cannot determine the serial device"
+  kind_ssh: "SSH"
+  kind_serial: "SERIAL"
+  kind_telnet: "TELNET"
+
+quick:
+  connect_to: "Connect to \"%{query}\"..."
+  parse_failed: "Could not parse \"%{query}\""
+  create_failed: "Failed to create config: %{message}"
 
 topbar:
   close_tab: "Close tab"

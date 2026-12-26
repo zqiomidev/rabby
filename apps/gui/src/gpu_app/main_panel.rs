@@ -577,6 +577,8 @@ impl Render for GuiApp {
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
+        let connection_dialogs = self.render_connection_dialogs(cx);
+        let connections_modals = self.render_connections_modals(window, cx);
         let root_focus = self.root_focus.clone();
 
         // Main column: terminal body + flat bottom command dock + tmux-style
@@ -632,5 +634,7 @@ impl Render for GuiApp {
             .children(notice)
             .children(quick_dialog)
             .children(settings_overlay)
+            .children(connection_dialogs)
+            .children(connections_modals)
     }
 }

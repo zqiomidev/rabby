@@ -554,6 +554,33 @@ impl PickerGroup {
             Self::Other => "其他",
         }
     }
+
+    /// Locale key used by the GUI to render the localized group header.
+    pub const fn locale_key(self) -> &'static str {
+        match self {
+            Self::Recent => "picker.group_recent",
+            Self::Favorites => "picker.group_favorites",
+            Self::Local => "picker.group_pc",
+            Self::Ssh => "picker.group_ssh",
+            Self::Remote => "picker.group_remote",
+            Self::Builtin => "picker.group_builtin",
+            Self::Other => "picker.group_other",
+        }
+    }
+
+    /// English group label (also matched by case-insensitive filtering so
+    /// both zh-CN and en-US group names can be searched).
+    pub const fn label_en(self) -> &'static str {
+        match self {
+            Self::Recent => "Recent",
+            Self::Favorites => "Favorites",
+            Self::Local => "PC",
+            Self::Ssh => "SSH",
+            Self::Remote => "Remote",
+            Self::Builtin => "Built-in",
+            Self::Other => "Other",
+        }
+    }
 }
 
 /// One selectable row in the Profile picker.
@@ -565,6 +592,42 @@ pub struct PickerItem {
     pub group: PickerGroup,
     pub favorite: bool,
     pub status: String,
+    /// Secondary description shown next to the name (host / device / shell).
+    #[serde(default)]
+    pub description: String,
+    /// Free-input equivalent used by the Tabby-style BACKSPACE action (e.g.
+    /// `user@host` for SSH / `COM3` for serial). `None` for non-convertible
+    /// connections (local shell, WSL).
+    #[serde(default)]
+    pub free_input: Option<String>,
+    /// Explicit ordering weight within a group (recent order, etc.).
+    #[serde(default)]
+    pub weight: i32,
+}
+
+/// Quick-connect row appended after profile matches while the query is non-empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickerQuickItem {
+    /// Stable id (`quick:ssh`, `quick:serial`, `quick:telnet`).
+    pub id: String,
+    /// Title pattern; `%s` is replaced with the current query.
+    pub title_pattern: String,
+    pub description: String,
+    /// Connection kind (`ssh` / `telnet` / `serial`) selected when chosen.
+    pub kind: String,
+}
+
+impl PickerQuickItem {
+    pub fn title_for(&self, query: &str) -> String {
+        self.title_pattern.replace("%s", query.trim())
+    }
+}
+
+/// One visible picker row (profile group item or quick-connect item).
+#[derive(Debug, Clone, Copy)]
+pub enum PickerRow<'a> {
+    Profile(&'a PickerItem),
+    Quick(&'a PickerQuickItem),
 }
 
 /// Profile picker overlay state: search query, flat ordering and keyboard cursor.
@@ -573,14 +636,26 @@ pub struct ProfilePickerState {
     pub open: bool,
     pub query: String,
     pub items: Vec<PickerItem>,
-    /// Index into `filtered()` order.
+    /// Quick-connect rows appended when the query is non-empty.
+    #[serde(default)]
+    pub quick_items: Vec<PickerQuickItem>,
+    /// Index into `rows()` order.
     pub selected: usize,
 }
 
 impl ProfilePickerState {
     pub fn set_items(&mut self, mut items: Vec<PickerItem>) {
-        items.sort_by_key(|item| (item.group, item.name.to_lowercase()));
+        items.sort_by_key(|item| (
+            item.group,
+            item.weight,
+            item.name.to_lowercase(),
+        ));
         self.items = items;
+        self.clamp_selection();
+    }
+
+    pub fn set_quick_items(&mut self, items: Vec<PickerQuickItem>) {
+        self.quick_items = items;
         self.clamp_selection();
     }
 
@@ -600,15 +675,29 @@ impl ProfilePickerState {
         self.selected = 0;
     }
 
+    /// Profiles whose name / group / description / id / badge match every
+    /// whitespace-separated term of the query (case-insensitive).
     pub fn filtered(&self) -> Vec<&PickerItem> {
         let q = self.query.trim().to_lowercase();
+        let terms: Vec<&str> = q.split_whitespace().collect();
         self.items
             .iter()
             .filter(|item| {
-                q.is_empty()
-                    || item.name.to_lowercase().contains(&q)
-                    || item.id.to_lowercase().contains(&q)
-                    || item.badge.to_lowercase().contains(&q)
+                if terms.is_empty() {
+                    return true;
+                }
+                let content = format!(
+                    "{} {} {} {} {} {} {}",
+                    item.name,
+                    item.id,
+                    item.badge,
+                    item.description,
+                    item.group.label(),
+                    item.group.label_en(),
+                    item.group.locale_key(),
+                )
+                .to_lowercase();
+                terms.iter().all(|term| content.contains(term))
             })
             .collect()
     }
@@ -626,8 +715,22 @@ impl ProfilePickerState {
             .collect()
     }
 
+    /// All visible rows in order: filtered profiles, then quick-connect rows
+    /// (only when the query is non-empty, matching Tabby).
+    pub fn rows(&self) -> Vec<PickerRow<'_>> {
+        let mut out: Vec<PickerRow<'_>> = self
+            .filtered()
+            .into_iter()
+            .map(PickerRow::Profile)
+            .collect();
+        if !self.query.trim().is_empty() {
+            out.extend(self.quick_items.iter().map(PickerRow::Quick));
+        }
+        out
+    }
+
     fn clamp_selection(&mut self) {
-        let len = self.filtered().len();
+        let len = self.rows().len();
         if len == 0 {
             self.selected = 0;
         } else if self.selected >= len {
@@ -636,7 +739,7 @@ impl ProfilePickerState {
     }
 
     pub fn move_selection(&mut self, delta: isize) {
-        let len = self.filtered().len();
+        let len = self.rows().len();
         if len == 0 {
             self.selected = 0;
             return;
@@ -646,12 +749,35 @@ impl ProfilePickerState {
         self.selected = next;
     }
 
+    pub fn selected_row(&self) -> Option<PickerRow<'_>> {
+        let rows = self.rows();
+        rows.get(self.selected.min(rows.len().saturating_sub(1))).copied()
+    }
+
     pub fn selected_item(&self) -> Option<&PickerItem> {
-        self.filtered().get(self.selected).copied()
+        match self.selected_row() {
+            Some(PickerRow::Profile(item)) => Some(item),
+            _ => None,
+        }
+    }
+
+    pub fn selected_quick(&self) -> Option<&PickerQuickItem> {
+        match self.selected_row() {
+            Some(PickerRow::Quick(item)) => Some(item),
+            _ => None,
+        }
     }
 
     pub fn selected_id(&self) -> Option<String> {
         self.selected_item().map(|item| item.id.clone())
+    }
+
+    /// Tabby's `canEditSelected`: empty query, a selected convertible profile,
+    /// and quick-connect providers present.
+    pub fn can_edit_selection(&self) -> bool {
+        self.query.trim().is_empty()
+            && !self.quick_items.is_empty()
+            && self.selected_item().is_some_and(|item| item.free_input.is_some())
     }
 
     /// Flat index of an item id in filtered order (for highlighting in grouped lists).
@@ -961,6 +1087,9 @@ mod tests {
                 group: PickerGroup::Local,
                 favorite: false,
                 status: "ok".into(),
+                description: String::new(),
+                free_input: None,
+                weight: 0,
             },
             PickerItem {
                 id: "dev".into(),
@@ -969,6 +1098,9 @@ mod tests {
                 group: PickerGroup::Ssh,
                 favorite: true,
                 status: "ok".into(),
+                description: "example.com".into(),
+                free_input: Some("dev@example.com".into()),
+                weight: 0,
             },
             PickerItem {
                 id: "recent1".into(),
@@ -977,6 +1109,9 @@ mod tests {
                 group: PickerGroup::Recent,
                 favorite: false,
                 status: "warning".into(),
+                description: String::new(),
+                free_input: None,
+                weight: 0,
             },
         ]);
         picker.open();
@@ -998,5 +1133,56 @@ mod tests {
         assert!(picker.grouped().is_empty());
         picker.close();
         assert!(!picker.open);
+    }
+
+    #[test]
+    fn picker_appends_quick_rows_only_when_query_non_empty() {
+        let mut picker = ProfilePickerState::default();
+        picker.set_items(vec![PickerItem {
+            id: "ubuntu".into(),
+            name: "ubuntu".into(),
+            badge: "SSH".into(),
+            group: PickerGroup::Local,
+            favorite: false,
+            status: "ok".into(),
+            description: "115.159.92.210".into(),
+            free_input: Some("root@115.159.92.210".into()),
+            weight: 0,
+        }]);
+        picker.set_quick_items(vec![
+            PickerQuickItem {
+                id: "quick:ssh".into(),
+                title_pattern: "Connect to \"%s\"...".into(),
+                description: "(SSH)".into(),
+                kind: "ssh".into(),
+            },
+            PickerQuickItem {
+                id: "quick:serial".into(),
+                title_pattern: "Connect to \"%s\"...".into(),
+                description: "(SERIAL)".into(),
+                kind: "serial".into(),
+            },
+        ]);
+        picker.open();
+        // Empty query: only profiles, no quick rows; free-input conversion allowed.
+        assert_eq!(picker.rows().len(), 1);
+        assert!(picker.can_edit_selection());
+        assert_eq!(picker.selected_id().as_deref(), Some("ubuntu"));
+        // Description/group matching is case-insensitive.
+        picker.set_query("115.159");
+        assert_eq!(picker.filtered().len(), 1);
+        picker.set_query("pc");
+        assert_eq!(picker.filtered().len(), 1);
+        picker.set_query("com");
+        assert_eq!(picker.selected_row().map(|r| match r {
+            PickerRow::Quick(item) => item.id.as_str(),
+            PickerRow::Profile(item) => item.id.as_str(),
+        }), Some("quick:ssh"));
+        assert!(!picker.can_edit_selection());
+        picker.move_selection(1);
+        assert_eq!(picker.selected_quick().unwrap().kind, "serial");
+        assert_eq!(picker.quick_items[0].title_for("  com3 "), "Connect to \"com3\"...");
+        picker.set_query("  ");
+        assert_eq!(picker.rows().len(), 1);
     }
 }
