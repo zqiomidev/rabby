@@ -1,0 +1,1315 @@
+//! Settings UI state, Core-backed persistence and interactions
+//! (`docs/03-ui-design.md` §14).
+//!
+//! All configuration lives in Core's `global` Profile: edits patch the raw
+//! YAML text (comments preserved) and are saved via `profile.save`; when the
+//! built-in read-only `global` is active (`builtin_read_only`) the desired
+//! document is materialised as the user `global.yaml` via `profile.create`
+//! first. Saving is serialized through one optimistic content queue so rapid
+//! edits never race each other or the workspace layout save.
+
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _, Context, Entity, Window};
+use gpui_kit::base::input::{
+    InputEvent as BaseInputEvent, InputState, TextareaState,
+};
+
+use super::{ConnectionStatus, GuiApp, Pending};
+use crate::i18n::{apply_locale, t, t_args};
+use crate::keymap::KeymapBindings;
+use crate::settings_config::{
+    bindings_for_action, combo_in_use, config_text_is_valid, format_float, format_hotkey_combo,
+    list_to_text, parse_extra_settings, parse_mcp_form, parse_mcp_settings, patch_app_density,
+    patch_app_locale, patch_app_reduce_motion, patch_app_theme, patch_app_theme_light,
+    patch_app_theme_mode, patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height,
+    patch_font_mono, patch_font_mono_size, patch_font_ui, patch_font_ui_size,
+    patch_keymap_bindings, patch_mcp_settings, patch_terminal_copy_on_select,
+    patch_terminal_paste_on_middle_click, patch_terminal_right_click,
+    patch_terminal_scroll_on_input, patch_workspace_restore_layout, remove_binding, text_to_list,
+    ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
+};
+use crate::workspace_config::{
+    parse_global_highlights, parse_global_settings, GuiSettings,
+};
+
+/// Left navigation categories, in Tabby's settings order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingsPage {
+    Application,
+    Appearance,
+    Connections,
+    Terminal,
+    ColorScheme,
+    ConfigSync,
+    Hotkeys,
+    Mcp,
+    Plugins,
+    Shell,
+    Ssh,
+    Vault,
+    Window,
+    ConfigFile,
+}
+
+impl SettingsPage {
+    pub const ALL: [SettingsPage; 14] = [
+        SettingsPage::Application,
+        SettingsPage::Appearance,
+        SettingsPage::Connections,
+        SettingsPage::Terminal,
+        SettingsPage::ColorScheme,
+        SettingsPage::ConfigSync,
+        SettingsPage::Hotkeys,
+        SettingsPage::Mcp,
+        SettingsPage::Plugins,
+        SettingsPage::Shell,
+        SettingsPage::Ssh,
+        SettingsPage::Vault,
+        SettingsPage::Window,
+        SettingsPage::ConfigFile,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Application => "application",
+            Self::Appearance => "appearance",
+            Self::Connections => "connections",
+            Self::Terminal => "terminal",
+            Self::ColorScheme => "color-scheme",
+            Self::ConfigSync => "config-sync",
+            Self::Hotkeys => "hotkeys",
+            Self::Mcp => "mcp",
+            Self::Plugins => "plugins",
+            Self::Shell => "shell",
+            Self::Ssh => "ssh",
+            Self::Vault => "vault",
+            Self::Window => "window",
+            Self::ConfigFile => "config-file",
+        }
+    }
+
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Application => "settings.nav.application",
+            Self::Appearance => "settings.nav.appearance",
+            Self::Connections => "settings.nav.connections",
+            Self::Terminal => "settings.nav.terminal",
+            Self::ColorScheme => "settings.nav.color_scheme",
+            Self::ConfigSync => "settings.nav.config_sync",
+            Self::Hotkeys => "settings.nav.hotkeys",
+            Self::Mcp => "settings.nav.mcp",
+            Self::Plugins => "settings.nav.plugins",
+            Self::Shell => "settings.nav.shell",
+            Self::Ssh => "settings.nav.ssh",
+            Self::Vault => "settings.nav.vault",
+            Self::Window => "settings.nav.window",
+            Self::ConfigFile => "settings.nav.config_file",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Application => "window-maximize",
+            Self::Appearance => "font",
+            Self::Connections => "window-restore",
+            Self::Terminal => "terminal",
+            Self::ColorScheme => "palette",
+            Self::ConfigSync => "cloud",
+            Self::Hotkeys => "keyboard",
+            Self::Mcp => "list",
+            Self::Plugins => "puzzle",
+            Self::Shell => "bars",
+            Self::Ssh => "globe",
+            Self::Vault => "key",
+            Self::Window => "window",
+            Self::ConfigFile => "code",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColorSchemeTab {
+    Dark,
+    Light,
+}
+
+/// Shared save state shown by the MCP / config-file pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SaveStatus {
+    Idle,
+    Dirty,
+    Saving,
+    Saved,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingsDropdownKind {
+    Language,
+    RightClick,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SettingsDropdown {
+    pub kind: SettingsDropdownKind,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Single-line inputs owned by the settings view (persistent entities so
+/// focus/IME behave like any other GPUI input).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum SettingsField {
+    HotkeySearch,
+    ColorSearch,
+    FontFamily,
+    FontSize,
+    FontFallback,
+    LineHeight,
+    UiFont,
+    UiSize,
+    McpBind,
+    McpTokenSecret,
+    McpAccessAllow,
+    McpAccessDeny,
+    McpAllowedHosts,
+    McpAllowedOrigins,
+    McpTrustedProxies,
+    McpMaxBodyBytes,
+    McpMaxConcurrent,
+    McpRequestTimeout,
+    McpRateLimit,
+    McpToolsAllow,
+    McpToolsDeny,
+}
+
+impl SettingsField {
+    pub const ALL: [SettingsField; 21] = [
+        SettingsField::HotkeySearch,
+        SettingsField::ColorSearch,
+        SettingsField::FontFamily,
+        SettingsField::FontSize,
+        SettingsField::FontFallback,
+        SettingsField::LineHeight,
+        SettingsField::UiFont,
+        SettingsField::UiSize,
+        SettingsField::McpBind,
+        SettingsField::McpTokenSecret,
+        SettingsField::McpAccessAllow,
+        SettingsField::McpAccessDeny,
+        SettingsField::McpAllowedHosts,
+        SettingsField::McpAllowedOrigins,
+        SettingsField::McpTrustedProxies,
+        SettingsField::McpMaxBodyBytes,
+        SettingsField::McpMaxConcurrent,
+        SettingsField::McpRequestTimeout,
+        SettingsField::McpRateLimit,
+        SettingsField::McpToolsAllow,
+        SettingsField::McpToolsDeny,
+    ];
+
+    fn placeholder(self) -> String {
+        let literal = |s: &str| s.to_string();
+        match self {
+            Self::HotkeySearch => t("settings.hotkeys.search_placeholder"),
+            Self::ColorSearch => t("settings.colors.search_placeholder"),
+            Self::FontFamily => literal("JetBrains Mono"),
+            Self::FontSize => literal("13"),
+            Self::FontFallback => literal("Microsoft YaHei UI, Microsoft YaHei"),
+            Self::LineHeight => literal("1.25"),
+            Self::UiFont => t("settings.window.ui_font_placeholder"),
+            Self::UiSize => literal("13"),
+            Self::McpBind => literal(crate::settings_config::DEFAULT_MCP_BIND),
+            Self::McpTokenSecret => literal("secret://mcp/server/token"),
+            Self::McpAccessAllow => literal("127.0.0.1/32, ::1/128"),
+            Self::McpAccessDeny => String::new(),
+            Self::McpAllowedHosts => literal("127.0.0.1, localhost"),
+            Self::McpAllowedOrigins => literal("http://localhost:3000"),
+            Self::McpTrustedProxies => String::new(),
+            Self::McpMaxBodyBytes => literal("2097152"),
+            Self::McpMaxConcurrent => literal("32"),
+            Self::McpRequestTimeout => literal("120000"),
+            Self::McpRateLimit => literal("0"),
+            Self::McpToolsAllow => literal("session_open, session_input"),
+            Self::McpToolsDeny => literal("profile_save"),
+        }
+    }
+}
+
+pub(super) struct SettingsUi {
+    pub open: bool,
+    pub page: SettingsPage,
+    pub dropdown: Option<SettingsDropdown>,
+    pub color_tab: ColorSchemeTab,
+    pub hotkey_filter: String,
+    pub color_search: String,
+    /// Action id whose next key combo is being captured.
+    pub hotkey_capture: Option<String>,
+    pub hotkey_capture_error: Option<String>,
+    pub mcp_form: McpForm,
+    pub mcp_dirty: bool,
+    pub mcp_issues: Vec<McpIssue>,
+    pub config_text: String,
+    pub config_dirty: bool,
+    pub show_config_defaults: bool,
+    pub diagnostics: Vec<dotterm_protocol::Diagnostic>,
+    /// Latest desired `global.yaml` content not yet confirmed by Core.
+    pub desired_content: Option<String>,
+    /// Monotonic local change counter (detects edits during in-flight saves).
+    pub save_seq: u64,
+    pub save_debounce_at: Option<Instant>,
+    pub save_status: SaveStatus,
+    pub save_error: Option<String>,
+    pub pending_input_sync: bool,
+    pub inputs: HashMap<SettingsField, Entity<InputState>>,
+    pub config_input: Option<Entity<TextareaState>>,
+    pub config_defaults_input: Option<Entity<TextareaState>>,
+    pub field_errors: HashMap<&'static str, String>,
+}
+
+impl SettingsUi {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            page: SettingsPage::Application,
+            dropdown: None,
+            color_tab: ColorSchemeTab::Dark,
+            hotkey_filter: String::new(),
+            color_search: String::new(),
+            hotkey_capture: None,
+            hotkey_capture_error: None,
+            mcp_form: McpForm::default(),
+            mcp_dirty: false,
+            mcp_issues: Vec::new(),
+            config_text: String::new(),
+            config_dirty: false,
+            show_config_defaults: false,
+            diagnostics: Vec::new(),
+            desired_content: None,
+            save_seq: 0,
+            save_debounce_at: None,
+            save_status: SaveStatus::Idle,
+            save_error: None,
+            pending_input_sync: false,
+            inputs: HashMap::new(),
+            config_input: None,
+            config_defaults_input: None,
+            field_errors: HashMap::new(),
+        }
+    }
+}
+
+impl Default for SettingsUi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GuiApp {
+    // ------------------------------------------------------------------
+    // Input wiring
+    // ------------------------------------------------------------------
+
+    pub(super) fn init_settings_inputs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for field in SettingsField::ALL {
+            let placeholder = field.placeholder();
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let subscription = cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, event, window, cx| {
+                    this.on_settings_input_event(field, input, event, window, cx);
+                },
+            );
+            self.subscriptions.push(subscription);
+            self.settings_ui.inputs.insert(field, input);
+        }
+        let config_input = cx.new(|cx| TextareaState::new(window, cx));
+        let subscription = cx.subscribe_in(
+            &config_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_settings_config_event(input, event, window, cx);
+            },
+        );
+        self.subscriptions.push(subscription);
+        let defaults = cx.new(|cx| TextareaState::new(window, cx).rows(24));
+        defaults.update(cx, |state, cx| {
+            state.set_value(
+                crate::workspace_config::global_template_with_theme("graphite-dark"),
+                window,
+                cx,
+            );
+            state.set_readonly(true, cx);
+        });
+        self.settings_ui.config_input = Some(config_input);
+        self.settings_ui.config_defaults_input = Some(defaults);
+        self.settings_ui.pending_input_sync = true;
+    }
+
+    fn input_entity(&self, field: SettingsField) -> Option<Entity<InputState>> {
+        self.settings_ui.inputs.get(&field).cloned()
+    }
+
+    pub(super) fn settings_input(&self, field: SettingsField) -> Option<Entity<InputState>> {
+        self.input_entity(field)
+    }
+
+    fn on_settings_input_event(
+        &mut self,
+        field: SettingsField,
+        input: &Entity<InputState>,
+        event: &BaseInputEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            BaseInputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                self.handle_settings_field_change(field, value, cx);
+            }
+            BaseInputEvent::PressEnter { .. } => {
+                // Apply debounced text edits immediately on Enter.
+                if matches!(
+                    field,
+                    SettingsField::FontFamily
+                        | SettingsField::FontSize
+                        | SettingsField::FontFallback
+                        | SettingsField::LineHeight
+                        | SettingsField::UiFont
+                        | SettingsField::UiSize
+                ) {
+                    self.flush_global_save(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_settings_config_event(
+        &mut self,
+        input: &Entity<TextareaState>,
+        event: &BaseInputEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let BaseInputEvent::Change = event {
+            self.settings_ui.config_text = input.read(cx).value().to_string();
+            self.settings_ui.config_dirty = true;
+            self.settings_ui.save_status = SaveStatus::Dirty;
+            self.settings_ui.save_error = None;
+            cx.notify();
+        }
+    }
+
+    /// Push current model values into the persistent input entities. Called at
+    /// the start of a render when `pending_input_sync` is set (settings open,
+    /// page switch, external reload) so typing is never interrupted by saves.
+    pub(super) fn apply_pending_input_sync(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_ui.pending_input_sync {
+            return;
+        }
+        self.settings_ui.pending_input_sync = false;
+        let mut values: Vec<(SettingsField, String)> = vec![
+            (SettingsField::HotkeySearch, self.settings_ui.hotkey_filter.clone()),
+            (SettingsField::ColorSearch, self.settings_ui.color_search.clone()),
+            (SettingsField::FontFamily, self.settings.mono_font.clone()),
+            (SettingsField::FontSize, format_float(self.settings.mono_size)),
+            (
+                SettingsField::FontFallback,
+                list_to_text(&self.settings.cjk_fallback),
+            ),
+            (SettingsField::LineHeight, format_float(self.settings.line_height)),
+            (SettingsField::UiFont, self.settings.ui_font.clone()),
+            (SettingsField::UiSize, format_float(self.settings.ui_size)),
+        ];
+        let form = self.settings_ui.mcp_form.clone();
+        values.extend([
+            (SettingsField::McpBind, form.bind),
+            (SettingsField::McpTokenSecret, form.token_secret),
+            (SettingsField::McpAccessAllow, form.access_allow),
+            (SettingsField::McpAccessDeny, form.access_deny),
+            (SettingsField::McpAllowedHosts, form.allowed_hosts),
+            (SettingsField::McpAllowedOrigins, form.allowed_origins),
+            (SettingsField::McpTrustedProxies, form.trusted_proxies),
+            (SettingsField::McpMaxBodyBytes, form.max_body_bytes),
+            (SettingsField::McpMaxConcurrent, form.max_concurrent_requests),
+            (SettingsField::McpRequestTimeout, form.request_timeout_ms),
+            (SettingsField::McpRateLimit, form.rate_limit_per_minute),
+            (SettingsField::McpToolsAllow, form.tools_allow),
+            (SettingsField::McpToolsDeny, form.tools_deny),
+        ]);
+        for (field, value) in values {
+            if let Some(entity) = self.input_entity(field) {
+                entity.update(cx, |state, cx| state.set_value(value, window, cx));
+            }
+        }
+        let config_text = self.settings_ui.config_text.clone();
+        if let Some(entity) = self.settings_ui.config_input.clone() {
+            entity.update(cx, |state, cx| state.set_value(config_text, window, cx));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Open / close / navigation
+    // ------------------------------------------------------------------
+
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_ui.open {
+            if let Some(handle) = &self.root_focus {
+                window.focus(handle, cx);
+            }
+            return;
+        }
+        self.settings_ui.open = true;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.hotkey_capture = None;
+        self.settings_ui.hotkey_capture_error = None;
+        self.profile_picker_open = false;
+        self.picker_menu = None;
+        self.term_menu = None;
+        self.bottom_menu_open = false;
+        self.overflow_open = false;
+        self.quick_dialog = None;
+        if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+        }
+        self.sync_settings_ui_from_doc();
+        self.apply_pending_input_sync(window, cx);
+        if let Some(handle) = &self.root_focus {
+            window.focus(handle, cx);
+        }
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_validate("global");
+            self.track(rid, Pending::SettingsValidate);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_ui.open {
+            return;
+        }
+        self.settings_ui.open = false;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.hotkey_capture = None;
+        self.settings_ui.hotkey_capture_error = None;
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_ui.open {
+            self.close_settings(window, cx);
+        } else {
+            self.open_settings(window, cx);
+        }
+    }
+
+    pub(super) fn set_settings_page(
+        &mut self,
+        page: SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.page != page {
+            self.settings_ui.page = page;
+            self.settings_ui.dropdown = None;
+            self.settings_ui.hotkey_capture = None;
+            self.settings_ui.hotkey_capture_error = None;
+        }
+        if page == SettingsPage::Mcp && !self.settings_ui.mcp_dirty {
+            self.sync_mcp_form_from_doc();
+        }
+        if page == SettingsPage::ConfigFile && !self.settings_ui.config_dirty {
+            self.sync_config_text_from_doc();
+        }
+        self.settings_ui.pending_input_sync = true;
+        if let Some(handle) = &self.root_focus {
+            window.focus(handle, cx);
+        }
+        self.apply_pending_input_sync(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_section(&mut self, page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_ui.open {
+            self.open_settings(window, cx);
+        }
+        self.set_settings_page(page, window, cx);
+    }
+
+    // ------------------------------------------------------------------
+    // Document sync
+    // ------------------------------------------------------------------
+
+    fn doc_content(&self) -> Option<String> {
+        self.global_doc.as_ref().map(|d| d.content.clone())
+    }
+
+    pub(super) fn sync_settings_ui_from_doc(&mut self) {
+        let content = self.doc_content();
+        if !self.settings_ui.mcp_dirty {
+            let data = parse_mcp_settings(content.as_deref().unwrap_or(""));
+            self.settings_ui.mcp_form = McpForm::from_data(&data);
+            self.settings_ui.mcp_issues.clear();
+        }
+        if !self.settings_ui.config_dirty {
+            self.settings_ui.config_text = content.unwrap_or_else(|| {
+                crate::workspace_config::global_template_with_theme("graphite-dark")
+            });
+        }
+        self.settings_ui.pending_input_sync = true;
+    }
+
+    fn sync_mcp_form_from_doc(&mut self) {
+        let content = self.doc_content().unwrap_or_default();
+        let data = parse_mcp_settings(&content);
+        self.settings_ui.mcp_form = McpForm::from_data(&data);
+        self.settings_ui.mcp_issues.clear();
+        self.settings_ui.pending_input_sync = true;
+    }
+
+    fn sync_config_text_from_doc(&mut self) {
+        self.settings_ui.config_text = self.doc_content().unwrap_or_else(|| {
+            crate::workspace_config::global_template_with_theme("graphite-dark")
+        });
+        self.settings_ui.pending_input_sync = true;
+    }
+
+    /// Re-apply locally parsed settings after a settings patch or a saved /
+    /// reloaded `global` document. Preserves in-flight workspace layout edits.
+    pub(super) fn apply_global_content_locally(
+        &mut self,
+        content: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let preserve_layout = self.settings_dirty;
+        let previous_layout = self.settings.layout.clone();
+        let parsed: GuiSettings = parse_global_settings(content);
+        apply_locale(parsed.locale.as_deref());
+        self.settings = parsed;
+        if preserve_layout {
+            self.settings.layout = previous_layout;
+        }
+        self.keymap_bindings = KeymapBindings::from_profile(&self.settings.keymap_bindings);
+        self.settings.highlights = parse_global_highlights(content);
+        self.highlight_cache.invalidate();
+        let extra: ExtraSettings = parse_extra_settings(content);
+        self.theme_light = extra.theme_light;
+        self.theme_mode = extra.theme_mode;
+        self.reduce_motion = extra.reduce_motion;
+        self.density = extra.density;
+        self.terminal_ui = extra.terminal;
+        self.base_theme_id = self
+            .settings
+            .theme
+            .clone()
+            .unwrap_or_else(|| "graphite-dark".to_string());
+        self.theme_id.clear();
+        self.cached_metrics = None;
+        self.refresh_theme(cx);
+        self.sync_command_rows(cx);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // Save queue (shared with workspace layout persistence)
+    // ------------------------------------------------------------------
+
+    /// Patch the current desired `global.yaml` content and update local state
+    /// optimistically. `immediate` flushes immediately; otherwise a short
+    /// debounce coalesces text-field keystrokes.
+    pub(super) fn settings_apply_patch(
+        &mut self,
+        cx: &mut Context<Self>,
+        immediate: bool,
+        patch: impl FnOnce(&str) -> String,
+    ) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            self.notice_warning(t("settings.core_offline"), cx);
+            cx.notify();
+            return;
+        }
+        if self.global_doc.is_none() {
+            if !self.pending.values().any(|p| matches!(p, Pending::GlobalRead)) {
+                let rid = self.ipc.profile_read("global");
+                self.track(rid, Pending::GlobalRead);
+            }
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
+            self.notice_warning(t("settings.core_offline_read"), cx);
+            self.settings_ui.pending_input_sync = true;
+            cx.notify();
+            return;
+        }
+        let base = self
+            .settings_ui
+            .desired_content
+            .clone()
+            .or_else(|| self.doc_content())
+            .unwrap_or_default();
+        let next = patch(&base);
+        if self.settings_ui.desired_content.is_none()
+            && self.global_doc.as_ref().is_some_and(|d| d.content == next)
+        {
+            self.settings_ui.save_status = SaveStatus::Saved;
+            self.settings_ui.save_error = None;
+            cx.notify();
+            return;
+        }
+        self.settings_ui.desired_content = Some(next.clone());
+        self.settings_ui.save_seq = self.settings_ui.save_seq.wrapping_add(1);
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        self.apply_global_content_locally(&next, cx);
+        if immediate {
+            self.settings_ui.save_debounce_at = None;
+            self.flush_global_save(cx);
+        } else {
+            self.settings_ui.save_debounce_at = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    /// Send the latest desired content with optimistic locking; called from the
+    /// settings patch path and from `save_settings_now` (workspace layout).
+    pub(super) fn flush_global_save(&mut self, cx: &mut Context<Self>) {
+        if self.settings_save_in_flight {
+            return;
+        }
+        let Some(desired) = self.settings_ui.desired_content.clone() else {
+            return;
+        };
+        let Some(doc) = &self.global_doc else {
+            return;
+        };
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            cx.notify();
+            return;
+        }
+        if desired == doc.content {
+            self.settings_ui.desired_content = None;
+            self.settings_ui.save_status = SaveStatus::Saved;
+            self.settings_ui.save_error = None;
+            if self.settings_dirty {
+                self.save_settings_now(cx);
+            }
+            cx.notify();
+            return;
+        }
+        let revision = doc.revision;
+        let layout = self.settings.layout.clone();
+        let theme = self.resolve_base_theme_id();
+        let seq = self.settings_ui.save_seq;
+        let rid = self.ipc.profile_save("global", revision, &desired);
+        self.settings_save_in_flight = true;
+        self.settings_ui.save_status = SaveStatus::Saving;
+        self.settings_ui.save_error = None;
+        self.track(
+            rid,
+            Pending::GlobalSave {
+                content: desired,
+                layout,
+                theme,
+                settings_seq: seq,
+            },
+        );
+        cx.notify();
+    }
+
+    pub(super) fn flush_settings_ui_debounce(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.settings_ui.save_debounce_at else {
+            return;
+        };
+        let debounce = Duration::from_millis(300);
+        if at.elapsed() >= debounce {
+            self.settings_ui.save_debounce_at = None;
+            self.flush_global_save(cx);
+            return;
+        }
+        if self.settings_save_in_flight {
+            return;
+        }
+        let remaining = debounce.saturating_sub(at.elapsed());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(remaining).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.settings_ui.save_debounce_at == Some(at) {
+                    this.settings_ui.save_debounce_at = None;
+                    this.flush_global_save(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Called after Core confirmed a global save/create.
+    pub(super) fn on_global_saved(
+        &mut self,
+        content: String,
+        revision: u64,
+        created: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(doc) = &mut self.global_doc {
+            doc.revision = revision;
+            doc.content = content.clone();
+        }
+        self.settings_save_in_flight = false;
+        self.settings_ui.save_status = SaveStatus::Saved;
+        self.settings_ui.save_error = None;
+        let has_newer = self.settings_ui.desired_content.is_some()
+            && self.settings_ui.desired_content.as_deref() != Some(content.as_str());
+        if self.settings_ui.desired_content.as_deref() == Some(content.as_str()) {
+            self.settings_ui.desired_content = None;
+        }
+        if !has_newer {
+            self.apply_global_content_locally(&content, cx);
+        }
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_validate("global");
+            self.track(rid, Pending::SettingsValidate);
+        }
+        if created {
+            // Refresh path/revision metadata for the newly materialised
+            // user global.yaml (builtin path is replaced by the user file).
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+        }
+        if self.settings_ui.desired_content.is_some() {
+            self.flush_global_save(cx);
+        } else if self.settings_dirty {
+            self.save_settings_now(cx);
+        } else {
+            self.settings_dirty = false;
+            self.settings_save_at = None;
+        }
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // Page controls
+    // ------------------------------------------------------------------
+
+    fn set_field_error(&mut self, field: &'static str, message: Option<String>) {
+        match message {
+            Some(msg) => {
+                self.settings_ui.field_errors.insert(field, msg);
+            }
+            None => {
+                self.settings_ui.field_errors.remove(field);
+            }
+        }
+    }
+
+    pub(super) fn settings_field_error(&self, field: &'static str) -> Option<String> {
+        self.settings_ui.field_errors.get(field).cloned()
+    }
+
+    fn handle_settings_field_change(
+        &mut self,
+        field: SettingsField,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        match field {
+            SettingsField::HotkeySearch => {
+                self.settings_ui.hotkey_filter = value;
+                cx.notify();
+            }
+            SettingsField::ColorSearch => {
+                self.settings_ui.color_search = value;
+                cx.notify();
+            }
+            SettingsField::FontFamily => {
+                let trimmed = value.trim().to_string();
+                if trimmed.is_empty() {
+                    self.set_field_error(
+                        "font_family",
+                        Some(t("settings.appearance.font_required")),
+                    );
+                    cx.notify();
+                    return;
+                }
+                self.set_field_error("font_family", None);
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_font_mono(yaml, &trimmed)
+                });
+            }
+            SettingsField::FontSize => match parse_range_f32(&value, 6.0, 48.0) {
+                Some(size) => {
+                    self.set_field_error("font_size", None);
+                    self.settings_apply_patch(cx, false, move |yaml| {
+                        patch_font_mono_size(yaml, size)
+                    });
+                }
+                None => {
+                    self.set_field_error(
+                        "font_size",
+                        Some(t("settings.appearance.invalid_size")),
+                    );
+                    cx.notify();
+                }
+            },
+            SettingsField::FontFallback => {
+                let list = text_to_list(&value);
+                self.set_field_error("font_fallback", None);
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_font_cjk_fallback(yaml, &list)
+                });
+            }
+            SettingsField::LineHeight => match parse_range_f32(&value, 0.8, 2.5) {
+                Some(line_height) => {
+                    self.set_field_error("line_height", None);
+                    self.settings_apply_patch(cx, false, move |yaml| {
+                        patch_font_line_height(yaml, line_height)
+                    });
+                }
+                None => {
+                    self.set_field_error(
+                        "line_height",
+                        Some(t("settings.appearance.invalid_line_height")),
+                    );
+                    cx.notify();
+                }
+            },
+            SettingsField::UiFont => {
+                let trimmed = value.trim().to_string();
+                self.set_field_error("ui_font", None);
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_font_ui(yaml, &trimmed)
+                });
+            }
+            SettingsField::UiSize => match parse_range_f32(&value, 8.0, 32.0) {
+                Some(size) => {
+                    self.set_field_error("ui_size", None);
+                    self.settings_apply_patch(cx, false, move |yaml| patch_font_ui_size(yaml, size));
+                }
+                None => {
+                    self.set_field_error(
+                        "ui_size",
+                        Some(t("settings.window.invalid_ui_size")),
+                    );
+                    cx.notify();
+                }
+            },
+            other => {
+                let form = &mut self.settings_ui.mcp_form;
+                match other {
+                    SettingsField::McpBind => form.bind = value,
+                    SettingsField::McpTokenSecret => form.token_secret = value,
+                    SettingsField::McpAccessAllow => form.access_allow = value,
+                    SettingsField::McpAccessDeny => form.access_deny = value,
+                    SettingsField::McpAllowedHosts => form.allowed_hosts = value,
+                    SettingsField::McpAllowedOrigins => form.allowed_origins = value,
+                    SettingsField::McpTrustedProxies => form.trusted_proxies = value,
+                    SettingsField::McpMaxBodyBytes => form.max_body_bytes = value,
+                    SettingsField::McpMaxConcurrent => form.max_concurrent_requests = value,
+                    SettingsField::McpRequestTimeout => form.request_timeout_ms = value,
+                    SettingsField::McpRateLimit => form.rate_limit_per_minute = value,
+                    SettingsField::McpToolsAllow => form.tools_allow = value,
+                    SettingsField::McpToolsDeny => form.tools_deny = value,
+                    _ => {}
+                }
+                self.settings_ui.mcp_dirty = true;
+                self.settings_ui.mcp_issues.clear();
+                self.settings_ui.save_status = SaveStatus::Dirty;
+                self.settings_ui.save_error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn set_app_locale(&mut self, locale: Option<&'static str>, cx: &mut Context<Self>) {
+        let locale = locale.map(str::to_string);
+        self.settings_ui.dropdown = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_app_locale(yaml, locale.as_deref())
+        });
+    }
+
+    pub(super) fn set_animations_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let reduce = !enabled;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_app_reduce_motion(yaml, reduce)
+        });
+    }
+
+    pub(super) fn set_density(&mut self, density: UiDensity, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| patch_app_density(yaml, density));
+    }
+
+    pub(super) fn set_restore_layout(&mut self, restore: bool, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_workspace_restore_layout(yaml, restore)
+        });
+    }
+
+    pub(super) fn set_font_ligatures(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_font_ligatures(yaml, enabled)
+        });
+    }
+
+    pub(super) fn set_terminal_copy_on_select(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_copy_on_select(yaml, enabled)
+        });
+    }
+
+    pub(super) fn set_terminal_right_click(&mut self, mode: RightClickMode, cx: &mut Context<Self>) {
+        self.settings_ui.dropdown = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_right_click(yaml, mode)
+        });
+    }
+
+    pub(super) fn set_terminal_paste_on_middle_click(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_paste_on_middle_click(yaml, enabled)
+        });
+    }
+
+    pub(super) fn set_terminal_scroll_on_input(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_scroll_on_input(yaml, enabled)
+        });
+    }
+
+    pub(super) fn set_theme_mode_pref(&mut self, mode: ThemeModePref, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| patch_app_theme_mode(yaml, mode));
+    }
+
+    pub(super) fn select_color_theme(
+        &mut self,
+        theme_id: String,
+        tab: ColorSchemeTab,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| match tab {
+            ColorSchemeTab::Dark => patch_app_theme(yaml, &theme_id),
+            ColorSchemeTab::Light => patch_app_theme_light(yaml, &theme_id),
+        });
+    }
+
+    pub(super) fn toggle_color_tab(&mut self, tab: ColorSchemeTab, cx: &mut Context<Self>) {
+        self.settings_ui.color_tab = tab;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // MCP save / reset
+    // ------------------------------------------------------------------
+
+    pub(super) fn set_mcp_form_bool(
+        &mut self,
+        update: impl FnOnce(&mut McpForm),
+        cx: &mut Context<Self>,
+    ) {
+        update(&mut self.settings_ui.mcp_form);
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn save_mcp_form(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            self.notice_warning(t("settings.core_offline"), cx);
+            cx.notify();
+            return;
+        }
+        if self.global_doc.is_none() {
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
+            cx.notify();
+            return;
+        }
+        match parse_mcp_form(&self.settings_ui.mcp_form) {
+            Ok(data) => {
+                self.settings_ui.mcp_issues.clear();
+                self.settings_ui.field_errors.remove("mcp");
+                let base = self
+                    .settings_ui
+                    .desired_content
+                    .clone()
+                    .or_else(|| self.doc_content())
+                    .unwrap_or_default();
+                let next = patch_mcp_settings(&base, &data);
+                self.settings_ui.desired_content = Some(next.clone());
+                self.settings_ui.save_seq = self.settings_ui.save_seq.wrapping_add(1);
+                self.settings_ui.mcp_dirty = false;
+                self.settings_ui.save_status = SaveStatus::Dirty;
+                self.settings_ui.save_error = None;
+                self.apply_global_content_locally(&next, cx);
+                self.flush_global_save(cx);
+            }
+            Err(issues) => {
+                self.settings_ui.mcp_issues = issues;
+                self.settings_ui.save_status = SaveStatus::Error;
+                self.settings_ui.save_error = Some(t("settings.mcp.validation_failed"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn reset_mcp_form(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.mcp_dirty = false;
+        self.sync_mcp_form_from_doc();
+        self.settings_ui.save_status = SaveStatus::Idle;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // Raw config file page
+    // ------------------------------------------------------------------
+
+    pub(super) fn save_config_text(&mut self, cx: &mut Context<Self>) {
+        if !config_text_is_valid(&self.settings_ui.config_text) {
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.config_file.invalid_syntax"));
+            cx.notify();
+            return;
+        }
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            self.notice_warning(t("settings.core_offline"), cx);
+            cx.notify();
+            return;
+        }
+        if self.global_doc.is_none() {
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
+            cx.notify();
+            return;
+        }
+        let content = self.settings_ui.config_text.clone();
+        self.settings_ui.desired_content = Some(content.clone());
+        self.settings_ui.save_seq = self.settings_ui.save_seq.wrapping_add(1);
+        self.settings_ui.config_dirty = false;
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        self.apply_global_content_locally(&content, cx);
+        self.flush_global_save(cx);
+    }
+
+    pub(super) fn toggle_config_defaults(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.show_config_defaults = !self.settings_ui.show_config_defaults;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // Hotkey capture and binding edits
+    // ------------------------------------------------------------------
+
+    pub(super) fn begin_hotkey_capture(&mut self, action: &str, cx: &mut Context<Self>) {
+        self.settings_ui.hotkey_capture = Some(action.to_string());
+        self.settings_ui.hotkey_capture_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn cancel_hotkey_capture(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.hotkey_capture = None;
+        self.settings_ui.hotkey_capture_error = None;
+        cx.notify();
+    }
+
+    /// Handle keys while capturing a new hotkey combo. Returns `true` when the
+    /// event was consumed.
+    pub(super) fn handle_hotkey_capture(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(action) = self.settings_ui.hotkey_capture.clone() else {
+            return false;
+        };
+        let ks = &event.keystroke;
+        let mods = crate::keymap::ModifierState {
+            ctrl: ks.modifiers.control,
+            alt: ks.modifiers.alt,
+            shift: ks.modifiers.shift,
+            platform: ks.modifiers.platform,
+        };
+        let key = ks.key.to_ascii_lowercase();
+        if key == "escape" && !mods.ctrl && !mods.alt && !mods.shift && !mods.platform {
+            self.cancel_hotkey_capture(cx);
+            return true;
+        }
+        let Some(combo) = format_hotkey_combo(&ks.key, ks.key_char.as_deref(), mods) else {
+            // Bare modifiers / unsupported keys: keep waiting.
+            return true;
+        };
+        if combo_in_use(&self.settings.keymap_bindings, &combo) {
+            let msg = t_args(
+                "settings.hotkeys.duplicate",
+                &[("keys", combo.clone())],
+            );
+            self.settings_ui.hotkey_capture = None;
+            self.settings_ui.hotkey_capture_error = Some(msg);
+            cx.notify();
+            return true;
+        }
+        let mut next = self.settings.keymap_bindings.clone();
+        next.push((action, combo));
+        self.settings_ui.hotkey_capture = None;
+        self.settings_ui.hotkey_capture_error = None;
+        self.settings_apply_patch(cx, true, move |yaml| patch_keymap_bindings(yaml, &next));
+        true
+    }
+
+    pub(super) fn remove_hotkey_binding(
+        &mut self,
+        action: &str,
+        keys: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.settings.keymap_bindings.clone();
+        if !remove_binding(&mut next, action, keys) {
+            return;
+        }
+        self.settings_apply_patch(cx, true, move |yaml| patch_keymap_bindings(yaml, &next));
+    }
+
+    pub(super) fn configured_bindings_for(&self, action: &str) -> Vec<String> {
+        bindings_for_action(&self.settings.keymap_bindings, action)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    // ------------------------------------------------------------------
+    // Theme helpers
+    // ------------------------------------------------------------------
+
+    /// All known themes: `(id, display name, mode)`, sorted by id (built-ins
+    /// included via `ThemeRegistry`).
+    pub(super) fn theme_list(&self) -> Vec<(String, String, dotterm_theme::ThemeMode)> {
+        self.theme_registry
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                self.theme_registry.get(id).map(|def| {
+                    (id.to_string(), def.name.clone(), def.mode)
+                })
+            })
+            .collect()
+    }
+
+    // ------------------------------------------------------------------
+    // External links / folders
+    // ------------------------------------------------------------------
+
+    pub(super) fn open_external_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        if let Err(err) = launch_url(url) {
+            self.notice_error(
+                t_args("notices.open_url_failed", &[("message", err)]),
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn open_plugins_folder(&mut self, cx: &mut Context<Self>) {
+        let dir = dotterm_paths::plugins_dir();
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.notice_error(
+                t_args("notices.open_folder_failed", &[("message", err.to_string())]),
+                cx,
+            );
+            return;
+        }
+        if let Err(err) = crate::external_open::open_folder(&dir) {
+            self.notice_error(
+                t_args("notices.open_folder_failed", &[("message", err)]),
+                cx,
+            );
+        }
+    }
+
+    /// Quietly copy the active terminal selection (copy-on-select / clipboard
+    /// right-click) without user-facing notices.
+    pub(super) fn copy_selection_silent(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session_id) = self.active_session_id() else {
+            return false;
+        };
+        let Some(session) = self.sessions.get(&session_id) else {
+            return false;
+        };
+        let Some(selection) = session.selection.filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let frame = session.grid.frame();
+        let text = dotterm_terminal_render::selected_text(&frame, &selection);
+        if text.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        true
+    }
+}
+
+fn parse_range_f32(raw: &str, min: f32, max: f32) -> Option<f32> {
+    let value: f32 = raw.trim().parse().ok()?;
+    if value.is_finite() && (min..=max).contains(&value) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+fn launch_url(url: &str) -> Result<(), String> {
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", url]);
+        cmd
+    } else if cfg!(target_os = "macos") {
+        let mut cmd = std::process::Command::new("open");
+        cmd.arg(url);
+        cmd
+    } else {
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(url);
+        cmd
+    };
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}

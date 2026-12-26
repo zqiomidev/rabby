@@ -580,6 +580,7 @@ mod tests {
 
     #[test]
     fn target_resolution_prefers_all_splits_and_selector() {
+        let _locale = crate::i18n::test_locale_guard();
         assert_eq!(resolve_target(false, None), Target::Active);
         assert_eq!(resolve_target(false, Some(&TargetSelector::AllSplits)), Target::AllSplits);
         assert_eq!(
@@ -623,6 +624,7 @@ mod tests {
 
     #[test]
     fn placeholders_are_parsed_located_and_filled() {
+        let _locale = crate::i18n::test_locale_guard();
         let template = "kubectl logs -f ${deployment} -n ${namespace}";
         let placeholders = template_placeholders(template);
         assert_eq!(placeholders.len(), 2);

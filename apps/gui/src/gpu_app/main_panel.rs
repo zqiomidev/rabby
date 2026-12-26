@@ -149,6 +149,7 @@ impl GuiApp {
             .bg(terminal_bg)
             .on_mouse_down(MouseButton::Left, cx.listener(GuiApp::on_terminal_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(GuiApp::on_terminal_right_click))
+            .on_mouse_down(MouseButton::Middle, cx.listener(GuiApp::on_terminal_middle_click))
             .on_mouse_move(cx.listener(GuiApp::on_terminal_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(GuiApp::on_terminal_mouse_up))
             .on_scroll(cx.listener(GuiApp::on_terminal_scroll_wheel))
@@ -493,6 +494,9 @@ impl GuiApp {
     }
 
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.settings_ui.open {
+            return self.render_settings_view(window, cx);
+        }
         if let Some(session_id) = self.active_session_id() {
             if self.sessions.contains_key(&session_id) {
                 // No separate session toolbar row: identity/actions live in the
@@ -524,31 +528,45 @@ impl Render for GuiApp {
         // P0: declare the visible session before drawing; newly visible
         // sessions request a catch-up snapshot.
         self.sync_visible_sessions(cx);
+        // Flush pending settings input/save state and follow OS light/dark mode.
+        self.apply_pending_input_sync(window, cx);
+        let system_dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
+        if self.system_dark != system_dark {
+            self.system_dark = system_dark;
+            self.theme_id.clear();
+            self.refresh_theme(cx);
+        }
         // Status bar I/O stats: poll the active session (~1s cadence).
         self.poll_active_session_stats();
         let metrics = self.measure_metrics(window);
         let vp = window.viewport_size();
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
         self.flush_pending_settings(cx);
-        if !self.profile_picker_open {
+        let settings_open = self.settings_ui.open;
+        if !self.profile_picker_open && !settings_open {
             self.sync_terminal_size(window, &metrics);
         }
 
         let p = Palette::from_theme(&self.theme);
         let ui_font = self.settings.ui_font.clone();
+        let ui_size = self.settings.ui_size.clamp(8.0, 32.0);
 
         let top_bar = self.render_top_bar(cx);
         let main = self.render_main(window, cx);
-        let bottom = if self.bottom_bar_visible() {
+        let bottom = if !settings_open && self.bottom_bar_visible() {
             Some(self.render_bottom_bar(cx))
         } else {
             None
         };
-        let status_bar = if self.status_bar_visible() {
+        let status_bar = if !settings_open && self.status_bar_visible() {
             Some(self.render_status_bar(cx))
         } else {
             None
         };
+        let settings_overlay = self.render_settings_overlay(cx);
         let picker = if self.profile_picker_open {
             Some(self.render_picker_overlay(cx))
         } else {
@@ -585,6 +603,7 @@ impl Render for GuiApp {
             .relative()
             .size_full()
             .bg(p.bg_canvas)
+            .text_size(px(ui_size))
             .text_color(p.text_primary);
         if !ui_font.is_empty() && ui_font != ".SystemUIFont" {
             root = root.font_family(ui_font);
@@ -606,6 +625,12 @@ impl Render for GuiApp {
                 .track_focus(&handle)
                 .capture_key_down(cx.listener(GuiApp::on_global_key_down));
         }
-        root.children(picker).children(picker_menu).children(bottom_menu).children(term_menu).children(notice).children(quick_dialog)
+        root.children(picker)
+            .children(picker_menu)
+            .children(bottom_menu)
+            .children(term_menu)
+            .children(notice)
+            .children(quick_dialog)
+            .children(settings_overlay)
     }
 }

@@ -1,0 +1,2312 @@
+//! Pure parsing, validation and comment-preserving patching for the
+//! Tabby-style settings UI (`docs/03-ui-design.md` §14, `docs/04` §5).
+//!
+//! Everything here is GPUI-free so it can be unit-tested with
+//! `--no-default-features`. The GUI only reads parsed values and patches
+//! individual fields/lines; comments and unrelated sections of `global.yaml`
+//! are never regenerated from scratch.
+
+use serde_yaml::Value;
+
+use crate::keymap::{parse_key_combo, ModifierState};
+
+pub const DEFAULT_MCP_BIND: &str = "127.0.0.1:8787";
+pub const DEFAULT_MCP_HTTP_ALLOW: &[&str] = &["127.0.0.1/32", "::1/128"];
+
+pub const DEFAULT_MCP_MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
+pub const MIN_MCP_MAX_BODY_BYTES: u64 = 1024;
+pub const MAX_MCP_MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
+pub const DEFAULT_MCP_MAX_CONCURRENT_REQUESTS: u32 = 32;
+pub const MIN_MCP_MAX_CONCURRENT_REQUESTS: u32 = 1;
+pub const MAX_MCP_MAX_CONCURRENT_REQUESTS: u32 = 1024;
+pub const DEFAULT_MCP_REQUEST_TIMEOUT_MS: u64 = 120_000;
+pub const MIN_MCP_REQUEST_TIMEOUT_MS: u64 = 1_000;
+pub const MAX_MCP_REQUEST_TIMEOUT_MS: u64 = 600_000;
+pub const DEFAULT_MCP_RATE_LIMIT_PER_MINUTE: u32 = 0;
+pub const MAX_MCP_RATE_LIMIT_PER_MINUTE: u32 = 60_000;
+
+/// `app.theme_mode` selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeModePref {
+    /// Key absent: keep using `app.theme` directly (legacy behaviour).
+    #[default]
+    Unset,
+    Auto,
+    Dark,
+    Light,
+}
+
+impl ThemeModePref {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> Option<&'static str> {
+        match self {
+            Self::Unset => None,
+            Self::Auto => Some("auto"),
+            Self::Dark => Some("dark"),
+            Self::Light => Some("light"),
+        }
+    }
+}
+
+/// `app.density`: UI spacing preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiDensity {
+    #[default]
+    Compact,
+    Cozy,
+    Comfortable,
+}
+
+impl UiDensity {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "compact" => Some(Self::Compact),
+            "cozy" => Some(Self::Cozy),
+            "comfortable" => Some(Self::Comfortable),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Cozy => "cozy",
+            Self::Comfortable => "comfortable",
+        }
+    }
+
+    /// Default terminal inner padding (logical px) when a Profile does not set
+    /// `appearance.padding`. `compact` keeps the historical 12px default.
+    pub fn terminal_padding(self) -> f32 {
+        match self {
+            Self::Compact => 12.0,
+            Self::Cozy => 16.0,
+            Self::Comfortable => 20.0,
+        }
+    }
+
+    /// Vertical spacing used by the settings pages.
+    pub fn settings_gap(self) -> f32 {
+        match self {
+            Self::Compact => 12.0,
+            Self::Cozy => 16.0,
+            Self::Comfortable => 20.0,
+        }
+    }
+
+    /// Height of a settings navigation item.
+    pub fn nav_item_height(self) -> f32 {
+        match self {
+            Self::Compact => 34.0,
+            Self::Cozy => 38.0,
+            Self::Comfortable => 42.0,
+        }
+    }
+}
+
+/// `terminal.right_click` behaviour on the GUI terminal surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RightClickMode {
+    Off,
+    #[default]
+    Menu,
+    Paste,
+    Clipboard,
+}
+
+impl RightClickMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "menu" => Some(Self::Menu),
+            "paste" => Some(Self::Paste),
+            "clipboard" => Some(Self::Clipboard),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Menu => "menu",
+            Self::Paste => "paste",
+            Self::Clipboard => "clipboard",
+        }
+    }
+}
+
+/// GUI-consumed terminal defaults from the global `terminal` section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerminalUiSettings {
+    pub copy_on_select: bool,
+    pub right_click: RightClickMode,
+    pub paste_on_middle_click: bool,
+    pub scroll_on_input: bool,
+}
+
+impl Default for TerminalUiSettings {
+    fn default() -> Self {
+        Self {
+            copy_on_select: false,
+            right_click: RightClickMode::Menu,
+            paste_on_middle_click: false,
+            scroll_on_input: true,
+        }
+    }
+}
+
+/// Extra global settings not covered by `workspace_config::GuiSettings`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtraSettings {
+    pub theme_light: Option<String>,
+    pub theme_mode: ThemeModePref,
+    pub reduce_motion: bool,
+    pub density: UiDensity,
+    pub terminal: TerminalUiSettings,
+}
+
+impl Default for ExtraSettings {
+    fn default() -> Self {
+        Self {
+            theme_light: None,
+            theme_mode: ThemeModePref::Unset,
+            reduce_motion: false,
+            density: UiDensity::Compact,
+            terminal: TerminalUiSettings::default(),
+        }
+    }
+}
+
+/// Parse the additive app/terminal fields from a `global.yaml` document.
+pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
+    let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
+        return ExtraSettings::default();
+    };
+    let mut extra = ExtraSettings::default();
+    if let Some(app) = value.get("app") {
+        extra.theme_light = app
+            .get("theme_light")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        extra.theme_mode = app
+            .get("theme_mode")
+            .and_then(Value::as_str)
+            .and_then(ThemeModePref::parse)
+            .unwrap_or_default();
+        extra.reduce_motion = app
+            .get("reduce_motion")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.density = app
+            .get("density")
+            .and_then(Value::as_str)
+            .and_then(UiDensity::parse)
+            .unwrap_or_default();
+    }
+    if let Some(terminal) = value.get("terminal") {
+        extra.terminal.copy_on_select = terminal
+            .get("copy_on_select")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.terminal.right_click = terminal
+            .get("right_click")
+            .and_then(Value::as_str)
+            .and_then(RightClickMode::parse)
+            .unwrap_or_default();
+        extra.terminal.paste_on_middle_click = terminal
+            .get("paste_on_middle_click")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.terminal.scroll_on_input = terminal
+            .get("scroll_on_input")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+    }
+    extra
+}
+
+// ---------------------------------------------------------------------------
+// MCP Server settings
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct McpAccessData {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+    pub allowed_hosts: Vec<String>,
+    pub allowed_origins: Vec<String>,
+    pub trusted_proxies: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpLimitsData {
+    pub max_body_bytes: u64,
+    pub max_concurrent_requests: u32,
+    pub request_timeout_ms: u64,
+    pub rate_limit_per_minute: u32,
+}
+
+impl Default for McpLimitsData {
+    fn default() -> Self {
+        Self {
+            max_body_bytes: DEFAULT_MCP_MAX_BODY_BYTES,
+            max_concurrent_requests: DEFAULT_MCP_MAX_CONCURRENT_REQUESTS,
+            request_timeout_ms: DEFAULT_MCP_REQUEST_TIMEOUT_MS,
+            rate_limit_per_minute: DEFAULT_MCP_RATE_LIMIT_PER_MINUTE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct McpPermissionsData {
+    /// `permissions.default: deny` when true; default is `allow`.
+    pub default_deny: bool,
+    pub tools_allow: Vec<String>,
+    pub tools_deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpSettingsData {
+    pub enabled: bool,
+    pub stdio: bool,
+    pub streamable_http: bool,
+    pub auto_start: bool,
+    pub bind: String,
+    pub allow_non_loopback: bool,
+    /// `secret://...` reference only; never a plaintext token.
+    pub token_secret: Option<String>,
+    pub access: McpAccessData,
+    pub limits: McpLimitsData,
+    pub permissions: McpPermissionsData,
+}
+
+impl Default for McpSettingsData {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            stdio: true,
+            streamable_http: false,
+            auto_start: false,
+            bind: DEFAULT_MCP_BIND.to_string(),
+            allow_non_loopback: false,
+            token_secret: None,
+            access: McpAccessData::default(),
+            limits: McpLimitsData::default(),
+            permissions: McpPermissionsData::default(),
+        }
+    }
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_sequence)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Parse `mcp_server` from a `global.yaml` document, applying schema defaults
+/// for missing fields.
+pub fn parse_mcp_settings(yaml: &str) -> McpSettingsData {
+    let mut data = McpSettingsData::default();
+    let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
+        return data;
+    };
+    let Some(mcp) = value.get("mcp_server").filter(|v| v.is_mapping()) else {
+        return data;
+    };
+    if let Some(enabled) = mcp.get("enabled").and_then(Value::as_bool) {
+        data.enabled = enabled;
+    }
+    if let Some(transports) = mcp.get("transports").and_then(Value::as_sequence) {
+        if !transports.is_empty() {
+            let names: Vec<&str> = transports.iter().filter_map(Value::as_str).collect();
+            data.stdio = names.iter().any(|n| *n == "stdio");
+            data.streamable_http = names
+                .iter()
+                .any(|n| *n == "streamable-http" || *n == "streamable_http");
+        }
+    }
+    if let Some(http) = mcp.get("http") {
+        if let Some(auto) = http.get("auto_start").and_then(Value::as_bool) {
+            data.auto_start = auto;
+        }
+        if let Some(allow) = http.get("allow_non_loopback").and_then(Value::as_bool) {
+            data.allow_non_loopback = allow;
+        }
+        if let Some(bind) = http
+            .get("bind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            data.bind = bind.to_string();
+        }
+        if let Some(token) = http
+            .get("auth")
+            .and_then(|a| a.get("token_secret"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            data.token_secret = Some(token.to_string());
+        }
+        if let Some(access) = http.get("access") {
+            data.access.allow = string_list(access.get("allow"));
+            data.access.deny = string_list(access.get("deny"));
+            data.access.allowed_hosts = string_list(access.get("allowed_hosts"));
+            data.access.allowed_origins = string_list(access.get("allowed_origins"));
+            data.access.trusted_proxies = string_list(access.get("trusted_proxies"));
+        }
+        if let Some(limits) = http.get("limits") {
+            if let Some(v) = limits.get("max_body_bytes").and_then(Value::as_u64) {
+                data.limits.max_body_bytes = v;
+            }
+            if let Some(v) = limits
+                .get("max_concurrent_requests")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+            {
+                data.limits.max_concurrent_requests = v;
+            }
+            if let Some(v) = limits.get("request_timeout_ms").and_then(Value::as_u64) {
+                data.limits.request_timeout_ms = v;
+            }
+            if let Some(v) = limits
+                .get("rate_limit_per_minute")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+            {
+                data.limits.rate_limit_per_minute = v;
+            }
+        }
+    }
+    if let Some(permissions) = mcp.get("permissions") {
+        data.permissions.default_deny = permissions
+            .get("default")
+            .and_then(Value::as_str)
+            .is_some_and(|d| d.eq_ignore_ascii_case("deny"));
+        if let Some(tools) = permissions.get("tools") {
+            data.permissions.tools_allow = string_list(tools.get("allow"));
+            data.permissions.tools_deny = string_list(tools.get("deny"));
+        }
+    }
+    data
+}
+
+/// Editable text buffers for the MCP form (avoids re-patching while typing).
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpForm {
+    pub enabled: bool,
+    pub stdio: bool,
+    pub streamable_http: bool,
+    pub auto_start: bool,
+    pub bind: String,
+    pub allow_non_loopback: bool,
+    pub token_secret: String,
+    pub access_allow: String,
+    pub access_deny: String,
+    pub allowed_hosts: String,
+    pub allowed_origins: String,
+    pub trusted_proxies: String,
+    pub max_body_bytes: String,
+    pub max_concurrent_requests: String,
+    pub request_timeout_ms: String,
+    pub rate_limit_per_minute: String,
+    pub permissions_default_deny: bool,
+    pub tools_allow: String,
+    pub tools_deny: String,
+}
+
+impl Default for McpForm {
+    fn default() -> Self {
+        Self::from_data(&McpSettingsData::default())
+    }
+}
+
+impl McpForm {
+    pub fn from_data(data: &McpSettingsData) -> Self {
+        Self {
+            enabled: data.enabled,
+            stdio: data.stdio,
+            streamable_http: data.streamable_http,
+            auto_start: data.auto_start,
+            bind: data.bind.clone(),
+            allow_non_loopback: data.allow_non_loopback,
+            token_secret: data.token_secret.clone().unwrap_or_default(),
+            access_allow: list_to_text(&data.access.allow),
+            access_deny: list_to_text(&data.access.deny),
+            allowed_hosts: list_to_text(&data.access.allowed_hosts),
+            allowed_origins: list_to_text(&data.access.allowed_origins),
+            trusted_proxies: list_to_text(&data.access.trusted_proxies),
+            max_body_bytes: data.limits.max_body_bytes.to_string(),
+            max_concurrent_requests: data.limits.max_concurrent_requests.to_string(),
+            request_timeout_ms: data.limits.request_timeout_ms.to_string(),
+            rate_limit_per_minute: data.limits.rate_limit_per_minute.to_string(),
+            permissions_default_deny: data.permissions.default_deny,
+            tools_allow: list_to_text(&data.permissions.tools_allow),
+            tools_deny: list_to_text(&data.permissions.tools_deny),
+        }
+    }
+}
+
+/// One validation problem (field path + stable code + offending/range detail).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpIssue {
+    pub field: &'static str,
+    pub code: &'static str,
+    pub detail: String,
+}
+
+fn issue(field: &'static str, code: &'static str, detail: impl Into<String>) -> McpIssue {
+    McpIssue { field, code, detail: detail.into() }
+}
+
+fn parse_number<T: std::str::FromStr>(raw: &str, default: T, field: &'static str, issues: &mut Vec<McpIssue>) -> T {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return default;
+    }
+    match trimmed.parse::<T>() {
+        Ok(v) => v,
+        Err(_) => {
+            issues.push(issue(field, "invalid_number", trimmed.to_string()));
+            default
+        }
+    }
+}
+
+/// Convert form buffers into validated settings data.
+pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> {
+    let mut issues = Vec::new();
+    let max_body_bytes = parse_number(
+        &form.max_body_bytes,
+        DEFAULT_MCP_MAX_BODY_BYTES,
+        "limits.max_body_bytes",
+        &mut issues,
+    );
+    let max_concurrent_requests = parse_number(
+        &form.max_concurrent_requests,
+        DEFAULT_MCP_MAX_CONCURRENT_REQUESTS,
+        "limits.max_concurrent_requests",
+        &mut issues,
+    );
+    let request_timeout_ms = parse_number(
+        &form.request_timeout_ms,
+        DEFAULT_MCP_REQUEST_TIMEOUT_MS,
+        "limits.request_timeout_ms",
+        &mut issues,
+    );
+    let rate_limit_per_minute = parse_number(
+        &form.rate_limit_per_minute,
+        DEFAULT_MCP_RATE_LIMIT_PER_MINUTE,
+        "limits.rate_limit_per_minute",
+        &mut issues,
+    );
+    let token = form.token_secret.trim();
+    let data = McpSettingsData {
+        enabled: form.enabled,
+        stdio: form.stdio,
+        streamable_http: form.streamable_http,
+        auto_start: form.auto_start,
+        bind: form.bind.trim().to_string(),
+        allow_non_loopback: form.allow_non_loopback,
+        token_secret: if token.is_empty() { None } else { Some(token.to_string()) },
+        access: McpAccessData {
+            allow: text_to_list(&form.access_allow),
+            deny: text_to_list(&form.access_deny),
+            allowed_hosts: text_to_list(&form.allowed_hosts),
+            allowed_origins: text_to_list(&form.allowed_origins),
+            trusted_proxies: text_to_list(&form.trusted_proxies),
+        },
+        limits: McpLimitsData {
+            max_body_bytes,
+            max_concurrent_requests,
+            request_timeout_ms,
+            rate_limit_per_minute,
+        },
+        permissions: McpPermissionsData {
+            default_deny: form.permissions_default_deny,
+            tools_allow: text_to_list(&form.tools_allow),
+            tools_deny: text_to_list(&form.tools_deny),
+        },
+    };
+    issues.extend(validate_mcp_data(&data));
+    if issues.is_empty() {
+        Ok(data)
+    } else {
+        Err(issues)
+    }
+}
+
+/// Validate MCP settings locally (mirrors `crates/profile` / docs/04 §12.1).
+pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
+    let mut issues = Vec::new();
+    if !data.stdio && !data.streamable_http {
+        issues.push(issue("transports", "transport_required", String::new()));
+    }
+    let bind_addr = parse_bind_addr(&data.bind);
+    if bind_addr.is_none() {
+        issues.push(issue("bind", "invalid_bind", data.bind.clone()));
+    }
+    if let Some(token) = data.token_secret.as_deref() {
+        if !is_valid_secret_ref(token) {
+            issues.push(issue("token_secret", "invalid_secret_ref", token.to_string()));
+        }
+    }
+    let token_valid = data
+        .token_secret
+        .as_deref()
+        .is_some_and(is_valid_secret_ref);
+    if data.streamable_http && !token_valid {
+        issues.push(issue("token_secret", "http_token_required", String::new()));
+    }
+    if data.auto_start {
+        if !data.enabled {
+            issues.push(issue("auto_start", "auto_start_requires_enabled", String::new()));
+        }
+        if !data.streamable_http {
+            issues.push(issue(
+                "auto_start",
+                "auto_start_requires_transport",
+                String::new(),
+            ));
+        }
+        if !token_valid {
+            issues.push(issue("auto_start", "auto_start_requires_token", String::new()));
+        }
+    }
+    if let Some(addr) = bind_addr {
+        if !addr.ip().is_loopback() && (!data.allow_non_loopback || !token_valid) {
+            issues.push(issue("bind", "non_loopback", data.bind.clone()));
+        }
+    }
+    for (field, entries) in [
+        ("access.allow", &data.access.allow),
+        ("access.deny", &data.access.deny),
+        ("access.trusted_proxies", &data.access.trusted_proxies),
+    ] {
+        for entry in entries {
+            if parse_ip_cidr(entry).is_none() {
+                issues.push(issue(field, "invalid_access_rule", entry.clone()));
+            }
+        }
+    }
+    for entry in &data.access.allowed_hosts {
+        if !is_valid_host_entry(entry) {
+            issues.push(issue("access.allowed_hosts", "invalid_access_rule", entry.clone()));
+        }
+    }
+    for entry in &data.access.allowed_origins {
+        if !is_valid_origin_entry(entry) {
+            issues.push(issue("access.allowed_origins", "invalid_access_rule", entry.clone()));
+        }
+    }
+    if !(MIN_MCP_MAX_BODY_BYTES..=MAX_MCP_MAX_BODY_BYTES).contains(&data.limits.max_body_bytes) {
+        issues.push(issue("limits.max_body_bytes", "out_of_range", "1024–16777216"));
+    }
+    if !(MIN_MCP_MAX_CONCURRENT_REQUESTS..=MAX_MCP_MAX_CONCURRENT_REQUESTS)
+        .contains(&data.limits.max_concurrent_requests)
+    {
+        issues.push(issue("limits.max_concurrent_requests", "out_of_range", "1–1024"));
+    }
+    if !(MIN_MCP_REQUEST_TIMEOUT_MS..=MAX_MCP_REQUEST_TIMEOUT_MS).contains(&data.limits.request_timeout_ms) {
+        issues.push(issue("limits.request_timeout_ms", "out_of_range", "1000–600000"));
+    }
+    if data.limits.rate_limit_per_minute > MAX_MCP_RATE_LIMIT_PER_MINUTE {
+        issues.push(issue("limits.rate_limit_per_minute", "out_of_range", "0–60000"));
+    }
+    issues
+}
+
+fn parse_bind_addr(raw: &str) -> Option<std::net::SocketAddr> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let addr: std::net::SocketAddr = raw.parse().ok()?;
+    (addr.port() != 0).then_some(addr)
+}
+
+pub fn is_valid_secret_ref(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("secret://") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 128
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+}
+
+/// Parse an IP or CIDR rule (`10.0.0.0/8`, `::1/128`, bare IP).
+pub fn parse_ip_cidr(raw: &str) -> Option<(std::net::IpAddr, u8)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some((ip_raw, prefix_raw)) = raw.split_once('/') {
+        let ip: std::net::IpAddr = ip_raw.trim().parse().ok()?;
+        let prefix: u8 = prefix_raw.trim().parse().ok()?;
+        let max = if ip.is_ipv4() { 32 } else { 128 };
+        (prefix <= max).then_some((ip, prefix))
+    } else {
+        let ip: std::net::IpAddr = raw.parse().ok()?;
+        let prefix = if ip.is_ipv4() { 32 } else { 128 };
+        Some((ip, prefix))
+    }
+}
+
+pub fn is_valid_host_entry(raw: &str) -> bool {
+    let raw = raw.trim();
+    if raw.is_empty()
+        || raw
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | '@' | '?' | '#'))
+    {
+        return false;
+    }
+    let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            return false;
+        };
+        let host = &rest[..end];
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        let after = &rest[end + 1..];
+        if after.is_empty() {
+            (host, None)
+        } else if let Some(p) = after.strip_prefix(':') {
+            (host, Some(p))
+        } else {
+            return false;
+        }
+    } else if raw.matches(':').count() > 1 {
+        return false;
+    } else if let Some((host, p)) = raw.rsplit_once(':') {
+        (host, Some(p))
+    } else {
+        (raw, None)
+    };
+    if let Some(port) = port {
+        if port.is_empty()
+            || !port.chars().all(|c| c.is_ascii_digit())
+            || port.parse::<u16>().ok().filter(|p| *p != 0).is_none()
+        {
+            return false;
+        }
+    }
+    !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+}
+
+pub fn is_valid_origin_entry(raw: &str) -> bool {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    let without_slash = raw.strip_suffix('/').unwrap_or(raw);
+    let Some((scheme, rest)) = without_slash.split_once("://") else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    is_valid_host_entry(rest)
+}
+
+// ---------------------------------------------------------------------------
+// Comment-preserving YAML patching
+// ---------------------------------------------------------------------------
+
+/// Rendered value for a YAML key.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatchValue {
+    Str(String),
+    Bool(bool),
+    Int(i64),
+    Float(f32),
+    Null,
+    List(Vec<String>),
+}
+
+/// Quote a scalar when YAML would otherwise reinterpret or break it.
+pub fn yaml_scalar(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let needs_quote = raw.is_empty()
+        || raw.trim() != raw
+        || raw.contains([
+            ':', '#', '\n', '"', '\'', '[', ']', '{', '}', ',', '&', '*', '!', '|', '>', '%', '@', '`',
+        ])
+        || raw.starts_with('-')
+        || raw.starts_with('?')
+        || matches!(lower.as_str(), "true" | "false" | "null" | "~" | "yes" | "no" | "on" | "off")
+        || raw.parse::<f64>().is_ok();
+    if needs_quote {
+        format!("\"{}\"", raw.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        raw.to_string()
+    }
+}
+
+fn render_scalar(value: &PatchValue) -> String {
+    match value {
+        PatchValue::Str(s) => yaml_scalar(s),
+        PatchValue::Bool(b) => if *b { "true" } else { "false" }.to_string(),
+        PatchValue::Int(i) => i.to_string(),
+        PatchValue::Float(f) => format_float(*f),
+        PatchValue::Null => "null".to_string(),
+        PatchValue::List(items) => render_list(items),
+    }
+}
+
+fn render_list(items: &[String]) -> String {
+    format!(
+        "[{}]",
+        items
+            .iter()
+            .map(|item| yaml_scalar(item))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+pub fn format_float(value: f32) -> String {
+    if !value.is_finite() {
+        return "0".to_string();
+    }
+    if (value.fract()).abs() < 1e-6 {
+        format!("{value:.0}")
+    } else {
+        let text = format!("{value}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn split_lines(yaml: &str) -> (Vec<String>, bool) {
+    let trailing = yaml.is_empty() || yaml.ends_with('\n');
+    (yaml.lines().map(str::to_string).collect(), trailing)
+}
+
+fn join_lines(lines: Vec<String>, trailing: bool) -> String {
+    let mut out = lines.join("\n");
+    if trailing || !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn indent_of(line: &str) -> usize {
+    line.chars().take_while(|c| *c == ' ' || *c == '\t').count()
+}
+
+fn is_blank_or_comment(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty() || trimmed.starts_with('#')
+}
+
+/// Split a YAML line into code and trailing `#` comment outside quotes.
+fn split_inline_comment(line: &str) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_double = true,
+            b'\'' => in_single = true,
+            b'#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
+                return (&line[..idx], &line[idx..]);
+            }
+            _ => {}
+        }
+    }
+    (line, "")
+}
+
+fn key_match(line: &str, key: &str) -> bool {
+    let trimmed = line.trim_start();
+    let Some(rest) = trimmed.strip_prefix(key) else {
+        return false;
+    };
+    rest.trim_start().starts_with(':')
+}
+
+fn find_key_line(
+    lines: &[String],
+    start: usize,
+    end: usize,
+    indent: Option<usize>,
+    key: &str,
+) -> Option<usize> {
+    let end = end.min(lines.len());
+    for (idx, line) in lines.iter().enumerate().take(end).skip(start) {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        let ind = indent_of(line);
+        if let Some(want) = indent {
+            if ind != want {
+                continue;
+            }
+        }
+        if key_match(line, key) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Block span `(start_after_header, end)` for a mapping/sequence header line.
+fn block_range(lines: &[String], key_line: usize) -> (usize, usize) {
+    let base_indent = indent_of(&lines[key_line]);
+    let mut end = lines.len();
+    for (idx, line) in lines.iter().enumerate().skip(key_line + 1) {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        if indent_of(line) <= base_indent {
+            end = idx;
+            break;
+        }
+    }
+    (key_line + 1, end)
+}
+
+/// Convert `key: something` into `key:` so nested lines can be appended while
+/// keeping an inline comment.
+fn ensure_block_header(lines: &mut [String], idx: usize) {
+    let (code, comment) = split_inline_comment(&lines[idx]);
+    let trimmed_code = code.trim_start();
+    let Some(colon) = trimmed_code.find(':') else {
+        return;
+    };
+    let key_part = trimmed_code[..colon].trim_end();
+    let value_part = trimmed_code[colon + 1..].trim();
+    if value_part.is_empty() {
+        return;
+    }
+    let indent = " ".repeat(indent_of(&lines[idx]));
+    let mut line = format!("{indent}{key_part}:");
+    let comment = comment.trim_end();
+    if !comment.is_empty() {
+        line.push(' ');
+        line.push_str(comment);
+    }
+    lines[idx] = line;
+}
+
+fn render_path_lines(path: &[&str], value: &PatchValue, indent: usize) -> Vec<String> {
+    let pad = " ".repeat(indent);
+    if path.len() == 1 {
+        return vec![format!("{pad}{}: {}", path[0], render_scalar(value))];
+    }
+    let mut out = vec![format!("{pad}{}:", path[0])];
+    out.extend(render_path_lines(&path[1..], value, indent + 2));
+    out
+}
+
+fn replace_leaf(lines: &mut Vec<String>, idx: usize, key_indent: usize, key: &str, value: &PatchValue) {
+    let comment = split_inline_comment(&lines[idx]).1.trim_end().to_string();
+    let pad = " ".repeat(key_indent);
+    let mut replacement = format!("{pad}{key}: {}", render_scalar(value));
+    if !comment.is_empty() {
+        replacement.push(' ');
+        replacement.push_str(&comment);
+    }
+    let remove_end = if matches!(value, PatchValue::List(_)) {
+        // Existing block sequence under `key:` (if any) is replaced by an
+        // inline list so the rest of the document stays untouched. Comments /
+        // blank lines between sequence items belong to the sequence and are
+        // consumed with it (but trailing blanks/comments before the next key
+        // are preserved).
+        let (code, _) = split_inline_comment(&lines[idx]);
+        let after_colon = code.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+        if after_colon.is_empty() {
+            let mut last_item = None;
+            for (scan, line) in lines.iter().enumerate().skip(idx + 1) {
+                if is_blank_or_comment(line) {
+                    continue;
+                }
+                let ind = indent_of(line);
+                let trimmed = line.trim_start();
+                if ind > key_indent || (ind == key_indent && (trimmed == "-" || trimmed.starts_with("- "))) {
+                    last_item = Some(scan);
+                } else {
+                    break;
+                }
+            }
+            last_item.map_or(idx + 1, |last| last + 1)
+        } else {
+            idx + 1
+        }
+    } else {
+        idx + 1
+    };
+    lines.splice(idx..remove_end, [replacement]);
+}
+
+fn patch_recursive(
+    lines: &mut Vec<String>,
+    search_start: usize,
+    search_end: usize,
+    parent_indent: isize,
+    path: &[&str],
+    value: &PatchValue,
+) {
+    if path.is_empty() {
+        return;
+    }
+    let end = search_end.min(lines.len());
+    let search_start = search_start.min(end);
+    let mut child_indent: Option<usize> = None;
+    for line in lines.iter().take(end).skip(search_start) {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        let ind = indent_of(line);
+        if ind as isize > parent_indent {
+            child_indent = Some(match child_indent {
+                Some(existing) => existing.min(ind),
+                None => ind,
+            });
+        }
+    }
+    let child_indent = child_indent.unwrap_or(if parent_indent < 0 {
+        0
+    } else {
+        parent_indent as usize + 2
+    });
+    let key = path[0];
+    if let Some(idx) = find_key_line(lines, search_start, end, Some(child_indent), key) {
+        if path.len() == 1 {
+            replace_leaf(lines, idx, child_indent, key, value);
+        } else {
+            ensure_block_header(lines, idx);
+            let (inner_start, inner_end) = block_range(lines, idx);
+            patch_recursive(lines, inner_start, inner_end, child_indent as isize, &path[1..], value);
+        }
+        return;
+    }
+    let rendered = render_path_lines(path, value, child_indent);
+    if parent_indent < 0 {
+        if !lines.is_empty() && !lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.extend(rendered);
+        return;
+    }
+    let mut insert_at = search_start;
+    for (idx, line) in lines.iter().enumerate().take(end).skip(search_start) {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        if indent_of(line) as isize > parent_indent {
+            insert_at = idx + 1;
+        }
+    }
+    lines.splice(insert_at..insert_at, rendered);
+}
+
+/// Patch `path` (top-level key followed by nested mapping keys) in `yaml`,
+/// preserving all comments and other sections. Missing parent blocks are
+/// created at the end of their parent block.
+pub fn patch_yaml_path(yaml: &str, path: &[&str], value: PatchValue) -> String {
+    if path.is_empty() {
+        return yaml.to_string();
+    }
+    let (mut lines, trailing) = split_lines(yaml);
+    let end = lines.len();
+    patch_recursive(&mut lines, 0, end, -1, path, &value);
+    join_lines(lines, trailing)
+}
+
+// ---------------------------------------------------------------------------
+// Typed patch wrappers
+// ---------------------------------------------------------------------------
+
+pub fn patch_app_locale(yaml: &str, locale: Option<&str>) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "locale"],
+        match locale.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(value) => PatchValue::Str(value.to_string()),
+            None => PatchValue::Null,
+        },
+    )
+}
+
+pub fn patch_app_theme(yaml: &str, theme: &str) -> String {
+    patch_yaml_path(yaml, &["app", "theme"], PatchValue::Str(theme.to_string()))
+}
+
+pub fn patch_app_theme_light(yaml: &str, theme: &str) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "theme_light"],
+        PatchValue::Str(theme.to_string()),
+    )
+}
+
+pub fn patch_app_theme_mode(yaml: &str, mode: ThemeModePref) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "theme_mode"],
+        match mode.as_yaml() {
+            Some(value) => PatchValue::Str(value.to_string()),
+            None => PatchValue::Null,
+        },
+    )
+}
+
+pub fn patch_app_reduce_motion(yaml: &str, reduce: bool) -> String {
+    patch_yaml_path(yaml, &["app", "reduce_motion"], PatchValue::Bool(reduce))
+}
+
+pub fn patch_app_density(yaml: &str, density: UiDensity) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "density"],
+        PatchValue::Str(density.as_yaml().to_string()),
+    )
+}
+
+pub fn patch_font_mono(yaml: &str, family: &str) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "mono"],
+        PatchValue::Str(family.trim().to_string()),
+    )
+}
+
+pub fn patch_font_mono_size(yaml: &str, size: f32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "mono_size"],
+        PatchValue::Float(size),
+    )
+}
+
+pub fn patch_font_ligatures(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "ligatures"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_font_line_height(yaml: &str, line_height: f32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "line_height"],
+        PatchValue::Float(line_height),
+    )
+}
+
+pub fn patch_font_cjk_fallback(yaml: &str, fallbacks: &[String]) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "cjk_fallback"],
+        PatchValue::List(fallbacks.to_vec()),
+    )
+}
+
+pub fn patch_font_ui(yaml: &str, family: &str) -> String {
+    let trimmed = family.trim();
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "ui"],
+        if trimmed.is_empty() {
+            PatchValue::Null
+        } else {
+            PatchValue::Str(trimmed.to_string())
+        },
+    )
+}
+
+pub fn patch_font_ui_size(yaml: &str, size: f32) -> String {
+    patch_yaml_path(yaml, &["app", "font", "ui_size"], PatchValue::Float(size))
+}
+
+pub fn patch_workspace_restore_layout(yaml: &str, restore: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["workspace", "restore_layout"],
+        PatchValue::Bool(restore),
+    )
+}
+
+pub fn patch_terminal_copy_on_select(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "copy_on_select"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_terminal_right_click(yaml: &str, mode: RightClickMode) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "right_click"],
+        PatchValue::Str(mode.as_yaml().to_string()),
+    )
+}
+
+pub fn patch_terminal_paste_on_middle_click(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "paste_on_middle_click"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_terminal_scroll_on_input(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "scroll_on_input"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+/// Replace `keymap.bindings` with `bindings` while preserving comments and
+/// other keys (`keymap.preset`, other sections).
+pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> String {
+    let (mut lines, trailing) = split_lines(yaml);
+    let keymap_idx = find_key_line(&lines, 0, lines.len(), Some(0), "keymap");
+    let render_items = |item_indent: usize| -> Vec<String> {
+        let pad = " ".repeat(item_indent);
+        let mut out = Vec::with_capacity(bindings.len() * 2);
+        for (action, keys) in bindings {
+            out.push(format!("{pad}- action: {}", yaml_scalar(action)));
+            out.push(format!("{pad}  keys: {}", yaml_scalar(keys)));
+        }
+        out
+    };
+    let Some(keymap_idx) = keymap_idx else {
+        if bindings.is_empty() {
+            return yaml.to_string();
+        }
+        if !lines.is_empty() && !lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push("keymap:".to_string());
+        lines.push("  bindings:".to_string());
+        lines.extend(render_items(4));
+        return join_lines(lines, trailing);
+    };
+
+    let keymap_indent = indent_of(&lines[keymap_idx]);
+    let keymap_end = block_range(&lines, keymap_idx).1;
+    let child_indent = lines
+        .iter()
+        .take(keymap_end)
+        .skip(keymap_idx + 1)
+        .filter(|line| !is_blank_or_comment(line))
+        .map(|line| indent_of(line))
+        .filter(|ind| *ind > keymap_indent)
+        .min()
+        .unwrap_or(keymap_indent + 2);
+    if let Some(bindings_idx) =
+        find_key_line(&lines, keymap_idx + 1, keymap_end, Some(child_indent), "bindings")
+    {
+        let bindings_indent = indent_of(&lines[bindings_idx]);
+        let comment = split_inline_comment(&lines[bindings_idx]).1.trim_end().to_string();
+        let (code, _) = split_inline_comment(&lines[bindings_idx]);
+        let after_colon = code.split_once(':').map(|(_, v)| v.trim()).unwrap_or("").to_string();
+        let mut remove_end = bindings_idx + 1;
+        if after_colon.is_empty() {
+            let mut last_item = None;
+            for (idx, line) in lines.iter().enumerate().skip(bindings_idx + 1).take(keymap_end.saturating_sub(bindings_idx + 1)) {
+                if is_blank_or_comment(line) {
+                    continue;
+                }
+                let ind = indent_of(line);
+                let trimmed = line.trim_start();
+                if ind > bindings_indent || (ind == bindings_indent && (trimmed == "-" || trimmed.starts_with("- "))) {
+                    last_item = Some(idx);
+                } else {
+                    break;
+                }
+            }
+            if let Some(last) = last_item {
+                remove_end = last + 1;
+            }
+        }
+        let pad = " ".repeat(bindings_indent);
+        let mut replacement = Vec::new();
+        if bindings.is_empty() {
+            let mut line = format!("{pad}bindings: []");
+            if !comment.is_empty() {
+                line.push(' ');
+                line.push_str(&comment);
+            }
+            replacement.push(line);
+        } else {
+            let mut line = format!("{pad}bindings:");
+            if !comment.is_empty() {
+                line.push(' ');
+                line.push_str(&comment);
+            }
+            replacement.push(line);
+            replacement.extend(render_items(bindings_indent + 2));
+        }
+        lines.splice(bindings_idx..remove_end, replacement);
+        return join_lines(lines, trailing);
+    }
+
+    // `keymap:` exists but `bindings:` is missing.
+    let pad = " ".repeat(child_indent);
+    let mut inserted = Vec::new();
+    if bindings.is_empty() {
+        inserted.push(format!("{pad}bindings: []"));
+    } else {
+        inserted.push(format!("{pad}bindings:"));
+        inserted.extend(render_items(child_indent + 2));
+    }
+    let mut insert_at = keymap_idx + 1;
+    for (idx, line) in lines.iter().enumerate().take(keymap_end).skip(keymap_idx + 1) {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        if indent_of(line) > keymap_indent {
+            insert_at = idx + 1;
+        }
+    }
+    lines.splice(insert_at..insert_at, inserted);
+    join_lines(lines, trailing)
+}
+
+/// Patch the complete `mcp_server` section while preserving comments and all
+/// other sections. Optional/unset token references are written as `null`.
+pub fn patch_mcp_settings(yaml: &str, data: &McpSettingsData) -> String {
+    let mut out = yaml.to_string();
+    out = patch_yaml_path(&out, &["mcp_server", "enabled"], PatchValue::Bool(data.enabled));
+    let mut transports = Vec::new();
+    if data.stdio {
+        transports.push("stdio".to_string());
+    }
+    if data.streamable_http {
+        transports.push("streamable-http".to_string());
+    }
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "transports"],
+        PatchValue::List(transports),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "auto_start"],
+        PatchValue::Bool(data.auto_start),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "bind"],
+        PatchValue::Str(data.bind.trim().to_string()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "allow_non_loopback"],
+        PatchValue::Bool(data.allow_non_loopback),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "auth", "token_secret"],
+        match data.token_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(value) => PatchValue::Str(value.to_string()),
+            None => PatchValue::Null,
+        },
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "access", "allow"],
+        PatchValue::List(data.access.allow.clone()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "access", "deny"],
+        PatchValue::List(data.access.deny.clone()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "access", "allowed_hosts"],
+        PatchValue::List(data.access.allowed_hosts.clone()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "access", "allowed_origins"],
+        PatchValue::List(data.access.allowed_origins.clone()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "access", "trusted_proxies"],
+        PatchValue::List(data.access.trusted_proxies.clone()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "limits", "max_body_bytes"],
+        PatchValue::Int(data.limits.max_body_bytes as i64),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "limits", "max_concurrent_requests"],
+        PatchValue::Int(i64::from(data.limits.max_concurrent_requests)),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "limits", "request_timeout_ms"],
+        PatchValue::Int(data.limits.request_timeout_ms as i64),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "limits", "rate_limit_per_minute"],
+        PatchValue::Int(i64::from(data.limits.rate_limit_per_minute)),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "permissions", "default"],
+        PatchValue::Str(
+            if data.permissions.default_deny { "deny" } else { "allow" }.to_string(),
+        ),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "permissions", "tools", "allow"],
+        PatchValue::List(data.permissions.tools_allow.clone()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "permissions", "tools", "deny"],
+        PatchValue::List(data.permissions.tools_deny.clone()),
+    );
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Hotkey action table and key capture helpers
+// ---------------------------------------------------------------------------
+
+pub struct HotkeyActionSpec {
+    pub action: &'static str,
+    pub label_key: &'static str,
+    pub tab_index: Option<usize>,
+    pub default_keys: &'static [&'static str],
+}
+
+/// Actions supported by `keymap.rs` (`Shortcut`), in the order shown by the
+/// settings UI. Keep in sync with `dotterm_profile::KEYMAP_ACTIONS`.
+pub const HOTKEY_ACTIONS: &[HotkeyActionSpec] = &[
+    HotkeyActionSpec {
+        action: "profile.open",
+        label_key: "settings.hotkeys.action.profile_open",
+        tab_index: None,
+        default_keys: &["Ctrl+Shift+P"],
+    },
+    HotkeyActionSpec {
+        action: "session.new_local",
+        label_key: "settings.hotkeys.action.session_new_local",
+        tab_index: None,
+        default_keys: &["Ctrl+Shift+T"],
+    },
+    HotkeyActionSpec {
+        action: "surface.close",
+        label_key: "settings.hotkeys.action.surface_close",
+        tab_index: None,
+        default_keys: &["Ctrl+W"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_1",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(1),
+        default_keys: &["Alt+1", "Ctrl+1"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_2",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(2),
+        default_keys: &["Alt+2", "Ctrl+2"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_3",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(3),
+        default_keys: &["Alt+3", "Ctrl+3"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_4",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(4),
+        default_keys: &["Alt+4", "Ctrl+4"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_5",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(5),
+        default_keys: &["Alt+5", "Ctrl+5"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_6",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(6),
+        default_keys: &["Alt+6", "Ctrl+6"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_7",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(7),
+        default_keys: &["Alt+7", "Ctrl+7"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_8",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(8),
+        default_keys: &["Alt+8", "Ctrl+8"],
+    },
+    HotkeyActionSpec {
+        action: "surface.switch_9",
+        label_key: "settings.hotkeys.action.switch_tab",
+        tab_index: Some(9),
+        default_keys: &["Alt+9", "Ctrl+9"],
+    },
+    HotkeyActionSpec {
+        action: "command.focus",
+        label_key: "settings.hotkeys.action.command_focus",
+        tab_index: None,
+        default_keys: &["Ctrl+L"],
+    },
+    HotkeyActionSpec {
+        action: "command.send_all",
+        label_key: "settings.hotkeys.action.command_send_all",
+        tab_index: None,
+        default_keys: &["Ctrl+Shift+Enter"],
+    },
+    HotkeyActionSpec {
+        action: "view.toggle_focus_mode",
+        label_key: "settings.hotkeys.action.toggle_focus_mode",
+        tab_index: None,
+        default_keys: &["F11"],
+    },
+    HotkeyActionSpec {
+        action: "terminal.search",
+        label_key: "settings.hotkeys.action.terminal_search",
+        tab_index: None,
+        default_keys: &["Ctrl+F"],
+    },
+    HotkeyActionSpec {
+        action: "terminal.copy",
+        label_key: "settings.hotkeys.action.terminal_copy",
+        tab_index: None,
+        default_keys: &["Ctrl+Shift+C"],
+    },
+    HotkeyActionSpec {
+        action: "terminal.paste",
+        label_key: "settings.hotkeys.action.terminal_paste",
+        tab_index: None,
+        default_keys: &["Ctrl+Shift+V"],
+    },
+    HotkeyActionSpec {
+        action: "session.retry",
+        label_key: "settings.hotkeys.action.session_retry",
+        tab_index: None,
+        default_keys: &["Ctrl+R"],
+    },
+    HotkeyActionSpec {
+        action: "ui.cancel",
+        label_key: "settings.hotkeys.action.cancel",
+        tab_index: None,
+        default_keys: &["Esc"],
+    },
+    HotkeyActionSpec {
+        action: "picker.next",
+        label_key: "settings.hotkeys.action.picker_next",
+        tab_index: None,
+        default_keys: &["Down"],
+    },
+    HotkeyActionSpec {
+        action: "picker.previous",
+        label_key: "settings.hotkeys.action.picker_previous",
+        tab_index: None,
+        default_keys: &["Up"],
+    },
+    HotkeyActionSpec {
+        action: "picker.confirm",
+        label_key: "settings.hotkeys.action.picker_confirm",
+        tab_index: None,
+        default_keys: &["Enter"],
+    },
+    HotkeyActionSpec {
+        action: "command.history_prev",
+        label_key: "settings.hotkeys.action.history_prev",
+        tab_index: None,
+        default_keys: &["Up"],
+    },
+    HotkeyActionSpec {
+        action: "command.history_next",
+        label_key: "settings.hotkeys.action.history_next",
+        tab_index: None,
+        default_keys: &["Down"],
+    },
+    HotkeyActionSpec {
+        action: "quick_command.save",
+        label_key: "settings.hotkeys.action.quick_command_save",
+        tab_index: None,
+        default_keys: &["Ctrl+Shift+S"],
+    },
+];
+
+pub fn hotkey_action_label(spec: &HotkeyActionSpec) -> String {
+    match spec.tab_index {
+        Some(index) => crate::i18n::t_args(spec.label_key, &[("index", index.to_string())]),
+        None => crate::i18n::t(spec.label_key),
+    }
+}
+
+/// Keys configured for `action` in `keymap.bindings`.
+pub fn bindings_for_action<'a>(bindings: &'a [(String, String)], action: &str) -> Vec<&'a str> {
+    bindings
+        .iter()
+        .filter(|(a, _)| a == action)
+        .map(|(_, keys)| keys.as_str())
+        .collect()
+}
+
+/// True when `combo` is already bound (to any action) in `bindings`.
+pub fn combo_in_use(bindings: &[(String, String)], combo: &str) -> bool {
+    let Some(target) = parse_key_combo(combo) else {
+        return false;
+    };
+    bindings.iter().any(|(_, keys)| {
+        parse_key_combo(keys)
+            .map(|existing| existing == target)
+            .unwrap_or(false)
+    })
+}
+
+/// Remove one binding entry (first exact match of action + keys).
+pub fn remove_binding(bindings: &mut Vec<(String, String)>, action: &str, keys: &str) -> bool {
+    if let Some(idx) = bindings
+        .iter()
+        .position(|(a, k)| a == action && k == keys)
+    {
+        bindings.remove(idx);
+        true
+    } else {
+        false
+    }
+}
+
+/// Format a captured keystroke as a `keymap.bindings[].keys` string.
+/// Bare modifier keys and unnamed keys return `None`.
+pub fn format_hotkey_combo(
+    key: &str,
+    key_char: Option<&str>,
+    mods: ModifierState,
+) -> Option<String> {
+    let lower = key.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || matches!(
+            lower.as_str(),
+            "control"
+                | "ctrl"
+                | "shift"
+                | "alt"
+                | "option"
+                | "opt"
+                | "platform"
+                | "super"
+                | "meta"
+                | "cmd"
+                | "command"
+                | "win"
+                | "fn"
+        )
+    {
+        return None;
+    }
+    let token = match lower.as_str() {
+        "enter" | "return" => "Enter".to_string(),
+        "tab" => "Tab".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "delete" | "del" => "Delete".to_string(),
+        "insert" | "ins" => "Insert".to_string(),
+        "escape" | "esc" => "Escape".to_string(),
+        "up" | "arrowup" => "Up".to_string(),
+        "down" | "arrowdown" => "Down".to_string(),
+        "left" | "arrowleft" => "Left".to_string(),
+        "right" | "arrowright" => "Right".to_string(),
+        "home" => "Home".to_string(),
+        "end" => "End".to_string(),
+        "pageup" => "PageUp".to_string(),
+        "pagedown" => "PageDown".to_string(),
+        "space" | "spacebar" => "Space".to_string(),
+        other if other.starts_with('f') => {
+            let rest = &other[1..];
+            let n: u8 = rest.parse().ok()?;
+            if (1..=20).contains(&n) {
+                format!("F{n}")
+            } else {
+                return None;
+            }
+        }
+        _ => {
+            let single = |text: &str| {
+                let mut chars = text.chars();
+                let ch = chars.next()?;
+                chars.next().is_none().then_some(ch)
+            };
+            let ch = single(key).or_else(|| key_char.and_then(single))?;
+            if ch == ' ' {
+                "Space".to_string()
+            } else if ch.is_ascii_alphabetic() {
+                ch.to_ascii_uppercase().to_string()
+            } else {
+                ch.to_string()
+            }
+        }
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    if mods.ctrl {
+        parts.push("Ctrl");
+    }
+    if mods.alt {
+        parts.push("Alt");
+    }
+    if mods.shift {
+        parts.push("Shift");
+    }
+    if mods.platform {
+        parts.push("Super");
+    }
+    parts.push(&token);
+    let combo = parts.join("+");
+    parse_key_combo(&combo).map(|_| combo)
+}
+
+/// Split comma/newline separated list text into trimmed non-empty entries.
+pub fn text_to_list(text: &str) -> Vec<String> {
+    text.split(|c| matches!(c, ',' | '\n' | '，'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn list_to_text(items: &[String]) -> String {
+    items.join(", ")
+}
+
+/// Minimal YAML syntax check for the raw config-file editor: must be a mapping.
+pub fn config_text_is_valid(text: &str) -> bool {
+    serde_yaml::from_str::<Value>(text)
+        .map(|value| value.is_mapping())
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GLOBAL: &str = r#"# header doc
+schema_version: 1
+id: global
+kind: global
+# keep this comment
+app:
+  locale: zh-CN
+  theme: graphite-dark # theme comment
+  font:
+    ui: Inter
+    mono: Cascadia Code
+    cjk_fallback:
+      - Microsoft YaHei
+    ui_size: 14
+    mono_size: 15
+    line_height: 1.4
+    ligatures: true
+workspace:
+  restore_layout: true
+  sidebar_width: 240
+keymap:
+  preset: default
+  bindings:
+    - action: profile.open
+      keys: Ctrl+Shift+O
+    - action: terminal.copy
+      keys: Alt+C
+# logging comment
+logging:
+  level: info
+"#;
+
+    #[test]
+    fn parses_extra_settings_with_defaults() {
+        let extra = parse_extra_settings(GLOBAL);
+        assert_eq!(extra.theme_light, None);
+        assert_eq!(extra.theme_mode, ThemeModePref::Unset);
+        assert!(!extra.reduce_motion);
+        assert_eq!(extra.density, UiDensity::Compact);
+        assert_eq!(extra.terminal, TerminalUiSettings::default());
+        assert!(!extra.terminal.copy_on_select);
+        assert_eq!(extra.terminal.right_click, RightClickMode::Menu);
+        assert!(extra.terminal.scroll_on_input);
+
+        let rich = r#"
+app:
+  theme: graphite-dark
+  theme_light: paper-light
+  theme_mode: auto
+  reduce_motion: true
+  density: comfortable
+terminal:
+  copy_on_select: true
+  right_click: clipboard
+  paste_on_middle_click: true
+  scroll_on_input: false
+"#;
+        let extra = parse_extra_settings(rich);
+        assert_eq!(extra.theme_light.as_deref(), Some("paper-light"));
+        assert_eq!(extra.theme_mode, ThemeModePref::Auto);
+        assert!(extra.reduce_motion);
+        assert_eq!(extra.density, UiDensity::Comfortable);
+        assert!(extra.terminal.copy_on_select);
+        assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
+        assert!(extra.terminal.paste_on_middle_click);
+        assert!(!extra.terminal.scroll_on_input);
+
+        assert_eq!(parse_extra_settings(": not yaml : ["), ExtraSettings::default());
+        // Unknown/invalid values fall back to defaults.
+        let invalid = "app:\n  density: huge\n  theme_mode: sideways\n";
+        let extra = parse_extra_settings(invalid);
+        assert_eq!(extra.theme_mode, ThemeModePref::Unset);
+        assert_eq!(extra.density, UiDensity::Compact);
+    }
+
+    #[test]
+    fn patch_yaml_path_updates_existing_value_and_keeps_comments() {
+        let patched = patch_app_locale(GLOBAL, Some("en-US"));
+        assert!(patched.contains("# header doc"));
+        assert!(patched.contains("# keep this comment"));
+        assert!(patched.contains("# theme comment"));
+        assert!(patched.contains("  locale: en-US"));
+        assert!(patched.contains("# logging comment"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["locale"].as_str(), Some("en-US"));
+
+        // Inline comments survive value replacement.
+        let patched = patch_app_theme(GLOBAL, "paper-light");
+        assert!(patched.contains("theme: paper-light # theme comment"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["theme"].as_str(), Some("paper-light"));
+    }
+
+    #[test]
+    fn patch_yaml_path_creates_missing_nested_blocks_and_lists() {
+        let patched = patch_font_mono(GLOBAL, "JetBrains Mono");
+        assert!(patched.contains("    mono: JetBrains Mono"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["font"]["mono"].as_str(), Some("JetBrains Mono"));
+        assert_eq!(parsed["app"]["font"]["ui"].as_str(), Some("Inter"));
+
+        let patched = patch_font_ligatures("id: global\nkind: global\n", false);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["font"]["ligatures"].as_bool(), Some(false));
+
+        // Replaces an existing block sequence with an inline list.
+        let patched = patch_font_cjk_fallback(GLOBAL, &["PingFang SC".into(), "Noto Sans CJK SC".into()]);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["font"]["cjk_fallback"][0].as_str(), Some("PingFang SC"));
+        assert_eq!(parsed["app"]["font"]["cjk_fallback"][1].as_str(), Some("Noto Sans CJK SC"));
+        assert!(!patched.contains("- Microsoft YaHei"));
+        assert!(patched.contains("workspace:"));
+
+        // Block sequences with comments/blanks between items are fully replaced.
+        let commented = "app:\n  font:\n    cjk_fallback:\n      # item comment\n      - A\n\n      - B\n\nother:\n  x: 1\n";
+        let patched = patch_font_cjk_fallback(commented, &["C".into()]);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["font"]["cjk_fallback"][0].as_str(), Some("C"));
+        assert_eq!(parsed["other"]["x"].as_u64(), Some(1));
+        assert!(!patched.contains("- A"));
+
+        // Null expresses "reset to default" for optional keys.
+        let patched = patch_app_locale(GLOBAL, None);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert!(parsed["app"]["locale"].is_null());
+        assert_eq!(parsed["app"]["theme"].as_str(), Some("graphite-dark"));
+    }
+
+    #[test]
+    fn patch_yaml_path_handles_flow_mapping_header_and_list_insert_inside_block() {
+        let yaml = "app:\n  font: {} # inline\nother:\n  x: 1\n";
+        let patched = patch_font_mono_size(yaml, 16.0);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["font"]["mono_size"].as_f64(), Some(16.0));
+        assert_eq!(parsed["other"]["x"].as_u64(), Some(1));
+        assert!(patched.contains("# inline"));
+        assert!(patched.contains("other:\n  x: 1"));
+
+        // Insertion stays before a following top-level section comment.
+        let yaml = "terminal:\n  copy_on_select: false # c\n\n# next section\nworkspace:\n  restore_layout: true\n";
+        let patched = patch_terminal_right_click(yaml, RightClickMode::Paste);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["terminal"]["right_click"].as_str(), Some("paste"));
+        let comment_idx = patched.find("# next section").unwrap();
+        let inserted_idx = patched.find("right_click").unwrap();
+        assert!(inserted_idx < comment_idx, "{patched}");
+        assert!(patched.contains("copy_on_select: false # c"));
+    }
+
+    #[test]
+    fn typed_patches_round_trip_extra_settings() {
+        let mut yaml = GLOBAL.to_string();
+        yaml = patch_app_theme_light(&yaml, "paper-light");
+        yaml = patch_app_theme_mode(&yaml, ThemeModePref::Auto);
+        yaml = patch_app_reduce_motion(&yaml, true);
+        yaml = patch_app_density(&yaml, UiDensity::Cozy);
+        yaml = patch_font_mono(&yaml, "Consolas");
+        yaml = patch_font_mono_size(&yaml, 16.0);
+        yaml = patch_font_line_height(&yaml, 1.25);
+        yaml = patch_font_ligatures(&yaml, false);
+        yaml = patch_font_cjk_fallback(&yaml, &["Microsoft YaHei".into()]);
+        yaml = patch_font_ui(&yaml, "Segoe UI");
+        yaml = patch_font_ui_size(&yaml, 15.0);
+        yaml = patch_workspace_restore_layout(&yaml, false);
+        yaml = patch_terminal_copy_on_select(&yaml, true);
+        yaml = patch_terminal_right_click(&yaml, RightClickMode::Clipboard);
+        yaml = patch_terminal_paste_on_middle_click(&yaml, true);
+        yaml = patch_terminal_scroll_on_input(&yaml, false);
+        let parsed: Value = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(parsed["app"]["theme_light"].as_str(), Some("paper-light"));
+        assert_eq!(parsed["app"]["theme_mode"].as_str(), Some("auto"));
+        assert_eq!(parsed["app"]["reduce_motion"].as_bool(), Some(true));
+        assert_eq!(parsed["app"]["density"].as_str(), Some("cozy"));
+        assert_eq!(parsed["app"]["font"]["mono"].as_str(), Some("Consolas"));
+        assert_eq!(parsed["app"]["font"]["mono_size"].as_f64(), Some(16.0));
+        assert_eq!(parsed["app"]["font"]["line_height"].as_f64(), Some(1.25));
+        assert_eq!(parsed["app"]["font"]["ligatures"].as_bool(), Some(false));
+        assert_eq!(parsed["app"]["font"]["ui"].as_str(), Some("Segoe UI"));
+        assert_eq!(parsed["app"]["font"]["ui_size"].as_f64(), Some(15.0));
+        assert_eq!(parsed["workspace"]["restore_layout"].as_bool(), Some(false));
+        assert_eq!(parsed["terminal"]["copy_on_select"].as_bool(), Some(true));
+        assert_eq!(parsed["terminal"]["right_click"].as_str(), Some("clipboard"));
+        assert_eq!(parsed["terminal"]["paste_on_middle_click"].as_bool(), Some(true));
+        assert_eq!(parsed["terminal"]["scroll_on_input"].as_bool(), Some(false));
+        assert_eq!(parse_extra_settings(&yaml).theme_mode, ThemeModePref::Auto);
+        assert!(yaml.contains("# header doc"));
+        assert!(yaml.contains("# logging comment"));
+        // Other sections remain untouched.
+        assert_eq!(parsed["keymap"]["bindings"][0]["action"].as_str(), Some("profile.open"));
+        assert_eq!(parsed["logging"]["level"].as_str(), Some("info"));
+    }
+
+    #[test]
+    fn keymap_bindings_patch_preserves_comments_and_preset() {
+        let bindings = vec![
+            ("profile.open".to_string(), "Ctrl+Shift+O".to_string()),
+            ("terminal.copy".to_string(), "Alt+C".to_string()),
+            ("terminal.paste".to_string(), "Ctrl+Shift+V".to_string()),
+        ];
+        let patched = patch_keymap_bindings(GLOBAL, &bindings);
+        assert!(patched.contains("# header doc"));
+        assert!(patched.contains("# logging comment"));
+        assert!(patched.contains("  preset: default"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        let arr = parsed["keymap"]["bindings"].as_sequence().unwrap();
+        assert_eq!(arr.len(), 3);
+        assert_eq!(arr[2]["action"].as_str(), Some("terminal.paste"));
+        assert_eq!(arr[2]["keys"].as_str(), Some("Ctrl+Shift+V"));
+        assert_eq!(parsed["logging"]["level"].as_str(), Some("info"));
+        // Round-trip stable.
+        assert_eq!(patch_keymap_bindings(&patched, &bindings), patched);
+
+        // Removal: remaining entry list shrinks.
+        let fewer = vec![("profile.open".to_string(), "Ctrl+Shift+O".to_string())];
+        let patched = patch_keymap_bindings(&patched, &fewer);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["keymap"]["bindings"].as_sequence().unwrap().len(), 1);
+
+        // Empty list keeps keymap and clears bindings.
+        let patched = patch_keymap_bindings(&patched, &[]);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert!(parsed["keymap"]["bindings"].as_sequence().unwrap().is_empty());
+        assert_eq!(parsed["keymap"]["preset"].as_str(), Some("default"));
+    }
+
+    #[test]
+    fn keymap_bindings_patch_handles_missing_or_flow_style() {
+        let base = "id: global\nkind: global\n";
+        let bindings = vec![("profile.open".to_string(), "Ctrl+Shift+P".to_string())];
+        let patched = patch_keymap_bindings(base, &bindings);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["keymap"]["bindings"][0]["action"].as_str(), Some("profile.open"));
+        // Empty bindings on a file without keymap stays untouched.
+        assert_eq!(patch_keymap_bindings(base, &[]), base);
+
+        let no_bindings = "keymap:\n  preset: default\nlogging:\n  level: info\n";
+        let patched = patch_keymap_bindings(no_bindings, &bindings);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["keymap"]["preset"].as_str(), Some("default"));
+        assert_eq!(parsed["keymap"]["bindings"][0]["keys"].as_str(), Some("Ctrl+Shift+P"));
+        assert!(patched.contains("logging:\n  level: info"));
+
+        let flow = "keymap:\n  preset: default\n  bindings: [{action: profile.open, keys: Ctrl+P}]\n";
+        let patched = patch_keymap_bindings(flow, &bindings);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        let arr = parsed["keymap"]["bindings"].as_sequence().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["keys"].as_str(), Some("Ctrl+Shift+P"));
+    }
+
+    #[test]
+    fn hotkey_formatting_and_duplicate_detection() {
+        let ctrl_shift = ModifierState { ctrl: true, alt: false, shift: true, platform: false };
+        assert_eq!(
+            format_hotkey_combo("p", Some("P"), ctrl_shift).as_deref(),
+            Some("Ctrl+Shift+P")
+        );
+        assert_eq!(
+            format_hotkey_combo("f11", None, ModifierState::default()).as_deref(),
+            Some("F11")
+        );
+        assert_eq!(
+            format_hotkey_combo("arrowup", None, ModifierState { alt: true, ..Default::default() }).as_deref(),
+            Some("Alt+Up")
+        );
+        assert_eq!(
+            format_hotkey_combo("=", Some("="), ModifierState { ctrl: true, ..Default::default() }).as_deref(),
+            Some("Ctrl+=")
+        );
+        // Bare modifiers and unknown keys are ignored.
+        assert!(format_hotkey_combo("control", None, ModifierState { ctrl: true, ..Default::default() }).is_none());
+        assert!(format_hotkey_combo("shift", None, ctrl_shift).is_none());
+        assert!(format_hotkey_combo("madeupkey", None, ModifierState::default()).is_none());
+
+        let bindings = vec![("terminal.copy".to_string(), "Ctrl+Shift+C".to_string())];
+        assert!(combo_in_use(&bindings, "shift+ctrl+c"));
+        assert!(!combo_in_use(&bindings, "Alt+C"));
+        assert_eq!(bindings_for_action(&bindings, "terminal.copy"), vec!["Ctrl+Shift+C"]);
+        let mut bindings = bindings;
+        assert!(remove_binding(&mut bindings, "terminal.copy", "Ctrl+Shift+C"));
+        assert!(!remove_binding(&mut bindings, "terminal.copy", "Ctrl+Shift+C"));
+        assert!(bindings.is_empty());
+    }
+
+    #[test]
+    fn hotkey_action_table_matches_gui_supported_actions() {
+        for spec in HOTKEY_ACTIONS {
+            // Every listed action must round-trip through the GUI keymap and be
+            // declared in the Core-validated canonical action list.
+            assert!(parse_key_combo(spec.default_keys[0]).is_some(), "{}", spec.action);
+            assert!(!spec.action.is_empty());
+            assert!(
+                dotterm_profile::KEYMAP_ACTIONS.contains(&spec.action),
+                "action not accepted by Core: {}",
+                spec.action
+            );
+        }
+        assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "profile.open"));
+        assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "terminal.copy"));
+        assert!(!HOTKEY_ACTIONS.iter().any(|s| s.action == "editor.format"));
+        assert!(!dotterm_profile::KEYMAP_ACTIONS.contains(&"editor.format"));
+    }
+
+    #[test]
+    fn parses_mcp_settings_with_defaults_and_values() {
+        let defaults = parse_mcp_settings(GLOBAL);
+        assert_eq!(defaults, McpSettingsData::default());
+        assert!(defaults.enabled);
+        assert!(defaults.stdio);
+        assert!(!defaults.streamable_http);
+        assert_eq!(defaults.bind, DEFAULT_MCP_BIND);
+        assert!(defaults.access.allow.is_empty());
+        assert_eq!(defaults.limits.max_body_bytes, DEFAULT_MCP_MAX_BODY_BYTES);
+
+        let yaml = r#"
+mcp_server:
+  enabled: true
+  transports: [stdio, streamable-http]
+  http:
+    auto_start: true
+    bind: 127.0.0.1:8788
+    allow_non_loopback: false
+    auth:
+      token_secret: secret://mcp/server/token
+    access:
+      allow: [127.0.0.1/32]
+      deny: [192.168.1.50/32]
+      allowed_hosts: [127.0.0.1, localhost]
+      allowed_origins: ["http://localhost:3000"]
+      trusted_proxies: [10.0.0.1]
+    limits:
+      max_body_bytes: 4096
+      max_concurrent_requests: 8
+      request_timeout_ms: 5000
+      rate_limit_per_minute: 60
+  permissions:
+    default: deny
+    tools:
+      allow: [session_open]
+      deny: [profile_save]
+"#;
+        let data = parse_mcp_settings(yaml);
+        assert!(data.enabled);
+        assert!(data.stdio && data.streamable_http);
+        assert!(data.auto_start);
+        assert_eq!(data.bind, "127.0.0.1:8788");
+        assert_eq!(data.token_secret.as_deref(), Some("secret://mcp/server/token"));
+        assert_eq!(data.access.allow, vec!["127.0.0.1/32"]);
+        assert_eq!(data.access.deny, vec!["192.168.1.50/32"]);
+        assert_eq!(data.access.allowed_hosts, vec!["127.0.0.1", "localhost"]);
+        assert_eq!(data.access.allowed_origins, vec!["http://localhost:3000"]);
+        assert_eq!(data.access.trusted_proxies, vec!["10.0.0.1"]);
+        assert_eq!(data.limits.max_body_bytes, 4096);
+        assert_eq!(data.limits.max_concurrent_requests, 8);
+        assert_eq!(data.limits.request_timeout_ms, 5000);
+        assert_eq!(data.limits.rate_limit_per_minute, 60);
+        assert!(data.permissions.default_deny);
+        assert_eq!(data.permissions.tools_allow, vec!["session_open"]);
+        assert_eq!(data.permissions.tools_deny, vec!["profile_save"]);
+
+        // Missing transports defaults to stdio only.
+        let data = parse_mcp_settings("mcp_server:\n  enabled: false\n");
+        assert!(!data.enabled);
+        assert!(data.stdio && !data.streamable_http);
+    }
+
+    #[test]
+    fn mcp_form_round_trips_and_validates() {
+        let data = parse_mcp_settings(
+            "mcp_server:\n  transports: [streamable-http]\n  http:\n    auth:\n      token_secret: secret://mcp/server/token\n",
+        );
+        let form = McpForm::from_data(&data);
+        let parsed = parse_mcp_form(&form).expect("valid form");
+        assert_eq!(parsed, data);
+
+        // Missing token for HTTP transport.
+        let mut bad = McpForm::default();
+        bad.stdio = false;
+        bad.streamable_http = true;
+        let issues = parse_mcp_form(&bad).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "http_token_required"), "{issues:?}");
+
+        // Plaintext token is rejected (never stored).
+        let mut plaintext = McpForm::default();
+        plaintext.streamable_http = true;
+        plaintext.token_secret = "hunter2".into();
+        let issues = parse_mcp_form(&plaintext).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "invalid_secret_ref"), "{issues:?}");
+
+        // No transport selected.
+        let mut none = McpForm::default();
+        none.stdio = false;
+        let issues = parse_mcp_form(&none).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "transport_required"), "{issues:?}");
+
+        // Limits range + invalid bind + invalid access lists.
+        let mut invalid = McpForm::default();
+        invalid.bind = "not-an-addr".into();
+        invalid.max_body_bytes = "10".into();
+        invalid.max_concurrent_requests = "0".into();
+        invalid.request_timeout_ms = "500".into();
+        invalid.rate_limit_per_minute = "60001".into();
+        invalid.access_allow = "999.1.1.1/99".into();
+        invalid.allowed_hosts = "http://bad host".into();
+        invalid.allowed_origins = "ftp://example.com".into();
+        let issues = parse_mcp_form(&invalid).unwrap_err();
+        for code in [
+            "invalid_bind",
+            "out_of_range",
+            "invalid_access_rule",
+        ] {
+            assert!(issues.iter().any(|i| i.code == code), "missing {code}: {issues:?}");
+        }
+        // Non-numeric limits surface a clear invalid_number issue.
+        let mut non_number = McpForm::default();
+        non_number.max_body_bytes = "two".into();
+        let issues = parse_mcp_form(&non_number).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "invalid_number"), "{issues:?}");
+
+        // auto_start requires enabled + streamable-http + valid token.
+        let mut auto = McpForm::default();
+        auto.auto_start = true;
+        let issues = parse_mcp_form(&auto).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "auto_start_requires_transport"), "{issues:?}");
+        assert!(issues.iter().any(|i| i.code == "auto_start_requires_token"), "{issues:?}");
+
+        // Non-loopback bind requires explicit opt-in and token.
+        let mut public = McpForm::default();
+        public.bind = "0.0.0.0:8787".into();
+        let issues = parse_mcp_form(&public).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "non_loopback"), "{issues:?}");
+        public.allow_non_loopback = true;
+        public.streamable_http = true;
+        public.token_secret = "secret://mcp/server/token".into();
+        assert!(parse_mcp_form(&public).is_ok());
+    }
+
+    #[test]
+    fn patch_mcp_settings_preserves_comments_and_round_trips() {
+        let base = r#"# global doc
+schema_version: 1
+id: global
+kind: global
+app:
+  theme: graphite-dark # keep theme
+# mcp comment
+mcp_server:
+  enabled: false # keep enabled comment
+  transports: [stdio]
+  http:
+    bind: 127.0.0.1:8787
+# trailing comment
+logging:
+  level: info
+"#;
+        let data = McpSettingsData {
+            enabled: true,
+            stdio: true,
+            streamable_http: true,
+            auto_start: false,
+            bind: "127.0.0.1:8788".into(),
+            allow_non_loopback: false,
+            token_secret: Some("secret://mcp/server/token".into()),
+            access: McpAccessData {
+                allow: vec!["127.0.0.1/32".into(), "10.0.0.0/8".into()],
+                deny: vec!["192.168.1.5/32".into()],
+                allowed_hosts: vec!["localhost".into()],
+                allowed_origins: vec!["http://localhost:3000".into()],
+                trusted_proxies: vec![],
+            },
+            limits: McpLimitsData {
+                max_body_bytes: 4096,
+                max_concurrent_requests: 8,
+                request_timeout_ms: 5000,
+                rate_limit_per_minute: 60,
+            },
+            permissions: McpPermissionsData {
+                default_deny: true,
+                tools_allow: vec!["session_open".into()],
+                tools_deny: vec!["profile_save".into()],
+            },
+        };
+        let patched = patch_mcp_settings(base, &data);
+        for comment in [
+            "# global doc",
+            "# keep theme",
+            "# mcp comment",
+            "# keep enabled comment",
+            "# trailing comment",
+        ] {
+            assert!(patched.contains(comment), "missing {comment}:\n{patched}");
+        }
+        assert!(patched.contains("enabled: true # keep enabled comment"), "{patched}");
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["mcp_server"]["transports"][0].as_str(), Some("stdio"));
+        assert_eq!(parsed["mcp_server"]["transports"][1].as_str(), Some("streamable-http"));
+        assert_eq!(parsed["mcp_server"]["http"]["bind"].as_str(), Some("127.0.0.1:8788"));
+        assert_eq!(
+            parsed["mcp_server"]["http"]["auth"]["token_secret"].as_str(),
+            Some("secret://mcp/server/token")
+        );
+        assert_eq!(parsed["mcp_server"]["http"]["access"]["allow"][1].as_str(), Some("10.0.0.0/8"));
+        assert_eq!(parsed["mcp_server"]["http"]["limits"]["max_body_bytes"].as_u64(), Some(4096));
+        assert_eq!(parsed["mcp_server"]["permissions"]["default"].as_str(), Some("deny"));
+        assert_eq!(parsed["mcp_server"]["permissions"]["tools"]["allow"][0].as_str(), Some("session_open"));
+        // Unrelated sections untouched.
+        assert_eq!(parsed["app"]["theme"].as_str(), Some("graphite-dark"));
+        assert_eq!(parsed["logging"]["level"].as_str(), Some("info"));
+        assert!(patched.contains("theme: graphite-dark # keep theme"));
+        // Parsed back into the same data.
+        assert_eq!(parse_mcp_settings(&patched), data);
+
+        // Clearing token_secret writes null (never a plaintext value).
+        let mut cleared = data.clone();
+        cleared.token_secret = None;
+        cleared.streamable_http = false;
+        cleared.auto_start = false;
+        let patched = patch_mcp_settings(&patched, &cleared);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert!(parsed["mcp_server"]["http"]["auth"]["token_secret"].is_null());
+        assert_eq!(parse_mcp_settings(&patched).token_secret, None);
+    }
+
+    #[test]
+    fn patch_mcp_settings_creates_section_when_absent() {
+        let base = "schema_version: 1\nid: global\nkind: global\n# mcp example\n# mcp_server:\n#   enabled: true\n";
+        let data = McpSettingsData::default();
+        let patched = patch_mcp_settings(base, &data);
+        assert!(patched.contains("# mcp example"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["mcp_server"]["enabled"].as_bool(), Some(true));
+        assert_eq!(parsed["mcp_server"]["transports"][0].as_str(), Some("stdio"));
+        assert_eq!(parsed["mcp_server"]["http"]["bind"].as_str(), Some(DEFAULT_MCP_BIND));
+        assert_eq!(parse_mcp_settings(&patched), data);
+    }
+
+    #[test]
+    fn list_text_and_config_validation_helpers() {
+        assert_eq!(
+            text_to_list(" a, b\nc，d ,, "),
+            vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()]
+        );
+        assert_eq!(list_to_text(&["a".into(), "b".into()]), "a, b");
+        assert!(config_text_is_valid("id: global\nkind: global\n"));
+        assert!(!config_text_is_valid("id: [unclosed\n"));
+        assert!(!config_text_is_valid("- just\n- a list\n"));
+        assert!(is_valid_secret_ref("secret://mcp/server/token"));
+        assert!(!is_valid_secret_ref("secret://mcp/server"));
+        assert!(!is_valid_secret_ref("plaintext"));
+        assert!(parse_ip_cidr("10.0.0.0/8").is_some());
+        assert!(parse_ip_cidr("::1/128").is_some());
+        assert!(parse_ip_cidr("10.0.0.0/33").is_none());
+        assert!(parse_ip_cidr("nope").is_none());
+        assert!(is_valid_host_entry("localhost"));
+        assert!(is_valid_host_entry("127.0.0.1:8787"));
+        assert!(is_valid_host_entry("[::1]:8080"));
+        assert!(!is_valid_host_entry("::1"));
+        assert!(is_valid_origin_entry("http://localhost:3000"));
+        assert!(is_valid_origin_entry("https://example.com/"));
+        assert!(!is_valid_origin_entry("http://localhost:3000/path"));
+        assert!(!is_valid_origin_entry("ftp://example.com"));
+    }
+}

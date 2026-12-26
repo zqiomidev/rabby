@@ -253,9 +253,22 @@ mod tests {
 
     /// Serialize tests that mutate the global rust-i18n locale.
     fn locale_guard() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
+        super::LOCALE_TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+#[cfg(test)]
+static LOCALE_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// Shared test-only guard so tests asserting translations are not affected by
+/// the locale-switching tests running concurrently.
+#[cfg(test)]
+pub(crate) fn test_locale_guard() -> std::sync::MutexGuard<'static, ()> {
+    LOCALE_TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

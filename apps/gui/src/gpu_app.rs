@@ -10,6 +10,8 @@ mod main_panel;
 mod picker;
 mod plugin_actions;
 mod profile_icons;
+mod settings;
+mod settings_view;
 mod status_bar;
 mod term_menu;
 mod topbar;
@@ -68,6 +70,10 @@ use crate::workspace_config::{
     parse_global_highlights, parse_global_settings, patch_global_theme, patch_global_workspace,
     Appearance, GuiSettings,
 };
+use crate::settings_config::{
+    parse_extra_settings, ExtraSettings, RightClickMode, TerminalUiSettings, ThemeModePref,
+    UiDensity,
+};
 
 /// Internal helper used by the quick-command dialog to derive command ids.
 fn command_id_from_draft_hint(draft: &str) -> String {
@@ -88,7 +94,9 @@ pub(super) enum Pending {
     Profiles,
     Sessions,
     GlobalRead,
-    GlobalSave { content: String, layout: WorkspaceLayout, theme: String },
+    GlobalSave { content: String, layout: WorkspaceLayout, theme: String, settings_seq: u64 },
+    GlobalCreate { content: String, layout: WorkspaceLayout, theme: String, settings_seq: u64 },
+    SettingsValidate,
     ThemeDoc { id: String },
     SessionOpen { profile_id: String },
     SessionClose { session_id: String },
@@ -241,6 +249,20 @@ pub struct GuiApp {
     pub(super) theme_id: String,
     pub(super) theme: ResolvedTheme,
     pub(super) settings: GuiSettings,
+    /// Settings UI state (Tabby-style full settings surface).
+    pub(in crate::gpu_app) settings_ui: settings::SettingsUi,
+    /// Light-mode theme id (`app.theme_light`) and colour scheme mode
+    /// (`app.theme_mode`), consumed by `resolve_base_theme_id`.
+    pub(super) theme_light: Option<String>,
+    pub(super) theme_mode: ThemeModePref,
+    /// Whether the OS currently reports a dark appearance (`auto` mode).
+    pub(super) system_dark: bool,
+    /// `app.reduce_motion` (inverse of the "enable animations" toggle).
+    pub(super) reduce_motion: bool,
+    /// `app.density` (UI spacing preset).
+    pub(super) density: UiDensity,
+    /// GUI-consumed `terminal.*` defaults (copy on select, right click, ...).
+    pub(super) terminal_ui: TerminalUiSettings,
     /// Profile-driven keymap overrides (`global.yaml` `keymap.bindings`).
     pub(super) keymap_bindings: KeymapBindings,
     pub(super) settings_loaded: bool,
@@ -360,6 +382,13 @@ impl GuiApp {
             theme_id: "graphite-dark".into(),
             theme,
             settings: GuiSettings::default(),
+            settings_ui: settings::SettingsUi::new(),
+            theme_light: None,
+            theme_mode: ThemeModePref::Unset,
+            system_dark: true,
+            reduce_motion: false,
+            density: UiDensity::Compact,
+            terminal_ui: TerminalUiSettings::default(),
             keymap_bindings: KeymapBindings::default(),
             settings_loaded: false,
             global_doc: None,
@@ -486,6 +515,23 @@ impl GuiApp {
         app.quick_name_input = Some(quick_name_input);
         app.quick_command_input = Some(quick_command_input);
         app.pending_focus = Some(FocusTarget::Terminal);
+        app.system_dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
+        app.init_settings_inputs(window, cx);
+        app.subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
+            let dark = matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            );
+            if this.system_dark != dark {
+                this.system_dark = dark;
+                this.theme_id.clear();
+                this.refresh_theme(cx);
+                cx.notify();
+            }
+        }));
         app.ensure_stats_timer(cx);
 
         if let Some(mut rx) = app.ipc.take_event_receiver() {
@@ -740,6 +786,34 @@ impl GuiApp {
             terminal_focused: self.terminal_focused(window, cx),
         };
 
+        // Settings UI owns the keyboard while open: hotkey capture consumes
+        // raw keystrokes; Esc closes the dropdown / settings; Ctrl+W returns to
+        // the terminal; everything else is left to the focused settings input.
+        if self.settings_ui.open {
+            if self.settings_ui.hotkey_capture.is_some() {
+                self.handle_hotkey_capture(event, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if key == "escape" && self.settings_ui.dropdown.is_some() {
+                self.settings_ui.dropdown = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if key == "escape" {
+                self.close_settings(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if (mods.ctrl || mods.platform) && !mods.shift && !mods.alt && key == "w" {
+                self.close_settings(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            return;
+        }
+
         // Quick-command add/edit dialog owns the keyboard while open.
         if self.quick_dialog.is_some() {
             if key == "escape" {
@@ -959,6 +1033,9 @@ impl GuiApp {
     }
 
     pub(super) fn open_profile_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_ui.open = false;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.hotkey_capture = None;
         self.rebuild_picker_items();
         self.picker.set_query("");
         self.picker.open();
@@ -1012,17 +1089,58 @@ impl GuiApp {
         if self.active_session_id().is_none() {
             return;
         }
-        // Right-click opens the terminal context menu without touching the
-        // existing selection (selection copy/paste keeps working unchanged).
         self.focus_terminal(window, cx);
-        self.term_menu = Some(TermContextMenu {
-            x: f32::from(event.position.x),
-            y: f32::from(event.position.y),
-        });
-        self.picker_menu = None;
-        self.bottom_menu_open = false;
+        match self.terminal_ui.right_click {
+            RightClickMode::Off => {
+                cx.stop_propagation();
+                return;
+            }
+            RightClickMode::Menu => {
+                // Right-click opens the terminal context menu without touching
+                // the existing selection (selection copy/paste keeps working).
+                self.term_menu = Some(TermContextMenu {
+                    x: f32::from(event.position.x),
+                    y: f32::from(event.position.y),
+                });
+                self.picker_menu = None;
+                self.bottom_menu_open = false;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            RightClickMode::Paste => {
+                self.paste_clipboard(cx);
+                cx.stop_propagation();
+                return;
+            }
+            RightClickMode::Clipboard => {
+                if self.copy_selection_silent(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                self.paste_clipboard(cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
+    }
+
+    /// Middle mouse button on the terminal surface: optional paste.
+    pub(super) fn on_terminal_middle_click(
+        &mut self,
+        _event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.terminal_ui.paste_on_middle_click {
+            return;
+        }
+        if self.active_session_id().is_none() {
+            return;
+        }
+        self.focus_terminal(window, cx);
+        self.paste_clipboard(cx);
         cx.stop_propagation();
-        cx.notify();
     }
 
     pub(super) fn on_terminal_mouse_down(
@@ -1101,12 +1219,18 @@ impl GuiApp {
         let Some(session_id) = self.active_session_id() else {
             return;
         };
+        let mut copy_on_select = false;
         if let Some(session) = self.sessions.get_mut(&session_id) {
             session.selecting = false;
             if session.selection.is_some_and(|s| s.is_empty()) {
                 session.selection = None;
                 cx.notify();
+            } else if session.selection.is_some() {
+                copy_on_select = true;
             }
+        }
+        if copy_on_select && self.terminal_ui.copy_on_select {
+            self.copy_selection_silent(cx);
         }
     }
 
@@ -1179,8 +1303,10 @@ impl GuiApp {
         if let Some(text) = ks.key_char.as_deref() {
             if text.chars().count() > 1 && !has_ctrl_alt {
                 let bytes = encode_paste(text, false);
-                if let Some(session) = self.sessions.get_mut(&session_id) {
-                    session.grid.scroll_to_bottom();
+                if self.terminal_ui.scroll_on_input {
+                    if let Some(session) = self.sessions.get_mut(&session_id) {
+                        session.grid.scroll_to_bottom();
+                    }
                 }
                 let rid = self.ipc.session_input(&session_id, Target::Active, &bytes);
                 self.track(rid, Pending::SessionInput { session_id });
@@ -1203,8 +1329,10 @@ impl GuiApp {
         if bytes.is_empty() {
             return;
         }
-        if let Some(session) = self.sessions.get_mut(&session_id) {
-            session.grid.scroll_to_bottom();
+        if self.terminal_ui.scroll_on_input {
+            if let Some(session) = self.sessions.get_mut(&session_id) {
+                session.grid.scroll_to_bottom();
+            }
         }
         let rid = self.ipc.session_input(&session_id, Target::Active, &bytes);
         self.track(rid, Pending::SessionInput { session_id });
@@ -1252,8 +1380,10 @@ impl GuiApp {
             self.notice_error(t("notices.core_offline_paste"), cx);
             return;
         }
-        if let Some(session) = self.sessions.get_mut(&session_id) {
-            session.grid.scroll_to_bottom();
+        if self.terminal_ui.scroll_on_input {
+            if let Some(session) = self.sessions.get_mut(&session_id) {
+                session.grid.scroll_to_bottom();
+            }
         }
         let bytes = encode_paste(&text, false);
         let rid = self.ipc.session_input(&session_id, Target::Active, &bytes);
@@ -1891,6 +2021,9 @@ impl GuiApp {
 
     pub(super) fn on_tab_click(&mut self, session_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.profile_picker_open = false;
+        self.settings_ui.open = false;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.hotkey_capture = None;
         self.picker_menu = None;
         self.overflow_open = false;
         self.term_menu = None;
@@ -1936,6 +2069,7 @@ impl GuiApp {
         if let Some(id) = session_ids.get(index) {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
+                self.settings_ui.open = false;
                 self.picker_menu = None;
                 if let Some(profile_id) = self.sessions.get(id).map(|s| s.info.profile_id.clone()) {
                     self.apply_meta_for_profile(&profile_id);
@@ -2447,10 +2581,35 @@ impl GuiApp {
     // ------------------------------------------------------------------
 
     fn resolve_base_theme_id(&self) -> String {
-        if self.theme_registry.get(&self.base_theme_id).is_some() {
-            self.base_theme_id.clone()
-        } else {
-            "graphite-dark".to_string()
+        let theme_exists = |id: &str| self.theme_registry.get(id).is_some();
+        let theme_mode = |id: &str| self.theme_registry.get(id).map(|def| def.mode);
+        let dark_theme = self
+            .settings
+            .theme
+            .clone()
+            .filter(|id| theme_exists(id) && theme_mode(id) == Some(dotterm_theme::ThemeMode::Dark))
+            .unwrap_or_else(|| "graphite-dark".to_string());
+        let light_theme = self
+            .theme_light
+            .clone()
+            .filter(|id| theme_exists(id) && theme_mode(id) == Some(dotterm_theme::ThemeMode::Light))
+            .unwrap_or_else(|| "paper-light".to_string());
+        match self.theme_mode {
+            ThemeModePref::Unset => self
+                .settings
+                .theme
+                .clone()
+                .filter(|id| theme_exists(id))
+                .unwrap_or_else(|| "graphite-dark".to_string()),
+            ThemeModePref::Dark => dark_theme,
+            ThemeModePref::Light => light_theme,
+            ThemeModePref::Auto => {
+                if self.system_dark {
+                    dark_theme
+                } else {
+                    light_theme
+                }
+            }
         }
     }
 
@@ -2485,7 +2644,10 @@ impl GuiApp {
     }
 
     pub(super) fn save_settings_now(&mut self, cx: &mut Context<Self>) {
-        if !self.settings_dirty || self.settings_save_in_flight {
+        if self.settings_save_in_flight {
+            return;
+        }
+        if !self.settings_dirty && self.settings_ui.desired_content.is_none() {
             return;
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
@@ -2494,25 +2656,32 @@ impl GuiApp {
         let Some(doc) = &self.global_doc else {
             return;
         };
-        let base_theme = self.resolve_base_theme_id();
-        let mut content = patch_global_workspace(&doc.content, &self.settings.layout);
-        content = patch_global_theme(&content, &base_theme);
-        if content == doc.content {
+        let base = self
+            .settings_ui
+            .desired_content
+            .clone()
+            .unwrap_or_else(|| doc.content.clone());
+        let mut content = patch_global_workspace(&base, &self.settings.layout);
+        // Theme choices are patched directly by the settings UI; only the
+        // legacy (theme_mode unset) path rewrites `app.theme` here.
+        if self.theme_mode == ThemeModePref::Unset {
+            let base_theme = self.resolve_base_theme_id();
+            content = patch_global_theme(&content, &base_theme);
+        }
+        if content == doc.content && self.settings_ui.desired_content.is_none() {
             self.settings_dirty = false;
+            self.settings_save_at = None;
+            self.settings_ui.save_status = settings::SaveStatus::Saved;
+            cx.notify();
             return;
         }
-        let revision = doc.revision;
-        let rid = self.ipc.profile_save("global", revision, &content);
-        self.settings_save_in_flight = true;
-        self.track(
-            rid,
-            Pending::GlobalSave {
-                content,
-                layout: self.settings.layout.clone(),
-                theme: base_theme,
-            },
-        );
-        cx.notify();
+        if self.settings_ui.desired_content.as_deref() != Some(content.as_str()) {
+            self.settings_ui.desired_content = Some(content);
+            self.settings_ui.save_seq = self.settings_ui.save_seq.wrapping_add(1);
+        }
+        self.settings_dirty = true;
+        self.settings_ui.save_status = settings::SaveStatus::Dirty;
+        self.flush_global_save(cx);
     }
 
     // ------------------------------------------------------------------
@@ -2695,13 +2864,18 @@ impl GuiApp {
             Response::Status { .. } => {}
             Response::Profiles(list) => self.handle_profiles(list, cx),
             Response::Profile(doc) => self.handle_profile_document(doc, pending, cx),
-            Response::Diagnostics(_diagnostics) => {}
+            Response::Diagnostics(diagnostics) => {
+                self.settings_ui.diagnostics = diagnostics;
+            }
             Response::Saved { revision } => self.handle_saved(pending, revision, cx),
             Response::Session(info) => {
                 let profile_id = info.profile_id.clone();
                 self.failed_open = None;
                 self.absorb_session(info, true, cx);
                 self.profile_picker_open = false;
+                self.settings_ui.open = false;
+                self.settings_ui.dropdown = None;
+                self.settings_ui.hotkey_capture = None;
                 self.picker_menu = None;
                 self.notice = None;
                 self.pending_focus = Some(FocusTarget::Terminal);
@@ -2774,7 +2948,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         match pending {
-            Pending::Ignore => {}
+            Pending::Ignore | Pending::SettingsValidate => {}
             // Plugin list is optional (older Core without plugin capability) and
             // must never surface an error notice in the terminal UI.
             Pending::PluginList => {}
@@ -2786,14 +2960,33 @@ impl GuiApp {
             }
             // Shared-memory attach failed: stay on JSON deltas silently.
             Pending::DataPlaneAttach { .. } => {}
-            Pending::GlobalSave { .. } => {
-                self.settings_save_in_flight = false;
+            Pending::GlobalSave { content, layout, theme, settings_seq } => {
                 if code == "builtin_read_only" {
-                    // No user global.yaml yet: degrade to in-memory settings
-                    // instead of retrying forever.
+                    // Built-in `global` is read-only: materialise the desired
+                    // document as the user's global.yaml, then keep saving
+                    // further edits against the new user revision.
+                    let rid = self.ipc.profile_create("global", &content);
+                    self.track(
+                        rid,
+                        Pending::GlobalCreate {
+                            content,
+                            layout,
+                            theme,
+                            settings_seq,
+                        },
+                    );
+                    self.settings_save_in_flight = true;
+                    self.settings_ui.save_status = settings::SaveStatus::Saving;
+                    cx.notify();
+                    return;
+                }
+                self.settings_save_in_flight = false;
+                self.settings_ui.save_error = Some(message.to_string());
+                if code == "revision_conflict" {
                     self.settings_dirty = false;
-                    self.notice_info(t("notices.global_builtin_readonly"), cx);
-                } else {
+                    self.settings_save_at = None;
+                    self.settings_ui.desired_content = None;
+                    self.settings_ui.save_status = settings::SaveStatus::Error;
                     self.notice_warning(
                         t_args(
                             "notices.layout_save_conflict",
@@ -2803,7 +2996,27 @@ impl GuiApp {
                     );
                     let rid = self.ipc.profile_read("global");
                     self.track(rid, Pending::GlobalRead);
+                } else {
+                    self.settings_ui.save_status = settings::SaveStatus::Error;
+                    self.notice_warning(
+                        t_args(
+                            "notices.layout_save_conflict",
+                            &[("message", message.to_string())],
+                        ),
+                        cx,
+                    );
                 }
+            }
+            Pending::GlobalCreate { .. } => {
+                self.settings_save_in_flight = false;
+                self.settings_ui.save_status = settings::SaveStatus::Error;
+                self.settings_ui.save_error = Some(message.to_string());
+                if code == "already_exists" {
+                    self.settings_ui.desired_content = None;
+                    let rid = self.ipc.profile_read("global");
+                    self.track(rid, Pending::GlobalRead);
+                }
+                self.notice_info(t("notices.global_builtin_readonly"), cx);
             }
             Pending::SessionOpen { profile_id } => {
                 // The centered failure card shows profile id + reason; no toast needed.
@@ -3037,7 +3250,9 @@ impl GuiApp {
         meta.custom_icon_svg = doc.icon_svg.clone();
         meta.path = Some(doc.path.clone());
         let doc_id = doc.id.clone();
-        if doc_id == "global" {
+        let preserve_local = self.settings_loaded
+            && (self.settings_ui.desired_content.is_some() || self.settings_save_in_flight);
+        if doc_id == "global" && !preserve_local {
             let parsed = parse_global_settings(&doc.content);
             // Hot-switch UI language without restart (docs/16-i18n.md).
             apply_locale(parsed.locale.as_deref());
@@ -3045,6 +3260,16 @@ impl GuiApp {
             self.settings.highlights = parse_global_highlights(&doc.content);
             self.highlight_cache.invalidate();
             self.keymap_bindings = KeymapBindings::from_profile(&parsed.keymap_bindings);
+            let extra: ExtraSettings = parse_extra_settings(&doc.content);
+            self.theme_light = extra.theme_light;
+            self.theme_mode = extra.theme_mode;
+            self.reduce_motion = extra.reduce_motion;
+            self.density = extra.density;
+            self.terminal_ui = extra.terminal;
+            self.base_theme_id = parsed
+                .theme
+                .clone()
+                .unwrap_or_else(|| "graphite-dark".to_string());
         }
         self.profile_meta.insert(doc_id.clone(), meta.clone());
         if let Some(summary) = self.profile_summaries.iter_mut().find(|p| p.id == doc_id) {
@@ -3068,27 +3293,49 @@ impl GuiApp {
 
         match pending {
             Pending::GlobalRead => {
-                if !self.settings_loaded {
-                    let parsed = parse_global_settings(&doc.content);
-                    self.base_theme_id = parsed.theme.clone().unwrap_or_else(|| "graphite-dark".into());
-                    self.settings = parsed;
+                let was_loaded = self.settings_loaded;
+                let changed = self
+                    .global_doc
+                    .as_ref()
+                    .map(|old| old.content != doc.content || old.revision != doc.revision)
+                    .unwrap_or(true);
+                if !was_loaded {
                     self.settings_loaded = true;
-                    self.theme_id.clear();
-                    self.refresh_theme(cx);
-                    self.sync_command_rows(cx);
+                    self.apply_global_content_locally(&doc.content, cx);
+                    self.sync_settings_ui_from_doc();
+                    self.global_doc = Some(doc);
+                } else {
+                    let preserve = self.settings_ui.desired_content.is_some()
+                        || self.settings_save_in_flight;
+                    if !preserve {
+                        self.global_doc = Some(doc.clone());
+                        if changed {
+                            self.apply_global_content_locally(&doc.content, cx);
+                            self.settings_ui.desired_content = None;
+                            self.settings_ui.save_status = settings::SaveStatus::Idle;
+                            self.sync_settings_ui_from_doc();
+                        }
+                    }
+                    // While local edits are pending/in-flight keep the local
+                    // document; a read response may be stale relative to the
+                    // optimistic content.
                 }
-                self.global_doc = Some(doc);
                 if self.settings_dirty {
                     self.save_settings_now(cx);
                 }
                 self.maybe_restore_startup_sessions(cx);
             }
-            Pending::GlobalSave { .. } => {}
+            Pending::GlobalSave { .. } | Pending::GlobalCreate { .. } => {}
             Pending::ThemeDoc { id } => {
                 if self.theme_registry.get(&id).is_none() {
                     let _ = self.theme_registry.register_yaml(&doc.content);
                 }
-                if id == self.base_theme_id || id == self.theme_id {
+                let base = self.resolve_base_theme_id();
+                if id == self.base_theme_id
+                    || id == self.theme_id
+                    || id == base
+                    || self.theme_light.as_deref() == Some(id.as_str())
+                {
                     self.theme_id.clear();
                     self.refresh_theme(cx);
                 }
@@ -3147,21 +3394,11 @@ impl GuiApp {
 
     fn handle_saved(&mut self, pending: Pending, revision: u64, cx: &mut Context<Self>) {
         match pending {
-            Pending::GlobalSave { content, layout, theme } => {
-                if let Some(doc) = &mut self.global_doc {
-                    doc.revision = revision;
-                    doc.content = content.clone();
-                }
-                self.settings.highlights = parse_global_highlights(&content);
-                self.highlight_cache.invalidate();
-                self.settings_save_in_flight = false;
-                if self.settings.layout != layout || self.resolve_base_theme_id() != theme {
-                    // More changes arrived while saving.
-                    self.settings_dirty = true;
-                    self.save_settings_now(cx);
-                } else {
-                    self.settings_dirty = false;
-                }
+            Pending::GlobalSave { content, .. } => {
+                self.on_global_saved(content, revision, false, cx);
+            }
+            Pending::GlobalCreate { content, .. } => {
+                self.on_global_saved(content, revision, true, cx);
             }
             Pending::QuickCommandSave { profile_id, command_id } => {
                 if self
@@ -3212,7 +3449,11 @@ impl GuiApp {
                     self.track(rid, Pending::ProfileMeta { id });
                 }
             }
-            Event::ProfileDiagnostics { .. } => {}
+            Event::ProfileDiagnostics { id, diagnostics } => {
+                if id == "global" {
+                    self.settings_ui.diagnostics = diagnostics;
+                }
+            }
             Event::SessionCreated(info) => {
                 self.absorb_session(info, false, cx);
             }
@@ -3294,9 +3535,15 @@ impl GuiApp {
         })
     }
 
-    /// Terminal inner padding for the active Profile (`appearance.padding`, 0–64 px).
+    /// Terminal inner padding for the active Profile (`appearance.padding`, 0–64 px);
+    /// falls back to the `app.density` preset when the Profile sets none.
     pub(super) fn active_terminal_padding(&self) -> f32 {
-        effective_terminal_padding(self.active_appearance().as_ref())
+        let appearance = self.active_appearance();
+        if appearance.as_ref().and_then(|a| a.padding).is_some() {
+            effective_terminal_padding(appearance.as_ref())
+        } else {
+            self.density.terminal_padding()
+        }
     }
 
     /// Terminal surface background opacity for the active Profile (0.5–1.0).
@@ -3390,6 +3637,7 @@ impl GuiApp {
     }
 
     pub(super) fn flush_pending_settings(&mut self, cx: &mut Context<Self>) {
+        self.flush_settings_ui_debounce(cx);
         let Some(at) = self.settings_save_at else {
             return;
         };
@@ -3439,10 +3687,12 @@ impl GuiApp {
             return;
         }
         let mut needs_notify = false;
-        if let Some(session) = self.sessions.get_mut(&session_id) {
-            if session.grid.scroll_offset() > 0 {
-                session.grid.scroll_to_bottom();
-                needs_notify = true;
+        if self.terminal_ui.scroll_on_input {
+            if let Some(session) = self.sessions.get_mut(&session_id) {
+                if session.grid.scroll_offset() > 0 {
+                    session.grid.scroll_to_bottom();
+                    needs_notify = true;
+                }
             }
         }
         let probe_text = String::from_utf8_lossy(bytes).into_owned();

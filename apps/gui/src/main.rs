@@ -307,4 +307,132 @@ mod tests {
             assert!(!keymap.contains(removed), "removed shortcut still in keymap: {removed}");
         }
     }
+
+    #[test]
+    fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
+        let app = include_str!("gpu_app.rs");
+        let topbar = include_str!("gpu_app/topbar.rs");
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        let settings = include_str!("gpu_app/settings.rs");
+        let settings_view = include_str!("gpu_app/settings_view.rs");
+        let config = include_str!("settings_config.rs");
+
+        // Settings shell modules and integration points.
+        assert!(app.contains("mod settings;"));
+        assert!(app.contains("mod settings_view;"));
+        assert!(app.contains("settings_ui: settings::SettingsUi"));
+        assert!(app.contains("handle_hotkey_capture"));
+        assert!(main_panel.contains("render_main"));
+        assert!(main_panel.contains("render_settings_view"));
+        assert!(main_panel.contains("render_settings_overlay"));
+        assert!(main_panel.contains("apply_pending_input_sync"));
+        assert!(main_panel.contains("on_terminal_middle_click"));
+        // Top-bar gear toggles the built-in settings page; right-click still
+        // opens global.yaml in the external editor.
+        assert!(topbar.contains("toggle_settings"));
+        assert!(topbar.contains("open_global_in_editor"));
+        assert!(topbar.contains("tab-settings"));
+        assert!(topbar.contains("close_settings"));
+
+        // Tabby category order + icons.
+        let order = [
+            "Application",
+            "Appearance",
+            "Connections",
+            "Terminal",
+            "ColorScheme",
+            "ConfigSync",
+            "Hotkeys",
+            "Mcp",
+            "Plugins",
+            "Shell",
+            "Ssh",
+            "Vault",
+            "Window",
+            "ConfigFile",
+        ];
+        let mut last = 0usize;
+        for page in order {
+            let needle = format!("SettingsPage::{page}");
+            let idx = settings
+                .find(&needle)
+                .unwrap_or_else(|| panic!("missing nav category {needle}"));
+            assert!(idx >= last, "navigation order broken at {needle}");
+            last = idx;
+        }
+        for key in [
+            "settings.nav.application",
+            "settings.nav.appearance",
+            "settings.nav.connections",
+            "settings.nav.terminal",
+            "settings.nav.color_scheme",
+            "settings.nav.config_sync",
+            "settings.nav.hotkeys",
+            "settings.nav.mcp",
+            "settings.nav.plugins",
+            "settings.nav.shell",
+            "settings.nav.ssh",
+            "settings.nav.vault",
+            "settings.nav.window",
+            "settings.nav.config_file",
+        ] {
+            assert!(settings.contains(key), "missing nav title key {key}");
+        }
+
+        // Core-backed persistence: comment-preserving patches, builtin global
+        // materialisation via profile.create, revision conflict handling.
+        assert!(settings.contains("profile_read"));
+        assert!(settings.contains("flush_global_save"));
+        assert!(settings.contains("on_global_saved"));
+        assert!(app.contains("profile_create(\"global\""));
+        assert!(app.contains("Pending::GlobalCreate"));
+        assert!(app.contains("SettingsValidate"));
+        assert!(settings.contains("patch_mcp_settings"));
+        assert!(settings.contains("patch_keymap_bindings"));
+        assert!(settings.contains("parse_mcp_form"));
+        assert!(config.contains("pub fn patch_yaml_path"));
+        assert!(config.contains("pub fn patch_mcp_settings"));
+        assert!(config.contains("pub fn patch_keymap_bindings"));
+        assert!(config.contains("pub fn parse_mcp_settings"));
+        assert!(config.contains("pub fn format_hotkey_combo"));
+
+        // MCP form covers the documented mcp_server fields and only writes a
+        // secret:// reference (never a plaintext token).
+        for field in [
+            "enabled",
+            "transports",
+            "auto_start",
+            "bind",
+            "allow_non_loopback",
+            "auth",
+            "token_secret",
+            "allowed_hosts",
+            "allowed_origins",
+            "trusted_proxies",
+            "max_body_bytes",
+            "max_concurrent_requests",
+            "request_timeout_ms",
+            "rate_limit_per_minute",
+            "permissions",
+        ] {
+            assert!(config.contains(field), "MCP field missing from settings_config: {field}");
+        }
+        assert!(settings_view.contains("settings.mcp.token_secret"));
+        assert!(settings_view.contains("render_connections_page"));
+
+        // Real GUI behaviours wired to terminal defaults.
+        assert!(app.contains("RightClickMode::Paste"));
+        assert!(app.contains("copy_selection_silent"));
+        assert!(app.contains("terminal_ui.scroll_on_input"));
+        assert!(app.contains("theme_mode"));
+        assert!(app.contains("theme_light"));
+        assert!(app.contains("density.terminal_padding"));
+        assert!(app.contains("WindowAppearance::Dark"));
+
+        // No deleted built-in editor modules are referenced by the new UI.
+        for removed in ["editor_window", "editor_view", "EditorState", "show_editor"] {
+            assert!(!settings.contains(removed), "settings.rs references removed editor: {removed}");
+            assert!(!settings_view.contains(removed), "settings_view.rs references removed editor: {removed}");
+        }
+    }
 }

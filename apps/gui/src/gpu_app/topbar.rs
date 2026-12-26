@@ -96,7 +96,13 @@ impl GuiApp {
         };
         let left_actions = TOP_ACTION_WIDTH * 2.0;
         let right_actions = TOP_ACTION_WIDTH + GEAR_ACTION_WIDTH + windows_controls;
-        let avail = (vw - left_actions - right_actions).max(layout::TAB_WIDTH as f32);
+        let settings_tab_width = if self.settings_ui.open {
+            layout::TAB_WIDTH as f32
+        } else {
+            0.0
+        };
+        let avail = (vw - left_actions - right_actions - settings_tab_width)
+            .max(layout::TAB_WIDTH as f32);
         let max_visible = TabBarState::max_visible_tabs(avail, layout::TAB_WIDTH as f32);
         let (visible_idx, hidden_idx) = self.tab_bar.overflow_split(max_visible);
 
@@ -108,7 +114,7 @@ impl GuiApp {
             .iter()
             .enumerate()
             .map(|(idx, tab)| {
-                let active = self.tab_bar.active_index == Some(idx);
+                let active = self.tab_bar.active_index == Some(idx) && !self.settings_ui.open;
                 let icon_kind = self
                     .sessions
                     .get(&tab.session_id)
@@ -235,6 +241,63 @@ impl GuiApp {
                         .child(icon("close", 13.0, p.text_muted)),
                 );
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
+        }
+
+        // Tabby-style settings tab: appears after open terminal tabs while the
+        // settings surface is open and returns to the terminal when closed.
+        if self.settings_ui.open {
+            let settings_title = t("settings.title");
+            let settings_tab = div()
+                .id("tab-settings")
+                .role(Role::Tab)
+                .aria_label(settings_title.clone())
+                .aria_selected(true)
+                .group("tab")
+                .relative()
+                .w(px(layout::TAB_WIDTH as f32))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .bg(p.bg_terminal)
+                .text_color(p.text_primary)
+                .child(icon("gear", 15.0, p.text_primary))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .pr(px(18.))
+                        .text_size(px(13.))
+                        .child(SharedString::from(settings_title)),
+                )
+                .child(
+                    div()
+                        .id("tab-settings-close")
+                        .role(Role::Button)
+                        .aria_label(t("topbar.close_tab"))
+                        .absolute()
+                        .right(px(6.))
+                        .w(px(20.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .opacity(0.0)
+                        .group_hover("tab", |style| style.opacity(1.0))
+                        .text_color(p.text_muted)
+                        .hover(|style| style.bg(p.bg_active).text_color(p.text_primary))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.close_settings(window, cx);
+                        }))
+                        .child(icon("close", 13.0, p.text_muted)),
+                );
+            tab_elements.push(settings_tab.into_any_element());
         }
 
         // Overflow dropdown button + popup.
@@ -395,8 +458,9 @@ impl GuiApp {
                     this.toggle_bottom_bar(window, cx);
                 })),
             )
-            // Config gear sits next to the window controls: opens global.yaml
-            // in the configured external editor (or platform default handler).
+            // Config gear sits next to the window controls: opens the built-in
+            // settings UI (right-click still opens global.yaml in the external
+            // editor for raw editing).
             .child(
                 action_button(
                     "open-global",
@@ -406,9 +470,15 @@ impl GuiApp {
                     GEAR_ACTION_WIDTH,
                     GEAR_ICON_SIZE,
                 )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                    this.open_global_in_editor(cx);
-                })),
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.toggle_settings(window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                        this.open_global_in_editor(cx);
+                    }),
+                ),
             );
 
         if cfg!(target_os = "windows") {

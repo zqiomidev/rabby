@@ -15,6 +15,7 @@ pub mod perf_probe;
 pub mod profile_parse;
 pub mod profile_templates;
 pub mod quickbar_logic;
+pub mod settings_config;
 pub mod terminal_layout;
 pub mod terminal_style;
 pub mod workspace_config;

@@ -1,6 +1,6 @@
 # UI 设计规范
 
-> 范围说明：Profile 仅支持 YAML（不再支持 TOML）。**GUI 不再内置 Profile 编辑器与侧边栏**：Profile 管理与编辑统一由顶部 **Profile 选择器**（打开文件夹 / 右键外部编辑当前 Profile 文件 / 设为默认终端 / 单击连接）与外部编辑器完成；顶栏齿轮用外部编辑器打开 `global.yaml`。**顶部标签只显示彩色 Shell 图标 + 名称（无数字序号/数量前缀）**；底部为贴边平铺的 tmux 风格命令 dock（方括号快速命令 + 无框输入区），下方紧接分段式状态栏（活动会话块、连接目标、速率以及「重连 / 录制」操作段）。窗口 Top bar 保留标签、新建默认终端 `+`、Profile 选择器、底栏显隐、放大的配置齿轮与窗口控制；**不再有侧栏按钮、侧栏、独立终端顶部会话工具栏**。
+> 范围说明：Profile 仅支持 YAML（不再支持 TOML）。**GUI 不再内置 Profile 编辑器与侧边栏**：Profile 管理与编辑统一由顶部 **Profile 选择器**（打开文件夹 / 右键外部编辑当前 Profile 文件 / 设为默认终端 / 单击连接）与外部编辑器完成；顶栏齿轮打开 Tabby 风格内置「设置」页（右键齿轮仍可用外部编辑器打开 `global.yaml`）。**顶部标签只显示彩色 Shell 图标 + 名称（无数字序号/数量前缀）**；底部为贴边平铺的 tmux 风格命令 dock（方括号快速命令 + 无框输入区），下方紧接分段式状态栏（活动会话块、连接目标、速率以及「重连 / 录制」操作段）。窗口 Top bar 保留标签、新建默认终端 `+`、Profile 选择器、底栏显隐、放大的配置齿轮与窗口控制；打开设置时标签栏出现「设置」标签页（§14）；**不再有侧栏按钮、侧栏、独立终端顶部会话工具栏**。
 
 ## 1. 设计目标
 
@@ -12,7 +12,7 @@ UI 只做三件事：
 
 1. 输入命令。
 
-不做传统菜单、设置窗口、MCP 面板、连接属性对话框、内置 YAML 编辑器或侧边栏。所有“设置”最终都是 YAML 文本，手工编辑后由 Core 的 Profile watcher 热加载并校验。
+不做传统菜单、MCP 面板、连接属性对话框、内置 YAML 编辑器或侧边栏。设置统一由顶栏齿轮打开的内置 **Tabby 风格设置页**（§14）管理；所有读写仍经 Core 落盘为 `global.yaml` / YAML Profile，保存后由 Core 热加载并校验。
 
 ### 1.1 信息层级与视觉减噪（硬性原则）
 
@@ -33,9 +33,9 @@ UI 只做三件事：
 
 #### 禁止项（基于第一版截图反馈）
 
-- **禁止展示快捷键串**（`Ctrl+Shift+P`、`Ctrl+K`、`Enter 发送 · Shift+Enter 换行…` 等）在按钮、占位符、状态栏、空状态或底部速查条中；快捷键只放 tooltip、右键菜单、帮助/命令面板。**例外**：底部命令输入框允许一行静态提示文字“输入命令，回车发送，Shift+Enter 换行”。
+- **禁止展示快捷键串**（`Ctrl+Shift+P`、`Ctrl+K`、`Enter 发送 · Shift+Enter 换行…` 等）在按钮、占位符、状态栏、空状态或底部速查条中；快捷键只放 tooltip、右键菜单、帮助/命令面板。**例外**：底部命令输入框允许一行静态提示文字“输入命令，回车发送，Shift+Enter 换行”；设置 → 快捷键页按 Tabby 样式展示快捷键 chip（用户明确要求，见 §14）。
 - **禁止重复信息与重复入口**：同一 Profile 不同时出现在侧栏和选择器；同一状态（主题名、Core online、连接类型、连接状态、计数）不在多个区域重复（连接状态只在底部状态栏的会话块显示，标签不显示连接状态点/序号）；去掉 `profiles · not settings`、`PROFILES 4`、`LOCAL` 微标签、`git-bash · valid` 二级小字、`0e · 0w`、`global` 徽标、底部右侧快捷键速查、标签数字序号等装饰性/重复文本。选择器不再有 Built-in 模板分组。
-- **顶栏精简（Tabby 风格无边框标题栏）**：Windows 下隐藏系统原生标题栏/边框（`TitlebarOptions.appears_transparent`），自绘 Tabby 风格顶栏作为窗口标题栏：左侧紧凑标签（**彩色 Shell 徽标 + 名称**，不显示数字序号/数量前缀；关闭按钮仅 hover 出现）；标签后紧邻 `+`（新建默认终端）与 `browsers` 图标按钮（打开 Profile 选择器）；右侧拖拽空白区后依次为底栏显隐 → 全局配置齿轮（图标 ≥20px，命中区 42px，点击用外部编辑器打开 `global.yaml`）→ 自定义最小化/最大化/关闭按钮（命中区使用 `WindowControlArea`，兼容 OS 拖拽/双击最大化/截图贴靠）；**无侧栏按钮、无品牌 logo/名称、无主题按钮、无搜索放大镜、无原生白色标题栏**；不加标语/计数；**不显示 Core 状态/版本**（见 §1.2）；**窗口顶栏不放会话操作按钮**。普通顶部图标按钮点击区 ≥32px、图标 ≥18px。
+- **顶栏精简（Tabby 风格无边框标题栏）**：Windows 下隐藏系统原生标题栏/边框（`TitlebarOptions.appears_transparent`），自绘 Tabby 风格顶栏作为窗口标题栏：左侧紧凑标签（**彩色 Shell 徽标 + 名称**，不显示数字序号/数量前缀；关闭按钮仅 hover 出现）；标签后紧邻 `+`（新建默认终端）与 `browsers` 图标按钮（打开 Profile 选择器）；右侧拖拽空白区后依次为底栏显隐 → 全局配置齿轮（图标 ≥20px，命中区 42px，点击打开设置页，右键用外部编辑器打开 `global.yaml`）→ 自定义最小化/最大化/关闭按钮（命中区使用 `WindowControlArea`，兼容 OS 拖拽/双击最大化/截图贴靠）；**无侧栏按钮、无品牌 logo/名称、无主题按钮、无搜索放大镜、无原生白色标题栏**；不加标语/计数；**不显示 Core 状态/版本**（见 §1.2）；**窗口顶栏不放会话操作按钮**。普通顶部图标按钮点击区 ≥32px、图标 ≥18px。
 - **无独立会话顶部工具栏（tmux 风格设计语言）**：终端上方不再增加独立工具栏行；连接身份、重连与日志录制统一收进底部 tmux 风格分段状态栏（见下），终端视口直接贴着标签栏开始。会话操作唯一入口为底部状态栏右侧的「重连」与「录制/暂停」段（等宽字体、图标 + 13px 文字、带 tooltip/可访问名称；断开/失败时重连高亮，录制中显示暂停 + 危险色底）；不在顶部另起工具栏，也不使用居中提示条/弹窗式重连。
 - **标签页精简（Tabby 风格）**：每个标签只显示**彩色 Shell 徽标 + 名称**（激活标签背景与终端一致、文字高亮；非激活灰字），不显示数字序号/数量前缀/状态点/连接类型文字/常驻关闭按钮；状态与类型放 tooltip，关闭按钮 hover 显示；中键/`Ctrl+W` 关闭。GUI 启动时自动打开 `workspace.default_profile`；若 `workspace.open_profiles` 有记录则按顺序恢复/重连（已存在的 Core 会话直接附着，不重复打开）。
 - **空状态精简**：图标 + 短标题 + 主操作（最多 1–2 个按钮）；不写长说明句，不重复列 Profile 快捷按钮；无 Profile 时主操作为“打开文件夹”。
@@ -96,7 +96,7 @@ UI 只做三件事：
 
 - 已打开 Session 标签：**彩色 Shell 徽标 + 名称**，不显示数字序号/数量前缀；激活标签与终端背景一致，关闭按钮仅 hover 出现；状态/连接类型放 tooltip。无内置编辑器标签。
 
-- 标签后紧邻：`+`（新建默认终端，tooltip 显示当前默认 Profile 名称）与 `browsers` 图标按钮（打开 Profile 选择器）；右侧空白区可拖拽窗口、双击最大化；右侧依次为底栏显隐、放大的全局配置齿轮（点击用外部编辑器打开 `global.yaml`）与自定义最小化/最大化/关闭。终端顶部不再有次级会话工具栏；不再有侧栏显隐按钮。
+- 标签后紧邻：`+`（新建默认终端，tooltip 显示当前默认 Profile 名称）与 `browsers` 图标按钮（打开 Profile 选择器）；右侧空白区可拖拽窗口、双击最大化；右侧依次为底栏显隐、放大的全局配置齿轮（点击打开设置页并显示「设置」标签；右键用外部编辑器打开 `global.yaml`）与自定义最小化/最大化/关闭。终端顶部不再有次级会话工具栏；不再有侧栏显隐按钮。
 
 - 不显示品牌 logo/名称、主题按钮、搜索放大镜、Core 状态、Workspace 名称或布局操作。
 
@@ -155,7 +155,7 @@ UI 只做三件事：
 
 - **底部“打开文件夹”**：打开用户 Profile 目录（`~/.config/dotterm/profiles`）。
 
-- 顶部栏齿轮：用外部编辑器打开 `global.yaml`（与选择器的“打开文件夹”/“编辑 Profile 文件”语义协调：齿轮=全局配置，选择器=Profile）。
+- 顶部栏齿轮：打开内置设置页（§14；右键仍用外部编辑器打开 `global.yaml`）。选择器负责 Profile 文件管理（“打开文件夹”/“编辑 Profile 文件”），设置页负责全局配置。
 
 - `Ctrl+Shift+P` 打开/关闭选择器；`Esc` 先关闭右键菜单，再关闭选择器。
 
@@ -324,7 +324,7 @@ UI 只做三件事：
 | `Ctrl+F` | 打开终端搜索 |
 | `F11` | 专注模式 |
 
-选择器内：`↑/↓` 导航、`Enter` 连接、`Backspace`（空查询）移除最近项、`Esc` 关闭（先关右键菜单再关选择器）。所有快捷键本身也可在 Profile 的 `keymap.bindings` 中覆盖；内置编辑器/侧边栏相关动作（`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`view.toggle_sidebar`）保留在 Profile schema 动作名中兼容旧配置，但 GUI 已不再绑定/响应（内置快捷键 `Ctrl+E`/`Ctrl+S`/`Ctrl+Enter`/`Ctrl+B`/`Ctrl+N` 已移除）。GUI 除底部命令输入框的静态提示外不显示快捷键串（仅 tooltip/右键菜单）。
+选择器内：`↑/↓` 导航、`Enter` 连接、`Backspace`（空查询）移除最近项、`Esc` 关闭（先关右键菜单再关选择器）。所有快捷键本身也可在 Profile 的 `keymap.bindings` 中覆盖；旧编辑器/侧边栏相关动作（`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar`）保留在 Profile schema 动作名中兼容旧配置，但 GUI 已不再绑定/响应（`editor.format` 已随内置编辑器一并移除；内置快捷键 `Ctrl+E`/`Ctrl+S`/`Ctrl+Enter`/`Ctrl+B`/`Ctrl+N` 已移除）。GUI 除底部命令输入框的静态提示外不显示快捷键串（仅 tooltip/右键菜单）；**设置 → 快捷键页按 Tabby 样式展示快捷键 chip 与「添加…」录入**（§14）。
 
 ## 12. 可访问性
 
@@ -342,7 +342,7 @@ UI 只做三件事：
 
 ## 13. 明确避免
 
-- 设置齿轮按钮打开内置设置/编辑器（齿轮仅用外部编辑器打开 `global.yaml`）。
+- 设置齿轮打开带完整 YAML 能力的旧内置编辑器（设置页仅提供 Tabby 风格配置表单与 `global.yaml` 原始文本简化页，见 §14）。
 
 - 内置 Profile 编辑器、YAML 诊断/大纲面板、新建草稿编辑器流程。
 
@@ -367,3 +367,73 @@ UI 只做三件事：
 - 大块多行提示/粗彩边/大阴影 Toast；复制/粘贴成功、回到终端底部、专注模式等冗余提示。
 
 - 终端区域嵌入聊天框。
+
+## 14. 设置界面（Tabby 风格全量设置页）
+
+### 14.1 外壳与交互
+
+- 顶栏齿轮点击打开/关闭内置「设置」页；打开期间标签栏在已打开终端标签后显示一个「设置」标签（蓝色激活背景；左键切回设置、hover 关闭按钮或 `Ctrl+W`/`Esc` 返回终端，点击任意终端标签也会返回终端）。齿轮右键仍用外部编辑器打开 `global.yaml`。
+- 设置页占用主区域，隐藏底部命令 dock 与状态栏；关闭后恢复终端快捷键、IME 与焦点（焦点回到活动终端或根焦点）。
+- 左侧分类导航固定顺序（Tabby 截图顺序与图标）：
+  1. 应用（window-maximize）
+  2. 外观（font）
+  3. 配置和连接（window-restore）— 暂为占位，合并后接入连接管理页（`gpu_app/connections.rs`）
+  4. 终端（terminal）
+  5. 配色方案（palette）
+  6. 配置同步（cloud）
+  7. 快捷键（keyboard）
+  8. MCP（list）
+  9. 插件（puzzle）
+  10. Shell（bars）
+  11. SSH（globe）
+  12. 保险库（key）
+  13. 窗口（window）
+  14. 配置文件（code）
+- 选中项为蓝色胶囊（`accent.primary` 背景 + `text.inverse` 文字）；内容区沿用 Dotterm 深色主题 token，`page_title` 24px / 表单标题 14px / 说明与控制 13px（遵循 §1.1 字号下限）。表单行左侧标题 + 说明、右侧控件（toggle / 输入框 / 分段按钮 / 下拉），卡片式链接与主题列表参考 Tabby 截图。
+- 界面术语不使用 “Profile”，统一「配置」/「配置和连接」/「配置文件」。
+
+### 14.2 字段映射（配置字段 → 控件）
+
+所有读写均经 Core：`profile.read("global")` / `profile.save("global", revision, content)`；保存用行级/路径级补丁保留 YAML 注释与其他段。若 `global` 为内置只读（`builtin_read_only`），先将目标文档经 `profile.create("global", content)` 物化为用户 `global.yaml`，随后继续使用新 revision 串行保存；保存冲突/失败/离线均给出提示并重新读取最新配置。保存成功后调用 `profile.validate("global")` 展示 Core 诊断。保存队列与工作区布局保存共用，避免并发 revision 冲突。
+
+- **应用**
+  - 应用信息：Dotterm 图标/名称/版本（`CARGO_PKG_VERSION`）；链接卡片：GitHub 源码、问题反馈（真实 `https://github.com/dotterm/dotterm` 与 `/issues`）、打开配置文件夹（系统文件管理器）。不伪造“检查更新/分析/自动更新/调试/Shell 集成”。
+  - 语言：`app.locale`（自动=null / 中文（简体）=zh-CN / English=en-US，热切换）。
+  - 辅助功能：开启动画效果 = `!app.reduce_motion`。最低对比度裁剪。
+- **外观**
+  - 字体/字号：`app.font.mono`、`app.font.mono_size`（6–48，超界阻止保存并提示）。
+  - 启用连字：`app.font.ligatures`；终端预览实时使用当前字体族、字号、行高、连字与主题配色。
+  - 备用字体：`app.font.cjk_fallback`（逗号分隔列表）；行间距：`app.font.line_height`（0.8–2.5）。
+  - 裁剪：字重、光标形状/闪烁、最低对比度、自定义 CSS。
+- **终端（全局 `terminal` 默认段，GUI 实际消费）**
+  - 渲染：说明当前使用内置渲染与固定回滚策略（不提供 xterm 前端 / Sixel / 亮色粗体）。
+  - 键盘：输入时滚动 = `terminal.scroll_on_input`（默认 true；控制输入时自动滚到底部）。
+  - 鼠标：右键点击 = `terminal.right_click`（off / menu / paste / clipboard，默认 menu）；按下鼠标滚轮（中间键）粘贴 = `terminal.paste_on_middle_click`（默认 false）。
+  - 剪贴板：选中时复制 = `terminal.copy_on_select`（默认 false，鼠标松开选区非空时静默复制）。
+- **配色方案**
+  - 切换配色方案：`app.theme_mode`（自动 auto / 始终深色 dark / 始终亮色 light；缺省 Unset 保持旧行为，直接使用 `app.theme`）。
+  - 主题选择：夜间模式标签写入 `app.theme`；亮色主题标签写入 `app.theme_light`（默认 `paper-light`）。主题列表来自 `ThemeRegistry`（内置 + Core `profile.list` 的 `kind: theme`），支持搜索、16 色色块与终端预览；选中当前主题以强调色描边。
+  - 裁剪：256 色板 / 协调色板 / 编辑方案。
+  - 生效主题：`theme_mode=auto` 时按系统外观在深色/亮色主题间切换（跟随 GPUI `WindowAppearance`）；Profile `appearance.theme` 覆盖仍然优先。
+- **快捷键**
+  - 搜索 + `keymap.rs` 支持的动作列表；已配置绑定来自 `keymap.bindings`（每个动作可多个 chip，带 × 删除）；内置默认键以只读 chip + tooltip 展示。
+  - 「添加…」进入按键捕获：按修饰键+主键生成 `Ctrl+Shift+P` 形式组合（忽略裸修饰键），`Esc` 取消；重复组合本地提示；写回 `keymap.bindings` 并保留 `keymap.preset` 与其他段/注释。
+- **MCP**
+  - 完整表单编辑 `global.yaml` 的 `mcp_server` 段：`enabled`、`transports`（stdio / streamable-http 两个开关）、`http.auto_start`、`http.bind`、`http.allow_non_loopback`、`http.auth.token_secret`（仅显示/编辑 `secret://` 引用，绝不显示明文）、`http.access.{allow,deny,allowed_hosts,allowed_origins,trusted_proxies}`、`http.limits.{max_body_bytes,max_concurrent_requests,request_timeout_ms,rate_limit_per_minute}`、`permissions.default`、`permissions.tools.{allow,deny}`。
+  - 表单编辑先缓冲，点击「保存」时本地校验（secret 引用格式、bind 地址、范围/条目、非回环需显式允许+token、auto_start 前置条件）；校验失败展示字段错误且不发送；通过后按注释保留补丁写入 `global.yaml`（Core 自动重载嵌入式 HTTP 监听），显示保存状态与相关 Core 诊断。
+- **窗口**
+  - 间隔：`app.density`（compact/cozy/comfortable；设置页间距、导航项高度与终端默认内边距）。
+  - 界面字体：`app.font.ui`；界面字号：`app.font.ui_size`（8–32，根字号与设置页基础字号）。
+  - 恢复上次布局：`workspace.restore_layout`。
+  - 裁剪：毛玻璃/不透明度/窗口框架/托盘/停靠/标签页位置与宽度/全屏显示标签栏/隐藏索引/标签配置图标等 Dotterm 固定布局项。
+- **配置和连接（占位）**：清晰的 `render_connections_page` 入口与占位卡片（打开配置文件夹），由连接管理任务合并后替换。
+- **配置同步 / 插件 / 保险库 / Shell / SSH**
+  - 配置同步：只读说明不启用云同步（本地单用户 `global.yaml`），提供打开配置文件夹。
+  - 插件：只读展示 `plugin.list`（名称/版本/状态/说明）与插件目录入口；授权通过 `global.yaml plugins.entries`/CLI，不提供无效启停开关。
+  - 保险库：说明使用系统密钥库与 `secret://` 引用，界面不读取/显示密钥明文。
+  - Shell / SSH：说明通过各配置文件的 `connection` 段配置，提供「打开配置和连接」「打开配置文件夹」入口，不渲染无作用的全局开关。
+- **配置文件**：`global.yaml` 原始文本简化编辑（等宽多行文本框）+「保存并应用」（语法非映射时禁用并显示“语法错误”，保存后展示 Core 诊断）/「显示默认值」（只读默认模板）/「显示配置文件」（外部编辑器打开）。继续用注释保留保存在当前内容上直接替换。
+
+### 14.3 新增/扩展的全局配置字段
+
+详见 [04-profile-spec.md](04-profile-spec.md) §5：`app.theme_light`、`app.theme_mode`、`terminal.right_click`、`terminal.paste_on_middle_click`、`terminal.scroll_on_input`（均为可选且有向后兼容默认值）。`app.theme`（夜间/当前主题）、`app.density`、`app.reduce_motion`、`app.font.*`、`terminal.copy_on_select` 沿用既有字段。
