@@ -2561,6 +2561,50 @@ async fn spawn_dedicated_core(
     Ok((guard, log_path))
 }
 
+/// The GUI generates a 384-bit CSPRNG token encoded as 64 base64 characters and
+/// stores it directly in global.yaml. Embedded Streamable HTTP must accept it
+/// without any OS keychain, authenticate real MCP handshakes, and never leak it.
+#[tokio::test]
+async fn embedded_core_http_accepts_generated_plaintext_token() -> Result<()> {
+    let Some(core) = setup_core().await? else {
+        return Ok(());
+    };
+    let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+    assert_eq!(token.len(), 64);
+    let port = free_loopback_port()?;
+    let addr = format!("127.0.0.1:{port}");
+    let _guard = GlobalProfileGuard::set(
+        &core.socket,
+        &embedded_global_yaml(port, token, ""),
+    )?;
+    let status = wait_mcp_http_state(
+        &core.socket,
+        dotterm_protocol::McpState::Connected,
+        Duration::from_secs(15),
+    )
+    .await?;
+    assert!(status.connected);
+    assert_eq!(status.bind.as_deref(), Some(addr.as_str()));
+    assert!(!serde_json::to_string(&status)?.contains(token));
+    assert!(wait_tcp_open(&addr, Duration::from_secs(5)).await);
+
+    // Missing / wrong token -> generic 401.
+    let missing = raw_http_first_bytes(&addr, &[], INITIALIZE_BODY).await?;
+    assert_eq!(status_code(&missing), 401);
+    let wrong = raw_http_first_bytes(
+        &addr,
+        &[("Authorization", "Bearer wrong-token")],
+        INITIALIZE_BODY,
+    )
+    .await?;
+    assert_eq!(status_code(&wrong), 401);
+    assert!(!wrong.contains(token));
+
+    // Real MCP handshake with the generated plaintext token succeeds.
+    connect_http_client(&addr, token).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn embedded_core_startup_autostart_exit_releases_port_and_override_suppresses() -> Result<()> {
     if locate_core_binary().is_none() {

@@ -131,9 +131,9 @@ pub fn run_stdio_blocking(options: ServerOptions) -> Result<(), ClientError> {
 
 /// Resolve Streamable HTTP settings from Core and validate them:
 /// `mcp_server.enabled`, `transports` contains `streamable-http`, a valid
-/// `secret://` token reference that resolves in the OS keychain, a valid bind
-/// address (`--bind` overrides `mcp_server.http.bind`), explicit non-loopback
-/// opt-in and all access/limit settings.
+/// token (`secret://` keychain reference or a generated high-entropy base64
+/// token), a valid bind address (`--bind` overrides `mcp_server.http.bind`),
+/// explicit non-loopback opt-in and all access/limit settings.
 pub async fn resolve_http_settings(
     client: &AsyncClient,
     bind_override: Option<&str>,
@@ -143,7 +143,7 @@ pub async fn resolve_http_settings(
     let token_ref = settings.token_secret().ok_or_else(|| {
         ClientError::new(
             "mcp_http_token_required",
-            "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://...)",
+            "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://... or a generated base64 token)",
         )
     })?;
     let token = auth::resolve_bearer_token(token_ref)?;

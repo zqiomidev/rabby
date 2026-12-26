@@ -95,6 +95,7 @@ keyring = "3"
 secrecy = "0.10"
 zeroize = "1"
 sha2 = "0.10"
+rand = "0.8"
 
 # 国际化
 rust-i18n = "3"

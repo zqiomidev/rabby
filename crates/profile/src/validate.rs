@@ -774,15 +774,16 @@ fn validate_mcp_server(
 ) {
     let token = mcp.token_secret();
     let token_ptr = "/mcp_server/http/auth/token_secret";
-    let token_valid = token.map(is_valid_secret_ref).unwrap_or(false);
+    let token_valid = token.map(is_valid_mcp_token).unwrap_or(false);
 
-    // 1. token_secret must be a valid secret:// reference when present.
+    // 1. token_secret must be a valid secret:// reference or a generated
+    //    high-entropy base64 token when present.
     if let Some(raw) = token {
-        if !raw.starts_with("secret://") || !is_valid_secret_ref(raw) {
+        if !is_valid_mcp_token(raw) {
             push(
                 "error",
                 "profile.semantic.mcp_token_secret",
-                "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference"
+                "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference or a generated high-entropy base64 token (>= 32 bytes)"
                     .into(),
                 token_ptr,
                 out,
@@ -795,7 +796,7 @@ fn validate_mcp_server(
         push(
             "error",
             "profile.semantic.mcp_http_token_required",
-            "transport 'streamable-http' requires mcp_server.http.auth.token_secret (secret://...)".into(),
+            "transport 'streamable-http' requires mcp_server.http.auth.token_secret (secret://... or a generated base64 token)".into(),
             token_ptr,
             out,
         );
@@ -829,7 +830,7 @@ fn validate_mcp_server(
             push(
                 "error",
                 "profile.semantic.mcp_autostart_requires_token",
-                "mcp_server.http.auto_start requires a valid mcp_server.http.auth.token_secret (secret://...) reference"
+                "mcp_server.http.auto_start requires a valid mcp_server.http.auth.token_secret (secret://... or generated base64 token)"
                     .into(),
                 auto_ptr,
                 out,
@@ -862,7 +863,7 @@ fn validate_mcp_server(
                     );
                 } else {
                     let reason = if !token_valid {
-                        "mcp_server.http.auth.token_secret is not configured as a valid secret:// reference"
+                        "mcp_server.http.auth.token_secret is not configured as a valid secret:// reference or generated base64 token"
                     } else {
                         "mcp_server.http.allow_non_loopback is not enabled"
                     };
@@ -1332,6 +1333,40 @@ fn validate_host_port(raw: &str) -> Result<(), String> {
         return Err("port must be between 1 and 65535".into());
     }
     Ok(())
+}
+
+/// Validate an MCP HTTP bearer token configuration value.
+///
+/// Accepts either a `secret://<namespace>/<id>/<field>` OS-keychain reference
+/// (legacy / opt-in) or a directly generated high-entropy base64 token
+/// (48 random bytes → 64 base64url characters, >= 43 chars and <= 256 chars,
+/// restricted to the base64/base64url alphabet). Short or arbitrary plaintext
+/// strings such as `hunter2` are rejected so a weak token cannot be configured.
+pub fn is_valid_mcp_token(s: &str) -> bool {
+    if is_valid_secret_ref(s) {
+        return true;
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() < 43 || bytes.len() > 256 {
+        return false;
+    }
+    if !bytes.iter().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_')
+    }) {
+        return false;
+    }
+    // Reject low-entropy strings (e.g. repeated single characters). A real
+    // CSPRNG-generated token has many distinct characters.
+    let mut seen = [false; 128];
+    let mut distinct = 0usize;
+    for b in bytes {
+        let idx = *b as usize;
+        if !seen[idx] {
+            seen[idx] = true;
+            distinct += 1;
+        }
+    }
+    distinct >= 12
 }
 
 /// Validate `secret://<namespace>/<id>/<field>` syntax.

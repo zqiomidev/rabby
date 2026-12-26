@@ -2168,6 +2168,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "interprocess",
+ "rand 0.8.8",
  "rust-i18n",
  "serde",
  "serde_json",

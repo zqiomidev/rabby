@@ -47,8 +47,8 @@ pub use operations::{
 };
 pub use parse::{format_from_path, parse, ParsedDocument};
 pub use validate::{
-    is_valid_secret_ref, kind_of, normalize_key_combo, schema_validator, validate_resolved,
-    validate_text, validate_value, SemanticContext, ValidationReport,
+    is_valid_mcp_token, is_valid_secret_ref, kind_of, normalize_key_combo, schema_validator,
+    validate_resolved, validate_text, validate_value, SemanticContext, ValidationReport,
 };
 pub use variables::{expand_profile, expand_variables, std_env, template_parameters, VariableError};
 
@@ -316,6 +316,18 @@ quick_commands:
         assert!(!is_valid_secret_ref("secret://ssh//password"));
         assert!(!is_valid_secret_ref("secret://ssh/dev server/password"));
         assert!(!is_valid_secret_ref("plain-password"));
+
+        // MCP bearer token: secret:// ref or high-entropy base64 token.
+        assert!(is_valid_mcp_token("secret://mcp/server/token"));
+        let generated = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+        assert_eq!(generated.len(), 64);
+        assert_eq!(generated.len(), 64);
+        assert!(is_valid_mcp_token(generated));
+        assert!(!is_valid_mcp_token("hunter2"));
+        assert!(!is_valid_mcp_token("plaintext-token"));
+        // Weak / arbitrary strings and non-base64 characters are rejected.
+        assert!(!is_valid_mcp_token("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        assert!(!is_valid_mcp_token("this token has spaces and is long enough to be invalid"));
     }
 
     #[test]

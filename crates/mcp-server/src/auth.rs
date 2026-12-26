@@ -114,17 +114,23 @@ pub fn with_bearer_auth(router: axum::Router, token: SecretValue) -> axum::Route
     ))
 }
 
-/// Resolve the configured `secret://` reference to an in-memory token.
+/// Resolve the configured token value to an in-memory `SecretValue`.
 ///
-/// Error messages only mention the reference and error category, never any
-/// secret value.
+/// Accepts either a `secret://<namespace>/<id>/<field>` OS-keychain reference
+/// (resolved at runtime) or a directly generated high-entropy base64 token
+/// stored in `global.yaml`. Error messages only mention the category, never
+/// any secret value.
 pub fn resolve_bearer_token(reference: &str) -> Result<SecretValue, ClientError> {
     let reference = reference.trim();
-    if !reference.starts_with("secret://") || !dotterm_profile::is_valid_secret_ref(reference) {
+    if !dotterm_profile::is_valid_mcp_token(reference) {
         return Err(ClientError::new(
             "mcp_http_token_required",
-            "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference",
+            "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference or a generated high-entropy base64 token",
         ));
+    }
+    if !reference.starts_with("secret://") {
+        // Direct high-entropy base64 token from global.yaml.
+        return Ok(SecretValue::from_plain(reference.to_string()));
     }
     let resolver = SecretResolver::default();
     resolver.resolve(reference).map_err(|error| {
@@ -170,6 +176,17 @@ mod tests {
         assert_eq!(parse_bearer("Bearer   "), None);
         assert_eq!(parse_bearer(""), None);
         assert_eq!(parse_bearer("abc"), None);
+    }
+
+    #[test]
+    fn resolve_bearer_token_accepts_generated_plaintext_token() {
+        let generated = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+        let token = resolve_bearer_token(generated).expect("plaintext token accepted");
+        assert_eq!(token.expose(), generated);
+        let auth = BearerAuth::new(token);
+        assert!(auth.is_authorized(Some(&format!("Bearer {generated}"))));
+        assert!(!auth.is_authorized(Some("Bearer hunter2")));
+        assert!(resolve_bearer_token("hunter2").is_err());
     }
 
     #[test]

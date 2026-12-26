@@ -174,13 +174,13 @@ pub fn resolve_runtime_config(
     let token_ref = settings.token_secret().ok_or_else(|| {
         ClientError::new(
             "mcp_http_token_required",
-            "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://...); refusing to start without bearer authentication",
+            "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://... or a generated base64 token); refusing to start without bearer authentication",
         )
     })?;
-    if !token_ref.starts_with("secret://") || !dotterm_profile::is_valid_secret_ref(token_ref) {
+    if !dotterm_profile::is_valid_mcp_token(token_ref) {
         return Err(ClientError::new(
             "mcp_http_token_required",
-            "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference",
+            "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference or a generated high-entropy base64 token",
         ));
     }
 
