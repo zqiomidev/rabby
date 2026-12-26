@@ -1,15 +1,14 @@
 ---
-id: 00-document-matrix
-title: "文档矩阵"
-summary: "文档规范、自动索引、阅读顺序与关键决策摘要"
-type: guide
+id: docs-index
+title: "文档索引"
+summary: "文档规范、自动索引、阅读顺序、关键决策摘要与当前边界"
+type: index
 status: current
-order: 0
 updated: 2026-12-26
 tags: [docs, index]
 ---
 
-# Dotterm 文档矩阵
+# Dotterm 文档索引
 
 > 索引表由脚本自动生成，不要手改表格内容。更新文档头部元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。进度与待办见 [PROGRESS.md](PROGRESS.md)，历史变更见 [CHANGELOG.md](../CHANGELOG.md)，UI 交互硬性原则见 [AGENTS.md](../AGENTS.md) §3。
 
@@ -23,7 +22,6 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 
 | 编号 | 文档 | 摘要 | 状态 | 更新 |
 | --- | --- | --- | --- | --- |
-| 00 | [文档矩阵](00-document-matrix.md) | 文档规范、自动索引、阅读顺序与关键决策摘要 | 当前 | 2026-12-26 |
 | 01 | [产品原则与范围](01-product-principles.md) | Dotterm 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-26 |
 | 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-26 |
 | 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-26 |
@@ -39,32 +37,33 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 
 <!-- DOC_INDEX:END -->
 
-架构决策记录见 [adr/README.md](adr/README.md)；ADR 只增不改（两位编号不重排），现行文档描述当前系统，两者冲突时以现行文档为准并更新/废弃对应 ADR。
+架构决策记录见 [adr/00-index.md](adr/00-index.md)；ADR 只增不改（两位编号不重排），现行文档描述当前系统，两者冲突时以现行文档为准并更新/废弃对应 ADR。
 
 ## 3. 文档规范
 
-- **命名**：现行文档 `docs/NN-kebab-case.md`（两位序号，可随文档增删重排并同步引用）；ADR `docs/adr/NN-kebab-case.md`（两位递增编号，append-only 不重排；`adr/README.md` 为自动索引）；`PROGRESS.md` 固定名；小写 ASCII、连字符分隔，禁止空格/下划线。
-- **ADR 结构**：正文固定四个二级章节，顺序为 `## 背景`、`## 决策`、`## 后果`、`## 验证`（由 `dotterm-docs` 强校验，不得增删/改名）；编号、标题、状态写 front matter，正文不再重复“状态/相关”列表。
-- **元信息**：每个 `docs/**/*.md`（`docs/adr/README.md` 除外）顶部必须有 YAML front matter，脚本据此生成索引与校验；正文不再重复维护“状态/相关文档”清单。
-- **索引生成**：[00-document-matrix.md](00-document-matrix.md) 与 [adr/README.md](adr/README.md) 的索引表位于标记区块内，只能由 `cargo run -p dotterm-docs -- --write` 生成；`--check` 用于本地/CI 校验（索引过期、字段缺失、链接失效、命名重复均非 0 退出）。
+- **命名**：文档目录索引固定为 `00-index.md`（`docs/00-index.md`、`docs/adr/00-index.md`）；内容文档 `NN-kebab-case.md`（两位序号；现行文档可随增删重排并同步引用，ADR 只增不改/不重排）；`PROGRESS.md` 固定名。小写 ASCII、连字符分隔，禁止空格/下划线。
+- **元信息**：每个 `docs/**/*.md` 顶部必须有 YAML front matter，脚本据此生成索引与校验；正文不再重复维护“状态/相关文档”清单。
+- **两个索引文档**：`docs/00-index.md` 与 `docs/adr/00-index.md` 格式一致——固定 `id`（`docs-index` / `adr-index`）、`type: index`、不设 `order`、不列入内容索引表；各自的表格位于标记区块内且列格式相同（`编号 | 文档 | 摘要 | 状态 | 更新`），只能由 `cargo run -p dotterm-docs -- --write` 生成。
+- **ADR 结构**：正文固定四个二级章节，顺序为 `## 背景`、`## 决策`、`## 后果`、`## 验证`（由 `dotterm-docs` 强校验，不得增删/改名）。
+- **校验**：`cargo run -p dotterm-docs -- --check` 校验命名、front matter、章节结构、`related` 引用、索引新鲜度与 Markdown 本地链接；失败非 0 退出（CI `workspace` job 已接入）。
 - **摘要**：`summary` 写一句话有效信息（建议 20–80 字、不超过 160 字），索引直接展示；禁止空值/换行。
 
 Front matter 字段（`tools/docs` 读取并校验）：
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `id` | 是 | 唯一 ID，等于文件名去掉 `.md`（如 `03-profile-spec`、`07-mcp-server-auth-tool-permissions-audit`） |
+| `id` | 是 | 唯一 ID；内容文档等于文件名去掉 `.md`（如 `03-profile-spec`、`07-mcp-server-auth-tool-permissions-audit`）；索引文档固定 `docs-index` / `adr-index` |
 | `title` | 是 | 文档标题（中文），显示在索引 |
 | `summary` | 是 | 一句话摘要（单行、≤160 字），显示在索引 |
-| `type` | 是 | `spec` / `guide` / `reference` / `process` / `progress` / `adr` |
-| `status` | 是 | 现行文档：`current` / `draft` / `deprecated`；ADR：`proposed` / `accepted` / `deprecated` / `superseded` |
-| `order` | 现行文档必填 | 索引排序序号，唯一；`PROGRESS.md` 固定 `90` |
+| `type` | 是 | 内容文档：`spec` / `guide` / `reference` / `process` / `progress`；ADR：`adr`；索引：`index` |
+| `status` | 是 | 现行文档/索引：`current` / `draft` / `deprecated`；ADR：`proposed` / `accepted` / `deprecated` / `superseded` |
+| `order` | 内容现行文档必填 | 索引排序序号，唯一；`PROGRESS.md` 固定 `90`；索引与 ADR 不设 |
 | `updated` | 是 | 最后更新日期 `YYYY-MM-DD` |
 | `status_note` | 否 | 状态补充（如“部分实现中”），索引状态列追加显示 |
 | `tags` | 否 | 字符串数组，标签 |
 | `related` | 否 | 关联文档 `id` 数组，必须指向存在的文档 |
-| `decision_date` | 否 | ADR 决策日期 `YYYY-MM-DD`（缺省显示 updated） |
-| `supersedes` / `superseded_by` | 否 | ADR 替代关系，必须指向存在的 ADR 文档 id |
+| `decision_date` | 否 | ADR 决策日期 `YYYY-MM-DD`（当前索引显示 updated） |
+| `supersedes` / `superseded_by` | 否 | ADR 替代关系，必须指向存在的文档 id |
 
 示例：
 

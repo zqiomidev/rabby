@@ -1,6 +1,6 @@
 # AGENTS.md — Dotterm 仓库协作规范
 
-本文件面向在此仓库工作的所有 AI Agent 与协作者。动手前先读本文件与 [docs/PROGRESS.md](docs/PROGRESS.md)（唯一进度与待办真相源；历史变更见 [CHANGELOG.md](CHANGELOG.md)）；设计细节以 [docs/00-document-matrix.md](docs/00-document-matrix.md) 列出的现行文档为准。
+本文件面向在此仓库工作的所有 AI Agent 与协作者。动手前先读本文件与 [docs/PROGRESS.md](docs/PROGRESS.md)（唯一进度与待办真相源；历史变更见 [CHANGELOG.md](CHANGELOG.md)）；设计细节以 [docs/00-index.md](docs/00-index.md) 列出的现行文档为准。
 
 ## 1. 项目定位（必须遵守）
 
@@ -35,8 +35,8 @@
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 文档规范与自动索引见 [docs/00-document-matrix.md](docs/00-document-matrix.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排，正文固定 `## 背景/## 决策/## 后果/## 验证` 四节）；每篇文档顶部必须有 YAML front matter（`id/title/summary/type/status/updated` 等），索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。
-- 关键规范：以 `docs/00-document-matrix.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/README.md`。
+- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排，正文固定 `## 背景/## 决策/## 后果/## 验证` 四节）；每篇文档顶部必须有 YAML front matter（`id/title/summary/type/status/updated` 等），索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。
+- 关键规范：以 `docs/00-index.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/00-index.md`。
 - 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/09-naming-and-packaging.md`。
 
 ## 5. 开发流程（并行 Agent）

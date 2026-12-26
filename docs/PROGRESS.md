@@ -10,7 +10,7 @@ updated: 2026-12-26
 
 # 开发进度
 
-> 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)。文档入口见 [00-document-matrix.md](00-document-matrix.md)。
+> 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)。文档入口见 [00-index.md](00-index.md)。
 
 ## 当前快照（2026-12-26）
 
@@ -28,7 +28,7 @@ updated: 2026-12-26
 | 多目标插件后端 | ✅ | `core`/`gui`/`cli` target；内置 `com.dotterm.builtin.logging`（Core 会话日志写盘/轮转/保留 + GUI 录制段 + CLI `logs`）与 `com.dotterm.builtin.command-bar`（GUI 契约）；禁用/热停用与 `plugin_disabled` |
 | GUI 基础界面 | ✅ | Tabby 风格设置页、配置和连接管理、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端右键菜单、日志录制、底部命令栏 |
 | GUI 插件化与状态栏调整 | ✅ | `GuiPluginHost` 注册内置 command-bar/logging 贡献；dock/快速命令数据归插件（`quick_commands.json`）；状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页展示/启停内置与外部插件并即时降级 |
-| 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/README.md` 同步生成） |
+| 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
 | GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入；待按 Agent 2 新 UI 调整坐标/断言、启用 `plugins` 模块并实机跑全量 |
 
 ## 待办（按顺序）

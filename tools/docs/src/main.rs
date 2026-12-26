@@ -16,6 +16,9 @@ const DOC_INDEX_START: &str = "<!-- DOC_INDEX:START -->";
 const DOC_INDEX_END: &str = "<!-- DOC_INDEX:END -->";
 const ADR_INDEX_START: &str = "<!-- ADR_INDEX:START -->";
 const ADR_INDEX_END: &str = "<!-- ADR_INDEX:END -->";
+const INDEX_FILE: &str = "00-index.md";
+const ROOT_INDEX_ID: &str = "docs-index";
+const ADR_INDEX_ID: &str = "adr-index";
 
 const LIVING_KINDS: &[&str] = &["spec", "guide", "reference", "process", "progress"];
 const LIVING_STATUSES: &[&str] = &["current", "draft", "deprecated"];
@@ -55,6 +58,7 @@ struct Doc {
     meta: Meta,
     body_headings: Vec<String>,
     is_adr: bool,
+    is_index: bool,
     number: Option<String>,
 }
 
@@ -98,8 +102,8 @@ fn run() -> Result<(), Vec<String>> {
 
     let living = build_living_table(&docs);
     let adr = build_adr_table(&docs);
-    let matrix_path = docs_dir.join("00-document-matrix.md");
-    let adr_readme_path = docs_dir.join("adr").join("README.md");
+    let matrix_path = docs_dir.join(INDEX_FILE);
+    let adr_index_path = docs_dir.join("adr").join(INDEX_FILE);
 
     let matrix_expected = replace_region(
         &read_utf8(&matrix_path)?,
@@ -109,7 +113,7 @@ fn run() -> Result<(), Vec<String>> {
     )
     .map_err(|e| vec![e])?;
     let adr_expected = replace_region(
-        &read_utf8(&adr_readme_path)?,
+        &read_utf8(&adr_index_path)?,
         ADR_INDEX_START,
         ADR_INDEX_END,
         &adr,
@@ -120,12 +124,12 @@ fn run() -> Result<(), Vec<String>> {
         Mode::Write => {
             fs::write(&matrix_path, &matrix_expected)
                 .map_err(|e| vec![format!("failed to write {}: {e}", matrix_path.display())])?;
-            fs::write(&adr_readme_path, &adr_expected)
-                .map_err(|e| vec![format!("failed to write {}: {e}", adr_readme_path.display())])?;
+            fs::write(&adr_index_path, &adr_expected)
+                .map_err(|e| vec![format!("failed to write {}: {e}", adr_index_path.display())])?;
         }
         Mode::Check => {
             let matrix_current = read_utf8(&matrix_path)?;
-            let adr_current = read_utf8(&adr_readme_path)?;
+            let adr_current = read_utf8(&adr_index_path)?;
             if matrix_current != matrix_expected {
                 errors.push(format!(
                     "stale index: {} (run `cargo run -p dotterm-docs -- --write`)",
@@ -135,7 +139,7 @@ fn run() -> Result<(), Vec<String>> {
             if adr_current != adr_expected {
                 errors.push(format!(
                     "stale index: {} (run `cargo run -p dotterm-docs -- --write`)",
-                    rel_path(&root, &adr_readme_path)
+                    rel_path(&root, &adr_index_path)
                 ));
             }
         }
@@ -149,7 +153,7 @@ fn run() -> Result<(), Vec<String>> {
         return Err(errors);
     }
 
-    let living_count = docs.iter().filter(|d| !d.is_adr).count();
+    let living_count = docs.iter().filter(|d| !d.is_adr && !d.is_index).count();
     let adr_count = docs.iter().filter(|d| d.is_adr).count();
     match mode {
         Mode::Write => println!(
@@ -220,14 +224,11 @@ fn collect_docs(docs_dir: &Path, docs: &mut Vec<Doc>, errors: &mut Vec<String>) 
         .collect();
     paths.sort();
     for path in paths {
-        if path.file_name().and_then(|n| n.to_str()) == Some("README.md") {
-            continue;
-        }
         load_doc(docs_dir, &path, true, docs, errors);
     }
 }
 
-fn load_doc(docs_dir: &Path, path: &Path, is_adr: bool, docs: &mut Vec<Doc>, errors: &mut Vec<String>) {
+fn load_doc(docs_dir: &Path, path: &Path, is_adr_dir: bool, docs: &mut Vec<Doc>, errors: &mut Vec<String>) {
     let rel = rel_path(docs_dir, path);
     let filename = match path.file_name().and_then(|n| n.to_str()) {
         Some(name) => name.to_string(),
@@ -236,6 +237,8 @@ fn load_doc(docs_dir: &Path, path: &Path, is_adr: bool, docs: &mut Vec<Doc>, err
             return;
         }
     };
+    let is_index = filename == INDEX_FILE;
+    let is_adr = is_adr_dir && !is_index;
     let content = match fs::read_to_string(path) {
         Ok(content) => content,
         Err(err) => {
@@ -250,7 +253,7 @@ fn load_doc(docs_dir: &Path, path: &Path, is_adr: bool, docs: &mut Vec<Doc>, err
                 .lines()
                 .filter_map(|line| line.strip_prefix("## ").map(|h| h.trim().to_string()))
                 .collect();
-            docs.push(Doc { rel, filename, meta, body_headings, is_adr, number });
+            docs.push(Doc { rel, filename, meta, body_headings, is_adr, is_index, number });
         }
         Err(err) => errors.push(format!("{rel}: {err}")),
     }
@@ -296,7 +299,7 @@ fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<Stri
         if !seen_ids.insert(meta.id.as_str()) {
             errors.push(format!("{rel}: duplicate id `{}`", meta.id));
         }
-        if meta.id != file_stem(&doc.filename) {
+        if !doc.is_index && meta.id != file_stem(&doc.filename) {
             errors.push(format!(
                 "{rel}: id `{}` must equal file stem `{}`",
                 meta.id,
@@ -338,7 +341,32 @@ fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<Stri
             }
         }
 
-        if doc.is_adr {
+        if doc.is_index {
+            let expected_id = if rel.starts_with("adr/") {
+                ADR_INDEX_ID
+            } else {
+                ROOT_INDEX_ID
+            };
+            if meta.id != expected_id {
+                errors.push(format!(
+                    "{rel}: index id must be `{expected_id}` (got `{}`)",
+                    meta.id
+                ));
+            }
+            if meta.kind != "index" {
+                errors.push(format!("{rel}: index type must be `index`"));
+            }
+            if !LIVING_STATUSES.contains(&meta.status.as_str()) {
+                errors.push(format!(
+                    "{rel}: invalid index status `{}` (expected {})",
+                    meta.status,
+                    LIVING_STATUSES.join("/")
+                ));
+            }
+            if meta.order.is_some() {
+                errors.push(format!("{rel}: index docs must not set `order`"));
+            }
+        } else if doc.is_adr {
             if meta.kind != "adr" {
                 errors.push(format!("{rel}: ADR type must be `adr`"));
             }
@@ -416,7 +444,7 @@ fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<Stri
 }
 
 fn build_living_table(docs: &[Doc]) -> String {
-    let mut living: Vec<&Doc> = docs.iter().filter(|d| !d.is_adr).collect();
+    let mut living: Vec<&Doc> = docs.iter().filter(|d| !d.is_adr && !d.is_index).collect();
     living.sort_by(|a, b| {
         a.meta
             .order
@@ -442,16 +470,15 @@ fn build_living_table(docs: &[Doc]) -> String {
 fn build_adr_table(docs: &[Doc]) -> String {
     let mut adrs: Vec<&Doc> = docs.iter().filter(|d| d.is_adr).collect();
     adrs.sort_by(|a, b| a.filename.cmp(&b.filename));
-    let mut out = String::from("| 编号 | 决策 | 摘要 | 状态 | 日期 |\n| --- | --- | --- | --- | --- |\n");
+    let mut out = String::from("| 编号 | 文档 | 摘要 | 状态 | 更新 |\n| --- | --- | --- | --- | --- |\n");
     for doc in adrs {
         let number = doc.number.as_deref().unwrap_or("—");
         let title = escape_cell(&doc.meta.title);
         let summary = escape_cell(&doc.meta.summary);
         let status = status_label(&doc.meta.status, doc.meta.status_note.as_deref());
-        let date = doc.meta.decision_date.as_deref().unwrap_or(&doc.meta.updated);
         out.push_str(&format!(
-            "| {number} | [{title}]({}) | {summary} | {status} | {date} |\n",
-            doc.filename
+            "| {number} | [{title}]({}) | {summary} | {status} | {} |\n",
+            doc.filename, doc.meta.updated
         ));
     }
     out
