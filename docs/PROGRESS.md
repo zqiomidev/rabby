@@ -14,7 +14,7 @@ updated: 2026-12-26
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
 
-- **分支/状态**：`master`（已线性合入 WASM 插件原生化 `fd44fa7`/`f387463`、wt-1 设置页合并/外观/放大模式分支、MCP Token 与配置页改造 `960e294`/`c2515a2`、wt-3 配置和连接 UI 与真实逻辑 `604a767`/`dd60f2f`；未推送）。已完成：WASM 插件原生化；插件页清理 + `plugins.wasm` 默认资源限制；设置导航收敛为 9 项、顶部帮助浮层、字体/字号/间隔下拉、UI 缩放与放大模式、持久设置标签；Shell 集成（资源管理器右键从目录打开终端、GUI 单实例转发、Core 本地 Shell 回退与 cwd 覆盖）；终端字体粗细、光标形状与光标闪烁配置；MCP 64 位明文 Token 生成/显隐/安装提示词、监听 IP 下拉与工具分组开关；配置和连接页/弹窗接入真实 Profile 持久化、分组、默认值、模板、密钥串密码与会话行为。
+- **分支/状态**：`master`（已线性合入 WASM 插件原生化 `fd44fa7`/`f387463`、wt-1 设置页合并/外观/放大模式分支、MCP Token 与配置页改造 `960e294`/`c2515a2`、wt-3 配置和连接 UI 与真实逻辑 `604a767`/`dd60f2f`、选择器分组与连接反馈 `7fe063e`、新会话标签先打开再连接 `95ea5f6`、弹窗下拉层叠与共享基础控件 `250b503`；未推送）。已完成：WASM 插件原生化；插件页清理 + `plugins.wasm` 默认资源限制；设置导航收敛为 9 项、顶部帮助浮层、字体/字号/间隔下拉、UI 缩放与放大模式、持久设置标签；Shell 集成（资源管理器右键从目录打开终端、GUI 单实例转发、Core 本地 Shell 回退与 cwd 覆盖）；终端字体粗细、光标形状与光标闪烁配置；MCP 64 位明文 Token 生成/显隐/安装提示词、监听 IP 下拉与工具分组开关；配置和连接页/弹窗接入真实 Profile 持久化、分组、默认值、模板、密钥串密码与会话行为。
 - **进行中**：主 Agent 实机调试与 GUI e2e 分模块适配（并行 UI Agent 持有 GUI e2e 独占锁时本分支未跑真机 GUI e2e）。
 - **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui` 通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest WASM 校验、MCP 生成 Token 嵌入式 HTTP e2e）；`cargo check -p dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`（110 lib + 9 bin 通过，1 ignored）通过；plugin e2e 42 checks、wasm plugin e2e 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；wt-3 真机 GUI 验证（配置列表/编辑保存回写/黑名单/分组/高级设置）通过并保留截图；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
 
@@ -27,7 +27,7 @@ updated: 2026-12-26
 | 外部 SDK | ✅ | `dotterm-sdk` 全量覆盖安全操作/事件、阻塞门面、`PluginClient`、`plugin_runtime`、Target API 重导出 |
 | 插件后端（external + WASM） | ✅ | `kind: external` 独立进程 Host + `dotterm-sdk`；`kind: wasm` 单个 `.wasm` 在 Core 内嵌 Wasmtime 32.0.1 沙箱执行（`global.plugins.wasm` 可配默认内存 1–64 MiB/CPU fuel/超时，manifest 显式值优先；trap 隔离、无 UI 贡献、零 host 导入）；`dotterm-wasm-plugin-sdk` + `examples/plugins/wasm-hello`；`kind: builtin` 已移除 |
 | 原生日志与命令栏 | ✅ | logging 为 Core 原生（`dotterm_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生）；command-bar 为 GUI 原生（`<data-root>/state/quick_commands.json`，旧插件数据只读迁移）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略 |
-| GUI 基础界面 | ✅ | Tabby 风格设置页（9 项导航、持久设置标签、帮助浮层、字体/字号/间隔下拉、放大模式）、配置和连接页与编辑弹窗接入真实 Profile/global.yaml/Core（列表/父子分组/模板新建/克隆/隐藏/默认配置/高级设置/密钥串密码；SSH/Local/WSL/Serial/Telnet 字段，降级项已移除 UI 无占位）、MCP 页（5 Tab、IP 下拉、Token 生成/显隐/安装提示词、4 组工具开关）、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏、Shell 集成（Windows 资源管理器目录右键打开终端） |
+| GUI 基础界面 | ✅ | Tabby 风格设置页（9 项导航、持久设置标签、帮助浮层、字体/字号/间隔下拉、放大模式）、配置和连接页与编辑弹窗接入真实 Profile/global.yaml/Core（列表/父子分组/模板新建/克隆/隐藏/默认配置/高级设置/密钥串密码；SSH/Local/WSL/Serial/Telnet 字段，降级项已移除 UI 无占位）、MCP 页（5 Tab、IP 下拉、Token 生成/显隐/安装提示词、4 组工具开关）、连接选择器/快速连接（新建会话标签先打开再连接，连接中/失败都在标签内呈现）、SSH 密码/串口波特率浮层、共享基础控件（FormRow/TabStrip/输入框/下拉/按钮/开关/分段等，弹窗内下拉叠加在弹窗之上）、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏、Shell 集成（Windows 资源管理器目录右键打开终端） |
 | GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页顶部插件目录安装入口 + 已安装插件启停 + WASM 默认资源限制表单（内存/CPU fuel/超时），移除过时空态/内置/贡献/YAML 描述 |
 | 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
 | GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入；待按 Agent 2 新 UI 调整坐标/断言、启用 `plugins` 模块并实机跑全量 |
