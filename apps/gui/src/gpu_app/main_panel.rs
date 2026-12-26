@@ -67,7 +67,13 @@ impl GuiApp {
         // Resolve the highlight group bound to this session's profile id,
         // then compile/cache by rule fingerprint (multiple groups coexist).
         let profile_id = session.info.profile_id.clone();
-        let resolved = self.settings.resolve_highlight_rules(&profile_id);
+        let profile_group = self
+            .profile_meta
+            .get(&profile_id)
+            .and_then(|meta| meta.group.clone());
+        let resolved = self
+            .settings
+            .resolve_highlight_rules_for(&profile_id, profile_group.as_deref());
         let highlight_rules = self
             .highlight_cache
             .get(&resolved, dotterm_logging::HighlightScopeKind::TerminalOutput);
@@ -659,7 +665,7 @@ impl Render for GuiApp {
             None
         };
         let settings_overlay = self.render_settings_overlay(cx);
-        let help_overlay = self.render_help_overlay(cx);
+        let config_panel_overlay = self.render_config_panel_overlay(cx);
         let tab_overflow_overlay = self.render_tab_overflow_overlay(cx);
         let config_dialog = if self.has_config_panel_dialog() {
             let p = Palette::from_theme(&self.theme);
@@ -733,7 +739,7 @@ impl Render for GuiApp {
             .children(notice)
             .children(quick_dialog)
             .children(settings_overlay)
-            .children(help_overlay)
+            .children(config_panel_overlay)
             .children(tab_overflow_overlay)
             .children(config_dialog)
             .children(connection_dialogs)

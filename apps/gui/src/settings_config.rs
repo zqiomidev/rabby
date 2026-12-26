@@ -19,13 +19,6 @@ pub struct LoggingForm {
     pub terminal_input: bool,
     pub environment: bool,
     pub app_enabled: bool,
-    pub app_format: String,
-    pub app_dir: String,
-    pub app_schedule: String,
-    pub app_max_size_mb: String,
-    pub app_max_files: String,
-    pub app_max_age_days: String,
-    pub app_compress: bool,
     pub sessions_enabled: bool,
     pub sessions_format: String,
     pub sessions_timestamps: bool,
@@ -36,6 +29,10 @@ pub struct LoggingForm {
     pub sessions_max_age_days: String,
     pub sessions_compress: bool,
     pub highlights_enabled: bool,
+    /// Explicit per-profile-group recording defaults (missing = inherit).
+    pub sessions_group_defaults: std::collections::BTreeMap<String, bool>,
+    /// Explicit per-profile recording defaults (missing = inherit group/global).
+    pub sessions_profile_defaults: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for LoggingForm {
@@ -46,13 +43,6 @@ impl Default for LoggingForm {
             terminal_input: false,
             environment: false,
             app_enabled: true,
-            app_format: "text".into(),
-            app_dir: String::new(),
-            app_schedule: "daily".into(),
-            app_max_size_mb: "20".into(),
-            app_max_files: "10".into(),
-            app_max_age_days: "14".into(),
-            app_compress: false,
             sessions_enabled: false,
             sessions_format: "raw".into(),
             sessions_timestamps: true,
@@ -63,6 +53,8 @@ impl Default for LoggingForm {
             sessions_max_age_days: "30".into(),
             sessions_compress: false,
             highlights_enabled: true,
+            sessions_group_defaults: std::collections::BTreeMap::new(),
+            sessions_profile_defaults: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -83,6 +75,23 @@ fn yaml_num(value: &Value, key: &str, default: u64) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
+/// Parse a YAML mapping of string -> bool, skipping non-bool entries.
+pub fn yaml_bool_map(value: Option<&Value>) -> std::collections::BTreeMap<String, bool> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(map) = value.and_then(Value::as_mapping) else {
+        return out;
+    };
+    for (key, val) in map {
+        if let (Some(id), Some(flag)) = (key.as_str(), val.as_bool()) {
+            let id = id.trim();
+            if !id.is_empty() {
+                out.insert(id.to_string(), flag);
+            }
+        }
+    }
+    out
+}
+
 /// Parse `global.logging` into an editable [`LoggingForm`] with defaults.
 pub fn parse_logging_form(yaml: &str) -> LoggingForm {
     let Ok(doc) = serde_yaml::from_str::<Value>(yaml) else {
@@ -93,7 +102,6 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
     };
     let app = logging.get("app");
     let sessions = logging.get("sessions");
-    let app_rot = app.and_then(|a| a.get("rotation"));
     let sess_rot = sessions.and_then(|s| s.get("rotation"));
     let mut form = LoggingForm {
         level: yaml_str(logging, "level").to_string(),
@@ -111,27 +119,14 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
     }
     if let Some(app) = app {
         form.app_enabled = yaml_bool(app, "enabled", true);
-        form.app_format = yaml_str(app, "format").to_string();
-        form.app_dir = yaml_str(app, "dir").to_string();
-    }
-    if form.app_format.is_empty() {
-        form.app_format = "text".into();
-    }
-    if let Some(rot) = app_rot {
-        form.app_schedule = yaml_str(rot, "schedule").to_string();
-        form.app_max_size_mb = yaml_num(rot, "max_size_mb", 20);
-        form.app_max_files = yaml_num(rot, "max_files", 10);
-        form.app_max_age_days = yaml_num(rot, "max_age_days", 14);
-        form.app_compress = yaml_bool(rot, "compress", false);
-    }
-    if form.app_schedule.is_empty() {
-        form.app_schedule = "daily".into();
     }
     if let Some(sessions) = sessions {
         form.sessions_enabled = yaml_bool(sessions, "enabled", false);
         form.sessions_format = yaml_str(sessions, "format").to_string();
         form.sessions_timestamps = yaml_bool(sessions, "timestamps", true);
         form.sessions_dir = yaml_str(sessions, "dir").to_string();
+        form.sessions_group_defaults = yaml_bool_map(sessions.get("group_defaults"));
+        form.sessions_profile_defaults = yaml_bool_map(sessions.get("profile_defaults"));
     }
     if form.sessions_format.is_empty() {
         form.sessions_format = "raw".into();
@@ -158,9 +153,6 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
             _ => errs.push((field, format!("{min}–{max}"))),
         }
     };
-    check_num("app_max_size_mb", &form.app_max_size_mb, 1, 4096, &mut errs);
-    check_num("app_max_files", &form.app_max_files, 1, 10000, &mut errs);
-    check_num("app_max_age_days", &form.app_max_age_days, 0, 3650, &mut errs);
     check_num(
         "sessions_max_size_mb",
         &form.sessions_max_size_mb,
@@ -176,10 +168,10 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
         3650,
         &mut errs,
     );
-    for dir in [&form.app_dir, &form.sessions_dir] {
-        if !dir.trim().is_empty() && dotterm_logging::validate_log_dir(dir.trim()).is_err() {
-            errs.push(("dir", "invalid directory".into()));
-        }
+    if !form.sessions_dir.trim().is_empty()
+        && dotterm_logging::validate_log_dir(form.sessions_dir.trim()).is_err()
+    {
+        errs.push(("dir", "invalid directory".into()));
     }
     errs
 }
@@ -228,37 +220,6 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
     );
     p(
         &mut out,
-        &["logging", "app", "format"],
-        PatchValue::Str(form.app_format.clone()),
-    );
-    out = patch_optional_dir(out, &["logging", "app", "dir"], &form.app_dir);
-    p(
-        &mut out,
-        &["logging", "app", "rotation", "schedule"],
-        PatchValue::Str(form.app_schedule.clone()),
-    );
-    p(
-        &mut out,
-        &["logging", "app", "rotation", "max_size_mb"],
-        PatchValue::Int(form.app_max_size_mb.trim().parse().unwrap_or(20)),
-    );
-    p(
-        &mut out,
-        &["logging", "app", "rotation", "max_files"],
-        PatchValue::Int(form.app_max_files.trim().parse().unwrap_or(10)),
-    );
-    p(
-        &mut out,
-        &["logging", "app", "rotation", "max_age_days"],
-        PatchValue::Int(form.app_max_age_days.trim().parse().unwrap_or(14)),
-    );
-    p(
-        &mut out,
-        &["logging", "app", "rotation", "compress"],
-        PatchValue::Bool(form.app_compress),
-    );
-    p(
-        &mut out,
         &["logging", "sessions", "enabled"],
         PatchValue::Bool(form.sessions_enabled),
     );
@@ -298,7 +259,28 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
         &["logging", "sessions", "rotation", "compress"],
         PatchValue::Bool(form.sessions_compress),
     );
+    let group_defaults_yaml = render_bool_map_yaml(&form.sessions_group_defaults);
+    p(
+        &mut out,
+        &["logging", "sessions", "group_defaults"],
+        PatchValue::Yaml(group_defaults_yaml),
+    );
+    let profile_defaults_yaml = render_bool_map_yaml(&form.sessions_profile_defaults);
+    p(
+        &mut out,
+        &["logging", "sessions", "profile_defaults"],
+        PatchValue::Yaml(profile_defaults_yaml),
+    );
     out
+}
+
+/// Serialize a string -> bool override map as a YAML block (empty object when empty).
+pub fn render_bool_map_yaml(map: &std::collections::BTreeMap<String, bool>) -> String {
+    if map.is_empty() {
+        "{}".to_string()
+    } else {
+        serde_yaml::to_string(map).unwrap_or_else(|_| "{}".to_string())
+    }
 }
 
 /// Serialize `logging.highlights` (default group rules) as a YAML block.
@@ -816,6 +798,10 @@ pub struct McpSettingsData {
     pub access: McpAccessData,
     pub limits: McpLimitsData,
     pub permissions: McpPermissionsData,
+    /// Per-profile-group session permission overrides (`mcp_server.session_access.groups`).
+    pub session_groups: std::collections::BTreeMap<String, bool>,
+    /// Whether MCP tools may control ungrouped/temporary sessions.
+    pub allow_temporary_sessions: bool,
 }
 
 impl Default for McpSettingsData {
@@ -831,6 +817,8 @@ impl Default for McpSettingsData {
             access: McpAccessData::default(),
             limits: McpLimitsData::default(),
             permissions: McpPermissionsData::default(),
+            session_groups: std::collections::BTreeMap::new(),
+            allow_temporary_sessions: false,
         }
     }
 }
@@ -935,6 +923,22 @@ pub fn parse_mcp_settings(yaml: &str) -> McpSettingsData {
             data.permissions.tools_deny = string_list(tools.get("deny"));
         }
     }
+    if let Some(access) = mcp.get("session_access") {
+        data.allow_temporary_sessions = access
+            .get("allow_temporary")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if let Some(groups) = access.get("groups").and_then(Value::as_mapping) {
+            for (key, value) in groups {
+                if let (Some(id), Some(allowed)) = (key.as_str(), value.as_bool()) {
+                    let id = id.trim();
+                    if !id.is_empty() {
+                        data.session_groups.insert(id.to_string(), allowed);
+                    }
+                }
+            }
+        }
+    }
     data
 }
 
@@ -959,6 +963,10 @@ pub struct McpForm {
     pub rate_limit_per_minute: String,
     /// One switch per entry in `MCP_TOOL_GROUPS`.
     pub tool_groups: Vec<bool>,
+    /// Per-profile-group session permission overrides; missing = allowed.
+    pub session_groups: std::collections::BTreeMap<String, bool>,
+    /// Whether ungrouped/temporary sessions are allowed (default false).
+    pub allow_temporary_sessions: bool,
 }
 
 impl Default for McpForm {
@@ -987,6 +995,8 @@ impl McpForm {
             request_timeout_ms: data.limits.request_timeout_ms.to_string(),
             rate_limit_per_minute: data.limits.rate_limit_per_minute.to_string(),
             tool_groups: mcp_group_states(data),
+            session_groups: data.session_groups.clone(),
+            allow_temporary_sessions: data.allow_temporary_sessions,
         }
     }
 }
@@ -1079,6 +1089,8 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
             tools_allow: Vec::new(),
             tools_deny: disabled_tools,
         },
+        session_groups: form.session_groups.clone(),
+        allow_temporary_sessions: form.allow_temporary_sessions,
     };
     issues.extend(validate_mcp_data(&data));
     if issues.is_empty() {
@@ -1184,19 +1196,19 @@ fn parse_bind_addr(raw: &str) -> Option<std::net::SocketAddr> {
 pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
     match field {
         "enabled" | "transports" | "auto_start" => "basic",
-        "bind" | "allow_non_loopback" | "token_secret" => "listen-auth",
-        "access.allow"
+        "bind" | "allow_non_loopback" | "token_secret"
+        | "access.allow"
         | "access.deny"
         | "access.allowed_hosts"
         | "access.allowed_origins"
-        | "access.trusted_proxies" => "access",
+        | "access.trusted_proxies" => "connect",
         "limits.max_body_bytes"
         | "limits.max_concurrent_requests"
         | "limits.request_timeout_ms"
         | "limits.rate_limit_per_minute" => "limits",
-        "permissions.default" | "permissions.tools_allow" | "permissions.tools_deny" | "permissions" => {
-            "permissions"
-        }
+        "permissions.default" | "permissions.tools_allow" | "permissions.tools_deny"
+        | "permissions" | "session_access" | "session_access.groups"
+        | "session_access.allow_temporary" => "permissions",
         _ => "basic",
     }
 }
@@ -1240,6 +1252,8 @@ pub fn mcp_issue_field_for_pointer(pointer: &str) -> Option<&'static str> {
         ("/mcp_server/permissions/default", "permissions.default"),
         ("/mcp_server/permissions/tools/allow", "permissions.tools_allow"),
         ("/mcp_server/permissions/tools/deny", "permissions.tools_deny"),
+        ("/mcp_server/session_access/groups", "session_access.groups"),
+        ("/mcp_server/session_access/allow_temporary", "session_access.allow_temporary"),
     ] {
         if matches_path(path) {
             return Some(field);
@@ -1548,18 +1562,22 @@ fn ensure_block_header(lines: &mut [String], idx: usize) {
 
 fn render_path_lines(path: &[&str], value: &PatchValue, indent: usize) -> Vec<String> {
     let pad = " ".repeat(indent);
-    if let PatchValue::Yaml(text) = value {
-        let mut out = vec![format!("{pad}{}:", path[0])];
-        let child_pad = " ".repeat(indent + 2);
-        for line in text.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            out.push(format!("{child_pad}{line}"));
-        }
-        return out;
-    }
     if path.len() == 1 {
+        if let PatchValue::Yaml(text) = value {
+            let trimmed = text.trim();
+            if trimmed == "{}" {
+                return vec![format!("{pad}{}: {{}}", path[0])];
+            }
+            let mut out = vec![format!("{pad}{}:", path[0])];
+            let child_pad = " ".repeat(indent + 2);
+            for line in text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                out.push(format!("{child_pad}{line}"));
+            }
+            return out;
+        }
         return vec![format!("{pad}{}: {}", path[0], render_scalar(value))];
     }
     let mut out = vec![format!("{pad}{}:", path[0])];
@@ -2137,6 +2155,21 @@ pub fn patch_mcp_settings(yaml: &str, data: &McpSettingsData) -> String {
         &out,
         &["mcp_server", "permissions", "tools", "deny"],
         PatchValue::List(data.permissions.tools_deny.clone()),
+    );
+    let groups_yaml = if data.session_groups.is_empty() {
+        "{}".to_string()
+    } else {
+        serde_yaml::to_string(&data.session_groups).unwrap_or_else(|_| "{}".to_string())
+    };
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "session_access", "groups"],
+        PatchValue::Yaml(groups_yaml),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "session_access", "allow_temporary"],
+        PatchValue::Bool(data.allow_temporary_sessions),
     );
     out
 }
@@ -3129,6 +3162,8 @@ logging:
                 tools_allow: vec!["session_open".into()],
                 tools_deny: vec!["profile_save".into()],
             },
+            session_groups: std::collections::BTreeMap::from([("prod".to_string(), false)]),
+            allow_temporary_sessions: true,
         };
         let patched = patch_mcp_settings(base, &data);
         for comment in [
@@ -3190,14 +3225,14 @@ logging:
             ("enabled", "basic"),
             ("transports", "basic"),
             ("auto_start", "basic"),
-            ("bind", "listen-auth"),
-            ("allow_non_loopback", "listen-auth"),
-            ("token_secret", "listen-auth"),
-            ("access.allow", "access"),
-            ("access.deny", "access"),
-            ("access.allowed_hosts", "access"),
-            ("access.allowed_origins", "access"),
-            ("access.trusted_proxies", "access"),
+            ("bind", "connect"),
+            ("allow_non_loopback", "connect"),
+            ("token_secret", "connect"),
+            ("access.allow", "connect"),
+            ("access.deny", "connect"),
+            ("access.allowed_hosts", "connect"),
+            ("access.allowed_origins", "connect"),
+            ("access.trusted_proxies", "connect"),
             ("limits.max_body_bytes", "limits"),
             ("limits.max_concurrent_requests", "limits"),
             ("limits.request_timeout_ms", "limits"),
@@ -3205,6 +3240,8 @@ logging:
             ("permissions.default", "permissions"),
             ("permissions.tools_allow", "permissions"),
             ("permissions.tools_deny", "permissions"),
+            ("session_access.groups", "permissions"),
+            ("session_access.allow_temporary", "permissions"),
         ] {
             assert_eq!(mcp_tab_for_issue_field(field), tab, "tab for {field}");
         }
@@ -3239,6 +3276,8 @@ logging:
             ("/mcp_server/permissions/default", "permissions.default"),
             ("/mcp_server/permissions/tools/allow/0", "permissions.tools_allow"),
             ("/mcp_server/permissions/tools/deny/0", "permissions.tools_deny"),
+            ("/mcp_server/session_access/groups", "session_access.groups"),
+            ("/mcp_server/session_access/allow_temporary", "session_access.allow_temporary"),
         ] {
             assert_eq!(mcp_issue_field_for_pointer(pointer), Some(field), "field for {pointer}");
         }
@@ -3428,7 +3467,7 @@ logging:
         let mut form = parse_logging_form(base);
         assert_eq!(form.level, "debug");
         assert!(form.highlights_enabled);
-        assert_eq!(form.app_max_size_mb, "20");
+        assert!(form.app_enabled);
         form.level = "warn".into();
         form.sessions_enabled = true;
         form.sessions_max_size_mb = "64".into();
@@ -3446,7 +3485,7 @@ logging:
         );
         assert_eq!(parsed["logging"]["highlights"][0]["id"].as_str(), Some("errors"));
         assert!(validate_logging_form(&form).is_empty());
-        form.app_max_size_mb = "0".into();
+        form.sessions_max_size_mb = "0".into();
         assert!(!validate_logging_form(&form).is_empty());
     }
 
@@ -3459,6 +3498,7 @@ logging:
                 name: "Prod".into(),
                 enabled: true,
                 sessions: vec!["prod-ssh".into()],
+                groups: vec!["prod-group".into()],
                 rules: vec![dotterm_logging::HighlightRule {
                     id: "err".into(),
                     name: None,
@@ -3492,4 +3532,29 @@ logging:
         let parsed2: Value = serde_yaml::from_str(&out2).unwrap();
         assert!(parsed2["logging"]["highlight_groups"].as_mapping().unwrap().is_empty());
     }
+
+    #[test]
+    fn logging_form_round_trips_session_group_and_profile_defaults() {
+        let base = "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    group_defaults:\n      prod: true\n      dev: false\n    profile_defaults:\n      prod-db: false\n";
+        let mut form = parse_logging_form(base);
+        assert_eq!(form.sessions_group_defaults.get("prod"), Some(&true));
+        assert_eq!(form.sessions_profile_defaults.get("prod-db"), Some(&false));
+        form.sessions_group_defaults.insert("dev".into(), true);
+        form.sessions_profile_defaults.remove("prod-db");
+        let patched = patch_logging_form(base, &form);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(
+            parsed["logging"]["sessions"]["group_defaults"]["prod"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            parsed["logging"]["sessions"]["group_defaults"]["dev"].as_bool(),
+            Some(true)
+        );
+        assert!(parsed["logging"]["sessions"]["profile_defaults"]
+            .as_mapping()
+            .unwrap()
+            .is_empty());
+    }
+
 }

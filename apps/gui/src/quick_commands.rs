@@ -50,6 +50,10 @@ pub struct QuickCommandGroup {
     /// selected automatically (the default group is used for fallbacks).
     #[serde(default)]
     pub sessions: Vec<String>,
+    /// Bound profile group ids (`profiles.groups.<id>`); sessions in these
+    /// groups use this command group unless overridden by `sessions`.
+    #[serde(default)]
+    pub groups: Vec<String>,
     #[serde(default)]
     pub commands: Vec<PluginQuickCommandItem>,
 }
@@ -60,6 +64,7 @@ impl Default for QuickCommandGroup {
             id: DEFAULT_GROUP_ID.to_string(),
             name: "默认".to_string(),
             sessions: Vec::new(),
+            groups: Vec::new(),
             commands: Vec::new(),
         }
     }
@@ -148,6 +153,12 @@ impl QuickCommandsFile {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+            group.groups = group
+                .groups
+                .iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             group.commands = sanitize_quick_commands(&group.commands)?;
             groups.push(group);
         }
@@ -187,9 +198,27 @@ impl QuickCommandsFile {
 
     /// Resolve the group bound to `profile_id`, falling back to the default group.
     pub fn resolve_group(&self, profile_id: &str) -> Option<&QuickCommandGroup> {
+        self.resolve_group_for(profile_id, None)
+    }
+
+    /// Resolve the command group for a session by Profile id + optional
+    /// profile group id: explicit session binding wins, then group binding,
+    /// then the default group.
+    pub fn resolve_group_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> Option<&QuickCommandGroup> {
         if !profile_id.is_empty() {
             for group in &self.groups {
                 if group.sessions.iter().any(|id| id == profile_id) {
+                    return Some(group);
+                }
+            }
+        }
+        if let Some(group_id) = profile_group.map(str::trim).filter(|g| !g.is_empty()) {
+            for group in &self.groups {
+                if group.groups.iter().any(|id| id == group_id) {
                     return Some(group);
                 }
             }
@@ -334,6 +363,18 @@ impl QuickCommandsStore {
         self.quick_commands_file().resolve_commands(profile_id)
     }
 
+    /// Resolve quick commands for a session by profile id + profile group id.
+    pub fn resolve_commands_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> Vec<PluginQuickCommandItem> {
+        self.quick_commands_file()
+            .resolve_group_for(profile_id, profile_group)
+            .map(|g| g.commands.clone())
+            .unwrap_or_default()
+    }
+
     /// Persist a full v2 command-groups file.
     pub fn save_quick_commands_file(&self, file: &QuickCommandsFile) -> Result<(), String> {
         let sanitized = file.clone().sanitize()?;
@@ -367,6 +408,7 @@ impl QuickCommandsStore {
                 id: default_id,
                 name: "默认".to_string(),
                 sessions: Vec::new(),
+                groups: Vec::new(),
                 commands: sanitized,
             });
         }
@@ -585,6 +627,7 @@ mod tests {
             id: "prod".into(),
             name: "Prod".into(),
             sessions: vec!["prod-ssh".into()],
+            groups: Vec::new(),
             commands: Vec::new(),
         });
         store.save_quick_commands_file(&file).unwrap();
@@ -593,4 +636,13 @@ mod tests {
         assert_eq!(reloaded.resolve_commands("prod-ssh").len(), 0);
         assert_eq!(reloaded.resolve_commands("plain")[0].id, "chip");
     }
+
+    #[test]
+    fn group_bindings_apply_with_session_override() {
+        let file = QuickCommandsFile::parse(r#"{"version":2,"default_group":"default","groups":[{"id":"default","name":"默认","commands":[{"id":"d","command":"d"}]},{"id":"ops","name":"运维","groups":["prod"],"commands":[{"id":"o","command":"o"}]},{"id":"net","name":"网络","sessions":["prod-db"],"commands":[{"id":"n","command":"n"}]}]}"#).unwrap();
+        assert_eq!(file.resolve_group_for("prod-web", Some("prod")).unwrap().id, "ops");
+        assert_eq!(file.resolve_group_for("prod-db", Some("prod")).unwrap().id, "net");
+        assert_eq!(file.resolve_group_for("plain", None).unwrap().id, "default");
+    }
+
 }

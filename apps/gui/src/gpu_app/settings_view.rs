@@ -30,7 +30,9 @@ use crate::workspace_config::GuiSettings;
 /// Keep in sync with `scripts/e2e/gui-e2e/modules/mcp.ps1`.
 const MCP_TAB_WIDTH: f32 = 104.0;
 const MCP_TAB_HEIGHT: f32 = 40.0;
-const MCP_ROW_HEIGHT: f32 = 64.0;
+const MCP_ROW_HEIGHT: f32 = 56.0;
+const MCP_CONTROL_WIDTH: f32 = 320.0;
+const MCP_NUMERIC_WIDTH: f32 = 180.0;
 const MCP_BODY_MIN_HEIGHT: f32 = 332.0;
 impl GuiApp {
     pub(super) fn render_settings_view(
@@ -68,6 +70,7 @@ impl GuiApp {
                 SettingsPage::Logging => self.render_config_logging(&p, window, cx),
                 SettingsPage::Highlights => self.render_config_highlights(&p, window, cx),
                 SettingsPage::QuickCommands => self.render_config_quick_commands(&p, window, cx),
+                SettingsPage::About => self.render_settings_about(&p, cx),
             };
             let fills_height = page == SettingsPage::ConfigFile;
             let column = div()
@@ -116,6 +119,23 @@ impl GuiApp {
     ) -> AnyElement {
         let mut items: Vec<AnyElement> = Vec::new();
         for page in SettingsPage::ALL {
+            if page == SettingsPage::Logging {
+                items.push(
+                    div()
+                        .h(gpui::rems(16.0 / 13.0))
+                        .w_full()
+                        .flex_shrink_0()
+                        .into_any_element(),
+                );
+            } else if page == SettingsPage::About {
+                items.push(
+                    div()
+                        .flex_1()
+                        .min_h(gpui::rems(8.0 / 13.0))
+                        .w_full()
+                        .into_any_element(),
+                );
+            }
             let active = self.settings_ui.page == page;
             let title = t(page.title_key());
             let icon_color = if active { p.text_inverse } else { p.text_secondary };
@@ -1030,7 +1050,7 @@ impl GuiApp {
             &self.settings_ui.mcp_issues,
             &self.settings_ui.diagnostics,
         );
-        let mut issue_tabs = [false; 5];
+        let mut issue_tabs = [false; 4];
         for field in inline_errors.keys() {
             let tab_id = crate::settings_config::mcp_tab_for_issue_field(field);
             if let Some(idx) = McpTab::ALL.iter().position(|tab| tab.id() == tab_id) {
@@ -1042,74 +1062,75 @@ impl GuiApp {
         match active_tab {
             McpTab::Basic => {
                 let enabled = form.enabled;
-                let enabled_toggle = toggle_switch(
-                    "settings-mcp-enabled",
-                    p,
-                    enabled,
-                    cx,
-                    move |this, cx| this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx),
-                );
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.enabled"),
                     Some(t("settings.mcp.enabled_desc")),
-                    enabled_toggle,
+                    toggle_switch(
+                        "settings-mcp-enabled",
+                        p,
+                        enabled,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx)
+                        },
+                    ),
                     mcp_errors_for(&inline_errors, "enabled"),
                 ));
 
                 let stdio = form.stdio;
-                let stdio_toggle = toggle_switch(
-                    "settings-mcp-stdio",
-                    p,
-                    stdio,
-                    cx,
-                    move |this, cx| this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx),
-                );
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.transport.stdio"),
                     Some(t("settings.mcp.transport.stdio_desc")),
-                    stdio_toggle,
+                    toggle_switch(
+                        "settings-mcp-stdio",
+                        p,
+                        stdio,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx)
+                        },
+                    ),
                     Vec::new(),
                 ));
 
                 let http = form.streamable_http;
-                let http_toggle = toggle_switch(
-                    "settings-mcp-http",
-                    p,
-                    http,
-                    cx,
-                    move |this, cx| {
-                        this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx)
-                    },
-                );
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.transport.http"),
                     Some(t("settings.mcp.transport.http_desc")),
-                    http_toggle,
+                    toggle_switch(
+                        "settings-mcp-http",
+                        p,
+                        http,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx)
+                        },
+                    ),
                     mcp_errors_for(&inline_errors, "transports"),
                 ));
 
                 let auto_start = form.auto_start;
-                let auto_toggle = toggle_switch(
-                    "settings-mcp-auto-start",
-                    p,
-                    auto_start,
-                    cx,
-                    move |this, cx| {
-                        this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx)
-                    },
-                );
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.auto_start"),
                     Some(t("settings.mcp.auto_start_desc")),
-                    auto_toggle,
+                    toggle_switch(
+                        "settings-mcp-auto-start",
+                        p,
+                        auto_start,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx)
+                        },
+                    ),
                     mcp_errors_for(&inline_errors, "auto_start"),
                 ));
             }
-            McpTab::ListenAuth => {
+            McpTab::Connect => {
+                // ---- 监听与认证 -------------------------------------------------
                 let bind_errors = mcp_errors_for(&inline_errors, "bind");
                 let bind_invalid = mcp_has_error(&bind_errors);
                 let bind_host = form
@@ -1137,10 +1158,10 @@ impl GuiApp {
                     .items_center()
                     .justify_end()
                     .gap(gpui::rems(6.0 / 13.0))
-                    .w(gpui::rems(WIDE_CONTROL_WIDTH / 13.0))
+                    .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
                     .child(
                         div()
-                            .w(gpui::rems(140.0 / 13.0))
+                            .w(gpui::rems(132.0 / 13.0))
                             .flex_shrink_0()
                             .child(self.select_dropdown(
                                 p,
@@ -1155,7 +1176,7 @@ impl GuiApp {
                     .child(input_box(
                         p,
                         self.settings_input(SettingsField::McpBind),
-                        WIDE_CONTROL_WIDTH - 146.0,
+                        MCP_CONTROL_WIDTH - 138.0,
                         bind_invalid,
                     ))
                     .into_any_element();
@@ -1168,29 +1189,28 @@ impl GuiApp {
                 ));
 
                 let allow_non_loopback = form.allow_non_loopback;
-                let non_loopback_toggle = toggle_switch(
-                    "settings-mcp-allow-non-loopback",
-                    p,
-                    allow_non_loopback,
-                    cx,
-                    move |this, cx| {
-                        this.set_mcp_form_bool(
-                            move |f| f.allow_non_loopback = !allow_non_loopback,
-                            cx,
-                        )
-                    },
-                );
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.allow_non_loopback"),
                     Some(t("settings.mcp.allow_non_loopback_desc")),
-                    non_loopback_toggle,
+                    toggle_switch(
+                        "settings-mcp-allow-non-loopback",
+                        p,
+                        allow_non_loopback,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_form_bool(
+                                move |f| f.allow_non_loopback = !allow_non_loopback,
+                                cx,
+                            )
+                        },
+                    ),
                     mcp_errors_for(&inline_errors, "allow_non_loopback"),
                 ));
 
                 let token_errors = mcp_errors_for(&inline_errors, "token_secret");
                 let token_invalid = mcp_has_error(&token_errors);
-                let token_field_width = WIDE_CONTROL_WIDTH - 130.0;
+                let token_field_width = MCP_CONTROL_WIDTH - 130.0;
                 let token_field: AnyElement = if token_revealed {
                     input_box(
                         p,
@@ -1248,7 +1268,7 @@ impl GuiApp {
                     .items_center()
                     .justify_end()
                     .gap(gpui::rems(6.0 / 13.0))
-                    .w(gpui::rems(WIDE_CONTROL_WIDTH / 13.0))
+                    .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
                     .child(token_field)
                     .child(token_eye)
                     .child(token_generate)
@@ -1261,25 +1281,23 @@ impl GuiApp {
                     token_errors,
                 ));
 
-                let install_prompt_button = secondary_button(
+                rows.push(mcp_form_row(
                     p,
-                    "settings-mcp-install-prompt",
-                    t("settings.mcp.install_prompt_button"),
-                    Some("copy"),
-                    cx,
-                    |this, _window, cx| this.copy_mcp_install_prompt(cx),
-                );
-                rows.push(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .w_full()
-                        .pt(gpui::rems(4.0 / 13.0))
-                        .child(install_prompt_button)
-                        .into_any_element(),
-                );
-            }
-            McpTab::Access => {
+                    t("settings.mcp.install_prompt_title"),
+                    None,
+                    secondary_button(
+                        p,
+                        "settings-mcp-install-prompt",
+                        t("settings.mcp.install_prompt_button"),
+                        Some("copy"),
+                        cx,
+                        |this, _window, cx| this.copy_mcp_install_prompt(cx),
+                    ),
+                    Vec::new(),
+                ));
+
+                // ---- 访问控制 ---------------------------------------------------
+                rows.push(mcp_section_row(p, t("settings.mcp.section.access")));
                 for (field, settings_field, title_key, desc_key) in [
                     (
                         "access.allow",
@@ -1321,10 +1339,85 @@ impl GuiApp {
                         input_box(
                             p,
                             self.settings_input(settings_field),
-                            WIDE_CONTROL_WIDTH,
+                            MCP_CONTROL_WIDTH,
                             invalid,
                         ),
                         errors,
+                    ));
+                }
+            }
+            McpTab::Permissions => {
+                // ---- 会话权限 ---------------------------------------------------
+                rows.push(mcp_section_row(p, t("settings.mcp.section.sessions")));
+                let groups = self.panel_profile_groups();
+                if groups.is_empty() {
+                    rows.push(
+                        div()
+                            .w_full()
+                            .pb(gpui::rems(4.0 / 13.0))
+                            .text_size(gpui::rems(1.0))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.mcp.session_groups.empty")))
+                            .into_any_element(),
+                    );
+                }
+                for group in groups {
+                    let allowed = form.session_groups.get(&group.id).copied().unwrap_or(true);
+                    let group_id = group.id.clone();
+                    let toggle = toggle_switch(
+                        SharedString::from(format!("settings-mcp-session-group-{}", group.id)),
+                        p,
+                        allowed,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_session_group(group_id.clone(), !allowed, cx);
+                        },
+                    );
+                    rows.push(mcp_form_row(
+                        p,
+                        group.name,
+                        None,
+                        toggle,
+                        Vec::new(),
+                    ));
+                }
+                let allow_temp = form.allow_temporary_sessions;
+                rows.push(mcp_form_row(
+                    p,
+                    t("settings.mcp.allow_temporary_sessions"),
+                    Some(t("settings.mcp.allow_temporary_sessions_desc")),
+                    toggle_switch(
+                        "settings-mcp-allow-temporary",
+                        p,
+                        allow_temp,
+                        cx,
+                        move |this, cx| {
+                            this.set_mcp_allow_temporary_sessions(!allow_temp, cx)
+                        },
+                    ),
+                    mcp_errors_for(&inline_errors, "session_access.allow_temporary"),
+                ));
+
+                // ---- 工具权限 ---------------------------------------------------
+                rows.push(mcp_section_row(p, t("settings.mcp.section.tools")));
+                for (idx, group) in crate::settings_config::MCP_TOOL_GROUPS
+                    .iter()
+                    .enumerate()
+                {
+                    let on = form.tool_groups.get(idx).copied().unwrap_or(true);
+                    let toggle = toggle_switch(
+                        SharedString::from(format!("settings-mcp-group-{}", group.id)),
+                        p,
+                        on,
+                        cx,
+                        move |this, cx| this.set_mcp_tool_group(idx, cx),
+                    );
+                    rows.push(mcp_form_row(
+                        p,
+                        t(group.label_key),
+                        Some(t(group.desc_key)),
+                        toggle,
+                        Vec::new(),
                     ));
                 }
             }
@@ -1357,39 +1450,24 @@ impl GuiApp {
                 ] {
                     let errors = mcp_errors_for(&inline_errors, field);
                     let invalid = mcp_has_error(&errors);
+                    let input = input_box(
+                        p,
+                        self.settings_input(settings_field),
+                        MCP_NUMERIC_WIDTH,
+                        invalid,
+                    );
+                    let control = div()
+                        .flex()
+                        .justify_end()
+                        .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
+                        .child(input)
+                        .into_any_element();
                     rows.push(mcp_form_row(
                         p,
                         t(title_key),
                         Some(t(desc_key)),
-                        input_box(
-                            p,
-                            self.settings_input(settings_field),
-                            WIDE_CONTROL_WIDTH,
-                            invalid,
-                        ),
+                        control,
                         errors,
-                    ));
-                }
-            }
-            McpTab::Permissions => {
-                for (idx, group) in crate::settings_config::MCP_TOOL_GROUPS
-                    .iter()
-                    .enumerate()
-                {
-                    let on = form.tool_groups.get(idx).copied().unwrap_or(true);
-                    let toggle = toggle_switch(
-                        SharedString::from(format!("settings-mcp-group-{}", group.id)),
-                        p,
-                        on,
-                        cx,
-                        move |this, cx| this.set_mcp_tool_group(idx, cx),
-                    );
-                    rows.push(mcp_form_row(
-                        p,
-                        t(group.label_key),
-                        Some(t(group.desc_key)),
-                        toggle,
-                        Vec::new(),
                     ));
                 }
             }
@@ -2077,7 +2155,7 @@ fn mcp_inline_errors(
 fn mcp_tab_strip(
     p: &Palette,
     active: McpTab,
-    issue_tabs: [bool; 5],
+    issue_tabs: [bool; 4],
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
     let items = McpTab::ALL
@@ -2103,8 +2181,8 @@ fn mcp_tab_strip(
         .into_any_element()
 }
 
-/// Tabby form row for the MCP form: fixed 400px control column aligned across
-/// all five tabs, with inline 13px validation messages under the control.
+/// Tabby form row for the MCP form: fixed 320px control column aligned across
+/// all tabs, with inline 13px validation messages under the control.
 fn mcp_form_row(
     p: &Palette,
     title: String,
@@ -2114,12 +2192,27 @@ fn mcp_form_row(
 ) -> AnyElement {
     FormRow::new(title)
         .description(description.unwrap_or_default())
-        .width(WIDE_CONTROL_WIDTH)
+        .width(MCP_CONTROL_WIDTH)
         .min_height(MCP_ROW_HEIGHT)
         .align_start()
         .control(control)
         .errors(errors)
         .render(p)
+}
+
+/// Section heading row inside the MCP form (13px semibold secondary).
+fn mcp_section_row(p: &Palette, title: String) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .pt(gpui::rems(10.0 / 13.0))
+        .pb(gpui::rems(2.0 / 13.0))
+        .text_size(gpui::rems(13.0 / 13.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text_secondary)
+        .child(SharedString::from(title))
+        .into_any_element()
 }
 
 // ---------------------------------------------------------------------------

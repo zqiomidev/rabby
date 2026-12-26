@@ -382,6 +382,14 @@ settings:
     saving: "保存中…"
     saved: "已保存"
     error: "保存失败"
+  common:
+    inherit_global: "继承全局"
+    inherit_group: "继承分组"
+    default_on: "默认开启"
+    default_off: "默认关闭"
+    follow_group: "跟随分组"
+    default_group: "默认组"
+    highlight_off: "关闭高亮"
   nav:
     general: "常规"
     appearance: "外观"
@@ -392,9 +400,10 @@ settings:
     mcp: "MCP"
     plugins: "插件"
     config_file: "配置文件"
-    logging: "日志"
+    logging: "会话日志"
     highlights: "高亮"
     quick_commands: "快速命令"
+    about: "关于与帮助"
   language:
     title: "语言"
     description: "界面显示语言；切换后立即生效"
@@ -480,10 +489,9 @@ settings:
     description: "配置供外部 Agent 调用的 MCP Server。"
     tab:
       basic: "基本"
-      listen_auth: "监听与认证"
-      access: "访问控制"
+      connect: "连接"
+      permissions: "权限"
       limits: "限额"
-      permissions: "工具权限"
     enabled: "启用 MCP Server"
     enabled_desc: "关闭后不对外提供 MCP 服务"
     transport:
@@ -513,6 +521,15 @@ settings:
     install_prompt_copied: "安装提示词已复制，可直接发给 AI Agent"
     install_prompt_need_token: "请先生成或填写认证 Token 再复制安装提示词"
     install_prompt_need_bind: "监听地址无效，无法生成安装提示词"
+    install_prompt_title: "安装提示词"
+    section:
+      access: "访问控制"
+      sessions: "会话权限"
+      tools: "工具权限"
+    allow_temporary_sessions: "允许临时会话控制"
+    allow_temporary_sessions_desc: "允许 MCP 操作未绑定分组的临时会话（默认关闭）"
+    session_groups:
+      empty: "尚未配置任何会话分组"
     saved_toast: "MCP 设置已保存"
     groups:
       session: "会话与终端组"
@@ -612,6 +629,18 @@ settings:
     show_folder: "显示配置文件所在文件夹"
 
   logging:
+    description: "保存终端会话的输入输出记录；默认关闭，可按分组开启。"
+    tab:
+      record: "录制"
+      rotate: "轮转与保留"
+      groups: "会话与分组"
+    default_enabled: "默认开启会话日志"
+    default_enabled_desc: "新会话创建时自动开始录制；可在底部状态栏随时开关。"
+    dir_desc: "相对数据目录；留空使用默认路径。"
+    max_age_desc: "0 表示不按天数清理。"
+    column:
+      scope: "分组 / 会话"
+      default_record: "默认录制"
     level: "日志级别"
     level_desc: "调试日志最低级别"
     timezone: "时区"
@@ -632,6 +661,10 @@ settings:
     compress: "压缩归档"
     timestamps: "写入时间戳"
     section:
+      defaults: "默认行为"
+      content: "内容"
+      storage: "存储位置"
+      rotation: "自动轮转"
       app: "应用调试日志"
       sessions: "会话日志"
     opt:
@@ -653,7 +686,16 @@ settings:
     saved: "日志设置已保存"
     range_hint: "参数超出范围（%{range}）"
   highlights:
-    description: "配置多个高亮组，绑定到不同的非内置终端会话。"
+    description: "用规则为终端输出着色；按分组或会话指定使用的高亮组。"
+    tab:
+      groups: "高亮组"
+      binding: "会话绑定"
+    enabled: "启用高亮"
+    rules_title: "规则"
+    no_rules: "暂无规则"
+    column:
+      scope: "分组 / 会话"
+      group: "高亮组"
     master_desc: "总开关；也可通过禁用某个高亮组为特定会话关闭高亮"
     default_group: "默认组"
     groups: "高亮组"
@@ -696,7 +738,14 @@ settings:
       app_log: "应用日志"
       both: "两者"
   quick_commands:
-    description: "配置多个快速命令组，绑定到不同的非内置终端会话，并指定默认组。"
+    description: "配置底部命令栏的快捷命令；按分组或会话指定使用的命令组。"
+    tab:
+      groups: "命令组"
+      binding: "会话绑定"
+    no_commands: "暂无命令"
+    column:
+      scope: "分组 / 会话"
+      group: "高亮组"
     groups: "命令组"
     commands: "命令"
     empty: "当前分组暂无快速命令"
@@ -712,6 +761,31 @@ settings:
       id: "命令 id"
       name: "名称"
       command: "命令模板"
+  about:
+    version_value: "版本 %{version}"
+    check_update: "检查更新"
+    checking: "正在检查更新…"
+    up_to_date: "已是最新版本"
+    update_available: "发现新版本 %{version}"
+    open_release: "查看更新"
+    update_failed: "检查更新失败，请稍后重试"
+    auto_update: "自动更新"
+    auto_update_desc: "发现新版本时自动检查并提示更新"
+    diagnostic_section: "诊断日志"
+    diagnostic_log: "启用诊断日志"
+    log_path: "日志文件位置"
+    log_path_desc: "自动保留最近 5 个文件，每个 1 MB，超出后删除最旧文件。"
+    copy_log_path: "复制路径"
+    log_path_copied: "日志路径已复制"
+    open_log_folder: "打开文件夹"
+    project_section: "GitHub 与项目"
+    local_section: "本地配置"
+    github: "GitHub 仓库"
+    issues: "报告问题"
+    issues_desc: "在 GitHub Issues 提交问题或建议"
+    releases: "更新日志"
+    open_config_folder: "打开配置文件夹"
+    open_config_folder_desc: "打开配置文件所在的配置目录"
 
 connections_ui:
   page_title: "配置"

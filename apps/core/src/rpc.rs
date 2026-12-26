@@ -1458,7 +1458,13 @@ impl CoreState {
             .and_then(|resolved| resolved.profile.logging)
             .unwrap_or_default();
         let terminal_override = profile.and_then(|p| p.runtime.as_ref().and_then(|r| r.logging.as_ref()));
-        let mut resolved = global_logging.resolve_session_log(terminal_override);
+        let profile_id = profile.map(|p| p.id.as_str()).unwrap_or("");
+        let profile_group = profile.and_then(|p| p.group.as_deref());
+        let mut resolved = global_logging.resolve_session_log_for(
+            terminal_override,
+            profile_id,
+            profile_group,
+        );
         if force_enabled {
             resolved.enabled = true;
             resolved.output = true;

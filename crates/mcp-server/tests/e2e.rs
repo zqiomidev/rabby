@@ -43,9 +43,9 @@ use tokio::io::AsyncBufReadExt;
 
 const PROFILE_ID: &str = "local-mcp";
 
-/// Default writable `global` Profile used by tests (no `mcp_server` section:
-/// allow-all tools, stdio only).
-const DEFAULT_GLOBAL_PROFILE: &str = "schema_version: 1\nid: global\nkind: global\nname: Global\n";
+/// Default writable `global` Profile used by tests: allow-all tools, stdio
+/// only, temporary session control explicitly enabled for session tools.
+const DEFAULT_GLOBAL_PROFILE: &str = "schema_version: 1\nid: global\nkind: global\nname: Global\nmcp_server:\n  enabled: true\n  session_access:\n    allow_temporary: true\n";
 
 // ---------------------------------------------------------------------------
 // Core fixture
@@ -2293,6 +2293,50 @@ async fn embedded_core_http_autostart_auth_host_origin_limits_and_tool_source() 
     assert!(!stopped.connected);
     assert!(wait_tcp_closed(&addr, Duration::from_secs(5)).await, "port not released after hot disable");
     std::net::TcpListener::bind(&addr).context("released embedded HTTP port must be bindable")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_access_requires_allowed_group_or_temporary_opt_in() -> Result<()> {
+    let Some(core) = setup_core().await? else {
+        return Ok(());
+    };
+    let _guard = GlobalProfileGuard::set(
+        &core.socket,
+        "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  session_access:\n    allow_temporary: false\n",
+    )?;
+    let client = connect_stdio(&core.socket).await?;
+    expect_tool_error(
+        &client,
+        "session_open",
+        json!({"profile_id": PROFILE_ID, "background": true}),
+        "mcp_session_not_allowed",
+    )
+    .await?;
+    let _ = client.cancel().await;
+
+    let _guard = GlobalProfileGuard::set(
+        &core.socket,
+        "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  session_access:\n    allow_temporary: true\n",
+    )?;
+    let client = connect_stdio(&core.socket).await?;
+    let opened = call_ok(
+        &client,
+        "session_open",
+        json!({"profile_id": PROFILE_ID, "background": true}),
+    )
+    .await?;
+    let session_id = opened["session_id"]
+        .as_str()
+        .context("missing session_id")?
+        .to_string();
+    call_ok(
+        &client,
+        "session_close",
+        json!({"session_id": session_id, "background": true}),
+    )
+    .await?;
+    let _ = client.cancel().await;
     Ok(())
 }
 

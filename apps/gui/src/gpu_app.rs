@@ -9,7 +9,7 @@ mod config_panels;
 mod connection_dialogs;
 mod connections;
 mod connections_ui;
-mod help;
+mod about;
 mod icons;
 mod main_panel;
 mod picker;
@@ -376,9 +376,7 @@ pub struct GuiApp {
     pub(super) baud_dialog: Option<connection_dialogs::BaudDialog>,
     pub(super) term_menu: Option<TermContextMenu>,
     pub(super) bottom_menu_open: bool,
-    /// Top-bar help popover visibility and anchor (button bounds).
-    pub(super) help_open: bool,
-    pub(super) help_anchor: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// Quick-add dialog trigger bounds for trigger-aware backdrop closing.
     pub(super) quick_add_anchor: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Per-session I/O stats sampled for the status bar (active session only).
     pub(super) session_stats: HashMap<String, status_bar::StatsView>,
@@ -513,8 +511,6 @@ impl GuiApp {
             baud_dialog: None,
             term_menu: None,
             bottom_menu_open: false,
-            help_open: false,
-            help_anchor: Rc::new(RefCell::new(None)),
             quick_add_anchor: Rc::new(RefCell::new(None)),
             session_stats: HashMap::new(),
             stats_session: None,
@@ -1093,12 +1089,6 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        if key == "escape" && self.help_open {
-            self.help_open = false;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
 
         // Settings UI owns the keyboard while open: hotkey capture consumes
         // raw keystrokes; Esc closes the dropdown / settings; Ctrl+W returns to
@@ -1383,7 +1373,6 @@ impl GuiApp {
         self.settings_ui.open = false;
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
-        self.help_open = false;
         self.rebuild_picker_items();
         self.picker.set_query("");
         self.refresh_quick_picker_items();
@@ -1892,7 +1881,12 @@ impl GuiApp {
             .or_else(|| self.profiles.selected.clone())
             .unwrap_or_default();
         let commands = if self.profile_is_bindable_session(&profile_id) {
-            self.quick_commands_store.resolve_commands(&profile_id)
+            let profile_group = self
+                .profile_meta
+                .get(&profile_id)
+                .and_then(|meta| meta.group.clone());
+            self.quick_commands_store
+                .resolve_commands_for(&profile_id, profile_group.as_deref())
         } else {
             self.quick_commands_store.quick_commands()
         };
@@ -2217,7 +2211,6 @@ impl GuiApp {
             self.settings_ui.open = false;
             self.settings_ui.dropdown = None;
             self.settings_ui.hotkey_capture = None;
-            self.help_open = false;
             self.term_menu = None;
             cx.notify();
             return;
@@ -2229,7 +2222,6 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.profile_picker_open = false;
-        self.help_open = false;
         self.term_menu = None;
         self.bottom_menu_open = false;
         self.pending_focus = Some(FocusTarget::Terminal);
@@ -2705,7 +2697,6 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.overflow_open = false;
-        self.help_open = false;
         self.term_menu = None;
         if self.tab_bar.activate(&session_id) {
             let mut connected_profile = None;
@@ -2763,7 +2754,6 @@ impl GuiApp {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
                 self.settings_ui.open = false;
-                self.help_open = false;
                 if let Some(profile_id) = self.sessions.get(id).map(|s| s.info.profile_id.clone()) {
                     self.apply_meta_for_profile(&profile_id);
                 }
@@ -4608,6 +4598,9 @@ impl GuiApp {
             self.settings.highlights = parsed.highlights.clone();
             self.settings.highlights_enabled = parsed.highlights_enabled;
             self.settings.highlight_groups = parsed.highlight_groups.clone();
+            self.settings.highlight_disabled_groups = parsed.highlight_disabled_groups.clone();
+            self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();
+            self.settings.auto_update = parsed.auto_update;
             self.highlight_cache.invalidate();
             self.keymap_bindings = KeymapBindings::from_profile(&parsed.keymap_bindings);
             let extra: ExtraSettings = parse_extra_settings(&doc.content);

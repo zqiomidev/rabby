@@ -137,6 +137,10 @@ schema_version: 1
 id: global
 kind: global
 name: Global
+mcp_server:
+  enabled: true
+  session_access:
+    allow_temporary: true
 EOF
 
 echo "Starting isolated Core on socket $SOCKET (profiles: $PROFILE_DIR_NATIVE)"

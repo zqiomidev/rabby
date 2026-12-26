@@ -146,13 +146,14 @@ pub struct ResolvedRotation {
 }
 
 impl ResolvedRotation {
-    /// Defaults for `global.logging.app.rotation` (docs/08 §4.1).
+    /// Fixed app-log rotation: size-rotate at 1 MiB and keep at most 5 files,
+    /// deleting the oldest archive; no time/age cleanup or compression.
     pub const fn app_default() -> Self {
         Self {
-            schedule: RotationSchedule::Daily,
-            max_size_mb: 20,
-            max_files: 10,
-            max_age_days: 14,
+            schedule: RotationSchedule::None,
+            max_size_mb: 1,
+            max_files: 5,
+            max_age_days: 0,
             compress: false,
         }
     }
@@ -229,8 +230,11 @@ impl Default for AppLogConfig {
 }
 
 impl AppLogConfig {
+    /// App logs always use the fixed 5 × 1 MiB size-rotation policy; legacy
+    /// rotation fields remain parseable for configuration compatibility but are
+    /// ignored at runtime.
     pub fn resolved_rotation(&self) -> ResolvedRotation {
-        self.rotation.resolve_with_defaults(ResolvedRotation::app_default())
+        ResolvedRotation::app_default()
     }
 }
 
@@ -254,6 +258,14 @@ pub struct SessionLogConfig {
     pub timestamps: bool,
     #[serde(default)]
     pub rotation: RotationConfig,
+    /// Per-profile-group recording defaults (`profiles.groups.<id>`), used
+    /// when a session's Profile has no explicit `runtime.logging.enabled`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_defaults: BTreeMap<String, bool>,
+    /// Per-profile (non-builtin session id) recording defaults. Overrides
+    /// `group_defaults`; `runtime.logging` still wins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profile_defaults: BTreeMap<String, bool>,
 }
 
 impl Default for SessionLogConfig {
@@ -264,6 +276,8 @@ impl Default for SessionLogConfig {
             format: SessionLogFormat::Raw,
             timestamps: true,
             rotation: RotationConfig::default(),
+            group_defaults: BTreeMap::new(),
+            profile_defaults: BTreeMap::new(),
         }
     }
 }
@@ -314,6 +328,10 @@ pub struct HighlightGroupConfig {
     /// Bound non-builtin session (Profile) ids.
     #[serde(default)]
     pub sessions: Vec<String>,
+    /// Bound profile group ids (`profiles.groups.<id>`); sessions in these
+    /// groups inherit this highlight group unless overridden by `sessions`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     /// Highlight rules owned by this group.
     #[serde(default)]
     pub rules: Vec<HighlightRule>,
@@ -325,6 +343,7 @@ impl Default for HighlightGroupConfig {
             name: String::new(),
             enabled: true,
             sessions: Vec::new(),
+            groups: Vec::new(),
             rules: Vec::new(),
         }
     }
@@ -360,6 +379,12 @@ pub struct LoggingConfig {
     /// Named highlight groups bound to config groups / profiles.
     #[serde(default)]
     pub highlight_groups: BTreeMap<String, HighlightGroupConfig>,
+    /// Profile group ids whose sessions explicitly disable highlighting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlight_disabled_groups: Vec<String>,
+    /// Profile ids whose sessions explicitly disable highlighting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlight_disabled_sessions: Vec<String>,
 }
 
 impl Default for LoggingConfig {
@@ -374,6 +399,8 @@ impl Default for LoggingConfig {
             highlights_enabled: true,
             highlights: Vec::new(),
             highlight_groups: BTreeMap::new(),
+            highlight_disabled_groups: Vec::new(),
+            highlight_disabled_sessions: Vec::new(),
         }
     }
 }
@@ -393,13 +420,41 @@ impl LoggingConfig {
     /// built-in sessions always use the default group since they cannot be
     /// bound.
     pub fn resolve_highlight_rules(&self, profile_id: &str) -> Vec<HighlightRule> {
+        self.resolve_highlight_rules_for(profile_id, None)
+    }
+
+    /// Resolve highlight rules with both the session Profile id and its
+    /// optional profile group id. Explicit session bindings/overrides win over
+    /// group bindings, which win over the default rules.
+    pub fn resolve_highlight_rules_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> Vec<HighlightRule> {
         if !self.highlights_enabled {
             return Vec::new();
         }
         if !profile_id.is_empty() {
+            if self.highlight_disabled_sessions.iter().any(|id| id == profile_id) {
+                return Vec::new();
+            }
             // `highlight_groups` is a BTreeMap: deterministic id order on ties.
             for group in self.highlight_groups.values() {
                 if group.sessions.iter().any(|id| id == profile_id) {
+                    return if group.enabled {
+                        group.rules.clone()
+                    } else {
+                        Vec::new()
+                    };
+                }
+            }
+        }
+        if let Some(group_id) = profile_group.map(str::trim).filter(|g| !g.is_empty()) {
+            if self.highlight_disabled_groups.iter().any(|id| id == group_id) {
+                return Vec::new();
+            }
+            for group in self.highlight_groups.values() {
+                if group.groups.iter().any(|id| id == group_id) {
                     return if group.enabled {
                         group.rules.clone()
                     } else {
@@ -429,9 +484,32 @@ impl LoggingConfig {
         &self,
         terminal_override: Option<&TerminalLoggingConfig>,
     ) -> ResolvedSessionLog {
+        self.resolve_session_log_for(terminal_override, "", None)
+    }
+
+    /// Resolve session logging for a specific session Profile: base global
+    /// default, then profile-group default, then per-profile default, then the
+    /// Profile's explicit `runtime.logging` override.
+    pub fn resolve_session_log_for(
+        &self,
+        terminal_override: Option<&TerminalLoggingConfig>,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> ResolvedSessionLog {
         let base = &self.sessions;
+        let mut enabled = base.enabled;
+        if let Some(group) = profile_group.map(str::trim).filter(|g| !g.is_empty()) {
+            if let Some(value) = base.group_defaults.get(group) {
+                enabled = *value;
+            }
+        }
+        if !profile_id.is_empty() {
+            if let Some(value) = base.profile_defaults.get(profile_id) {
+                enabled = *value;
+            }
+        }
         let mut resolved = ResolvedSessionLog {
-            enabled: base.enabled,
+            enabled,
             input: self.terminal_input,
             output: true,
             format: base.format,
@@ -657,6 +735,8 @@ impl ResolvedSessionLog {
             format: self.format,
             timestamps: self.timestamps,
             rotation: RotationConfig::default(),
+            group_defaults: BTreeMap::new(),
+            profile_defaults: BTreeMap::new(),
         };
         cfg.resolve_dir()
     }

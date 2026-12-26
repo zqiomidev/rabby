@@ -30,6 +30,8 @@ pub struct GuiSettings {
     pub editor: Option<String>,
     pub layout: WorkspaceLayout,
     pub restore_layout: bool,
+    /// `app.auto_update`: check for new releases automatically.
+    pub auto_update: bool,
     pub ui_font: String,
     pub mono_font: String,
     pub cjk_fallback: Vec<String>,
@@ -51,6 +53,10 @@ pub struct GuiSettings {
     /// Named highlight groups from `logging.highlight_groups.<id>`, bound to
     /// non-builtin session (Profile) ids.
     pub highlight_groups: std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
+    /// Profile group ids whose sessions explicitly disable highlighting.
+    pub highlight_disabled_groups: Vec<String>,
+    /// Profile ids whose sessions explicitly disable highlighting.
+    pub highlight_disabled_sessions: Vec<String>,
     /// `keymap.bindings` entries from the global Profile (`action`, `keys`).
     pub keymap_bindings: Vec<(String, String)>,
 }
@@ -61,6 +67,15 @@ impl GuiSettings {
         &self,
         profile_id: &str,
     ) -> Vec<dotterm_logging::HighlightRule> {
+        self.resolve_highlight_rules_for(profile_id, None)
+    }
+
+    /// Resolve highlight rules for a Profile id + profile group id.
+    pub fn resolve_highlight_rules_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> Vec<dotterm_logging::HighlightRule> {
         if !self.highlights_enabled {
             return Vec::new();
         }
@@ -68,9 +83,11 @@ impl GuiSettings {
             highlights_enabled: self.highlights_enabled,
             highlights: self.highlights.clone(),
             highlight_groups: self.highlight_groups.clone(),
+            highlight_disabled_groups: self.highlight_disabled_groups.clone(),
+            highlight_disabled_sessions: self.highlight_disabled_sessions.clone(),
             ..Default::default()
         };
-        cfg.resolve_highlight_rules(profile_id)
+        cfg.resolve_highlight_rules_for(profile_id, profile_group)
     }
 }
 
@@ -82,6 +99,7 @@ impl Default for GuiSettings {
             editor: None,
             layout: WorkspaceLayout::default(),
             restore_layout: true,
+            auto_update: false,
             ui_font: DEFAULT_UI_FONT.to_string(),
             mono_font: DEFAULT_MONO_FONT.to_string(),
             cjk_fallback: DEFAULT_CJK_FALLBACKS.iter().map(|s| s.to_string()).collect(),
@@ -95,6 +113,8 @@ impl Default for GuiSettings {
             highlights: Vec::new(),
             highlights_enabled: true,
             highlight_groups: std::collections::BTreeMap::new(),
+            highlight_disabled_groups: Vec::new(),
+            highlight_disabled_sessions: Vec::new(),
             keymap_bindings: Vec::new(),
         }
     }
@@ -156,6 +176,10 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    settings.auto_update = app
+        .and_then(|a| a.get("auto_update"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if let Some(font) = app.and_then(|a| a.get("font")) {
         if let Some(ui) = font.get("ui").and_then(Value::as_str) {
             if !ui.is_empty() {
@@ -270,10 +294,14 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         settings.highlight_groups = parse_highlight_groups_value(
             logging.get("highlight_groups"),
         );
+        settings.highlight_disabled_groups = string_values(logging.get("highlight_disabled_groups"));
+        settings.highlight_disabled_sessions = string_values(logging.get("highlight_disabled_sessions"));
     } else {
         settings.highlights = Vec::new();
         settings.highlights_enabled = true;
         settings.highlight_groups.clear();
+        settings.highlight_disabled_groups.clear();
+        settings.highlight_disabled_sessions.clear();
     }
     if let Some(bindings) = value
         .get("keymap")
@@ -293,6 +321,21 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             .collect();
     }
     settings
+}
+
+fn string_values(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_highlights_value(value: Option<&Value>) -> Vec<dotterm_logging::HighlightRule> {
@@ -1057,4 +1100,41 @@ logging:
         assert!(parse_global_highlights(": not yaml : [").is_empty());
         assert!(parse_global_settings(GLOBAL).highlights.is_empty());
     }
+
+    #[test]
+    fn highlight_group_bindings_and_disabled_overrides_resolve() {
+        let yaml = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  highlights:
+    - id: default
+      pattern: DEFAULT
+  highlight_groups:
+    prod:
+      name: Prod
+      groups: [prod-group]
+      rules:
+        - id: prod
+          pattern: PROD
+  highlight_disabled_groups: [quiet-group]
+  highlight_disabled_sessions: [web-app]
+"#;
+        let settings = parse_global_settings(yaml);
+        assert!(settings
+            .resolve_highlight_rules_for("web-app", Some("prod-group"))
+            .is_empty());
+        assert_eq!(
+            settings.resolve_highlight_rules_for("plain", Some("prod-group"))[0].id,
+            "prod"
+        );
+        assert!(settings
+            .resolve_highlight_rules_for("plain", Some("quiet-group"))
+            .is_empty());
+        assert_eq!(
+            settings.resolve_highlight_rules_for("plain", None)[0].id,
+            "default"
+        );
+    }
+
 }

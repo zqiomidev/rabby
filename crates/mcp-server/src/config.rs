@@ -28,6 +28,49 @@ pub async fn fetch_global_settings(client: &AsyncClient) -> Result<McpServerSett
     parse_settings(&document.content, &document.format, &document.path)
 }
 
+/// Fetch a Profile's `group` id from Core (`profile.show`). Returns `None`
+/// when the Profile has no group or cannot be resolved (treated as temporary).
+pub async fn fetch_profile_group(
+    client: &AsyncClient,
+    profile_id: &str,
+) -> Result<Option<String>, ClientError> {
+    let profile_id = profile_id.trim();
+    if profile_id.is_empty() {
+        return Ok(None);
+    }
+    let shown = match client
+        .profile_show(ProfileIdParams {
+            id: profile_id.to_string(),
+        })
+        .await
+    {
+        Ok(shown) => shown,
+        Err(error) if error.code == "not_found" => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(profile_group_from_content(
+        &shown.profile.content,
+        &shown.profile.format,
+        &shown.profile.path,
+    ))
+}
+
+/// Parse the root `group` field from raw YAML Profile text.
+pub fn profile_group_from_content(content: &str, format: &str, file: &str) -> Option<String> {
+    let format = match format.to_ascii_lowercase().as_str() {
+        "yaml" | "yml" => Format::Yaml,
+        _ => return None,
+    };
+    let parsed = dotterm_profile::parse::parse(content, format, file).ok()?;
+    parsed
+        .value
+        .get("group")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+        .map(str::to_string)
+}
+
 /// Parse `mcp_server` settings from raw YAML Profile text.
 pub fn parse_settings(
     content: &str,
@@ -130,4 +173,18 @@ mcp_server:
         assert_eq!(err.code, "mcp_config_invalid");
         assert!(err.message.contains("only YAML"));
     }
+
+    #[test]
+    fn parses_profile_group_for_session_access() {
+        let yaml = "schema_version: 1\nid: prod-ssh\nkind: terminal\ngroup: prod\nconnection:\n  type: ssh\n";
+        assert_eq!(
+            profile_group_from_content(yaml, "yaml", "prod.yaml").as_deref(),
+            Some("prod")
+        );
+        assert_eq!(
+            profile_group_from_content("schema_version: 1\nid: local\nkind: terminal\n", "yaml", "local.yaml"),
+            None
+        );
+    }
+
 }

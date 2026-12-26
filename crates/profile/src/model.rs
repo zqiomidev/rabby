@@ -756,6 +756,20 @@ pub const MAX_MCP_HTTP_REQUEST_TIMEOUT_MS: u64 = 600_000;
 pub const DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 0;
 pub const MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 60_000;
 
+/// `mcp_server.session_access`: which session Profile groups MCP tools may
+/// control. `groups` maps profile group ids to allowed (unlisted groups stay
+/// allowed for backwards compatibility); `allow_temporary` (default false)
+/// gates sessions whose Profile belongs to no group (built-in / quick-connect /
+/// temporary profiles).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpSessionAccessConfig {
+    #[serde(default)]
+    pub groups: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub allow_temporary: bool,
+}
+
 /// `kind: global` `mcp_server` section (docs/03 §5/§12, docs/06 §6.2).
 ///
 /// `transports` empty defaults to `[stdio]` only; Streamable HTTP must be
@@ -771,6 +785,8 @@ pub struct McpServerSettings {
     pub http: Option<McpHttpConfig>,
     #[serde(default)]
     pub permissions: Option<McpServerPermissions>,
+    #[serde(default)]
+    pub session_access: Option<McpSessionAccessConfig>,
 }
 
 impl Default for McpServerSettings {
@@ -780,11 +796,27 @@ impl Default for McpServerSettings {
             transports: Vec::new(),
             http: None,
             permissions: None,
+            session_access: None,
         }
     }
 }
 
 impl McpServerSettings {
+    /// Session access policy (defaults: all named groups allowed, temporary
+    /// sessions rejected).
+    pub fn session_access(&self) -> McpSessionAccessConfig {
+        self.session_access.clone().unwrap_or_default()
+    }
+
+    /// Whether MCP tools may operate on a session belonging to
+    /// `profile_group` (None = temporary / ungrouped Profile).
+    pub fn allows_session_group(&self, profile_group: Option<&str>) -> bool {
+        let access = self.session_access();
+        match profile_group.map(str::trim).filter(|g| !g.is_empty()) {
+            Some(group) => access.groups.get(group).copied().unwrap_or(true),
+            None => access.allow_temporary,
+        }
+    }
     /// stdio is allowed when transports is empty (default) or lists `stdio`.
     pub fn stdio_enabled(&self) -> bool {
         self.transports.is_empty() || self.transports.contains(&McpTransport::Stdio)

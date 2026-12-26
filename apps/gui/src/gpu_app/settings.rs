@@ -54,28 +54,33 @@ pub(super) enum SettingsPage {
     Terminal,
     ConfigSync,
     Hotkeys,
-    Mcp,
     Plugins,
     ConfigFile,
     Logging,
     Highlights,
     QuickCommands,
+    Mcp,
+    About,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 12] = [
+    /// Navigation order: regular settings first, then the bottom group
+    /// (日志 / 高亮 / 快速命令 / MCP) separated by a blank gap, with About pinned
+    /// at the bottom.
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Connections,
         SettingsPage::Terminal,
         SettingsPage::ConfigSync,
         SettingsPage::Hotkeys,
-        SettingsPage::Mcp,
         SettingsPage::Plugins,
         SettingsPage::ConfigFile,
         SettingsPage::Logging,
         SettingsPage::Highlights,
         SettingsPage::QuickCommands,
+        SettingsPage::Mcp,
+        SettingsPage::About,
     ];
 
     pub fn id(self) -> &'static str {
@@ -86,12 +91,13 @@ impl SettingsPage {
             Self::Terminal => "terminal",
             Self::ConfigSync => "config-sync",
             Self::Hotkeys => "hotkeys",
-            Self::Mcp => "mcp",
             Self::Plugins => "plugins",
             Self::ConfigFile => "config-file",
             Self::Logging => "logging",
             Self::Highlights => "highlights",
             Self::QuickCommands => "quick-commands",
+            Self::Mcp => "mcp",
+            Self::About => "about",
         }
     }
 
@@ -103,12 +109,13 @@ impl SettingsPage {
             Self::Terminal => "settings.nav.terminal",
             Self::ConfigSync => "settings.nav.config_sync",
             Self::Hotkeys => "settings.nav.hotkeys",
-            Self::Mcp => "settings.nav.mcp",
             Self::Plugins => "settings.nav.plugins",
             Self::ConfigFile => "settings.nav.config_file",
             Self::Logging => "settings.nav.logging",
             Self::Highlights => "settings.nav.highlights",
             Self::QuickCommands => "settings.nav.quick_commands",
+            Self::Mcp => "settings.nav.mcp",
+            Self::About => "settings.nav.about",
         }
     }
 
@@ -120,12 +127,13 @@ impl SettingsPage {
             Self::Terminal => "terminal",
             Self::ConfigSync => "cloud",
             Self::Hotkeys => "keyboard",
-            Self::Mcp => "list",
             Self::Plugins => "puzzle",
             Self::ConfigFile => "code",
             Self::Logging => "book",
             Self::Highlights => "palette",
             Self::QuickCommands => "lightbulb",
+            Self::Mcp => "list",
+            Self::About => "help",
         }
     }
 }
@@ -162,50 +170,46 @@ impl AppearanceTab {
     }
 }
 
-/// Top-level tabs of the MCP settings page (docs/12 §4).
+/// Top-level tabs of the MCP settings page (4 tabs: basic / connect /
+/// permissions / limits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum McpTab {
     #[default]
     Basic,
-    ListenAuth,
-    Access,
-    Limits,
+    Connect,
     Permissions,
+    Limits,
 }
 
 impl McpTab {
-    pub const ALL: [McpTab; 5] = [
+    pub const ALL: [McpTab; 4] = [
         McpTab::Basic,
-        McpTab::ListenAuth,
-        McpTab::Access,
-        McpTab::Limits,
+        McpTab::Connect,
         McpTab::Permissions,
+        McpTab::Limits,
     ];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Basic => "basic",
-            Self::ListenAuth => "listen-auth",
-            Self::Access => "access",
-            Self::Limits => "limits",
+            Self::Connect => "connect",
             Self::Permissions => "permissions",
+            Self::Limits => "limits",
         }
     }
 
     pub fn title_key(self) -> &'static str {
         match self {
             Self::Basic => "settings.mcp.tab.basic",
-            Self::ListenAuth => "settings.mcp.tab.listen_auth",
-            Self::Access => "settings.mcp.tab.access",
-            Self::Limits => "settings.mcp.tab.limits",
+            Self::Connect => "settings.mcp.tab.connect",
             Self::Permissions => "settings.mcp.tab.permissions",
+            Self::Limits => "settings.mcp.tab.limits",
         }
     }
 
     pub fn from_id(id: &str) -> Self {
         match id {
-            "listen-auth" => Self::ListenAuth,
-            "access" => Self::Access,
+            "connect" | "listen-auth" | "access" => Self::Connect,
             "limits" => Self::Limits,
             "permissions" => Self::Permissions,
             _ => Self::Basic,
@@ -531,6 +535,8 @@ pub(super) struct SettingsUi {
     pub field_errors: HashMap<&'static str, String>,
     /// State for the Logging / Highlights / Quick Commands config panels.
     pub config_panels: super::config_panels::ConfigPanelsUi,
+    /// About page state (update check).
+    pub about: super::about::AboutUi,
 }
 
 impl SettingsUi {
@@ -565,6 +571,7 @@ impl SettingsUi {
             config_input: None,
             field_errors: HashMap::new(),
             config_panels: super::config_panels::ConfigPanelsUi::new(),
+            about: super::about::AboutUi::default(),
         }
     }
 }
@@ -748,7 +755,6 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
-        self.help_open = false;
         self.profile_picker_open = false;
         self.term_menu = None;
         self.bottom_menu_open = false;
@@ -784,7 +790,6 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
-        self.help_open = false;
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -798,7 +803,6 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
-        self.help_open = false;
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -832,9 +836,19 @@ impl GuiApp {
         if page == SettingsPage::Plugins {
             self.request_plugin_list();
         }
+        if page == SettingsPage::About
+            && self.settings.auto_update
+            && self.settings_ui.about.status.is_none()
+            && !self.settings_ui.about.checking
+        {
+            self.start_update_check(cx);
+        }
         if matches!(
             page,
-            SettingsPage::Logging | SettingsPage::Highlights | SettingsPage::QuickCommands
+            SettingsPage::Logging
+                | SettingsPage::Highlights
+                | SettingsPage::QuickCommands
+                | SettingsPage::About
         ) {
             let yaml = self.ui_global_yaml();
             self.sync_config_panels(&yaml, cx);
@@ -931,7 +945,10 @@ impl GuiApp {
         self.refresh_quick_picker_items();
         if matches!(
             self.settings_ui.page,
-            SettingsPage::Logging | SettingsPage::Highlights | SettingsPage::QuickCommands
+            SettingsPage::Logging
+                | SettingsPage::Highlights
+                | SettingsPage::QuickCommands
+                | SettingsPage::About
         ) {
             self.sync_config_panels(content, cx);
         }
@@ -1870,6 +1887,38 @@ impl GuiApp {
         cx.notify();
     }
 
+    pub(super) fn set_mcp_session_group(
+        &mut self,
+        group_id: String,
+        allowed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui
+            .mcp_form
+            .session_groups
+            .insert(group_id, allowed);
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.clear_mcp_diagnostics();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn set_mcp_allow_temporary_sessions(
+        &mut self,
+        allowed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.mcp_form.allow_temporary_sessions = allowed;
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.clear_mcp_diagnostics();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
     /// Build a one-click install prompt (URL + Bearer token) that can be pasted
     /// straight to an AI Agent to register this MCP Server.
     pub(super) fn copy_mcp_install_prompt(&mut self, cx: &mut Context<Self>) {
@@ -2202,24 +2251,24 @@ mod tests {
 
     #[test]
     fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {
-        assert_eq!(McpTab::ALL.len(), 5);
+        assert_eq!(McpTab::ALL.len(), 4);
         let mut ids: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 5);
+        assert_eq!(ids.len(), 4);
         let mut titles: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.title_key()).collect();
         titles.sort();
         titles.dedup();
-        assert_eq!(titles.len(), 5);
+        assert_eq!(titles.len(), 4);
         for tab in McpTab::ALL {
             assert_eq!(McpTab::from_id(tab.id()), tab);
         }
         assert_eq!(McpTab::for_issue_field("transports"), McpTab::Basic);
         assert_eq!(McpTab::for_issue_field("auto_start"), McpTab::Basic);
-        assert_eq!(McpTab::for_issue_field("bind"), McpTab::ListenAuth);
-        assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::ListenAuth);
-        assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Access);
-        assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Access);
+        assert_eq!(McpTab::for_issue_field("bind"), McpTab::Connect);
+        assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::Connect);
+        assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Connect);
+        assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Connect);
         assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Limits);
         assert_eq!(
             McpTab::for_issue_field("permissions.tools_allow"),

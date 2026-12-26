@@ -14,10 +14,14 @@
 //! `settings_apply_patch`) or the command-bar plugin's `quick_commands.json`
 //! and hot-reload immediately. All strings are localized through `t()`.
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
 use gpui::{
-    div, px, AnyElement, AppContext as _, ClickEvent, Context, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, Bounds, ClickEvent,
+    Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
 
@@ -26,10 +30,10 @@ use dotterm_protocol::PluginQuickCommandItem;
 
 use super::icons::icon;
 use super::settings_widgets::{
-    input_box, page_title, primary_button, secondary_button, section_title, toggle_switch,
-    FormRow,
+    anchored_select, dropdown_panel, input_box, page_title, primary_button, secondary_button,
+    section_title, toggle_switch, DropdownItem, FormRow,
 };
-use super::util::{to_gpui, Palette};
+use super::util::{mono_font, to_gpui, Palette};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
@@ -38,7 +42,103 @@ use crate::settings_config::{
     render_highlight_rules_yaml, validate_logging_form, LoggingForm,
 };
 
-const PANEL_CONTROL_WIDTH: f32 = 340.0;
+const PANEL_CONTROL_WIDTH: f32 = 300.0;
+const PANEL_NUMERIC_WIDTH: f32 = 140.0;
+const PANEL_SELECT_WIDTH: f32 = 150.0;
+
+/// Tabs on the session-logging page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum LogTab {
+    #[default]
+    Record,
+    Rotate,
+    Groups,
+}
+
+impl LogTab {
+    pub const ALL: [LogTab; 3] = [LogTab::Record, LogTab::Rotate, LogTab::Groups];
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Record => "record",
+            Self::Rotate => "rotate",
+            Self::Groups => "groups",
+        }
+    }
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Record => "settings.logging.tab.record",
+            Self::Rotate => "settings.logging.tab.rotate",
+            Self::Groups => "settings.logging.tab.groups",
+        }
+    }
+}
+
+/// Tabs on the highlights page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum HighlightTab {
+    #[default]
+    Groups,
+    Binding,
+}
+
+impl HighlightTab {
+    pub const ALL: [HighlightTab; 2] = [HighlightTab::Groups, HighlightTab::Binding];
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Groups => "groups",
+            Self::Binding => "binding",
+        }
+    }
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Groups => "settings.highlights.tab.groups",
+            Self::Binding => "settings.highlights.tab.binding",
+        }
+    }
+}
+
+/// Tabs on the quick-commands page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum CommandTab {
+    #[default]
+    Groups,
+    Binding,
+}
+
+impl CommandTab {
+    pub const ALL: [CommandTab; 2] = [CommandTab::Groups, CommandTab::Binding];
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Groups => "groups",
+            Self::Binding => "binding",
+        }
+    }
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Groups => "settings.quick_commands.tab.groups",
+            Self::Binding => "settings.quick_commands.tab.binding",
+        }
+    }
+}
+
+/// Dropdown key for binding-table selects (group/session -> target config).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum PanelDropdown {
+    LogGroup(String),
+    LogProfile(String),
+    HlGroup(String),
+    HlSession(String),
+    CmdGroup(String),
+    CmdSession(String),
+}
+
+/// One user profile group shown in the binding tables.
+#[derive(Debug, Clone)]
+pub(super) struct PanelGroup {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
 
 /// State for the three config panels, stored inside `SettingsUi`.
 #[derive(Default)]
@@ -62,6 +162,11 @@ pub(super) struct ConfigPanelsUi {
     pub cmd_dialog: Option<CmdDialog>,
     /// Dialog for adding/renaming a command group.
     pub cmd_group_dialog: Option<GroupDialog>,
+    pub log_tab: LogTab,
+    pub hl_tab: HighlightTab,
+    pub cmd_tab: CommandTab,
+    pub dropdown: Option<PanelDropdown>,
+    pub dropdown_anchors: Rc<RefCell<HashMap<PanelDropdown, Bounds<Pixels>>>>,
 }
 
 #[derive(Default, Clone)]
@@ -106,6 +211,11 @@ impl ConfigPanelsUi {
             logging: LoggingForm::default(),
             hl_group: String::new(),
             cmd_group: DEFAULT_GROUP_ID.to_string(),
+            log_tab: LogTab::Record,
+            hl_tab: HighlightTab::Groups,
+            cmd_tab: CommandTab::Groups,
+            dropdown: None,
+            dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
             ..Default::default()
         }
     }
@@ -400,6 +510,9 @@ impl GuiApp {
     fn commit_highlights(&mut self, cx: &mut Context<Self>) {
         let default_rules = self.settings.highlights.clone();
         let groups = self.settings.highlight_groups.clone();
+        let enabled = self.settings.highlights_enabled;
+        let disabled_groups = self.settings.highlight_disabled_groups.clone();
+        let disabled_sessions = self.settings.highlight_disabled_sessions.clone();
         let default_yaml = render_highlight_rules_yaml(&default_rules);
         let groups_yaml = render_highlight_groups_yaml(&groups);
         self.settings_apply_patch(cx, true, move |yaml| {
@@ -412,6 +525,21 @@ impl GuiApp {
                 &out,
                 &["logging", "highlight_groups"],
                 crate::settings_config::PatchValue::Yaml(groups_yaml.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlights_enabled"],
+                crate::settings_config::PatchValue::Bool(enabled),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_disabled_groups"],
+                crate::settings_config::PatchValue::List(disabled_groups.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_disabled_sessions"],
+                crate::settings_config::PatchValue::List(disabled_sessions.clone()),
             );
             out
         });
@@ -436,8 +564,700 @@ impl GuiApp {
 }
 
 // ---------------------------------------------------------------------------
-// Logging page
+// Shared config-panel helpers (tabs, profile groups, binding tables, selects)
 // ---------------------------------------------------------------------------
+
+impl GuiApp {
+    pub(super) fn set_log_tab(&mut self, tab: LogTab, cx: &mut Context<Self>) {
+        self.settings_ui.config_panels.log_tab = tab;
+        self.settings_ui.config_panels.dropdown = None;
+        cx.notify();
+    }
+
+    pub(super) fn set_hl_tab(&mut self, tab: HighlightTab, cx: &mut Context<Self>) {
+        self.settings_ui.config_panels.hl_tab = tab;
+        self.settings_ui.config_panels.dropdown = None;
+        cx.notify();
+    }
+
+    pub(super) fn set_cmd_tab(&mut self, tab: CommandTab, cx: &mut Context<Self>) {
+        self.settings_ui.config_panels.cmd_tab = tab;
+        self.settings_ui.config_panels.dropdown = None;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_panel_dropdown(&mut self, kind: PanelDropdown, cx: &mut Context<Self>) {
+        let panels = &mut self.settings_ui.config_panels;
+        panels.dropdown = if panels.dropdown.as_ref() == Some(&kind) {
+            None
+        } else {
+            Some(kind)
+        };
+        cx.notify();
+    }
+
+    /// User profile groups from the current global document (`profiles.groups`).
+    pub(super) fn panel_profile_groups(&self) -> Vec<PanelGroup> {
+        let yaml = self.ui_global_yaml();
+        let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&yaml) else {
+            return Vec::new();
+        };
+        let Some(groups) = value
+            .get("profiles")
+            .and_then(|profiles| profiles.get("groups"))
+            .and_then(|groups| groups.as_mapping())
+        else {
+            return Vec::new();
+        };
+        let mut out: Vec<PanelGroup> = groups
+            .iter()
+            .filter_map(|(key, group)| {
+                let id = key.as_str()?.trim();
+                if id.is_empty() {
+                    return None;
+                }
+                let name = group
+                    .get("name")
+                    .and_then(|name| name.as_str())
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(id)
+                    .to_string();
+                let color = group
+                    .get("color")
+                    .and_then(|color| color.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                Some(PanelGroup {
+                    id: id.to_string(),
+                    name,
+                    color,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        out
+    }
+
+    pub(super) fn panel_group_name(&self, group_id: &str) -> String {
+        self.panel_profile_groups()
+            .into_iter()
+            .find(|group| group.id == group_id)
+            .map(|group| group.name)
+            .unwrap_or_else(|| group_id.to_string())
+    }
+
+    pub(super) fn panel_session_group(&self, profile_id: &str) -> Option<String> {
+        self.profile_meta
+            .get(profile_id)
+            .and_then(|meta| meta.group.as_deref())
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Bindable sessions whose Profile belongs to `group_id` (`None` = ungrouped).
+    pub(super) fn panel_group_sessions(&self, group_id: Option<&str>) -> Vec<(String, String)> {
+        self.bindable_sessions()
+            .into_iter()
+            .filter(|(id, _)| self.panel_session_group(id).as_deref() == group_id)
+            .collect()
+    }
+
+    fn panel_dropdown_options(&self, kind: &PanelDropdown) -> Vec<DropdownItem> {
+        let item = |label: String, selected: bool| DropdownItem {
+            label,
+            description: None,
+            selected,
+            header: false,
+        };
+        match kind {
+            PanelDropdown::LogGroup(group_id) => {
+                let current = self
+                    .settings_ui
+                    .config_panels
+                    .logging
+                    .sessions_group_defaults
+                    .get(group_id)
+                    .copied();
+                vec![
+                    item(t("settings.common.inherit_global"), current.is_none()),
+                    item(t("settings.common.default_on"), current == Some(true)),
+                    item(t("settings.common.default_off"), current == Some(false)),
+                ]
+            }
+            PanelDropdown::LogProfile(profile_id) => {
+                let current = self
+                    .settings_ui
+                    .config_panels
+                    .logging
+                    .sessions_profile_defaults
+                    .get(profile_id)
+                    .copied();
+                let inherit = if self.panel_session_group(profile_id).is_some() {
+                    t("settings.common.inherit_group")
+                } else {
+                    t("settings.common.inherit_global")
+                };
+                vec![
+                    item(inherit, current.is_none()),
+                    item(t("settings.common.default_on"), current == Some(true)),
+                    item(t("settings.common.default_off"), current == Some(false)),
+                ]
+            }
+            PanelDropdown::HlGroup(group_id) => {
+                let bound = self
+                    .settings
+                    .highlight_groups
+                    .iter()
+                    .find(|(_, group)| group.groups.iter().any(|id| id == group_id))
+                    .map(|(id, _)| id.clone());
+                let off = self
+                    .settings
+                    .highlight_disabled_groups
+                    .iter()
+                    .any(|id| id == group_id);
+                let mut out = vec![item(
+                    t("settings.common.default_group"),
+                    bound.is_none() && !off,
+                )];
+                for (id, group) in &self.settings.highlight_groups {
+                    let name = if group.name.trim().is_empty() {
+                        id.clone()
+                    } else {
+                        group.name.clone()
+                    };
+                    out.push(item(name, bound.as_deref() == Some(id.as_str())));
+                }
+                out.push(item(t("settings.common.highlight_off"), off));
+                out
+            }
+            PanelDropdown::HlSession(profile_id) => {
+                let bound = self
+                    .settings
+                    .highlight_groups
+                    .iter()
+                    .find(|(_, group)| group.sessions.iter().any(|id| id == profile_id))
+                    .map(|(id, _)| id.clone());
+                let off = self
+                    .settings
+                    .highlight_disabled_sessions
+                    .iter()
+                    .any(|id| id == profile_id);
+                let mut out = vec![item(
+                    t("settings.common.follow_group"),
+                    bound.is_none() && !off,
+                )];
+                for (id, group) in &self.settings.highlight_groups {
+                    let name = if group.name.trim().is_empty() {
+                        id.clone()
+                    } else {
+                        group.name.clone()
+                    };
+                    out.push(item(name, bound.as_deref() == Some(id.as_str())));
+                }
+                out.push(item(t("settings.common.highlight_off"), off));
+                out
+            }
+            PanelDropdown::CmdGroup(group_id) => {
+                let file = self.quick_commands_store.quick_commands_file();
+                let bound = file
+                    .groups
+                    .iter()
+                    .find(|group| group.groups.iter().any(|id| id == group_id))
+                    .map(|group| group.id.clone());
+                let mut out = vec![item(
+                    t("settings.common.default_group"),
+                    bound.is_none() || bound.as_deref() == Some(file.default_group.as_str()),
+                )];
+                for group in &file.groups {
+                    out.push(item(
+                        group.name.clone(),
+                        bound.as_deref() == Some(group.id.as_str()),
+                    ));
+                }
+                out
+            }
+            PanelDropdown::CmdSession(profile_id) => {
+                let file = self.quick_commands_store.quick_commands_file();
+                let bound = file
+                    .groups
+                    .iter()
+                    .find(|group| group.sessions.iter().any(|id| id == profile_id))
+                    .map(|group| group.id.clone());
+                let mut out = vec![item(t("settings.common.follow_group"), bound.is_none())];
+                for group in &file.groups {
+                    out.push(item(
+                        group.name.clone(),
+                        bound.as_deref() == Some(group.id.as_str()),
+                    ));
+                }
+                out
+            }
+        }
+    }
+
+    fn apply_panel_dropdown_choice(
+        &mut self,
+        kind: &PanelDropdown,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.config_panels.dropdown = None;
+        match kind {
+            PanelDropdown::LogGroup(group_id) => {
+                let map = &mut self
+                    .settings_ui
+                    .config_panels
+                    .logging
+                    .sessions_group_defaults;
+                match index {
+                    0 => {
+                        map.remove(group_id);
+                    }
+                    1 => {
+                        map.insert(group_id.clone(), true);
+                    }
+                    _ => {
+                        map.insert(group_id.clone(), false);
+                    }
+                }
+                self.commit_logging(cx);
+            }
+            PanelDropdown::LogProfile(profile_id) => {
+                let map = &mut self
+                    .settings_ui
+                    .config_panels
+                    .logging
+                    .sessions_profile_defaults;
+                match index {
+                    0 => {
+                        map.remove(profile_id);
+                    }
+                    1 => {
+                        map.insert(profile_id.clone(), true);
+                    }
+                    _ => {
+                        map.insert(profile_id.clone(), false);
+                    }
+                }
+                self.commit_logging(cx);
+            }
+            PanelDropdown::HlGroup(group_id) => {
+                let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
+                for group in self.settings.highlight_groups.values_mut() {
+                    group.groups.retain(|id| id != group_id);
+                }
+                self.settings
+                    .highlight_disabled_groups
+                    .retain(|id| id != group_id);
+                if index >= 1 && index <= ids.len() {
+                    if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
+                        group.groups.push(group_id.clone());
+                    }
+                } else if index == ids.len() + 1 {
+                    self.settings
+                        .highlight_disabled_groups
+                        .push(group_id.clone());
+                }
+                self.commit_highlights(cx);
+            }
+            PanelDropdown::HlSession(profile_id) => {
+                let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
+                for group in self.settings.highlight_groups.values_mut() {
+                    group.sessions.retain(|id| id != profile_id);
+                }
+                self.settings
+                    .highlight_disabled_sessions
+                    .retain(|id| id != profile_id);
+                if index >= 1 && index <= ids.len() {
+                    if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
+                        group.sessions.push(profile_id.clone());
+                    }
+                } else if index == ids.len() + 1 {
+                    self.settings
+                        .highlight_disabled_sessions
+                        .push(profile_id.clone());
+                }
+                self.commit_highlights(cx);
+            }
+            PanelDropdown::CmdGroup(group_id) => {
+                let mut file = self.quick_commands_store.quick_commands_file();
+                let ids: Vec<String> = file.groups.iter().map(|group| group.id.clone()).collect();
+                for group in &mut file.groups {
+                    group.groups.retain(|id| id != group_id);
+                }
+                if index >= 1 && index <= ids.len() {
+                    let target_id = ids[index - 1].clone();
+                    if target_id != file.default_group {
+                        if let Some(group) = file.groups.iter_mut().find(|g| g.id == target_id) {
+                            group.groups.push(group_id.clone());
+                        }
+                    }
+                }
+                self.commit_command_groups(file, cx);
+            }
+            PanelDropdown::CmdSession(profile_id) => {
+                let mut file = self.quick_commands_store.quick_commands_file();
+                let ids: Vec<String> = file.groups.iter().map(|group| group.id.clone()).collect();
+                for group in &mut file.groups {
+                    group.sessions.retain(|id| id != profile_id);
+                }
+                if index >= 1 && index <= ids.len() {
+                    let target_id = ids[index - 1].clone();
+                    if let Some(group) = file.groups.iter_mut().find(|g| g.id == target_id) {
+                        group.sessions.push(profile_id.clone());
+                    }
+                }
+                self.commit_command_groups(file, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Anchored dropdown overlay for binding-table selects (rendered at root).
+    pub(super) fn render_config_panel_overlay(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.settings_ui.open {
+            return None;
+        }
+        let kind = self.settings_ui.config_panels.dropdown.clone()?;
+        let p = Palette::from_theme(&self.theme);
+        let (vw, vh) = self.viewport;
+        let options = self.panel_dropdown_options(&kind);
+        let anchor = self
+            .settings_ui
+            .config_panels
+            .dropdown_anchors
+            .borrow()
+            .get(&kind)
+            .copied();
+        let width = anchor
+            .map(|bounds| f32::from(bounds.size.width))
+            .unwrap_or(PANEL_SELECT_WIDTH)
+            .max(140.0);
+        let select_kind = kind.clone();
+        let panel = dropdown_panel(
+            &p,
+            "config-panel-dropdown",
+            "config-panel-dropdown-row",
+            width,
+            240.0,
+            options,
+            None,
+            cx,
+            move |this, idx, _label, _window, cx| {
+                this.apply_panel_dropdown_choice(&select_kind, idx, cx);
+            },
+        );
+        let menu = match anchor {
+            Some(target) => deferred(
+                anchored()
+                    .attach(target, Anchor::BottomLeft)
+                    .anchor(Anchor::TopLeft)
+                    .offset(point(px(0.), px(4.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(panel),
+            )
+            .with_priority(10)
+            .into_any_element(),
+            None => deferred(
+                anchored()
+                    .position(point(px(254.), px(120.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(panel),
+            )
+            .with_priority(10)
+            .into_any_element(),
+        };
+        let anchors = self.settings_ui.config_panels.dropdown_anchors.clone();
+        let close_kind = kind.clone();
+        let close_left = move |this: &mut GuiApp,
+                               event: &gpui::MouseDownEvent,
+                               _window: &mut Window,
+                               cx: &mut Context<GuiApp>| {
+            let on_trigger = anchors.borrow().get(&close_kind).is_some_and(|bounds| {
+                let pos = event.position;
+                pos.x >= bounds.origin.x
+                    && pos.x <= bounds.origin.x + bounds.size.width
+                    && pos.y >= bounds.origin.y
+                    && pos.y <= bounds.origin.y + bounds.size.height
+            });
+            if !on_trigger {
+                this.settings_ui.config_panels.dropdown = None;
+                cx.notify();
+            }
+        };
+        let close_right = |this: &mut GuiApp,
+                           _event: &gpui::MouseDownEvent,
+                           _window: &mut Window,
+                           cx: &mut Context<GuiApp>| {
+            this.settings_ui.config_panels.dropdown = None;
+            cx.notify();
+        };
+        Some(
+            div()
+                .id("config-panel-dropdown-backdrop")
+                .absolute()
+                .left(gpui::rems(0.0 / 13.0))
+                .top(gpui::rems(0.0 / 13.0))
+                .w(px(vw))
+                .h(px(vh))
+                .on_mouse_down(MouseButton::Left, cx.listener(close_left))
+                .on_mouse_down(MouseButton::Right, cx.listener(close_right))
+                .child(menu)
+                .into_any_element(),
+        )
+    }
+
+    fn panel_select(
+        &self,
+        p: &Palette,
+        id: impl Into<SharedString>,
+        label: String,
+        kind: PanelDropdown,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let anchors = self.settings_ui.config_panels.dropdown_anchors.clone();
+        let kind_click = kind.clone();
+        let kind_bounds = kind;
+        let trigger = div()
+            .id(id.into())
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(open)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(gpui::rems(8.0 / 13.0))
+            .w_full()
+            .h(gpui::rems(super::settings_widgets::CONTROL_HEIGHT / 13.0))
+            .px(gpui::rems(10.0 / 13.0))
+            .rounded(gpui::rems(4.0 / 13.0))
+            .bg(p.bg_surface)
+            .border_1()
+            .border_color(if open { p.accent } else { p.border_default })
+            .cursor_pointer()
+            .text_size(gpui::rems(1.0))
+            .text_color(p.text_primary)
+            .hover(|style| style.border_color(if open { p.accent } else { p.border_strong }))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.toggle_panel_dropdown(kind_click.clone(), cx);
+            }))
+            .child(SharedString::from(label))
+            .child(icon(
+                if open { "chevron-up" } else { "chevron-down" },
+                14.0,
+                p.text_secondary,
+            ));
+        div()
+            .flex_shrink_0()
+            .w(gpui::rems(PANEL_SELECT_WIDTH / 13.0))
+            .child(trigger)
+            .on_children_prepainted(move |bounds, _window, _cx| {
+                if let Some(b) = bounds.first() {
+                    anchors.borrow_mut().insert(kind_bounds.clone(), *b);
+                }
+            })
+            .into_any_element()
+    }
+}
+
+fn panel_tabs(
+    p: &Palette,
+    prefix: &str,
+    active: &str,
+    entries: Vec<(
+        &'static str,
+        String,
+        Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+    )>,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let items = entries
+        .into_iter()
+        .map(|(id, label, on_click)| {
+            super::settings_widgets::TabStripItem::new(
+                format!("config-tab-{prefix}-{id}"),
+                label,
+                id == active,
+                move |this, _window, cx| on_click(this, cx),
+            )
+        })
+        .collect();
+    super::settings_widgets::tab_strip(p, items, cx)
+}
+
+pub(super) fn panel_section_header(
+    p: &Palette,
+    title: String,
+    action: Option<AnyElement>,
+    first: bool,
+) -> AnyElement {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(gpui::rems(12.0 / 13.0))
+        .w_full()
+        .mb(gpui::rems(8.0 / 13.0));
+    if !first {
+        row = row.mt(gpui::rems(18.0 / 13.0));
+    }
+    row.child(
+        div()
+            .text_size(gpui::rems(13.0 / 13.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text_secondary)
+            .child(SharedString::from(title)),
+    )
+    .children(action)
+    .into_any_element()
+}
+
+pub(super) fn panel_card(p: &Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(gpui::rems(8.0 / 13.0))
+        .bg(p.bg_surface)
+        .border_1()
+        .border_color(p.border_subtle)
+        .overflow_hidden()
+}
+
+fn panel_row_container(p: &Palette, first: bool) -> gpui::Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(gpui::rems(10.0 / 13.0))
+        .w_full()
+        .min_h(gpui::rems(46.0 / 13.0))
+        .px(gpui::rems(14.0 / 13.0))
+        .py(gpui::rems(6.0 / 13.0));
+    if !first {
+        row = row.border_t_1().border_color(p.border_subtle);
+    }
+    row
+}
+
+fn panel_table_header(p: &Palette, left: String, right: String) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(gpui::rems(10.0 / 13.0))
+        .w_full()
+        .min_h(gpui::rems(32.0 / 13.0))
+        .px(gpui::rems(14.0 / 13.0))
+        .border_b_1()
+        .border_color(p.border_subtle)
+        .text_size(gpui::rems(12.5 / 13.0))
+        .text_color(p.text_muted)
+        .child(SharedString::from(left))
+        .child(SharedString::from(right))
+        .into_any_element()
+}
+
+fn panel_table_row(
+    p: &Palette,
+    first: bool,
+    indent: bool,
+    dot: Option<gpui::Rgba>,
+    name: String,
+    bold: bool,
+    control: AnyElement,
+) -> AnyElement {
+    let mut main = div()
+        .flex()
+        .items_center()
+        .gap(gpui::rems(8.0 / 13.0))
+        .flex_1()
+        .min_w(gpui::rems(0.0 / 13.0));
+    if indent {
+        main = main
+            .pl(px(18.))
+            .child(
+                div()
+                    .text_size(gpui::rems(12.0 / 13.0))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from("└")),
+            );
+    }
+    if let Some(color) = dot {
+        main = main.child(
+            div()
+                .w(px(8.))
+                .h(px(8.))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(color),
+        );
+    }
+    let name_el = div()
+        .text_size(gpui::rems(1.0))
+        .text_color(p.text_primary)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(SharedString::from(name));
+    let name_el = if bold {
+        name_el.font_weight(FontWeight::SEMIBOLD)
+    } else {
+        name_el
+    };
+    panel_row_container(p, first)
+        .child(main.child(name_el))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .w(gpui::rems(PANEL_SELECT_WIDTH / 13.0))
+                .flex_shrink_0()
+                .child(control),
+        )
+        .into_any_element()
+}
+
+fn panel_group_dot(p: &Palette, raw: &str) -> gpui::Rgba {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return p.text_muted;
+    }
+    raw.parse::<dotterm_theme::Color>()
+        .map(to_gpui)
+        .unwrap_or(p.text_muted)
+}
+
+// ---------------------------------------------------------------------------
+// Logging page (session logging; app diagnostics live on the About page)
+// ---------------------------------------------------------------------------
+
+pub(super) fn panel_card_form_row(
+    p: &Palette,
+    first: bool,
+    title: String,
+    desc: Option<String>,
+    control: AnyElement,
+) -> AnyElement {
+    let mut wrap = div().w_full().px(gpui::rems(14.0 / 13.0));
+    if !first {
+        wrap = wrap.border_t_1().border_color(p.border_subtle);
+    }
+    wrap.child(
+        FormRow::new(title)
+            .description(desc.unwrap_or_default())
+            .width(PANEL_CONTROL_WIDTH)
+            .control(control)
+            .render(p),
+    )
+    .into_any_element()
+}
 
 impl GuiApp {
     pub(super) fn render_config_logging(
@@ -447,22 +1267,19 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let errors = validate_logging_form(&self.settings_ui.config_panels.logging);
-        let err_map: std::collections::HashMap<&str, String> =
-            errors.into_iter().map(|(k, v)| (k, v)).collect();
+        let err_map: HashMap<&str, String> = errors.into_iter().map(|(k, v)| (k, v)).collect();
         let form = self.settings_ui.config_panels.logging.clone();
         let error = self.settings_ui.config_panels.logging_error.clone();
+        let active_tab = self.settings_ui.config_panels.log_tab;
         let field_err = |key: &str| err_map.get(key).cloned();
         let field_input = |this: &mut Self,
                            key: &'static str,
                            val: &str,
+                           width: f32,
                            window: &mut Window,
                            cx: &mut Context<Self>| {
             let e = this.config_input(key, val, false, window, cx);
-            input_box(p, Some(e), PANEL_CONTROL_WIDTH, field_err(key).is_some())
-        };
-        let toggle = |id: &'static str, checked: bool, cx: &mut Context<Self>,
-                      update: fn(&mut GuiApp, &mut Context<GuiApp>)| {
-            toggle_switch(id, p, checked, cx, move |this, cx| update(this, cx))
+            input_box(p, Some(e), width, field_err(key).is_some())
         };
         let segmented = |id: &'static str,
                          options: &'static [&'static str],
@@ -476,141 +1293,299 @@ impl GuiApp {
             super::settings_widgets::segmented_control(p, id, opts, cx, update)
         };
 
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(panel_line(
+        let tabs = panel_tabs(
             p,
-            t("settings.logging.level"),
-            Some(t("settings.logging.level_desc")),
-            segmented("log-level", &["trace", "debug", "info", "warn", "error"], &form.level, cx, |this, idx, cx| {
-                const V: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
-                this.settings_ui.config_panels.logging.level = V[idx].into();
-                this.commit_logging(cx);
-            }),
-        ));
-        rows.push(panel_line(
-            p,
-            t("settings.logging.timezone"),
-            Some(t("settings.logging.timezone_desc")),
-            segmented("log-tz", &["local", "utc"], &form.timezone, cx, |this, idx, cx| {
-                this.settings_ui.config_panels.logging.timezone = if idx == 0 { "local" } else { "utc" }.into();
-                this.commit_logging(cx);
-            }),
-        ));
-        rows.push(panel_line(
-            p,
-            t("settings.logging.terminal_input"),
-            Some(t("settings.logging.terminal_input_desc")),
-            toggle("log-terminal-input", form.terminal_input, cx, |this, cx| {
-                this.settings_ui.config_panels.logging.terminal_input = !this.settings_ui.config_panels.logging.terminal_input;
-                this.commit_logging(cx);
-            }),
-        ));
-        rows.push(panel_line(
-            p,
-            t("settings.logging.environment"),
-            Some(t("settings.logging.environment_desc")),
-            toggle("log-environment", form.environment, cx, |this, cx| {
-                this.settings_ui.config_panels.logging.environment = !this.settings_ui.config_panels.logging.environment;
-                this.commit_logging(cx);
-            }),
-        ));
-        rows.push(panel_line(
-            p,
-            t("settings.logging.highlights_enabled"),
-            Some(t("settings.logging.highlights_enabled_desc")),
-            toggle("log-highlights-enabled", form.highlights_enabled, cx, |this, cx| {
-                this.settings_ui.config_panels.logging.highlights_enabled = !this.settings_ui.config_panels.logging.highlights_enabled;
-                this.commit_logging(cx);
-            }),
-        ));
+            "log",
+            active_tab.id(),
+            LogTab::ALL
+                .iter()
+                .map(|tab| {
+                    (
+                        tab.id(),
+                        t(tab.title_key()),
+                        Box::new(move |this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                            this.set_log_tab(*tab, cx);
+                        }) as Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+                    )
+                })
+                .collect(),
+            cx,
+        );
 
-        let app_key = "settings.logging.section.app";
-        let sess_key = "settings.logging.section.sessions";
-        let app_toggle = toggle("log-app-enabled", form.app_enabled, cx, |this, cx| {
-            this.settings_ui.config_panels.logging.app_enabled = !this.settings_ui.config_panels.logging.app_enabled;
-            this.commit_logging(cx);
-        });
-        let sess_toggle = toggle("log-sess-enabled", form.sessions_enabled, cx, |this, cx| {
-            this.settings_ui.config_panels.logging.sessions_enabled = !this.settings_ui.config_panels.logging.sessions_enabled;
-            this.commit_logging(cx);
-        });
-        let ts_toggle = toggle("log-sess-timestamps", form.sessions_timestamps, cx, |this, cx| {
-            this.settings_ui.config_panels.logging.sessions_timestamps = !this.settings_ui.config_panels.logging.sessions_timestamps;
-            this.commit_logging(cx);
-        });
+        let mut body: Vec<AnyElement> = Vec::new();
+        match active_tab {
+            LogTab::Record => {
+                body.push(panel_section_header(
+                    p,
+                    t("settings.logging.section.defaults"),
+                    None,
+                    true,
+                ));
+                let mut card = panel_card(p);
+                card = card
+                    .child(panel_card_form_row(
+                        p,
+                        true,
+                        t("settings.logging.default_enabled"),
+                        Some(t("settings.logging.default_enabled_desc")),
+                        toggle_switch("log-sess-enabled", p, form.sessions_enabled, cx, move |this, cx| {
+                            this.settings_ui.config_panels.logging.sessions_enabled = !form.sessions_enabled;
+                            this.commit_logging(cx);
+                        }),
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.timestamps"),
+                        None,
+                        toggle_switch("log-sess-timestamps", p, form.sessions_timestamps, cx, move |this, cx| {
+                            this.settings_ui.config_panels.logging.sessions_timestamps = !form.sessions_timestamps;
+                            this.commit_logging(cx);
+                        }),
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.format"),
+                        None,
+                        segmented(
+                            "log-sess-format",
+                            &["raw", "text", "jsonl"],
+                            &form.sessions_format,
+                            cx,
+                            |this, idx, cx| {
+                                const V: [&str; 3] = ["raw", "text", "jsonl"];
+                                this.settings_ui.config_panels.logging.sessions_format = V[idx].into();
+                                this.commit_logging(cx);
+                            },
+                        ),
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.timezone"),
+                        None,
+                        segmented(
+                            "log-tz",
+                            &["local", "utc"],
+                            &form.timezone,
+                            cx,
+                            |this, idx, cx| {
+                                this.settings_ui.config_panels.logging.timezone =
+                                    if idx == 0 { "local" } else { "utc" }.into();
+                                this.commit_logging(cx);
+                            },
+                        ),
+                    ));
+                body.push(card.into_any_element());
 
-        let app_rows = [
-            panel_line(p, t("settings.logging.enabled"), None, app_toggle),
-            panel_line(
-                p,
-                t("settings.logging.format"),
-                None,
-                segmented("log-app-format", &["text", "jsonl"], &form.app_format, cx, |this, idx, cx| {
-                    this.settings_ui.config_panels.logging.app_format = if idx == 0 { "text" } else { "jsonl" }.into();
-                    this.commit_logging(cx);
-                }),
-            ),
-            panel_line(p, t("settings.logging.dir"), None, field_input(self, "log-app-dir", &form.app_dir, window, cx)),
-            panel_line(
-                p,
-                t("settings.logging.rotation_schedule"),
-                None,
-                segmented("log-app-sched", &["hourly", "daily", "weekly", "none"], &form.app_schedule, cx, |this, idx, cx| {
-                    const V: [&str; 4] = ["hourly", "daily", "weekly", "none"];
-                    this.settings_ui.config_panels.logging.app_schedule = V[idx].into();
-                    this.commit_logging(cx);
-                }),
-            ),
-            panel_line(p, t("settings.logging.max_size_mb"), None, field_input(self, "log-app-size", &form.app_max_size_mb, window, cx)),
-            panel_line(p, t("settings.logging.max_files"), None, field_input(self, "log-app-files", &form.app_max_files, window, cx)),
-            panel_line(p, t("settings.logging.max_age_days"), None, field_input(self, "log-app-age", &form.app_max_age_days, window, cx)),
-            panel_line(
-                p,
-                t("settings.logging.compress"),
-                None,
-                toggle("log-app-compress", form.app_compress, cx, |this, cx| {
-                    this.settings_ui.config_panels.logging.app_compress = !this.settings_ui.config_panels.logging.app_compress;
-                    this.commit_logging(cx);
-                }),
-            ),
-        ];
-        let sess_rows = [
-            panel_line(p, t("settings.logging.enabled"), None, sess_toggle),
-            panel_line(
-                p,
-                t("settings.logging.format"),
-                None,
-                segmented("log-sess-format", &["raw", "text", "jsonl"], &form.sessions_format, cx, |this, idx, cx| {
-                    const V: [&str; 3] = ["raw", "text", "jsonl"];
-                    this.settings_ui.config_panels.logging.sessions_format = V[idx].into();
-                    this.commit_logging(cx);
-                }),
-            ),
-            panel_line(p, t("settings.logging.timestamps"), None, ts_toggle),
-            panel_line(p, t("settings.logging.dir"), None, field_input(self, "log-sess-dir", &form.sessions_dir, window, cx)),
-            panel_line(
-                p,
-                t("settings.logging.rotation_schedule"),
-                None,
-                segmented("log-sess-sched", &["hourly", "daily", "weekly", "none"], &form.sessions_schedule, cx, |this, idx, cx| {
-                    const V: [&str; 4] = ["hourly", "daily", "weekly", "none"];
-                    this.settings_ui.config_panels.logging.sessions_schedule = V[idx].into();
-                    this.commit_logging(cx);
-                }),
-            ),
-            panel_line(p, t("settings.logging.max_size_mb"), None, field_input(self, "log-sess-size", &form.sessions_max_size_mb, window, cx)),
-            panel_line(p, t("settings.logging.max_files"), None, field_input(self, "log-sess-files", &form.sessions_max_files, window, cx)),
-            panel_line(p, t("settings.logging.max_age_days"), None, field_input(self, "log-sess-age", &form.sessions_max_age_days, window, cx)),
-            panel_line(
-                p,
-                t("settings.logging.compress"),
-                None,
-                toggle("log-sess-compress", form.sessions_compress, cx, |this, cx| {
-                    this.settings_ui.config_panels.logging.sessions_compress = !this.settings_ui.config_panels.logging.sessions_compress;
-                    this.commit_logging(cx);
-                }),
-            ),
-        ];
+                body.push(panel_section_header(
+                    p,
+                    t("settings.logging.section.content"),
+                    None,
+                    false,
+                ));
+                let mut content = panel_card(p);
+                content = content
+                    .child(panel_card_form_row(
+                        p,
+                        true,
+                        t("settings.logging.terminal_input"),
+                        Some(t("settings.logging.terminal_input_desc")),
+                        toggle_switch("log-terminal-input", p, form.terminal_input, cx, move |this, cx| {
+                            this.settings_ui.config_panels.logging.terminal_input = !form.terminal_input;
+                            this.commit_logging(cx);
+                        }),
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.environment"),
+                        None,
+                        toggle_switch("log-environment", p, form.environment, cx, move |this, cx| {
+                            this.settings_ui.config_panels.logging.environment = !form.environment;
+                            this.commit_logging(cx);
+                        }),
+                    ));
+                body.push(content.into_any_element());
+            }
+            LogTab::Rotate => {
+                body.push(panel_section_header(
+                    p,
+                    t("settings.logging.section.storage"),
+                    None,
+                    true,
+                ));
+                let dir_input = field_input(self, "log-sess-dir", &form.sessions_dir, PANEL_CONTROL_WIDTH, window, cx);
+                let mut storage = panel_card(p);
+                storage = storage.child(panel_card_form_row(
+                    p,
+                    true,
+                    t("settings.logging.dir"),
+                    Some(t("settings.logging.dir_desc")),
+                    dir_input,
+                ));
+                body.push(storage.into_any_element());
+
+                body.push(panel_section_header(
+                    p,
+                    t("settings.logging.section.rotation"),
+                    None,
+                    false,
+                ));
+                let size_input = field_input(self, "log-sess-size", &form.sessions_max_size_mb, PANEL_NUMERIC_WIDTH, window, cx);
+                let files_input = field_input(self, "log-sess-files", &form.sessions_max_files, PANEL_NUMERIC_WIDTH, window, cx);
+                let age_input = field_input(self, "log-sess-age", &form.sessions_max_age_days, PANEL_NUMERIC_WIDTH, window, cx);
+                let mut rotate = panel_card(p);
+                rotate = rotate
+                    .child(panel_card_form_row(
+                        p,
+                        true,
+                        t("settings.logging.rotation_schedule"),
+                        None,
+                        segmented(
+                            "log-sess-sched",
+                            &["hourly", "daily", "weekly", "none"],
+                            &form.sessions_schedule,
+                            cx,
+                            |this, idx, cx| {
+                                const V: [&str; 4] = ["hourly", "daily", "weekly", "none"];
+                                this.settings_ui.config_panels.logging.sessions_schedule = V[idx].into();
+                                this.commit_logging(cx);
+                            },
+                        ),
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.max_size_mb"),
+                        None,
+                        size_input,
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.max_files"),
+                        None,
+                        files_input,
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.max_age_days"),
+                        Some(t("settings.logging.max_age_desc")),
+                        age_input,
+                    ))
+                    .child(panel_card_form_row(
+                        p,
+                        false,
+                        t("settings.logging.compress"),
+                        None,
+                        toggle_switch("log-sess-compress", p, form.sessions_compress, cx, move |this, cx| {
+                            this.settings_ui.config_panels.logging.sessions_compress = !form.sessions_compress;
+                            this.commit_logging(cx);
+                        }),
+                    ));
+                body.push(rotate.into_any_element());
+            }
+            LogTab::Groups => {
+                let groups = self.panel_profile_groups();
+                let group_sessions: Vec<(PanelGroup, Vec<(String, String)>)> = groups
+                    .into_iter()
+                    .map(|group| {
+                        let sessions = self.panel_group_sessions(Some(&group.id));
+                        (group, sessions)
+                    })
+                    .collect();
+                let ungrouped = self.panel_group_sessions(None);
+                let open_kind = self.settings_ui.config_panels.dropdown.clone();
+                let mut table = panel_card(p);
+                table = table.child(panel_table_header(
+                    p,
+                    t("settings.logging.column.scope"),
+                    t("settings.logging.column.default_record"),
+                ));
+                let mut first = true;
+                for (group, sessions) in group_sessions {
+                    let label = match form.sessions_group_defaults.get(&group.id) {
+                        Some(true) => t("settings.common.default_on"),
+                        Some(false) => t("settings.common.default_off"),
+                        None => t("settings.common.inherit_global"),
+                    };
+                    let kind = PanelDropdown::LogGroup(group.id.clone());
+                    let select = self.panel_select(
+                        p,
+                        format!("log-group-select-{}", group.id),
+                        label,
+                        kind.clone(),
+                        open_kind.as_ref() == Some(&kind),
+                        cx,
+                    );
+                    table = table.child(panel_table_row(
+                        p,
+                        first,
+                        false,
+                        Some(panel_group_dot(p, &group.color)),
+                        group.name,
+                        true,
+                        select,
+                    ));
+                    first = false;
+                    for (id, name) in sessions {
+                        let label = match form.sessions_profile_defaults.get(&id) {
+                            Some(true) => t("settings.common.default_on"),
+                            Some(false) => t("settings.common.default_off"),
+                            None => t("settings.common.inherit_group"),
+                        };
+                        let kind = PanelDropdown::LogProfile(id.clone());
+                        let select = self.panel_select(
+                            p,
+                            format!("log-profile-select-{id}"),
+                            label,
+                            kind.clone(),
+                            open_kind.as_ref() == Some(&kind),
+                            cx,
+                        );
+                        table = table.child(panel_table_row(
+                            p,
+                            false,
+                            true,
+                            None,
+                            name,
+                            false,
+                            select,
+                        ));
+                    }
+                }
+                for (id, name) in ungrouped {
+                    let label = match form.sessions_profile_defaults.get(&id) {
+                        Some(true) => t("settings.common.default_on"),
+                        Some(false) => t("settings.common.default_off"),
+                        None => t("settings.common.inherit_global"),
+                    };
+                    let kind = PanelDropdown::LogProfile(id.clone());
+                    let select = self.panel_select(
+                        p,
+                        format!("log-profile-select-{id}"),
+                        label,
+                        kind.clone(),
+                        open_kind.as_ref() == Some(&kind),
+                        cx,
+                    );
+                    table = table.child(panel_table_row(
+                        p,
+                        first,
+                        false,
+                        None,
+                        name,
+                        false,
+                        select,
+                    ));
+                    first = false;
+                }
+                body.push(table.into_any_element());
+            }
+        }
 
         let save_btn = primary_button(
             p,
@@ -635,30 +1610,41 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.logging"), p))
-            .child(div().flex().flex_col().gap(px(2.)).children(rows))
-            .child(section_title(&t(app_key), p))
-            .child(div().flex().flex_col().gap(px(2.)).children(app_rows))
-            .child(section_title(&t(sess_key), p))
-            .child(div().flex().flex_col().gap(px(2.)).children(sess_rows))
+            .child(
+                div()
+                    .text_size(gpui::rems(1.0))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.logging.description"))),
+            )
+            .child(div().mt(gpui::rems(8.0 / 13.0)).w_full().child(tabs))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .pt(gpui::rems(4.0 / 13.0))
+                    .children(body),
+            )
             .children(first_err)
             .child(
                 div()
                     .flex()
                     .justify_end()
-                    .mt(px(12.))
+                    .mt(gpui::rems(14.0 / 13.0))
                     .child(save_btn),
             )
             .into_any_element()
     }
 
-    fn commit_logging(&mut self, cx: &mut Context<Self>) {
-        // Pull latest text-field values into the form before validation.
+    pub(super) fn commit_logging(&mut self, cx: &mut Context<Self>) {
         self.sync_logging_form_from_inputs();
         let form = self.settings_ui.config_panels.logging.clone();
         let errors = validate_logging_form(&form);
         if !errors.is_empty() {
-            self.settings_ui.config_panels.logging_error =
-                Some(t_args("settings.logging.range_hint", &[("range", errors[0].1.clone())]));
+            self.settings_ui.config_panels.logging_error = Some(t_args(
+                "settings.logging.range_hint",
+                &[("range", errors[0].1.clone())],
+            ));
             cx.notify();
             return;
         }
@@ -669,13 +1655,13 @@ impl GuiApp {
 
     fn sync_logging_form_from_inputs(&mut self) {
         let v = &self.settings_ui.config_panels.values;
-        let get = |k: &str, fallback: &str| v.get(k).cloned().unwrap_or_else(|| fallback.to_string());
+        let get = |k: &str, fallback: &str| {
+            v.get(k)
+                .cloned()
+                .unwrap_or_else(|| fallback.to_string())
+        };
         let f = &mut self.settings_ui.config_panels.logging;
-        f.app_dir = get("log-app-dir", &f.app_dir);
         f.sessions_dir = get("log-sess-dir", &f.sessions_dir);
-        f.app_max_size_mb = get("log-app-size", &f.app_max_size_mb);
-        f.app_max_files = get("log-app-files", &f.app_max_files);
-        f.app_max_age_days = get("log-app-age", &f.app_max_age_days);
         f.sessions_max_size_mb = get("log-sess-size", &f.sessions_max_size_mb);
         f.sessions_max_files = get("log-sess-files", &f.sessions_max_files);
         f.sessions_max_age_days = get("log-sess-age", &f.sessions_max_age_days);
@@ -703,290 +1689,546 @@ fn t_o(key: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Highlights page
+// Highlights page (tabs: groups / session binding)
 // ---------------------------------------------------------------------------
 
 impl GuiApp {
+    fn toggle_highlight_group_enabled(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        if let Some(group) = self.settings.highlight_groups.get_mut(group_id) {
+            group.enabled = !group.enabled;
+        }
+        self.commit_highlights(cx);
+    }
+
+    pub(super) fn toggle_highlights_enabled(&mut self, cx: &mut Context<Self>) {
+        self.settings.highlights_enabled = !self.settings.highlights_enabled;
+        self.settings_ui.config_panels.logging.highlights_enabled = self.settings.highlights_enabled;
+        self.commit_highlights(cx);
+    }
+
     pub(super) fn render_config_highlights(
         &mut self,
         p: &Palette,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let active_tab = self.settings_ui.config_panels.hl_tab;
         let group = self.settings_ui.config_panels.hl_group.clone();
         let enabled = self.settings.highlights_enabled;
-        let rules = self.current_highlight_rules();
-        let group_names: Vec<(String, String)> = self
-            .settings
-            .highlight_groups
-            .iter()
-            .map(|(id, g)| (id.clone(), g.name.clone()))
-            .collect();
+        let open_kind = self.settings_ui.config_panels.dropdown.clone();
 
-        let mut pills: Vec<AnyElement> = Vec::new();
-        let default_group = group.clone();
-        pills.push(pill_button(
+        let tabs = panel_tabs(
             p,
-            "hl-group-default",
-            t("settings.highlights.default_group"),
-            default_group.is_empty(),
+            "hl",
+            active_tab.id(),
+            HighlightTab::ALL
+                .iter()
+                .map(|tab| {
+                    (
+                        tab.id(),
+                        t(tab.title_key()),
+                        Box::new(move |this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                            this.set_hl_tab(*tab, cx);
+                        }) as Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+                    )
+                })
+                .collect(),
             cx,
-            move |this, cx| {
-                this.settings_ui.config_panels.hl_group.clear();
-                cx.notify();
-            },
-        ));
-        for (id, name) in group_names {
-            let label = name;
-            let selected = group == id;
-            let sel_id = id.clone();
-            pills.push(pill_button(
-                p,
-                SharedString::from(format!("hl-group-{id}")),
-                label,
-                selected,
-                cx,
-                move |this, cx| {
-                    this.settings_ui.config_panels.hl_group = sel_id.clone();
-                    cx.notify();
-                },
-            ));
+        );
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        match active_tab {
+            HighlightTab::Groups => {
+                let group_entries: Vec<(String, String, bool)> = self
+                    .settings
+                    .highlight_groups
+                    .iter()
+                    .map(|(id, cfg)| {
+                        let name = if cfg.name.trim().is_empty() {
+                            id.clone()
+                        } else {
+                            cfg.name.clone()
+                        };
+                        (id.clone(), name, cfg.enabled)
+                    })
+                    .collect();
+                let default_selected = group.is_empty();
+                let add_group = secondary_button(
+                    p,
+                    "settings-highlights-add-group",
+                    t("settings.highlights.add_group"),
+                    Some("plus"),
+                    cx,
+                    |this, _window, cx| {
+                        this.set_group_dialog(
+                            GroupDialogKind::Highlight,
+                            Some(GroupDialog::default()),
+                            cx,
+                        );
+                    },
+                );
+                body.push(panel_section_header(
+                    p,
+                    t("settings.highlights.groups"),
+                    Some(add_group),
+                    true,
+                ));
+                let mut group_card = panel_card(p);
+                let default_row = div()
+                    .id("hl-group-default")
+                    .role(Role::Button)
+                    .aria_label(t("settings.highlights.default_group"))
+                    .aria_selected(default_selected)
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(9.0 / 13.0))
+                    .w_full()
+                    .min_h(gpui::rems(44.0 / 13.0))
+                    .px(gpui::rems(14.0 / 13.0))
+                    .cursor_pointer()
+                    .bg(if default_selected { p.bg_active } else { p.bg_surface })
+                    .hover(|style| style.bg(p.bg_hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.settings_ui.config_panels.hl_group.clear();
+                        cx.notify();
+                    }))
+                    .child(icon("list", 14.0, p.text_secondary))
+                    .child(
+                        div()
+                            .text_size(gpui::rems(1.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text_primary)
+                            .child(SharedString::from(t("settings.highlights.default_group"))),
+                    );
+                group_card = group_card.child(default_row);
+                for (idx, (gid, name, group_enabled)) in group_entries.iter().enumerate() {
+                    let selected = group == *gid;
+                    let gid_click = gid.clone();
+                    let gid_toggle = gid.clone();
+                    let gid_edit = gid.clone();
+                    let gid_delete = gid.clone();
+                    let row = div()
+                        .id(SharedString::from(format!("hl-group-{gid}")))
+                        .role(Role::Button)
+                        .aria_label(name.clone())
+                        .aria_selected(selected)
+                        .flex()
+                        .items_center()
+                        .gap(gpui::rems(9.0 / 13.0))
+                        .w_full()
+                        .min_h(gpui::rems(44.0 / 13.0))
+                        .px(gpui::rems(14.0 / 13.0))
+                        .border_t_1()
+                        .border_color(p.border_subtle)
+                        .cursor_pointer()
+                        .bg(if selected { p.bg_active } else { p.bg_surface })
+                        .hover(|style| style.bg(p.bg_hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.settings_ui.config_panels.hl_group = gid_click.clone();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .w(px(8.))
+                                .h(px(8.))
+                                .rounded_full()
+                                .flex_shrink_0()
+                                .bg(if selected { p.accent } else { p.text_secondary }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .text_size(gpui::rems(1.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.text_primary)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(SharedString::from(name.clone())),
+                        )
+                        .child(toggle_switch(
+                            SharedString::from(format!("hl-group-enabled-{idx}")),
+                            p,
+                            *group_enabled,
+                            cx,
+                            move |this, cx| {
+                                this.toggle_highlight_group_enabled(&gid_toggle, cx);
+                            },
+                        ))
+                        .child(icon_action_button(
+                            p,
+                            SharedString::from(format!("hl-group-edit-{idx}")),
+                            "edit",
+                            t("common.edit"),
+                            cx,
+                            move |this, cx| {
+                                let existing = this
+                                    .settings
+                                    .highlight_groups
+                                    .get(&gid_edit)
+                                    .cloned();
+                                if let Some(cfg) = existing {
+                                    let dialog = GroupDialog {
+                                        edit_id: Some(gid_edit.clone()),
+                                        id: gid_edit.clone(),
+                                        name: cfg.name.clone(),
+                                        sessions: cfg.sessions.clone(),
+                                        error: None,
+                                    };
+                                    this.set_group_dialog(
+                                        GroupDialogKind::Highlight,
+                                        Some(dialog),
+                                        cx,
+                                    );
+                                }
+                            },
+                        ))
+                        .child(icon_action_button(
+                            p,
+                            SharedString::from(format!("hl-group-delete-{idx}")),
+                            "trash",
+                            t("common.delete"),
+                            cx,
+                            move |this, cx| {
+                                this.delete_highlight_group(&gid_delete, cx);
+                            },
+                        ));
+                    group_card = group_card.child(row);
+                }
+                body.push(group_card.into_any_element());
+
+                let group_label = if group.is_empty() {
+                    t("settings.highlights.default_group")
+                } else {
+                    self.settings
+                        .highlight_groups
+                        .get(&group)
+                        .map(|cfg| {
+                            if cfg.name.trim().is_empty() {
+                                group.clone()
+                            } else {
+                                cfg.name.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| t("settings.highlights.default_group"))
+                };
+                let add_rule = primary_button(
+                    p,
+                    "settings-highlights-add-rule",
+                    t("settings.highlights.add_rule"),
+                    Some("plus"),
+                    true,
+                    cx,
+                    |this, _window, cx| {
+                        let group = this.settings_ui.config_panels.hl_group.clone();
+                        this.open_highlight_rule_dialog(&group, None, cx);
+                    },
+                );
+                body.push(panel_section_header(
+                    p,
+                    format!("{} · {group_label}", t("settings.highlights.rules_title")),
+                    Some(add_rule),
+                    false,
+                ));
+                let rules = self.current_highlight_rules();
+                let mut rule_card = panel_card(p);
+                if rules.is_empty() {
+                    rule_card = rule_card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w_full()
+                            .min_h(gpui::rems(56.0 / 13.0))
+                            .text_size(gpui::rems(1.0))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.highlights.no_rules"))),
+                    );
+                } else {
+                    for (idx, rule) in rules.iter().enumerate() {
+                        let rule_id = rule.id.clone();
+                        let rule_enabled = rule.enabled;
+                        let name = rule.name.clone().unwrap_or_else(|| rule.id.clone());
+                        let fg = rule
+                            .style
+                            .fg
+                            .as_ref()
+                            .map(|c| c.as_raw().to_string())
+                            .unwrap_or_default();
+                        let cur_group = group.clone();
+                        let cur_group_toggle = group.clone();
+                        let cur_group_edit = group.clone();
+                        let cur_group_delete = group.clone();
+                        let rid_toggle = rule_id.clone();
+                        let rid_edit = rule_id.clone();
+                        let rid_delete = rule_id.clone();
+                        let mut row = div()
+                            .flex()
+                            .items_center()
+                            .gap(gpui::rems(10.0 / 13.0))
+                            .w_full()
+                            .min_h(gpui::rems(44.0 / 13.0))
+                            .px(gpui::rems(14.0 / 13.0));
+                        if idx > 0 {
+                            row = row.border_t_1().border_color(p.border_subtle);
+                        }
+                        let row = row
+                            .child(toggle_switch(
+                                SharedString::from(format!("hl-rule-toggle-{idx}")),
+                                p,
+                                rule_enabled,
+                                cx,
+                                move |this, cx| {
+                                    this.update_highlight_rule(
+                                        &cur_group_toggle,
+                                        &rid_toggle,
+                                        |rule| {
+                                            rule.enabled = !rule.enabled;
+                                        },
+                                        cx,
+                                    );
+                                },
+                            ))
+                            .child(swatch_box(p, &fg))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_size(gpui::rems(1.0))
+                                    .text_color(if rule_enabled {
+                                        p.text_primary
+                                    } else {
+                                        p.text_muted
+                                    })
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(SharedString::from(name)),
+                            )
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("hl-rule-edit-{idx}")),
+                                "edit",
+                                t("common.edit"),
+                                cx,
+                                move |this, cx| {
+                                    this.open_highlight_rule_dialog(
+                                        &cur_group_edit,
+                                        Some(&rid_edit),
+                                        cx,
+                                    );
+                                },
+                            ))
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("hl-rule-del-{idx}")),
+                                "trash",
+                                t("common.delete"),
+                                cx,
+                                move |this, cx| {
+                                    this.delete_highlight_rule(
+                                        &cur_group_delete,
+                                        &rid_delete,
+                                        cx,
+                                    );
+                                },
+                            ));
+                        rule_card = rule_card.child(row);
+                    }
+                }
+                body.push(rule_card.into_any_element());
+            }
+            HighlightTab::Binding => {
+                let groups = self.panel_profile_groups();
+                let group_rows: Vec<(PanelGroup, Vec<(String, String)>)> = groups
+                    .into_iter()
+                    .map(|group| {
+                        let sessions = self.panel_group_sessions(Some(&group.id));
+                        (group, sessions)
+                    })
+                    .collect();
+                let ungrouped = self.panel_group_sessions(None);
+                let mut table = panel_card(p);
+                table = table.child(panel_table_header(
+                    p,
+                    t("settings.highlights.column.scope"),
+                    t("settings.highlights.column.group"),
+                ));
+                let mut first = true;
+                for (group, sessions) in group_rows {
+                    let label = if let Some((id, cfg)) = self
+                        .settings
+                        .highlight_groups
+                        .iter()
+                        .find(|(_, cfg)| cfg.groups.iter().any(|id| id == &group.id))
+                    {
+                        if cfg.name.trim().is_empty() {
+                            id.clone()
+                        } else {
+                            cfg.name.clone()
+                        }
+                    } else if self
+                        .settings
+                        .highlight_disabled_groups
+                        .iter()
+                        .any(|id| id == &group.id)
+                    {
+                        t("settings.common.highlight_off")
+                    } else {
+                        t("settings.common.default_group")
+                    };
+                    let kind = PanelDropdown::HlGroup(group.id.clone());
+                    let select = self.panel_select(
+                        p,
+                        format!("hl-bind-group-{}", group.id),
+                        label,
+                        kind.clone(),
+                        open_kind.as_ref() == Some(&kind),
+                        cx,
+                    );
+                    table = table.child(panel_table_row(
+                        p,
+                        first,
+                        false,
+                        Some(panel_group_dot(p, &group.color)),
+                        group.name,
+                        true,
+                        select,
+                    ));
+                    first = false;
+                    for (id, name) in sessions {
+                        let label = if let Some((gid, cfg)) = self
+                            .settings
+                            .highlight_groups
+                            .iter()
+                            .find(|(_, cfg)| cfg.sessions.iter().any(|sid| sid == &id))
+                        {
+                            if cfg.name.trim().is_empty() {
+                                gid.clone()
+                            } else {
+                                cfg.name.clone()
+                            }
+                        } else if self
+                            .settings
+                            .highlight_disabled_sessions
+                            .iter()
+                            .any(|sid| sid == &id)
+                        {
+                            t("settings.common.highlight_off")
+                        } else {
+                            t("settings.common.follow_group")
+                        };
+                        let kind = PanelDropdown::HlSession(id.clone());
+                        let select = self.panel_select(
+                            p,
+                            format!("hl-bind-session-{id}"),
+                            label,
+                            kind.clone(),
+                            open_kind.as_ref() == Some(&kind),
+                            cx,
+                        );
+                        table = table.child(panel_table_row(
+                            p,
+                            false,
+                            true,
+                            None,
+                            name,
+                            false,
+                            select,
+                        ));
+                    }
+                }
+                for (id, name) in ungrouped {
+                    let label = if let Some((gid, cfg)) = self
+                        .settings
+                        .highlight_groups
+                        .iter()
+                        .find(|(_, cfg)| cfg.sessions.iter().any(|sid| sid == &id))
+                    {
+                        if cfg.name.trim().is_empty() {
+                            gid.clone()
+                        } else {
+                            cfg.name.clone()
+                        }
+                    } else if self
+                        .settings
+                        .highlight_disabled_sessions
+                        .iter()
+                        .any(|sid| sid == &id)
+                    {
+                        t("settings.common.highlight_off")
+                    } else {
+                        t("settings.common.follow_group")
+                    };
+                    let kind = PanelDropdown::HlSession(id.clone());
+                    let select = self.panel_select(
+                        p,
+                        format!("hl-bind-session-{id}"),
+                        label,
+                        kind.clone(),
+                        open_kind.as_ref() == Some(&kind),
+                        cx,
+                    );
+                    table = table.child(panel_table_row(
+                        p,
+                        first,
+                        false,
+                        None,
+                        name,
+                        false,
+                        select,
+                    ));
+                    first = false;
+                }
+                body.push(table.into_any_element());
+            }
         }
-        pills.push(pill_button(
-            p,
-            "hl-group-add",
-            format!("+ {}", t("settings.highlights.add_group")),
-            false,
-            cx,
-            |this, cx| {
-                this.set_group_dialog(GroupDialogKind::Highlight, Some(GroupDialog::default()), cx);
-            },
-        ));
 
-        let master_toggle = toggle_switch(
+        let header_toggle = toggle_switch(
             "settings-highlights-enabled",
             p,
             enabled,
             cx,
-            |this, cx| {
-                this.settings_ui.config_panels.logging.highlights_enabled =
-                    !this.settings.highlights_enabled;
-                this.commit_logging(cx);
-            },
+            |this, cx| this.toggle_highlights_enabled(cx),
         );
-
-        let mut rule_rows: Vec<AnyElement> = Vec::new();
-        for (idx, rule) in rules.iter().enumerate() {
-            let rule_id = rule.id.clone();
-            let toggle_id = SharedString::from(format!("hl-rule-toggle-{idx}"));
-            let edit_id = SharedString::from(format!("hl-rule-edit-{idx}"));
-            let del_id = SharedString::from(format!("hl-rule-del-{idx}"));
-            let rule_enabled = rule.enabled;
-            let toggle_cx_id = toggle_id.clone();
-            let name = rule.name.clone().unwrap_or_else(|| rule.id.clone());
-            let pattern = rule.pattern.clone();
-            let mode = if rule.match_mode == HighlightMatchMode::Literal {
-                t("settings.highlights.match_literal")
-            } else {
-                t("settings.highlights.match_regex")
-            };
-            let fg = rule.style.fg.as_ref().map(|c| c.as_raw().to_string()).unwrap_or_default();
-            let bg = rule.style.bg.as_ref().map(|c| c.as_raw().to_string()).unwrap_or_default();
-            let cur_group = group.clone();
-            let rid_for_toggle = rule_id.clone();
-            let row = div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .w_full()
-                .min_h(px(44.))
-                .px(px(10.))
-                .rounded(px(6.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_default)
-                .child(toggle_switch(
-                    toggle_cx_id,
-                    p,
-                    rule_enabled,
-                    cx,
-                    move |this, cx| {
-                        this.update_highlight_rule(&cur_group, &rid_for_toggle, |r| {
-                            r.enabled = !r.enabled;
-                        }, cx);
-                    },
-                ))
-                .child(swatch_box(p, &fg))
-                .child(swatch_box(p, &bg))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if rule_enabled { p.text_primary } else { p.text_muted })
-                                .whitespace_nowrap()
-                                .child(SharedString::from(name)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.text_muted)
-                                .whitespace_nowrap()
-                                .child(SharedString::from(format!("{mode} · {pattern}"))),
-                        ),
-                )
-                .child(icon_action_button(p, edit_id, "edit", t("common.edit"), cx, {
-                    let cur_group = group.clone();
-                    let rid = rule_id.clone();
-                    move |this, cx| {
-                        this.open_highlight_rule_dialog(&cur_group, Some(&rid), cx);
-                    }
-                }))
-                .child(icon_action_button(p, del_id, "trash", t("common.delete"), cx, {
-                    let cur_group = group.clone();
-                    let rid = rule_id.clone();
-                    move |this, cx| {
-                        this.delete_highlight_rule(&cur_group, &rid, cx);
-                    }
-                }));
-            rule_rows.push(row.into_any_element());
-        }
-        if rule_rows.is_empty() {
-            rule_rows.push(
-                div()
-                    .w_full()
-                    .py(px(10.))
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("settings.highlights.empty")))
-                    .into_any_element(),
-            );
-        }
-
-        let add_rule = primary_button(
-            p,
-            "settings-highlights-add-rule",
-            t("settings.highlights.add_rule"),
-            Some("plus"),
-            true,
-            cx,
-            |this, _window, cx| this.open_highlight_rule_dialog(&this.settings_ui.config_panels.hl_group.clone(), None, cx),
-        );
-
-        let group_controls: Vec<AnyElement> = if group.is_empty() {
-            Vec::new()
-        } else {
-            let cur_group = group.clone();
-            let rename_group = cur_group.clone();
-            let delete_group = cur_group.clone();
-            let toggle_group = group.clone();
-            let sessions = self.bindable_sessions();
-            let bindings = self
-                .settings
-                .highlight_groups
-                .get(&group)
-                .map(|c| c.sessions.clone())
-                .unwrap_or_default();
-            let binding_pills = session_binding_pills(
-                p,
-                &format!("hl-bind-{group}"),
-                &sessions,
-                &bindings,
-                cx,
-                move |this, sid, cx| {
-                    this.toggle_highlight_group_session_binding(&toggle_group, &sid, cx);
-                },
-            );
-            vec![
-                section_title(&t("settings.highlights.group_settings"), p).into_any_element(),
-                panel_line(
-                    p,
-                    t("settings.highlights.bind_sessions"),
-                    Some(t("settings.highlights.bind_sessions_desc")),
-                    binding_pills,
-                ),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .mt(px(6.))
-                    .child(secondary_button(
-                        p,
-                        "hl-group-rename",
-                        t("settings.highlights.rename_group"),
-                        Some("edit"),
-                        cx,
-                        move |this, _window, cx| {
-                            let dialog = GroupDialog {
-                                edit_id: Some(rename_group.clone()),
-                                id: rename_group.clone(),
-                                name: this
-                                    .settings
-                                    .highlight_groups
-                                    .get(&rename_group)
-                                    .map(|c| c.name.clone())
-                                    .unwrap_or_default(),
-                                sessions: this
-                                    .settings
-                                    .highlight_groups
-                                    .get(&rename_group)
-                                    .map(|c| c.sessions.clone())
-                                    .unwrap_or_default(),
-                                error: None,
-                            };
-                            this.set_group_dialog(GroupDialogKind::Highlight, Some(dialog), cx);
-                        },
-                    ))
-                    .child(secondary_button(
-                        p,
-                        "hl-group-delete",
-                        t("settings.highlights.delete_group"),
-                        Some("trash"),
-                        cx,
-                        move |this, _window, cx| {
-                            this.delete_highlight_group(&delete_group, cx);
-                        },
-                    ))
-                    .into_any_element(),
-            ]
-        };
-
         div()
             .flex()
             .flex_col()
             .w_full()
-            .child(page_title(&t("settings.nav.highlights"), p))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .whitespace_nowrap()
-                    .child(SharedString::from(t("settings.highlights.description"))),
-            )
-            .child(panel_line(
-                p,
-                t("settings.logging.highlights_enabled"),
-                Some(t("settings.highlights.master_desc")),
-                master_toggle,
-            ))
-            .child(section_title(&t("settings.highlights.groups"), p))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
+                    .items_center()
+                    .justify_between()
+                    .gap(gpui::rems(16.0 / 13.0))
                     .w_full()
-                    .children(pills),
+                    .mb(gpui::rems(8.0 / 13.0))
+                    .child(page_title(&t("settings.nav.highlights"), p))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(gpui::rems(10.0 / 13.0))
+                            .pr(gpui::rems(2.0 / 13.0))
+                            .child(
+                                div()
+                                    .text_size(gpui::rems(1.0))
+                                    .text_color(p.text_secondary)
+                                    .child(SharedString::from(t("settings.highlights.enabled"))),
+                            )
+                            .child(header_toggle),
+                    ),
             )
-            .children(group_controls)
-            .child(section_title(&t("settings.highlights.rules"), p))
-            .child(div().flex().flex_col().gap(px(6.)).w_full().children(rule_rows))
-            .child(div().flex().justify_end().mt(px(12.)).child(add_rule))
+            .child(tabs)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .pt(gpui::rems(4.0 / 13.0))
+                    .children(body),
+            )
             .into_any_element()
     }
 }
@@ -1015,208 +2257,395 @@ impl GuiApp {
             .find(|g| g.id == selected)
             .cloned()
             .unwrap_or_else(QuickCommandGroup::default);
-
-        let mut pills: Vec<AnyElement> = Vec::new();
-        for g in &file.groups {
-            let id = g.id.clone();
-            let name = if g.id == file.default_group {
-                format!("{} ★", g.name)
-            } else {
-                g.name.clone()
-            };
-            let is_sel = g.id == selected;
-            pills.push(pill_button(
-                p,
-                SharedString::from(format!("cmd-group-{id}")),
-                name,
-                is_sel,
-                cx,
-                move |this, cx| {
-                    this.settings_ui.config_panels.cmd_group = id.clone();
-                    cx.notify();
-                },
-            ));
-        }
-        pills.push(pill_button(
-            p,
-            "cmd-group-add",
-            format!("+ {}", t("settings.quick_commands.add_group")),
-            false,
-            cx,
-            |this, cx| {
-                this.set_group_dialog(GroupDialogKind::Command, Some(GroupDialog::default()), cx);
-            },
-        ));
-
-        let bindable = self.bindable_sessions();
-        let binding_pills = session_binding_pills(
-            p,
-            &format!("cmd-bind-{}", group.id),
-            &bindable,
-            &group.sessions,
-            cx,
-            {
-                let toggle_group = group.id.clone();
-                move |this, sid, cx| {
-                    this.toggle_command_group_session_binding(&toggle_group, &sid, cx);
-                }
-            },
-        );
-
-        let mut cmd_rows: Vec<AnyElement> = Vec::new();
-        for (idx, cmd) in group.commands.iter().enumerate() {
-            let cid = cmd.id.clone();
-            let edit_id = SharedString::from(format!("cmd-edit-{idx}"));
-            let del_id = SharedString::from(format!("cmd-del-{idx}"));
-            let name = cmd.name.clone().unwrap_or_else(|| cmd.id.clone());
-            let template = cmd.command.clone();
-            let sel = group.id.clone();
-            let row = div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .w_full()
-                .min_h(px(44.))
-                .px(px(10.))
-                .rounded(px(6.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_default)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text_primary)
-                                .whitespace_nowrap()
-                                .child(SharedString::from(name)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.text_muted)
-                                .whitespace_nowrap()
-                                .child(SharedString::from(template)),
-                        ),
+        let active_tab = self.settings_ui.config_panels.cmd_tab;
+        let open_kind = self.settings_ui.config_panels.dropdown.clone();
+        let file_groups: Vec<(String, String, bool, Vec<String>, Vec<String>)> = file
+            .groups
+            .iter()
+            .map(|g| {
+                (
+                    g.id.clone(),
+                    g.name.clone(),
+                    g.id == file.default_group,
+                    g.groups.clone(),
+                    g.sessions.clone(),
                 )
-                .child(icon_action_button(p, edit_id, "edit", t("common.edit"), cx, {
-                    let sel = sel.clone();
-                    let cid = cid.clone();
-                    move |this, cx| this.open_command_dialog(&sel, Some(&cid), cx)
-                }))
-                .child(icon_action_button(p, del_id, "trash", t("common.delete"), cx, {
-                    let sel = sel.clone();
-                    let cid = cid.clone();
-                    move |this, cx| this.delete_quick_command(&sel, &cid, cx)
-                }));
-            cmd_rows.push(row.into_any_element());
-        }
-        if cmd_rows.is_empty() {
-            cmd_rows.push(
-                div()
-                    .w_full()
-                    .py(px(10.))
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("settings.quick_commands.empty")))
-                    .into_any_element(),
-            );
-        }
+            })
+            .collect();
 
-        let mut group_actions: Vec<AnyElement> = Vec::new();
-        if group.id != file.default_group {
-            let del = group.id.clone();
-            let delete_del = del.clone();
-            let rename_del = del.clone();
-            group_actions.push(secondary_button(
-                p,
-                "cmd-set-default",
-                t("settings.quick_commands.set_default"),
-                Some("check"),
-                cx,
-                move |this, _window, cx| this.set_default_command_group(&del, cx),
-            ));
-            group_actions.push(secondary_button(
-                p,
-                "cmd-group-rename",
-                t("settings.highlights.rename_group"),
-                Some("edit"),
-                cx,
-                move |this, _window, cx| {
-                    let existing = this
-                        .quick_commands_store
-                        .quick_commands_file()
-                        .groups
-                        .into_iter()
-                        .find(|g| g.id == rename_del);
-                    let dialog = GroupDialog {
-                        edit_id: Some(rename_del.clone()),
-                        id: rename_del.clone(),
-                        name: existing.as_ref().map(|g| g.name.clone()).unwrap_or_default(),
-                        sessions: existing.map(|g| g.sessions).unwrap_or_default(),
-                        error: None,
-                    };
-                    this.set_group_dialog(GroupDialogKind::Command, Some(dialog), cx);
-                },
-            ));
-            group_actions.push(secondary_button(
-                p,
-                "cmd-group-delete",
-                t("settings.highlights.delete_group"),
-                Some("trash"),
-                cx,
-                move |this, _window, cx| this.delete_command_group(&delete_del, cx),
-            ));
-        }
-
-        let add_cmd_group = group.id.clone();
-        let add_cmd = primary_button(
+        let tabs = panel_tabs(
             p,
-            "settings-quick-commands-add",
-            t("settings.quick_commands.add_command"),
-            Some("plus"),
-            true,
+            "qcmd",
+            active_tab.id(),
+            CommandTab::ALL
+                .iter()
+                .map(|tab| {
+                    (
+                        tab.id(),
+                        t(tab.title_key()),
+                        Box::new(move |this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                            this.set_cmd_tab(*tab, cx);
+                        }) as Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+                    )
+                })
+                .collect(),
             cx,
-            move |this, _window, cx| this.open_command_dialog(&add_cmd_group, None, cx),
         );
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        match active_tab {
+            CommandTab::Groups => {
+                let add_group = secondary_button(
+                    p,
+                    "settings-quick-commands-add-group",
+                    t("settings.quick_commands.add_group"),
+                    Some("plus"),
+                    cx,
+                    |this, _window, cx| {
+                        this.set_group_dialog(
+                            GroupDialogKind::Command,
+                            Some(GroupDialog::default()),
+                            cx,
+                        );
+                    },
+                );
+                body.push(panel_section_header(
+                    p,
+                    t("settings.quick_commands.groups"),
+                    Some(add_group),
+                    true,
+                ));
+                let mut group_card = panel_card(p);
+                for (idx, (gid, gname, is_default, _, _)) in file_groups.iter().enumerate() {
+                    let selected_row = *gid == selected;
+                    let gid_click = gid.clone();
+                    let gid_default = gid.clone();
+                    let gid_rename = gid.clone();
+                    let gid_delete = gid.clone();
+                    let mut row = div()
+                        .id(SharedString::from(format!("cmd-group-row-{gid}")))
+                        .role(Role::Button)
+                        .aria_label(gname.clone())
+                        .aria_selected(selected_row)
+                        .flex()
+                        .items_center()
+                        .gap(gpui::rems(9.0 / 13.0))
+                        .w_full()
+                        .min_h(gpui::rems(44.0 / 13.0))
+                        .px(gpui::rems(14.0 / 13.0))
+                        .cursor_pointer()
+                        .bg(if selected_row { p.bg_active } else { p.bg_surface })
+                        .hover(|style| style.bg(p.bg_hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.settings_ui.config_panels.cmd_group = gid_click.clone();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .flex()
+                                .items_center()
+                                .gap(gpui::rems(6.0 / 13.0))
+                                .child(
+                                    div()
+                                        .text_size(gpui::rems(1.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.text_primary)
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(SharedString::from(gname.clone())),
+                                )
+                                .children((*is_default).then(|| {
+                                    div()
+                                        .text_size(gpui::rems(13.0 / 13.0))
+                                        .text_color(p.warning)
+                                        .child(SharedString::from("★"))
+                                })),
+                        );
+                    if !*is_default {
+                        row = row
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("cmd-group-default-{idx}")),
+                                "check",
+                                t("settings.quick_commands.set_default"),
+                                cx,
+                                move |this, cx| {
+                                    this.set_default_command_group(&gid_default, cx);
+                                },
+                            ))
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("cmd-group-rename-{idx}")),
+                                "edit",
+                                t("settings.highlights.rename_group"),
+                                cx,
+                                move |this, cx| {
+                                    let existing = this
+                                        .quick_commands_store
+                                        .quick_commands_file()
+                                        .groups
+                                        .into_iter()
+                                        .find(|g| g.id == gid_rename);
+                                    let dialog = GroupDialog {
+                                        edit_id: Some(gid_rename.clone()),
+                                        id: gid_rename.clone(),
+                                        name: existing
+                                            .as_ref()
+                                            .map(|g| g.name.clone())
+                                            .unwrap_or_default(),
+                                        sessions: existing
+                                            .map(|g| g.sessions)
+                                            .unwrap_or_default(),
+                                        error: None,
+                                    };
+                                    this.set_group_dialog(
+                                        GroupDialogKind::Command,
+                                        Some(dialog),
+                                        cx,
+                                    );
+                                },
+                            ))
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("cmd-group-delete-{idx}")),
+                                "trash",
+                                t("settings.highlights.delete_group"),
+                                cx,
+                                move |this, cx| {
+                                    this.delete_command_group(&gid_delete, cx);
+                                },
+                            ));
+                    }
+                    if idx > 0 {
+                        row = row.border_t_1().border_color(p.border_subtle);
+                    }
+                    group_card = group_card.child(row);
+                }
+                body.push(group_card.into_any_element());
+
+                let group_name = if group.name.trim().is_empty() {
+                    group.id.clone()
+                } else {
+                    group.name.clone()
+                };
+                let add_cmd_group = group.id.clone();
+                let add_cmd = primary_button(
+                    p,
+                    "settings-quick-commands-add",
+                    t("settings.quick_commands.add_command"),
+                    Some("plus"),
+                    true,
+                    cx,
+                    move |this, _window, cx| {
+                        this.open_command_dialog(&add_cmd_group, None, cx);
+                    },
+                );
+                body.push(panel_section_header(
+                    p,
+                    format!("{} · {group_name}", t("settings.quick_commands.commands")),
+                    Some(add_cmd),
+                    false,
+                ));
+                let mut cmd_card = panel_card(p);
+                if group.commands.is_empty() {
+                    cmd_card = cmd_card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w_full()
+                            .min_h(gpui::rems(56.0 / 13.0))
+                            .text_size(gpui::rems(1.0))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.quick_commands.no_commands"))),
+                    );
+                } else {
+                    for (idx, cmd) in group.commands.iter().enumerate() {
+                        let cid = cmd.id.clone();
+                        let name = cmd.name.clone().unwrap_or_else(|| cmd.id.clone());
+                        let template = cmd.command.clone();
+                        let sel = group.id.clone();
+                        let sel_del = group.id.clone();
+                        let cid_edit = cid.clone();
+                        let cid_del = cid.clone();
+                        let mut row = panel_row_container(p, idx == 0)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(gpui::rems(1.0 / 13.0))
+                                    .child(
+                                        div()
+                                            .text_size(gpui::rems(1.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text_primary)
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .child(SharedString::from(name)),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font())
+                                            .text_size(gpui::rems(12.0 / 13.0))
+                                            .text_color(p.text_muted)
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .child(SharedString::from(template)),
+                                    ),
+                            )
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("cmd-edit-{idx}")),
+                                "edit",
+                                t("common.edit"),
+                                cx,
+                                move |this, cx| {
+                                    this.open_command_dialog(&sel, Some(&cid_edit), cx);
+                                },
+                            ))
+                            .child(icon_action_button(
+                                p,
+                                SharedString::from(format!("cmd-del-{idx}")),
+                                "trash",
+                                t("common.delete"),
+                                cx,
+                                move |this, cx| {
+                                    this.delete_quick_command(&sel_del, &cid_del, cx);
+                                },
+                            ));
+                        if idx > 0 {
+                            row = row.border_t_1().border_color(p.border_subtle);
+                        }
+                        cmd_card = cmd_card.child(row);
+                    }
+                }
+                body.push(cmd_card.into_any_element());
+            }
+            CommandTab::Binding => {
+                let groups = self.panel_profile_groups();
+                let group_rows: Vec<(PanelGroup, Vec<(String, String)>)> = groups
+                    .into_iter()
+                    .map(|group| {
+                        let sessions = self.panel_group_sessions(Some(&group.id));
+                        (group, sessions)
+                    })
+                    .collect();
+                let ungrouped = self.panel_group_sessions(None);
+                let mut table = panel_card(p);
+                table = table.child(panel_table_header(
+                    p,
+                    t("settings.quick_commands.column.scope"),
+                    t("settings.quick_commands.column.group"),
+                ));
+                let mut first = true;
+                for (group, sessions) in group_rows {
+                    let label = file_groups
+                        .iter()
+                        .find(|(_, _, _, bound_groups, _)| {
+                            bound_groups.iter().any(|id| id == &group.id)
+                        })
+                        .map(|(_, name, _, _, _)| name.clone())
+                        .unwrap_or_else(|| t("settings.common.default_group"));
+                    let kind = PanelDropdown::CmdGroup(group.id.clone());
+                    let select = self.panel_select(
+                        p,
+                        format!("cmd-bind-group-{}", group.id),
+                        label,
+                        kind.clone(),
+                        open_kind.as_ref() == Some(&kind),
+                        cx,
+                    );
+                    table = table.child(panel_table_row(
+                        p,
+                        first,
+                        false,
+                        Some(panel_group_dot(p, &group.color)),
+                        group.name,
+                        true,
+                        select,
+                    ));
+                    first = false;
+                    for (id, name) in sessions {
+                        let label = file_groups
+                            .iter()
+                            .find(|(_, _, _, _, bound_sessions)| {
+                                bound_sessions.iter().any(|sid| sid == &id)
+                            })
+                            .map(|(_, name, _, _, _)| name.clone())
+                            .unwrap_or_else(|| t("settings.common.follow_group"));
+                        let kind = PanelDropdown::CmdSession(id.clone());
+                        let select = self.panel_select(
+                            p,
+                            format!("cmd-bind-session-{id}"),
+                            label,
+                            kind.clone(),
+                            open_kind.as_ref() == Some(&kind),
+                            cx,
+                        );
+                        table = table.child(panel_table_row(
+                            p,
+                            false,
+                            true,
+                            None,
+                            name,
+                            false,
+                            select,
+                        ));
+                    }
+                }
+                for (id, name) in ungrouped {
+                    let label = file_groups
+                        .iter()
+                        .find(|(_, _, _, _, bound_sessions)| {
+                            bound_sessions.iter().any(|sid| sid == &id)
+                        })
+                        .map(|(_, name, _, _, _)| name.clone())
+                        .unwrap_or_else(|| t("settings.common.follow_group"));
+                    let kind = PanelDropdown::CmdSession(id.clone());
+                    let select = self.panel_select(
+                        p,
+                        format!("cmd-bind-session-{id}"),
+                        label,
+                        kind.clone(),
+                        open_kind.as_ref() == Some(&kind),
+                        cx,
+                    );
+                    table = table.child(panel_table_row(
+                        p,
+                        first,
+                        false,
+                        None,
+                        name,
+                        false,
+                        select,
+                    ));
+                    first = false;
+                }
+                body.push(table.into_any_element());
+            }
+        }
 
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.quick_commands"), p))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .whitespace_nowrap()
-                    .child(SharedString::from(t("settings.quick_commands.description"))),
-            )
-            .child(section_title(&t("settings.quick_commands.groups"), p))
-            .child(div().flex().flex_wrap().gap(px(8.)).w_full().children(pills))
-            .child(section_title(&t("settings.highlights.group_settings"), p))
-            .child(panel_line(
-                p,
-                t("settings.highlights.bind_sessions"),
-                Some(t("settings.highlights.bind_sessions_desc")),
-                binding_pills,
-            ))
+            .child(tabs)
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .mt(px(6.))
-                    .children(group_actions),
+                    .flex_col()
+                    .w_full()
+                    .pt(gpui::rems(4.0 / 13.0))
+                    .children(body),
             )
-            .child(section_title(&t("settings.quick_commands.commands"), p))
-            .child(div().flex().flex_col().gap(px(6.)).w_full().children(cmd_rows))
-            .child(div().flex().justify_end().mt(px(12.)).child(add_cmd))
             .into_any_element()
     }
 }
@@ -1486,6 +2915,7 @@ impl GuiApp {
                         id: id.clone(),
                         name: if name.is_empty() { id.clone() } else { name },
                         sessions,
+                        groups: Vec::new(),
                         commands: Vec::new(),
                     });
                 }

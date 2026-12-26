@@ -54,7 +54,6 @@ mod tests {
         for id in [
             "new-default-tab",
             "open-profile-picker",
-            "open-help",
             "open-global",
         ] {
             assert!(topbar.contains(id), "missing top-bar action: {id}");
@@ -160,15 +159,13 @@ mod tests {
         // All other toggle-trigger overlays share the same trigger-aware
         // backdrop behavior instead of closing on mouse-down and reopening.
         let picker = include_str!("gpu_app/picker.rs");
-        let help = include_str!("gpu_app/help.rs");
         let topbar = include_str!("gpu_app/topbar.rs");
-        for source in [connections, picker, help, topbar] {
+        for source in [connections, picker, topbar] {
             assert!(source.contains("on_trigger"));
         }
         assert!(picker.contains("picker_button_rect"));
-        assert!(help.contains("help_button_rect"));
         assert!(topbar.contains("fn picker_button_rect("));
-        assert!(topbar.contains("fn help_button_rect("));
+        assert!(!topbar.contains("open-help"));
         assert!(zh.contains("empty: \"当前暂无已安装的插件\""));
         assert!(en.contains("empty: \"No plugins installed yet\""));
         // Profile names in the connections list must not truncate at 180px.
@@ -998,7 +995,7 @@ mod tests {
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
         let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
-        let help = include_str!("gpu_app/help.rs");
+        let about = include_str!("gpu_app/about.rs");
         let config = include_str!("settings_config.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
@@ -1007,23 +1004,22 @@ mod tests {
         assert!(app.contains("mod settings;"));
         assert!(app.contains("mod settings_view;"));
         assert!(app.contains("mod settings_widgets;"));
-        assert!(app.contains("mod help;"));
+        assert!(app.contains("mod about;"));
         assert!(app.contains("settings_ui: settings::SettingsUi"));
         assert!(app.contains("handle_hotkey_capture"));
-        assert!(app.contains("help_open"));
+        assert!(settings.contains("AboutUi"));
         assert!(main_panel.contains("render_main"));
         assert!(main_panel.contains("render_settings_view"));
         assert!(main_panel.contains("render_settings_overlay"));
-        assert!(main_panel.contains("render_help_overlay"));
+        assert!(main_panel.contains("render_config_panel_overlay"));
         assert!(main_panel.contains("apply_pending_input_sync"));
         assert!(main_panel.contains("on_terminal_middle_click"));
-        // Top-bar gear toggles the built-in settings page; the adjacent help
-        // button opens an anchored popover. External editing of global.yaml is
-        // offered only from Settings → config file.
+        // Top-bar gear toggles the built-in settings page; help moved into the
+        // dedicated About & Help page (no top-right help button/popover).
         assert!(topbar.contains("toggle_settings"));
-        assert!(topbar.contains("open-help"));
-        assert!(topbar.contains("HELP_ACTION_WIDTH"));
-        assert!(topbar.contains("HELP_ICON_SIZE"));
+        assert!(!topbar.contains("open-help"));
+        assert!(!topbar.contains("HELP_ACTION_WIDTH"));
+        assert!(!topbar.contains("HELP_ICON_SIZE"));
         assert!(!topbar.contains("open_profiles_folder"));
         assert!(settings_view.contains("open_profiles_folder"));
         assert!(topbar.contains("tab-settings"));
@@ -1039,12 +1035,13 @@ mod tests {
             "Terminal",
             "ConfigSync",
             "Hotkeys",
-            "Mcp",
             "Plugins",
             "ConfigFile",
             "Logging",
             "Highlights",
             "QuickCommands",
+            "Mcp",
+            "About",
         ];
         let mut last = 0usize;
         for page in order {
@@ -1074,6 +1071,7 @@ mod tests {
             "settings.nav.logging",
             "settings.nav.highlights",
             "settings.nav.quick_commands",
+            "settings.nav.about",
         ] {
             assert!(settings.contains(key), "missing nav title key {key}");
         }
@@ -1126,15 +1124,15 @@ mod tests {
         assert!(en.contains("general: \"General\""));
         assert!(zh.contains("help: \"帮助\""));
         assert!(en.contains("help: \"Help\""));
-        assert!(help.contains("render_help_overlay"));
-        assert!(help.contains("help-link-github"));
-        assert!(help.contains("help-link-issues"));
-        assert!(help.contains("help-link-folder"));
-        assert!(help.contains("open_external_url"));
-        assert!(help.contains("open_profiles_folder"));
-        assert!(help.contains("deferred(") && help.contains("anchored()"));
-        assert!(help.contains("help-backdrop"));
-        assert!(app.contains("if key == \"escape\" && self.help_open"));
+        assert!(about.contains("render_settings_about"));
+        assert!(about.contains("settings-about-github"));
+        assert!(about.contains("settings-about-issues"));
+        assert!(about.contains("settings-about-check-update"));
+        assert!(about.contains("settings-about-config-folder"));
+        assert!(about.contains("open_external_url"));
+        assert!(about.contains("open_profiles_folder"));
+        assert!(include_str!("gpu_app/config_panels.rs").contains("deferred("));
+        assert!(!app.contains("render_help_overlay"));
 
         // Shared Tabby widgets: FormRow grid, TabStrip tabs, anchored
         // SelectDropdown (attached to trigger bounds, never click coordinates).
@@ -1245,7 +1243,8 @@ mod tests {
             assert!(settings_view.contains(needle), "MCP tabbed UI missing {needle}");
         }
         assert!(settings.contains("settings.mcp.tab.basic"));
-        assert!(!settings_view.contains("settings.mcp.section"));
+        assert!(settings_view.contains("settings.mcp.section.access"));
+        assert!(settings_view.contains("settings.mcp.section.sessions"));
         assert!(settings.contains("pub(super) enum McpTab"));
         assert!(settings.contains("pub mcp_tab: McpTab"));
         assert!(settings.contains("set_mcp_tab"));
@@ -1255,7 +1254,7 @@ mod tests {
         let zh_locale = include_str!("../locales/zh-CN.yaml");
         let en_locale = include_str!("../locales/en-US.yaml");
         for key in [
-            "listen_auth:",
+            "connect:",
             "saved_toast:",
             "folder:",
             "memory:",
@@ -1268,10 +1267,10 @@ mod tests {
             assert!(zh_locale.contains(key), "missing zh locale key {key}");
             assert!(en_locale.contains(key), "missing en locale key {key}");
         }
-        for label in ["基本", "监听与认证", "访问控制", "限额", "工具权限"] {
+        for label in ["基本", "连接", "权限", "限额"] {
             assert!(zh_locale.contains(label), "missing zh MCP tab label {label}");
         }
-        for label in ["Basic", "Listen & Auth", "Access", "Limits", "Permissions"] {
+        for label in ["Basic", "Connect", "Permissions", "Limits"] {
             assert!(en_locale.contains(label), "missing en MCP tab label {label}");
         }
         for text in [
@@ -1319,7 +1318,7 @@ mod tests {
         let view = include_str!("gpu_app/settings_view.rs");
         let config = include_str!("settings_config.rs");
         let topbar = include_str!("gpu_app/topbar.rs");
-        let help = include_str!("gpu_app/help.rs");
+        let about = include_str!("gpu_app/about.rs");
 
         // Every retained page/control id and the state + Core patch it drives.
         let wired: &[(&str, &[&str])] = &[
@@ -1430,16 +1429,13 @@ mod tests {
                 &["render_settings_config_sync", "settings.nav.config_sync"],
             ),
             (
-                "help/button-and-overlay",
+                "about/help-page",
                 &[
-                    "\"open-help\"",
-                    "help_open",
-                    "help_anchor",
-                    "HELP_ACTION_WIDTH",
-                    "render_help_overlay",
-                    "\"help-link-github\"",
-                    "\"help-link-issues\"",
-                    "\"help-link-folder\"",
+                    "\"settings-about-check-update\"",
+                    "\"settings-about-github\"",
+                    "\"settings-about-issues\"",
+                    "\"settings-about-config-folder\"",
+                    "render_settings_about",
                     "open_external_url",
                     "open_profiles_folder",
                 ],
@@ -1460,7 +1456,7 @@ mod tests {
         ];
         for (name, needles) in wired {
             for needle in *needles {
-                let haystacks = [settings, view, config, topbar, help];
+                let haystacks = [settings, view, config, topbar, about];
                 assert!(
                     haystacks.iter().any(|source| source.contains(needle)),
                     "{name}: control/wiring missing: {needle}"
@@ -1482,16 +1478,14 @@ mod tests {
         assert!(!settings.contains("reduce_motion"));
         assert!(!include_str!("gpu_app.rs").contains("reduce_motion"));
         // Config sync keeps only its info card; folder opening lives in the
-        // top-bar help overlay and the config-file page.
+        // About & Help page and the config-file page.
         assert!(!view.contains("settings-config-sync-folder"));
         assert!(!view.contains("settings-link-folder"));
-        assert!(help.contains("help-link-folder"));
-        // Help overlay is anchored/deferred at window root and closable via
-        // Esc (handled before settings/menus) and outside-click backdrop.
-        assert!(help.contains("deferred("));
-        assert!(help.contains("anchored()"));
-        assert!(help.contains("help-backdrop"));
-        assert!(include_str!("gpu_app.rs").contains("if key == \"escape\" && self.help_open"));
+        assert!(about.contains("settings-about-config-folder"));
+        // Binding-table dropdown overlay is anchored/deferred at window root.
+        assert!(include_str!("gpu_app/config_panels.rs").contains("deferred("));
+        assert!(include_str!("gpu_app/config_panels.rs").contains("anchored()"));
+        assert!(!include_str!("gpu_app/topbar.rs").contains("open-help"));
     }
 
     #[test]

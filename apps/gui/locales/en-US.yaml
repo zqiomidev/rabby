@@ -382,6 +382,14 @@ settings:
     saving: "Saving…"
     saved: "Saved"
     error: "Save failed"
+  common:
+    inherit_global: "Inherit global"
+    inherit_group: "Inherit group"
+    default_on: "On by default"
+    default_off: "Off by default"
+    follow_group: "Follow group"
+    default_group: "Default group"
+    highlight_off: "Highlight off"
   nav:
     general: "General"
     appearance: "Appearance"
@@ -392,9 +400,10 @@ settings:
     mcp: "MCP"
     plugins: "Plugins"
     config_file: "Config file"
-    logging: "Logging"
+    logging: "Session logs"
     highlights: "Highlights"
     quick_commands: "Quick commands"
+    about: "About & Help"
   language:
     title: "Language"
     description: "Interface language; applies immediately"
@@ -480,10 +489,9 @@ settings:
     description: "Configure the MCP Server exposed to external agents."
     tab:
       basic: "Basic"
-      listen_auth: "Listen & Auth"
-      access: "Access"
-      limits: "Limits"
+      connect: "Connect"
       permissions: "Permissions"
+      limits: "Limits"
     enabled: "Enable MCP Server"
     enabled_desc: "When off, no MCP service is exposed"
     transport:
@@ -513,6 +521,15 @@ settings:
     install_prompt_copied: "Install prompt copied; paste it to an AI Agent"
     install_prompt_need_token: "Generate or enter an auth token before copying the install prompt"
     install_prompt_need_bind: "Invalid bind address; cannot build the install prompt"
+    install_prompt_title: "Install prompt"
+    section:
+      access: "Access control"
+      sessions: "Session permissions"
+      tools: "Tool permissions"
+    allow_temporary_sessions: "Allow temporary sessions"
+    allow_temporary_sessions_desc: "Allow MCP to control temporary sessions that have no session group (off by default)"
+    session_groups:
+      empty: "No session groups configured"
     saved_toast: "MCP settings saved"
     groups:
       session: "Session & terminal group"
@@ -612,6 +629,18 @@ settings:
     show_folder: "Show config file folder"
 
   logging:
+    description: "Save terminal session input/output records; off by default, can be enabled per group."
+    tab:
+      record: "Recording"
+      rotate: "Rotation & retention"
+      groups: "Sessions & groups"
+    default_enabled: "Enable session logging by default"
+    default_enabled_desc: "Start recording automatically for new sessions; can be toggled from the status bar."
+    dir_desc: "Relative to the data directory; leave empty for the default path."
+    max_age_desc: "0 disables age-based cleanup."
+    column:
+      scope: "Group / Session"
+      default_record: "Default recording"
     level: "Log level"
     level_desc: "Minimum level for the debug log"
     timezone: "Timezone"
@@ -632,6 +661,10 @@ settings:
     compress: "Compress archives"
     timestamps: "Write timestamps"
     section:
+      defaults: "Defaults"
+      content: "Content"
+      storage: "Storage"
+      rotation: "Rotation"
       app: "Application debug log"
       sessions: "Session logs"
     opt:
@@ -653,7 +686,16 @@ settings:
     saved: "Logging settings saved"
     range_hint: "Value out of range (%{range})"
   highlights:
-    description: "Configure multiple highlight groups bound to non-builtin terminal sessions."
+    description: "Color terminal output with rules; choose the highlight group per config group or session."
+    tab:
+      groups: "Highlight groups"
+      binding: "Session binding"
+    enabled: "Enable highlighting"
+    rules_title: "Rules"
+    no_rules: "No rules yet"
+    column:
+      scope: "Group / Session"
+      group: "Highlight group"
     master_desc: "Master switch; disable a specific group to turn highlighting off for its sessions"
     default_group: "Default group"
     groups: "Highlight groups"
@@ -696,7 +738,14 @@ settings:
       app_log: "Application log"
       both: "Both"
   quick_commands:
-    description: "Configure multiple quick-command groups bound to non-builtin terminal sessions, plus a default group."
+    description: "Configure quick commands for the bottom command bar; choose the command group per config group or session."
+    tab:
+      groups: "Command groups"
+      binding: "Session binding"
+    no_commands: "No commands yet"
+    column:
+      scope: "Group / Session"
+      group: "Highlight group"
     groups: "Command groups"
     commands: "Commands"
     empty: "No quick commands in this group yet"
@@ -712,6 +761,31 @@ settings:
       id: "Command id"
       name: "Name"
       command: "Command template"
+  about:
+    version_value: "Version %{version}"
+    check_update: "Check for updates"
+    checking: "Checking for updates…"
+    up_to_date: "You are up to date"
+    update_available: "New version %{version} available"
+    open_release: "View release"
+    update_failed: "Failed to check for updates; try again later"
+    auto_update: "Auto update"
+    auto_update_desc: "Check for new versions automatically and prompt when available"
+    diagnostic_section: "Diagnostic logs"
+    diagnostic_log: "Enable diagnostic logs"
+    log_path: "Log file location"
+    log_path_desc: "Keeps the 5 most recent files, 1 MB each; the oldest file is deleted first."
+    copy_log_path: "Copy path"
+    log_path_copied: "Log path copied"
+    open_log_folder: "Open folder"
+    project_section: "GitHub & project"
+    local_section: "Local config"
+    github: "GitHub repository"
+    issues: "Report an issue"
+    issues_desc: "Submit issues or suggestions on GitHub"
+    releases: "Changelog"
+    open_config_folder: "Open config folder"
+    open_config_folder_desc: "Open the folder containing the config file"
 
 connections_ui:
   page_title: "Configs"

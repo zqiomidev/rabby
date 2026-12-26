@@ -496,6 +496,7 @@ mod tests {
             transports: vec![McpTransport::StreamableHttp],
             http: Some(http),
             permissions: None,
+            session_access: None,
         }
     }
 

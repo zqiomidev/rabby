@@ -66,10 +66,10 @@ mod tests {
         assert!(cfg.app.dir.is_none());
         assert_eq!(cfg.app.format, AppLogFormat::Text);
         let app_rot = cfg.app.resolved_rotation();
-        assert_eq!(app_rot.schedule, RotationSchedule::Daily);
-        assert_eq!(app_rot.max_size_mb, 20);
-        assert_eq!(app_rot.max_files, 10);
-        assert_eq!(app_rot.max_age_days, 14);
+        assert_eq!(app_rot.schedule, RotationSchedule::None);
+        assert_eq!(app_rot.max_size_mb, 1);
+        assert_eq!(app_rot.max_files, 5);
+        assert_eq!(app_rot.max_age_days, 0);
         assert!(!app_rot.compress);
         assert!(!cfg.sessions.enabled);
         assert!(cfg.sessions.dir.is_none());
@@ -156,7 +156,8 @@ mod tests {
         assert!(!cfg.terminal_input);
         assert!(cfg.app.enabled);
         assert_eq!(cfg.sessions.resolved_rotation().max_size_mb, 50);
-        assert_eq!(cfg.app.resolved_rotation().max_size_mb, 20);
+        assert_eq!(cfg.app.resolved_rotation().max_size_mb, 1);
+        assert_eq!(cfg.app.resolved_rotation().max_files, 5);
 
         // Partial rotation keeps context defaults for unset fields.
         let cfg: LoggingConfig = serde_json::from_str(
@@ -289,11 +290,68 @@ mod tests {
         assert_eq!(res.level, LogLevel::Warn);
         assert_eq!(res.timezone, Timezone::Utc);
         assert_eq!(res.format, AppLogFormat::Jsonl);
+        // App log rotation is fixed at 5 × 1 MiB (legacy rotation ignored).
+        assert_eq!(res.rotation.schedule, RotationSchedule::None);
         assert_eq!(res.rotation.max_size_mb, 1);
-        assert_eq!(res.rotation.max_files, 3);
+        assert_eq!(res.rotation.max_files, 5);
         assert_eq!(res.rotation.max_age_days, 0);
-        assert!(res.rotation.compress);
+        assert!(!res.rotation.compress);
         assert_eq!(res.dir, dir);
+    }
+
+    #[test]
+    fn session_log_group_and_profile_defaults_layer_in_order() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{
+                "sessions": {
+                    "enabled": false,
+                    "group_defaults": {"prod": true, "dev": false},
+                    "profile_defaults": {"prod-b": false, "dev-a": true}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(!cfg.resolve_session_log_for(None, "", None).enabled);
+        assert!(cfg.resolve_session_log_for(None, "prod-a", Some("prod")).enabled);
+        assert!(cfg.resolve_session_log_for(None, "dev-a", Some("dev")).enabled);
+        assert!(!cfg.resolve_session_log_for(None, "prod-b", Some("prod")).enabled);
+        // runtime.logging still wins over group/profile defaults.
+        let off: TerminalLoggingConfig = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert!(!cfg
+            .resolve_session_log_for(Some(&off), "prod-a", Some("prod"))
+            .enabled);
+    }
+
+    #[test]
+    fn highlight_group_bindings_and_disabled_overrides() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{
+                "highlights": [{"id":"default","pattern":"DEFAULT"}],
+                "highlight_groups": {
+                    "prod": {
+                        "name": "Prod",
+                        "groups": ["prod-group"],
+                        "rules": [{"id":"prod","pattern":"PROD"}]
+                    },
+                    "web": {
+                        "name": "Web",
+                        "sessions": ["web-app"],
+                        "rules": [{"id":"web","pattern":"WEB"}]
+                    }
+                },
+                "highlight_disabled_groups": ["quiet-group"],
+                "highlight_disabled_sessions": ["web-app"]
+            }"##,
+        )
+        .unwrap();
+        // Session-level disabled override wins even if bound by group.
+        assert!(cfg.resolve_highlight_rules_for("web-app", Some("prod-group")).is_empty());
+        // Group binding applies when no session-level binding exists.
+        assert_eq!(cfg.resolve_highlight_rules_for("plain", Some("prod-group"))[0].id, "prod");
+        // Explicitly disabled group turns highlighting off.
+        assert!(cfg.resolve_highlight_rules_for("plain", Some("quiet-group")).is_empty());
+        // Unmatched sessions fall back to default rules.
+        assert_eq!(cfg.resolve_highlight_rules_for("plain", None)[0].id, "default");
     }
 
     #[test]

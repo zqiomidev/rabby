@@ -373,7 +373,7 @@ impl McpServer {
     /// the tool permission policy. Returns `mcp_server_disabled`,
     /// `mcp_transport_disabled`, `core_unavailable`, `mcp_config_invalid` or
     /// `mcp_tool_not_allowed` as structured tool errors.
-    async fn authorize(&self, tool_name: &str) -> Result<(), ToolError> {
+    async fn authorize(&self, tool_name: &str) -> Result<McpServerSettings, ToolError> {
         let settings: McpServerSettings = fetch_global_settings(self.ctx.client()).await?;
         if !settings.enabled {
             return Err(ToolError::new(
@@ -405,7 +405,7 @@ impl McpServer {
                 ToolError::from(PermissionPolicy::denial_error(tool_name))
             }
         })?;
-        Ok(())
+        Ok(settings)
     }
 
     /// Resolve the session a tool call applies to: an explicit id wins, then
@@ -430,6 +430,30 @@ impl McpServer {
             "invalid_argument",
             "session_id is required when no session is focused (use session_focus, session_open or --profile <id>)",
         ))
+    }
+
+    /// Enforce `mcp_server.session_access`: session-targeting tools are only
+    /// allowed for profiles whose group is enabled (or temporary sessions when
+    /// `allow_temporary` is explicitly true).
+    async fn enforce_session_allowed(
+        &self,
+        settings: &McpServerSettings,
+        session_id: &str,
+    ) -> Result<(), ToolError> {
+        let list = self.ctx.client().session_list().await?;
+        let Some(info) = list.sessions.iter().find(|s| s.id == session_id) else {
+            // Let Core report not-found / stale ids through the tool call.
+            return Ok(());
+        };
+        let group =
+            crate::config::fetch_profile_group(self.ctx.client(), &info.profile_id).await?;
+        if !settings.allows_session_group(group.as_deref()) {
+            return Err(ToolError::new(
+                "mcp_session_not_allowed",
+                "session is not allowed by global.mcp_server.session_access",
+            ));
+        }
+        Ok(())
     }
 
     // -- system -------------------------------------------------------------
@@ -626,8 +650,16 @@ impl McpServer {
     }
 
     async fn do_session_open(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_open").await?;
+        let settings = self.authorize("session_open").await?;
         let mut params: SessionOpenParams = parse_args(args)?;
+        let group =
+            crate::config::fetch_profile_group(self.ctx.client(), &params.profile_id).await?;
+        if !settings.allows_session_group(group.as_deref()) {
+            return Err(ToolError::new(
+                "mcp_session_not_allowed",
+                "session group is not allowed by global.mcp_server.session_access",
+            ));
+        }
         params.background = self.ctx.effective_background(params.background);
         let background = params.background;
         let result = self.ctx.client().session_open(params).await?;
@@ -649,7 +681,7 @@ impl McpServer {
     }
 
     async fn do_session_focus(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_focus").await?;
+        let settings = self.authorize("session_focus").await?;
         let params: SessionFocusParams = parse_args(args)?;
         let session_id = params
             .session_id
@@ -657,6 +689,9 @@ impl McpServer {
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .map(str::to_string);
+        if let Some(id) = session_id.as_deref() {
+            self.enforce_session_allowed(&settings, id).await?;
+        }
         let result = self
             .ctx
             .client()
@@ -670,9 +705,10 @@ impl McpServer {
     }
 
     async fn do_session_reconnect(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_reconnect").await?;
+        let settings = self.authorize("session_reconnect").await?;
         let params: SessionReconnectParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        self.enforce_session_allowed(&settings, &session_id).await?;
         let result = self
             .ctx
             .client()
@@ -682,9 +718,10 @@ impl McpServer {
     }
 
     async fn do_session_logging(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_logging").await?;
+        let settings = self.authorize("session_logging").await?;
         let params: SessionLoggingParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        self.enforce_session_allowed(&settings, &session_id).await?;
         let result = self
             .ctx
             .client()
@@ -697,9 +734,10 @@ impl McpServer {
     }
 
     async fn do_session_close(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_close").await?;
+        let settings = self.authorize("session_close").await?;
         let params: SessionCloseParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        self.enforce_session_allowed(&settings, &session_id).await?;
         let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
@@ -717,9 +755,21 @@ impl McpServer {
     }
 
     async fn do_session_input(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_input").await?;
+        let settings = self.authorize("session_input").await?;
         let params: SessionInputParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        let target_session = params
+            .target
+            .as_deref()
+            .and_then(|target| target.strip_prefix("session:"))
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        if let Some(target_id) = target_session.as_deref() {
+            self.enforce_session_allowed(&settings, target_id).await?;
+        } else {
+            self.enforce_session_allowed(&settings, &session_id).await?;
+        }
         let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
@@ -737,9 +787,10 @@ impl McpServer {
     }
 
     async fn do_session_resize(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_resize").await?;
+        let settings = self.authorize("session_resize").await?;
         let params: SessionResizeParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        self.enforce_session_allowed(&settings, &session_id).await?;
         let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
@@ -760,9 +811,10 @@ impl McpServer {
         &self,
         args: JsonObject,
     ) -> Result<(Value, String), ToolError> {
-        self.authorize("session_snapshot").await?;
+        let settings = self.authorize("session_snapshot").await?;
         let params: SessionSnapshotParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        self.enforce_session_allowed(&settings, &session_id).await?;
         let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
@@ -779,9 +831,10 @@ impl McpServer {
     }
 
     async fn do_session_wait(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("session_wait").await?;
+        let settings = self.authorize("session_wait").await?;
         let params: SessionWaitParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
+        self.enforce_session_allowed(&settings, &session_id).await?;
         let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
@@ -798,7 +851,7 @@ impl McpServer {
     }
 
     async fn do_command_run(&self, args: JsonObject) -> Result<Value, ToolError> {
-        self.authorize("command_run").await?;
+        let settings = self.authorize("command_run").await?;
         let mut params: dotterm_core_client::CommandRunParams = parse_args(args)?;
         params.background = self.ctx.effective_background(params.background);
         // In --profile mode, a missing session hint defaults to the profile's
@@ -813,6 +866,17 @@ impl McpServer {
                 if let Some(default) = self.ctx.default_session() {
                     params.session_id = Some(default);
                 }
+            }
+        }
+        let explicit = params
+            .session_id
+            .clone()
+            .or_else(|| params.target.as_deref().and_then(|t| t.strip_prefix("session:")).map(str::to_string));
+        if let Some(id) = explicit.as_deref() {
+            self.enforce_session_allowed(&settings, id).await?;
+        } else if matches!(params.target.as_deref(), None | Some("active") | Some("all-splits")) {
+            if let Ok(id) = self.resolve_session_id(None).await {
+                self.enforce_session_allowed(&settings, &id).await?;
             }
         }
         let result = self.ctx.client().command_run(params).await?;

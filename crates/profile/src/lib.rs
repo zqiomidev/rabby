@@ -27,7 +27,7 @@ pub use model::{
     LogLevel, McpConfig, McpHostPattern, McpHttpAccessConfig, McpHttpAuthConfig, McpHttpConfig,
     McpHttpLimitsConfig, McpPermissionDefault, McpPermissions,
     McpServerConfig, McpServerEnvelope, McpServerPermissions, McpServerRef, McpServerSettings,
-    McpServerToolPermissions, McpTransport, MouseReporting, PortForwardConfig, Profile,
+    McpServerToolPermissions, McpSessionAccessConfig, McpTransport, MouseReporting, PortForwardConfig, Profile,
     ProfileGroupConfig, ProfileKind, TerminalIdentification,
     GlobalPluginEntry, GlobalPluginsConfig, GlobalWasmConfig, PluginsEnvelope,
     DEFAULT_WASM_TIMEOUT_MS, MIN_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS,
@@ -1750,4 +1750,20 @@ profiles:
             report.diagnostics
         );
     }
+
+    #[test]
+    fn mcp_session_access_defaults_and_group_overrides() {
+        let defaults = McpServerSettings::default();
+        assert!(defaults.allows_session_group(Some("prod")));
+        assert!(!defaults.allows_session_group(None));
+        let text = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  session_access:\n    groups:\n      prod: false\n      dev: true\n    allow_temporary: true\n";
+        let report = validate_text(text, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let settings = mcp_server_from_value(report.value.as_ref().unwrap()).unwrap();
+        assert!(!settings.allows_session_group(Some("prod")));
+        assert!(settings.allows_session_group(Some("dev")));
+        assert!(settings.allows_session_group(Some("other")));
+        assert!(settings.allows_session_group(None));
+    }
+
 }
