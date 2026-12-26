@@ -883,18 +883,18 @@ impl GuiApp {
                 let custom_count = self
                     .profile_summaries
                     .iter()
-                    .filter(|s| !s.auto)
+                    .filter(|s| !s.auto && !super::hidden_compat_profile(&s.id))
                     .count();
                 let id = if idx >= 1 && idx <= custom_count {
                     self.profile_summaries
                         .iter()
-                        .filter(|s| !s.auto)
+                        .filter(|s| !s.auto && !super::hidden_compat_profile(&s.id))
                         .nth(idx - 1)
                         .map(|p| p.id.clone())
                 } else if idx > custom_count + 2 {
                     self.profile_summaries
                         .iter()
-                        .filter(|s| s.auto)
+                        .filter(|s| s.auto && !super::hidden_compat_profile(&s.id))
                         .nth(idx - custom_count - 3)
                         .map(|p| p.id.clone())
                 } else {
@@ -1812,6 +1812,7 @@ impl GuiApp {
                     .layout
                     .default_profile
                     .clone()
+                    .filter(|id| !super::hidden_compat_profile(id))
                     .or_else(|| self.resolve_default_profile())
                     .unwrap_or_default();
                 let mut options = vec![DropdownItem {
@@ -1820,7 +1821,11 @@ impl GuiApp {
                     selected: false,
                     header: true,
                 }];
-                for summary in self.profile_summaries.iter().filter(|s| !s.auto) {
+                for summary in self
+                    .profile_summaries
+                    .iter()
+                    .filter(|s| !s.auto && !super::hidden_compat_profile(&s.id))
+                {
                     options.push(DropdownItem {
                         label: summary.name.clone(),
                         description: None,
@@ -1834,7 +1839,11 @@ impl GuiApp {
                     selected: false,
                     header: true,
                 });
-                for summary in self.profile_summaries.iter().filter(|s| s.auto) {
+                for summary in self
+                    .profile_summaries
+                    .iter()
+                    .filter(|s| s.auto && !super::hidden_compat_profile(&s.id))
+                {
                     options.push(DropdownItem {
                         label: summary.name.clone(),
                         description: None,
@@ -5229,7 +5238,9 @@ impl GuiApp {
         let global = self.ui_global_profiles_ui();
         let groups = self.ui_groups_map();
         for summary in &self.profile_summaries {
-            if global.blacklist.iter().any(|id| id == &summary.id) {
+            if super::hidden_compat_profile(&summary.id)
+                || global.blacklist.iter().any(|id| id == &summary.id)
+            {
                 continue;
             }
             let meta = self.profile_meta.get(&summary.id);
@@ -5397,6 +5408,9 @@ impl GuiApp {
         let blacklist: HashSet<String> = global.blacklist.into_iter().collect();
         let mut buckets: HashMap<String, Vec<UiProfileRender>> = HashMap::new();
         for summary in &self.profile_summaries {
+            if super::hidden_compat_profile(&summary.id) {
+                continue;
+            }
             let meta = self.profile_meta.get(&summary.id);
             let kind = connection_kind_from_meta(meta);
             let origin = profile_origin(
@@ -5537,6 +5551,7 @@ impl GuiApp {
             .layout
             .default_profile
             .clone()
+            .filter(|id| !super::hidden_compat_profile(id))
             .or_else(|| self.resolve_default_profile());
         let default_name = default_id
             .as_deref()

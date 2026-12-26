@@ -434,6 +434,12 @@ pub struct GuiApp {
     pub(super) data_plane_attached: HashSet<String>,
 }
 
+/// Compatibility built-in kept for Core fallback/tests but hidden from every
+/// user-facing profile list (Tabby exposes concrete shells only).
+pub(super) fn hidden_compat_profile(id: &str) -> bool {
+    id.trim() == "local-default"
+}
+
 impl GuiApp {
     /// State-only constructor used by smoke tests without a window. Never
     /// launches Core.
@@ -3175,6 +3181,9 @@ impl GuiApp {
             let Some(summary) = self.profile_summaries.iter().find(|p| p.id == *id) else {
                 continue;
             };
+            if hidden_compat_profile(&summary.id) {
+                continue;
+            }
             if !ui.show_builtin && self.summary_is_builtin(summary) {
                 continue;
             }
@@ -3187,7 +3196,7 @@ impl GuiApp {
             items.push(item);
         }
         for summary in &self.profile_summaries {
-            if blacklist.contains(summary.id.as_str()) {
+            if hidden_compat_profile(&summary.id) || blacklist.contains(summary.id.as_str()) {
                 continue;
             }
             if !ui.show_builtin && self.summary_is_builtin(summary) {
@@ -4419,18 +4428,50 @@ impl GuiApp {
     }
 
     /// Profile opened on startup and by the top-bar `+` button: the configured
-    /// `workspace.default_profile` when it still exists, otherwise the
-    /// built-in `local-default`, otherwise the first discovered terminal.
+    /// `workspace.default_profile` when it still exists, otherwise a concrete
+    /// detected local shell (Tabby-style; never the hidden compatibility
+    /// `local-default` placeholder), otherwise the first discovered terminal.
     pub(super) fn resolve_default_profile(&self) -> Option<String> {
         if let Some(id) = self.settings.layout.default_profile.as_deref() {
-            if self.profile_summaries.iter().any(|p| p.id == id) {
+            if !hidden_compat_profile(id)
+                && self.profile_summaries.iter().any(|p| p.id == id)
+            {
                 return Some(id.to_string());
             }
+        }
+        if let Some(id) = self.preferred_concrete_shell_profile() {
+            return Some(id);
         }
         if self.profile_summaries.iter().any(|p| p.id == "local-default") {
             return Some("local-default".to_string());
         }
         self.profile_summaries.first().map(|p| p.id.clone())
+    }
+
+    /// Concrete shell profile used when no default terminal is configured
+    /// (and to migrate legacy `local-default` selections / tabs).
+    pub(super) fn preferred_concrete_shell_profile(&self) -> Option<String> {
+        let has = |id: &str| self.profile_summaries.iter().any(|p| p.id == id);
+        #[cfg(windows)]
+        let candidates: &[&str] = &[
+            "auto-shell-powershell",
+            "auto-shell-cmd",
+            "windows-pwsh",
+            "git-bash",
+            "local-bash",
+        ];
+        #[cfg(not(windows))]
+        let candidates: &[&str] = &[
+            "auto-shell-zsh",
+            "auto-shell-fish",
+            "local-bash",
+            "git-bash",
+            "windows-pwsh",
+        ];
+        candidates
+            .iter()
+            .find(|id| has(id))
+            .map(|id| (*id).to_string())
     }
 
     /// Persist the currently open session profiles (tab order) into
@@ -4504,14 +4545,17 @@ impl GuiApp {
         }
         let existing: HashSet<String> =
             self.profile_summaries.iter().map(|p| p.id.clone()).collect();
-        let mut desired: Vec<String> = self
-            .settings
-            .layout
-            .open_profiles
-            .iter()
-            .filter(|id| existing.contains(*id))
-            .cloned()
-            .collect();
+        let fallback_shell = self.preferred_concrete_shell_profile();
+        let mut desired: Vec<String> = Vec::new();
+        for id in &self.settings.layout.open_profiles {
+            if hidden_compat_profile(id) {
+                if let Some(fallback) = &fallback_shell {
+                    desired.push(fallback.clone());
+                }
+            } else if existing.contains(id) {
+                desired.push(id.clone());
+            }
+        }
         if desired.is_empty() {
             if let Some(default) = self.resolve_default_profile() {
                 desired.push(default);

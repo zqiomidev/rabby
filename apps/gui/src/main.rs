@@ -112,6 +112,20 @@ mod tests {
     }
 
     #[test]
+    fn local_default_compat_profile_hidden_and_default_uses_concrete_shell() {
+        let app = include_str!("gpu_app.rs");
+        let connections = include_str!("gpu_app/connections_ui.rs");
+        let core = include_str!("../../core/src/rpc.rs");
+        assert!(app.contains("pub(super) fn hidden_compat_profile"));
+        assert!(app.contains("preferred_concrete_shell_profile"));
+        assert!(app.contains("\"auto-shell-powershell\""));
+        assert!(app.contains("!hidden_compat_profile(id)"));
+        assert!(connections.contains("hidden_compat_profile(&summary.id)"));
+        assert!(connections.contains("hidden_compat_profile(&s.id)"));
+        assert!(core.contains("id != \"local-default\""));
+    }
+
+    #[test]
     fn tab_overflow_popup_uses_root_overlay_and_terminal_padding_is_centered() {
         let topbar = include_str!("gpu_app/topbar.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");

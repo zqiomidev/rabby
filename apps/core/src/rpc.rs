@@ -1360,7 +1360,7 @@ impl CoreState {
             .and_then(|resolved| resolved.profile.workspace)
             .and_then(|workspace| workspace.default_profile)
             .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())
+            .filter(|id| !id.is_empty() && id != "local-default")
         {
             candidates.push(id);
         }
