@@ -1852,7 +1852,31 @@ impl GuiApp {
             .with_priority(10)
             .into_any_element(),
         };
-        let close_dropdown = |this: &mut GuiApp, _event: &gpui::MouseDownEvent, _window: &mut Window, cx: &mut Context<GuiApp>| {
+        let anchors = self.settings_ui.dropdown_anchors.clone();
+        let kind = dd.kind;
+        let close_left = move |this: &mut GuiApp,
+                               event: &gpui::MouseDownEvent,
+                               _window: &mut Window,
+                               cx: &mut Context<GuiApp>| {
+            // Clicking the open trigger must let its own click handler toggle
+            // the panel closed; closing on mouse-down here would make the
+            // click immediately reopen the panel ("refresh").
+            let on_trigger = anchors.borrow().get(&kind).is_some_and(|bounds| {
+                let pos = event.position;
+                pos.x >= bounds.origin.x
+                    && pos.x <= bounds.origin.x + bounds.size.width
+                    && pos.y >= bounds.origin.y
+                    && pos.y <= bounds.origin.y + bounds.size.height
+            });
+            if !on_trigger {
+                this.settings_ui.dropdown = None;
+                cx.notify();
+            }
+        };
+        let close_right = |this: &mut GuiApp,
+                           _event: &gpui::MouseDownEvent,
+                           _window: &mut Window,
+                           cx: &mut Context<GuiApp>| {
             this.settings_ui.dropdown = None;
             cx.notify();
         };
@@ -1864,8 +1888,8 @@ impl GuiApp {
                 .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
-                .on_mouse_down(MouseButton::Left, cx.listener(close_dropdown))
-                .on_mouse_down(MouseButton::Right, cx.listener(close_dropdown))
+                .on_mouse_down(MouseButton::Left, cx.listener(close_left))
+                .on_mouse_down(MouseButton::Right, cx.listener(close_right))
                 .child(menu)
                 .into_any_element(),
         )
