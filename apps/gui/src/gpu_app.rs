@@ -42,7 +42,6 @@ use dotterm_ui_kit::{
     WorkspaceLayout,
 };
 
-use crate::editor_logic::default_user_profiles_dir;
 use crate::external_open;
 use crate::frame_pipeline::{
     flush_delay, FrameCoalescer, FrameTiming, FRAME_FLUSH_INTERVAL,
@@ -1638,10 +1637,7 @@ impl GuiApp {
     }
 
     pub(super) fn open_profiles_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = default_user_profiles_dir() else {
-            self.notice_error(t("notices.no_home_dir"), cx);
-            return;
-        };
+        let dir = dotterm_paths::profiles_dir();
         if let Err(err) = std::fs::create_dir_all(&dir) {
             self.notice_error(
                 t_args("notices.open_folder_failed", &[("message", err.to_string())]),
@@ -1675,7 +1671,7 @@ impl GuiApp {
             .map(|doc| std::path::PathBuf::from(&doc.path))
             .filter(|path| !path.as_os_str().is_empty())
             .or_else(|| {
-                default_user_profiles_dir().map(|dir| dir.join("global.yaml"))
+                Some(dotterm_paths::profiles_dir().join("global.yaml"))
             });
         let Some(path) = path else {
             self.notice_error(t("notices.no_home_dir"), cx);
@@ -1692,7 +1688,7 @@ impl GuiApp {
             .and_then(|meta| meta.path.as_deref())
             .map(std::path::PathBuf::from)
             .or_else(|| {
-                default_user_profiles_dir().map(|dir| dir.join(format!("{profile_id}.yaml")))
+                Some(dotterm_paths::profiles_dir().join(format!("{profile_id}.yaml")))
             });
         let Some(path) = path else {
             self.notice_error(t("notices.no_home_dir"), cx);

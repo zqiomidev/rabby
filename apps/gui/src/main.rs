@@ -111,7 +111,7 @@ mod tests {
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let picker = include_str!("gpu_app/picker.rs");
         let profile_parse = include_str!("profile_parse.rs");
-        let editor_logic = include_str!("editor_logic.rs");
+        let profile_templates = include_str!("profile_templates.rs");
 
         // Decorative / duplicated micro-copy from the first screenshot is gone.
         for forbidden in [
@@ -204,7 +204,7 @@ mod tests {
         assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));
         assert!(app.contains("bottom_bar_visible"));
         // GUI YAML parsing only speaks YAML.
-        assert!(!editor_logic.to_lowercase().contains("toml"));
+        assert!(!profile_templates.to_lowercase().contains("toml"));
         assert!(!profile_parse.to_lowercase().contains("toml"));
         // Icons are crisp inline SVGs, not emoji/unicode glyphs.
         assert!(icons.contains("<svg"));

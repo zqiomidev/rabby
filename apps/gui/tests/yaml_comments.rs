@@ -2,7 +2,7 @@
 //!
 //! Runs without the `gpu` feature: `cargo test -p dotterm-gui --no-default-features --test yaml_comments`.
 
-use dotterm_gui::editor_logic::{
+use dotterm_gui::profile_templates::{
     new_connection_template, new_profile_template, CONNECTION_TEMPLATES,
 };
 use dotterm_gui::quickbar_logic::{add_quick_command_yaml, update_quick_command_yaml};
@@ -26,7 +26,7 @@ fn validate(yaml: &str, file: &str) {
 }
 
 #[test]
-fn new_profile_templates_are_man_style_commented_and_valid() {
+fn profile_templates_are_man_style_commented_and_valid() {
     assert!(new_profile_template("demo").contains("# Dotterm Profile"));
     for (kind, _, _) in CONNECTION_TEMPLATES {
         let template = new_connection_template("demo", kind);

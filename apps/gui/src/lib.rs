@@ -5,7 +5,6 @@
 rust_i18n::i18n!("locales", fallback = "zh-CN");
 
 pub mod core_launch;
-pub mod editor_logic;
 pub mod external_open;
 pub mod frame_pipeline;
 pub mod i18n;
@@ -14,6 +13,7 @@ pub mod ipc_client;
 pub mod keymap;
 pub mod perf_probe;
 pub mod profile_parse;
+pub mod profile_templates;
 pub mod quickbar_logic;
 pub mod terminal_layout;
 pub mod terminal_style;
