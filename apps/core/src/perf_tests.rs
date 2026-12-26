@@ -2,7 +2,6 @@
 //!
 //! These tests are `#[ignore]` so the normal `cargo test --workspace` run stays
 //! fast; the perf script runs them explicitly and prints the measured numbers.
-//! Targets follow `docs/11-roadmap-risks.md` §8.
 
 use std::{
     sync::{mpsc, Arc},

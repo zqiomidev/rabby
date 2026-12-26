@@ -7,9 +7,6 @@
 //! editor / delete-confirm overlays. All Core interaction goes through the
 //! existing `IpcClient` profile requests and `Pending` responses.
 
-// The settings shell wires `render_connections_page` / `render_connections_modals`
-// from another branch; the entry points are intentionally unreferenced until
-// the merge (see docs/06-profile-editor.md).
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
