@@ -653,6 +653,40 @@ fn semantic_checks(
                 }
             }
         }
+        // Disabled default bindings reuse the same action/keys validation.
+        let mut seen_disabled: HashSet<String> = HashSet::new();
+        for (i, binding) in keymap.disabled_bindings.iter().enumerate() {
+            let ptr = format!("/keymap/disabled_bindings/{i}");
+            if !KEYMAP_ACTIONS.contains(&binding.action.as_str()) {
+                push(
+                    "profile.semantic.keymap_unknown_action",
+                    format!("unknown keymap action '{}'", binding.action),
+                    &format!("{ptr}/action"),
+                    out,
+                );
+            }
+            match normalize_key_combo(&binding.keys) {
+                None => push(
+                    "profile.semantic.keymap_invalid_keys",
+                    format!(
+                        "invalid key combo '{}', expected modifiers + key (e.g. Ctrl+Shift+P)",
+                        binding.keys
+                    ),
+                    &format!("{ptr}/keys"),
+                    out,
+                ),
+                Some(normalized) => {
+                    if !seen_disabled.insert(normalized.clone()) {
+                        push(
+                            "profile.semantic.keymap_duplicate_keys",
+                            format!("key combo '{normalized}' is disabled more than once"),
+                            &format!("{ptr}/keys"),
+                            out,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     // MCP: unique server ids, deny takes precedence over allow.

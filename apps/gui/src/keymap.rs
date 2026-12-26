@@ -197,7 +197,14 @@ pub fn parse_key_combo(raw: &str) -> Option<KeyCombo> {
         return None;
     }
     let (mod_parts, key_part) = parts.split_at(parts.len() - 1);
-    let key = key_part[0].to_ascii_lowercase();
+    let raw_key = key_part[0].to_ascii_lowercase();
+    // Normalize common aliases so Profile `Esc` matches GPUI's `escape` key
+    // name in custom bindings and disabled defaults.
+    let key = match raw_key.as_str() {
+        "esc" => "escape".to_string(),
+        "return" => "enter".to_string(),
+        _ => raw_key,
+    };
     let modifier_names = [
         "ctrl", "control", "alt", "option", "opt", "shift", "super", "cmd", "command", "meta",
         "win", "platform",
@@ -242,15 +249,20 @@ pub fn parse_key_combo(raw: &str) -> Option<KeyCombo> {
     Some(KeyCombo { mods, key })
 }
 
-/// Custom key bindings parsed from the global Profile (`keymap.bindings`).
-/// Unknown actions and invalid key combos are ignored; later entries win.
+/// Custom key bindings parsed from the global Profile (`keymap.bindings`) plus
+/// the disabled built-in defaults (`keymap.disabled_bindings`). Unknown actions
+/// and invalid key combos are ignored; later entries win.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeymapBindings {
     entries: Vec<(KeyCombo, Shortcut)>,
+    disabled: Vec<(KeyCombo, Shortcut)>,
 }
 
 impl KeymapBindings {
-    pub fn from_profile(bindings: &[(String, String)]) -> Self {
+    pub fn from_profile(
+        bindings: &[(String, String)],
+        disabled_bindings: &[(String, String)],
+    ) -> Self {
         let mut entries: Vec<(KeyCombo, Shortcut)> = Vec::new();
         for (action, keys) in bindings {
             let Some(shortcut) = Shortcut::from_action(action) else {
@@ -264,7 +276,20 @@ impl KeymapBindings {
             entries.retain(|(existing, _)| existing != &combo);
             entries.push((combo, shortcut));
         }
-        Self { entries }
+        let mut disabled: Vec<(KeyCombo, Shortcut)> = Vec::new();
+        for (action, keys) in disabled_bindings {
+            let Some(shortcut) = Shortcut::from_action(action) else {
+                continue;
+            };
+            let Some(combo) = parse_key_combo(keys) else {
+                continue;
+            };
+            disabled.retain(|(existing, existing_shortcut)| {
+                !(existing == &combo && *existing_shortcut == shortcut)
+            });
+            disabled.push((combo, shortcut));
+        }
+        Self { entries, disabled }
     }
 
     pub fn len(&self) -> usize {
@@ -275,12 +300,26 @@ impl KeymapBindings {
         self.entries.is_empty()
     }
 
+    pub fn disabled_len(&self) -> usize {
+        self.disabled.len()
+    }
+
     pub fn resolve(&self, key: &str, mods: ModifierState) -> Option<Shortcut> {
         let key = key.to_ascii_lowercase();
         self.entries
             .iter()
             .find(|(combo, _)| combo.key == key && combo_mods_match(combo.mods, mods))
             .map(|(_, shortcut)| *shortcut)
+    }
+
+    /// True when the built-in default combo for `shortcut` was explicitly
+    /// disabled (`keymap.disabled_bindings`). Only that action's default is
+    /// suppressed; other defaults and custom bindings stay active.
+    pub fn is_disabled(&self, key: &str, mods: ModifierState, shortcut: Shortcut) -> bool {
+        let key = key.to_ascii_lowercase();
+        self.disabled.iter().any(|(combo, disabled_shortcut)| {
+            *disabled_shortcut == shortcut && combo.key == key && combo_mods_match(combo.mods, mods)
+        })
     }
 }
 
@@ -301,7 +340,9 @@ fn combo_mods_match(combo: ModifierState, pressed: ModifierState) -> bool {
 }
 
 /// Resolve a keystroke using Profile overrides first, then the built-in map.
-/// The picker modal keeps ownership of navigation keys while open.
+/// Disabled defaults (`keymap.disabled_bindings`) suppress only the matching
+/// default action/combo; custom `keymap.bindings` still take precedence. The
+/// picker modal keeps ownership of navigation keys while open.
 pub fn resolve_shortcut_with_bindings(
     key: &str,
     mods: ModifierState,
@@ -314,7 +355,11 @@ pub fn resolve_shortcut_with_bindings(
     if let Some(shortcut) = bindings.resolve(key, mods) {
         return Some(shortcut);
     }
-    resolve_shortcut(key, mods, ctx)
+    let shortcut = resolve_shortcut(key, mods, ctx)?;
+    if bindings.is_disabled(key, mods, shortcut) {
+        return None;
+    }
+    Some(shortcut)
 }
 
 /// Resolve a GPUI keystroke to a GUI shortcut. `key` is the lowercased key
@@ -557,7 +602,7 @@ mod tests {
             // Later entry with the same combo replaces the earlier one.
             ("profile.new".to_string(), "Ctrl+Shift+O".to_string()),
         ];
-        let parsed = KeymapBindings::from_profile(&bindings);
+        let parsed = KeymapBindings::from_profile(&bindings, &[]);
         assert_eq!(parsed.len(), 2, "removed actions and invalid keys dropped");
         let ctx = ShortcutContext::default();
         assert_eq!(
@@ -584,10 +629,10 @@ mod tests {
             Some(Shortcut::NewLocalTerminal)
         );
         // Modal picker keeps its keys even if a custom binding targets them.
-        let picker_bindings = KeymapBindings::from_profile(&[(
-            "terminal.copy".to_string(),
-            "Up".to_string(),
-        )]);
+        let picker_bindings = KeymapBindings::from_profile(
+            &[("terminal.copy".to_string(), "Up".to_string())],
+            &[],
+        );
         let picker = ShortcutContext { picker_open: true, ..Default::default() };
         assert_eq!(
             resolve_shortcut_with_bindings("up", ModifierState::default(), picker, &picker_bindings),
@@ -607,5 +652,65 @@ mod tests {
         assert_eq!(parse_key_combo("Hyper+P"), None);
         assert_eq!(parse_key_combo("Ctrl"), None);
         assert_eq!(parse_key_combo("Ctrl+"), None);
+    }
+
+    #[test]
+    fn disabled_default_bindings_suppress_only_their_combo() {
+        let ctrl = mods(true, false, false, false);
+        let alt = mods(false, true, false, false);
+        let plain = ModifierState::default();
+        let ctx = ShortcutContext::default();
+        let disabled = vec![
+            ("surface.switch_1".to_string(), "Alt+1".to_string()),
+            ("surface.close".to_string(), "Ctrl+W".to_string()),
+            ("ui.cancel".to_string(), "Esc".to_string()),
+            // Unknown actions / invalid combos are ignored like bindings.
+            ("made.up".to_string(), "Alt+2".to_string()),
+            ("surface.switch_2".to_string(), "Ctrl+".to_string()),
+        ];
+        let parsed = KeymapBindings::from_profile(&[], &disabled);
+        assert_eq!(parsed.disabled_len(), 3);
+        // Disabled combos no longer trigger their default action...
+        assert_eq!(resolve_shortcut_with_bindings("1", alt, ctx, &parsed), None);
+        assert_eq!(resolve_shortcut_with_bindings("w", ctrl, ctx, &parsed), None);
+        let search_ctx = ShortcutContext { terminal_search_open: true, ..Default::default() };
+        assert_eq!(
+            resolve_shortcut_with_bindings("escape", plain, search_ctx, &parsed),
+            None
+        );
+        // ...while sibling defaults (Ctrl+1 / Alt+2 / Esc-free map) keep working.
+        assert_eq!(
+            resolve_shortcut_with_bindings("1", ctrl, ctx, &parsed),
+            Some(Shortcut::SwitchSurface(0))
+        );
+        assert_eq!(
+            resolve_shortcut_with_bindings("2", alt, ctx, &parsed),
+            Some(Shortcut::SwitchSurface(1))
+        );
+        assert_eq!(
+            resolve_shortcut_with_bindings("t", mods(true, false, true, false), ctx, &parsed),
+            Some(Shortcut::NewLocalTerminal)
+        );
+        // Custom bindings take priority over a disabled default combo.
+        let custom = KeymapBindings::from_profile(
+            &[("terminal.copy".to_string(), "Ctrl+W".to_string())],
+            &disabled,
+        );
+        assert_eq!(
+            resolve_shortcut_with_bindings("w", ctrl, ctx, &custom),
+            Some(Shortcut::CopySelection)
+        );
+        // Picker modal still owns its navigation keys while open.
+        let picker = ShortcutContext { picker_open: true, ..Default::default() };
+        assert_eq!(
+            resolve_shortcut_with_bindings("escape", plain, picker, &parsed),
+            Some(Shortcut::Cancel)
+        );
+        // Disabled combos compare normalized (`alt+1` matches `Alt+1`).
+        let lower = KeymapBindings::from_profile(
+            &[],
+            &[("surface.switch_1".to_string(), "alt+1".to_string())],
+        );
+        assert_eq!(resolve_shortcut_with_bindings("1", alt, ctx, &lower), None);
     }
 }

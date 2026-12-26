@@ -59,6 +59,9 @@ pub struct GuiSettings {
     pub highlight_disabled_sessions: Vec<String>,
     /// `keymap.bindings` entries from the global Profile (`action`, `keys`).
     pub keymap_bindings: Vec<(String, String)>,
+    /// `keymap.disabled_bindings` entries: built-in defaults hidden/disabled
+    /// by the user, same `action` + `keys` shape as `keymap_bindings`.
+    pub keymap_disabled_bindings: Vec<(String, String)>,
 }
 
 impl GuiSettings {
@@ -116,6 +119,7 @@ impl Default for GuiSettings {
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
             keymap_bindings: Vec::new(),
+            keymap_disabled_bindings: Vec::new(),
         }
     }
 }
@@ -303,24 +307,31 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         settings.highlight_disabled_groups.clear();
         settings.highlight_disabled_sessions.clear();
     }
-    if let Some(bindings) = value
-        .get("keymap")
-        .and_then(|k| k.get("bindings"))
-        .and_then(Value::as_sequence)
-    {
-        settings.keymap_bindings = bindings
-            .iter()
-            .filter_map(|item| {
-                let action = item.get("action").and_then(Value::as_str)?.trim();
-                let keys = item.get("keys").and_then(Value::as_str)?.trim();
-                if action.is_empty() || keys.is_empty() {
-                    return None;
-                }
-                Some((action.to_string(), keys.to_string()))
-            })
-            .collect();
+    if let Some(keymap) = value.get("keymap") {
+        settings.keymap_bindings = parse_key_binding_entries(keymap.get("bindings"));
+        settings.keymap_disabled_bindings =
+            parse_key_binding_entries(keymap.get("disabled_bindings"));
     }
     settings
+}
+
+fn parse_key_binding_entries(value: Option<&Value>) -> Vec<(String, String)> {
+    value
+        .and_then(Value::as_sequence)
+        .map(|bindings| {
+            bindings
+                .iter()
+                .filter_map(|item| {
+                    let action = item.get("action").and_then(Value::as_str)?.trim();
+                    let keys = item.get("keys").and_then(Value::as_str)?.trim();
+                    if action.is_empty() || keys.is_empty() {
+                        return None;
+                    }
+                    Some((action.to_string(), keys.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn string_values(value: Option<&Value>) -> Vec<String> {
@@ -664,8 +675,12 @@ app:
   # locale: zh-CN
   # 主题 Profile id（kind: theme）；内置：graphite-dark / paper-light
   theme: {theme}
+  # 放大模式（默认 1.15 = 115%；整体缩放界面/控件/间距/操作栏，不影响终端字体）
+  # 可选：1.0 | 1.1 | 1.15 | 1.25 | 1.5
+  # ui_scale: 1.15
   # 终端字体与外观（可选；以下为默认值）：
   # font:
+  #   ui_size: 13              # 界面字号（8–20；仅缩放 UI 文字与行高）
   #   mono: JetBrains Mono
   #   mono_size: 13
   #   line_height: 1.25
@@ -695,7 +710,7 @@ workspace:
 # ---------------------------------------------------------------------------
 # 其他可选配置段（未写时继承内置默认；按需在下方追加）
 # ---------------------------------------------------------------------------
-# keymap：覆盖内置快捷键（动作名见 docs/03 §5 与 keymap.rs）
+# keymap：覆盖/禁用内置快捷键（动作名见 docs/03 §5 与 keymap.rs）
 #   keymap:
 #     preset: default
 #     bindings:
@@ -703,6 +718,9 @@ workspace:
 #         keys: Ctrl+Shift+P
 #       - action: terminal.copy
 #         keys: Alt+C
+#     disabled_bindings:          # 禁用内置默认键位（与 bindings 同结构）
+#       - action: surface.switch_1
+#         keys: Alt+1
 #
 # logging：日志轮转与正则高亮（详见 docs/08-logging.md）
 #   logging:
@@ -788,6 +806,9 @@ keymap:
       keys: Ctrl+Shift+O
     - action: terminal.copy
       keys: Alt+C
+  disabled_bindings:
+    - action: surface.switch_1
+      keys: Alt+1
 "#;
 
     #[test]
@@ -811,6 +832,10 @@ keymap:
                 ("profile.open".to_string(), "Ctrl+Shift+O".to_string()),
                 ("terminal.copy".to_string(), "Alt+C".to_string()),
             ]
+        );
+        assert_eq!(
+            s.keymap_disabled_bindings,
+            vec![("surface.switch_1".to_string(), "Alt+1".to_string())]
         );
 
         let fallbacks = s.terminal_font_fallbacks();

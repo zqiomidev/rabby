@@ -52,7 +52,7 @@ impl GuiApp {
     }
 
     fn render_terminal(&mut self, session_id: &str, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let theme = self.theme.clone();
         let padding = self.active_terminal_padding();
         let opacity = self.active_terminal_opacity();
@@ -224,7 +224,7 @@ impl GuiApp {
                     ))
                     .child(
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(if total == 0 && !query_empty { p.danger } else { p.text_muted })
                             .child(SharedString::from(matches_label)),
                     )
@@ -263,7 +263,7 @@ impl GuiApp {
                         IconButtonOptions {
                             width: 24.0,
                             height: 24.0,
-                            icon_size: 13.0,
+                            icon_size: 15.0,
                             ..Default::default()
                         },
                         cx,
@@ -295,7 +295,7 @@ impl GuiApp {
                     .child(
                         div()
                             .id("scrollback-indicator")
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.accent)
                             .child(SharedString::from(t_args(
                                 "main.rolled_back",
@@ -310,7 +310,7 @@ impl GuiApp {
                             .rounded(gpui::rems(RADIUS_MD / 13.0))
                             .bg(p.accent)
                             .text_color(p.text_inverse)
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -374,7 +374,7 @@ impl GuiApp {
     }
 
     fn render_empty_state(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
 
         if let Some((profile_id, message)) = self.failed_open.clone() {
             let retry_id = profile_id.clone();
@@ -386,7 +386,7 @@ impl GuiApp {
                 .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
                 .child(
                     div()
-                        .text_size(gpui::rems(18.0 / 13.0))
+                        .text_size(p.text(18.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t("main.cannot_open_profile"))),
@@ -394,7 +394,7 @@ impl GuiApp {
                 .child(
                     div()
                         .max_w(gpui::rems(520.0 / 13.0))
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(format!("{profile_id}：{message}"))),
                 )
@@ -425,7 +425,7 @@ impl GuiApp {
                         .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
                         .child(
                             div()
-                                .text_size(gpui::rems(18.0 / 13.0))
+                                .text_size(p.text(18.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(t("main.no_profiles"))),
@@ -451,7 +451,7 @@ impl GuiApp {
                     .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
                     .child(
                         div()
-                            .text_size(gpui::rems(18.0 / 13.0))
+                            .text_size(p.text(18.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("main.no_open_sessions"))),
@@ -515,7 +515,7 @@ impl GuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let Some(session) = self.sessions.get(session_id) else {
             return div().into_any_element();
         };
@@ -532,7 +532,7 @@ impl GuiApp {
                 .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
                 .child(
                     div()
-                        .text_size(gpui::rems(18.0 / 13.0))
+                        .text_size(p.text(18.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t_args(
@@ -543,8 +543,8 @@ impl GuiApp {
                 .child(
                     div()
                         .max_w(gpui::rems(560.0 / 13.0))
-                        .text_size(gpui::rems(1.0))
-                        .line_height(gpui::rems(20.0 / 13.0))
+                        .text_size(p.text(13.0))
+                        .line_height(p.text(20.0))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(
                             error.unwrap_or_else(|| t("common.failed")),
@@ -588,7 +588,7 @@ impl GuiApp {
                 .child(self.empty_icon("terminal", p.accent, p.accent_tint, 44.0))
                 .child(
                     div()
-                        .text_size(gpui::rems(18.0 / 13.0))
+                        .text_size(p.text(18.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t_args(
@@ -643,14 +643,12 @@ impl Render for GuiApp {
             self.sync_terminal_size(window, &metrics);
         }
 
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let ui_font = self.settings.ui_font.clone();
-        let ui_size = self.settings.ui_size.clamp(8.0, 20.0);
-        let ui_zoom = self.ui_scale.clamp(1.0, 1.5);
-        let ui_text_size = ui_size * ui_zoom;
-        // UI sizes are expressed in rems relative to the 13px baseline, so
-        // `UI font size` and `放大模式` (`app.ui_scale`) scale text + chrome.
-        window.set_rem_size(px(ui_text_size));
+        // Layout/token rem base follows only `放大模式` (`app.ui_scale`); the
+        // UI font size (`app.font.ui_size`) scales text through `p.text(...)`
+        // and never changes widget/icon/spacing/bar geometry.
+        window.set_rem_size(px(13.0 * self.ui_scale_factor()));
 
         let top_bar = self.render_top_bar(cx);
         let main = self.render_main(window, cx);
@@ -668,7 +666,7 @@ impl Render for GuiApp {
         let config_panel_overlay = self.render_config_panel_overlay(cx);
         let tab_overflow_overlay = self.render_tab_overflow_overlay(cx);
         let config_dialog = if self.has_config_panel_dialog() {
-            let p = Palette::from_theme(&self.theme);
+            let p = self.palette();
             Some(self.render_config_panel_dialog(&p, window, cx))
         } else {
             None
@@ -711,7 +709,7 @@ impl Render for GuiApp {
             .relative()
             .size_full()
             .bg(p.bg_canvas)
-            .text_size(px(ui_text_size))
+            .text_size(p.text(13.0))
             .text_color(p.text_primary);
         if !ui_font.is_empty() && ui_font != ".SystemUIFont" {
             root = root.font_family(ui_font);

@@ -13,6 +13,13 @@ pub(super) const RADIUS_SM: f32 = 4.0;
 pub(super) const RADIUS_MD: f32 = 6.0;
 pub(super) const RADIUS_LG: f32 = 8.0;
 
+/// Convert a base design px (13px rem baseline) to rem so layout/chrome sizes
+/// scale with the global UI zoom (`window.set_rem_size(13 * app.ui_scale)`)
+/// and stay independent of the UI font size (`app.font.ui_size`).
+pub(super) fn rp(base_px: f32) -> gpui::Rems {
+    gpui::rems(base_px / 13.0)
+}
+
 pub fn to_gpui(color: Color) -> Rgba {
     rgb((color.r as u32) << 16 | (color.g as u32) << 8 | color.b as u32)
 }
@@ -57,7 +64,7 @@ pub(super) fn sync_gpui_base_theme(theme: &ResolvedTheme, cx: &mut gpui::App) {
 /// Theme tokens converted to GPUI colors once per render.
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
-pub(super) struct Palette {
+pub(crate) struct Palette {
     pub bg_canvas: Rgba,
     pub bg_surface: Rgba,
     pub bg_elevated: Rgba,
@@ -86,9 +93,15 @@ pub(super) struct Palette {
     pub warning_tint: Rgba,
     pub success_tint: Rgba,
     pub accent_tint: Rgba,
+    /// UI text scale (`(app.font.ui_size / 13) * app.ui_scale`). Layout sizes
+    /// are rem-based and follow only `app.ui_scale`; UI text and its line
+    /// height follow both so changing the UI font size never rescales chrome.
+    pub text_scale: f32,
 }
 
 impl Palette {
+    /// Theme palette with the default 1.0 text scale (used by tests and
+    /// standalone helpers); [`super::GuiApp::palette`] applies the live scale.
     pub fn from_theme(theme: &ResolvedTheme) -> Self {
         let token = |key: TokenKey| to_gpui(theme.token(key));
         let accent = token(TokenKey::AccentPrimary);
@@ -126,7 +139,15 @@ impl Palette {
             warning_tint: to_gpui_alpha(theme.token(TokenKey::StatusWarning), 0.18),
             success_tint: to_gpui_alpha(theme.token(TokenKey::StatusSuccess), 0.16),
             accent_tint: to_gpui_alpha(theme.token(TokenKey::AccentPrimary), 0.16),
+            text_scale: 1.0,
         }
+    }
+
+    /// Scaled UI text size in logical pixels: `base_px * text_scale`.
+    /// Use for every UI `.text_size(...)` and `.line_height(...)` so the UI
+    /// font size changes text only (chrome/layout stays on rem + ui_scale).
+    pub fn text(&self, base_px: f32) -> gpui::Pixels {
+        gpui::px(base_px * self.text_scale)
     }
 }
 
@@ -146,15 +167,21 @@ pub(super) fn mono_font() -> &'static str {
 pub(super) struct DragGhost {
     label: SharedString,
     accent: bool,
+    text_scale: f32,
 }
 
 impl DragGhost {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), accent: false }
+        Self { label: label.into(), accent: false, text_scale: 1.0 }
     }
 
     pub fn resize() -> Self {
-        Self { label: "⇔".into(), accent: true }
+        Self { label: "⇔".into(), accent: true, text_scale: 1.0 }
+    }
+
+    pub fn with_text_scale(mut self, text_scale: f32) -> Self {
+        self.text_scale = text_scale;
+        self
     }
 }
 
@@ -166,7 +193,7 @@ impl Render for DragGhost {
             .rounded(gpui::rems(RADIUS_MD / 13.0))
             .bg(if self.accent { rgb(0x3b6fd4) } else { rgb(0x2a303a) })
             .text_color(rgb(0xffffff))
-            .text_size(gpui::rems(1.0))
+            .text_size(gpui::px(13.0 * self.text_scale))
             .opacity(0.92)
             .shadow_md()
             .child(self.label.clone())
@@ -179,6 +206,7 @@ pub(super) struct TooltipView {
     bg: Rgba,
     fg: Rgba,
     border: Rgba,
+    text_scale: f32,
 }
 
 impl Render for TooltipView {
@@ -191,7 +219,7 @@ impl Render for TooltipView {
             .border_1()
             .border_color(self.border)
             .text_color(self.fg)
-            .text_size(gpui::rems(1.0))
+            .text_size(gpui::px(13.0 * self.text_scale))
             .whitespace_nowrap()
             .child(self.text.clone())
     }
@@ -207,8 +235,9 @@ pub(super) fn tip<E: StatefulInteractiveElement>(
     let bg = p.bg_elevated;
     let fg = p.text_primary;
     let border = p.border_default;
+    let text_scale = p.text_scale;
     el.tooltip(move |_window, cx| {
-        cx.new(|_| TooltipView { text: text.clone(), bg, fg, border })
+        cx.new(|_| TooltipView { text: text.clone(), bg, fg, border, text_scale })
             .into()
     })
 }

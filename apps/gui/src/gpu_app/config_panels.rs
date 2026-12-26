@@ -33,7 +33,7 @@ use super::settings_widgets::{
     anchored_select, dropdown_panel, input_box, page_title, primary_button, secondary_button,
     section_title, toggle_switch, DropdownItem, FormRow,
 };
-use super::util::{mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::{rp, mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
@@ -367,14 +367,14 @@ fn pill_button(
         .aria_selected(selected)
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(30.))
-        .px(px(12.))
-        .rounded(px(RADIUS_MD))
+        .gap(rp(6.))
+        .h(rp(30.))
+        .px(rp(12.))
+        .rounded(rp(RADIUS_MD))
         .bg(if selected { p.accent } else { p.bg_surface })
         .border_1()
         .border_color(if selected { p.accent } else { p.border_default })
-        .text_size(px(13.))
+        .text_size(p.text(13.))
         .text_color(if selected { p.text_inverse } else { p.text_primary })
         .cursor_pointer()
         .hover(|s| if selected { s.opacity(0.92) } else { s.bg(p.bg_hover) })
@@ -398,9 +398,9 @@ fn icon_action_button(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(28.))
-        .h(px(28.))
-        .rounded(px(RADIUS_SM))
+        .w(rp(28.))
+        .h(rp(28.))
+        .rounded(rp(RADIUS_SM))
         .text_color(p.text_secondary)
         .cursor_pointer()
         .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
@@ -419,7 +419,7 @@ fn session_binding_pills(
 ) -> AnyElement {
     if sessions.is_empty() {
         return div()
-            .text_size(px(12.))
+            .text_size(p.text(12.))
             .text_color(p.text_muted)
             .child(SharedString::from(t("settings.highlights.no_sessions")))
             .into_any_element();
@@ -446,7 +446,7 @@ fn session_binding_pills(
     div()
         .flex()
         .flex_wrap()
-        .gap(px(8.))
+        .gap(rp(8.))
         .w_full()
         .children(pills)
         .into_any_element()
@@ -459,9 +459,9 @@ fn swatch_box(p: &Palette, color: &str) -> AnyElement {
         Err(_) => p.bg_active,
     };
     div()
-        .w(px(20.))
-        .h(px(20.))
-        .rounded(px(RADIUS_SM))
+        .w(rp(20.))
+        .h(rp(20.))
+        .rounded(rp(RADIUS_SM))
         .bg(bg)
         .border_1()
         .border_color(p.border_default)
@@ -924,7 +924,7 @@ impl GuiApp {
             return None;
         }
         let kind = self.settings_ui.config_panels.dropdown.clone()?;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let options = self.panel_dropdown_options(&kind);
         let anchor = self
@@ -1041,7 +1041,7 @@ impl GuiApp {
             .border_1()
             .border_color(if open { p.accent } else { p.border_default })
             .cursor_pointer()
-            .text_size(gpui::rems(1.0))
+            .text_size(p.text(13.0))
             .text_color(p.text_primary)
             .hover(|style| style.border_color(if open { p.accent } else { p.border_strong }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -1109,7 +1109,7 @@ pub(super) fn panel_section_header(
     }
     row.child(
         div()
-            .text_size(gpui::rems(13.0 / 13.0))
+            .text_size(p.text(13.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text_secondary)
             .child(SharedString::from(title)),
@@ -1156,7 +1156,7 @@ fn panel_table_header(p: &Palette, left: String, right: String) -> AnyElement {
         .px(gpui::rems(14.0 / 13.0))
         .border_b_1()
         .border_color(p.border_subtle)
-        .text_size(gpui::rems(12.5 / 13.0))
+        .text_size(p.text(12.5))
         .text_color(p.text_muted)
         .child(SharedString::from(left))
         .child(SharedString::from(right))
@@ -1180,10 +1180,10 @@ fn panel_table_row(
         .min_w(gpui::rems(0.0 / 13.0));
     if indent {
         main = main
-            .pl(px(18.))
+            .pl(rp(18.))
             .child(
                 div()
-                    .text_size(gpui::rems(12.0 / 13.0))
+                    .text_size(p.text(12.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from("└")),
             );
@@ -1191,15 +1191,15 @@ fn panel_table_row(
     if let Some(color) = dot {
         main = main.child(
             div()
-                .w(px(8.))
-                .h(px(8.))
+                .w(rp(8.))
+                .h(rp(8.))
                 .rounded_full()
                 .flex_shrink_0()
                 .bg(color),
         );
     }
     let name_el = div()
-        .text_size(gpui::rems(1.0))
+        .text_size(p.text(13.0))
         .text_color(p.text_primary)
         .whitespace_nowrap()
         .overflow_hidden()
@@ -1598,7 +1598,7 @@ impl GuiApp {
         );
         let first_err = err_map.values().next().cloned().or(error).map(|msg| {
             div()
-                .text_size(px(13.))
+                .text_size(p.text(13.))
                 .text_color(p.danger)
                 .whitespace_nowrap()
                 .child(SharedString::from(msg))
@@ -1612,7 +1612,7 @@ impl GuiApp {
             .child(page_title(&t("settings.nav.logging"), p))
             .child(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.logging.description"))),
             )
@@ -1795,7 +1795,7 @@ impl GuiApp {
                     .child(icon("list", 14.0, p.text_secondary))
                     .child(
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.highlights.default_group"))),
@@ -1829,8 +1829,8 @@ impl GuiApp {
                         }))
                         .child(
                             div()
-                                .w(px(8.))
-                                .h(px(8.))
+                                .w(rp(8.))
+                                .h(rp(8.))
                                 .rounded_full()
                                 .flex_shrink_0()
                                 .bg(if selected { p.accent } else { p.text_secondary }),
@@ -1838,8 +1838,8 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
-                                .text_size(gpui::rems(1.0))
+                                .min_w(rp(0.))
+                                .text_size(p.text(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_primary)
                                 .whitespace_nowrap()
@@ -1941,7 +1941,7 @@ impl GuiApp {
                             .justify_center()
                             .w_full()
                             .min_h(gpui::rems(56.0 / 13.0))
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(t("settings.highlights.no_rules"))),
                     );
@@ -1994,8 +1994,8 @@ impl GuiApp {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(px(0.))
-                                    .text_size(gpui::rems(1.0))
+                                    .min_w(rp(0.))
+                                    .text_size(p.text(13.0))
                                     .text_color(if rule_enabled {
                                         p.text_primary
                                     } else {
@@ -2213,7 +2213,7 @@ impl GuiApp {
                             .pr(gpui::rems(2.0 / 13.0))
                             .child(
                                 div()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(p.text_secondary)
                                     .child(SharedString::from(t("settings.highlights.enabled"))),
                             )
@@ -2343,13 +2343,13 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .flex()
                                 .items_center()
                                 .gap(gpui::rems(6.0 / 13.0))
                                 .child(
                                     div()
-                                        .text_size(gpui::rems(1.0))
+                                        .text_size(p.text(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text_primary)
                                         .whitespace_nowrap()
@@ -2359,7 +2359,7 @@ impl GuiApp {
                                 )
                                 .children((*is_default).then(|| {
                                     div()
-                                        .text_size(gpui::rems(13.0 / 13.0))
+                                        .text_size(p.text(13.0))
                                         .text_color(p.warning)
                                         .child(SharedString::from("★"))
                                 })),
@@ -2458,7 +2458,7 @@ impl GuiApp {
                             .justify_center()
                             .w_full()
                             .min_h(gpui::rems(56.0 / 13.0))
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(t("settings.quick_commands.no_commands"))),
                     );
@@ -2477,11 +2477,11 @@ impl GuiApp {
                                     .flex()
                                     .flex_col()
                                     .flex_1()
-                                    .min_w(px(0.))
+                                    .min_w(rp(0.))
                                     .gap(gpui::rems(1.0 / 13.0))
                                     .child(
                                         div()
-                                            .text_size(gpui::rems(1.0))
+                                            .text_size(p.text(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(p.text_primary)
                                             .whitespace_nowrap()
@@ -2492,7 +2492,7 @@ impl GuiApp {
                                     .child(
                                         div()
                                             .font_family(mono_font())
-                                            .text_size(gpui::rems(12.0 / 13.0))
+                                            .text_size(p.text(12.0))
                                             .text_color(p.text_muted)
                                             .whitespace_nowrap()
                                             .overflow_hidden()
@@ -3149,7 +3149,7 @@ impl GuiApp {
             let content = div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(rp(4.))
                 .child(panel_line(p, t("settings.highlights.field.id"), None, id))
                 .child(panel_line(p, t("settings.highlights.field.name"), None, name))
                 .child(panel_line(p, t("settings.highlights.field.pattern"), None, pat))
@@ -3182,16 +3182,16 @@ impl GuiApp {
                 }))
                 .child(panel_line(p, t("settings.highlights.field.priority"), None, pri))
                 .child(panel_line(p, t("settings.highlights.field.fg"), None, {
-                    div().flex().items_center().gap(px(8.)).child(swatch_box(p, &d.fg)).child(fg)
+                    div().flex().items_center().gap(rp(8.)).child(swatch_box(p, &d.fg)).child(fg)
                 }))
                 .child(panel_line(p, t("settings.highlights.field.bg"), None, {
-                    div().flex().items_center().gap(px(8.)).child(swatch_box(p, &d.bg)).child(bg)
+                    div().flex().items_center().gap(rp(8.)).child(swatch_box(p, &d.bg)).child(bg)
                 }))
                 .child(panel_line(
                     p,
                     t("settings.highlights.field.style"),
                     None,
-                    div().flex().items_center().gap(px(12.)).children([
+                    div().flex().items_center().gap(rp(12.)).children([
                         toggle_switch("hl-d-bold", p, bold, cx, |this, cx| {
                             if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
                                 d.bold = !d.bold;
@@ -3214,7 +3214,7 @@ impl GuiApp {
                 ))
                 .children(error.map(|msg| {
                     div()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .text_color(p.danger)
                         .child(SharedString::from(msg))
                         .into_any_element()
@@ -3234,12 +3234,12 @@ impl GuiApp {
             let content = div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(rp(4.))
                 .child(panel_line(p, t("settings.quick_commands.field.id"), None, id))
                 .child(panel_line(p, t("settings.quick_commands.field.name"), None, name))
                 .child(panel_line(p, t("settings.quick_commands.field.command"), None, command))
                 .children(error.map(|msg| {
-                    div().text_size(px(13.)).text_color(p.danger)
+                    div().text_size(p.text(13.)).text_color(p.danger)
                         .child(SharedString::from(msg)).into_any_element()
                 }))
                 .into_any_element();
@@ -3265,26 +3265,26 @@ impl GuiApp {
             .child(
                 div()
                     .id("config-panel-dialog")
-                    .w(px(500.))
-                    .max_h(px(680.))
+                    .w(rp(500.))
+                    .max_h(rp(680.))
                     .overflow_y_scroll()
-                    .rounded(px(RADIUS_LG))
+                    .rounded(rp(RADIUS_LG))
                     .bg(p.bg_elevated)
                     .border_1()
                     .border_color(p.border_strong)
-                    .p(px(20.))
+                    .p(rp(20.))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
+                    .gap(rp(10.))
+                    .child(div().text_size(p.text(16.)).font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text_primary).child(SharedString::from(title)))
                     .child(content)
                     .child(
                         div()
                             .flex()
                             .justify_end()
-                            .gap(px(8.))
-                            .mt(px(8.))
+                            .gap(rp(8.))
+                            .mt(rp(8.))
                             .child(secondary_button(p, "config-dialog-cancel", t("common.cancel"), Some("close"), cx, move |this, _window, cx| {
                                 cancel(this, cx);
                             }))
@@ -3342,7 +3342,7 @@ impl GuiApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(rp(4.))
             .child(panel_line(p, t("settings.highlights.field.group_id"), None, id))
             .child(panel_line(p, t("settings.highlights.field.group_name"), None, name))
             .child(panel_line(
@@ -3352,7 +3352,7 @@ impl GuiApp {
                 binding_pills,
             ))
             .children(error.map(|msg| {
-                div().text_size(px(13.)).text_color(p.danger)
+                div().text_size(p.text(13.)).text_color(p.danger)
                     .child(SharedString::from(msg)).into_any_element()
             }))
             .into_any_element()

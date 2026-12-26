@@ -31,7 +31,7 @@ use super::settings_widgets::{
     ButtonOptions, ButtonVariant, DropdownItem, FormRow, IconButtonOptions, InputBoxStyle,
     TabStripItem,
 };
-use super::util::{to_gpui, Palette, RADIUS_LG, RADIUS_MD};
+use super::util::{rp, to_gpui, Palette, RADIUS_LG, RADIUS_MD};
 use super::{GuiApp, Pending};
 use crate::config_file_edit::{
     connection_kind_from_meta, describe_connection, patch_yaml_fields, profile_origin,
@@ -51,6 +51,11 @@ const MODAL_CONTROL_W: f32 = 200.0;
 const MODAL_HEADER_H: f32 = 58.0;
 const MODAL_FOOTER_H: f32 = 58.0;
 const PICKER_W: f32 = 520.0;
+
+/// Synthetic built-in row id for the Telnet template entry. It is not a real
+/// Profile in Core; clicking it opens the "New config" modal pre-selected with
+/// the Telnet template (empty host cannot be connected directly).
+pub(super) const BUILTIN_TELNET_TEMPLATE_ID: &str = "builtin-template:telnet";
 
 // ---------------------------------------------------------------------------
 // Preview enums / data
@@ -1062,7 +1067,7 @@ fn ui_tight_rows(rows: Vec<AnyElement>) -> Vec<AnyElement> {
     vec![div()
         .flex()
         .flex_col()
-        .gap(px(0.))
+        .gap(rp(0.))
         .w_full()
         .children(rows)
         .into_any_element()]
@@ -1123,10 +1128,10 @@ fn modal_icon_preview(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(36.))
-        .h(px(36.))
+        .w(rp(36.))
+        .h(rp(36.))
         .flex_shrink_0()
-        .rounded(px(RADIUS_MD))
+        .rounded(rp(RADIUS_MD))
         .bg(p.bg_canvas)
         .border_1()
         .border_color(p.border_default)
@@ -1145,17 +1150,17 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.ui_inputs_prepare(window, cx);
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let page_tab = self.connections_ui.page_tab;
 
         let title = div()
             .id("connections-title")
             .flex()
             .items_center()
-            .h(px(32.))
-            .mb(px(8.))
-            .text_size(px(24.))
-            .line_height(px(30.))
+            .h(rp(32.))
+            .mb(rp(8.))
+            .text_size(p.text(24.))
+            .line_height(p.text(30.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text_primary)
             .child(SharedString::from(t("connections_ui.page_title")));
@@ -1199,8 +1204,8 @@ impl GuiApp {
         div()
             .id("connections-page")
             .size_full()
-            .min_w(px(0.))
-            .min_h(px(0.))
+            .min_w(rp(0.))
+            .min_h(rp(0.))
             .flex()
             .flex_col()
             .bg(p.bg_canvas)
@@ -1211,7 +1216,7 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_h(px(0.))
+                    .min_h(rp(0.))
                     .px(gpui::rems(CONTENT_PADDING_X / 13.0))
                     .pt(gpui::rems(20.0 / 13.0))
                     .pb(gpui::rems(40.0 / 13.0))
@@ -1232,7 +1237,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.ui_inputs_prepare(window, cx);
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let mut layers: Vec<AnyElement> = Vec::new();
 
@@ -1273,8 +1278,8 @@ impl GuiApp {
         let target = *self.connections_ui.new_button_bounds.borrow();
         let panel = elevated_panel(p)
             .id("connections-new-menu")
-            .w(px(176.))
-            .p(px(4.))
+            .w(rp(176.))
+            .p(rp(4.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -1283,12 +1288,12 @@ impl GuiApp {
                     .aria_label(t("connections_ui.new_config"))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(RADIUS_MD))
+                    .gap(rp(8.))
+                    .h(rp(34.))
+                    .px(rp(10.))
+                    .rounded(rp(RADIUS_MD))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_primary)
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -1299,7 +1304,7 @@ impl GuiApp {
                         this.connections_ui.sync_inputs = true;
                         cx.notify();
                     }))
-                    .child(icon("plus", 13.0, p.text_secondary))
+                    .child(icon("plus", 15.0, p.text_secondary))
                     .child(SharedString::from(t("connections_ui.new_config"))),
             )
             .child(
@@ -1309,19 +1314,19 @@ impl GuiApp {
                     .aria_label(t("connections_ui.new_group"))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(RADIUS_MD))
+                    .gap(rp(8.))
+                    .h(rp(34.))
+                    .px(rp(10.))
+                    .rounded(rp(RADIUS_MD))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_primary)
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.connections_ui.new_menu_open = false;
                         this.ui_open_group_modal(None, cx);
                     }))
-                    .child(icon("plus", 13.0, p.text_secondary))
+                    .child(icon("plus", 15.0, p.text_secondary))
                     .child(SharedString::from(t("connections_ui.new_group"))),
             )
             .into_any_element();
@@ -1386,9 +1391,10 @@ impl GuiApp {
         vh: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = 400.0_f32.min((vw - 32.).max(280.));
-        let left = ((vw - width) / 2.).max(8.);
-        let top = ((vh - 190.) / 2.).max(12.);
+        let scale = self.ui_scale_factor();
+        let width = (400.0 * scale).min((vw - 32.0 * scale).max(280.0 * scale));
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - 190.0 * scale) / 2.0).max(12.0);
         let title = t_args("connections_ui.remove.title", &[("name", confirm.name.clone())]);
         let card = elevated_panel(p)
             .id("connection-delete-dialog")
@@ -1396,19 +1402,19 @@ impl GuiApp {
             .left(px(left))
             .top(px(top))
             .w(px(width))
-            .gap(px(14.))
-            .p(px(22.))
+            .gap(rp(14.))
+            .p(rp(22.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(p.text(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(title)),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(t("connections_ui.remove.hint"))),
             )
@@ -1417,7 +1423,7 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(10.))
+                    .gap(rp(10.))
                     .child(secondary_button(
                         p,
                         "connection-delete-cancel",
@@ -1458,9 +1464,10 @@ impl GuiApp {
         vh: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = 440.0_f32.min((vw - 32.).max(300.));
-        let left = ((vw - width) / 2.).max(8.);
-        let top = ((vh - 220.) / 2.).max(12.);
+        let scale = self.ui_scale_factor();
+        let width = (440.0 * scale).min((vw - 32.0 * scale).max(300.0 * scale));
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - 220.0 * scale) / 2.0).max(12.0);
         let title = t_args(
             "connections_ui.remove.group_title",
             &[("name", confirm.name.clone())],
@@ -1468,24 +1475,24 @@ impl GuiApp {
         let mut body = div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(rp(10.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(p.text(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(title)),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(t("connections_ui.remove.group_hint"))),
             );
         if confirm.has_profiles {
             body = body.child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(t("connections_ui.remove.group_nonempty"))),
             );
@@ -1495,8 +1502,8 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(10.))
-            .mt(px(4.))
+            .gap(rp(10.))
+            .mt(rp(4.))
             .child(if has_profiles {
                 primary_button(
                     p,
@@ -1537,8 +1544,8 @@ impl GuiApp {
             .left(px(left))
             .top(px(top))
             .w(px(width))
-            .gap(px(14.))
-            .p(px(22.))
+            .gap(rp(14.))
+            .p(rp(22.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(body)
             .child(actions);
@@ -2052,7 +2059,7 @@ fn modal_field(p: &Palette, label: impl Into<String>, control: impl IntoElement)
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(rp(4.))
         .w_full()
         .child(field_label(label, p))
         .child(control)
@@ -2124,7 +2131,7 @@ impl GuiApp {
             })
             .collect();
         div()
-            .mb(px(14.))
+            .mb(rp(14.))
             .child(tab_strip(p, items, cx))
             .into_any_element()
     }
@@ -2167,12 +2174,12 @@ impl GuiApp {
         let icon_input = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(rp(6.))
             .w_full()
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .child(self.ui_text_input(p, "modal.icon", 36., false)),
             )
             .child(modal_icon_preview(&modal.icon, modal.kind, theme, p));
@@ -2181,39 +2188,39 @@ impl GuiApp {
         let color_field = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(rp(8.))
             .w_full()
             .child(field_label(t("connections_ui.modal.color"), p))
             .child(div().flex_1())
             .child(
                 div()
-                    .w(px(110.))
+                    .w(rp(110.))
                     .child(self.ui_text_input(p, "modal.color", 36., true)),
             );
         let color_field = div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(rp(4.))
             .w_full()
             .child(color_field);
 
         let disable_row = div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(rp(10.))
             .w_full()
-            .min_h(px(46.))
+            .min_h(rp(46.))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(rp(2.))
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .child(
                         div()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
+                            .text_size(p.text(14.))
+                            .line_height(p.text(20.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t(
@@ -2222,8 +2229,8 @@ impl GuiApp {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .line_height(px(18.))
+                            .text_size(p.text(13.))
+                            .line_height(p.text(18.))
                             .text_color(p.text_muted)
                             .child(SharedString::from(t(
                                 "connections_ui.modal.disable_dynamic_title_desc",
@@ -2260,20 +2267,20 @@ impl GuiApp {
         let mut session_row = div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(rp(10.))
             .w_full()
-            .min_h(px(50.))
+            .min_h(rp(50.))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(rp(2.))
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .child(
                         div()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
+                            .text_size(p.text(14.))
+                            .line_height(p.text(20.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("connections_ui.modal.session_end"))),
@@ -2284,28 +2291,28 @@ impl GuiApp {
             session_row = div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(rp(10.))
                 .w_full()
-                .min_h(px(54.))
+                .min_h(rp(54.))
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap(rp(2.))
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(rp(0.))
                         .child(
                             div()
-                                .text_size(px(14.))
-                                .line_height(px(20.))
+                                .text_size(p.text(14.))
+                                .line_height(p.text(20.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(t("connections_ui.modal.session_end"))),
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
-                                .line_height(px(18.))
+                                .text_size(p.text(13.))
+                                .line_height(p.text(18.))
                                 .text_color(p.text_muted)
                                 .child(SharedString::from(desc)),
                         ),
@@ -2326,12 +2333,12 @@ impl GuiApp {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(10.))
+                .gap(rp(10.))
                 .w_full()
-                .min_h(px(40.))
+                .min_h(rp(40.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(p.text(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t("connections_ui.modal.clear_terminal"))),
@@ -2354,12 +2361,12 @@ impl GuiApp {
 
         div()
             .id("connection-modal-base")
-            .w(px(MODAL_LEFT_W))
+            .w(rp(MODAL_LEFT_W))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .min_h(px(0.))
+            .gap(rp(12.))
+            .min_h(rp(0.))
             .overflow_y_scroll()
             .child(name_field)
             .child(group_field)
@@ -2380,22 +2387,23 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme.clone();
-        let width = MODAL_W.min((vw - 32.).max(340.));
-        let height = (vh - 48.).clamp(420., 720.);
-        let left = ((vw - width) / 2.).max(8.);
-        let top = ((vh - height) / 2.).max(12.);
+        let scale = self.ui_scale_factor();
+        let width = (MODAL_W * scale).min((vw - 32.0 * scale).max(340.0 * scale));
+        let height = (vh - 48.0 * scale).clamp(420.0 * scale, 720.0 * scale);
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - height) / 2.0).max(12.0);
         let title = modal.title();
 
         let header = div()
             .flex()
             .items_center()
-            .h(px(MODAL_HEADER_H))
-            .px(px(MODAL_PAD_X))
+            .h(rp(MODAL_HEADER_H))
+            .px(rp(MODAL_PAD_X))
             .flex_shrink_0()
             .child(
                 div()
-                    .text_size(px(20.))
-                    .line_height(px(28.))
+                    .text_size(p.text(20.))
+                    .line_height(p.text(28.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(title)),
@@ -2405,8 +2413,8 @@ impl GuiApp {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.));
+            .min_w(rp(0.))
+            .min_h(rp(0.));
         right_col = right_col.child(self.ui_modal_tabs(modal, p, cx));
         let rows = self.ui_modal_content(modal, &theme, p, cx);
         right_col = right_col.child(
@@ -2414,11 +2422,11 @@ impl GuiApp {
                 .id("connection-modal-tab-content")
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(rp(12.))
                 .flex_1()
-                .min_h(px(0.))
+                .min_h(rp(0.))
                 .overflow_y_scroll()
-                .pb(px(6.))
+                .pb(rp(6.))
                 .children(rows),
         );
 
@@ -2426,11 +2434,11 @@ impl GuiApp {
             .id("connection-modal-body")
             .flex()
             .flex_1()
-            .min_h(px(0.))
-            .gap(px(MODAL_GAP))
-            .px(px(MODAL_PAD_X))
-            .pt(px(6.))
-            .pb(px(6.));
+            .min_h(rp(0.))
+            .gap(rp(MODAL_GAP))
+            .px(rp(MODAL_PAD_X))
+            .pt(rp(6.))
+            .pb(rp(6.));
         if !modal.defaults_mode {
             body = body.child(self.ui_modal_left_column(modal, &theme, p, cx));
         }
@@ -2446,11 +2454,11 @@ impl GuiApp {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(MODAL_PAD_X))
-                .pb(px(8.))
+                .gap(rp(8.))
+                .px(rp(MODAL_PAD_X))
+                .pb(rp(8.))
                 .flex_shrink_0()
-                .text_size(px(13.))
+                .text_size(p.text(13.))
                 .text_color(p.danger)
                 .child(icon("alert", 15.0, p.danger))
                 .child(SharedString::from(message))
@@ -2459,9 +2467,9 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(10.))
-            .h(px(MODAL_FOOTER_H))
-            .px(px(MODAL_PAD_X))
+            .gap(rp(10.))
+            .h(rp(MODAL_FOOTER_H))
+            .px(rp(MODAL_PAD_X))
             .flex_shrink_0()
             .child(primary_button(
                 p,
@@ -2526,10 +2534,11 @@ impl GuiApp {
         vh: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = MODAL_W.min((vw - 32.).max(340.));
-        let height = (vh - 48.).clamp(420., 620.);
-        let left = ((vw - width) / 2.).max(8.);
-        let top = ((vh - height) / 2.).max(12.);
+        let scale = self.ui_scale_factor();
+        let width = (MODAL_W * scale).min((vw - 32.0 * scale).max(340.0 * scale));
+        let height = (vh - 48.0 * scale).clamp(420.0 * scale, 620.0 * scale);
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - height) / 2.0).max(12.0);
         let title = if group.name.trim().is_empty() {
             t("connections_ui.group.new_title")
         } else {
@@ -2539,13 +2548,13 @@ impl GuiApp {
         let header = div()
             .flex()
             .items_center()
-            .h(px(MODAL_HEADER_H))
-            .px(px(MODAL_PAD_X))
+            .h(rp(MODAL_HEADER_H))
+            .px(rp(MODAL_PAD_X))
             .flex_shrink_0()
             .child(
                 div()
-                    .text_size(px(20.))
-                    .line_height(px(28.))
+                    .text_size(p.text(20.))
+                    .line_height(p.text(28.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(title)),
@@ -2588,12 +2597,12 @@ impl GuiApp {
         let icon_input = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(rp(6.))
             .w_full()
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .child(self.ui_text_input(p, "group.icon", 36., false)),
             )
             .child(
@@ -2601,10 +2610,10 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(36.))
-                    .h(px(36.))
+                    .w(rp(36.))
+                    .h(rp(36.))
                     .flex_shrink_0()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(rp(RADIUS_MD))
                     .bg(p.bg_canvas)
                     .border_1()
                     .border_color(p.border_default)
@@ -2615,14 +2624,14 @@ impl GuiApp {
         let color_input = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(rp(6.))
             .w_full()
             .child(
                 div()
-                    .w(px(38.))
-                    .h(px(36.))
+                    .w(rp(38.))
+                    .h(rp(36.))
                     .flex_shrink_0()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(rp(RADIUS_MD))
                     .bg(color_swatch)
                     .border_1()
                     .border_color(p.border_default),
@@ -2630,19 +2639,19 @@ impl GuiApp {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .child(self.ui_text_input(p, "group.color", 36., true)),
             );
         let color_field = modal_field(p, t("connections_ui.group.color"), color_input);
 
         let left_col = div()
             .id("group-modal-left")
-            .w(px(MODAL_LEFT_W))
+            .w(rp(MODAL_LEFT_W))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .min_h(px(0.))
+            .gap(rp(12.))
+            .min_h(rp(0.))
             .overflow_y_scroll()
             .child(name_field)
             .child(parent_field)
@@ -2677,9 +2686,9 @@ impl GuiApp {
                     .items_center()
                     .justify_between()
                     .w_full()
-                    .h(px(40.))
-                    .px(px(14.))
-                    .rounded(px(RADIUS_MD))
+                    .h(rp(40.))
+                    .px(rp(14.))
+                    .rounded(rp(RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -2697,7 +2706,7 @@ impl GuiApp {
                     }))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(p.text(14.))
                             .text_color(p.text_primary)
                             .child(SharedString::from(label)),
                     )
@@ -2711,7 +2720,7 @@ impl GuiApp {
                         IconButtonOptions {
                             width: 24.0,
                             height: 24.0,
-                            icon_size: 13.0,
+                            icon_size: 14.0,
                             tooltip: Some(t("connections_ui.restore_defaults")),
                             aria_label: Some(t("connections_ui.restore_defaults")),
                             group_hover: Some(group_name),
@@ -2747,29 +2756,29 @@ impl GuiApp {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
+            .min_w(rp(0.))
+            .min_h(rp(0.))
             .overflow_y_scroll()
             .child(
                 div()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_size(p.text(14.))
+                    .line_height(p.text(20.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(t("connections_ui.group.defaults_title"))),
             )
             .child(
                 div()
-                    .mt(px(2.))
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .mt(rp(2.))
+                    .text_size(p.text(13.))
+                    .line_height(p.text(18.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("connections_ui.group.defaults_desc"))),
             )
             .child(if group.is_new {
                 div()
-                    .mt(px(12.))
-                    .text_size(px(13.))
+                    .mt(rp(12.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("connections_ui.group.save_first")))
                     .into_any_element()
@@ -2778,9 +2787,9 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .mt(px(12.))
-                    .py(px(4.))
-                    .rounded(px(RADIUS_LG))
+                    .mt(rp(12.))
+                    .py(rp(4.))
+                    .rounded(rp(RADIUS_LG))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -2793,11 +2802,11 @@ impl GuiApp {
             .id("group-modal-body")
             .flex()
             .flex_1()
-            .min_h(px(0.))
-            .gap(px(MODAL_GAP))
-            .px(px(MODAL_PAD_X))
-            .pt(px(6.))
-            .pb(px(6.))
+            .min_h(rp(0.))
+            .gap(rp(MODAL_GAP))
+            .px(rp(MODAL_PAD_X))
+            .pt(rp(6.))
+            .pb(rp(6.))
             .child(left_col)
             .child(right_col);
 
@@ -2805,9 +2814,9 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(10.))
-            .h(px(MODAL_FOOTER_H))
-            .px(px(MODAL_PAD_X))
+            .gap(rp(10.))
+            .h(rp(MODAL_FOOTER_H))
+            .px(rp(MODAL_PAD_X))
             .flex_shrink_0()
             .child(primary_button(
                 p,
@@ -3510,6 +3519,22 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Open the "New config" modal from the built-in Telnet template entry
+    /// (Connections page row or profile selector row). The host stays empty so
+    /// the user must fill it in; port defaults to 23.
+    pub(super) fn open_builtin_telnet_template(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_section(super::settings::SettingsPage::Connections, window, cx);
+        self.connections_ui.page_tab = UiPageTab::Configs;
+        self.connections_ui.filter.clear();
+        self.connections_ui.picker_open = false;
+        self.connections_ui.new_menu_open = false;
+        self.ui_open_template(UiKind::Telnet, cx);
+    }
+
     fn ui_open_template(&mut self, kind: UiKind, cx: &mut Context<Self>) {
         let template = crate::profile_templates::new_connection_template(
             "new-config",
@@ -3520,6 +3545,7 @@ impl GuiApp {
         modal.original_content.clear();
         // The bundled templates carry commented sample values; start a new
         // config modal with empty endpoints so placeholders guide the user.
+        // Telnet keeps the conventional port 23 pre-filled.
         match kind {
             UiKind::Ssh => {
                 modal.host.clear();
@@ -3532,7 +3558,7 @@ impl GuiApp {
             }
             UiKind::Telnet => {
                 modal.host.clear();
-                modal.port.clear();
+                modal.port = "23".to_string();
             }
             UiKind::Wsl => {
                 modal.wsl_distro.clear();
@@ -5399,6 +5425,9 @@ struct UiProfileRender {
     hidden: bool,
     error_count: usize,
     warning_count: usize,
+    /// Some(kind) for synthetic template rows (built-in Telnet entry): clicking
+    /// opens the New config modal instead of connecting/editing a Profile.
+    template_kind: Option<UiKind>,
 }
 
 #[derive(Clone)]
@@ -5508,7 +5537,39 @@ impl GuiApp {
                 hidden: blacklist.contains(&summary.id),
                 error_count: summary.diagnostic_error_count,
                 warning_count: summary.diagnostic_warning_count,
+                template_kind: None,
             });
+        }
+        // Built-in Telnet template entry: a visible, read-only row in the
+        // built-in group. It is synthetic (not a Core Profile) because
+        // connection.host is required; clicking it opens the New config modal
+        // with the Telnet template (host empty, port 23) pre-selected.
+        let telnet_name = t("connections_ui.tpl_telnet");
+        let telnet_desc = t("connections_ui.telnet_template_desc");
+        let mut telnet_haystack = format!(
+            "{telnet_name} {telnet_desc} {BUILTIN_TELNET_TEMPLATE_ID} telnet"
+        )
+        .to_ascii_lowercase();
+        for kw in ConnectionKind::Telnet.filter_keywords() {
+            telnet_haystack.push(' ');
+            telnet_haystack.push_str(kw);
+        }
+        if query.is_empty() || telnet_haystack.contains(&query) {
+            buckets
+                .entry("builtin".to_string())
+                .or_default()
+                .push(UiProfileRender {
+                    id: BUILTIN_TELNET_TEMPLATE_ID.to_string(),
+                    name: telnet_name,
+                    description: telnet_desc,
+                    icon: ShellIconKind::Telnet,
+                    badge: Some(UiBadge::Telnet),
+                    read_only: true,
+                    hidden: false,
+                    error_count: 0,
+                    warning_count: 0,
+                    template_kind: Some(UiKind::Telnet),
+                });
         }
         for list in buckets.values_mut() {
             list.sort_by(|a, b| {
@@ -5612,16 +5673,16 @@ impl GuiApp {
         let default_row = div()
             .flex()
             .items_center()
-            .gap(px(20.))
+            .gap(rp(20.))
             .w_full()
-            .h(px(34.))
-            .mt(px(12.))
-            .mb(px(12.))
+            .h(rp(34.))
+            .mt(rp(12.))
+            .mb(rp(12.))
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
-                    .text_size(px(14.))
+                    .min_w(rp(0.))
+                    .text_size(p.text(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(t("connections_ui.default_profile"))),
@@ -5631,7 +5692,7 @@ impl GuiApp {
         let filter_entity = self.ui_input("page.filter");
         let search = div()
             .flex_1()
-            .min_w(px(0.))
+            .min_w(rp(0.))
             .child(search_input_box_with_id(
                 p,
                 "connections-filter-box",
@@ -5670,9 +5731,9 @@ impl GuiApp {
         let filter_row = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(rp(12.))
             .w_full()
-            .mb(px(12.))
+            .mb(rp(12.))
             .child(search)
             .child(new_wrap);
 
@@ -5697,19 +5758,19 @@ impl GuiApp {
                 .id("connections-list")
                 .flex()
                 .flex_1()
-                .min_h(px(160.))
+                .min_h(rp(160.))
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(8.))
-                .rounded(px(RADIUS_LG))
+                .gap(rp(8.))
+                .rounded(rp(RADIUS_LG))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
                 .child(icon("terminal", 26.0, p.text_muted))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .text_color(p.text_muted)
                         .child(SharedString::from(if self.connections_ui.filter.trim().is_empty() {
                             t("connections.empty")
@@ -5724,14 +5785,14 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_h(px(0.))
+                .min_h(rp(0.))
                 .w_full()
-                .rounded(px(RADIUS_LG))
+                .rounded(rp(RADIUS_LG))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
                 .overflow_y_scroll()
-                .py(px(6.))
+                .py(rp(6.))
                 .children(list_children)
                 .into_any_element()
         };
@@ -5740,7 +5801,7 @@ impl GuiApp {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h(px(0.))
+            .min_h(rp(0.))
             .w_full()
             .child(default_row)
             .child(filter_row)
@@ -5765,12 +5826,12 @@ impl GuiApp {
             .aria_label(group.name.clone())
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(rp(8.))
             .w_full()
-            .h(px(LIST_GROUP_H))
-            .pl(px(indent))
-            .pr(px(10.))
-            .rounded(px(RADIUS_MD))
+            .h(rp(LIST_GROUP_H))
+            .pl(rp(indent))
+            .pr(rp(10.))
+            .rounded(rp(RADIUS_MD))
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -5786,8 +5847,8 @@ impl GuiApp {
             ))
             .child(
                 div()
-                    .text_size(px(14.))
-                    .line_height(px(18.))
+                    .text_size(p.text(14.))
+                    .line_height(p.text(18.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(group.name.clone())),
@@ -5876,16 +5937,23 @@ impl GuiApp {
             .aria_label(name.clone())
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(rp(10.))
             .w_full()
-            .h(px(LIST_ROW_H))
+            .h(rp(LIST_ROW_H))
             .flex_shrink_0()
-            .pl(px(30.0 + depth * 18.0))
-            .pr(px(10.))
-            .rounded(px(RADIUS_MD))
+            .pl(rp(30.0 + depth * 18.0))
+            .pr(rp(10.))
+            .rounded(rp(RADIUS_MD))
             .opacity(if profile.hidden { 0.55 } else { 1.0 })
             .hover(|s| s.bg(p.bg_hover));
-        if !profile.read_only {
+        let template_kind = profile.template_kind;
+        if let Some(kind) = template_kind {
+            row = row.cursor_pointer().on_click(cx.listener(
+                move |this, _: &ClickEvent, _window, cx| {
+                    this.ui_open_template(kind, cx);
+                },
+            ));
+        } else if !profile.read_only {
             let edit_id = id.clone();
             row = row.cursor_pointer().on_click(cx.listener(
                 move |this, _: &ClickEvent, _window, cx| {
@@ -5899,18 +5967,18 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(20.))
-                    .h(px(20.))
+                    .w(rp(20.))
+                    .h(rp(20.))
                     .flex_shrink_0()
                     .child(shell_badge(profile.icon, 20.0, Some(&theme), None, None)),
             )
             .child(
                 div()
                     .flex_shrink_0()
-                    .max_w(px(320.))
+                    .max_w(rp(320.))
                     .truncate()
-                    .text_size(px(14.))
-                    .line_height(px(18.))
+                    .text_size(p.text(14.))
+                    .line_height(p.text(18.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(name.clone())),
@@ -5918,21 +5986,25 @@ impl GuiApp {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(profile.description.clone())),
             );
-        let mut actions = div().flex().items_center().gap(px(2.)).flex_shrink_0();
+        let mut actions = div().flex().items_center().gap(rp(2.)).flex_shrink_0();
         let play_id = id.clone();
-        let launch_label = t("connections_ui.launch");
+        let launch_label = if template_kind.is_some() {
+            t("connections_ui.new_config")
+        } else {
+            t("connections_ui.launch")
+        };
         actions = actions.child(icon_button(
             p,
             SharedString::from(format!("conn-play-{}", profile.id)),
             "play",
             IconButtonOptions {
-                icon_size: 13.0,
+                icon_size: 14.0,
                 tooltip: Some(launch_label.clone()),
                 aria_label: Some(launch_label),
                 group_hover: Some("conn-row"),
@@ -5941,7 +6013,11 @@ impl GuiApp {
             cx,
             move |this, _window, cx| {
                 cx.stop_propagation();
-                this.open_session_for_profile(&play_id.clone(), cx);
+                if let Some(kind) = template_kind {
+                    this.ui_open_template(kind, cx);
+                } else {
+                    this.open_session_for_profile(&play_id.clone(), cx);
+                }
             },
         ));
         let dup_id = id.clone();
@@ -5951,7 +6027,7 @@ impl GuiApp {
             SharedString::from(format!("conn-dup-{}", profile.id)),
             "copy",
             IconButtonOptions {
-                icon_size: 13.0,
+                icon_size: 14.0,
                 tooltip: Some(dup_label.clone()),
                 aria_label: Some(dup_label),
                 group_hover: Some("conn-row"),
@@ -5960,31 +6036,37 @@ impl GuiApp {
             cx,
             move |this, _window, cx| {
                 cx.stop_propagation();
-                this.ui_open_duplicate_profile(&dup_id.clone(), cx);
+                if let Some(kind) = template_kind {
+                    this.ui_open_template(kind, cx);
+                } else {
+                    this.ui_open_duplicate_profile(&dup_id.clone(), cx);
+                }
             },
         ));
-        let eye_id = id.clone();
-        let eye_label = if profile.hidden {
-            t("connections_ui.show")
-        } else {
-            t("connections_ui.hide")
-        };
-        actions = actions.child(icon_button(
-            p,
-            SharedString::from(format!("conn-eye-{}", profile.id)),
-            if profile.hidden { "eye" } else { "eye-slash" },
-            IconButtonOptions {
-                tooltip: Some(eye_label.clone()),
-                aria_label: Some(eye_label),
-                group_hover: Some("conn-row"),
-                ..Default::default()
-            },
-            cx,
-            move |this, _window, cx| {
-                cx.stop_propagation();
-                this.ui_toggle_blacklist(&eye_id.clone(), cx);
-            },
-        ));
+        if template_kind.is_none() {
+            let eye_id = id.clone();
+            let eye_label = if profile.hidden {
+                t("connections_ui.show")
+            } else {
+                t("connections_ui.hide")
+            };
+            actions = actions.child(icon_button(
+                p,
+                SharedString::from(format!("conn-eye-{}", profile.id)),
+                if profile.hidden { "eye" } else { "eye-slash" },
+                IconButtonOptions {
+                    tooltip: Some(eye_label.clone()),
+                    aria_label: Some(eye_label),
+                    group_hover: Some("conn-row"),
+                    ..Default::default()
+                },
+                cx,
+                move |this, _window, cx| {
+                    cx.stop_propagation();
+                    this.ui_toggle_blacklist(&eye_id.clone(), cx);
+                },
+            ));
+        }
         if !profile.read_only {
             let del_id = id.clone();
             let del_name = name.clone();
@@ -5994,7 +6076,7 @@ impl GuiApp {
                 SharedString::from(format!("conn-del-{}", profile.id)),
                 "trash",
                 IconButtonOptions {
-                    icon_size: 13.0,
+                    icon_size: 14.0,
                     tooltip: Some(del_label.clone()),
                     aria_label: Some(del_label),
                     group_hover: Some("conn-row"),
@@ -6019,13 +6101,13 @@ impl GuiApp {
         if let Some(profile_badge) = profile.badge {
             row = row.child(match profile_badge {
                 UiBadge::Ssh => {
-                    badge(t("connections_ui.badge_ssh"), p.bg_active, p.text_primary)
+                    badge(t("connections_ui.badge_ssh"), p.bg_active, p.text_primary, p)
                 }
                 UiBadge::Serial => {
-                    badge(t("connections_ui.badge_serial"), p.success, p.text_inverse)
+                    badge(t("connections_ui.badge_serial"), p.success, p.text_inverse, p)
                 }
                 UiBadge::Telnet => {
-                    badge(t("connections_ui.badge_telnet"), p.info, p.text_inverse)
+                    badge(t("connections_ui.badge_telnet"), p.info, p.text_inverse, p)
                 }
             });
         }
@@ -6038,7 +6120,7 @@ impl GuiApp {
         let row_recent = FormRow::new(t("connections_ui.advanced_recent"))
             .description(t("connections_ui.advanced_recent_desc"))
             .width(MODAL_CONTROL_W)
-            .control(div().w(px(MODAL_CONTROL_W)).child(recent_input))
+            .control(div().w(rp(MODAL_CONTROL_W)).child(recent_input))
             .render(p);
 
         let show_builtin = global.show_builtin;
@@ -6109,20 +6191,20 @@ impl GuiApp {
         let defaults_header = div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(rp(2.))
             .w_full()
-            .mt(px(12.))
-            .mb(px(12.))
+            .mt(rp(12.))
+            .mb(rp(12.))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(p.text(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_primary)
                     .child(SharedString::from(t("connections_ui.defaults_title"))),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("connections_ui.defaults_desc"))),
             );
@@ -6178,9 +6260,9 @@ impl GuiApp {
                     .items_center()
                     .justify_between()
                     .w_full()
-                    .h(px(42.))
-                    .px(px(14.))
-                    .rounded(px(RADIUS_MD))
+                    .h(rp(42.))
+                    .px(rp(14.))
+                    .rounded(rp(RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -6189,7 +6271,7 @@ impl GuiApp {
                     }))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(p.text(14.))
                             .text_color(p.text_primary)
                             .child(SharedString::from(label)),
                     )
@@ -6201,8 +6283,8 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .py(px(4.))
-            .rounded(px(RADIUS_LG))
+            .py(rp(4.))
+            .rounded(rp(RADIUS_LG))
             .bg(p.bg_surface)
             .border_1()
             .border_color(p.border_subtle)
@@ -6213,9 +6295,9 @@ impl GuiApp {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h(px(0.))
+            .min_h(rp(0.))
             .w_full()
-            .pt(px(4.))
+            .pt(rp(4.))
             .overflow_y_scroll()
             .child(row_recent)
             .child(row_builtin)
@@ -6223,7 +6305,7 @@ impl GuiApp {
             .child(row_quick)
             .child(defaults_header)
             .child(defaults_list)
-            .child(div().h(px(24.)))
+            .child(div().h(rp(24.)))
             .into_any_element()
     }
 
@@ -6239,10 +6321,11 @@ impl GuiApp {
             .connections_ui
             .picker_selected
             .min(entries.len().saturating_sub(1));
-        let width = PICKER_W.min((vw - 32.).max(320.));
-        let height = (vh - 48.).clamp(360., 760.);
-        let left = ((vw - width) / 2.).max(8.);
-        let top = ((vh - height) / 2.).max(12.);
+        let scale = self.ui_scale_factor();
+        let width = (PICKER_W * scale).min((vw - 32.0 * scale).max(320.0 * scale));
+        let height = (vh - 48.0 * scale).clamp(360.0 * scale, 760.0 * scale);
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - height) / 2.0).max(12.0);
         let theme = self.theme.clone();
         let search_input = self.ui_input("picker.search");
         let search = input_box_styled(
@@ -6268,10 +6351,10 @@ impl GuiApp {
                 };
                 list_children.push(
                     div()
-                        .px(px(16.))
-                        .pt(px(12.))
-                        .pb(px(8.))
-                        .text_size(px(13.))
+                        .px(rp(16.))
+                        .pt(rp(12.))
+                        .pb(rp(8.))
+                        .text_size(p.text(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t(header_key)))
@@ -6297,11 +6380,11 @@ impl GuiApp {
                 .aria_selected(is_selected)
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(rp(8.))
                 .w_full()
-                .h(px(34.))
-                .px(px(10.))
-                .rounded(px(RADIUS_MD))
+                .h(rp(34.))
+                .px(rp(10.))
+                .rounded(rp(RADIUS_MD))
                 .cursor_pointer()
                 .bg(if is_selected { p.accent } else { p.bg_elevated })
                 .hover(move |s| {
@@ -6325,9 +6408,9 @@ impl GuiApp {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .max_w(px(310.))
+                        .max_w(rp(310.))
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(text_color)
                         .child(SharedString::from(entry.title.clone())),
@@ -6336,9 +6419,9 @@ impl GuiApp {
                 row = row.child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(rp(0.))
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .text_color(desc_color)
                         .child(SharedString::from(entry.description.clone())),
                 );
@@ -6352,16 +6435,19 @@ impl GuiApp {
                             t("connections_ui.badge_ssh"),
                             p.bg_active,
                             p.text_primary,
+                            p,
                         ),
                         UiBadge::Serial => badge(
                             t("connections_ui.badge_serial"),
                             p.success,
                             p.text_inverse,
+                            p,
                         ),
                         UiBadge::Telnet => badge(
                             t("connections_ui.badge_telnet"),
                             p.info,
                             p.text_inverse,
+                            p,
                         ),
                     });
                 }
@@ -6377,8 +6463,8 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .h(px(120.))
-                    .text_size(px(13.))
+                    .h(rp(120.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("picker.no_matching")))
                     .into_any_element(),
@@ -6402,10 +6488,10 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_h(px(0.))
+                    .min_h(rp(0.))
                     .overflow_y_scroll()
-                    .px(px(8.))
-                    .pb(px(8.))
+                    .px(rp(8.))
+                    .pb(rp(8.))
                     .children(list_children),
             );
 
@@ -6449,23 +6535,23 @@ impl GuiApp {
             div()
                 .flex()
                 .items_start()
-                .gap(px(8.))
+                .gap(rp(8.))
                 .w_full()
                 .child(
                     div()
-                        .w(px(104.))
+                        .w(rp(104.))
                         .flex_shrink_0()
                         .child(connection_field),
                 )
                 .child(
-                    div().flex_1().min_w(px(0.)).child(modal_field(
+                    div().flex_1().min_w(rp(0.)).child(modal_field(
                         p,
                         t("connections_ui.ssh_options.host"),
                         self.ui_text_input(p, "modal.host", 36., false),
                     )),
                 )
                 .child(
-                    div().w(px(110.)).flex_shrink_0().child(modal_field(
+                    div().w(rp(110.)).flex_shrink_0().child(modal_field(
                         p,
                         t("connections_ui.ssh_options.port"),
                         self.ui_text_input(p, "modal.port", 36., false),
@@ -6543,8 +6629,8 @@ impl GuiApp {
             .flex()
             .items_center()
             .w_full()
-            .h(px(50.))
-            .rounded(px(RADIUS_MD))
+            .h(rp(50.))
+            .rounded(rp(RADIUS_MD))
             .border_1()
             .border_color(p.border_subtle)
             .overflow_hidden();
@@ -6559,7 +6645,7 @@ impl GuiApp {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(4.))
+                .gap(rp(4.))
                 .flex_1()
                 .h_full()
                 .bg(if selected { p.bg_active } else { p.bg_surface })
@@ -6582,8 +6668,8 @@ impl GuiApp {
                 ))
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .line_height(px(17.))
+                        .text_size(p.text(13.))
+                        .line_height(p.text(17.))
                         .text_color(if selected {
                             p.text_primary
                         } else {
@@ -6600,7 +6686,7 @@ impl GuiApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(rp(6.))
                 .w_full()
                 .child(field_label(t("connections_ui.ssh_options.auth_method"), p))
                 .child(auth_group)
@@ -6647,19 +6733,19 @@ impl GuiApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(16.))
+                    .gap(rp(16.))
                     .w_full()
-                    .py(px(2.))
+                    .py(rp(2.))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(rp(2.))
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(rp(0.))
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(p.text(14.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text_primary)
                                     .child(SharedString::from(t(
@@ -6668,7 +6754,7 @@ impl GuiApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(p.text(13.))
                                     .text_color(p.text_muted)
                                     .child(SharedString::from(desc)),
                             ),
@@ -6681,12 +6767,12 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(rp(8.))
                         .w_full()
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .child(self.ui_text_input(p, "modal.password", 36., false)),
                         )
                         .child(primary_button(
@@ -6729,7 +6815,7 @@ impl GuiApp {
             let mut col = div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(rp(8.))
                 .w_full()
                 .child(field_label(t("connections_ui.ssh_options.private_keys"), p));
             for (idx, _) in modal.private_keys.iter().enumerate() {
@@ -6739,20 +6825,20 @@ impl GuiApp {
                         .id(SharedString::from(format!("ui-private-key-row-{idx}")))
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(rp(6.))
                         .w_full()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(px(20.))
-                                .child(icon("key", 13.0, p.text_secondary)),
+                                .w(rp(20.))
+                                .child(icon("key", 14.0, p.text_secondary)),
                         )
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .child(self.ui_text_input(p, &key, 34., true)),
                         )
                         .child(icon_button(
@@ -6762,7 +6848,7 @@ impl GuiApp {
                             IconButtonOptions {
                                 width: 32.0,
                                 height: 34.0,
-                                icon_size: 13.0,
+                                icon_size: 14.0,
                                 tooltip: Some(t("connections_ui.delete")),
                                 aria_label: Some(t("connections_ui.delete")),
                                 ..Default::default()
@@ -6807,7 +6893,7 @@ impl GuiApp {
     ) -> Vec<AnyElement> {
         let mut rows: Vec<AnyElement> = Vec::new();
         if !modal.forwards.is_empty() {
-            let mut list = div().flex().flex_col().gap(px(8.)).w_full();
+            let mut list = div().flex().flex_col().gap(rp(8.)).w_full();
             for (idx, fwd) in modal.forwards.iter().enumerate() {
                 let kind_label = t(fwd.kind.label_key());
                 let base = format!("modal.forward.{idx}");
@@ -6819,32 +6905,32 @@ impl GuiApp {
                 let mut line = div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(rp(4.))
                     .w_full()
                     .child(
                         div()
-                            .w(px(52.))
+                            .w(rp(52.))
                             .flex_shrink_0()
-                            .text_size(px(13.))
+                            .text_size(p.text(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(kind_label)),
                     )
                     .child(
                         div()
-                            .w(px(118.))
+                            .w(rp(118.))
                             .flex_shrink_0()
                             .child(self.ui_text_input(p, &host_key, 32., false)),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(p.text(13.))
                             .text_color(p.text_muted)
                             .child(SharedString::from(":")),
                     )
                     .child(
                         div()
-                            .w(px(66.))
+                            .w(rp(66.))
                             .flex_shrink_0()
                             .child(self.ui_text_input(p, &port_key, 32., false)),
                     );
@@ -6852,13 +6938,13 @@ impl GuiApp {
                     line = line
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(p.text(13.))
                                 .text_color(p.text_muted)
                                 .child(SharedString::from("→")),
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(p.text(13.))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(t("connections_ui.ports.socks_proxy"))),
                         );
@@ -6866,25 +6952,25 @@ impl GuiApp {
                     line = line
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(p.text(13.))
                                 .text_color(p.text_muted)
                                 .child(SharedString::from("→")),
                         )
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .child(self.ui_text_input(p, &target_host_key, 32., false)),
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(p.text(13.))
                                 .text_color(p.text_muted)
                                 .child(SharedString::from(":")),
                         )
                         .child(
                             div()
-                                .w(px(62.))
+                                .w(rp(62.))
                                 .flex_shrink_0()
                                 .child(self.ui_text_input(p, &target_port_key, 32., false)),
                         );
@@ -6896,7 +6982,7 @@ impl GuiApp {
                     IconButtonOptions {
                         width: 30.0,
                         height: 32.0,
-                        icon_size: 13.0,
+                        icon_size: 14.0,
                         tooltip: Some(t("connections_ui.delete")),
                         aria_label: Some(t("connections_ui.delete")),
                         ..Default::default()
@@ -6920,10 +7006,10 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(rp(6.))
                     .w_full()
-                    .p(px(10.))
-                    .rounded(px(RADIUS_LG))
+                    .p(rp(10.))
+                    .rounded(rp(RADIUS_LG))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -6933,10 +7019,10 @@ impl GuiApp {
         }
         rows.push(
             div()
-                .text_size(px(16.))
+                .text_size(p.text(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text_primary)
-                .mt(px(4.))
+                .mt(rp(4.))
                 .child(SharedString::from(t("connections_ui.ports.add_title")))
                 .into_any_element(),
         );
@@ -6944,23 +7030,23 @@ impl GuiApp {
         let mut add_row = div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(rp(4.))
             .w_full()
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rp(0.))
                     .child(self.ui_text_input(p, "modal.new_forward.host", 34., false)),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(":")),
             )
             .child(
                 div()
-                    .w(px(66.))
+                    .w(rp(66.))
                     .flex_shrink_0()
                     .child(self.ui_text_input(p, "modal.new_forward.port", 34., false)),
             );
@@ -6968,12 +7054,12 @@ impl GuiApp {
             add_row = add_row
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .text_color(p.text_muted)
                         .child(SharedString::from("→")),
                 )
                 .child(
-                    div().flex_1().min_w(px(0.)).child(readonly_field(
+                    div().flex_1().min_w(rp(0.)).child(readonly_field(
                         p,
                         &t("connections_ui.ports.socks_proxy"),
                         "",
@@ -6987,25 +7073,25 @@ impl GuiApp {
             add_row = add_row
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .text_color(p.text_muted)
                         .child(SharedString::from("→")),
                 )
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(rp(0.))
                         .child(self.ui_text_input(p, "modal.new_forward.target_host", 34., false)),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(p.text(13.))
                         .text_color(p.text_muted)
                         .child(SharedString::from(":")),
                 )
                 .child(
                     div()
-                        .w(px(62.))
+                        .w(rp(62.))
                         .flex_shrink_0()
                         .child(self.ui_text_input(p, "modal.new_forward.target_port", 34., false)),
                 );
@@ -7047,8 +7133,8 @@ impl GuiApp {
                 .items_center()
                 .justify_between()
                 .w_full()
-                .mt(px(2.))
-                .child(div().w(px(240.)).child(seg))
+                .mt(rp(2.))
+                .child(div().w(rp(240.)).child(seg))
                 .child(primary_button(
                     p,
                     "ui-forward-add",
@@ -7099,17 +7185,17 @@ impl GuiApp {
         vec![div()
             .flex()
             .items_start()
-            .gap(px(12.))
+            .gap(rp(12.))
             .w_full()
             .child(
-                div().flex_1().min_w(px(0.)).child(modal_field(
+                div().flex_1().min_w(rp(0.)).child(modal_field(
                     p,
                     t("connections_ui.serial_options.device"),
                     self.ui_text_input(p, "modal.device", 36., false),
                 )),
             )
             .child(
-                div().flex_1().min_w(px(0.)).child(modal_field(
+                div().flex_1().min_w(rp(0.)).child(modal_field(
                     p,
                     t("connections_ui.serial_options.baud"),
                     self.ui_text_input(p, "modal.baud", 36., false),
@@ -7221,7 +7307,7 @@ impl GuiApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut rows = div().flex().flex_col().gap(px(8.)).w_full();
+        let mut rows = div().flex().flex_col().gap(rp(8.)).w_full();
         for (idx, _) in modal.env.iter().enumerate() {
             let key_field = format!("modal.env.{idx}.key");
             let value_field = format!("modal.env.{idx}.value");
@@ -7230,24 +7316,24 @@ impl GuiApp {
                     .id(SharedString::from(format!("ui-env-row-{idx}")))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(rp(6.))
                     .w_full()
                     .child(
                         div()
-                            .w(px(130.))
+                            .w(rp(130.))
                             .flex_shrink_0()
                             .child(self.ui_text_input(p, &key_field, 36., true)),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(p.text(13.))
                             .text_color(p.text_muted)
                             .child(SharedString::from("=")),
                     )
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(rp(0.))
                             .child(self.ui_text_input(p, &value_field, 36., true)),
                     )
                     .child(icon_button(
@@ -7257,7 +7343,7 @@ impl GuiApp {
                         IconButtonOptions {
                             width: 34.0,
                             height: 36.0,
-                            icon_size: 13.0,
+                            icon_size: 14.0,
                             outlined: true,
                             tooltip: Some(t("connections_ui.delete")),
                             aria_label: Some(t("connections_ui.delete")),
@@ -7281,7 +7367,7 @@ impl GuiApp {
             .items_center()
             .justify_between()
             .w_full()
-            .mt(px(2.))
+            .mt(rp(2.))
             .child(div().flex().child(secondary_button(
                 p,
                 "ui-env-add",
@@ -7300,8 +7386,8 @@ impl GuiApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .text_size(px(13.))
+                    .gap(rp(4.))
+                    .text_size(p.text(13.))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("connections_ui.local.substitutions")))
                     .child(SharedString::from(t("connections_ui.local.example")))
@@ -7329,7 +7415,7 @@ impl GuiApp {
                 IconButtonOptions {
                     width: 36.0,
                     height: 36.0,
-                    icon_size: 12.0,
+                    icon_size: 14.0,
                     outlined: true,
                     aria_label: Some("argv".to_string()),
                     ..Default::default()
@@ -7357,13 +7443,13 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(rp(6.))
                         .w_full()
                         .child(prefix)
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .child(self.ui_text_input(p, "modal.local_command", 36., true)),
                         ),
                 )
@@ -7377,7 +7463,7 @@ impl GuiApp {
                 IconButtonOptions {
                     width: 36.0,
                     height: 36.0,
-                    icon_size: 12.0,
+                    icon_size: 14.0,
                     outlined: true,
                     aria_label: Some("command".to_string()),
                     ..Default::default()
@@ -7400,13 +7486,13 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(rp(6.))
                         .w_full()
                         .child(prefix)
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .child(self.ui_text_input(p, "modal.local_program", 36., true)),
                         ),
                 )
@@ -7415,7 +7501,7 @@ impl GuiApp {
             let mut args_col = div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(rp(6.))
                 .w_full()
                 .child(field_label(t("connections_ui.local.arguments"), p));
             for (idx, _) in modal.local_args.iter().enumerate() {
@@ -7425,12 +7511,12 @@ impl GuiApp {
                         .id(SharedString::from(format!("ui-local-arg-{idx}")))
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(rp(6.))
                         .w_full()
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(rp(0.))
                                 .child(self.ui_text_input(p, &key, 36., true)),
                         )
                         .child(icon_button(
@@ -7440,7 +7526,7 @@ impl GuiApp {
                             IconButtonOptions {
                                 width: 34.0,
                                 height: 36.0,
-                                icon_size: 13.0,
+                                icon_size: 14.0,
                                 outlined: true,
                                 aria_label: Some(t("connections_ui.delete")),
                                 ..Default::default()

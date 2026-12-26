@@ -99,7 +99,7 @@ fn shorten(text: &str, max_chars: usize) -> String {
 
 impl GuiApp {
     pub(super) fn render_status_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let Some(session_id) = self.active_session_id() else {
             return div().into_any_element();
         };
@@ -152,14 +152,14 @@ impl GuiApp {
                     div()
                         .max_w(gpui::rems(170.0 / 13.0))
                         .overflow_hidden()
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(name.clone())),
                 )
                 .child(
                     div()
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(state_color)
                         .child(SharedString::from(label)),
                 ),
@@ -178,7 +178,7 @@ impl GuiApp {
                 .border_color(p.border_subtle)
                 .min_w(gpui::rems(0.0 / 13.0))
                 .overflow_hidden()
-                .text_size(gpui::rems(1.0))
+                .text_size(p.text(13.0))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(target.clone())),
             format!("连接目标：{target}（{profile_id}）"),
@@ -199,7 +199,7 @@ impl GuiApp {
                 .h_full()
                 .px(gpui::rems(10.0 / 13.0))
                 .flex_shrink_0()
-                .text_size(gpui::rems(1.0))
+                .text_size(p.text(13.0))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stats_line)),
             format!(
@@ -269,10 +269,10 @@ impl GuiApp {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.reconnect_session(&reconnect_id, cx);
                 }))
-                .child(icon("rotate", 13.0, reconnect_color))
+                .child(icon("rotate", 15.0, reconnect_color))
                 .child(
                     div()
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(reconnect_color)
                         .child(SharedString::from("重连")),
                 ),
@@ -328,10 +328,10 @@ impl GuiApp {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.toggle_bottom_bar(window, cx);
             }))
-            .child(icon("panel-bottom", 13.0, color))
+            .child(icon("panel-bottom", 15.0, color))
             .child(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(color)
                     .child(SharedString::from("命令栏")),
             );
@@ -373,10 +373,10 @@ impl GuiApp {
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.toggle_session_logging(&rec_id, cx);
             }))
-            .child(icon(rec_icon, 13.0, rec_color))
+            .child(icon(rec_icon, 15.0, rec_color))
             .child(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(rec_color)
                     .child(SharedString::from(rec_label)),
             );
@@ -425,10 +425,10 @@ impl GuiApp {
             .border_color(p.border_subtle)
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
-            .child(icon(&icon_name, 13.0, p.text_secondary))
+            .child(icon(&icon_name, 15.0, p.text_secondary))
             .child(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(label.clone())),
             );

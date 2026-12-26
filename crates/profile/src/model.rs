@@ -1367,6 +1367,11 @@ pub struct KeymapConfig {
     pub preset: Option<String>,
     #[serde(default)]
     pub bindings: Vec<KeyBinding>,
+    /// Built-in default key combinations disabled by the user
+    /// (`keymap.disabled_bindings`). Same `action` + `keys` shape and
+    /// validation rules as `bindings`; custom `bindings` still take priority.
+    #[serde(default)]
+    pub disabled_bindings: Vec<KeyBinding>,
 }
 
 /// Canonical keymap actions accepted in `keymap.bindings[].action`

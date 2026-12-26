@@ -111,6 +111,31 @@ mod tests {
     }
 
     #[test]
+    fn focus_terminal_falls_back_to_root_for_pending_placeholder_tabs() {
+        let app = include_str!("gpu_app.rs");
+        let block = app
+            .split("pub(super) fn focus_terminal(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn focus_root(").next())
+            .expect("focus_terminal block present");
+        // Placeholder tabs (connecting / failed) render a card without
+        // `terminal_focus`; focusing the absent handle would drop all global
+        // shortcuts, so only mounted sessions focus the terminal container.
+        assert!(block.contains("pending_open"));
+        assert!(block.contains("terminal_mounted"));
+        assert!(block.contains("self.terminal_focus.as_ref()"));
+        assert!(block.contains("self.root_focus.as_ref()"));
+        assert!(
+            block.find("self.root_focus.as_ref()").unwrap()
+                > block.find("terminal_mounted").unwrap(),
+            "root focus must be the fallback when the terminal surface is not mounted"
+        );
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        assert!(main_panel.contains("fn render_pending_session("));
+        assert!(main_panel.contains("if session.pending_open {"));
+    }
+
+    #[test]
     fn local_default_compat_profile_hidden_and_default_uses_concrete_shell() {
         let app = include_str!("gpu_app.rs");
         let connections = include_str!("gpu_app/connections_ui.rs");
@@ -122,6 +147,119 @@ mod tests {
         assert!(connections.contains("hidden_compat_profile(&summary.id)"));
         assert!(connections.contains("hidden_compat_profile(&s.id)"));
         assert!(core.contains("id != \"local-default\""));
+        // Bash / Git Bash resolve to the same shell per platform: keep one
+        // visible (Windows: git-bash; POSIX: local-bash), hide the duplicate.
+        assert!(app.contains("\"local-bash\" => cfg!(windows)"));
+        assert!(app.contains("\"git-bash\" => !cfg!(windows)"));
+    }
+
+    #[test]
+    fn ui_default_zoom_115_and_font_size_decoupled_from_rem_layout() {
+        let app = include_str!("gpu_app.rs");
+        let util = include_str!("gpu_app/util.rs");
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        let settings = include_str!("gpu_app/settings.rs");
+        let config = include_str!("settings_config.rs");
+        // Default zoom is 115% for missing/invalid/Default values.
+        assert!(config.contains("pub const DEFAULT_UI_SCALE: f32 = 1.15"));
+        assert!(config.contains("ui_scale: DEFAULT_UI_SCALE"));
+        assert!(config.contains(".unwrap_or(DEFAULT_UI_SCALE)"));
+        assert!(app.contains("ui_scale: crate::settings_config::DEFAULT_UI_SCALE"));
+        assert!(settings.contains("const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.15, 1.25, 1.5]"));
+        // Layout rem base follows only `app.ui_scale`; text helper follows
+        // `ui_size/13 * ui_scale`.
+        let factor = app
+            .split("pub(super) fn ui_scale_factor(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn ui_text_scale(").next())
+            .expect("ui_scale_factor block present");
+        let factor_body = factor
+            .split('{')
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("ui_scale_factor body");
+        assert!(factor_body.contains("self.ui_scale.clamp(1.0, 1.5)"));
+        assert!(!factor_body.contains("ui_size"), "layout factor must not include ui_size");
+        let text_scale = app
+            .split("pub(super) fn ui_text_scale(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn palette(").next())
+            .expect("ui_text_scale block present");
+        let text_scale_body = text_scale
+            .split('{')
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("ui_text_scale body");
+        assert!(text_scale_body.contains("self.settings.ui_size.clamp(8.0, 20.0) / 13.0"));
+        assert!(text_scale_body.contains("self.ui_scale.clamp(1.0, 1.5)"));
+        assert!(main_panel.contains("window.set_rem_size(px(13.0 * self.ui_scale_factor()))"));
+        assert!(!main_panel.contains("set_rem_size(px(ui_text_size))"));
+        assert!(main_panel.contains(".text_size(p.text(13.0))"));
+        assert!(util.contains("pub fn text(&self, base_px: f32) -> gpui::Pixels"));
+        assert!(util.contains("gpui::px(base_px * self.text_scale)"));
+        // Every UI text size/line height goes through the helper; only the
+        // terminal font preview keeps its mono font size in raw px.
+        for source in [
+            include_str!("gpu_app/about.rs"),
+            include_str!("gpu_app/bottom.rs"),
+            include_str!("gpu_app/config_panels.rs"),
+            include_str!("gpu_app/connection_dialogs.rs"),
+            include_str!("gpu_app/connections.rs"),
+            include_str!("gpu_app/connections_ui.rs"),
+            include_str!("gpu_app/main_panel.rs"),
+            include_str!("gpu_app/picker.rs"),
+            include_str!("gpu_app/plugin_actions.rs"),
+            include_str!("gpu_app/settings_view.rs"),
+            include_str!("gpu_app/settings_widgets.rs"),
+            include_str!("gpu_app/status_bar.rs"),
+            include_str!("gpu_app/term_menu.rs"),
+            include_str!("gpu_app/topbar.rs"),
+        ] {
+            assert!(!source.contains(".text_size(gpui::rems("), "raw rem text size remains");
+            assert!(!source.contains(".line_height(gpui::rems("), "raw rem line height remains");
+            assert!(!source.contains(".line_height(px("), "raw px line height remains");
+            for (idx, line) in source.lines().enumerate() {
+                if line.contains(".text_size(px(") {
+                    assert!(
+                        line.contains("style.font_size"),
+                        "raw px text size at line {}: {line}",
+                        idx + 1
+                    );
+                }
+            }
+        }
+        assert!(include_str!("gpu_app/settings_view.rs").contains(".text_size(px(style.font_size))"));
+        // Terminal grid geometry uses mono size, not UI text scale.
+        let terminal_layout = include_str!("terminal_layout.rs");
+        assert!(!terminal_layout.contains("text_scale"));
+        assert!(!terminal_layout.contains("ui_size"));
+    }
+
+    #[test]
+    fn builtin_telnet_template_entry_opens_new_config_modal() {
+        let app = include_str!("gpu_app.rs");
+        let connections = include_str!("gpu_app/connections_ui.rs");
+        let picker = include_str!("gpu_app/picker.rs");
+        let zh = include_str!("../locales/zh-CN.yaml");
+        let en = include_str!("../locales/en-US.yaml");
+        assert!(connections.contains("pub(super) const BUILTIN_TELNET_TEMPLATE_ID"));
+        assert!(connections.contains("template_kind: Option<UiKind>"));
+        assert!(connections.contains("template_kind: Some(UiKind::Telnet)"));
+        assert!(connections.contains("open_builtin_telnet_template"));
+        assert!(connections.contains("modal.port = \"23\".to_string()"));
+        assert!(connections.contains("this.ui_open_template(kind, cx)"));
+        // Synthetic row lives in the built-in bucket and is searchable.
+        assert!(connections.contains("buckets\n                .entry(\"builtin\".to_string())"));
+        assert!(connections.contains("ConnectionKind::Telnet.filter_keywords()"));
+        // The top profile selector shows the same entry and routes selection
+        // to the New config modal instead of session.open.
+        assert!(app.contains("connections_ui::BUILTIN_TELNET_TEMPLATE_ID"));
+        assert!(app.contains("open_builtin_telnet_template"));
+        assert!(picker.contains("open_picked_profile(click_id.clone(), window, cx)"));
+        assert!(zh.contains("telnet_template_desc:"));
+        assert!(en.contains("telnet_template_desc:"));
+        // Existing "+ New" picker already offers the Telnet template.
+        assert!(connections.contains("connections_ui.tpl_telnet"));
     }
 
     #[test]
@@ -155,7 +293,7 @@ mod tests {
         assert!(!view.contains(".children(status),"));
         assert_eq!(view.matches("render_save_status(").count(), 1);
         assert!(connections.contains("let on_trigger = anchors.borrow().get(&kind)"));
-        assert!(connections.contains(".mt(px(12.))"));
+        assert!(connections.contains(".mt(rp(12.))"));
         // All other toggle-trigger overlays share the same trigger-aware
         // backdrop behavior instead of closing on mouse-down and reopening.
         let picker = include_str!("gpu_app/picker.rs");
@@ -169,8 +307,9 @@ mod tests {
         assert!(zh.contains("empty: \"当前暂无已安装的插件\""));
         assert!(en.contains("empty: \"No plugins installed yet\""));
         // Profile names in the connections list must not truncate at 180px.
-        assert!(connections.contains(".max_w(px(320.))"));
+        assert!(connections.contains(".max_w(rp(320.))"));
         assert!(!connections.contains(".max_w(px(180.))"));
+        assert!(!connections.contains(".max_w(rp(180.))"));
     }
 
     #[test]
@@ -1260,10 +1399,14 @@ mod tests {
         assert!(app.contains("SettingsValidate"));
         assert!(settings.contains("patch_mcp_settings"));
         assert!(settings.contains("patch_keymap_bindings"));
+        assert!(settings.contains("patch_keymap_disabled_bindings"));
+        assert!(settings.contains("disable_default_hotkey"));
         assert!(settings.contains("parse_mcp_form"));
         assert!(config.contains("pub fn patch_yaml_path"));
         assert!(config.contains("pub fn patch_mcp_settings"));
         assert!(config.contains("pub fn patch_keymap_bindings"));
+        assert!(config.contains("pub fn patch_keymap_disabled_bindings"));
+        assert!(config.contains("pub fn binding_disabled"));
         assert!(config.contains("pub fn parse_mcp_settings"));
         assert!(config.contains("pub fn format_hotkey_combo"));
 
@@ -1487,13 +1630,17 @@ mod tests {
                 &[
                     "\"hotkey-add-{}",
                     "\"hotkey-remove-{}-{}",
+                    "\"hotkey-remove-default-{}-{}",
                     "\"hotkey-capture-{}",
                     "SettingsField::HotkeySearch",
                     "begin_hotkey_capture",
                     "remove_hotkey_binding",
+                    "disable_default_hotkey",
+                    "default_binding_disabled_for",
                     "handle_hotkey_capture",
                     "combo_conflicts",
                     "patch_keymap_bindings",
+                    "patch_keymap_disabled_bindings",
                 ],
             ),
             (

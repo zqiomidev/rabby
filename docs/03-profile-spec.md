@@ -185,14 +185,14 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         - PingFang SC
         - Microsoft YaHei
         - Noto Sans CJK SC
-      ui_size: 13                 # 界面字号（8–20）
+      ui_size: 13                 # 界面字号（8–20；仅缩放 UI 文字与行高，不影响控件/图标/间距）
       mono_size: 13
       line_height: 1.25
       ligatures: true
       font_weight: 400            # 正常字体粗细（100–900，默认 400）
       font_weight_bold: 700       # 粗体字体粗细（100–900，默认 700）
     density: compact
-    ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.25 | 1.5（整体缩放界面与操作栏）
+    ui_scale: 1.15                # 放大模式：1.0 | 1.1 | 1.15 | 1.25 | 1.5（默认 115%；整体缩放界面/控件/操作栏，不影响终端网格与字体）
     reduce_motion: false
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
@@ -294,6 +294,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         keys: Ctrl+Shift+T
       - action: terminal.copy
         keys: Alt+C
+    disabled_bindings:
+      - action: surface.switch_1
+        keys: Alt+1
 
   logging:
     level: info
@@ -371,7 +374,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
 - `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应；`editor.format` 已随内置编辑器一并移除，出现会报未知动作）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键为 `Ctrl`/`Alt`/`Shift`/`Super`（兼容 `Control`/`Option`/`Cmd`/`Meta`/`Platform`），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
-- GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效）；未覆盖的动作沿用内置默认。Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑 `keymap.bindings`（添加/删除 chip，保留注释写回 `global.yaml`）。
+- `disabled_bindings[]` 与 `bindings[]` 同结构（`action` + `keys`），用于禁用内置默认键位；`action`/`keys` 校验规则相同（未知动作报 `profile.semantic.keymap_unknown_action`，非法组合报 `profile.semantic.keymap_invalid_keys`，重复禁用的同一组合报 `profile.semantic.keymap_duplicate_keys`，指针为 `/keymap/disabled_bindings/<i>/...`）。
+- GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效），`keymap.disabled_bindings` 抑制对应的内置默认 action+组合（只抑制该动作的该默认键，不影响其它默认键）。解析优先级：自定义 `keymap.bindings` > 启用的内置默认 > 被 `disabled_bindings` 禁用的默认不响应；Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑两段（自定义 chip 删除写回 `keymap.bindings`；内置默认 chip 删除写入 `keymap.disabled_bindings` 并隐藏；添加…重新捕获被禁用的同一默认键时从 `disabled_bindings` 移除以恢复默认；写回保留注释）。
 
 ## 6. `kind: terminal`
 
@@ -552,7 +556,9 @@ Windows 示例设备：`COM3`。
 
 ### 6.7 自动检测的内置 Profile（只读）
 
-Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；其中 `local-default` 仅作兼容/内部兜底，不出现在 GUI 选择器、配置和连接页及默认配置下拉中。
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；其中 `local-default` 仅作兼容/内部兜底，不出现在 GUI 选择器、配置和连接页及默认配置下拉中。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示一个（Windows 保留 `git-bash`、隐藏 `local-bash`；非 Windows 保留 `local-bash`、隐藏 `git-bash`），两个 id 仍保留以兼容旧配置、隐藏回退与默认 Shell 候选。
+
+GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供一个合成的只读「Telnet 会话」模板入口（不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选 Telnet 模板（Host 为空、Port 默认 23），保存/连接由用户补全主机后执行；`+ 新建` 中的 Telnet 模板与 `telnet host[:port]` 快速连接保持可用。
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`，additive 字段，旧客户端忽略）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
 - **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑/migrate 操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
@@ -562,7 +568,7 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 
 | 来源 | Profile id | 名称 / 关键字段 | 说明 |
 | --- | --- | --- | --- |
-| 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `Windows PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash` 已覆盖）；静态内置项保持不变 |
+| 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `Windows PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；静态内置项保持不变 |
 | `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 名称固定取 Host 别名（目标 `user@host:port` 由 GUI 作为次级描述显示，不重复）；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
 | WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
 | 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: crlf` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |

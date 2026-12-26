@@ -18,7 +18,7 @@ use super::settings_widgets::{
     elevated_panel, icon_button, input_box_styled, primary_button, secondary_button,
     textarea_box, IconButtonOptions, InputBoxStyle,
 };
-use super::util::{mono_font, status_dot, tip, DragGhost, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::{mono_font, status_dot, tip, DragGhost, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
@@ -43,7 +43,7 @@ impl GuiApp {
     }
 
     pub(super) fn render_bottom_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let bottom_height = self.settings.layout.bottom_bar_height as f32;
         let draft = self
             .command_input
@@ -88,7 +88,7 @@ impl GuiApp {
                 .rounded(gpui::rems(RADIUS_SM / 13.0))
                 .cursor_pointer()
                 .font_family(mono_font())
-                .text_size(gpui::rems(1.0))
+                .text_size(p.text(13.0))
                 .text_color(if applied { p.accent } else { p.text_secondary })
                 .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -139,7 +139,7 @@ impl GuiApp {
                     .rounded(gpui::rems(RADIUS_SM / 13.0))
                     .cursor_pointer()
                     .font_family(mono_font())
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_muted)
                     .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -183,7 +183,7 @@ impl GuiApp {
                     .flex_shrink_0()
                     .px(gpui::rems(6.0 / 13.0))
                     .py(gpui::rems(2.0 / 13.0))
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .font_family(mono_font())
                     .text_color(p.warning)
                     .child(SharedString::from(hint))
@@ -214,7 +214,7 @@ impl GuiApp {
                     .min_w(gpui::rems(0.0 / 13.0))
                     .h_full()
                     .overflow_hidden()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_primary)
                     .children(command_input.map(|input| super::util::textarea_widget(&input))),
             );
@@ -248,8 +248,8 @@ impl GuiApp {
                             .w_full()
                             .cursor_row_resize()
                             .hover(|s| s.bg(p.accent))
-                            .on_drag(DragKind::BottomBarResize, |_drag, _offset, _window, cx| {
-                                cx.new(|_| DragGhost::resize())
+                            .on_drag(DragKind::BottomBarResize, move |_drag, _offset, _window, cx| {
+                                cx.new(|_| DragGhost::resize().with_text_scale(p.text_scale))
                             })
                             .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
                                 if ev.click_count() >= 2 {
@@ -278,7 +278,7 @@ impl GuiApp {
 
     pub(super) fn render_quick_dialog_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.quick_dialog.clone()?;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let factor = self.ui_scale_factor();
         let width = (460.0 * factor).min((vw - 32.0).max(280.0));
@@ -340,7 +340,7 @@ impl GuiApp {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
-                                .text_size(gpui::rems(15.0 / 13.0))
+                                .text_size(p.text(15.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(title)),
@@ -365,7 +365,7 @@ impl GuiApp {
                         ))
                         .children(error.map(|message| {
                             div()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(p.danger)
                                 .child(SharedString::from(message))
                         }))
@@ -401,7 +401,7 @@ impl GuiApp {
         if !self.bottom_menu_open {
             return None;
         }
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let bottom_h = self.bottom_chrome_height();
         let left = (vw - 196.0).max(8.0);
@@ -451,7 +451,7 @@ impl GuiApp {
                                 .px(gpui::rems(10.0 / 13.0))
                                 .py(gpui::rems(7.0 / 13.0))
                                 .rounded(gpui::rems(RADIUS_MD / 13.0))
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(if draft_empty { p.text_muted } else { p.text_primary })
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.bg_hover))
@@ -468,7 +468,7 @@ impl GuiApp {
 
     pub(super) fn render_notice_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.notice.as_ref()?;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (color, icon_name) = match notice.kind {
             NoticeKind::Info => (p.info, None),
             NoticeKind::Success => (p.success, Some("check")),
@@ -505,7 +505,7 @@ impl GuiApp {
                     .min_w(gpui::rems(0.0 / 13.0))
                     .max_w(gpui::rems(268.0 / 13.0))
                     .truncate()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_primary)
                     .child(SharedString::from(text.clone())),
             )
@@ -514,9 +514,9 @@ impl GuiApp {
                 "notice-close",
                 "close",
                 IconButtonOptions {
-                    width: 22.0,
-                    height: 22.0,
-                    icon_size: 13.0,
+                    width: 24.0,
+                    height: 24.0,
+                    icon_size: 15.0,
                     ..Default::default()
                 },
                 cx,

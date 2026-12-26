@@ -626,6 +626,10 @@ pub fn format_wasm_memory_mib(bytes: u64) -> String {
     }
 }
 
+/// Default overall UI zoom (`app.ui_scale`, 115%). Missing/invalid values
+/// fall back to this default.
+pub const DEFAULT_UI_SCALE: f32 = 1.15;
+
 /// Extra global settings not covered by `workspace_config::GuiSettings`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtraSettings {
@@ -633,7 +637,7 @@ pub struct ExtraSettings {
     pub theme_mode: ThemeModePref,
     pub reduce_motion: bool,
     pub density: UiDensity,
-    /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5).
+    /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.15).
     pub ui_scale: f32,
     pub terminal: TerminalUiSettings,
     pub wasm_defaults: WasmDefaults,
@@ -646,7 +650,7 @@ impl Default for ExtraSettings {
             theme_mode: ThemeModePref::Unset,
             reduce_motion: false,
             density: UiDensity::Compact,
-            ui_scale: 1.0,
+            ui_scale: DEFAULT_UI_SCALE,
             terminal: TerminalUiSettings::default(),
             wasm_defaults: WasmDefaults::default(),
         }
@@ -713,7 +717,7 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .and_then(Value::as_f64)
             .filter(|scale| (1.0..=1.5).contains(scale))
             .map(|scale| scale as f32)
-            .unwrap_or(1.0);
+            .unwrap_or(DEFAULT_UI_SCALE);
     }
     if let Some(terminal) = value.get("terminal") {
         extra.terminal.copy_on_select = terminal
@@ -1963,6 +1967,23 @@ pub fn patch_plugin_enabled(yaml: &str, plugin_id: &str, enabled: bool) -> Strin
 /// Replace `keymap.bindings` with `bindings` while preserving comments and
 /// other keys (`keymap.preset`, other sections).
 pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> String {
+    patch_keymap_binding_field(yaml, "bindings", bindings)
+}
+
+/// Replace `keymap.disabled_bindings` (disabled built-in defaults) while
+/// preserving comments and all other keys.
+pub fn patch_keymap_disabled_bindings(
+    yaml: &str,
+    disabled_bindings: &[(String, String)],
+) -> String {
+    patch_keymap_binding_field(yaml, "disabled_bindings", disabled_bindings)
+}
+
+fn patch_keymap_binding_field(
+    yaml: &str,
+    field: &str,
+    bindings: &[(String, String)],
+) -> String {
     let (mut lines, trailing) = split_lines(yaml);
     let keymap_idx = find_key_line(&lines, 0, lines.len(), Some(0), "keymap");
     let render_items = |item_indent: usize| -> Vec<String> {
@@ -1982,7 +2003,7 @@ pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> Strin
             lines.push(String::new());
         }
         lines.push("keymap:".to_string());
-        lines.push("  bindings:".to_string());
+        lines.push(format!("  {field}:"));
         lines.extend(render_items(4));
         return join_lines(lines, trailing);
     };
@@ -1999,7 +2020,7 @@ pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> Strin
         .min()
         .unwrap_or(keymap_indent + 2);
     if let Some(bindings_idx) =
-        find_key_line(&lines, keymap_idx + 1, keymap_end, Some(child_indent), "bindings")
+        find_key_line(&lines, keymap_idx + 1, keymap_end, Some(child_indent), field)
     {
         let bindings_indent = indent_of(&lines[bindings_idx]);
         let comment = split_inline_comment(&lines[bindings_idx]).1.trim_end().to_string();
@@ -2027,14 +2048,14 @@ pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> Strin
         let pad = " ".repeat(bindings_indent);
         let mut replacement = Vec::new();
         if bindings.is_empty() {
-            let mut line = format!("{pad}bindings: []");
+            let mut line = format!("{pad}{field}: []");
             if !comment.is_empty() {
                 line.push(' ');
                 line.push_str(&comment);
             }
             replacement.push(line);
         } else {
-            let mut line = format!("{pad}bindings:");
+            let mut line = format!("{pad}{field}:");
             if !comment.is_empty() {
                 line.push(' ');
                 line.push_str(&comment);
@@ -2046,13 +2067,13 @@ pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> Strin
         return join_lines(lines, trailing);
     }
 
-    // `keymap:` exists but `bindings:` is missing.
+    // `keymap:` exists but `field:` is missing.
     let pad = " ".repeat(child_indent);
     let mut inserted = Vec::new();
     if bindings.is_empty() {
-        inserted.push(format!("{pad}bindings: []"));
+        inserted.push(format!("{pad}{field}: []"));
     } else {
-        inserted.push(format!("{pad}bindings:"));
+        inserted.push(format!("{pad}{field}:"));
         inserted.extend(render_items(child_indent + 2));
     }
     let mut insert_at = keymap_idx + 1;
@@ -2388,11 +2409,34 @@ pub fn combo_in_use(bindings: &[(String, String)], combo: &str) -> bool {
     })
 }
 
+/// True when `action` + `keys` appears in `disabled_bindings` (combos are
+/// compared normalized so `alt+1` matches `Alt+1`).
+pub fn binding_disabled(
+    disabled_bindings: &[(String, String)],
+    action: &str,
+    keys: &str,
+) -> bool {
+    let Some(target) = parse_key_combo(keys) else {
+        return false;
+    };
+    disabled_bindings.iter().any(|(a, k)| {
+        a == action
+            && parse_key_combo(k)
+                .map(|existing| existing == target)
+                .unwrap_or(false)
+    })
+}
+
 /// True when `combo` would shadow another binding: either a custom
-/// `keymap.bindings` entry or a built-in default shown on the Hotkeys page.
+/// `keymap.bindings` entry or a built-in default shown on the Hotkeys page
+/// (disabled defaults are hidden, so their combos can be captured/restored).
 /// The GUI refuses capture with a visible conflict message so the page's
 /// configured/default chips always match what the resolver actually does.
-pub fn combo_conflicts(bindings: &[(String, String)], combo: &str) -> bool {
+pub fn combo_conflicts(
+    bindings: &[(String, String)],
+    disabled_bindings: &[(String, String)],
+    combo: &str,
+) -> bool {
     if combo_in_use(bindings, combo) {
         return true;
     }
@@ -2404,8 +2448,44 @@ pub fn combo_conflicts(bindings: &[(String, String)], combo: &str) -> bool {
             parse_key_combo(keys)
                 .map(|default| default == target)
                 .unwrap_or(false)
+                && !binding_disabled(disabled_bindings, spec.action, keys)
         })
     })
+}
+
+/// True when capturing `combo` for `action` re-enables a built-in default that
+/// was previously disabled (`keymap.disabled_bindings`). The handler removes
+/// the disabled entry instead of adding a duplicate custom binding.
+pub fn capture_restores_disabled_default(
+    disabled_bindings: &[(String, String)],
+    action: &str,
+    combo: &str,
+) -> bool {
+    let Some(target) = parse_key_combo(combo) else {
+        return false;
+    };
+    HOTKEY_ACTIONS.iter().any(|spec| {
+        spec.action == action
+            && spec.default_keys.iter().any(|default| {
+                parse_key_combo(default) == Some(target.clone())
+                    && binding_disabled(disabled_bindings, spec.action, default)
+            })
+    })
+}
+
+/// Remove all disabled entries matching `action` + `combo` (normalized).
+pub fn remove_disabled_binding(
+    disabled_bindings: &mut Vec<(String, String)>,
+    action: &str,
+    combo: &str,
+) -> bool {
+    let Some(target) = parse_key_combo(combo) else {
+        return false;
+    };
+    let before = disabled_bindings.len();
+    disabled_bindings
+        .retain(|(a, keys)| !(a == action && parse_key_combo(keys) == Some(target.clone())));
+    disabled_bindings.len() != before
 }
 
 /// Remove one binding entry (first exact match of action + keys).
@@ -2701,6 +2781,9 @@ logging:
         assert_eq!(extra.theme_mode, ThemeModePref::Unset);
         assert!(!extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Compact);
+        // UI zoom defaults to 115% for missing/invalid values.
+        assert!((extra.ui_scale - 1.15).abs() < 1e-6);
+        assert!((ExtraSettings::default().ui_scale - 1.15).abs() < 1e-6);
         assert_eq!(extra.terminal, TerminalUiSettings::default());
         assert!(!extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Menu);
@@ -2726,6 +2809,7 @@ terminal:
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Comfortable);
+        assert_eq!(extra.ui_scale, 1.15);
         assert!(extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
         assert!(extra.terminal.paste_on_middle_click);
@@ -2733,11 +2817,15 @@ terminal:
         assert!(!extra.terminal.scroll_on_output);
 
         assert_eq!(parse_extra_settings(": not yaml : ["), ExtraSettings::default());
-        // Unknown/invalid values fall back to defaults.
-        let invalid = "app:\n  density: huge\n  theme_mode: sideways\n";
+        // Explicit valid ui_scale is honored.
+        let scaled = parse_extra_settings("app:\n  ui_scale: 1.25\n");
+        assert!((scaled.ui_scale - 1.25).abs() < 1e-6);
+        // Unknown/invalid values fall back to defaults (including ui_scale 115%).
+        let invalid = "app:\n  density: huge\n  theme_mode: sideways\n  ui_scale: 9.0\n";
         let extra = parse_extra_settings(invalid);
         assert_eq!(extra.theme_mode, ThemeModePref::Unset);
         assert_eq!(extra.density, UiDensity::Compact);
+        assert!((extra.ui_scale - 1.15).abs() < 1e-6);
     }
 
     #[test]
@@ -2918,6 +3006,41 @@ terminal:
     }
 
     #[test]
+    fn keymap_disabled_bindings_patch_preserves_comments_and_bindings() {
+        let disabled = vec![
+            ("surface.switch_1".to_string(), "Alt+1".to_string()),
+            ("surface.close".to_string(), "Ctrl+W".to_string()),
+        ];
+        let patched = patch_keymap_disabled_bindings(GLOBAL, &disabled);
+        assert!(patched.contains("# header doc"));
+        assert!(patched.contains("# logging comment"));
+        assert!(patched.contains("  preset: default"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["keymap"]["bindings"].as_sequence().unwrap().len(), 2);
+        let arr = parsed["keymap"]["disabled_bindings"].as_sequence().unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["action"].as_str(), Some("surface.switch_1"));
+        assert_eq!(arr[0]["keys"].as_str(), Some("Alt+1"));
+        assert_eq!(parsed["logging"]["level"].as_str(), Some("info"));
+        // Round-trip stable and removable.
+        assert_eq!(patch_keymap_disabled_bindings(&patched, &disabled), patched);
+        let cleared = patch_keymap_disabled_bindings(&patched, &[]);
+        let parsed: Value = serde_yaml::from_str(&cleared).unwrap();
+        assert!(parsed["keymap"]["disabled_bindings"].as_sequence().unwrap().is_empty());
+        assert_eq!(parsed["keymap"]["bindings"].as_sequence().unwrap().len(), 2);
+
+        // Insertion into a keymap without disabled_bindings and without keymap.
+        let no_disabled = "keymap:\n  preset: default\n  bindings:\n    - action: profile.open\n      keys: Ctrl+Shift+P\n";
+        let patched = patch_keymap_disabled_bindings(no_disabled, &disabled);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["keymap"]["disabled_bindings"].as_sequence().unwrap().len(), 2);
+        let base = "id: global\nkind: global\n";
+        let patched = patch_keymap_disabled_bindings(base, &disabled);
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["keymap"]["disabled_bindings"][0]["keys"].as_str(), Some("Alt+1"));
+    }
+
+    #[test]
     fn hotkey_formatting_and_duplicate_detection() {
         let ctrl_shift = ModifierState { ctrl: true, alt: false, shift: true, platform: false };
         assert_eq!(
@@ -2946,10 +3069,26 @@ terminal:
         assert!(!combo_in_use(&bindings, "Alt+C"));
         // Conflicts include built-in defaults so a capture never silently
         // shadows a default shown on the Hotkeys page.
-        assert!(combo_conflicts(&bindings, "Ctrl+Shift+C"));
-        assert!(combo_conflicts(&bindings, "Ctrl+Shift+P"));
-        assert!(combo_conflicts(&bindings, "F11"));
-        assert!(!combo_conflicts(&bindings, "Ctrl+Alt+Shift+K"));
+        assert!(combo_conflicts(&bindings, &[], "Ctrl+Shift+C"));
+        assert!(combo_conflicts(&bindings, &[], "Ctrl+Shift+P"));
+        assert!(combo_conflicts(&bindings, &[], "F11"));
+        assert!(!combo_conflicts(&bindings, &[], "Ctrl+Alt+Shift+K"));
+        // Disabled defaults are hidden, so their combos can be re-captured
+        // without conflict; unrelated enabled defaults still conflict.
+        let disabled = vec![("surface.close".to_string(), "Ctrl+W".to_string())];
+        assert!(!combo_conflicts(&[], &disabled, "Ctrl+W"));
+        assert!(binding_disabled(&disabled, "surface.close", "ctrl+w"));
+        assert!(!binding_disabled(&disabled, "surface.switch_1", "Ctrl+W"));
+        assert!(combo_conflicts(&[], &disabled, "Ctrl+Shift+P"));
+        // Re-capturing a disabled default for its own action restores the
+        // default instead of adding a custom binding; other actions do not.
+        assert!(capture_restores_disabled_default(&disabled, "surface.close", "ctrl+w"));
+        assert!(!capture_restores_disabled_default(&disabled, "surface.switch_1", "Ctrl+W"));
+        assert!(!capture_restores_disabled_default(&[], "surface.close", "Ctrl+W"));
+        let mut restored = disabled.clone();
+        assert!(remove_disabled_binding(&mut restored, "surface.close", "ctrl+w"));
+        assert!(restored.is_empty());
+        assert!(!remove_disabled_binding(&mut restored, "surface.close", "Ctrl+W"));
         assert_eq!(bindings_for_action(&bindings, "terminal.copy"), vec!["Ctrl+Shift+C"]);
         let mut bindings = bindings;
         assert!(remove_binding(&mut bindings, "terminal.copy", "Ctrl+Shift+C"));

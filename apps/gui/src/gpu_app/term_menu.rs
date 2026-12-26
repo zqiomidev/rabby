@@ -42,7 +42,7 @@ fn action_row(
         .h(gpui::rems(32.0 / 13.0))
         .px(gpui::rems(10.0 / 13.0))
         .rounded(gpui::rems(RADIUS_MD / 13.0))
-        .text_size(gpui::rems(1.0))
+        .text_size(p.text(13.0))
         .text_color(p.text_primary)
         .cursor_pointer()
         .hover(|s| s.bg(p.bg_hover))
@@ -64,7 +64,7 @@ impl GuiApp {
             session.info.state,
             SessionState::Disconnected | SessionState::Failed
         );
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
 
         let mut actions: Vec<TermMenuAction> = Vec::new();
         if has_selection {

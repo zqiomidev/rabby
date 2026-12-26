@@ -28,7 +28,7 @@ use super::settings_widgets::{
     checkbox, elevated_panel, input_box_styled, key_badge, primary_button, secondary_button,
     InputBoxStyle,
 };
-use super::util::{Palette, RADIUS_MD};
+use super::util::RADIUS_MD;
 use super::{FocusTarget, GuiApp};
 use crate::i18n::{t, t_args};
 
@@ -352,7 +352,7 @@ impl GuiApp {
 
     pub(super) fn render_password_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.password_dialog.clone()?;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         // Tabby-style top floating card (same chrome as the selector/baud
         // panel: no full-screen dark scrim, centered below the top bar).
@@ -403,7 +403,7 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .text_size(gpui::rems(15.0 / 13.0))
+                                        .text_size(p.text(15.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
                                         .child(SharedString::from(title)),
@@ -432,7 +432,7 @@ impl GuiApp {
                                 )
                                 .children(error.map(|message| {
                                     div()
-                                        .text_size(gpui::rems(1.0))
+                                        .text_size(p.text(13.0))
                                         .text_color(p.danger)
                                         .child(SharedString::from(message))
                                 }))
@@ -493,7 +493,7 @@ impl GuiApp {
 
     pub(super) fn render_baud_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.baud_dialog.clone()?;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let factor = self.ui_scale_factor();
         let width = (BAUD_DIALOG_WIDTH * factor).min((vw - 16.0).max(240.0));
@@ -539,7 +539,7 @@ impl GuiApp {
                             .flex_1()
                             .min_w(gpui::rems(0.0 / 13.0))
                             .truncate()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_primary)
                             .child(SharedString::from(rate.to_string())),
                     )
@@ -585,14 +585,14 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .text_size(gpui::rems(15.0 / 13.0))
+                                        .text_size(p.text(15.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text_primary)
                                         .child(SharedString::from(t("connection.baud_title"))),
                                 )
                                 .child(
                                     div()
-                                        .text_size(gpui::rems(1.0))
+                                        .text_size(p.text(13.0))
                                         .text_color(p.text_secondary)
                                         .child(SharedString::from(t_args(
                                             "connection.baud_for_device",
@@ -604,7 +604,7 @@ impl GuiApp {
                             div()
                                 .px(gpui::rems(14.0 / 13.0))
                                 .pt(gpui::rems(8.0 / 13.0))
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(p.danger)
                                 .child(SharedString::from(message))
                         }))

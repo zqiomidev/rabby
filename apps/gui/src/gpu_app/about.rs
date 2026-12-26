@@ -224,7 +224,7 @@ impl GuiApp {
         if checking {
             checks.push(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.about.checking")))
                     .into_any_element(),
@@ -236,9 +236,9 @@ impl GuiApp {
                         .flex()
                         .items_center()
                         .gap(gpui::rems(5.0 / 13.0))
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(p.success)
-                        .child(icon("check", 13.0, p.success))
+                        .child(icon("check", 14.0, p.success))
                         .child(SharedString::from(t("settings.about.up_to_date")))
                         .into_any_element(),
                 ),
@@ -250,7 +250,7 @@ impl GuiApp {
                             .gap(gpui::rems(8.0 / 13.0))
                             .child(
                                 div()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(p.accent)
                                     .child(SharedString::from(t_args(
                                         "settings.about.update_available",
@@ -276,7 +276,7 @@ impl GuiApp {
                 }
                 UpdateStatus::Failed { message } => checks.push(
                     div()
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(p.danger)
                         .child(SharedString::from(message.clone()))
                         .into_any_element(),
@@ -330,15 +330,15 @@ impl GuiApp {
                             .gap(gpui::rems(1.0 / 13.0))
                             .child(
                                 div()
-                                    .text_size(gpui::rems(20.0 / 13.0))
-                                    .line_height(gpui::rems(26.0 / 13.0))
+                                    .text_size(p.text(20.0))
+                                    .line_height(p.text(26.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text_primary)
                                     .child(SharedString::from("Dotterm")),
                             )
                             .child(
                                 div()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(p.text_muted)
                                     .child(SharedString::from(t_args(
                                         "settings.about.version_value",
@@ -473,14 +473,14 @@ impl GuiApp {
                         .gap(gpui::rems(2.0 / 13.0))
                         .child(
                             div()
-                                .text_size(gpui::rems(14.0 / 13.0))
+                                .text_size(p.text(14.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(t("settings.about.log_path"))),
                         )
                         .child(
                             div()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(p.text_muted)
                                 .child(SharedString::from(t("settings.about.log_path_desc"))),
                         ),
@@ -504,7 +504,7 @@ impl GuiApp {
                                 .border_1()
                                 .border_color(p.border_default)
                                 .font_family(mono_font())
-                                .text_size(gpui::rems(12.0 / 13.0))
+                                .text_size(p.text(12.0))
                                 .text_color(p.text_secondary)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
@@ -563,14 +563,14 @@ impl GuiApp {
                         .gap(gpui::rems(1.0 / 13.0))
                         .child(
                             div()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(title)),
                         )
                         .child(
                             div()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(p.text_muted)
                                 .child(SharedString::from(desc)),
                         ),
@@ -638,8 +638,8 @@ impl GuiApp {
             .child(
                 div()
                     .mb(gpui::rems(12.0 / 13.0))
-                    .text_size(gpui::rems(24.0 / 13.0))
-                    .line_height(gpui::rems(30.0 / 13.0))
+                    .text_size(p.text(24.0))
+                    .line_height(p.text(30.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(t("settings.nav.about"))),

@@ -41,7 +41,7 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let density = self.density;
         let page = self.settings_ui.page;
         let nav = self.render_settings_nav(&p, density, cx);
@@ -154,7 +154,7 @@ impl GuiApp {
                 .flex_shrink_0()
                 .rounded(gpui::rems(RADIUS_MD / 13.0))
                 .cursor_pointer()
-                .text_size(gpui::rems(14.0 / 13.0))
+                .text_size(p.text(14.0))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -708,14 +708,14 @@ impl GuiApp {
                     .gap(gpui::rems(8.0 / 13.0))
                     .child(
                         div()
-                            .text_size(gpui::rems(14.0 / 13.0))
+                            .text_size(p.text(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.colors.current"))),
                     )
                     .child(
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_secondary)
                             .child(SharedString::from(current_name)),
                     ),
@@ -803,7 +803,7 @@ impl GuiApp {
                         .w_full()
                         .child(
                             div()
-                                .text_size(gpui::rems(14.0 / 13.0))
+                                .text_size(p.text(14.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(name)),
                         )
@@ -816,7 +816,7 @@ impl GuiApp {
             rows.push(
                 div()
                     .py(gpui::rems(16.0 / 13.0))
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.colors.no_matches")))
                     .into_any_element(),
@@ -874,21 +874,22 @@ impl GuiApp {
             for keys in &configured {
                 let action = spec.action.to_string();
                 let keys_value = keys.clone();
+                let danger = p.danger;
                 chips.push(
                     div()
                         .flex()
                         .items_center()
                         .gap(gpui::rems(4.0 / 13.0))
-                        .h(gpui::rems(28.0 / 13.0))
-                        .pl(gpui::rems(8.0 / 13.0))
-                        .pr(gpui::rems(3.0 / 13.0))
+                        .h(gpui::rems(32.0 / 13.0))
+                        .pl(gpui::rems(10.0 / 13.0))
+                        .pr(gpui::rems(4.0 / 13.0))
                         .rounded(gpui::rems(RADIUS_SM / 13.0))
                         .bg(p.bg_surface)
                         .border_1()
                         .border_color(p.accent)
                         .child(
                             div()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(keys.clone())),
                         )
@@ -900,18 +901,24 @@ impl GuiApp {
                                 )))
                                 .role(Role::Button)
                                 .aria_label(t("settings.hotkeys.remove"))
+                                .group("hotkey-remove")
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(gpui::rems(18.0 / 13.0))
-                                .h(gpui::rems(18.0 / 13.0))
+                                .w(gpui::rems(24.0 / 13.0))
+                                .h(gpui::rems(24.0 / 13.0))
                                 .rounded(gpui::rems(RADIUS_SM / 13.0))
                                 .cursor_pointer()
-                                .hover(|style| style.bg(p.bg_hover).text_color(p.danger))
+                                .hover(|style| style.bg(p.danger_tint))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                     this.remove_hotkey_binding(&action, &keys_value, cx);
                                 }))
-                                .child(icon("close", 11.0, p.text_muted)),
+                                .child(
+                                    icon("close", 14.0, p.text_secondary).group_hover(
+                                        "hotkey-remove",
+                                        move |style| style.text_color(danger),
+                                    ),
+                                ),
                         )
                         .into_any_element(),
                 );
@@ -921,9 +928,14 @@ impl GuiApp {
                     parse_key_combo(keys).is_some()
                         && parse_key_combo(keys) == parse_key_combo(default_key)
                 });
-                if configured_has_same {
+                if configured_has_same
+                    || self.default_binding_disabled_for(spec.action, default_key)
+                {
                     continue;
                 }
+                let default_action = spec.action.to_string();
+                let default_keys = (*default_key).to_string();
+                let danger = p.danger;
                 let chip = div()
                     .id(SharedString::from(format!(
                         "hotkey-default-{}-{idx}",
@@ -931,15 +943,51 @@ impl GuiApp {
                     )))
                     .flex()
                     .items_center()
-                    .h(gpui::rems(28.0 / 13.0))
-                    .px(gpui::rems(8.0 / 13.0))
+                    .gap(gpui::rems(4.0 / 13.0))
+                    .h(gpui::rems(32.0 / 13.0))
+                    .pl(gpui::rems(10.0 / 13.0))
+                    .pr(gpui::rems(4.0 / 13.0))
                     .rounded(gpui::rems(RADIUS_SM / 13.0))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
-                    .text_size(gpui::rems(1.0))
-                    .text_color(p.text_secondary)
-                    .child(SharedString::from((*default_key).to_string()));
+                    .child(
+                        div()
+                            .text_size(p.text(13.0))
+                            .text_color(p.text_secondary)
+                            .child(SharedString::from((*default_key).to_string())),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "hotkey-remove-default-{}-{}",
+                                spec.action, idx
+                            )))
+                            .role(Role::Button)
+                            .aria_label(t("settings.hotkeys.remove"))
+                            .group("hotkey-remove-default")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(gpui::rems(24.0 / 13.0))
+                            .h(gpui::rems(24.0 / 13.0))
+                            .rounded(gpui::rems(RADIUS_SM / 13.0))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(p.danger_tint))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.disable_default_hotkey(
+                                    &default_action,
+                                    &default_keys,
+                                    cx,
+                                );
+                            }))
+                            .child(
+                                icon("close", 14.0, p.text_secondary).group_hover(
+                                    "hotkey-remove-default",
+                                    move |style| style.text_color(danger),
+                                ),
+                            ),
+                    );
                 chips.push(tip(chip, t("settings.hotkeys.default_hint"), p).into_any_element());
             }
             if capture_action.as_deref() == Some(spec.action) {
@@ -956,7 +1004,7 @@ impl GuiApp {
                         .bg(p.accent_tint)
                         .border_1()
                         .border_color(p.accent)
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(p.accent)
                         .cursor_pointer()
                         .hover(|style| style.bg(p.bg_hover))
@@ -978,7 +1026,7 @@ impl GuiApp {
                         .h(gpui::rems(28.0 / 13.0))
                         .px(gpui::rems(6.0 / 13.0))
                         .rounded(gpui::rems(RADIUS_SM / 13.0))
-                        .text_size(gpui::rems(1.0))
+                        .text_size(p.text(13.0))
                         .text_color(p.text_muted)
                         .cursor_pointer()
                         .hover(|style| style.bg(p.bg_hover).text_color(p.text_primary))
@@ -1013,7 +1061,7 @@ impl GuiApp {
             rows.push(
                 div()
                     .py(gpui::rems(20.0 / 13.0))
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.hotkeys.no_matches")))
                     .into_any_element(),
@@ -1029,8 +1077,8 @@ impl GuiApp {
             .children(capture_error.map(|message| {
                 div()
                     .mt(gpui::rems(8.0 / 13.0))
-                    .text_size(gpui::rems(1.0))
-                    .line_height(gpui::rems(18.0 / 13.0))
+                    .text_size(p.text(13.0))
+                    .line_height(p.text(18.0))
                     .text_color(p.danger)
                     .child(SharedString::from(message))
             }))
@@ -1360,7 +1408,7 @@ impl GuiApp {
                         div()
                             .w_full()
                             .pb(gpui::rems(4.0 / 13.0))
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(t("settings.mcp.session_groups.empty")))
                             .into_any_element(),
@@ -1505,7 +1553,7 @@ impl GuiApp {
         for (message, is_error) in unmapped_diagnostics {
             diagnostic_rows.push(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(if is_error { p.danger } else { p.warning })
                     .child(SharedString::from(message))
                     .into_any_element(),
@@ -1523,7 +1571,7 @@ impl GuiApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(gpui::rems(24.0 / 13.0))
+                            .text_size(p.text(24.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.nav.mcp"))),
@@ -1536,7 +1584,7 @@ impl GuiApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(t("settings.mcp.description"))),
                     ),
@@ -1614,7 +1662,7 @@ impl GuiApp {
                     .items_center()
                     .child(
                         div()
-                            .text_size(gpui::rems(24.0 / 13.0))
+                            .text_size(p.text(24.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.nav.plugins"))),
@@ -1685,34 +1733,34 @@ impl GuiApp {
                             .gap(gpui::rems(8.0 / 13.0))
                             .child(
                                 div()
-                                    .text_size(gpui::rems(14.0 / 13.0))
+                                    .text_size(p.text(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text_primary)
                                     .child(SharedString::from(plugin.name.clone())),
                             )
                             .child(
                                 div()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(p.text_muted)
                                     .child(SharedString::from(plugin.version.clone())),
                             )
                             .child(
                                 div()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(p.text_secondary)
                                     .child(SharedString::from(kind_label)),
                             ),
                     )
                     .children(plugin.description.clone().map(|desc| {
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(desc))
                     }));
                 for (message, is_error) in diagnostics {
                     info = info.child(
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(if is_error { p.danger } else { p.warning })
                             .child(SharedString::from(message)),
                     );
@@ -1720,7 +1768,7 @@ impl GuiApp {
                 if let Some(error) = plugin.last_error.clone() {
                     info = info.child(
                         div()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.danger)
                             .child(SharedString::from(t_args(
                                 "settings.plugins.last_error",
@@ -1754,7 +1802,7 @@ impl GuiApp {
                             .child(toggle)
                             .child(
                                 div()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(state_color)
                                     .child(SharedString::from(state_label)),
                             ),
@@ -1771,8 +1819,8 @@ impl GuiApp {
                     .justify_center()
                     .w_full()
                     .py(gpui::rems(14.0 / 13.0))
-                    .text_size(gpui::rems(1.0))
-                    .line_height(gpui::rems(18.0 / 13.0))
+                    .text_size(p.text(13.0))
+                    .line_height(p.text(18.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.plugins.empty")))
                     .into_any_element(),
@@ -1915,7 +1963,7 @@ impl GuiApp {
             .p(gpui::rems(10.0 / 13.0))
             .overflow_hidden()
             .font_family(mono_font())
-            .text_size(gpui::rems(1.0))
+            .text_size(p.text(13.0))
             .text_color(p.text_primary)
             .child(
                 div()
@@ -1961,7 +2009,7 @@ impl GuiApp {
             let color = if severity == "warning" { p.warning } else { p.danger };
             diagnostic_rows.push(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(color)
                     .child(SharedString::from(message))
                     .into_any_element(),
@@ -2017,7 +2065,7 @@ impl GuiApp {
             return None;
         }
         let dd = self.settings_ui.dropdown?;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let options = self.settings_dropdown_options(dd.kind);
         let anchor = self
@@ -2213,7 +2261,7 @@ fn mcp_section_row(p: &Palette, title: String) -> AnyElement {
         .w_full()
         .pt(gpui::rems(10.0 / 13.0))
         .pb(gpui::rems(2.0 / 13.0))
-        .text_size(gpui::rems(13.0 / 13.0))
+        .text_size(p.text(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_secondary)
         .child(SharedString::from(title))

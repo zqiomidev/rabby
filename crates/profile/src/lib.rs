@@ -1491,6 +1491,9 @@ keymap:
       keys: Ctrl+Shift+T
     - action: terminal.copy
       keys: "Ctrl+Shift+C"
+  disabled_bindings:
+    - action: surface.switch_1
+      keys: Alt+1
 "#;
         let report = validate_text(valid, Format::Yaml, "global.yaml", &ctx());
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
@@ -1498,6 +1501,9 @@ keymap:
         let keymap = p.keymap.expect("keymap parsed");
         assert_eq!(keymap.preset.as_deref(), Some("default"));
         assert_eq!(keymap.bindings.len(), 3);
+        assert_eq!(keymap.disabled_bindings.len(), 1);
+        assert_eq!(keymap.disabled_bindings[0].action, "surface.switch_1");
+        assert_eq!(keymap.disabled_bindings[0].keys, "Alt+1");
 
         let invalid = r#"
 schema_version: 1
@@ -1516,6 +1522,15 @@ keymap:
       keys: Ctrl+
     - action: surface.close
       keys: Ctrl+Alt+Ctrl+W
+  disabled_bindings:
+    - action: surface.switch_1
+      keys: Alt+1
+    - action: made.up_disabled
+      keys: Alt+2
+    - action: surface.close
+      keys: Ctrl+
+    - action: surface.switch_1
+      keys: alt+1
 "#;
         let report = validate_text(invalid, Format::Yaml, "global.yaml", &ctx());
         let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
@@ -1524,7 +1539,7 @@ keymap:
         assert!(codes.contains(&"profile.semantic.keymap_duplicate_keys"), "{codes:?}");
         assert_eq!(
             codes.iter().filter(|c| **c == "profile.semantic.keymap_invalid_keys").count(),
-            2,
+            3,
             "{codes:?}"
         );
         assert!(report
@@ -1532,6 +1547,21 @@ keymap:
             .iter()
             .any(|d| d.code == "profile.semantic.keymap_unknown_action"
                 && d.pointer == "/keymap/bindings/1/action"));
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.keymap_unknown_action"
+                && d.pointer == "/keymap/disabled_bindings/1/action"));
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.keymap_invalid_keys"
+                && d.pointer == "/keymap/disabled_bindings/2/keys"));
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.keymap_duplicate_keys"
+                && d.pointer == "/keymap/disabled_bindings/3/keys"));
 
         assert_eq!(normalize_key_combo("shift+ctrl+P").as_deref(), Some("ctrl+shift+p"));
         assert_eq!(normalize_key_combo("F11").as_deref(), Some("f11"));

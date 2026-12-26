@@ -18,7 +18,7 @@ use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};
 use super::settings_widgets::{elevated_panel, input_box_styled, key_badge, InputBoxStyle};
-use super::util::{Palette, RADIUS_MD};
+use super::util::RADIUS_MD;
 use super::GuiApp;
 use crate::i18n::t;
 
@@ -79,7 +79,7 @@ impl GuiApp {
     }
 
     pub(super) fn render_picker_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let selected = self.picker.selected;
         let query_empty = self.picker.query.trim().is_empty();
@@ -173,7 +173,7 @@ impl GuiApp {
                             .px(gpui::rems(18.0 / 13.0))
                             .pt(gpui::rems(12.0 / 13.0))
                             .pb(gpui::rems(6.0 / 13.0))
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text_secondary)
                             .child(SharedString::from(label))
@@ -212,7 +212,7 @@ impl GuiApp {
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.close_profile_picker(window, cx);
-                            this.open_picked_profile(click_id.clone(), cx);
+                            this.open_picked_profile(click_id.clone(), window, cx);
                         }))
                         .child(
                             div()
@@ -235,7 +235,7 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .max_w(gpui::rems(190.0 / 13.0))
                                 .truncate()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(name_color)
                                 .child(SharedString::from(item.name.clone())),
@@ -245,7 +245,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(gpui::rems(0.0 / 13.0))
                                 .truncate()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(desc_color)
                                 .child(SharedString::from(item.description.clone())),
                         );
@@ -306,7 +306,7 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .max_w(gpui::rems(240.0 / 13.0))
                                 .truncate()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(name_color)
                                 .child(SharedString::from(title)),
@@ -316,7 +316,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(gpui::rems(0.0 / 13.0))
                                 .truncate()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(desc_color)
                                 .child(SharedString::from(description)),
                         );
@@ -357,7 +357,7 @@ impl GuiApp {
                                     .flex_1()
                                     .min_w(gpui::rems(0.0 / 13.0))
                                     .truncate()
-                                    .text_size(gpui::rems(1.0))
+                                    .text_size(p.text(13.0))
                                     .text_color(p.text_primary)
                                     .child(SharedString::from(t("picker.clear_recent"))),
                             )
@@ -372,7 +372,7 @@ impl GuiApp {
                 div()
                     .px(gpui::rems(18.0 / 13.0))
                     .py(gpui::rems(18.0 / 13.0))
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("picker.no_matching")))
                     .into_any_element(),
@@ -396,7 +396,7 @@ impl GuiApp {
             .child(icon("folder", 15.0, p.text_secondary))
             .child(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(t("picker.open_folder"))),
             );

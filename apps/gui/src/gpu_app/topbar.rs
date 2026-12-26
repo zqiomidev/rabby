@@ -15,7 +15,7 @@ use dotterm_ui_kit::layout;
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::settings_widgets::{elevated_panel, icon_button, IconButtonOptions};
-use super::util::{tip, type_label, DragGhost, Palette, RADIUS_MD};
+use super::util::{tip, type_label, DragGhost, RADIUS_MD};
 use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
 use crate::i18n::{t, t_args};
 use dotterm_protocol::ConnectionType;
@@ -119,7 +119,7 @@ impl GuiApp {
             return None;
         }
         let _ = tab_w;
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let (vw, vh) = self.viewport;
         let factor = self.ui_scale_factor();
         let overflow_button_width = TOP_ACTION_WIDTH * factor;
@@ -159,13 +159,13 @@ impl GuiApp {
                             .flex_1()
                             .min_w(gpui::rems(0.0 / 13.0))
                             .truncate()
-                            .text_size(gpui::rems(1.0))
+                            .text_size(p.text(13.0))
                             .text_color(p.text_primary)
                             .child(SharedString::from(name)),
                     )
                     .child(
                         div()
-                            .text_size(gpui::rems(11.0 / 13.0))
+                            .text_size(p.text(11.0))
                             .text_color(p.text_muted)
                             .child(SharedString::from(type_label(&badge))),
                     )
@@ -177,9 +177,8 @@ impl GuiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(gpui::rems(22.0 / 13.0))
-                            .h(gpui::rems(22.0 / 13.0))
-                            .text_size(gpui::rems(15.0 / 13.0))
+                            .w(gpui::rems(24.0 / 13.0))
+                            .h(gpui::rems(24.0 / 13.0))
                             .text_color(p.text_muted)
                             .hover(|style| style.text_color(p.danger))
                             .cursor_pointer()
@@ -188,7 +187,7 @@ impl GuiApp {
                                 this.overflow_open = false;
                                 this.close_session(&close_id.clone(), window, cx);
                             }))
-                            .child(icon("close", 13.0, p.text_muted)),
+                            .child(icon("close", 15.0, p.text_muted)),
                     )
                     .into_any_element(),
             );
@@ -242,7 +241,7 @@ impl GuiApp {
     }
 
     pub(super) fn render_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let vw = self.viewport.0;
         let factor = self.ui_scale_factor();
         let bar_h = TOP_BAR_HEIGHT * factor;
@@ -315,7 +314,7 @@ impl GuiApp {
                     }),
                 )
                 .on_drag(TabDrag { session_id: drag_id }, move |_drag, _offset, _window, cx| {
-                    cx.new(|_| DragGhost::new(drag_label.clone()))
+                    cx.new(|_| DragGhost::new(drag_label.clone()).with_text_scale(p.text_scale))
                 })
                 .on_drop::<TabDrag>(cx.listener(move |this, drag: &TabDrag, _window, cx| {
                     if drag.session_id != drop_id && this.tab_bar.reorder_before(&drag.session_id, &drop_id) {
@@ -334,8 +333,8 @@ impl GuiApp {
                         .flex_1()
                         .min_w(gpui::rems(0.0 / 13.0))
                         .truncate()
-                        .pr(gpui::rems(18.0 / 13.0))
-                        .text_size(gpui::rems(1.0))
+                        .pr(gpui::rems(28.0 / 13.0))
+                        .text_size(p.text(13.0))
                         .text_color(if active { p.text_primary } else { p.text_secondary })
                         .child(SharedString::from(name)),
                 )
@@ -345,16 +344,16 @@ impl GuiApp {
                         .role(Role::Button)
                         .aria_label(t("topbar.close_tab"))
                         .absolute()
-                        .right(gpui::rems(6.0 / 13.0))
-                        .w(gpui::rems(20.0 / 13.0))
-                        .h(gpui::rems(20.0 / 13.0))
+                        .right(gpui::rems(4.0 / 13.0))
+                        .w(gpui::rems(24.0 / 13.0))
+                        .h(gpui::rems(24.0 / 13.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .opacity(0.0)
                         .group_hover("tab", |style| style.opacity(1.0))
-                        .text_size(gpui::rems(15.0 / 13.0))
+                        .text_size(p.text(15.0))
                         .text_color(p.text_muted)
                         .hover(|style| style.bg(p.bg_active).text_color(p.text_primary))
                         .cursor_pointer()
@@ -362,7 +361,7 @@ impl GuiApp {
                             cx.stop_propagation();
                             this.close_session(&close_id.clone(), window, cx);
                         }))
-                        .child(icon("close", 13.0, p.text_muted)),
+                        .child(icon("close", 15.0, p.text_muted)),
                 );
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
@@ -402,8 +401,8 @@ impl GuiApp {
                         .flex_1()
                         .min_w(gpui::rems(0.0 / 13.0))
                         .truncate()
-                        .pr(gpui::rems(18.0 / 13.0))
-                        .text_size(gpui::rems(1.0))
+                        .pr(gpui::rems(28.0 / 13.0))
+                        .text_size(p.text(13.0))
                         .child(SharedString::from(settings_title)),
                 )
                 .child(
@@ -412,9 +411,9 @@ impl GuiApp {
                         .role(Role::Button)
                         .aria_label(t("topbar.close_tab"))
                         .absolute()
-                        .right(gpui::rems(6.0 / 13.0))
-                        .w(gpui::rems(20.0 / 13.0))
-                        .h(gpui::rems(20.0 / 13.0))
+                        .right(gpui::rems(4.0 / 13.0))
+                        .w(gpui::rems(24.0 / 13.0))
+                        .h(gpui::rems(24.0 / 13.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -428,7 +427,7 @@ impl GuiApp {
                             cx.stop_propagation();
                             this.close_settings(window, cx);
                         }))
-                        .child(icon("close", 13.0, p.text_muted)),
+                        .child(icon("close", 15.0, p.text_muted)),
                 );
             tab_elements.push(settings_tab.into_any_element());
         }

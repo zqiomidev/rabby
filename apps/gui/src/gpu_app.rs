@@ -436,10 +436,21 @@ pub struct GuiApp {
     pub(super) data_plane_attached: HashSet<String>,
 }
 
-/// Compatibility built-in kept for Core fallback/tests but hidden from every
+/// Compatibility built-ins kept for Core fallback/tests but hidden from every
 /// user-facing profile list (Tabby exposes concrete shells only).
+///
+/// `git-bash` and `local-bash` resolve to the same shell on each platform
+/// (`Git Bash` on Windows, `bash` on POSIX), so only the platform-native one
+/// stays visible. Both ids remain registered for legacy configs, hidden
+/// fallbacks and default-shell candidates.
 pub(super) fn hidden_compat_profile(id: &str) -> bool {
-    id.trim() == "local-default"
+    let id = id.trim();
+    match id {
+        "local-default" => true,
+        "local-bash" => cfg!(windows),
+        "git-bash" => !cfg!(windows),
+        _ => false,
+    }
 }
 
 impl GuiApp {
@@ -470,7 +481,7 @@ impl GuiApp {
             theme_mode: ThemeModePref::Unset,
             system_dark: true,
             density: UiDensity::Compact,
-            ui_scale: 1.0,
+            ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
             terminal_ui: TerminalUiSettings::default(),
             cursor_blink_visible: true,
             window_handle: None,
@@ -773,10 +784,17 @@ impl GuiApp {
     }
 
     pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
-        // The terminal container only exists while a session surface is shown;
-        // with no session (empty state) focus the root so global shortcuts keep
-        // working (tracked focus handles absent from the frame cannot take focus).
-        let handle = if self.active_session_id().is_some() {
+        // The terminal container only exists while a mounted session surface is
+        // shown; connecting/failed placeholder tabs (`pending_open`) render a
+        // card without `terminal_focus`, and the empty state has no session.
+        // In both cases focus the root so global shortcuts (Alt/Ctrl+1..9, Esc)
+        // keep working (tracked focus handles absent from the frame cannot take
+        // focus).
+        let terminal_mounted = self
+            .active_session_id()
+            .and_then(|id| self.sessions.get(&id))
+            .is_some_and(|session| !session.pending_open);
+        let handle = if terminal_mounted {
             self.terminal_focus.as_ref()
         } else {
             self.root_focus.as_ref()
@@ -2550,10 +2568,26 @@ impl GuiApp {
         }
     }
 
-    /// Effective rem scale (`ui_size / 13 * app.ui_scale`). Every UI size is
-    /// expressed in rems or multiplied by this factor.
+    /// Overall UI scale (`app.ui_scale`, default 1.15). Layout/chrome sizes are
+    /// expressed in rems relative to the 13px baseline or multiplied by this
+    /// factor; the UI font size (`app.font.ui_size`) is decoupled and only
+    /// scales text through [`util::Palette::text`].
     pub(super) fn ui_scale_factor(&self) -> f32 {
+        self.ui_scale.clamp(1.0, 1.5)
+    }
+
+    /// Text-only scale: `(ui_size / 13) * app.ui_scale`. Passed into
+    /// [`util::Palette`] so `p.text(base_px)` scales UI text and line height without
+    /// changing any rem layout size.
+    pub(super) fn ui_text_scale(&self) -> f32 {
         (self.settings.ui_size.clamp(8.0, 20.0) / 13.0) * self.ui_scale.clamp(1.0, 1.5)
+    }
+
+    /// Theme palette carrying the current UI text scale.
+    pub(super) fn palette(&self) -> util::Palette {
+        let mut palette = util::Palette::from_theme(&self.theme);
+        palette.text_scale = self.ui_text_scale();
+        palette
     }
 
     /// Scaled top bar height (used for layout math and overlay anchoring).
@@ -3227,6 +3261,26 @@ impl GuiApp {
             }
             items.push(self.build_picker_item(summary));
         }
+        // Synthetic built-in entry: the profile selector mirrors the
+        // Connections page's built-in Telnet template row. Selecting it opens
+        // the "New config" modal pre-filled with the Telnet template instead
+        // of trying to connect an empty host.
+        if ui.show_builtin
+            && !blacklist.contains(connections_ui::BUILTIN_TELNET_TEMPLATE_ID)
+        {
+            items.push(PickerItem {
+                id: connections_ui::BUILTIN_TELNET_TEMPLATE_ID.to_string(),
+                name: t("connections_ui.tpl_telnet"),
+                badge: "TELNET".to_string(),
+                group: PickerGroup::Builtin,
+                group_label: String::new(),
+                favorite: false,
+                status: "ok".into(),
+                description: t("connections_ui.telnet_template_desc"),
+                free_input: None,
+                weight: 0,
+            });
+        }
         self.picker.set_items(items);
     }
 
@@ -3434,7 +3488,9 @@ impl GuiApp {
         };
         self.close_profile_picker(window, cx);
         match selected {
-            PickerRowSelection::Profile(profile_id) => self.open_picked_profile(profile_id, cx),
+            PickerRowSelection::Profile(profile_id) => {
+                self.open_picked_profile(profile_id, window, cx)
+            }
             PickerRowSelection::Quick { kind, query } => {
                 self.quick_connect_from_picker(kind, query, cx)
             }
@@ -3443,8 +3499,18 @@ impl GuiApp {
 
     /// Open a Profile chosen from the selector: auto-detected serial Profiles
     /// (and serial Profiles without a baud rate) first show the baud selector;
-    /// everything else goes straight to `session.open`.
-    pub(super) fn open_picked_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
+    /// everything else goes straight to `session.open`. The synthetic built-in
+    /// Telnet template row opens the New config modal instead.
+    pub(super) fn open_picked_profile(
+        &mut self,
+        profile_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if profile_id == connections_ui::BUILTIN_TELNET_TEMPLATE_ID {
+            self.open_builtin_telnet_template(window, cx);
+            return;
+        }
         if self.needs_baud_dialog_for_profile(&profile_id) {
             self.request_serial_baud_for_profile(&profile_id, cx);
             return;
@@ -4627,7 +4693,10 @@ impl GuiApp {
             self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();
             self.settings.auto_update = parsed.auto_update;
             self.highlight_cache.invalidate();
-            self.keymap_bindings = KeymapBindings::from_profile(&parsed.keymap_bindings);
+            self.keymap_bindings = KeymapBindings::from_profile(
+                &parsed.keymap_bindings,
+                &parsed.keymap_disabled_bindings,
+            );
             let extra: ExtraSettings = parse_extra_settings(&doc.content);
             self.theme_light = extra.theme_light;
             self.theme_mode = extra.theme_mode;
@@ -5474,4 +5543,58 @@ pub fn run() {
         .expect("open main window");
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_compat_profile_hides_platform_duplicate_bash() {
+        assert!(hidden_compat_profile("local-default"));
+        assert!(hidden_compat_profile(" local-default "));
+        if cfg!(windows) {
+            assert!(!hidden_compat_profile("git-bash"));
+            assert!(hidden_compat_profile("local-bash"));
+        } else {
+            assert!(hidden_compat_profile("git-bash"));
+            assert!(!hidden_compat_profile("local-bash"));
+        }
+        assert!(!hidden_compat_profile("auto-shell-powershell"));
+        assert!(!hidden_compat_profile("windows-pwsh"));
+        assert!(!hidden_compat_profile("my-profile"));
+    }
+
+    #[test]
+    fn ui_scale_defaults_to_115_and_is_decoupled_from_ui_font_size() {
+        let mut app = GuiApp::new();
+        // Default zoom 115%, default UI font size 13px.
+        assert!((app.ui_scale - 1.15).abs() < 1e-6);
+        assert_eq!(app.settings.ui_size, 13.0);
+        assert!((app.ui_scale_factor() - 1.15).abs() < 1e-6);
+        assert!((app.ui_text_scale() - 1.15).abs() < 1e-6);
+        // Text helper = base px * ui_size/13 * ui_scale.
+        let base_text = f32::from(app.palette().text(13.0));
+        assert!((base_text - 13.0 * 1.15).abs() < 1e-3, "{base_text}");
+
+        // Changing the UI font size changes text only; the layout factor stays
+        // pinned to `app.ui_scale` (no bubble zoom / double scaling).
+        app.settings.ui_size = 18.0;
+        assert!((app.ui_scale_factor() - 1.15).abs() < 1e-6);
+        assert!((app.ui_text_scale() - (18.0 / 13.0) * 1.15).abs() < 1e-4);
+        let larger_text = f32::from(app.palette().text(13.0));
+        assert!((larger_text - 18.0 * 1.15).abs() < 1e-3, "{larger_text}");
+        let larger_line = f32::from(app.palette().text(20.0));
+        assert!((larger_line - 20.0 * (18.0 / 13.0) * 1.15).abs() < 1e-3);
+
+        // Changing zoom scales both layout and text; values clamp to 1.0..=1.5.
+        app.settings.ui_size = 13.0;
+        app.ui_scale = 1.5;
+        assert!((app.ui_scale_factor() - 1.5).abs() < 1e-6);
+        assert!((f32::from(app.palette().text(13.0)) - 19.5).abs() < 1e-3);
+        app.ui_scale = 9.0;
+        assert!((app.ui_scale_factor() - 1.5).abs() < 1e-6);
+        app.ui_scale = 0.2;
+        assert!((app.ui_scale_factor() - 1.0).abs() < 1e-6);
+    }
 }

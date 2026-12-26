@@ -13,7 +13,7 @@ use gpui::{
 use dotterm_protocol::PluginToolbarItem;
 
 use super::icons::icon;
-use super::util::{mono_font, tip, Palette, RADIUS_LG, RADIUS_MD};
+use super::util::{mono_font, tip, RADIUS_LG, RADIUS_MD};
 use super::{ConnectionStatus, GuiApp, Pending};
 use crate::i18n::t;
 
@@ -110,7 +110,7 @@ impl GuiApp {
             self.plugin_menu_open = false;
             return None;
         }
-        let p = Palette::from_theme(&self.theme);
+        let p = self.palette();
         let open = self.plugin_menu_open;
 
         let mut more_button = div()
@@ -134,7 +134,7 @@ impl GuiApp {
             .child(icon("chevron-down", 14.0, p.text_secondary))
             .child(
                 div()
-                    .text_size(gpui::rems(1.0))
+                    .text_size(p.text(13.0))
                     .text_color(p.text_secondary)
                     .child(SharedString::from("更多")),
             )
@@ -186,7 +186,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_w(gpui::rems(0.0 / 13.0))
                                 .truncate()
-                                .text_size(gpui::rems(1.0))
+                                .text_size(p.text(13.0))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(label)),
                         ),

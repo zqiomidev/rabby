@@ -104,14 +104,15 @@ app:
   theme: graphite-dark
   # 界面密度：compact | cozy | comfortable
   density: compact
-  # 放大模式（整体缩放界面与操作栏，适合大屏幕；1.0 | 1.1 | 1.25 | 1.5）
-  # ui_scale: 1.0
+  # 放大模式（默认 1.15 = 115%；整体缩放界面/控件/间距/操作栏，不影响终端字体）
+  # 可选：1.0 | 1.1 | 1.15 | 1.25 | 1.5
+  # ui_scale: 1.15
   # 字体配置（可选；以下为内置默认值）：
   # font:
   #   ui: .SystemUIFont
   #   mono: JetBrains Mono
   #   cjk_fallback: [Microsoft YaHei UI, Microsoft YaHei, PingFang SC]
-  #   ui_size: 13              # 8–20
+  #   ui_size: 13              # 8–20（仅缩放 UI 文字与行高，不影响布局/控件）
   #   mono_size: 13
   #   line_height: 1.25
   #   ligatures: true
@@ -196,7 +197,7 @@ logging:
   #     priority: 100
 
 # ---------------------------------------------------------------------------
-# 快捷键（可选）：覆盖内置默认键位；动作名见 docs/03 §5 与 keymap.rs
+# 快捷键（可选）：覆盖内置默认键位 / 禁用默认键位；动作名见 docs/03 §5 与 keymap.rs
 # ---------------------------------------------------------------------------
 # keymap:
 #   preset: default
@@ -205,6 +206,9 @@ logging:
 #       keys: Ctrl+Shift+P
 #     - action: terminal.copy
 #       keys: Alt+C
+#   disabled_bindings:            # 禁用内置默认键位（与 bindings 同结构）
+#     - action: surface.switch_1
+#       keys: Alt+1
 
 # ---------------------------------------------------------------------------
 # 对外 MCP Server（可选；详情见 docs/06-mcp-server.md）

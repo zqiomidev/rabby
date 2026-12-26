@@ -22,21 +22,23 @@ use super::{ConnectionStatus, GuiApp, Pending};
 use crate::i18n::{apply_locale, t, t_args};
 use crate::keymap::KeymapBindings;
 use crate::settings_config::{
-    bindings_for_action, combo_conflicts, config_text_is_valid, format_float, format_hotkey_combo,
-    format_wasm_memory_mib, list_to_text, mcp_tab_for_issue_field, parse_extra_settings,
-    parse_mcp_form, parse_mcp_settings, parse_wasm_memory_mib, patch_app_density,
-    patch_app_locale, patch_app_theme, patch_app_theme_light, patch_app_theme_mode,
-    patch_app_ui_scale, patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height,
-    patch_font_mono, patch_font_mono_size, patch_font_ui, patch_font_ui_size,
-    patch_font_weight, patch_font_weight_bold, patch_keymap_bindings, patch_mcp_settings,
-    patch_plugin_enabled, patch_terminal_copy_on_select, patch_terminal_cursor_blink,
-    patch_terminal_cursor_shape, patch_terminal_paste_on_middle_click,
-    patch_terminal_right_click, patch_terminal_scroll_on_input, patch_terminal_scroll_on_output,
-    patch_wasm_default_max_fuel,
+    binding_disabled, bindings_for_action, capture_restores_disabled_default, combo_conflicts,
+    config_text_is_valid, format_float, format_hotkey_combo, format_wasm_memory_mib,
+    list_to_text, mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form,
+    parse_mcp_settings, parse_wasm_memory_mib, patch_app_density, patch_app_locale,
+    patch_app_theme, patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale,
+    patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height, patch_font_mono,
+    patch_font_mono_size, patch_font_ui, patch_font_ui_size, patch_font_weight,
+    patch_font_weight_bold, patch_keymap_bindings, patch_keymap_disabled_bindings,
+    patch_mcp_settings, patch_plugin_enabled, patch_terminal_copy_on_select,
+    patch_terminal_cursor_blink, patch_terminal_cursor_shape,
+    patch_terminal_paste_on_middle_click, patch_terminal_right_click,
+    patch_terminal_scroll_on_input, patch_terminal_scroll_on_output, patch_wasm_default_max_fuel,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
-    patch_workspace_restore_layout, remove_binding, strip_yaml_comments, text_to_list, CursorShapePref,
-    ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
-    MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS, MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
+    patch_workspace_restore_layout, remove_binding, remove_disabled_binding,
+    strip_yaml_comments, text_to_list, CursorShapePref, ExtraSettings, McpForm, McpIssue,
+    RightClickMode, ThemeModePref, UiDensity, MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS,
+    MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
 use crate::workspace_config::{
     parse_global_settings, GuiSettings,
@@ -312,8 +314,9 @@ const UI_SIZE_CHOICES: &[f32] = &[
     8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
 ];
 
-/// Preset levels for the overall UI zoom (`app.ui_scale`).
-const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.25, 1.5];
+/// Preset levels for the overall UI zoom (`app.ui_scale`). 115% is the
+/// default; the standard 100% remains selectable.
+const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.15, 1.25, 1.5];
 
 pub(super) fn pixel_label(value: f32) -> String {
     format!("{} px", format_float(value))
@@ -955,7 +958,10 @@ impl GuiApp {
         if preserve_layout {
             self.settings.layout = previous_layout;
         }
-        self.keymap_bindings = KeymapBindings::from_profile(&self.settings.keymap_bindings);
+        self.keymap_bindings = KeymapBindings::from_profile(
+            &self.settings.keymap_bindings,
+            &self.settings.keymap_disabled_bindings,
+        );
         self.highlight_cache.invalidate();
         let extra: ExtraSettings = parse_extra_settings(content);
         self.theme_light = extra.theme_light;
@@ -2141,7 +2147,11 @@ impl GuiApp {
             // Bare modifiers / unsupported keys: keep waiting.
             return true;
         };
-        if combo_conflicts(&self.settings.keymap_bindings, &combo) {
+        if combo_conflicts(
+            &self.settings.keymap_bindings,
+            &self.settings.keymap_disabled_bindings,
+            &combo,
+        ) {
             let msg = t_args(
                 "settings.hotkeys.duplicate",
                 &[("keys", combo.clone())],
@@ -2151,11 +2161,25 @@ impl GuiApp {
             cx.notify();
             return true;
         }
-        let mut next = self.settings.keymap_bindings.clone();
-        next.push((action, combo));
+        let mut next_bindings = self.settings.keymap_bindings.clone();
+        let mut next_disabled = self.settings.keymap_disabled_bindings.clone();
+        // Re-capturing a disabled default for the same action restores the
+        // default (removes it from disabled_bindings) instead of adding a
+        // duplicate custom binding or reporting a conflict.
+        if capture_restores_disabled_default(&next_disabled, &action, &combo) {
+            remove_disabled_binding(&mut next_disabled, &action, &combo);
+        } else {
+            // A combo disabled for another action may still be taken by a
+            // custom binding (custom bindings resolve before defaults; the
+            // other action's default stays disabled).
+            next_bindings.push((action, combo));
+        }
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
-        self.settings_apply_patch(cx, true, move |yaml| patch_keymap_bindings(yaml, &next));
+        self.settings_apply_patch(cx, true, move |yaml| {
+            let yaml = patch_keymap_bindings(yaml, &next_bindings);
+            patch_keymap_disabled_bindings(&yaml, &next_disabled)
+        });
         true
     }
 
@@ -2172,11 +2196,36 @@ impl GuiApp {
         self.settings_apply_patch(cx, true, move |yaml| patch_keymap_bindings(yaml, &next));
     }
 
+    /// Disable one built-in default chip: appends `(action, keys)` to
+    /// `keymap.disabled_bindings` (comment-preserving) so the default no
+    /// longer resolves or shows on the Hotkeys page. Re-capturing the same
+    /// default key for this action restores it.
+    pub(super) fn disable_default_hotkey(
+        &mut self,
+        action: &str,
+        keys: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.settings.keymap_disabled_bindings.clone();
+        if binding_disabled(&next, action, keys) {
+            return;
+        }
+        next.push((action.to_string(), keys.to_string()));
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_keymap_disabled_bindings(yaml, &next)
+        });
+    }
+
     pub(super) fn configured_bindings_for(&self, action: &str) -> Vec<String> {
         bindings_for_action(&self.settings.keymap_bindings, action)
             .into_iter()
             .map(str::to_string)
             .collect()
+    }
+
+    /// True when the built-in default `keys` for `action` was disabled.
+    pub(super) fn default_binding_disabled_for(&self, action: &str, keys: &str) -> bool {
+        binding_disabled(&self.settings.keymap_disabled_bindings, action, keys)
     }
 
     // ------------------------------------------------------------------
@@ -2354,6 +2403,15 @@ mod tests {
         let ui_choices = super::pixel_choices(super::UI_SIZE_CHOICES, 13.0);
         assert_eq!(ui_choices[0], "13 px");
         assert!(ui_choices.contains(&"15 px".to_string()));
+        // Zoom levels keep 100/110/115/125/150 with 115% selectable.
+        assert_eq!(
+            super::UI_SCALE_CHOICES,
+            &[1.0, 1.1, 1.15, 1.25, 1.5]
+        );
+        let scale_choices = super::ui_scale_choices();
+        assert!(scale_choices.iter().any(|(label, scale)| {
+            label == "115%" && (*scale - 1.15).abs() < 1e-6
+        }));
 
         assert_eq!(super::parse_px_f32("18 px", 6.0, 48.0), Some(18.0));
         assert_eq!(super::parse_px_f32("18px", 6.0, 48.0), Some(18.0));
