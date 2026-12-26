@@ -38,6 +38,19 @@ updated: 2026-12-26
 3. 最终验证：`cargo check/test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/compat e2e、GUI 模块 `all`；确认 `git status` 干净且未 push。
 4. 已知限制/后续：分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
+### 后续需求（用户 2026-12-26 拍板，晚点再做，先记录）
+
+5. **配置和连接管理增强（参考 Tabby 截图）**：
+   - **新建配置先选基础配置模板**：点击「新建」先弹出顶部/居中模板选择器「选择一个基本配置作为模板」，包含 `Template`（SSH 连接、Telnet 会话、串口连接、原始套接字连接等 Dotterm 支持类型）与 `Duplicate an existing profile`（按组列出已有配置/内置配置/自动检测项，选择后复制内容预填）；内置/自动检测配置只读，作为模板创建用户可编辑副本；不再直接打开空白新建表单。
+   - **高级配置页/高级设置 Tab**：在「配置和连接」页提供 `配置 | 高级设置` 两个 Tab；高级设置包含：在选择器中显示最近的配置（数量，0 禁用最近配置）、在选择器中显示内置配置（开关，禁用时选择器只显示自定义配置）、终端标识（通过环境变量标识自身，如 Windows Terminal 选项）、默认「连接到」类型（SSH/Telnet 等，用于快速连接默认类型）、默认配置设置（按类型：本地终端/已保存的布局/串口/SSH/Telnet 的默认配置设置入口）；需设计并实现对应 `global.yaml` 字段、Core schema/校验、GUI 与持久化/热更新。
+   - **新建分组**：`+ 新建` 下拉提供「新配置」「新建分组（New profile group）」，支持配置分组（组名/图标/排序等，参考 Tabby profileTree/group；配置可归组/移动/展示），需补数据模型、Core 校验、GUI 弹窗与测试。
+   - 配置列表页补齐：默认新标签页配置选择、筛选、新建下拉等与 Tabby 对齐的布局与控件，逐控件验证生效。
+6. **三个功能需要 GUI 配置界面（逐项真实生效并写回 Core 配置）**：
+   - **日志配置界面**：支持配置日志时间戳（是否启用/格式/时区等）、轮转大小（`max_size_mb`）、轮转计划（`hourly/daily/weekly/none`）、保留文件数（`max_files`）、保留天数（`max_age_days`）、压缩、app/session 日志开关与格式/目录等；保存/热更新到 `global.yaml logging`，按 UI 规范分页/对齐。
+   - **快速命令栏配置界面**：支持配置快速命令（查看/添加/编辑/删除/排序/默认命令等）与命令栏相关选项（含高亮/显示相关设置，具体范围设计时与用户确认）；真实持久化并热更新生效（数据归属按最终原生/WASM 插件架构确定）。
+   - **高亮配置界面**：支持配置日志/终端高亮规则（`logging.highlights`：pattern、scope、颜色/粗体等样式、priority、enabled，增删改与校验/诊断）及命令栏/输入高亮（若指该范围需设计确认）；规则校验、诊断展示与热更新生效。
+   - 以上三个配置界面必须遵守 `docs/12-ui-design.md` 与 `.qoder/skills/dotterm-ui-design/SKILL.md`，逐控件核验（操作→UI 变化→Core 落盘/热更新→重载保持）并补单测/真机 e2e。
+
 ## 4. 常用验证命令
 
 ```bash
