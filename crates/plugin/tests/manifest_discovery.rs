@@ -3,6 +3,7 @@ use std::fs;
 use dotterm_plugin::{
     discover_plugins, discover_root, parse_manifest, DiscoveryOptions, MAX_MANIFEST_BYTES,
 };
+use sha2::Digest;
 
 fn valid_manifest(id: &str) -> String {
     format!(
@@ -191,7 +192,7 @@ id: Bad ID
 name: Bad
 version: nope
 runtime:
-  type: wasm
+  type: bogus
   command: ["../escape.exe"]
   timeout_ms: 5
 permissions:
@@ -377,7 +378,7 @@ fn checked_in_example_plugin_is_valid() {
 }
 
 #[test]
-fn legacy_external_defaults_and_builtin_manifest_validation() {
+fn legacy_external_defaults_and_wasm_manifest_validation() {
     // Legacy external manifest: kind defaults to external, targets to [core, gui].
     let report = parse_manifest(&valid_manifest("com.example.legacy"));
     assert!(report.is_valid(), "{:?}", report.diagnostics);
@@ -392,94 +393,89 @@ fn legacy_external_defaults_and_builtin_manifest_validation() {
     );
     assert!(m.supports_target(dotterm_protocol::PluginTarget::Gui));
 
-    // Builtin manifest: no runtime required, targets multi-value, session.logging allowed.
-    let builtin = r#"schema_version: 1
+    // WASM manifest: Core-only, custom module + sandbox limits, backend actions.
+    let wasm_yaml = r#"schema_version: 1
 api_version: "1"
-id: com.dotterm.builtin.sample
-name: Builtin Sample
+id: com.example.wasm
+name: WASM Sample
 version: 1.0.0
-kind: builtin
-targets: [core, gui, cli]
+kind: wasm
+runtime:
+  type: wasm
+  file: plugin.wasm
+  timeout_ms: 2000
+  max_memory_bytes: 8388608
+  max_fuel: 100000000
+  sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 permissions:
-  operations: [session.logging]
+  operations: []
   events: []
 contributes:
   actions:
-    - id: toggle
-      label: Toggle
-  gui.command_bar:
-    id: command-bar
-    placeholder: "输入命令，回车发送，Shift+Enter 换行"
-    show_input: true
-    data_file: quick_commands.json
-    quick_commands:
-      - { id: clear, name: 清屏, command: clear }
-  gui.status_bar:
-    - id: rec
-      icon: record
-      action: toggle
-      slot: right
-      order: 40
-      kind: toggle
-      toggle: recording
-  cli_commands:
-    - { id: logs, about: 列出日志 }
+    - id: greet
+      label: Greet
 "#;
-    let report = parse_manifest(builtin);
+    let report = parse_manifest(wasm_yaml);
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     let m = report.manifest.unwrap();
-    assert_eq!(m.kind, dotterm_protocol::PluginKind::Builtin);
-    assert_eq!(
-        m.targets,
-        vec![
-            dotterm_protocol::PluginTarget::Core,
-            dotterm_protocol::PluginTarget::Gui,
-            dotterm_protocol::PluginTarget::Cli
-        ]
-    );
-    assert!(m.runtime.command.is_empty());
-    assert!(m.is_builtin());
-    let wire = m.wire_contributions();
-    let cb = wire.command_bar.as_ref().unwrap();
-    assert_eq!(cb.id, "command-bar");
-    assert!(cb.show_input);
-    assert_eq!(cb.data_file.as_deref(), Some("quick_commands.json"));
-    assert_eq!(cb.quick_commands[0].command, "clear");
-    let bar = &wire.status_bar[0];
-    assert_eq!(bar.slot, "right");
-    assert_eq!(bar.order, 40);
-    assert_eq!(bar.kind.as_deref(), Some("toggle"));
-    assert_eq!(bar.toggle.as_deref(), Some("recording"));
-    assert_eq!(wire.cli_commands[0].id, "logs");
+    assert_eq!(m.kind, dotterm_protocol::PluginKind::Wasm);
+    assert!(m.is_wasm());
+    assert_eq!(m.targets, vec![dotterm_protocol::PluginTarget::Core]);
+    assert_eq!(m.runtime.kind, dotterm_plugin::RuntimeKind::Wasm);
+    assert_eq!(m.runtime.wasm.file, "plugin.wasm");
+    assert_eq!(m.runtime.wasm.timeout_ms, 2000);
+    assert_eq!(m.runtime.wasm.max_memory_bytes, 8 * 1024 * 1024);
+    assert_eq!(m.runtime.wasm.max_fuel, 100_000_000);
+    assert!(m.runtime.wasm.sha256.is_some());
+    assert_eq!(m.contributes.actions[0].id, "greet");
 
-    // Builtin without targets is an error.
-    let no_targets = builtin.replace("targets: [core, gui, cli]\n", "");
-    let report = parse_manifest(&no_targets);
-    assert!(!report.is_valid());
-    assert!(report
-        .diagnostics
-        .iter()
-        .any(|d| d.code == "plugin.manifest.targets" && d.severity == "error"));
-
-    // Builtin with runtime gets a warning and ignores it.
-    let with_runtime = builtin.replace(
-        "kind: builtin\n",
-        "kind: builtin\nruntime:\n  type: executable\n  command: [\"bin/x\"]\n",
+    // WASM UI contributions are diagnosed and dropped; backend actions remain.
+    let with_ui = format!(
+        "{wasm_yaml}  toolbar:\n    - {{ id: btn, label: Btn, action: greet }}\n  status_bar:\n    - {{ id: st, action: greet }}\n"
     );
-    let report = parse_manifest(&with_runtime);
+    let report = parse_manifest(&with_ui);
     assert!(report.is_valid(), "{:?}", report.diagnostics);
-    assert!(report
-        .diagnostics
-        .iter()
-        .any(|d| d.code == "plugin.manifest.builtin_runtime" && d.severity == "warning"));
+    assert!(report.diagnostics.iter().any(|d| {
+        d.code == "plugin.manifest.wasm_ui_contribution" && d.severity == "warning"
+    }));
+    let m = report.manifest.unwrap();
+    assert_eq!(m.contributes.actions.len(), 1);
+    assert!(m.contributes.toolbar.is_empty());
+    assert!(m.contributes.status_bar.is_empty());
 
-    // Unknown kind is an error; unknown target is a warning and ignored.
+    // WASM unsafe module path / out-of-range limits / bad digest are errors.
+    for (needle, replacement, code) in [
+        ("file: plugin.wasm", "file: ../escape.wasm", "plugin.manifest.wasm_file"),
+        ("timeout_ms: 2000", "timeout_ms: 5", "plugin.manifest.timeout_range"),
+        ("max_memory_bytes: 8388608", "max_memory_bytes: 1", "plugin.manifest.wasm_limit"),
+        ("max_fuel: 100000000", "max_fuel: 1", "plugin.manifest.wasm_limit"),
+        (
+            "sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "sha256: bad",
+            "plugin.manifest.wasm_sha256",
+        ),
+    ] {
+        let report = parse_manifest(&wasm_yaml.replace(needle, replacement));
+        assert!(!report.is_valid());
+        assert!(
+            report.diagnostics.iter().any(|d| d.code == code && d.severity == "error"),
+            "expected {code} for {replacement}: {:?}",
+            report.diagnostics
+        );
+    }
+
+    // kind: builtin is rejected; unknown target is a warning and ignored.
+    let builtin = valid_manifest("com.example.builtin")
+        .replace("runtime:", "kind: builtin\nruntime:");
+    let report = parse_manifest(&builtin);
+    assert!(!report.is_valid());
+    assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.kind"));
     let bad_kind = valid_manifest("com.example.badkind").replace("runtime:", "kind: native\nruntime:");
     let report = parse_manifest(&bad_kind);
     assert!(!report.is_valid());
     assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.kind"));
     let with_unknown_target = valid_manifest("com.example.targets")
-        .replace("runtime:", "targets: [gui, wasm]\nruntime:");
+        .replace("runtime:", "targets: [gui, bogus]\nruntime:");
     let report = parse_manifest(&with_unknown_target);
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     assert_eq!(
@@ -561,7 +557,7 @@ contributes:
 }
 
 #[test]
-fn disk_plugin_cannot_claim_builtin_kind() {
+fn disk_plugin_cannot_claim_builtin_kind_and_wasm_validates_module() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("com.example.spoof");
     fs::create_dir_all(&root).unwrap();
@@ -580,5 +576,47 @@ targets: [core]
     assert!(plugins[0]
         .diagnostics()
         .iter()
-        .any(|d| d.code == "plugin.discovery.builtin_not_allowed" && d.severity == "error"));
+        .any(|d| d.code == "plugin.manifest.kind" && d.severity == "error"));
+
+    // WASM plugin missing module is invalid with an explicit diagnostic.
+    let wasm_root = dir.path().join("com.example.nowasm");
+    fs::create_dir_all(&wasm_root).unwrap();
+    fs::write(
+        wasm_root.join("plugin.yaml"),
+        r#"schema_version: 1
+api_version: "1"
+id: com.example.nowasm
+name: NoWasm
+version: 1.0.0
+kind: wasm
+runtime:
+  type: wasm
+  file: plugin.wasm
+contributes:
+  actions:
+    - id: greet
+"#,
+    )
+    .unwrap();
+    let plugins = discover_plugins(&[dir.path().to_path_buf()], &DiscoveryOptions::default());
+    let p = plugins.iter().find(|p| p.id == "com.example.nowasm").unwrap();
+    assert!(!p.is_valid());
+    assert!(p
+        .diagnostics()
+        .iter()
+        .any(|d| d.code == "plugin.discovery.wasm_missing" && d.severity == "error"));
+
+    // Valid WASM magic + matching digest passes discovery.
+    let bytes = b"\0asm\x01\0\0\0extra";
+    fs::write(wasm_root.join("plugin.wasm"), bytes).unwrap();
+    let digest = format!("{:x}", sha2::Sha256::digest(bytes));
+    let yaml = fs::read_to_string(wasm_root.join("plugin.yaml")).unwrap();
+    fs::write(
+        wasm_root.join("plugin.yaml"),
+        yaml.replace("  file: plugin.wasm", &format!("  file: plugin.wasm\n  sha256: {digest}")),
+    )
+    .unwrap();
+    let plugins = discover_plugins(&[dir.path().to_path_buf()], &DiscoveryOptions::default());
+    let p = plugins.iter().find(|p| p.id == "com.example.nowasm").unwrap();
+    assert!(p.is_valid(), "{:?}", p.diagnostics());
 }

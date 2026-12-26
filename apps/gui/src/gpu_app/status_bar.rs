@@ -5,9 +5,9 @@
 //!
 //! The right action segment order is strictly:
 //! `[插件更多（有插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [重新连接]`.
-//! The command-bar toggle and logging segment come from the builtin GUI plugin
-//! registry (`GuiPluginHost::status_bar`, ordered by manifest `slot`/`order`);
-//! disabling a plugin removes its segment without affecting reconnect.
+//! The command-bar toggle and logging segment are native GUI features (always
+//! available, calling Core's `session.logging` RPC); external plugins may still
+//! contribute pure-data status-bar segments.
 //!
 //! All chrome text uses the monospace UI family so the bar reads like a
 //! classic terminal statusline rather than a toolbar card.
@@ -16,12 +16,9 @@ use gpui::{
     div, px, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
     ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
-use dotterm_builtin_plugins::{
-    COMMAND_BAR_ACTION_TOGGLE, COMMAND_BAR_PLUGIN_ID, LOGGING_ACTION_TOGGLE_RECORDING,
-    LOGGING_PLUGIN_ID,
+use dotterm_protocol::{
+    PluginStatusBarItem, SessionState, SessionStats, STATUS_BAR_SLOT_RIGHT,
 };
-use dotterm_plugin::GuiStatusBarEntry;
-use dotterm_protocol::{SessionState, SessionStats, STATUS_BAR_SLOT_RIGHT};
 use dotterm_ui_kit::layout;
 
 use super::icons::icon;
@@ -216,25 +213,33 @@ impl GuiApp {
             &p,
         );
 
-        // Plugin-contributed status-bar segments (`command-bar-toggle` order
-        // 30, `logging-recording` order 40) sorted by the GUI plugin registry.
-        let entries = self.plugin_host.status_bar();
+        // Native command-bar toggle (order 30) + native logging recording
+        // segment (order 40), followed by external plugin data contributions.
         let mut plugin_segments: Vec<AnyElement> = Vec::new();
-        for entry in entries
-            .into_iter()
-            .filter(|entry| entry.item.slot == STATUS_BAR_SLOT_RIGHT)
-        {
-            let action = entry.item.action.clone().unwrap_or_default();
-            if entry.plugin_id == COMMAND_BAR_PLUGIN_ID || action == COMMAND_BAR_ACTION_TOGGLE {
-                plugin_segments.push(self.render_command_bar_segment(&p, cx));
-            } else if entry.plugin_id == LOGGING_PLUGIN_ID
-                || action == LOGGING_ACTION_TOGGLE_RECORDING
-            {
-                plugin_segments.push(self.render_recording_segment(&session_id, recording, &p, cx));
-            } else {
-                plugin_segments
-                    .push(self.render_generic_plugin_segment(&session_id, &entry, &p, cx));
+        plugin_segments.push(self.render_command_bar_segment(&p, cx));
+        plugin_segments.push(self.render_recording_segment(&session_id, recording, &p, cx));
+        let mut external_entries: Vec<(String, PluginStatusBarItem)> = Vec::new();
+        for plugin in &self.plugins {
+            for item in &plugin.contributions.status_bar {
+                if item.slot == STATUS_BAR_SLOT_RIGHT {
+                    external_entries.push((plugin.id.clone(), item.clone()));
+                }
             }
+        }
+        external_entries.sort_by(|a, b| {
+            a.1.order
+                .cmp(&b.1.order)
+                .then(a.0.cmp(&b.0))
+                .then(a.1.id.cmp(&b.1.id))
+        });
+        for (plugin_id, item) in external_entries {
+            plugin_segments.push(self.render_generic_plugin_segment(
+                &session_id,
+                &plugin_id,
+                &item,
+                &p,
+                cx,
+            ));
         }
 
         let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
@@ -296,8 +301,7 @@ impl GuiApp {
             .into_any_element()
     }
 
-    /// Status-bar command-bar visibility toggle (owned by the builtin
-    /// command-bar plugin's `status_bar` contribution).
+    /// Native status-bar command-bar visibility toggle.
     fn render_command_bar_segment(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let visible = self.bottom_bar_visible();
         let tooltip = if visible {
@@ -337,8 +341,7 @@ impl GuiApp {
         tip(button, tooltip, p).into_any_element()
     }
 
-    /// Status-bar log-recording toggle (owned by the builtin logging plugin's
-    /// GUI status-bar contribution; toggles run in Core via `plugin.action`).
+    /// Native status-bar log-recording toggle (calls Core `session.logging`).
     fn render_recording_segment(
         &mut self,
         session_id: &str,
@@ -387,28 +390,27 @@ impl GuiApp {
     fn render_generic_plugin_segment(
         &mut self,
         session_id: &str,
-        entry: &GuiStatusBarEntry,
+        plugin_id: &str,
+        item: &PluginStatusBarItem,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = entry
-            .item
+        let label = item
             .text
             .clone()
             .filter(|text| !text.trim().is_empty())
-            .unwrap_or_else(|| entry.item.id.clone());
-        let icon_name = entry
-            .item
+            .unwrap_or_else(|| item.id.clone());
+        let icon_name = item
             .icon
             .clone()
             .unwrap_or_else(|| "puzzle".to_string());
-        let plugin_id = entry.plugin_id.clone();
-        let action_id = entry.item.action.clone();
+        let plugin_id = plugin_id.to_string();
+        let action_id = item.action.clone();
         let session = session_id.to_string();
         let mut button = div()
             .id(SharedString::from(format!(
                 "status-plugin-{}-{}",
-                entry.plugin_id, entry.item.id
+                plugin_id, item.id
             )))
             .role(Role::Button)
             .aria_label(label.clone())

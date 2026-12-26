@@ -66,9 +66,8 @@ pub mod plugin;
 pub mod plugin_runtime;
 pub mod types;
 
-/// Public multi-target plugin API (target enums, builtin Core/GUI/CLI plugin
-/// traits, contribution contracts, action routing and data-directory helpers),
-/// re-exported from `dotterm-plugin` for plugin authors and GUI/CLI targets.
+/// Public plugin model (manifest, permissions, discovery and external process
+/// runtime), re-exported from `dotterm-plugin` for plugin authors.
 pub use dotterm_plugin as plugin_api;
 
 pub use blocking::{

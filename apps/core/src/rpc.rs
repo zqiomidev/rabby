@@ -8,10 +8,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -133,9 +130,7 @@ pub const CAPABILITIES: &[&str] = &[
     // Plugin / curated capability surface (docs/10 §6.4, §7).
     "plugins.manifest-v1",
     "plugins.actions",
-    "plugins.targets",
-    "plugins.builtin",
-    "plugins.command-bar",
+    "plugins.wasm",
     "plugins.action-data",
     "session.read",
     "hooks.subscribe",
@@ -147,7 +142,6 @@ pub const CAPABILITIES: &[&str] = &[
 pub const DATA_PLANE_CAPABILITY: &str = "session.dataplane.shm";
 
 static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-static NEXT_BUILTIN_ACTION_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Allocate a unique per-IPC-connection id (used for hook subscriptions).
 pub fn next_connection_id() -> u64 {
@@ -600,27 +594,11 @@ impl CoreState {
         closed
     }
 
-    /// Reload discovered plugins and start/stop processes from current
-    /// `global.yaml` grants. Builtin plugins are evaluated from the same config;
-    /// disabling the builtin logging plugin hot-stops active session-log sinks.
+    /// Reload discovered plugins and start/stop external processes / load or
+    /// unload WASM modules from current `global.yaml` grants. Logging is a
+    /// native Core feature and is unaffected by plugin enablement.
     pub async fn reload_plugins(self: &Arc<Self>) {
         self.plugins.reload(&self.store).await;
-        if !self
-            .plugins
-            .builtin_plugin_enabled(&self.store, dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
-        {
-            for info in self.supervisor.list() {
-                if info.recording {
-                    if let Err(e) = self.supervisor.set_logging(&info.id, false, None).await {
-                        warn!(
-                            session = %info.id,
-                            error = %e,
-                            "failed to stop session logging after builtin logging plugin was disabled"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     /// Re-evaluate `global.mcp_server` and start/stop/rebind the embedded
@@ -1284,23 +1262,13 @@ impl CoreState {
             },
             Request::PluginAction { plugin_id, action_id, session_id, args } => {
                 let caller = source_label(conn.source);
-                if self.plugins.is_builtin(&plugin_id) {
-                    match self
-                        .builtin_plugin_action(&plugin_id, &action_id, session_id, args, caller)
-                        .await
-                    {
-                        Ok(result) => Response::PluginAction(result),
-                        Err((code, message)) => error(code, message),
-                    }
-                } else {
-                    match self
-                        .plugins
-                        .invoke_action(&self.store, &plugin_id, &action_id, session_id, args, caller)
-                        .await
-                    {
-                        Ok(result) => Response::PluginAction(result),
-                        Err((code, message)) => error(code, message),
-                    }
+                match self
+                    .plugins
+                    .invoke_action(&self.store, &plugin_id, &action_id, session_id, args, caller)
+                    .await
+                {
+                    Ok(result) => Response::PluginAction(result),
+                    Err((code, message)) => error(code, message),
                 }
             }
             Request::PluginHello { .. } => error(
@@ -1403,47 +1371,23 @@ impl CoreState {
         resolved
     }
 
-    /// Build a deferred session-log sink opener backed by the builtin logging
-    /// Core plugin. Returns `None` when the plugin is disabled or logging is
-    /// not enabled for the Profile.
+    /// Build a deferred session-log sink opener for the native Core logging
+    /// feature (docs/08 §5). Returns `None` when logging is not enabled for the
+    /// Profile. No plugin/provider indirection is involved.
     fn session_log_opener(
         &self,
         profile: Option<&dotterm_profile::Profile>,
         force_enabled: bool,
     ) -> Option<dotterm_session::SessionLogOpener> {
-        let plugin_id = dotterm_builtin_plugins::LOGGING_PLUGIN_ID;
-        if !self.plugins.builtin_plugin_enabled(&self.store, plugin_id) {
-            return None;
-        }
         let config = self.resolve_session_log(profile, force_enabled);
         if !config.enabled {
             return None;
         }
-        let provider = self.plugins.log_sink_provider(plugin_id)?;
         Some(Box::new(move |session_id: &str, profile_id: &str| {
-            provider
-                .open_session_log(&dotterm_plugin::SessionLogOpenRequest {
-                    session_id: session_id.to_string(),
-                    profile_id: profile_id.to_string(),
-                    config: config.clone(),
-                })
-                .map_err(|e| e.message)
+            dotterm_logging::SessionLogSink::new(session_id, profile_id, config.clone())
+                .map(|sink| Box::new(sink) as Box<dyn dotterm_logging::SessionLogTarget>)
+                .map_err(|e| format!("session logging error: {e}"))
         }))
-    }
-
-    fn logging_plugin_enabled(&self) -> bool {
-        self.plugins
-            .builtin_plugin_enabled(&self.store, dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
-    }
-
-    fn logging_plugin_disabled_response() -> Response {
-        error(
-            "plugin_disabled",
-            format!(
-                "plugin '{}' is disabled (enable it in global.yaml plugins.entries)",
-                dotterm_builtin_plugins::LOGGING_PLUGIN_ID
-            ),
-        )
     }
 
     async fn session_logging(
@@ -1451,9 +1395,6 @@ impl CoreState {
         session_id: &str,
         enabled: Option<bool>,
     ) -> Result<bool, Response> {
-        if !self.logging_plugin_enabled() {
-            return Err(Self::logging_plugin_disabled_response());
-        }
         let Some(info) = self.supervisor.get_info(session_id) else {
             return Err(rpc_err(dotterm_session::SessionError::NotFound(session_id.to_string())));
         };
@@ -1476,23 +1417,14 @@ impl CoreState {
                     ));
                 }
                 let sink = if flag {
-                    let plugin_id = dotterm_builtin_plugins::LOGGING_PLUGIN_ID;
-                    let provider = self.plugins.log_sink_provider(plugin_id).ok_or_else(|| {
-                        error(
-                            "session_log_error",
-                            "session logging plugin is not registered",
-                        )
-                    })?;
                     let config = self.resolve_session_log(profile.as_ref(), true);
-                    Some(
-                        provider
-                            .open_session_log(&dotterm_plugin::SessionLogOpenRequest {
-                                session_id: info.id.clone(),
-                                profile_id: info.profile_id.clone(),
-                                config,
-                            })
-                            .map_err(|e| error(&e.code, e.message))?,
+                    let sink = dotterm_logging::SessionLogSink::new(
+                        &info.id,
+                        &info.profile_id,
+                        config,
                     )
+                    .map_err(|e| error("session_log_error", e.to_string()))?;
+                    Some(Box::new(sink) as Box<dyn dotterm_logging::SessionLogTarget>)
                 } else {
                     None
                 };
@@ -1500,92 +1432,6 @@ impl CoreState {
                     .set_logging(session_id, flag, sink)
                     .await
                     .map_err(rpc_err)
-            }
-        }
-    }
-
-    async fn builtin_plugin_action(
-        &self,
-        plugin_id: &str,
-        action_id: &str,
-        session_id: Option<String>,
-        args: BTreeMap<String, String>,
-        caller: &str,
-    ) -> Result<dotterm_protocol::PluginActionResult, (String, String)> {
-        if !self.plugins.builtin_plugin_enabled(&self.store, plugin_id) {
-            self.plugins
-                .record_audit(plugin_id, "plugin.action", "denied", Some("plugin_disabled".into()));
-            return Err((
-                "plugin_disabled".into(),
-                format!(
-                    "plugin '{plugin_id}' is disabled (enable it in global.yaml plugins.entries)"
-                ),
-            ));
-        }
-        let Some(core) = self.plugins.builtin_core_plugin(plugin_id) else {
-            self.plugins.record_audit(
-                plugin_id,
-                "plugin.action",
-                "denied",
-                Some("plugin_target_unavailable".into()),
-            );
-            return Err((
-                "plugin_target_unavailable".into(),
-                format!(
-                    "builtin plugin '{plugin_id}' actions are handled in its target process (GUI)"
-                ),
-            ));
-        };
-        if core.manifest().action(action_id).is_none() {
-            self.plugins.record_audit(
-                plugin_id,
-                "plugin.action",
-                "denied",
-                Some(format!("unknown action '{action_id}'")),
-            );
-            return Err((
-                "plugin_action_unknown".into(),
-                format!("plugin '{plugin_id}' does not declare action '{action_id}'"),
-            ));
-        }
-        let request = dotterm_plugin::PluginActionRequest {
-            session_id,
-            args,
-            payload: None,
-        };
-        let started = Instant::now();
-        let seq = NEXT_BUILTIN_ACTION_ID.fetch_add(1, Ordering::Relaxed);
-        let request_id = format!("builtin_{plugin_id}_{seq}");
-        match core.handle_action(action_id, &request, self).await {
-            Ok(outcome) => {
-                let result = dotterm_protocol::PluginActionResult {
-                    plugin_id: plugin_id.to_string(),
-                    action_id: action_id.to_string(),
-                    request_id,
-                    ok: outcome.ok,
-                    message: outcome.message,
-                    elapsed_ms: started.elapsed().as_millis() as u64,
-                    data: outcome.data,
-                };
-                self.plugins.record_audit(
-                    plugin_id,
-                    "plugin.action",
-                    if result.ok { "ok" } else { "plugin_error" },
-                    Some(format!(
-                        "{action_id} via {caller} in {} ms",
-                        result.elapsed_ms
-                    )),
-                );
-                Ok(result)
-            }
-            Err(e) => {
-                self.plugins.record_audit(
-                    plugin_id,
-                    "plugin.action",
-                    &e.code,
-                    Some(format!("{action_id} via {caller}")),
-                );
-                Err((e.code, e.message))
             }
         }
     }
@@ -2061,35 +1907,6 @@ impl CoreState {
                 _ => ShellFamily::Posix,
             },
             _ => ShellFamily::Posix,
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl dotterm_plugin::CorePluginContext for CoreState {
-    async fn session_recording(&self, session_id: &str) -> Result<bool, dotterm_plugin::TargetError> {
-        self.supervisor
-            .logging_status(session_id)
-            .await
-            .map_err(|e| dotterm_plugin::TargetError::new("not_found", e.to_string()))
-    }
-
-    async fn toggle_session_recording(
-        &self,
-        session_id: &str,
-    ) -> Result<bool, dotterm_plugin::TargetError> {
-        let current = self
-            .supervisor
-            .logging_status(session_id)
-            .await
-            .map_err(|e| dotterm_plugin::TargetError::new("not_found", e.to_string()))?;
-        match self.session_logging(session_id, Some(!current)).await {
-            Ok(recording) => Ok(recording),
-            Err(Response::Error { code, message }) => Err(dotterm_plugin::TargetError::new(code, message)),
-            Err(_) => Err(dotterm_plugin::TargetError::new(
-                "internal_error",
-                "session.logging failed",
-            )),
         }
     }
 }
@@ -3159,70 +2976,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn builtin_logging_plugin_lists_disables_hot_stops_and_reenables() {
+    async fn logging_is_native_core_feature_and_legacy_builtin_entries_are_ignored() {
         #[cfg(windows)]
         let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
         #[cfg(not(windows))]
         let (program, args) = ("/bin/sh", "args: []");
         let yaml = format!(
-            "schema_version: 1\nid: local-builtin-log\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+            "schema_version: 1\nid: local-native-log\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
         );
         let logs = tempfile::tempdir().unwrap();
         let log_dir = logs.path().display().to_string().replace('\\', "/");
-        let global_enabled = format!(
-            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: true\n      operations: []\n      events: []\n"
+        // Legacy `plugins.entries.com.dotterm.builtin.*` must be ignored without
+        // producing plugins or validation errors.
+        let global = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n    com.dotterm.builtin.command-bar:\n      enabled: false\n      operations: []\n      events: []\n"
         );
         let (dir, state) = core_state(&[
-            ("global.yaml", global_enabled.as_str()),
-            ("local-builtin-log.yaml", yaml.as_str()),
+            ("global.yaml", global.as_str()),
+            ("local-native-log.yaml", yaml.as_str()),
         ]);
 
-        // Builtin plugins are listed with kind/targets/state/contributions.
+        // No builtin plugins appear in plugin.list / plugin.status.
         let plugins = match call(&state, Request::PluginList).await {
             Response::PluginList { plugins } => plugins,
             other => panic!("unexpected plugin list: {other:?}"),
         };
-        let logging = plugins
-            .iter()
-            .find(|p| p.id == dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
-            .expect("builtin logging plugin listed");
-        assert_eq!(logging.kind, dotterm_protocol::PluginKind::Builtin);
-        assert_eq!(
-            logging.targets,
-            vec![
-                dotterm_protocol::PluginTarget::Core,
-                dotterm_protocol::PluginTarget::Gui,
-                dotterm_protocol::PluginTarget::Cli
-            ]
+        assert!(
+            !plugins.iter().any(|p| p.id.starts_with("com.dotterm.builtin.")),
+            "builtin plugins must not be listed: {plugins:?}"
         );
-        assert!(logging.enabled && logging.valid);
-        assert_eq!(logging.state, dotterm_protocol::PluginRuntimeState::Running);
-        let logging_bar = &logging.contributions.status_bar[0];
-        assert_eq!(logging_bar.slot, "right");
-        assert_eq!(logging_bar.order, 40);
-        assert_eq!(logging_bar.kind.as_deref(), Some("toggle"));
-        assert_eq!(logging_bar.toggle.as_deref(), Some("recording"));
-        assert_eq!(logging_bar.action.as_deref(), Some("toggle-recording"));
-        let command_bar = plugins
-            .iter()
-            .find(|p| p.id == dotterm_builtin_plugins::COMMAND_BAR_PLUGIN_ID)
-            .expect("builtin command-bar plugin listed");
-        assert_eq!(command_bar.kind, dotterm_protocol::PluginKind::Builtin);
-        assert_eq!(command_bar.targets, vec![dotterm_protocol::PluginTarget::Gui]);
-        let cb = command_bar
-            .contributions
-            .command_bar
-            .as_ref()
-            .expect("command_bar contribution");
-        assert_eq!(cb.id, "command-bar");
-        assert!(cb.show_input);
-        assert_eq!(cb.data_file.as_deref(), Some("quick_commands.json"));
-        assert!(!cb.quick_commands.is_empty());
+        let (code, _) = expect_error(
+            call(
+                &state,
+                Request::PluginStatus {
+                    plugin_id: "com.dotterm.builtin.logging".into(),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "plugin_not_found");
 
+        // Native session.logging works regardless of legacy plugin entries.
         let info = match call(
             &state,
             Request::SessionOpen {
-                profile_id: "local-builtin-log".into(),
+                profile_id: "local-native-log".into(),
                 background: false,
             },
         )
@@ -3236,144 +3034,7 @@ mod tests {
             Response::SessionLogging { recording: true, .. } => {}
             other => panic!("unexpected logging enable: {other:?}"),
         }
-        // Builtin logging actions return structured data (`{recording: bool}`).
-        match call(
-            &state,
-            Request::PluginAction {
-                plugin_id: dotterm_builtin_plugins::LOGGING_PLUGIN_ID.into(),
-                action_id: dotterm_builtin_plugins::LOGGING_ACTION_RECORDING_STATUS.into(),
-                session_id: Some(info.id.clone()),
-                args: Default::default(),
-            },
-        )
-        .await
-        {
-            Response::PluginAction(result) => {
-                assert!(result.ok, "{result:?}");
-                assert_eq!(result.data, Some(serde_json::json!({"recording": true})));
-            }
-            other => panic!("unexpected builtin action: {other:?}"),
-        }
-        match call(
-            &state,
-            Request::PluginAction {
-                plugin_id: dotterm_builtin_plugins::LOGGING_PLUGIN_ID.into(),
-                action_id: dotterm_builtin_plugins::LOGGING_ACTION_TOGGLE_RECORDING.into(),
-                session_id: Some(info.id.clone()),
-                args: Default::default(),
-            },
-        )
-        .await
-        {
-            Response::PluginAction(result) => {
-                assert!(result.ok, "{result:?}");
-                assert_eq!(result.data, Some(serde_json::json!({"recording": false})));
-            }
-            other => panic!("unexpected builtin action: {other:?}"),
-        }
-        // GUI-target builtin actions are not executed by Core.
-        let (code, _) = expect_error(
-            call(
-                &state,
-                Request::PluginAction {
-                    plugin_id: dotterm_builtin_plugins::COMMAND_BAR_PLUGIN_ID.into(),
-                    action_id: dotterm_builtin_plugins::COMMAND_BAR_ACTION_TOGGLE.into(),
-                    session_id: None,
-                    args: Default::default(),
-                },
-            )
-            .await,
-        );
-        assert_eq!(code, "plugin_target_unavailable");
-
-        // Re-start live recording, then disable the builtin logging plugin hot.
-        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: Some(true) }).await {
-            Response::SessionLogging { recording: true, .. } => {}
-            other => panic!("unexpected logging enable: {other:?}"),
-        }
-        let global_disabled = format!(
-            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
-        );
-        std::fs::write(dir.path().join("global.yaml"), &global_disabled).unwrap();
-        state.store.reload().unwrap();
-        state.reload_plugins().await;
-
-        // Active sink is hot-stopped and `SessionInfo.recording` flips to false.
-        assert!(
-            !state.supervisor.get_info(&info.id).unwrap().recording,
-            "disabling logging plugin must stop live recording"
-        );
-        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: None }).await {
-            Response::Error { code, .. } => assert_eq!(code, "plugin_disabled"),
-            other => panic!("unexpected logging query while disabled: {other:?}"),
-        }
-        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: Some(true) }).await {
-            Response::Error { code, .. } => assert_eq!(code, "plugin_disabled"),
-            other => panic!("unexpected logging enable while disabled: {other:?}"),
-        }
-        match call(
-            &state,
-            Request::PluginAction {
-                plugin_id: dotterm_builtin_plugins::LOGGING_PLUGIN_ID.into(),
-                action_id: dotterm_builtin_plugins::LOGGING_ACTION_TOGGLE_RECORDING.into(),
-                session_id: Some(info.id.clone()),
-                args: Default::default(),
-            },
-        )
-        .await
-        {
-            Response::Error { code, .. } => assert_eq!(code, "plugin_disabled"),
-            other => panic!("unexpected builtin action while disabled: {other:?}"),
-        }
-        match call(
-            &state,
-            Request::PluginStatus {
-                plugin_id: dotterm_builtin_plugins::LOGGING_PLUGIN_ID.into(),
-            },
-        )
-        .await
-        {
-            Response::PluginStatus(status) => {
-                assert!(!status.enabled);
-                assert_eq!(status.state, dotterm_protocol::PluginRuntimeState::Disabled);
-                assert!(status.contributions.status_bar.is_empty());
-            }
-            other => panic!("unexpected plugin status: {other:?}"),
-        }
-        // Default-on logging config with the plugin disabled opens sessions
-        // without recording and does not crash.
-        let info2 = match call(
-            &state,
-            Request::SessionOpen {
-                profile_id: "local-builtin-log".into(),
-                background: false,
-            },
-        )
-        .await
-        {
-            Response::Session(info) => info,
-            other => panic!("session open while logging disabled failed: {other:?}"),
-        };
-        assert!(!info2.recording);
-        call(&state, Request::SessionClose { session_id: info2.id.clone() }).await;
-
-        // Re-enable: query works again and toggling writes a real log file.
-        std::fs::write(
-            dir.path().join("global.yaml"),
-            global_enabled.clone(),
-        )
-        .unwrap();
-        state.store.reload().unwrap();
-        state.reload_plugins().await;
-        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: None }).await {
-            Response::SessionLogging { recording: false, .. } => {}
-            other => panic!("unexpected logging query after re-enable: {other:?}"),
-        }
-        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: Some(true) }).await {
-            Response::SessionLogging { recording: true, .. } => {}
-            other => panic!("unexpected logging enable after re-enable: {other:?}"),
-        }
-        let marker = "BUILTIN_LOG_REENABLED_MARKER";
+        let marker = "NATIVE_LOG_MARKER";
         let _ = call(
             &state,
             Request::SessionInput {
@@ -3412,10 +3073,36 @@ mod tests {
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "logging did not resume after re-enable in {log_dir}"
+                "native session logging did not write marker into {log_dir}"
             );
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
+
+        // Legacy entries do not block native logging hot reloads.
+        let global_default_on = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
+        );
+        std::fs::write(dir.path().join("global.yaml"), &global_default_on).unwrap();
+        state.store.reload().unwrap();
+        state.reload_plugins().await;
+        let info2 = match call(
+            &state,
+            Request::SessionOpen {
+                profile_id: "local-native-log".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("session open failed: {other:?}"),
+        };
+        assert!(info2.recording, "global.logging.sessions.enabled=true must auto-record");
+        match call(&state, Request::SessionLogging { session_id: info2.id.clone(), enabled: None }).await {
+            Response::SessionLogging { recording: true, .. } => {}
+            other => panic!("unexpected logging query: {other:?}"),
+        }
+        call(&state, Request::SessionClose { session_id: info2.id.clone() }).await;
     }
 
     #[tokio::test]

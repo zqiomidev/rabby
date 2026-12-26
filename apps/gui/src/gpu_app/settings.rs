@@ -682,7 +682,6 @@ impl GuiApp {
         self.cached_metrics = None;
         self.refresh_theme(cx);
         self.sync_command_rows(cx);
-        self.plugin_host.sync_from_global_yaml(content);
         cx.notify();
     }
 
@@ -1164,10 +1163,10 @@ impl GuiApp {
         });
     }
 
-    /// Enable/disable a plugin by patching `plugins.entries.<id>.enabled` in
-    /// `global.yaml` (comment-preserving, via the shared Core-backed settings
-    /// save queue). The GUI registry updates immediately for degraded UI and
-    /// Core `plugin.list` re-syncs after the save / `plugin.changed` reload.
+    /// Enable/disable an external or WASM plugin by patching
+    /// `plugins.entries.<id>.enabled` in `global.yaml` (comment-preserving,
+    /// via the shared Core-backed settings save queue). Core `plugin.list`
+    /// re-syncs after the save / `plugin.changed` reload.
     pub(super) fn set_plugin_enabled(
         &mut self,
         plugin_id: &str,
@@ -1181,7 +1180,6 @@ impl GuiApp {
         }
         let id = plugin_id.to_string();
         // Optimistic immediate effect (also applied when the YAML reloads).
-        self.plugin_host.set_enabled(&id, enabled);
         for row in &mut self.plugins {
             if row.id == id {
                 row.enabled = enabled;
@@ -1190,14 +1188,6 @@ impl GuiApp {
                 } else {
                     dotterm_protocol::PluginRuntimeState::Disabled
                 };
-            }
-        }
-        if !self.plugin_host.command_bar_enabled() {
-            self.bottom_menu_open = false;
-        }
-        if !self.plugin_host.logging_enabled() {
-            for session in self.sessions.values_mut() {
-                session.info.recording = false;
             }
         }
         self.settings_apply_patch(cx, true, move |yaml| {

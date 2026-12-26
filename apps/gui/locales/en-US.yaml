@@ -126,9 +126,6 @@ main:
 notices:
   plugin_action_failed: "Plugin action failed: %{action}"
   plugin_disabled: "Plugin is disabled: %{plugin}"
-  command_bar_action_failed: "Command bar action failed: %{message}"
-  command_bar_plugin_disabled: "Command bar plugin is disabled: enable it in global.yaml plugins.entries"
-  logging_plugin_disabled: "Session logging plugin is disabled: enable it in global.yaml plugins.entries"
   open_folder_failed: "Failed to open folder: %{message}"
   open_file_failed: "Failed to open file: %{message}"
   core_offline_reconnect: "Core offline: cannot reconnect"
@@ -518,16 +515,16 @@ settings:
       out_of_range: "Out of allowed range %{detail}"
       invalid_number: "Not a valid number: %{detail}"
   plugins:
-    description: "Built-in plugins are enabled by default; external plugins run as processes."
+    description: "Logging and the bottom command bar are native features; external plugins run as processes and WASM plugins run inside Core. State is stored in global.yaml."
     folder: "Plugins folder"
     empty_title: "No plugins discovered"
-    empty_desc: "No plugins discovered. Built-in plugins are available by default; external plugins live in the plugins folder."
+    empty_desc: "No plugins discovered. External plugins run as isolated processes and WASM plugins run inside Core; install and enable them in the plugins folder."
     state:
       enabled: "Enabled"
       disabled: "Disabled"
       invalid: "Invalid"
     kind:
-      builtin: "Built-in"
+      wasm: "WASM"
       external: "External"
     targets: "Targets: %{targets}"
     contributions: "Contributions: %{summary}"

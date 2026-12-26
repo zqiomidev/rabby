@@ -405,29 +405,11 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
     assert_eq!(main.targets, vec![PluginTarget::Core, PluginTarget::Gui]);
     assert_eq!(main.effective_operations.len(), 4);
     assert_eq!(main.contributions.toolbar[0].action, "echo");
-    // Builtin plugins are listed with kind/targets/contributions even though
-    // they are statically compiled (command-bar targets GUI only).
-    let builtin_logging = plugins
-        .iter()
-        .find(|p| p.id == dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
-        .expect("builtin logging listed");
-    assert_eq!(builtin_logging.kind, PluginKind::Builtin);
-    assert_eq!(
-        builtin_logging.targets,
-        vec![PluginTarget::Core, PluginTarget::Gui, PluginTarget::Cli]
+    // Former builtin plugins are native features and never appear as plugins.
+    assert!(
+        !plugins.iter().any(|p| p.id.starts_with("com.dotterm.builtin.")),
+        "builtin plugins must not be listed"
     );
-    assert!(builtin_logging.enabled && builtin_logging.valid);
-    assert_eq!(builtin_logging.state, PluginRuntimeState::Running);
-    assert_eq!(builtin_logging.declared_operations, vec!["session.logging"]);
-    assert_eq!(builtin_logging.effective_operations, vec!["session.logging"]);
-    assert_eq!(builtin_logging.contributions.status_bar[0].slot, "right");
-    let builtin_bar = plugins
-        .iter()
-        .find(|p| p.id == dotterm_builtin_plugins::COMMAND_BAR_PLUGIN_ID)
-        .expect("builtin command-bar listed");
-    assert_eq!(builtin_bar.kind, PluginKind::Builtin);
-    assert_eq!(builtin_bar.targets, vec![PluginTarget::Gui]);
-    assert!(builtin_bar.contributions.command_bar.is_some());
     let limited = plugins.iter().find(|p| p.id == "com.example.limited").unwrap();
     assert_eq!(limited.effective_operations, vec!["session.list"]);
     assert_eq!(limited.effective_events.len(), 0);

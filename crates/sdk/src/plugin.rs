@@ -139,22 +139,22 @@ impl From<dotterm_protocol::PluginActionItem> for PluginActionItem {
     }
 }
 
-/// Plugin build kind (`external` default, or `builtin` statically compiled
-/// into a target binary).
+/// Plugin build kind (`external` isolated process, or `wasm` executed inside
+/// Core's embedded Wasmtime runtime).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum PluginKind {
     #[default]
     External,
-    Builtin,
+    Wasm,
 }
 
 impl From<dotterm_protocol::PluginKind> for PluginKind {
     fn from(value: dotterm_protocol::PluginKind) -> Self {
         match value {
             dotterm_protocol::PluginKind::External => Self::External,
-            dotterm_protocol::PluginKind::Builtin => Self::Builtin,
+            dotterm_protocol::PluginKind::Wasm => Self::Wasm,
         }
     }
 }

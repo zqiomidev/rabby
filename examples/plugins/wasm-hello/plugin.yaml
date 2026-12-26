@@ -1,0 +1,25 @@
+schema_version: 1
+api_version: "1"
+id: com.example.wasm-hello
+name: WASM Hello
+version: 0.1.0
+description: "示例 WASM 插件：演示 greet / echo 动作，无 UI 贡献"
+kind: wasm
+targets: [core]
+runtime:
+  type: wasm
+  file: plugin.wasm
+  timeout_ms: 5000
+  max_memory_bytes: 16777216
+  max_fuel: 500000000
+permissions:
+  operations: []
+  events: []
+contributes:
+  actions:
+    - id: greet
+      label: Greet
+      description: "返回 Hello, <name>!"
+    - id: echo
+      label: Echo
+      description: "返回传入的 text 参数"

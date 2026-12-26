@@ -7,6 +7,7 @@ mod metrics;
 mod outbox;
 mod plugins;
 mod rpc;
+mod wasm_plugins;
 #[cfg(test)]
 mod perf_tests;
 

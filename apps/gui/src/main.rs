@@ -37,7 +37,7 @@ mod tests {
         assert!(!bottom.contains("input_box_h"));
         assert!(app.contains("open_quick_add_dialog"));
         assert!(app.contains("open_quick_edit_dialog"));
-        assert!(app.contains("builtin_quick_commands"));
+        assert!(app.contains("display_quick_chips"));
         // Built-in sidebar and YAML editor UI are gone; only pure logic stays.
         assert!(!app.contains("mod sidebar"));
         assert!(!app.contains("mod editor_view"));
@@ -182,7 +182,7 @@ mod tests {
         assert!(bottom.contains("[+]"));
         // Input has no prompt glyph; focused Textarea renders a blinking caret.
         assert!(!bottom.contains("❯"));
-        assert!(app.contains("bottom.placeholder"));
+        assert!(app.contains("quick_commands_store.placeholder()"));
         assert!(app.contains("bottom_bar_visible"));
         assert!(bottom.contains("font_family(mono_font())"));
         // Right-click terminal context menu.
@@ -636,9 +636,9 @@ mod tests {
     }
 
     #[test]
-    fn builtin_gui_plugins_own_dock_and_status_segments_and_degrade_safely() {
+    fn native_command_bar_and_logging_own_dock_and_status_segments() {
         let lib = include_str!("lib.rs");
-        let host = include_str!("plugin_host.rs");
+        let qc = include_str!("quick_commands.rs");
         let app = include_str!("gpu_app.rs");
         let bottom = include_str!("gpu_app/bottom.rs");
         let status_bar = include_str!("gpu_app/status_bar.rs");
@@ -651,41 +651,33 @@ mod tests {
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
 
-        // GUI target builtin plugin host: command-bar + logging declarations.
-        assert!(lib.contains("pub mod plugin_host;"));
-        assert!(host.contains("impl GuiPlugin for CommandBarPlugin"));
-        assert!(host.contains("impl GuiPlugin for LoggingGuiPlugin"));
-        assert!(host.contains("GuiPluginRegistry"));
-        assert!(host.contains("COMMAND_BAR_ACTION_SUBMIT"));
-        assert!(host.contains("COMMAND_BAR_ACTION_RUN_QUICK_COMMAND"));
-        assert!(host.contains("COMMAND_BAR_ACTION_SAVE_QUICK_COMMANDS"));
-        assert!(host.contains("COMMAND_BAR_DATA_FILE"));
-        assert!(host.contains("quick_commands.json"));
-        assert!(host.contains("sync_from_plugin_statuses"));
-        assert!(host.contains("sync_from_global_yaml"));
-        assert!(host.contains("plugin_page_rows"));
-        assert!(host.contains("plugin_disabled"));
+        // Native command-bar data lives in `<data-root>/state/quick_commands.json`
+        // with a read-only migration from the legacy command-bar plugin dir.
+        assert!(lib.contains("pub mod quick_commands;"));
+        assert!(!lib.contains("pub mod plugin_host;"));
+        assert!(qc.contains("QUICK_COMMANDS_FILE"));
+        assert!(qc.contains("quick_commands.json"));
+        assert!(qc.contains("state_dir"));
+        assert!(qc.contains("legacy_data_file_path"));
+        assert!(qc.contains("LEGACY_COMMAND_BAR_PLUGIN_ID"));
+        assert!(qc.contains("toggle_visible"));
 
-        // App wiring: enablement sync, plugin-owned dock data, logging action,
-        // and explicit degraded notices when a builtin plugin is disabled.
-        assert!(app.contains("plugin_host: GuiPluginHost"));
-        assert!(app.contains("command_bar_enabled()"));
-        assert!(app.contains("command_bar_placeholder"));
-        assert!(app.contains("COMMAND_BAR_ACTION_SUBMIT"));
-        assert!(app.contains("COMMAND_BAR_ACTION_RUN_QUICK_COMMAND"));
+        // App wiring: native dock state, native session.logging RPC, no plugin
+        // delegates for command-bar / logging.
+        assert!(app.contains("quick_commands_store: QuickCommandsStore"));
+        assert!(app.contains("session_logging("));
         assert!(app.contains("apply_plugin_list"));
-        assert!(app.contains("notices.command_bar_plugin_disabled"));
-        assert!(app.contains("notices.logging_plugin_disabled"));
-        assert!(app.contains("notices.plugin_disabled"));
-        assert!(app.contains("LOGGING_ACTION_TOGGLE_RECORDING"));
-        assert!(app.contains("plugin_host.save_quick_commands"));
         assert!(app.contains("quick_not_editable"));
-        assert!(bottom.contains("plugin_host.toggle_command_bar"));
-        assert!(bottom.contains("notices.command_bar_plugin_disabled"));
+        assert!(app.contains("display_quick_chips"));
+        assert!(!app.contains("plugin_host"));
+        assert!(!app.contains("command_bar_plugin_disabled"));
+        assert!(!app.contains("logging_plugin_disabled"));
+        assert!(bottom.contains("quick_commands_store.toggle_visible"));
         assert!(bottom.contains("display_quick_chips"));
 
-        // Status-bar right action order is strictly plugin-more -> plugin
-        // segments (command-bar toggle then logging) -> reconnect (rightmost).
+        // Status-bar right action order is strictly plugin-more -> native
+        // segments (command-bar toggle then logging) -> external plugin segments
+        // -> reconnect (rightmost).
         let more_at = status_bar
             .find(".children(plugin_more)")
             .expect("plugin_more in status bar");
@@ -699,19 +691,17 @@ mod tests {
             more_at < segments_at && segments_at < reconnect_at,
             "status bar action segment order"
         );
-        assert!(status_bar.contains("plugin_host.status_bar()"));
+        assert!(status_bar.contains("render_command_bar_segment"));
+        assert!(status_bar.contains("render_recording_segment"));
         assert!(status_bar.contains("status-dock-toggle"));
         assert!(status_bar.contains("status-recording"));
         assert!(status_bar.contains("status-reconnect"));
-        assert!(status_bar.contains("COMMAND_BAR_PLUGIN_ID"));
-        assert!(status_bar.contains("LOGGING_PLUGIN_ID"));
         assert!(status_bar.contains("topbar.hide_command_bar"));
         assert!(status_bar.contains("topbar.show_command_bar"));
         assert!(!topbar.contains("toggle-bottom-bar"));
 
-        // Settings → Plugins renders Core plugin.list rows (builtins + external)
+        // Settings → Plugins renders Core plugin.list rows (external + WASM)
         // with a comment-preserving enable toggle via the settings save queue.
-        assert!(settings_view.contains("plugin_page_rows"));
         assert!(settings_view.contains("settings-plugin-toggle-"));
         assert!(settings_view.contains("settings-plugins-folder"));
         assert!(settings_view.contains("open_plugins_folder"));
@@ -721,7 +711,7 @@ mod tests {
         assert!(settings_view.contains("settings.plugins.contributions"));
         assert!(settings_view.contains("settings.plugins.description"));
         assert!(settings_view.contains("settings.plugins.folder"));
-        assert!(settings_view.contains("settings.plugins.kind.builtin"));
+        assert!(settings_view.contains("settings.plugins.kind.wasm"));
         assert!(settings_view.contains("settings.plugins.kind.external"));
         assert!(settings_view.contains("settings.plugins.state.enabled"));
         assert!(settings_view.contains("settings.plugins.state.disabled"));
@@ -732,6 +722,7 @@ mod tests {
         assert!(settings_view.contains("settings.plugins.empty_title"));
         assert!(settings_view.contains("settings.plugins.empty_desc"));
         assert!(!settings_view.contains("settings.plugins.note"));
+        assert!(settings_view.contains("PluginKind::Wasm"));
         assert!(settings.contains("set_plugin_enabled"));
         assert!(settings.contains("patch_plugin_enabled"));
         assert!(config.contains("pub fn patch_plugin_enabled"));
@@ -756,9 +747,7 @@ mod tests {
         for text in [zh, en] {
             for key in [
                 "plugin_disabled:",
-                "command_bar_plugin_disabled:",
-                "logging_plugin_disabled:",
-                "command_bar_action_failed:",
+                "wasm:",
                 "kind:",
                 "targets:",
                 "contributions:",

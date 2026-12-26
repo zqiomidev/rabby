@@ -19,8 +19,9 @@ use dotterm_protocol::PluginDiagnostic;
 
 use crate::manifest::{
     is_safe_relative_path, parse_manifest, ManifestReport, PluginManifest, MAX_MANIFEST_BYTES,
-    MANIFEST_FILE,
+    MAX_WASM_BYTES, MANIFEST_FILE,
 };
+use sha2::{Digest, Sha256};
 
 pub const MAX_PLUGINS: usize = 64;
 pub const MAX_PROFILE_ASSET_BYTES: u64 = 1024 * 1024;
@@ -265,21 +266,7 @@ fn load_plugin_root(root: &Path, opts: &DiscoveryOptions) -> DiscoveredPlugin {
     };
     report = parse_manifest(&content);
     if let Some(manifest) = &report.manifest {
-        if manifest.kind == dotterm_protocol::PluginKind::Builtin {
-            // Builtin plugins are statically compiled into target binaries and
-            // embedded/registered in code; a directory on disk can never claim
-            // builtin status.
-            report.diagnostics.push(error_diag(
-                "plugin.discovery.builtin_not_allowed",
-                format!(
-                    "plugin '{}' declares kind: builtin on disk; builtin plugins are compiled into the product and cannot be loaded from plugin directories",
-                    manifest.id
-                ),
-                "/kind",
-            ));
-        } else {
-            validate_assets(root, manifest, opts, &mut report.diagnostics);
-        }
+        validate_assets(root, manifest, opts, &mut report.diagnostics);
     }
     let id = report
         .manifest
@@ -326,7 +313,9 @@ fn validate_assets(
         }
     };
 
-    if opts.check_binary {
+    if manifest.kind == dotterm_protocol::PluginKind::Wasm {
+        validate_wasm_module(root, &canonical_root, manifest, diags);
+    } else if opts.check_binary {
         if let Some(entry) = manifest.runtime.command.first() {
             let path = root.join(entry.replace('\\', "/"));
             match resolve_regular_file(&path, &canonical_root) {
@@ -395,6 +384,66 @@ fn validate_assets(
                 format!("icon asset '{icon}' is not usable: {reason}"),
                 &path,
             )),
+        }
+    }
+}
+
+/// Validate a WASM plugin's module: path containment, size cap, WASM magic and
+/// optional SHA-256 digest. Never loads/executes the module here.
+fn validate_wasm_module(
+    root: &Path,
+    canonical_root: &Path,
+    manifest: &PluginManifest,
+    diags: &mut Vec<PluginDiagnostic>,
+) {
+    let file = &manifest.runtime.wasm.file;
+    let path = root.join(file.replace('\\', "/"));
+    let meta = match resolve_regular_file(&path, canonical_root) {
+        Ok(m) => m,
+        Err(reason) => {
+            diags.push(error_diag(
+                "plugin.discovery.wasm_missing",
+                format!("WASM module '{file}' is not usable: {reason}"),
+                "/runtime/file",
+            ));
+            return;
+        }
+    };
+    if meta.len() > MAX_WASM_BYTES || meta.len() < 8 {
+        diags.push(error_diag(
+            "plugin.discovery.wasm_size",
+            format!("WASM module '{file}' is {} bytes (expected 8..={MAX_WASM_BYTES})", meta.len()),
+            "/runtime/file",
+        ));
+        return;
+    }
+    let bytes = match fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            diags.push(error_diag(
+                "plugin.discovery.wasm_unreadable",
+                format!("cannot read WASM module '{file}': {e}"),
+                "/runtime/file",
+            ));
+            return;
+        }
+    };
+    if &bytes[..4] != b"\0asm" {
+        diags.push(error_diag(
+            "plugin.discovery.wasm_invalid",
+            format!("WASM module '{file}' is missing the WASM magic header"),
+            "/runtime/file",
+        ));
+        return;
+    }
+    if let Some(expected) = &manifest.runtime.wasm.sha256 {
+        let actual = format!("{:x}", Sha256::digest(&bytes));
+        if &actual != expected {
+            diags.push(error_diag(
+                "plugin.discovery.wasm_digest_mismatch",
+                format!("WASM module '{file}' digest does not match runtime.sha256"),
+                "/runtime/sha256",
+            ));
         }
     }
 }

@@ -1299,7 +1299,7 @@ impl GuiApp {
         _density: UiDensity,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let plugins = self.plugin_host.plugin_page_rows(&self.plugins);
+        let plugins = self.plugins.clone();
         let folder_button = secondary_button(
             p,
             "settings-plugins-folder",
@@ -1381,8 +1381,8 @@ impl GuiApp {
                 } else {
                     p.text_muted
                 };
-                let kind_label = if plugin.kind == dotterm_protocol::PluginKind::Builtin {
-                    t("settings.plugins.kind.builtin")
+                let kind_label = if plugin.kind == dotterm_protocol::PluginKind::Wasm {
+                    t("settings.plugins.kind.wasm")
                 } else {
                     t("settings.plugins.kind.external")
                 };
@@ -1396,25 +1396,7 @@ impl GuiApp {
                         &[("targets", targets.join(", "))],
                     )
                 };
-                let contrib_summary = {
-                    let contributions = if plugin.kind == dotterm_protocol::PluginKind::Builtin
-                        && plugin.contributions.command_bar.is_none()
-                        && plugin.contributions.status_bar.is_empty()
-                        && plugin.contributions.toolbar.is_empty()
-                        && plugin.contributions.actions.is_empty()
-                        && plugin.contributions.cli_commands.is_empty()
-                        && plugin.contributions.quick_commands.is_empty()
-                    {
-                        // Disabled builtin rows carry empty contributions from
-                        // Core; show what the embedded manifest declares.
-                        dotterm_builtin_plugins::manifest_for(&plugin.id)
-                            .map(|manifest| manifest.wire_contributions())
-                            .unwrap_or_default()
-                    } else {
-                        plugin.contributions.clone()
-                    };
-                    plugin_contributions_summary(&contributions)
-                };
+                let contrib_summary = plugin_contributions_summary(&plugin.contributions);
                 let contrib_line = if contrib_summary.is_empty() {
                     t_args(
                         "settings.plugins.contributions",

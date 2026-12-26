@@ -126,9 +126,6 @@ main:
 notices:
   plugin_action_failed: "插件动作失败：%{action}"
   plugin_disabled: "插件已禁用：%{plugin}"
-  command_bar_action_failed: "命令栏操作失败：%{message}"
-  command_bar_plugin_disabled: "命令栏插件已禁用：在 global.yaml 的 plugins.entries 中启用"
-  logging_plugin_disabled: "会话日志插件已禁用：在 global.yaml 的 plugins.entries 中启用"
   open_folder_failed: "打开文件夹失败：%{message}"
   open_file_failed: "打开文件失败：%{message}"
   core_offline_reconnect: "Core 离线：无法重新连接"
@@ -518,16 +515,16 @@ settings:
       out_of_range: "超出允许范围 %{detail}"
       invalid_number: "不是有效数字：%{detail}"
   plugins:
-    description: "内置插件默认启用；外部插件以独立进程运行，状态保存在 global.yaml。"
+    description: "日志录制与底部命令栏为原生功能；外部插件以独立进程运行，WASM 插件在 Core 内运行，状态保存在 global.yaml。"
     folder: "插件目录"
     empty_title: "尚未发现插件"
-    empty_desc: "未发现插件。内置插件默认可用；外部插件需放入插件目录。"
+    empty_desc: "未发现插件。外部插件以独立进程运行，WASM 插件在 Core 内运行，均需在插件目录中安装并启用。"
     state:
       enabled: "已启用"
       disabled: "已停用"
       invalid: "无效"
     kind:
-      builtin: "内置"
+      wasm: "WASM"
       external: "外部"
     targets: "目标：%{targets}"
     contributions: "贡献：%{summary}"

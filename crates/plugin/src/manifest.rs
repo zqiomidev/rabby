@@ -31,6 +31,15 @@ pub const MAX_CONTRIBUTION_ITEMS: usize = 64;
 pub const MAX_ASSET_PATH_LEN: usize = 240;
 pub const MAX_PLACEHOLDER_CHARS: usize = 200;
 pub const MAX_QUICK_COMMAND_CHARS: usize = 2048;
+/// Maximum size of a single `.wasm` plugin module (8 MiB).
+pub const MAX_WASM_BYTES: u64 = 8 * 1024 * 1024;
+pub const DEFAULT_WASM_FILE: &str = "plugin.wasm";
+pub const DEFAULT_WASM_MAX_MEMORY_BYTES: u64 = 16 * 1024 * 1024;
+pub const MIN_WASM_MAX_MEMORY_BYTES: u64 = 1024 * 1024;
+pub const MAX_WASM_MAX_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_WASM_MAX_FUEL: u64 = 500_000_000;
+pub const MIN_WASM_MAX_FUEL: u64 = 1_000;
+pub const MAX_WASM_MAX_FUEL: u64 = 10_000_000_000;
 pub const STATUS_BAR_SLOTS: &[&str] = &[
     dotterm_protocol::STATUS_BAR_SLOT_LEFT,
     dotterm_protocol::STATUS_BAR_SLOT_RIGHT,
@@ -41,12 +50,41 @@ pub const STATUS_BAR_KINDS: &[&str] = &[
     dotterm_protocol::STATUS_BAR_KIND_BUTTON,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RuntimeKind {
+    #[default]
     Executable,
+    Wasm,
 }
 
+/// Sandbox limits for an in-Core WASM plugin (docs/10 §6.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmRuntimeSpec {
+    /// Relative path to the `.wasm` module inside the plugin directory.
+    pub file: String,
+    /// Execution timeout in ms (also bounds Wasmtime fuel).
+    pub timeout_ms: u64,
+    /// Hard cap on linear memory bytes.
+    pub max_memory_bytes: u64,
+    /// Hard cap on Wasmtime fuel per action invocation.
+    pub max_fuel: u64,
+    /// Optional lowercase hex SHA-256 digest of the `.wasm` bytes.
+    pub sha256: Option<String>,
+}
+
+impl Default for WasmRuntimeSpec {
+    fn default() -> Self {
+        Self {
+            file: DEFAULT_WASM_FILE.to_string(),
+            timeout_ms: DEFAULT_RUNTIME_TIMEOUT_MS,
+            max_memory_bytes: DEFAULT_WASM_MAX_MEMORY_BYTES,
+            max_fuel: DEFAULT_WASM_MAX_FUEL,
+            sha256: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PluginRuntimeSpec {
     pub kind: RuntimeKind,
     /// Executable / script path relative to the plugin directory followed by
@@ -55,6 +93,8 @@ pub struct PluginRuntimeSpec {
     pub command: Vec<String>,
     pub args: Vec<String>,
     pub timeout_ms: u64,
+    /// WASM module + sandbox limits (`kind: wasm` only).
+    pub wasm: WasmRuntimeSpec,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -152,12 +192,12 @@ pub struct PluginManifest {
     pub name: String,
     pub version: String,
     pub description: Option<String>,
-    /// `builtin` (statically compiled into a target) or `external` (default).
+    /// `external` (isolated process, default) or `wasm` (in-Core Wasmtime).
     pub kind: PluginKind,
-    /// Target registries hosting this plugin. Legacy external manifests without
-    /// `targets` default to `[core, gui]`.
+    /// Target registries hosting this plugin. WASM plugins are Core-only;
+    /// legacy external manifests without `targets` default to `[core, gui]`.
     pub targets: Vec<PluginTarget>,
-    /// Only meaningful for external plugins; builtin plugins may omit it.
+    /// Process command (`external`) or module + sandbox limits (`wasm`).
     pub runtime: PluginRuntimeSpec,
     pub permissions: PluginPermissions,
     pub contributes: PluginContributions,
@@ -181,8 +221,8 @@ impl PluginManifest {
         self.contributes.quick_command_ids()
     }
 
-    pub fn is_builtin(&self) -> bool {
-        self.kind == PluginKind::Builtin
+    pub fn is_wasm(&self) -> bool {
+        self.kind == PluginKind::Wasm
     }
 
     pub fn supports_target(&self, target: PluginTarget) -> bool {
@@ -457,36 +497,21 @@ pub fn parse_manifest(content: &str) -> ManifestReport {
     };
 
     // kind (optional; default external) and targets (optional for external;
-    // required for builtin).
+    // wasm plugins are Core-only).
     let kind = parse_kind(obj.get("kind"), &mut diags);
     let targets = parse_targets(obj.get("targets"), kind, &mut diags);
 
-    // runtime (required for external executable processes; optional/ignored
-    // for builtin statically compiled plugins).
-    let runtime = match obj.get("runtime") {
-        None | Some(Value::Null) if kind == PluginKind::Builtin => PluginRuntimeSpec {
-            kind: RuntimeKind::Executable,
-            command: Vec::new(),
-            args: Vec::new(),
-            timeout_ms: DEFAULT_RUNTIME_TIMEOUT_MS,
-        },
-        raw => {
-            if kind == PluginKind::Builtin && raw.is_some() {
-                diags.push(warn_diag(
-                    "plugin.manifest.builtin_runtime",
-                    "builtin plugins are statically compiled; runtime section is ignored",
-                    "/runtime",
-                ));
-            }
-            parse_runtime(raw, &mut diags)
-        }
-    };
+    // runtime: executable process for external, wasm module + limits for wasm.
+    let runtime = parse_runtime(obj.get("runtime"), kind, &mut diags);
 
     // permissions (optional, default deny).
     let permissions = parse_permissions(obj.get("permissions"), &mut diags);
 
     // contributes (optional; unknown types are ignored with warnings).
-    let contributes = parse_contributes(obj.get("contributes"), &mut diags);
+    let mut contributes = parse_contributes(obj.get("contributes"), &mut diags);
+    if kind == PluginKind::Wasm {
+        diagnose_wasm_ui_contributions(&mut contributes, &mut diags);
+    }
 
     let manifest = PluginManifest {
         schema_version,
@@ -534,12 +559,20 @@ fn parse_kind(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginK
     match raw {
         None | Some(Value::Null) => PluginKind::External,
         Some(Value::String(s)) => match s.trim() {
-            dotterm_protocol::PLUGIN_KIND_BUILTIN => PluginKind::Builtin,
+            dotterm_protocol::PLUGIN_KIND_WASM => PluginKind::Wasm,
             dotterm_protocol::PLUGIN_KIND_EXTERNAL => PluginKind::External,
+            dotterm_protocol::PLUGIN_KIND_BUILTIN_DEPRECATED => {
+                diags.push(err_diag(
+                    "plugin.manifest.kind",
+                    "kind 'builtin' is no longer supported; logging and command-bar are native features",
+                    "/kind",
+                ));
+                PluginKind::External
+            }
             other => {
                 diags.push(err_diag(
                     "plugin.manifest.kind",
-                    format!("unsupported plugin kind '{other}' (expected 'external' or 'builtin')"),
+                    format!("unsupported plugin kind '{other}' (expected 'external' or 'wasm')"),
                     "/kind",
                 ));
                 PluginKind::External
@@ -548,7 +581,7 @@ fn parse_kind(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginK
         Some(_) => {
             diags.push(err_diag(
                 "plugin.manifest.kind",
-                "kind must be the string 'external' or 'builtin'",
+                "kind must be the string 'external' or 'wasm'",
                 "/kind",
             ));
             PluginKind::External
@@ -563,13 +596,8 @@ fn parse_targets(
 ) -> Vec<PluginTarget> {
     match raw {
         None | Some(Value::Null) => {
-            if kind == PluginKind::Builtin {
-                diags.push(err_diag(
-                    "plugin.manifest.targets",
-                    "builtin plugins must declare targets ([core], [gui], [cli] or a combination)",
-                    "/targets",
-                ));
-                Vec::new()
+            if kind == PluginKind::Wasm {
+                vec![PluginTarget::Core]
             } else {
                 // Legacy external manifests without targets keep working as
                 // Core-hosted declarative contributions for GUI clients.
@@ -603,20 +631,26 @@ fn parse_targets(
                     )),
                 }
             }
-            if out.is_empty() && kind == PluginKind::Builtin {
-                diags.push(err_diag(
-                    "plugin.manifest.targets",
-                    "builtin plugins must declare at least one known target (core, gui, cli)",
-                    "/targets",
-                ));
+            if kind == PluginKind::Wasm {
+                // WASM plugins execute inside Core only.
+                if out.len() > 1 || !out.contains(&PluginTarget::Core) {
+                    diags.push(warn_diag(
+                        "plugin.manifest.wasm_target",
+                        "WASM plugins run in Core only; non-core targets are ignored",
+                        "/targets",
+                    ));
+                }
+                vec![PluginTarget::Core]
             } else if out.is_empty() {
                 diags.push(err_diag(
                     "plugin.manifest.targets",
                     "targets must list at least one known target (core, gui, cli)",
                     "/targets",
                 ));
+                out
+            } else {
+                out
             }
-            out
         }
         Some(_) => {
             diags.push(err_diag(
@@ -624,8 +658,8 @@ fn parse_targets(
                 "targets must be a list such as [core, gui]",
                 "/targets",
             ));
-            if kind == PluginKind::Builtin {
-                Vec::new()
+            if kind == PluginKind::Wasm {
+                vec![PluginTarget::Core]
             } else {
                 vec![PluginTarget::Core, PluginTarget::Gui]
             }
@@ -633,22 +667,88 @@ fn parse_targets(
     }
 }
 
-fn parse_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginRuntimeSpec {
+/// WASM plugins provide backend actions only in this phase. Any UI
+/// contribution is diagnosed and dropped so it cannot affect backend action
+/// execution (docs/10 §6.5).
+fn diagnose_wasm_ui_contributions(
+    contributes: &mut PluginContributions,
+    diags: &mut Vec<PluginDiagnostic>,
+) {
+    let mut ignored: Vec<&'static str> = Vec::new();
+    if !contributes.toolbar.is_empty() {
+        ignored.push("toolbar");
+        contributes.toolbar.clear();
+    }
+    if !contributes.status_bar.is_empty() {
+        ignored.push("status_bar");
+        contributes.status_bar.clear();
+    }
+    if contributes.command_bar.is_some() {
+        ignored.push("command_bar");
+        contributes.command_bar = None;
+    }
+    if !contributes.quick_commands.is_empty() {
+        ignored.push("quick_commands");
+        contributes.quick_commands.clear();
+    }
+    if !contributes.cli_commands.is_empty() {
+        ignored.push("cli_commands");
+        contributes.cli_commands.clear();
+    }
+    if !contributes.profiles.is_empty() {
+        ignored.push("profiles");
+        contributes.profiles.clear();
+    }
+    if !contributes.themes.is_empty() {
+        ignored.push("themes");
+        contributes.themes.clear();
+    }
+    if !contributes.icons.is_empty() {
+        ignored.push("icons");
+        contributes.icons.clear();
+    }
+    if !ignored.is_empty() {
+        diags.push(warn_diag(
+            "plugin.manifest.wasm_ui_contribution",
+            format!(
+                "WASM plugins do not support UI contributions; ignored: {}. Backend actions remain available.",
+                ignored.join(", ")
+            ),
+            "/contributes",
+        ));
+    }
+}
+
+const RUNTIME_KEYS: &[&str] = &[
+    "type",
+    "command",
+    "args",
+    "timeout_ms",
+    "wasm",
+    "file",
+    "max_memory_bytes",
+    "max_fuel",
+    "sha256",
+];
+
+fn parse_runtime(
+    raw: Option<&Value>,
+    kind: PluginKind,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> PluginRuntimeSpec {
+    if kind == PluginKind::Wasm {
+        return parse_wasm_runtime(raw, diags);
+    }
     let Some(Value::Object(obj)) = raw else {
         diags.push(err_diag(
             "plugin.manifest.runtime",
             "runtime section is required (type: executable, command: [bin/plugin])",
             "/runtime",
         ));
-        return PluginRuntimeSpec {
-            kind: RuntimeKind::Executable,
-            command: Vec::new(),
-            args: Vec::new(),
-            timeout_ms: DEFAULT_RUNTIME_TIMEOUT_MS,
-        };
+        return PluginRuntimeSpec::default();
     };
     for key in obj.keys() {
-        if !matches!(key.as_str(), "type" | "command" | "args" | "timeout_ms") {
+        if !RUNTIME_KEYS.contains(&key.as_str()) {
             diags.push(warn_diag(
                 "plugin.manifest.unknown_field",
                 format!("unknown runtime field '{key}' ignored"),
@@ -661,7 +761,7 @@ fn parse_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> Plug
         Some(Value::String(s)) if s == "executable" => {}
         Some(Value::String(other)) => diags.push(err_diag(
             "plugin.manifest.runtime_type",
-            format!("unsupported runtime.type '{other}'; v1 supports only 'executable'"),
+            format!("unsupported runtime.type '{other}'; external plugins support only 'executable'"),
             "/runtime/type",
         )),
         Some(_) => diags.push(err_diag(
@@ -750,6 +850,147 @@ fn parse_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> Plug
         command,
         args,
         timeout_ms,
+        wasm: WasmRuntimeSpec::default(),
+    }
+}
+
+fn parse_wasm_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginRuntimeSpec {
+    let mut spec = WasmRuntimeSpec::default();
+    let Some(Value::Object(obj)) = raw else {
+        diags.push(warn_diag(
+            "plugin.manifest.wasm_runtime",
+            "WASM plugin runtime section is optional; using default module 'plugin.wasm' and sandbox limits",
+            "/runtime",
+        ));
+        return PluginRuntimeSpec {
+            kind: RuntimeKind::Wasm,
+            wasm: spec,
+            ..Default::default()
+        };
+    };
+    for key in obj.keys() {
+        if !RUNTIME_KEYS.contains(&key.as_str()) {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                format!("unknown runtime field '{key}' ignored"),
+                &format!("/runtime/{key}"),
+            ));
+        }
+    }
+    match obj.get("type") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(s)) if s == "wasm" => {}
+        Some(Value::String(other)) => diags.push(err_diag(
+            "plugin.manifest.runtime_type",
+            format!("unsupported runtime.type '{other}'; WASM plugins expect 'wasm'"),
+            "/runtime/type",
+        )),
+        Some(_) => diags.push(err_diag(
+            "plugin.manifest.runtime_type",
+            "runtime.type must be the string 'wasm'",
+            "/runtime/type",
+        )),
+    }
+    if let Some(value) = required_string(obj, "file", diags) {
+        if !is_safe_relative_path(&value) || !value.ends_with(".wasm") {
+            diags.push(err_diag(
+                "plugin.manifest.wasm_file",
+                format!(
+                    "runtime.file '{value}' must be a relative '.wasm' path inside the plugin directory"
+                ),
+                "/runtime/file",
+            ));
+        } else {
+            spec.file = value;
+        }
+    }
+    let timeout_ms = parse_u64_in_range(
+        obj.get("timeout_ms"),
+        MIN_RUNTIME_TIMEOUT_MS,
+        MAX_RUNTIME_TIMEOUT_MS,
+        DEFAULT_RUNTIME_TIMEOUT_MS,
+        "plugin.manifest.timeout_range",
+        "/runtime/timeout_ms",
+        diags,
+    );
+    spec.timeout_ms = timeout_ms;
+    spec.max_memory_bytes = parse_u64_in_range(
+        obj.get("max_memory_bytes"),
+        MIN_WASM_MAX_MEMORY_BYTES,
+        MAX_WASM_MAX_MEMORY_BYTES,
+        DEFAULT_WASM_MAX_MEMORY_BYTES,
+        "plugin.manifest.wasm_limit",
+        "/runtime/max_memory_bytes",
+        diags,
+    );
+    spec.max_fuel = parse_u64_in_range(
+        obj.get("max_fuel"),
+        MIN_WASM_MAX_FUEL,
+        MAX_WASM_MAX_FUEL,
+        DEFAULT_WASM_MAX_FUEL,
+        "plugin.manifest.wasm_limit",
+        "/runtime/max_fuel",
+        diags,
+    );
+    if let Some(value) = obj.get("sha256") {
+        match value {
+            Value::String(s) => {
+                let lower = s.trim().to_ascii_lowercase();
+                if lower.len() != 64 || !lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    diags.push(err_diag(
+                        "plugin.manifest.wasm_sha256",
+                        "runtime.sha256 must be a 64-character hex SHA-256 digest",
+                        "/runtime/sha256",
+                    ));
+                } else {
+                    spec.sha256 = Some(lower);
+                }
+            }
+            _ => diags.push(err_diag(
+                "plugin.manifest.wasm_sha256",
+                "runtime.sha256 must be a string",
+                "/runtime/sha256",
+            )),
+        }
+    }
+    PluginRuntimeSpec {
+        kind: RuntimeKind::Wasm,
+        timeout_ms,
+        wasm: spec,
+        ..Default::default()
+    }
+}
+
+fn parse_u64_in_range(
+    raw: Option<&Value>,
+    min: u64,
+    max: u64,
+    default: u64,
+    code: &str,
+    path: &str,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> u64 {
+    match raw {
+        None | Some(Value::Null) => default,
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(v) if (min..=max).contains(&v) => v,
+            Some(v) => {
+                diags.push(err_diag(
+                    code,
+                    format!("value {v} is outside {min}..={max}"),
+                    path,
+                ));
+                default
+            }
+            None => {
+                diags.push(err_diag(code, "value must be a positive integer", path));
+                default
+            }
+        },
+        Some(_) => {
+            diags.push(err_diag(code, "value must be an integer", path));
+            default
+        }
     }
 }
 

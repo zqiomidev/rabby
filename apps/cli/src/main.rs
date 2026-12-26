@@ -87,7 +87,7 @@ enum Commands {
         #[command(subcommand)]
         command: PluginCommands,
     },
-    /// List session log files (read-only, provided by the builtin logging plugin)
+    /// List session log files (read-only native built-in command)
     Logs(LogsArgs),
     /// Launch the Dotterm GUI (dotterm-gui) without changing the current directory
     Gui,
@@ -116,6 +116,27 @@ enum PluginCommands {
         /// Plugin id
         id: String,
     },
+    /// Query one discovered plugin's status via Core
+    Status {
+        /// Plugin id
+        id: String,
+    },
+    /// Invoke a declared action on an external or WASM plugin via Core
+    Action(PluginActionArgs),
+}
+
+#[derive(Debug, Args)]
+struct PluginActionArgs {
+    /// Plugin id
+    plugin_id: String,
+    /// Declared action id
+    action_id: String,
+    /// Optional target session id
+    #[arg(long)]
+    session: Option<String>,
+    /// Action argument in KEY=VALUE form (repeatable)
+    #[arg(long = "arg", value_name = "KEY=VALUE")]
+    args: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -453,9 +474,8 @@ fn run(cli: Cli) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
-        // Builtin CLI-target plugin commands (e.g. `logs` from the logging plugin)
-        // run locally in the CLI process and honor global.yaml enablement.
-        Commands::Logs(args) => match run_builtin_cli_command("logs", logs_args_to_tokens(&args)) {
+        // `logs` is a native built-in CLI command (read-only log metadata).
+        Commands::Logs(args) => match run_logs_command(&args) {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
@@ -636,15 +656,20 @@ fn execute(
         Commands::Attach(args) => run_attach(client, socket, args, background),
         Commands::Mcp(_) => unreachable!("mcp is handled before connecting to Core"),
         Commands::Gui => unreachable!("gui is handled before connecting to Core"),
-        Commands::Logs(_) => {
-            unreachable!("builtin CLI plugin commands are handled before connecting to Core")
-        }
+        Commands::Logs(_) => unreachable!("logs is handled before connecting to Core"),
         Commands::Secret { .. } => unreachable!("secret is handled before connecting to Core"),
         Commands::Plugin { command } => match command {
             PluginCommands::List => {
                 let result = client.plugin_list()?;
                 print_json(&json!({"result": "pluginList", "data": result.plugins}))
             }
+            PluginCommands::Status { id } => {
+                let result = client.plugin_status(dotterm_core_client::PluginStatusParams {
+                    plugin_id: id,
+                })?;
+                print_json(&json!({"result": "pluginStatus", "data": result}))
+            }
+            PluginCommands::Action(args) => run_plugin_action(client, args),
             PluginCommands::Validate(_)
             | PluginCommands::Enable(_)
             | PluginCommands::Disable { .. } => {
@@ -655,73 +680,77 @@ fn execute(
 }
 
 // ---------------------------------------------------------------------------
-// builtin CLI-target plugin registry (statically compiled; config-gated)
+// native `logs` command (read-only session log metadata; docs/08 §5)
 // ---------------------------------------------------------------------------
 
-fn logs_args_to_tokens(args: &LogsArgs) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(dir) = &args.dir {
-        out.push("--dir".to_string());
-        out.push(dir.to_string_lossy().into_owned());
-    }
-    out.push("--limit".to_string());
-    out.push(args.limit.to_string());
-    out
-}
+#[cfg(test)]
+const DEFAULT_LOGS_LIMIT: usize = 100;
+const MAX_LOGS_LIMIT: usize = 1000;
 
-fn load_user_plugins_config() -> Option<dotterm_profile::GlobalPluginsConfig> {
-    let path = user_global_profile_path().ok()?;
-    let content = read_global_profile_text(&path).ok()?;
-    dotterm_plugin::parse_plugins_yaml(&content).ok().flatten()
-}
-
-/// Register builtin CLI-target plugins at startup and apply their
-/// `global.yaml plugins.entries.<id>.enabled` state (default enabled).
-fn builtin_cli_plugin_registry() -> dotterm_plugin::CliPluginRegistry {
-    let mut registry = dotterm_plugin::CliPluginRegistry::new();
-    for plugin in dotterm_builtin_plugins::builtin_cli_plugins() {
-        if let Err(e) = registry.register(plugin) {
-            eprintln!("warning: failed to register builtin CLI plugin: {}", e.message);
-        }
-    }
-    let config = load_user_plugins_config();
-    for spec in dotterm_builtin_plugins::builtin_plugins() {
-        if spec
-            .manifest
-            .targets
-            .contains(&dotterm_protocol::PluginTarget::Cli)
-        {
-            registry.set_enabled(
-                spec.id(),
-                dotterm_builtin_plugins::builtin_plugin_enabled(config.as_ref(), spec.id()),
-            );
-        }
-    }
-    registry
-}
-
-fn run_builtin_cli_command(command: &str, args: Vec<String>) -> Result<(), ClientError> {
+fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
     // Local commands must not miss data migrated from the legacy `~/.config/dotterm`.
     let _ = dotterm_paths::migrate_legacy_data();
-    let registry = builtin_cli_plugin_registry();
-    let Some(plugin) = registry.plugin_for_command(command) else {
-        if let Some(manifest) = registry.manifest_for_command(command) {
+    let resolved = match &args.dir {
+        Some(dir) => dir.clone(),
+        None => dotterm_logging::default_log_root().join("sessions"),
+    };
+    let limit = args.limit.clamp(1, MAX_LOGS_LIMIT);
+    let mut files: Vec<(u64, String, u64)> = Vec::new();
+    let mut exists = false;
+    match std::fs::read_dir(&resolved) {
+        Ok(rd) => {
+            exists = true;
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || !(name.ends_with(".log") || name.ends_with(".log.gz")) {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let modified_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                files.push((modified_ms, name, meta.len()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
             return Err(ClientError::new(
-                "plugin_disabled",
-                format!(
-                    "plugin '{}' is disabled (enable it in global.yaml plugins.entries)",
-                    manifest.id
-                ),
+                "io_error",
+                format!("cannot read session log directory: {e}"),
             ));
         }
-        return Err(ClientError::invalid_argument(format!(
-            "unknown builtin CLI command '{command}'"
-        )));
-    };
-    let output = plugin
-        .run(command, &args)
-        .map_err(|e| ClientError::new(e.code, e.message))?;
-    print_json(&json!({"result": output.result, "data": output.data}))
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let total = files.len();
+    let truncated = total > limit;
+    files.truncate(limit);
+    let items: Vec<Value> = files
+        .into_iter()
+        .map(|(modified_ms, name, bytes)| {
+            json!({
+                "name": name,
+                "bytes": bytes,
+                "modified_ms": if modified_ms == 0 { None } else { Some(modified_ms) },
+            })
+        })
+        .collect();
+    print_json(&json!({
+        "result": "logs",
+        "data": {
+            "dir": resolved.to_string_lossy(),
+            "exists": exists,
+            "files": items,
+            "truncated": truncated,
+        }
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -830,6 +859,42 @@ fn run_plugin_toggle(
             "enabled": entry.enabled,
             "operations": entry.operations,
             "events": entry.events,
+        }
+    }))
+}
+
+fn run_plugin_action(
+    mut client: BlockingClient,
+    args: PluginActionArgs,
+) -> Result<(), ClientError> {
+    let mut parsed = BTreeMap::new();
+    for raw in &args.args {
+        let (key, value) = raw.split_once('=').ok_or_else(|| {
+            ClientError::invalid_argument(format!(
+                "invalid --arg '{raw}': expected KEY=VALUE"
+            ))
+        })?;
+        if key.trim().is_empty() {
+            return Err(ClientError::invalid_argument("--arg key must not be empty"));
+        }
+        parsed.insert(key.trim().to_string(), value.to_string());
+    }
+    let result = client.plugin_action(dotterm_core_client::PluginActionParams {
+        plugin_id: args.plugin_id,
+        action_id: args.action_id,
+        session_id: args.session,
+        args: parsed,
+    })?;
+    print_json(&json!({
+        "result": "pluginAction",
+        "data": {
+            "plugin_id": result.plugin_id,
+            "action_id": result.action_id,
+            "request_id": result.request_id,
+            "ok": result.ok,
+            "message": result.message,
+            "elapsed_ms": result.elapsed_ms,
+            "data": result.data,
         }
     }))
 }
@@ -2548,12 +2613,12 @@ mod tests {
     }
 
     #[test]
-    fn logs_command_parses_and_maps_to_builtin_plugin_tokens() {
+    fn logs_command_parses_native_args() {
         let cli = Cli::try_parse_from(["dotterm", "logs"]).unwrap();
         match cli.command {
             Commands::Logs(args) => {
-                let tokens = logs_args_to_tokens(&args);
-                assert_eq!(tokens, vec!["--limit".to_string(), "100".to_string()]);
+                assert!(args.dir.is_none());
+                assert_eq!(args.limit, DEFAULT_LOGS_LIMIT);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -2563,40 +2628,13 @@ mod tests {
             Commands::Logs(args) => {
                 assert_eq!(args.dir.as_deref(), Some(Path::new("logs/sessions")));
                 assert_eq!(args.limit, 5);
-                let tokens = logs_args_to_tokens(&args);
-                assert_eq!(
-                    tokens,
-                    vec![
-                        "--dir".to_string(),
-                        "logs/sessions".to_string(),
-                        "--limit".to_string(),
-                        "5".to_string()
-                    ]
-                );
             }
             other => panic!("unexpected command: {other:?}"),
         }
-    }
-
-    #[test]
-    fn builtin_cli_registry_registers_embedded_plugins() {
-        // Startup registration path for CLI-target builtin plugins (cwd/global
-        // config not required for pure registry inspection).
-        let registry = {
-            let mut registry = dotterm_plugin::CliPluginRegistry::new();
-            for plugin in dotterm_builtin_plugins::builtin_cli_plugins() {
-                registry.register(plugin).unwrap();
-            }
-            registry
-        };
-        assert!(registry
-            .plugin_for_command("logs")
-            .map(|p| p.manifest().id == dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
-            .unwrap_or(false));
-        assert!(registry.command_names().contains(&"logs".to_string()));
-        let manifest = registry.manifest_for_command("logs").unwrap();
-        assert!(manifest.targets.contains(&dotterm_protocol::PluginTarget::Cli));
-        assert_eq!(manifest.kind, dotterm_protocol::PluginKind::Builtin);
+        // Native logs reads metadata only and never returns log file contents.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("session.log"), "SECRET_LOG_BODY").unwrap();
+        run_logs_command(&LogsArgs { dir: Some(dir.path().to_path_buf()), limit: 10 }).unwrap();
     }
 
     #[test]

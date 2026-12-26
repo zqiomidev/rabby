@@ -2461,19 +2461,15 @@ logging:
 
     #[test]
     fn patch_plugin_enabled_preserves_comments_and_other_entries() {
-        let base = "schema_version: 1\nid: global\nkind: global\n# keep global comment\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      # keep logging comment\n      enabled: true # keep inline\n      operations: [session.logging]\n    com.example.ext:\n      enabled: true\n      operations: []\n";
-        let disabled = patch_plugin_enabled(base, "com.dotterm.builtin.logging", false);
+        let base = "schema_version: 1\nid: global\nkind: global\n# keep global comment\nplugins:\n  entries:\n    com.example.wasm:\n      # keep wasm comment\n      enabled: true # keep inline\n      operations: []\n    com.example.ext:\n      enabled: true\n      operations: []\n";
+        let disabled = patch_plugin_enabled(base, "com.example.wasm", false);
         assert!(disabled.contains("# keep global comment"), "{disabled}");
-        assert!(disabled.contains("# keep logging comment"), "{disabled}");
+        assert!(disabled.contains("# keep wasm comment"), "{disabled}");
         assert!(disabled.contains("enabled: false # keep inline"), "{disabled}");
         let parsed: Value = serde_yaml::from_str(&disabled).unwrap();
         assert_eq!(
-            parsed["plugins"]["entries"]["com.dotterm.builtin.logging"]["enabled"].as_bool(),
+            parsed["plugins"]["entries"]["com.example.wasm"]["enabled"].as_bool(),
             Some(false)
-        );
-        assert_eq!(
-            parsed["plugins"]["entries"]["com.dotterm.builtin.logging"]["operations"][0].as_str(),
-            Some("session.logging")
         );
         assert_eq!(
             parsed["plugins"]["entries"]["com.example.ext"]["enabled"].as_bool(),
@@ -2483,13 +2479,13 @@ logging:
         // Missing section/entry is created without touching other content.
         let created = patch_plugin_enabled(
             "schema_version: 1\nid: global\n# trailing\n",
-            "com.dotterm.builtin.command-bar",
+            "com.example.wasm2",
             false,
         );
         assert!(created.contains("# trailing"), "{created}");
         let parsed: Value = serde_yaml::from_str(&created).unwrap();
         assert_eq!(
-            parsed["plugins"]["entries"]["com.dotterm.builtin.command-bar"]["enabled"].as_bool(),
+            parsed["plugins"]["entries"]["com.example.wasm2"]["enabled"].as_bool(),
             Some(false)
         );
     }

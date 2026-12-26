@@ -52,11 +52,15 @@ pub const PLUGIN_OPERATIONS: &[&str] = &[
     "hooks.subscribe",
 ];
 
-/// Plugin build kinds (docs/10 §6): builtin plugins are statically compiled
-/// into a Dotterm target binary; external plugins run as isolated processes
-/// managed by the Core Plugin Host.
-pub const PLUGIN_KIND_BUILTIN: &str = "builtin";
+/// Plugin build kinds (docs/10 §6): `external` plugins run as isolated
+/// processes managed by the Core Plugin Host; `wasm` plugins are single
+/// `.wasm` modules compiled into the Core process via the embedded Wasmtime
+/// runtime. The two former builtin features (logging, command-bar) are now
+/// native Core/GUI functionality, not plugins.
+pub const PLUGIN_KIND_WASM: &str = "wasm";
 pub const PLUGIN_KIND_EXTERNAL: &str = "external";
+/// Deprecated: only tolerated when reading legacy wire payloads/config entries.
+pub const PLUGIN_KIND_BUILTIN_DEPRECATED: &str = "builtin";
 
 /// Plugin target registries (`core` / `gui` / `cli`).
 pub const PLUGIN_TARGET_CORE: &str = "core";
@@ -114,21 +118,35 @@ pub fn is_known_plugin_event(name: &str) -> bool {
     PLUGIN_EVENTS.contains(&name.trim())
 }
 
-/// Plugin build kind (`builtin` or `external`). Older manifests/statuses
-/// without `kind` default to `external`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Plugin build kind (`external` or `wasm`). Older manifests/statuses
+/// without `kind` default to `external`. Legacy `"builtin"` strings on the
+/// wire are tolerated as `External` for forward compatibility, but Core never
+/// produces them and manifest parsing rejects `kind: builtin` explicitly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PluginKind {
     #[default]
     External,
-    Builtin,
+    Wasm,
+}
+
+impl<'de> Deserialize<'de> for PluginKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.trim() {
+            PLUGIN_KIND_WASM => Self::Wasm,
+            PLUGIN_KIND_EXTERNAL => Self::External,
+            // Legacy builtin statuses have no runtime representation anymore.
+            _ => Self::External,
+        })
+    }
 }
 
 impl PluginKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::External => PLUGIN_KIND_EXTERNAL,
-            Self::Builtin => PLUGIN_KIND_BUILTIN,
+            Self::Wasm => PLUGIN_KIND_WASM,
         }
     }
 }
@@ -1840,8 +1858,8 @@ mod tests {
             version: "1.2.0".into(),
             description: Some("demo".into()),
             manifest_digest: "digest".into(),
-            kind: PluginKind::Builtin,
-            targets: vec![PluginTarget::Core, PluginTarget::Gui],
+            kind: PluginKind::Wasm,
+            targets: vec![PluginTarget::Core],
             enabled: true,
             valid: true,
             state: PluginRuntimeState::Running,
@@ -1911,17 +1929,14 @@ mod tests {
         // New additive contribution fields round-trip; legacy status_bar items
         // default slot/order/kind/toggle.
         let extended: Response = serde_json::from_str(
-            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"builtin","targets":["core","gui","cli"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"quick_commands.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
+            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"wasm","targets":["core"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"quick_commands.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
         )
         .unwrap();
         match extended {
             Response::PluginList { plugins } => {
                 let p = &plugins[0];
-                assert_eq!(p.kind, PluginKind::Builtin);
-                assert_eq!(
-                    p.targets,
-                    vec![PluginTarget::Core, PluginTarget::Gui, PluginTarget::Cli]
-                );
+                assert_eq!(p.kind, PluginKind::Wasm);
+                assert_eq!(p.targets, vec![PluginTarget::Core]);
                 assert_eq!(p.contributions.status_bar[0].slot, "right");
                 assert_eq!(p.contributions.status_bar[0].order, 40);
                 assert_eq!(p.contributions.status_bar[0].kind.as_deref(), Some("toggle"));

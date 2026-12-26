@@ -53,7 +53,6 @@ dotterm-adapter-pty = { path = "crates/adapter-pty" }
 dotterm-adapter-ssh = { path = "crates/adapter-ssh" }
 dotterm-plugin = { path = "crates/plugin" }
 dotterm-mcp-server = { path = "crates/mcp-server" }
-dotterm-builtin-plugins = { path = "crates/builtin-plugins" }
 
 # 序列化与配置
 serde = { version = "1", features = ["derive"] }
@@ -74,6 +73,9 @@ anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# WASM 插件运行时（仅 Core 内嵌；固定版本，裁剪默认特性以控制体积）
+wasmtime = { version = "=32.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 # 终端核心
 vte = "0.14"
