@@ -14,7 +14,7 @@
 //! `powershell`, `pwsh`, `wsl`, `ubuntu`, `debian`, `ssh`, `serial`, `telnet`,
 //! `terminal`, `local`, `server`); unknown names fall back to auto-detection.
 
-use gpui::{div, px, AnyElement, IntoElement, ParentElement, Styled as _};
+use gpui::{div, AnyElement, IntoElement, ParentElement, Styled as _};
 use dotterm_theme::{Color, IconKey, ResolvedTheme, TokenKey};
 
 use super::icons::{custom_svg as custom_svg_element, icon};
@@ -218,8 +218,8 @@ pub(super) fn badge(
             .flex()
             .items_center()
             .justify_center()
-            .w(px(size))
-            .h(px(size))
+            .w(gpui::rems(size / 13.0))
+            .h(gpui::rems(size / 13.0))
             .flex_shrink_0()
             .child(custom_svg_element(data, size, to_gpui(color)))
             .into_any_element();
@@ -231,12 +231,12 @@ pub(super) fn badge(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(size))
-        .h(px(size))
+        .w(gpui::rems(size / 13.0))
+        .h(gpui::rems(size / 13.0))
         .flex_shrink_0()
         .bg(to_gpui(bg))
         .child(icon(glyph, glyph_size, to_gpui(fg)));
-    el = if circular { el.rounded_full() } else { el.rounded(px(4.0)) };
+    el = if circular { el.rounded_full() } else { el.rounded(gpui::rems(4.0 / 13.0)) };
     el.into_any_element()
 }
 

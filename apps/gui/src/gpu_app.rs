@@ -291,6 +291,8 @@ pub struct GuiApp {
     pub(super) system_dark: bool,
     /// `app.density` (UI spacing preset).
     pub(super) density: UiDensity,
+    /// `app.ui_scale` zoom factor (1.0 standard ..= 1.5).
+    pub(super) ui_scale: f32,
     /// GUI-consumed `terminal.*` defaults (copy on select, right click, ...).
     pub(super) terminal_ui: TerminalUiSettings,
     /// Effective `plugins.wasm` default limits shown on the Plugins page.
@@ -435,6 +437,7 @@ impl GuiApp {
             theme_mode: ThemeModePref::Unset,
             system_dark: true,
             density: UiDensity::Compact,
+            ui_scale: 1.0,
             terminal_ui: TerminalUiSettings::default(),
             wasm_defaults: WasmDefaults::default(),
             keymap_bindings: KeymapBindings::default(),
@@ -1025,7 +1028,7 @@ impl GuiApp {
                 }
             }
             if key == "escape" {
-                self.close_settings(window, cx);
+                self.deactivate_settings(window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -2093,10 +2096,21 @@ impl GuiApp {
     /// when the command bar is hidden.
     pub(super) fn bottom_bar_outer_height(&self) -> f32 {
         if self.bottom_bar_visible() {
-            self.settings.layout.bottom_bar_height as f32
+            self.settings.layout.bottom_bar_height as f32 * self.ui_scale_factor()
         } else {
             0.0
         }
+    }
+
+    /// Effective rem scale (`ui_size / 13 * app.ui_scale`). Every UI size is
+    /// expressed in rems or multiplied by this factor.
+    pub(super) fn ui_scale_factor(&self) -> f32 {
+        (self.settings.ui_size.clamp(8.0, 20.0) / 13.0) * self.ui_scale.clamp(1.0, 1.5)
+    }
+
+    /// Scaled top bar height (used for layout math and overlay anchoring).
+    pub(super) fn top_bar_height(&self) -> f32 {
+        TOP_BAR_HEIGHT * self.ui_scale_factor()
     }
 
     /// tmux-style session status bar below the dock (main column bottom). Stays
@@ -2107,7 +2121,7 @@ impl GuiApp {
 
     pub(super) fn status_bar_height(&self) -> f32 {
         if self.status_bar_visible() {
-            layout::STATUS_BAR_HEIGHT as f32
+            layout::STATUS_BAR_HEIGHT as f32 * self.ui_scale_factor()
         } else {
             0.0
         }
@@ -3976,6 +3990,7 @@ impl GuiApp {
             self.theme_light = extra.theme_light;
             self.theme_mode = extra.theme_mode;
             self.density = extra.density;
+            self.ui_scale = extra.ui_scale;
             self.terminal_ui = extra.terminal;
             self.wasm_defaults = extra.wasm_defaults;
             self.base_theme_id = parsed
@@ -4380,15 +4395,16 @@ impl GuiApp {
         let (vw, vh) = self.viewport;
         // No sidebar: the main column always spans the full window width.
         let bottom = self.bottom_chrome_height();
+        let top_bar_h = self.top_bar_height();
         let main_w = vw.max(1.0);
-        let main_h = (vh - TOP_BAR_HEIGHT - bottom).max(1.0);
+        let main_h = (vh - top_bar_h - bottom).max(1.0);
         let pad = self.active_terminal_padding();
         let content_w = (main_w - pad * 2.0).max(1.0);
         let content_h = (main_h - pad * 2.0).max(1.0);
         let (cols, rows) = metrics.grid_size_for(px(content_w), px(content_h));
         self.term_geometry = TermGeometry {
             origin_x: pad,
-            origin_y: TOP_BAR_HEIGHT + pad,
+            origin_y: top_bar_h + pad,
             cols,
             rows,
             cell_width: f32::from(metrics.cell_width),

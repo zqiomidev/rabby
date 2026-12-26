@@ -13,7 +13,7 @@ use gpui::{
 use super::icons::icon;
 use super::settings_widgets::link_card;
 use super::util::Palette;
-use super::{GuiApp, TOP_BAR_HEIGHT};
+use super::GuiApp;
 use crate::i18n::t;
 
 const HELP_PANEL_WIDTH: f32 = 320.0;
@@ -32,18 +32,18 @@ impl GuiApp {
         let header = div()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .h(px(40.))
-            .mb(px(8.))
-            .px(px(2.))
+            .gap(gpui::rems(12.0 / 13.0))
+            .h(gpui::rems(40.0 / 13.0))
+            .mb(gpui::rems(8.0 / 13.0))
+            .px(gpui::rems(2.0 / 13.0))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(40.))
-                    .h(px(40.))
-                    .rounded(px(10.))
+                    .w(gpui::rems(40.0 / 13.0))
+                    .h(gpui::rems(40.0 / 13.0))
+                    .rounded(gpui::rems(10.0 / 13.0))
                     .bg(p.accent)
                     .flex_shrink_0()
                     .child(icon("terminal", 24.0, p.text_inverse)),
@@ -52,8 +52,8 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
-                    .min_w(px(0.))
+                    .gap(gpui::rems(1.0 / 13.0))
+                    .min_w(gpui::rems(0.0 / 13.0))
                     .child(
                         div()
                             .text_size(gpui::rems(16.0 / 13.0))
@@ -73,11 +73,11 @@ impl GuiApp {
 
         let panel = div()
             .id("help-overlay")
-            .w(px(HELP_PANEL_WIDTH))
-            .p(px(8.))
+            .w(gpui::rems(HELP_PANEL_WIDTH / 13.0))
+            .p(gpui::rems(8.0 / 13.0))
             .flex()
             .flex_col()
-            .rounded(px(8.))
+            .rounded(gpui::rems(8.0 / 13.0))
             .bg(p.bg_elevated)
             .border_1()
             .border_color(p.border_default)
@@ -89,7 +89,7 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(gpui::rems(2.0 / 13.0))
                     .w_full()
                     .child(link_card(
                         &p,
@@ -142,10 +142,10 @@ impl GuiApp {
             .with_priority(20)
             .into_any_element(),
             None => {
-                let left = (vw - HELP_PANEL_WIDTH - 8.0).max(8.0);
+                let left = (vw - HELP_PANEL_WIDTH * self.ui_scale_factor() - 8.0).max(8.0);
                 deferred(
                     anchored()
-                        .position(point(px(left), px(TOP_BAR_HEIGHT + 4.0)))
+                        .position(point(px(left), px(self.top_bar_height() + 4.0)))
                         .snap_to_window_with_margin(px(8.))
                         .child(panel),
                 )
@@ -158,8 +158,8 @@ impl GuiApp {
             div()
                 .id("help-backdrop")
                 .absolute()
-                .left(px(0.))
-                .top(px(0.))
+                .left(gpui::rems(0.0 / 13.0))
+                .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
                 .on_mouse_down(

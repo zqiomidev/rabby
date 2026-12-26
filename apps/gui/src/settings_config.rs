@@ -226,6 +226,8 @@ pub struct ExtraSettings {
     pub theme_mode: ThemeModePref,
     pub reduce_motion: bool,
     pub density: UiDensity,
+    /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5).
+    pub ui_scale: f32,
     pub terminal: TerminalUiSettings,
     pub wasm_defaults: WasmDefaults,
 }
@@ -237,6 +239,7 @@ impl Default for ExtraSettings {
             theme_mode: ThemeModePref::Unset,
             reduce_motion: false,
             density: UiDensity::Compact,
+            ui_scale: 1.0,
             terminal: TerminalUiSettings::default(),
             wasm_defaults: WasmDefaults::default(),
         }
@@ -298,6 +301,12 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .and_then(Value::as_str)
             .and_then(UiDensity::parse)
             .unwrap_or_default();
+        extra.ui_scale = app
+            .get("ui_scale")
+            .and_then(Value::as_f64)
+            .filter(|scale| (1.0..=1.5).contains(scale))
+            .map(|scale| scale as f32)
+            .unwrap_or(1.0);
     }
     if let Some(terminal) = value.get("terminal") {
         extra.terminal.copy_on_select = terminal
@@ -1269,6 +1278,10 @@ pub fn patch_app_density(yaml: &str, density: UiDensity) -> String {
         &["app", "density"],
         PatchValue::Str(density.as_yaml().to_string()),
     )
+}
+
+pub fn patch_app_ui_scale(yaml: &str, scale: f32) -> String {
+    patch_yaml_path(yaml, &["app", "ui_scale"], PatchValue::Float(scale))
 }
 
 pub fn patch_font_mono(yaml: &str, family: &str) -> String {

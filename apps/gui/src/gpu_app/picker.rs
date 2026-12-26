@@ -18,7 +18,7 @@ use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};
 use super::util::Palette;
-use super::{GuiApp, TOP_BAR_HEIGHT};
+use super::GuiApp;
 use crate::i18n::t;
 
 const PICKER_WIDTH: f32 = 500.0;
@@ -164,9 +164,9 @@ impl GuiApp {
                 RenderRow::Header(group) => {
                     list.push(
                         div()
-                            .px(px(18.))
-                            .pt(px(12.))
-                            .pb(px(6.))
+                            .px(gpui::rems(18.0 / 13.0))
+                            .pt(gpui::rems(12.0 / 13.0))
+                            .pb(gpui::rems(6.0 / 13.0))
                             .text_size(gpui::rems(1.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text_secondary)
@@ -190,10 +190,10 @@ impl GuiApp {
                         .id(SharedString::from(format!("picker-{}-{}", index, item.id)))
                         .flex()
                         .items_center()
-                        .gap(px(9.))
+                        .gap(gpui::rems(9.0 / 13.0))
                         .w_full()
                         .h(px(PICKER_ROW_HEIGHT))
-                        .px(px(16.))
+                        .px(gpui::rems(16.0 / 13.0))
                         .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                         .hover(move |s| {
                             if is_selected {
@@ -212,8 +212,8 @@ impl GuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(px(20.))
-                                .h(px(20.))
+                                .w(gpui::rems(20.0 / 13.0))
+                                .h(gpui::rems(20.0 / 13.0))
                                 .flex_shrink_0()
                                 .child(shell_badge(
                                     icon_kind,
@@ -226,7 +226,7 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .max_w(px(190.))
+                                .max_w(gpui::rems(190.0 / 13.0))
                                 .truncate()
                                 .text_size(gpui::rems(1.0))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -236,7 +236,7 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(gpui::rems(0.0 / 13.0))
                                 .truncate()
                                 .text_size(gpui::rems(1.0))
                                 .text_color(desc_color)
@@ -248,10 +248,10 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
-                                .gap(px(4.))
-                                .px(px(6.))
-                                .h(px(22.))
-                                .rounded(px(3.))
+                                .gap(gpui::rems(4.0 / 13.0))
+                                .px(gpui::rems(6.0 / 13.0))
+                                .h(gpui::rems(22.0 / 13.0))
+                                .rounded(gpui::rems(3.0 / 13.0))
                                 .bg(p.bg_canvas)
                                 .text_size(gpui::rems(12.0 / 13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -266,9 +266,9 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
-                                .px(px(6.))
-                                .h(px(22.))
-                                .rounded(px(3.))
+                                .px(gpui::rems(6.0 / 13.0))
+                                .h(gpui::rems(22.0 / 13.0))
+                                .rounded(gpui::rems(3.0 / 13.0))
                                 .bg(p.bg_canvas)
                                 .text_size(gpui::rems(12.0 / 13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -294,10 +294,10 @@ impl GuiApp {
                         .id(SharedString::from(format!("picker-{index}-{id}")))
                         .flex()
                         .items_center()
-                        .gap(px(9.))
+                        .gap(gpui::rems(9.0 / 13.0))
                         .w_full()
                         .h(px(PICKER_ROW_HEIGHT))
-                        .px(px(16.))
+                        .px(gpui::rems(16.0 / 13.0))
                         .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                         .hover(move |s| {
                             if is_selected {
@@ -316,15 +316,15 @@ impl GuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(px(20.))
-                                .h(px(20.))
+                                .w(gpui::rems(20.0 / 13.0))
+                                .h(gpui::rems(20.0 / 13.0))
                                 .flex_shrink_0()
                                 .child(icon("arrow-right", 15.0, name_color)),
                         )
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .max_w(px(240.))
+                                .max_w(gpui::rems(240.0 / 13.0))
                                 .truncate()
                                 .text_size(gpui::rems(1.0))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -334,7 +334,7 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(gpui::rems(0.0 / 13.0))
                                 .truncate()
                                 .text_size(gpui::rems(1.0))
                                 .text_color(desc_color)
@@ -346,9 +346,9 @@ impl GuiApp {
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
-                                .px(px(6.))
-                                .h(px(22.))
-                                .rounded(px(3.))
+                                .px(gpui::rems(6.0 / 13.0))
+                                .h(gpui::rems(22.0 / 13.0))
+                                .rounded(gpui::rems(3.0 / 13.0))
                                 .bg(p.bg_canvas)
                                 .text_size(gpui::rems(12.0 / 13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -364,10 +364,10 @@ impl GuiApp {
                             .id("picker-clear-recent")
                             .flex()
                             .items_center()
-                            .gap(px(9.))
+                            .gap(gpui::rems(9.0 / 13.0))
                             .w_full()
                             .h(px(PICKER_ROW_HEIGHT))
-                            .px(px(16.))
+                            .px(gpui::rems(16.0 / 13.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(p.bg_hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -379,15 +379,15 @@ impl GuiApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .w(px(18.))
-                                    .h(px(18.))
+                                    .w(gpui::rems(18.0 / 13.0))
+                                    .h(gpui::rems(18.0 / 13.0))
                                     .flex_shrink_0()
                                     .child(icon("rotate", 16.0, p.text_secondary)),
                             )
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(px(0.))
+                                    .min_w(gpui::rems(0.0 / 13.0))
                                     .truncate()
                                     .text_size(gpui::rems(1.0))
                                     .text_color(p.text_primary)
@@ -402,8 +402,8 @@ impl GuiApp {
         if list.is_empty() {
             list.push(
                 div()
-                    .px(px(18.))
-                    .py(px(18.))
+                    .px(gpui::rems(18.0 / 13.0))
+                    .py(gpui::rems(18.0 / 13.0))
                     .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("picker.no_matching")))
@@ -415,10 +415,10 @@ impl GuiApp {
             .id("picker-open-folder")
             .flex()
             .items_center()
-            .gap(px(7.))
+            .gap(gpui::rems(7.0 / 13.0))
             .flex_1()
             .h_full()
-            .px(px(14.))
+            .px(gpui::rems(14.0 / 13.0))
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -441,16 +441,18 @@ impl GuiApp {
             .bg(p.bg_surface)
             .child(folder_button);
 
-        let width = PICKER_WIDTH.min((vw - 16.0).max(240.0));
+        let factor = self.ui_scale_factor();
+        let top_bar_h = self.top_bar_height();
+        let width = (PICKER_WIDTH * factor).min((vw - 16.0).max(240.0));
         let left = ((vw - width) / 2.0).clamp(8.0, (vw - width - 8.0).max(8.0));
-        let max_h = (vh - TOP_BAR_HEIGHT - 10.0).clamp(220.0, 700.0);
+        let max_h = (vh - top_bar_h - 10.0).clamp(220.0, 700.0 * factor);
         let search_input = self.picker_input.clone();
 
         div()
             .id("picker-backdrop")
             .absolute()
-            .left(px(0.))
-            .top(px(0.))
+            .left(gpui::rems(0.0 / 13.0))
+            .top(gpui::rems(0.0 / 13.0))
             .w(px(vw))
             .h(px(vh))
             .on_mouse_down(
@@ -463,13 +465,13 @@ impl GuiApp {
                 div()
                     .id("picker-panel")
                     .absolute()
-                    .top(px(TOP_BAR_HEIGHT))
+                    .top(px(top_bar_h))
                     .left(px(left))
                     .w(px(width))
                     .max_h(px(max_h))
                     .flex()
                     .flex_col()
-                    .rounded(px(4.))
+                    .rounded(gpui::rems(4.0 / 13.0))
                     .bg(p.bg_elevated)
                     .border_1()
                     .border_color(p.border_default)
@@ -483,7 +485,7 @@ impl GuiApp {
                             .w_full()
                             .flex()
                             .items_center()
-                            .px(px(14.))
+                            .px(gpui::rems(14.0 / 13.0))
                             .flex_shrink_0()
                             .bg(p.bg_surface)
                             .border_1()
@@ -491,7 +493,7 @@ impl GuiApp {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(px(0.))
+                                    .min_w(gpui::rems(0.0 / 13.0))
                                     .text_size(gpui::rems(16.0 / 13.0))
                                     .text_color(p.text_primary)
                                     .children(search_input.map(|input| super::util::input_widget(&input))),
@@ -501,9 +503,9 @@ impl GuiApp {
                         div()
                             .id("picker-list")
                             .flex_1()
-                            .min_h(px(0.))
+                            .min_h(gpui::rems(0.0 / 13.0))
                             .overflow_y_scroll()
-                            .pb(px(8.))
+                            .pb(gpui::rems(8.0 / 13.0))
                             .children(list),
                     )
                     .child(footer),

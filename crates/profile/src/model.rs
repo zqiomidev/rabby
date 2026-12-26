@@ -1242,6 +1242,10 @@ pub struct AppConfig {
     pub font: Option<AppFontConfig>,
     #[serde(default)]
     pub density: Option<String>,
+    /// Overall UI zoom factor for large displays (`1.0` | `1.1` | `1.25` | `1.5`).
+    /// Scales UI text and chrome/control dimensions together.
+    #[serde(default)]
+    pub ui_scale: Option<f64>,
     #[serde(default)]
     pub reduce_motion: bool,
 }

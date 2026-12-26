@@ -104,12 +104,14 @@ app:
   theme: graphite-dark
   # 界面密度：compact | cozy | comfortable
   density: compact
+  # 放大模式（整体缩放界面与操作栏，适合大屏幕；1.0 | 1.1 | 1.25 | 1.5）
+  # ui_scale: 1.0
   # 字体配置（可选；以下为内置默认值）：
   # font:
   #   ui: .SystemUIFont
   #   mono: JetBrains Mono
   #   cjk_fallback: [Microsoft YaHei UI, Microsoft YaHei, PingFang SC]
-  #   ui_size: 13
+  #   ui_size: 13              # 8–20
   #   mono_size: 13
   #   line_height: 1.25
   #   ligatures: true

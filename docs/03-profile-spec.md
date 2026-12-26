@@ -179,11 +179,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         - PingFang SC
         - Microsoft YaHei
         - Noto Sans CJK SC
-      ui_size: 13
+      ui_size: 13                 # 界面字号（8–20）
       mono_size: 13
       line_height: 1.25
       ligatures: true
     density: compact
+    ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.25 | 1.5（整体缩放界面与操作栏）
     reduce_motion: false
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）

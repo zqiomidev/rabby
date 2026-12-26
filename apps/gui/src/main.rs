@@ -236,13 +236,13 @@ mod tests {
         // Compact auto-dismiss toast: single-line, 34px tall, max 340px,
         // neutral bg + thin border + small colored icon, tooltip with full text.
         assert!(bottom.contains("notice-toast"));
-        assert!(bottom.contains("max_w(px(340.))"));
-        assert!(bottom.contains("h(px(34.))"));
+        assert!(bottom.contains("max_w(gpui::rems(340.0 / 13.0))"));
+        assert!(bottom.contains("h(gpui::rems(34.0 / 13.0))"));
         assert!(bottom.contains(".truncate()"));
         assert!(bottom.contains("tip(toast, text"));
         assert!(bottom.contains("notice-close"));
         assert!(bottom.contains("clear_notice"));
-        assert!(!bottom.contains("max_w(px(560.))"));
+        assert!(!bottom.contains("max_w(gpui::rems(560.0 / 13.0))"));
         assert!(!bottom.contains("status_dot(border"));
         assert!(app.contains("notice_seq"));
         assert!(app.contains("auto_dismiss"));
@@ -742,11 +742,11 @@ mod tests {
         // Picker, password and baud dialogs share the top-centered Tabby
         // floating-card style (no dark scrim).
         for source in [picker, dialogs] {
-            assert!(source.contains("top(px(TOP_BAR_HEIGHT))"));
+            assert!(source.contains("top(px(top_bar_h))"));
             assert!(source.contains("bg(p.bg_elevated)"));
             assert!(source.contains("border_color(p.border_default)"));
             assert!(source.contains("shadow_md()"));
-            assert!(source.contains("rounded(px(4.))"));
+            assert!(source.contains("rounded(gpui::rems(4.0 / 13.0))"));
         }
         assert!(!picker.contains("rgba("));
         assert!(!dialogs.contains("rgba("));

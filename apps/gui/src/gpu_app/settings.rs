@@ -26,11 +26,11 @@ use crate::settings_config::{
     format_wasm_memory_mib, list_to_text, mcp_tab_for_issue_field, parse_extra_settings,
     parse_mcp_form, parse_mcp_settings, parse_wasm_memory_mib, patch_app_density,
     patch_app_locale, patch_app_theme, patch_app_theme_light, patch_app_theme_mode,
-    patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height, patch_font_mono,
-    patch_font_mono_size, patch_font_ui, patch_font_ui_size, patch_keymap_bindings,
-    patch_mcp_settings, patch_plugin_enabled, patch_terminal_copy_on_select,
-    patch_terminal_paste_on_middle_click, patch_terminal_right_click,
-    patch_terminal_scroll_on_input, patch_wasm_default_max_fuel,
+    patch_app_ui_scale, patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height,
+    patch_font_mono, patch_font_mono_size, patch_font_ui, patch_font_ui_size,
+    patch_keymap_bindings, patch_mcp_settings, patch_plugin_enabled,
+    patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
+    patch_terminal_right_click, patch_terminal_scroll_on_input, patch_wasm_default_max_fuel,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
     patch_workspace_restore_layout, remove_binding, text_to_list, ExtraSettings, McpForm,
     McpIssue, RightClickMode, ThemeModePref, UiDensity, MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS,
@@ -221,6 +221,7 @@ pub(super) enum SettingsDropdownKind {
     Density,
     UiFont,
     UiSize,
+    UiScale,
 }
 
 /// Curated monospace families offered by the Appearance font dropdown.
@@ -267,9 +268,26 @@ const UI_FONT_CHOICES: &[&str] = &[
 ];
 
 const UI_SIZE_CHOICES: &[f32] = &[
-    8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0,
-    32.0,
+    8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
 ];
+
+/// Preset levels for the overall UI zoom (`app.ui_scale`).
+const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.25, 1.5];
+
+pub(super) fn ui_scale_label(scale: f32) -> String {
+    if (scale - 1.0).abs() < 1e-4 {
+        t("settings.window.ui_scale_standard")
+    } else {
+        format!("{}%", (scale * 100.0).round() as i32)
+    }
+}
+
+fn ui_scale_choices() -> Vec<(String, f32)> {
+    UI_SCALE_CHOICES
+        .iter()
+        .map(|scale| (ui_scale_label(*scale), *scale))
+        .collect()
+}
 
 pub(super) fn is_system_ui_font(family: &str) -> bool {
     let trimmed = family.trim();
@@ -446,7 +464,11 @@ impl SettingsField {
 }
 
 pub(super) struct SettingsUi {
+    /// Whether the settings tab is currently selected and visible.
     pub open: bool,
+    /// Whether the settings tab exists in the tab bar (survives switching to a
+    /// terminal tab, unlike `open`).
+    pub tab_open: bool,
     pub page: SettingsPage,
     pub dropdown: Option<SettingsDropdown>,
     /// Window-space bounds of each select trigger, used to anchor its panel.
@@ -484,6 +506,7 @@ impl SettingsUi {
     pub fn new() -> Self {
         Self {
             open: false,
+            tab_open: false,
             page: SettingsPage::General,
             dropdown: None,
             dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
@@ -700,6 +723,8 @@ impl GuiApp {
             }
             return;
         }
+        let new_tab = !self.settings_ui.tab_open;
+        self.settings_ui.tab_open = true;
         self.settings_ui.open = true;
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
@@ -710,29 +735,46 @@ impl GuiApp {
         self.bottom_menu_open = false;
         self.overflow_open = false;
         self.quick_dialog = None;
-        if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
-            let rid = self.ipc.profile_read("global");
-            self.track(rid, Pending::GlobalRead);
+        if new_tab {
+            if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
+                let rid = self.ipc.profile_read("global");
+                self.track(rid, Pending::GlobalRead);
+            }
+            self.sync_settings_ui_from_doc();
+            self.apply_pending_input_sync(window, cx);
+            if matches!(self.connection, ConnectionStatus::Online { .. }) {
+                let rid = self.ipc.profile_validate("global");
+                self.track(rid, Pending::SettingsValidate);
+            }
+            if self.settings_ui.page == SettingsPage::Plugins {
+                self.request_plugin_list();
+            }
         }
-        self.sync_settings_ui_from_doc();
-        self.apply_pending_input_sync(window, cx);
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
-        }
-        if matches!(self.connection, ConnectionStatus::Online { .. }) {
-            let rid = self.ipc.profile_validate("global");
-            self.track(rid, Pending::SettingsValidate);
-        }
-        if self.settings_ui.page == SettingsPage::Plugins {
-            self.request_plugin_list();
         }
         cx.notify();
     }
 
-    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Leave the settings tab without closing it (Esc returns to terminal).
+    pub(super) fn deactivate_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings_ui.open {
             return;
         }
+        self.settings_ui.open = false;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.hotkey_capture = None;
+        self.settings_ui.hotkey_capture_error = None;
+        self.help_open = false;
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_ui.open && !self.settings_ui.tab_open {
+            return;
+        }
+        self.settings_ui.tab_open = false;
         self.settings_ui.open = false;
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
@@ -846,6 +888,7 @@ impl GuiApp {
         self.theme_light = extra.theme_light;
         self.theme_mode = extra.theme_mode;
         self.density = extra.density;
+        self.ui_scale = extra.ui_scale;
         self.terminal_ui = extra.terminal;
         self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self
@@ -1133,7 +1176,7 @@ impl GuiApp {
                     patch_font_ui(yaml, &trimmed)
                 });
             }
-            SettingsField::UiSize => match parse_range_f32(&value, 8.0, 32.0) {
+            SettingsField::UiSize => match parse_range_f32(&value, 8.0, 20.0) {
                 Some(size) => {
                     self.set_field_error("ui_size", None);
                     self.settings_apply_patch(cx, false, move |yaml| patch_font_ui_size(yaml, size));
@@ -1319,6 +1362,10 @@ impl GuiApp {
                     })
                     .collect()
             }
+            SettingsDropdownKind::UiScale => ui_scale_choices()
+                .into_iter()
+                .map(|(label, scale)| (label, (scale - self.ui_scale).abs() < 1e-4))
+                .collect(),
         }
     }
 
@@ -1439,12 +1486,22 @@ impl GuiApp {
                     self.handle_settings_field_change(SettingsField::UiSize, size, cx);
                 }
             }
+            SettingsDropdownKind::UiScale => {
+                if let Some((_, scale)) = ui_scale_choices().get(index).cloned() {
+                    self.set_ui_scale(scale, cx);
+                }
+            }
         }
         cx.notify();
     }
 
     pub(super) fn set_density(&mut self, density: UiDensity, cx: &mut Context<Self>) {
         self.settings_apply_patch(cx, true, move |yaml| patch_app_density(yaml, density));
+    }
+
+    pub(super) fn set_ui_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
+        let scale = scale.clamp(1.0, 1.5);
+        self.settings_apply_patch(cx, true, move |yaml| patch_app_ui_scale(yaml, scale));
     }
 
     pub(super) fn set_restore_layout(&mut self, restore: bool, cx: &mut Context<Self>) {

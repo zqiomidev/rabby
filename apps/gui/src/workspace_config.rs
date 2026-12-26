@@ -147,7 +147,7 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             }
         }
         if let Some(size) = font.get("ui_size").and_then(Value::as_f64) {
-            if (8.0..=32.0).contains(&size) {
+            if (8.0..=20.0).contains(&size) {
                 settings.ui_size = size as f32;
             }
         }

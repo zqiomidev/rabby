@@ -1,7 +1,7 @@
 //! Shared palette conversion and small widgets for the GPUI views.
 
 use gpui::{
-    div, px, rgb, AppContext as _, Div, IntoElement, ParentElement,
+    div, rgb, AppContext as _, Div, IntoElement, ParentElement,
     Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use dotterm_theme::{Color, ResolvedTheme, TokenKey};
@@ -177,9 +177,9 @@ pub(super) struct TooltipView {
 impl Render for TooltipView {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
         div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(6.))
+            .px(gpui::rems(8.0 / 13.0))
+            .py(gpui::rems(4.0 / 13.0))
+            .rounded(gpui::rems(6.0 / 13.0))
             .bg(self.bg)
             .border_1()
             .border_color(self.border)
@@ -222,7 +222,12 @@ pub(super) fn textarea_widget(
 
 /// A dot paired with text so state is never conveyed by color alone.
 pub(super) fn status_dot(color: Rgba, size: f32) -> Div {
-    div().w(px(size)).h(px(size)).rounded_full().bg(color).flex_shrink_0()
+    div()
+        .w(gpui::rems(size / 13.0))
+        .h(gpui::rems(size / 13.0))
+        .rounded_full()
+        .bg(color)
+        .flex_shrink_0()
 }
 
 /// Human-readable connection type label used in tooltips.

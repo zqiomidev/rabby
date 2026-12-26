@@ -30,16 +30,16 @@ impl GuiApp {
         match kind {
             DragKind::BottomBarResize => {
                 let vh = self.viewport.1;
-                // Dock top = vh - status_bar - dock_height.
+                let factor = self.ui_scale_factor().max(0.01);
+                // Dock top = vh - status_bar - dock_height (both scaled).
                 let status_h = if self.status_bar_visible() {
-                    dotterm_ui_kit::layout::STATUS_BAR_HEIGHT as f32
+                    dotterm_ui_kit::layout::STATUS_BAR_HEIGHT as f32 * factor
                 } else {
                     0.0
                 };
-                let height = (vh - status_h - f32::from(pos.y))
-                    .round()
-                    .max(0.0) as u32;
-                self.settings.layout.set_bottom_bar_height(height);
+                let height = (vh - status_h - f32::from(pos.y)).max(0.0);
+                let base_height = (height / factor).round().max(0.0) as u32;
+                self.settings.layout.set_bottom_bar_height(base_height);
                 self.sync_command_rows(cx);
                 self.mark_settings_dirty();
                 cx.notify();
@@ -143,8 +143,8 @@ impl GuiApp {
         let mut container = div()
             .relative()
             .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
+            .min_w(gpui::rems(0.0 / 13.0))
+            .min_h(gpui::rems(0.0 / 13.0))
             .flex()
             .flex_col()
             .bg(terminal_bg)
@@ -161,8 +161,8 @@ impl GuiApp {
 
         let content = div()
             .flex_1()
-            .min_h(px(0.))
-            .min_w(px(0.))
+            .min_h(gpui::rems(0.0 / 13.0))
+            .min_w(gpui::rems(0.0 / 13.0))
             .flex()
             .p(px(padding))
             .child(element);
@@ -178,14 +178,14 @@ impl GuiApp {
             overlays.push(
                 div()
                     .absolute()
-                    .top(px(8.))
-                    .right(px(16.))
+                    .top(gpui::rems(8.0 / 13.0))
+                    .right(gpui::rems(16.0 / 13.0))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .py(px(5.))
-                    .rounded(px(9.))
+                    .gap(gpui::rems(6.0 / 13.0))
+                    .px(gpui::rems(8.0 / 13.0))
+                    .py(gpui::rems(5.0 / 13.0))
+                    .rounded(gpui::rems(9.0 / 13.0))
                     .bg(p.bg_elevated)
                     .border_1()
                     .border_color(p.border_strong)
@@ -194,7 +194,7 @@ impl GuiApp {
                     .child(super::icons::icon("search", 16.0, p.text_muted))
                     .child(
                         div()
-                            .w(px(180.))
+                            .w(gpui::rems(180.0 / 13.0))
                             .text_size(gpui::rems(1.0))
                             .text_color(p.text_primary)
                             .children(search_input.map(|input| super::util::input_widget(&input))),
@@ -211,9 +211,9 @@ impl GuiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded(px(5.))
+                            .w(gpui::rems(24.0 / 13.0))
+                            .h(gpui::rems(24.0 / 13.0))
+                            .rounded(gpui::rems(5.0 / 13.0))
                             .bg(p.bg_surface)
                             .border_1()
                             .border_color(p.border_subtle)
@@ -232,9 +232,9 @@ impl GuiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded(px(5.))
+                            .w(gpui::rems(24.0 / 13.0))
+                            .h(gpui::rems(24.0 / 13.0))
+                            .rounded(gpui::rems(5.0 / 13.0))
                             .bg(p.bg_surface)
                             .border_1()
                             .border_color(p.border_subtle)
@@ -253,9 +253,9 @@ impl GuiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded(px(5.))
+                            .w(gpui::rems(24.0 / 13.0))
+                            .h(gpui::rems(24.0 / 13.0))
+                            .rounded(gpui::rems(5.0 / 13.0))
                             .text_size(gpui::rems(15.0 / 13.0))
                             .text_color(p.text_muted)
                             .cursor_pointer()
@@ -275,13 +275,13 @@ impl GuiApp {
             overlays.push(
                 div()
                     .absolute()
-                    .bottom(px(10.))
-                    .right(px(18.))
+                    .bottom(gpui::rems(10.0 / 13.0))
+                    .right(gpui::rems(18.0 / 13.0))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(10.))
-                    .py(px(5.))
+                    .gap(gpui::rems(8.0 / 13.0))
+                    .px(gpui::rems(10.0 / 13.0))
+                    .py(gpui::rems(5.0 / 13.0))
                     .rounded_full()
                     .bg(p.bg_elevated)
                     .border_1()
@@ -301,9 +301,9 @@ impl GuiApp {
                     .child(
                         div()
                             .id("scroll-to-bottom")
-                            .px(px(7.))
-                            .py(px(2.))
-                            .rounded(px(5.))
+                            .px(gpui::rems(7.0 / 13.0))
+                            .py(gpui::rems(2.0 / 13.0))
+                            .rounded(gpui::rems(5.0 / 13.0))
                             .bg(p.accent)
                             .text_color(p.text_inverse)
                             .text_size(gpui::rems(1.0))
@@ -341,9 +341,9 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(34.))
-            .px(px(16.))
-            .rounded(px(8.))
+            .h(gpui::rems(34.0 / 13.0))
+            .px(gpui::rems(16.0 / 13.0))
+            .rounded(gpui::rems(8.0 / 13.0))
             .bg(if primary { p.accent } else { p.bg_elevated })
             .border_1()
             .border_color(if primary { p.accent } else { p.border_default })
@@ -385,7 +385,7 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(10.))
+                .gap(gpui::rems(10.0 / 13.0))
                 .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
                 .child(
                     div()
@@ -396,7 +396,7 @@ impl GuiApp {
                 )
                 .child(
                     div()
-                        .max_w(px(520.))
+                        .max_w(gpui::rems(520.0 / 13.0))
                         .text_size(gpui::rems(1.0))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(format!("{profile_id}：{message}"))),
@@ -405,8 +405,8 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .mt(px(6.))
+                        .gap(gpui::rems(8.0 / 13.0))
+                        .mt(gpui::rems(6.0 / 13.0))
                         .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _, _, cx| {
                             this.open_session_for_profile(&retry_id.clone(), cx);
                         }))
@@ -424,7 +424,7 @@ impl GuiApp {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(gpui::rems(10.0 / 13.0))
                         .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
                         .child(
                             div()
@@ -437,8 +437,8 @@ impl GuiApp {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
-                                .mt(px(6.))
+                                .gap(gpui::rems(8.0 / 13.0))
+                                .mt(gpui::rems(6.0 / 13.0))
                                 .child(self.action_button(&p, "first-folder", &t("main.open_folder"), "", true, cx, |this, _, _, cx| {
                                     this.open_profiles_folder(cx);
                                 })),
@@ -450,7 +450,7 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(gpui::rems(10.0 / 13.0))
                     .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
                     .child(
                         div()
@@ -463,8 +463,8 @@ impl GuiApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .mt(px(6.))
+                            .gap(gpui::rems(8.0 / 13.0))
+                            .mt(gpui::rems(6.0 / 13.0))
                             .child(self.action_button(
                                 &p,
                                 "empty-picker",
@@ -511,14 +511,14 @@ impl GuiApp {
 fn center_card(p: Palette, card: gpui::Div) -> AnyElement {
     div()
         .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
+        .min_w(gpui::rems(0.0 / 13.0))
+        .min_h(gpui::rems(0.0 / 13.0))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .bg(p.bg_terminal)
-        .child(div().flex().flex_col().items_center().px(px(28.)).py(px(24.)).child(card))
+        .child(div().flex().flex_col().items_center().px(gpui::rems(28.0 / 13.0)).py(gpui::rems(24.0 / 13.0)).child(card))
         .into_any_element()
 }
 
@@ -552,10 +552,12 @@ impl Render for GuiApp {
 
         let p = Palette::from_theme(&self.theme);
         let ui_font = self.settings.ui_font.clone();
-        let ui_size = self.settings.ui_size.clamp(8.0, 32.0);
-        // UI text sizes are expressed in rems relative to the 13px baseline,
-        // so the `UI font size` setting scales every control/text in the app.
-        window.set_rem_size(px(ui_size));
+        let ui_size = self.settings.ui_size.clamp(8.0, 20.0);
+        let ui_zoom = self.ui_scale.clamp(1.0, 1.5);
+        let ui_text_size = ui_size * ui_zoom;
+        // UI sizes are expressed in rems relative to the 13px baseline, so
+        // `UI font size` and `放大模式` (`app.ui_scale`) scale text + chrome.
+        window.set_rem_size(px(ui_text_size));
 
         let top_bar = self.render_top_bar(cx);
         let main = self.render_main(window, cx);
@@ -589,8 +591,8 @@ impl Render for GuiApp {
         let right = div()
             .flex()
             .flex_1()
-            .min_h(px(0.))
-            .min_w(px(0.))
+            .min_h(gpui::rems(0.0 / 13.0))
+            .min_w(gpui::rems(0.0 / 13.0))
             .flex_col()
             .child(main)
             .children(bottom)
@@ -608,7 +610,7 @@ impl Render for GuiApp {
             .relative()
             .size_full()
             .bg(p.bg_canvas)
-            .text_size(px(ui_size))
+            .text_size(px(ui_text_size))
             .text_color(p.text_primary);
         if !ui_font.is_empty() && ui_font != ".SystemUIFont" {
             root = root.font_family(ui_font);

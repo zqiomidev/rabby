@@ -42,8 +42,8 @@ fn action_button(
             .flex()
             .items_center()
             .justify_center()
-            .w(px(width))
-            .h(px(TOP_BAR_HEIGHT))
+            .w(gpui::rems(width / 13.0))
+            .h(gpui::rems(TOP_BAR_HEIGHT / 13.0))
             .flex_shrink_0()
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
@@ -74,8 +74,8 @@ fn window_control_button(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(WINDOW_CONTROL_WIDTH))
-        .h(px(TOP_BAR_HEIGHT))
+        .w(gpui::rems(WINDOW_CONTROL_WIDTH / 13.0))
+        .h(gpui::rems(TOP_BAR_HEIGHT / 13.0))
         .flex_shrink_0()
         .cursor_pointer()
         .window_control_area(area)
@@ -91,21 +91,19 @@ impl GuiApp {
     pub(super) fn render_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::from_theme(&self.theme);
         let vw = self.viewport.0;
+        let factor = self.ui_scale_factor();
+        let bar_h = TOP_BAR_HEIGHT * factor;
+        let tab_w = layout::TAB_WIDTH as f32 * factor;
         let windows_controls = if cfg!(target_os = "windows") {
-            WINDOW_CONTROL_WIDTH * 3.0
+            WINDOW_CONTROL_WIDTH * factor * 3.0
         } else {
             0.0
         };
-        let left_actions = TOP_ACTION_WIDTH * 2.0;
-        let right_actions = HELP_ACTION_WIDTH + GEAR_ACTION_WIDTH + windows_controls;
-        let settings_tab_width = if self.settings_ui.open {
-            layout::TAB_WIDTH as f32
-        } else {
-            0.0
-        };
-        let avail = (vw - left_actions - right_actions - settings_tab_width)
-            .max(layout::TAB_WIDTH as f32);
-        let max_visible = TabBarState::max_visible_tabs(avail, layout::TAB_WIDTH as f32);
+        let left_actions = TOP_ACTION_WIDTH * factor * 2.0;
+        let right_actions = (HELP_ACTION_WIDTH + GEAR_ACTION_WIDTH) * factor + windows_controls;
+        let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
+        let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
+        let max_visible = TabBarState::max_visible_tabs(avail, tab_w);
         let (visible_idx, hidden_idx) = self.tab_bar.overflow_split(max_visible);
 
         // Tabs show only the colored shell badge + session/profile name
@@ -172,13 +170,13 @@ impl GuiApp {
                 .aria_selected(active)
                 .group("tab")
                 .relative()
-                .w(px(layout::TAB_WIDTH as f32))
+                .w(px(tab_w))
                 .h_full()
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(10.))
+                .gap(gpui::rems(8.0 / 13.0))
+                .px(gpui::rems(10.0 / 13.0))
                 .bg(if active { p.bg_terminal } else { p.bg_canvas })
                 .hover(|style| style.bg(if active { p.bg_terminal } else { p.bg_hover }))
                 .cursor_pointer()
@@ -210,9 +208,9 @@ impl GuiApp {
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(gpui::rems(0.0 / 13.0))
                         .truncate()
-                        .pr(px(18.))
+                        .pr(gpui::rems(18.0 / 13.0))
                         .text_size(gpui::rems(1.0))
                         .text_color(if active { p.text_primary } else { p.text_secondary })
                         .child(SharedString::from(name)),
@@ -223,13 +221,13 @@ impl GuiApp {
                         .role(Role::Button)
                         .aria_label(t("topbar.close_tab"))
                         .absolute()
-                        .right(px(6.))
-                        .w(px(20.))
-                        .h(px(20.))
+                        .right(gpui::rems(6.0 / 13.0))
+                        .w(gpui::rems(20.0 / 13.0))
+                        .h(gpui::rems(20.0 / 13.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .opacity(0.0)
                         .group_hover("tab", |style| style.opacity(1.0))
                         .text_size(gpui::rems(15.0 / 13.0))
@@ -245,33 +243,42 @@ impl GuiApp {
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
 
-        // Tabby-style settings tab: appears after open terminal tabs while the
-        // settings surface is open and returns to the terminal when closed.
-        if self.settings_ui.open {
+        // Settings tab behaves like a normal tab: it stays in the tab strip
+        // when switching to a terminal tab and can be re-selected or closed.
+        if self.settings_ui.tab_open {
             let settings_title = t("settings.title");
+            let settings_active = self.settings_ui.open;
+            let settings_icon_color = if settings_active { p.text_primary } else { p.text_secondary };
             let settings_tab = div()
                 .id("tab-settings")
                 .role(Role::Tab)
                 .aria_label(settings_title.clone())
-                .aria_selected(true)
+                .aria_selected(settings_active)
                 .group("tab")
                 .relative()
-                .w(px(layout::TAB_WIDTH as f32))
+                .w(px(tab_w))
                 .h_full()
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .bg(p.bg_terminal)
-                .text_color(p.text_primary)
-                .child(icon("gear", 15.0, p.text_primary))
+                .gap(gpui::rems(8.0 / 13.0))
+                .px(gpui::rems(10.0 / 13.0))
+                .bg(if settings_active { p.bg_terminal } else { p.bg_canvas })
+                .text_color(if settings_active { p.text_primary } else { p.text_secondary })
+                .hover(|style| {
+                    style.bg(if settings_active { p.bg_terminal } else { p.bg_hover })
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.open_settings(window, cx);
+                }))
+                .child(icon("gear", 15.0, settings_icon_color))
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(gpui::rems(0.0 / 13.0))
                         .truncate()
-                        .pr(px(18.))
+                        .pr(gpui::rems(18.0 / 13.0))
                         .text_size(gpui::rems(1.0))
                         .child(SharedString::from(settings_title)),
                 )
@@ -281,13 +288,13 @@ impl GuiApp {
                         .role(Role::Button)
                         .aria_label(t("topbar.close_tab"))
                         .absolute()
-                        .right(px(6.))
-                        .w(px(20.))
-                        .h(px(20.))
+                        .right(gpui::rems(6.0 / 13.0))
+                        .w(gpui::rems(20.0 / 13.0))
+                        .h(gpui::rems(20.0 / 13.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .opacity(0.0)
                         .group_hover("tab", |style| style.opacity(1.0))
                         .text_color(p.text_muted)
@@ -334,9 +341,9 @@ impl GuiApp {
                         .id(SharedString::from(format!("overflow-tab-{session_id}")))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .px(px(10.))
-                        .h(px(34.))
+                        .gap(gpui::rems(8.0 / 13.0))
+                        .px(gpui::rems(10.0 / 13.0))
+                        .h(gpui::rems(34.0 / 13.0))
                         .bg(if active { p.bg_active } else { p.bg_elevated })
                         .hover(|style| style.bg(p.bg_hover))
                         .cursor_pointer()
@@ -347,7 +354,7 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w(gpui::rems(0.0 / 13.0))
                                 .truncate()
                                 .text_size(gpui::rems(1.0))
                                 .text_color(p.text_primary)
@@ -359,8 +366,8 @@ impl GuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(px(22.))
-                                .h(px(22.))
+                                .w(gpui::rems(22.0 / 13.0))
+                                .h(gpui::rems(22.0 / 13.0))
                                 .text_size(gpui::rems(15.0 / 13.0))
                                 .text_color(p.text_muted)
                                 .hover(|style| style.text_color(p.danger))
@@ -378,14 +385,14 @@ impl GuiApp {
                 div()
                     .id("overflow-popup")
                     .absolute()
-                    .top(px(TOP_BAR_HEIGHT))
-                    .left(px(4.))
-                    .w(px(260.))
-                    .p(px(4.))
+                    .top(px(bar_h))
+                    .left(gpui::rems(4.0 / 13.0))
+                    .w(gpui::rems(260.0 / 13.0))
+                    .p(gpui::rems(4.0 / 13.0))
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
-                    .rounded(px(4.))
+                    .gap(gpui::rems(1.0 / 13.0))
+                    .rounded(gpui::rems(4.0 / 13.0))
                     .bg(p.bg_elevated)
                     .border_1()
                     .border_color(p.border_default)
@@ -409,7 +416,7 @@ impl GuiApp {
 
         let mut bar = div()
             .relative()
-            .h(px(TOP_BAR_HEIGHT))
+            .h(px(bar_h))
             .flex()
             .items_center()
             .flex_shrink_0()
@@ -444,7 +451,7 @@ impl GuiApp {
                 div()
                     .id("titlebar-drag")
                     .flex_1()
-                    .min_w(px(24.))
+                    .min_w(gpui::rems(24.0 / 13.0))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )

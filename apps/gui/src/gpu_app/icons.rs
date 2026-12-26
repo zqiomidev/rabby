@@ -2,7 +2,7 @@
 //! icons). GPUI renders the SVG alpha mask tinted with the element's text
 //! color, so every icon follows the active theme token without image assets.
 
-use gpui::{px, svg, Rgba, Styled, Svg};
+use gpui::{svg, Rgba, Styled, Svg};
 
 fn bytes(name: &str) -> &'static [u8] {
     match name {
@@ -68,8 +68,8 @@ fn bytes(name: &str) -> &'static [u8] {
 pub(super) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
     svg()
         .data(bytes(name))
-        .w(px(size))
-        .h(px(size))
+        .w(gpui::rems(size / 13.0))
+        .h(gpui::rems(size / 13.0))
         .flex_shrink_0()
         .text_color(color)
 }
@@ -79,8 +79,8 @@ pub(super) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
 pub(super) fn custom_svg(data: &str, size: f32, color: Rgba) -> Svg {
     svg()
         .data(data.as_bytes())
-        .w(px(size))
-        .h(px(size))
+        .w(gpui::rems(size / 13.0))
+        .h(gpui::rems(size / 13.0))
         .flex_shrink_0()
         .text_color(color)
 }

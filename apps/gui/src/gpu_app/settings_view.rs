@@ -12,8 +12,8 @@ use dotterm_theme::{ThemeMode, TokenKey};
 
 use super::icons::icon;
 use super::settings::{
-    density_label, ui_font_label, AppearanceTab, ColorSchemeTab, McpTab, SaveStatus,
-    SettingsDropdownKind, SettingsField, SettingsPage,
+    density_label, ui_font_label, ui_scale_label, AppearanceTab, ColorSchemeTab, McpTab,
+    SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::settings_widgets::*;
 use super::util::{mono_font, tip, to_gpui, Palette};
@@ -32,8 +32,6 @@ const MCP_TAB_WIDTH: f32 = 104.0;
 const MCP_TAB_HEIGHT: f32 = 40.0;
 const MCP_ROW_HEIGHT: f32 = 64.0;
 const MCP_BODY_MIN_HEIGHT: f32 = 332.0;
-/// Numeric defaults on the Plugins page (MiB / fuel / ms).
-const PLUGIN_NUMERIC_CONTROL_WIDTH: f32 = 160.0;
 impl GuiApp {
     pub(super) fn render_settings_view(
         &mut self,
@@ -50,8 +48,8 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(px(0.))
-                .min_h(px(0.))
+                .min_w(gpui::rems(0.0 / 13.0))
+                .min_h(gpui::rems(0.0 / 13.0))
                 .child(self.render_connections_page(window, cx))
                 .into_any_element()
         } else {
@@ -71,18 +69,18 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(px(0.))
-                .min_h(px(0.))
+                .min_w(gpui::rems(0.0 / 13.0))
+                .min_h(gpui::rems(0.0 / 13.0))
                 .overflow_y_scroll()
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .w_full()
-                        .max_w(px(CONTENT_MAX_WIDTH))
-                        .px(px(CONTENT_PADDING_X))
-                        .pt(px(20.))
-                        .pb(px(40.))
+                        .max_w(gpui::rems(CONTENT_MAX_WIDTH / 13.0))
+                        .px(gpui::rems(CONTENT_PADDING_X / 13.0))
+                        .pt(gpui::rems(20.0 / 13.0))
+                        .pb(gpui::rems(40.0 / 13.0))
                         .child(content),
                 )
                 .into_any_element()
@@ -92,8 +90,8 @@ impl GuiApp {
             .flex()
             .flex_1()
             .w_full()
-            .min_w(px(0.))
-            .min_h(px(0.))
+            .min_w(gpui::rems(0.0 / 13.0))
+            .min_h(gpui::rems(0.0 / 13.0))
             .bg(p.bg_canvas)
             .child(nav)
             .child(right)
@@ -118,12 +116,12 @@ impl GuiApp {
                 .aria_selected(active)
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(gpui::rems(10.0 / 13.0))
                 .w_full()
-                .h(px(density.nav_item_height()))
-                .px(px(12.))
+                .h(gpui::rems(density.nav_item_height() / 13.0))
+                .px(gpui::rems(12.0 / 13.0))
                 .flex_shrink_0()
-                .rounded(px(6.))
+                .rounded(gpui::rems(6.0 / 13.0))
                 .cursor_pointer()
                 .text_size(gpui::rems(14.0 / 13.0))
                 .font_weight(if active {
@@ -151,12 +149,12 @@ impl GuiApp {
             .id("settings-nav")
             .flex()
             .flex_col()
-            .gap(px(1.))
-            .w(px(222.))
+            .gap(gpui::rems(1.0 / 13.0))
+            .w(gpui::rems(222.0 / 13.0))
             .h_full()
             .flex_shrink_0()
-            .py(px(20.))
-            .px(px(10.))
+            .py(gpui::rems(20.0 / 13.0))
+            .px(gpui::rems(10.0 / 13.0))
             .overflow_y_scroll()
             .children(items)
             .into_any_element()
@@ -205,7 +203,7 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .items_end()
-                .gap(px(4.))
+                .gap(gpui::rems(4.0 / 13.0))
                 .w_full()
                 .child(control)
                 .children(error.map(|msg| {
@@ -267,6 +265,22 @@ impl GuiApp {
             .control(select_with_error(ui_size_select, ui_size_error))
             .render(p);
 
+        let ui_scale = self.ui_scale.clamp(1.0, 1.5);
+        let ui_scale_select = self.select_dropdown(
+            p,
+            "settings-window-ui-scale",
+            ui_scale_label(ui_scale),
+            SettingsDropdownKind::UiScale,
+            open_kind == Some(SettingsDropdownKind::UiScale),
+            false,
+            cx,
+        );
+        let ui_scale_row = FormRow::new(t("settings.window.ui_scale"))
+            .description(t("settings.window.ui_scale_desc"))
+            .width(NUMERIC_CONTROL_WIDTH)
+            .control(ui_scale_select)
+            .render(p);
+
         let restore = self.settings.restore_layout;
         let restore_toggle = toggle_switch(
             "settings-window-restore-layout",
@@ -289,6 +303,7 @@ impl GuiApp {
             .child(density_row)
             .child(ui_font_row)
             .child(ui_size_row)
+            .child(ui_scale_row)
             .child(restore_row)
             .into_any_element()
     }
@@ -343,7 +358,7 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .items_end()
-                .gap(px(4.))
+                .gap(gpui::rems(4.0 / 13.0))
                 .w_full()
                 .child(control)
                 .children(error.map(|msg| {
@@ -578,14 +593,14 @@ impl GuiApp {
         let current_card = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(gpui::rems(8.0 / 13.0))
             .w_full()
-            .mb(px(16.))
+            .mb(gpui::rems(16.0 / 13.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(gpui::rems(8.0 / 13.0))
                     .child(
                         div()
                             .text_size(gpui::rems(14.0 / 13.0))
@@ -666,10 +681,10 @@ impl GuiApp {
                 .aria_selected(selected)
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(gpui::rems(6.0 / 13.0))
                 .w_full()
-                .p(px(12.))
-                .rounded(px(8.))
+                .p(gpui::rems(12.0 / 13.0))
+                .rounded(gpui::rems(8.0 / 13.0))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(if selected { p.accent } else { p.border_subtle })
@@ -683,7 +698,7 @@ impl GuiApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.))
+                        .gap(gpui::rems(10.0 / 13.0))
                         .w_full()
                         .child(
                             div()
@@ -699,7 +714,7 @@ impl GuiApp {
         if rows.is_empty() {
             rows.push(
                 div()
-                    .py(px(16.))
+                    .py(gpui::rems(16.0 / 13.0))
                     .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.colors.no_matches")))
@@ -718,7 +733,7 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
+                    .gap(gpui::rems(12.0 / 13.0))
                     .w_full()
                     .children(rows),
             )
@@ -762,11 +777,11 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.))
-                        .h(px(28.))
-                        .pl(px(8.))
-                        .pr(px(3.))
-                        .rounded(px(4.))
+                        .gap(gpui::rems(4.0 / 13.0))
+                        .h(gpui::rems(28.0 / 13.0))
+                        .pl(gpui::rems(8.0 / 13.0))
+                        .pr(gpui::rems(3.0 / 13.0))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .bg(p.bg_surface)
                         .border_1()
                         .border_color(p.accent)
@@ -787,9 +802,9 @@ impl GuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(px(18.))
-                                .h(px(18.))
-                                .rounded(px(3.))
+                                .w(gpui::rems(18.0 / 13.0))
+                                .h(gpui::rems(18.0 / 13.0))
+                                .rounded(gpui::rems(3.0 / 13.0))
                                 .cursor_pointer()
                                 .hover(|style| style.bg(p.bg_hover).text_color(p.danger))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -815,9 +830,9 @@ impl GuiApp {
                     )))
                     .flex()
                     .items_center()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(4.))
+                    .h(gpui::rems(28.0 / 13.0))
+                    .px(gpui::rems(8.0 / 13.0))
+                    .rounded(gpui::rems(4.0 / 13.0))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -834,9 +849,9 @@ impl GuiApp {
                         .aria_label(t("settings.hotkeys.capture_hint"))
                         .flex()
                         .items_center()
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded(px(4.))
+                        .h(gpui::rems(28.0 / 13.0))
+                        .px(gpui::rems(10.0 / 13.0))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .bg(p.accent_tint)
                         .border_1()
                         .border_color(p.accent)
@@ -859,9 +874,9 @@ impl GuiApp {
                         .aria_label(t("settings.hotkeys.add"))
                         .flex()
                         .items_center()
-                        .h(px(28.))
-                        .px(px(6.))
-                        .rounded(px(4.))
+                        .h(gpui::rems(28.0 / 13.0))
+                        .px(gpui::rems(6.0 / 13.0))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .text_size(gpui::rems(1.0))
                         .text_color(p.text_muted)
                         .cursor_pointer()
@@ -878,7 +893,7 @@ impl GuiApp {
                 .flex_wrap()
                 .items_center()
                 .justify_end()
-                .gap(px(6.))
+                .gap(gpui::rems(6.0 / 13.0))
                 .w_full()
                 .children(chips);
             let row = div()
@@ -896,7 +911,7 @@ impl GuiApp {
         if rows.is_empty() {
             rows.push(
                 div()
-                    .py(px(20.))
+                    .py(gpui::rems(20.0 / 13.0))
                     .text_size(gpui::rems(1.0))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.hotkeys.no_matches")))
@@ -909,16 +924,16 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.hotkeys"), p))
-            .child(div().w_full().max_w(px(600.)).child(search_box))
+            .child(div().w_full().max_w(gpui::rems(600.0 / 13.0)).child(search_box))
             .children(capture_error.map(|message| {
                 div()
-                    .mt(px(8.))
+                    .mt(gpui::rems(8.0 / 13.0))
                     .text_size(gpui::rems(1.0))
                     .line_height(gpui::rems(18.0 / 13.0))
                     .text_color(p.danger)
                     .child(SharedString::from(message))
             }))
-            .child(div().flex().flex_col().w_full().mt(px(12.)).children(rows))
+            .child(div().flex().flex_col().w_full().mt(gpui::rems(12.0 / 13.0)).children(rows))
             .into_any_element()
     }
 
@@ -1257,7 +1272,7 @@ impl GuiApp {
             .w_full()
             .child(
                 div()
-                    .h(px(36.))
+                    .h(gpui::rems(36.0 / 13.0))
                     .flex()
                     .items_center()
                     .child(
@@ -1270,7 +1285,7 @@ impl GuiApp {
             )
             .child(
                 div()
-                    .h(px(20.))
+                    .h(gpui::rems(20.0 / 13.0))
                     .flex()
                     .items_center()
                     .child(
@@ -1282,7 +1297,7 @@ impl GuiApp {
             )
             .child(
                 div()
-                    .mt(px(10.))
+                    .mt(gpui::rems(10.0 / 13.0))
                     .child(mcp_tab_strip(p, active_tab, issue_tabs, cx)),
             )
             .child(
@@ -1290,17 +1305,17 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .min_h(px(MCP_BODY_MIN_HEIGHT))
-                    .pt(px(12.))
+                    .min_h(gpui::rems(MCP_BODY_MIN_HEIGHT / 13.0))
+                    .pt(gpui::rems(12.0 / 13.0))
                     .children(rows),
             )
             .children((!diagnostic_rows.is_empty()).then(|| {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(gpui::rems(4.0 / 13.0))
                     .w_full()
-                    .mt(px(8.))
+                    .mt(gpui::rems(8.0 / 13.0))
                     .children(diagnostic_rows)
             }))
             .child(
@@ -1308,10 +1323,10 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(10.))
+                    .gap(gpui::rems(10.0 / 13.0))
                     .w_full()
-                    .mt(px(16.))
-                    .h(px(52.))
+                    .mt(gpui::rems(16.0 / 13.0))
+                    .h(gpui::rems(52.0 / 13.0))
                     .border_t_1()
                     .border_color(p.border_subtle)
                     .children(status)
@@ -1344,11 +1359,11 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(24.))
+            .gap(gpui::rems(24.0 / 13.0))
             .w_full()
             .child(
                 div()
-                    .h(px(36.))
+                    .h(gpui::rems(36.0 / 13.0))
                     .flex()
                     .items_center()
                     .child(
@@ -1416,14 +1431,14 @@ impl GuiApp {
                 let mut info = div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(gpui::rems(2.0 / 13.0))
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(gpui::rems(0.0 / 13.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(gpui::rems(8.0 / 13.0))
                             .child(
                                 div()
                                     .text_size(gpui::rems(14.0 / 13.0))
@@ -1473,12 +1488,12 @@ impl GuiApp {
                 let row = div()
                     .flex()
                     .items_start()
-                    .gap(px(12.))
+                    .gap(gpui::rems(12.0 / 13.0))
                     .w_full()
-                    .min_h(px(92.))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .rounded(px(8.))
+                    .min_h(gpui::rems(92.0 / 13.0))
+                    .px(gpui::rems(14.0 / 13.0))
+                    .py(gpui::rems(12.0 / 13.0))
+                    .rounded(gpui::rems(8.0 / 13.0))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -1489,8 +1504,8 @@ impl GuiApp {
                             .flex()
                             .flex_col()
                             .items_end()
-                            .gap(px(6.))
-                            .w(px(96.))
+                            .gap(gpui::rems(6.0 / 13.0))
+                            .w(gpui::rems(96.0 / 13.0))
                             .flex_shrink_0()
                             .child(toggle)
                             .child(
@@ -1505,7 +1520,7 @@ impl GuiApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(gpui::rems(8.0 / 13.0))
                 .w_full()
                 .children(rows)
                 .into_any_element()
@@ -1518,29 +1533,29 @@ impl GuiApp {
         let timeout_input = self.settings_input(SettingsField::WasmDefaultTimeout);
         let timeout_error = self.settings_field_error("wasm_timeout");
         let memory_row = FormRow::new(t("settings.plugins.wasm.memory"))
-            .width(PLUGIN_NUMERIC_CONTROL_WIDTH)
+            .width(NUMERIC_CONTROL_WIDTH)
             .control(text_input_control(
                 p,
                 memory_input,
-                PLUGIN_NUMERIC_CONTROL_WIDTH,
+                NUMERIC_CONTROL_WIDTH,
                 memory_error,
             ))
             .render(p);
         let fuel_row = FormRow::new(t("settings.plugins.wasm.fuel"))
-            .width(PLUGIN_NUMERIC_CONTROL_WIDTH)
+            .width(NUMERIC_CONTROL_WIDTH)
             .control(text_input_control(
                 p,
                 fuel_input,
-                PLUGIN_NUMERIC_CONTROL_WIDTH,
+                NUMERIC_CONTROL_WIDTH,
                 fuel_error,
             ))
             .render(p);
         let timeout_row = FormRow::new(t("settings.plugins.wasm.timeout"))
-            .width(PLUGIN_NUMERIC_CONTROL_WIDTH)
+            .width(NUMERIC_CONTROL_WIDTH)
             .control(text_input_control(
                 p,
                 timeout_input,
-                PLUGIN_NUMERIC_CONTROL_WIDTH,
+                NUMERIC_CONTROL_WIDTH,
                 timeout_error,
             ))
             .render(p);
@@ -1550,9 +1565,9 @@ impl GuiApp {
             .w_full()
             .child(
                 div()
-                    .mb(px(4.))
-                    .text_size(px(16.))
-                    .line_height(px(22.))
+                    .mb(gpui::rems(4.0 / 13.0))
+                    .text_size(gpui::rems(16.0 / 13.0))
+                    .line_height(gpui::rems(22.0 / 13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text_primary)
                     .child(SharedString::from(t("settings.plugins.wasm.title"))),
@@ -1566,8 +1581,18 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(header)
-            .child(div().w_full().mt(px(12.)).child(plugin_rows))
-            .child(div().w_full().mt(px(24.)).child(wasm_section))
+            .child(
+                div()
+                    .w_full()
+                    .mt(gpui::rems(12.0 / 13.0))
+                    .child(plugin_rows),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .mt(gpui::rems(24.0 / 13.0))
+                    .child(wasm_section),
+            )
             .into_any_element()
     }
 
@@ -1627,13 +1652,13 @@ impl GuiApp {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(px(0.))
-            .h(px(480.))
-            .rounded(px(4.))
+            .min_w(gpui::rems(0.0 / 13.0))
+            .h(gpui::rems(480.0 / 13.0))
+            .rounded(gpui::rems(4.0 / 13.0))
             .bg(p.bg_surface)
             .border_1()
             .border_color(if valid { p.border_default } else { p.danger })
-            .p(px(10.))
+            .p(gpui::rems(10.0 / 13.0))
             .overflow_hidden()
             .font_family(mono_font())
             .text_size(gpui::rems(1.0))
@@ -1642,7 +1667,7 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_1()
-                    .min_h(px(0.))
+                    .min_h(gpui::rems(0.0 / 13.0))
                     .items_start()
                     .children(config_input.map(|input| super::util::textarea_widget(&input))),
             );
@@ -1654,13 +1679,13 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(px(0.))
-                .h(px(480.))
-                .rounded(px(4.))
+                .min_w(gpui::rems(0.0 / 13.0))
+                .h(gpui::rems(480.0 / 13.0))
+                .rounded(gpui::rems(4.0 / 13.0))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
-                .p(px(10.))
+                .p(gpui::rems(10.0 / 13.0))
                 .overflow_hidden()
                 .font_family(mono_font())
                 .text_size(gpui::rems(1.0))
@@ -1669,7 +1694,7 @@ impl GuiApp {
                     div()
                         .flex()
                         .flex_1()
-                        .min_h(px(0.))
+                        .min_h(gpui::rems(0.0 / 13.0))
                         .items_start()
                         .children(defaults_input.map(|input| super::util::textarea_widget(&input))),
                 );
@@ -1740,7 +1765,7 @@ impl GuiApp {
             .child(
                 div()
                     .flex()
-                    .gap(px(12.))
+                    .gap(gpui::rems(12.0 / 13.0))
                     .w_full()
                     .children(columns),
             )
@@ -1749,14 +1774,14 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
+                    .gap(gpui::rems(12.0 / 13.0))
                     .w_full()
-                    .mt(px(12.))
+                    .mt(gpui::rems(12.0 / 13.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .min_w(px(0.))
+                            .min_w(gpui::rems(0.0 / 13.0))
                             .children(status),
                     )
                     .child(
@@ -1765,7 +1790,7 @@ impl GuiApp {
                             .items_center()
                             .flex_wrap()
                             .justify_end()
-                            .gap(px(8.))
+                            .gap(gpui::rems(8.0 / 13.0))
                             .flex_shrink_0()
                             .child(defaults_button)
                             .child(open_button)
@@ -1776,9 +1801,9 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(gpui::rems(4.0 / 13.0))
                     .w_full()
-                    .mt(px(8.))
+                    .mt(gpui::rems(8.0 / 13.0))
                     .children(diagnostic_rows),
             )
             .into_any_element()
@@ -1835,8 +1860,8 @@ impl GuiApp {
             div()
                 .id("settings-dropdown-backdrop")
                 .absolute()
-                .left(px(0.))
-                .top(px(0.))
+                .left(gpui::rems(0.0 / 13.0))
+                .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
                 .on_mouse_down(MouseButton::Left, cx.listener(close_dropdown))
@@ -1924,7 +1949,7 @@ fn mcp_tab_strip(
                 .flex()
                 .flex_col()
                 .items_center()
-                .w(px(MCP_TAB_WIDTH))
+                .w(gpui::rems(MCP_TAB_WIDTH / 13.0))
                 .h_full()
                 .flex_shrink_0()
                 .cursor_pointer()
@@ -1936,7 +1961,7 @@ fn mcp_tab_strip(
                         .flex()
                         .flex_1()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(gpui::rems(6.0 / 13.0))
                         .child(
                             div()
                                 .text_size(gpui::rems(1.0))
@@ -1954,8 +1979,8 @@ fn mcp_tab_strip(
                         )
                         .children(has_error.then(|| {
                             div()
-                                .w(px(6.))
-                                .h(px(6.))
+                                .w(gpui::rems(6.0 / 13.0))
+                                .h(gpui::rems(6.0 / 13.0))
                                 .rounded_full()
                                 .bg(p.danger)
                         })),
@@ -1963,7 +1988,7 @@ fn mcp_tab_strip(
                 .child(
                     div()
                         .w_full()
-                        .h(px(2.))
+                        .h(gpui::rems(2.0 / 13.0))
                         .bg(if selected { p.accent } else { p.bg_canvas }),
                 )
                 .into_any_element(),
@@ -1973,7 +1998,7 @@ fn mcp_tab_strip(
         .flex()
         .items_end()
         .w_full()
-        .h(px(MCP_TAB_HEIGHT))
+        .h(gpui::rems(MCP_TAB_HEIGHT / 13.0))
         .border_b_1()
         .border_color(p.border_subtle)
         .children(tabs)
@@ -1989,20 +2014,20 @@ fn mcp_form_row(
     control: AnyElement,
     errors: Vec<(String, bool)>,
 ) -> AnyElement {
-    let mut row = div().flex().items_start().gap(px(24.)).w_full().py(px(7.));
+    let mut row = div().flex().items_start().gap(gpui::rems(24.0 / 13.0)).w_full().py(gpui::rems(7.0 / 13.0));
     row = if errors.is_empty() {
-        row.h(px(MCP_ROW_HEIGHT))
+        row.h(gpui::rems(MCP_ROW_HEIGHT / 13.0))
     } else {
-        row.min_h(px(MCP_ROW_HEIGHT))
+        row.min_h(gpui::rems(MCP_ROW_HEIGHT / 13.0))
     };
     row.child(
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(gpui::rems(2.0 / 13.0))
             .flex_1()
-            .min_w(px(0.))
-            .pt(px(6.))
+            .min_w(gpui::rems(0.0 / 13.0))
+            .pt(gpui::rems(6.0 / 13.0))
             .child(
                 div()
                     .text_size(gpui::rems(14.0 / 13.0))
@@ -2022,8 +2047,8 @@ fn mcp_form_row(
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(4.))
-            .w(px(WIDE_CONTROL_WIDTH))
+            .gap(gpui::rems(4.0 / 13.0))
+            .w(gpui::rems(WIDE_CONTROL_WIDTH / 13.0))
             .flex_shrink_0()
             .child(
                 div()
@@ -2031,7 +2056,7 @@ fn mcp_form_row(
                     .items_center()
                     .justify_end()
                     .w_full()
-                    .h(px(34.))
+                    .h(gpui::rems(34.0 / 13.0))
                     .child(control),
             )
             .children(errors.into_iter().map(|(message, is_error)| {
@@ -2068,8 +2093,8 @@ fn render_preview(style: &PreviewStyle) -> AnyElement {
         .flex()
         .flex_col()
         .w_full()
-        .rounded(px(6.))
-        .p(px(10.))
+        .rounded(gpui::rems(6.0 / 13.0))
+        .p(gpui::rems(10.0 / 13.0))
         .bg(style.bg)
         .font_family(style.font_family.clone())
         .text_size(px(style.font_size))
@@ -2186,12 +2211,12 @@ fn render_theme_swatches(theme: &dotterm_theme::ResolvedTheme) -> AnyElement {
     div()
         .flex()
         .flex_wrap()
-        .gap(px(3.))
-        .w(px(118.))
+        .gap(gpui::rems(3.0 / 13.0))
+        .w(gpui::rems(118.0 / 13.0))
         .children(colors.into_iter().map(|color| {
             div()
-                .w(px(9.))
-                .h(px(9.))
+                .w(gpui::rems(9.0 / 13.0))
+                .h(gpui::rems(9.0 / 13.0))
                 .rounded_full()
                 .bg(to_gpui(color))
                 .into_any_element()

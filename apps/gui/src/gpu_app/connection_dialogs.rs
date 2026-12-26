@@ -26,7 +26,7 @@ use super::quick_connect::{
     default_baud_index, ProfileDraft, QuickConnect, BAUD_RATES,
 };
 use super::util::{input_widget, Palette};
-use super::{FocusTarget, GuiApp, TOP_BAR_HEIGHT};
+use super::{FocusTarget, GuiApp};
 use crate::i18n::{t, t_args};
 
 const PASSWORD_DIALOG_WIDTH: f32 = 420.0;
@@ -332,8 +332,10 @@ impl GuiApp {
         let (vw, vh) = self.viewport;
         // Tabby-style top floating card (same chrome as the selector/baud
         // panel: no full-screen dark scrim, centered below the top bar).
-        let width = PASSWORD_DIALOG_WIDTH.min((vw - 16.0).max(280.0));
+        let factor = self.ui_scale_factor();
+        let width = (PASSWORD_DIALOG_WIDTH * factor).min((vw - 16.0).max(280.0));
         let left = ((vw - width) / 2.0).clamp(8.0, (vw - width - 8.0).max(8.0));
+        let top_bar_h = self.top_bar_height();
         let title = dialog.title();
         let password_input = self.password_input.clone();
         let error = dialog.error.clone();
@@ -344,8 +346,8 @@ impl GuiApp {
             div()
                 .id("password-dialog-backdrop")
                 .absolute()
-                .left(px(0.))
-                .top(px(0.))
+                .left(gpui::rems(0.0 / 13.0))
+                .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
                 .on_mouse_down(
@@ -359,11 +361,11 @@ impl GuiApp {
                         .id("password-dialog")
                         .absolute()
                         .left(px(left))
-                        .top(px(TOP_BAR_HEIGHT))
+                        .top(px(top_bar_h))
                         .w(px(width))
                         .flex()
                         .flex_col()
-                        .rounded(px(4.))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .bg(p.bg_elevated)
                         .border_1()
                         .border_color(p.border_default)
@@ -375,10 +377,10 @@ impl GuiApp {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
-                                .px(px(14.))
-                                .pt(px(12.))
-                                .pb(px(8.))
+                                .gap(gpui::rems(2.0 / 13.0))
+                                .px(gpui::rems(14.0 / 13.0))
+                                .pt(gpui::rems(12.0 / 13.0))
+                                .pb(gpui::rems(8.0 / 13.0))
                                 .border_b_1()
                                 .border_color(p.border_subtle)
                                 .flex_shrink_0()
@@ -394,16 +396,16 @@ impl GuiApp {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(10.))
-                                .p(px(14.))
+                                .gap(gpui::rems(10.0 / 13.0))
+                                .p(gpui::rems(14.0 / 13.0))
                                 .child(
                                     div()
                                         .id("password-dialog-input")
                                         .flex()
                                         .items_center()
-                                        .h(px(40.))
-                                        .px(px(12.))
-                                        .rounded(px(4.))
+                                        .h(gpui::rems(40.0 / 13.0))
+                                        .px(gpui::rems(12.0 / 13.0))
+                                        .rounded(gpui::rems(4.0 / 13.0))
                                         .bg(p.bg_surface)
                                         .border_1()
                                         .border_color(if error.is_some() {
@@ -414,7 +416,7 @@ impl GuiApp {
                                         .child(
                                             div()
                                                 .flex_1()
-                                                .min_w(px(0.))
+                                                .min_w(gpui::rems(0.0 / 13.0))
                                                 .text_size(gpui::rems(14.0 / 13.0))
                                                 .text_color(p.text_primary)
                                                 .children(password_input.map(|input| {
@@ -433,13 +435,13 @@ impl GuiApp {
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(8.))
+                                        .gap(gpui::rems(8.0 / 13.0))
                                         .child(
                                             div()
                                                 .id("password-dialog-remember")
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.))
+                                                .gap(gpui::rems(8.0 / 13.0))
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(
                                                     |this, _: &ClickEvent, window, cx| {
@@ -457,9 +459,9 @@ impl GuiApp {
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .w(px(16.))
-                                                        .h(px(16.))
-                                                        .rounded(px(3.))
+                                                        .w(gpui::rems(16.0 / 13.0))
+                                                        .h(gpui::rems(16.0 / 13.0))
+                                                        .rounded(gpui::rems(3.0 / 13.0))
                                                         .bg(if remember {
                                                             p.accent
                                                         } else {
@@ -488,15 +490,15 @@ impl GuiApp {
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.))
+                                                .gap(gpui::rems(8.0 / 13.0))
                                                 .child(
                                                     div()
                                                         .id("password-dialog-cancel")
                                                         .flex()
                                                         .items_center()
-                                                        .h(px(32.))
-                                                        .px(px(12.))
-                                                        .rounded(px(4.))
+                                                        .h(gpui::rems(32.0 / 13.0))
+                                                        .px(gpui::rems(12.0 / 13.0))
+                                                        .rounded(gpui::rems(4.0 / 13.0))
                                                         .cursor_pointer()
                                                         .text_size(gpui::rems(1.0))
                                                         .text_color(p.text_secondary)
@@ -523,9 +525,9 @@ impl GuiApp {
                                                         .id("password-dialog-ok")
                                                         .flex()
                                                         .items_center()
-                                                        .h(px(32.))
-                                                        .px(px(14.))
-                                                        .rounded(px(4.))
+                                                        .h(gpui::rems(32.0 / 13.0))
+                                                        .px(gpui::rems(14.0 / 13.0))
+                                                        .rounded(gpui::rems(4.0 / 13.0))
                                                         .bg(if busy {
                                                             p.bg_active
                                                         } else {
@@ -565,10 +567,12 @@ impl GuiApp {
         let dialog = self.baud_dialog.clone()?;
         let p = Palette::from_theme(&self.theme);
         let (vw, vh) = self.viewport;
-        let width = BAUD_DIALOG_WIDTH.min((vw - 16.0).max(240.0));
+        let factor = self.ui_scale_factor();
+        let width = (BAUD_DIALOG_WIDTH * factor).min((vw - 16.0).max(240.0));
         let left = ((vw - width) / 2.0).clamp(8.0, (vw - width - 8.0).max(8.0));
-        let max_h = (vh - TOP_BAR_HEIGHT - 24.0)
-            .clamp(180.0, BAUD_LIST_MAX_HEIGHT + 72.0);
+        let top_bar_h = self.top_bar_height();
+        let max_h = (vh - top_bar_h - 24.0 * factor)
+            .clamp(180.0, (BAUD_LIST_MAX_HEIGHT + 72.0) * factor);
         let selected = dialog.selected.min(BAUD_RATES.len().saturating_sub(1));
         let error = dialog.error.clone();
         let device = dialog.device.clone();
@@ -582,10 +586,10 @@ impl GuiApp {
                     .id(SharedString::from(format!("baud-row-{rate}")))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(gpui::rems(8.0 / 13.0))
                     .w_full()
-                    .h(px(BAUD_ROW_HEIGHT))
-                    .px(px(14.))
+                    .h(gpui::rems(BAUD_ROW_HEIGHT / 13.0))
+                    .px(gpui::rems(14.0 / 13.0))
                     .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                     .hover(move |s| {
                         if is_selected {
@@ -604,7 +608,7 @@ impl GuiApp {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(gpui::rems(0.0 / 13.0))
                             .truncate()
                             .text_size(gpui::rems(1.0))
                             .text_color(p.text_primary)
@@ -615,9 +619,9 @@ impl GuiApp {
                             .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .px(px(6.))
-                            .h(px(22.))
-                            .rounded(px(3.))
+                            .px(gpui::rems(6.0 / 13.0))
+                            .h(gpui::rems(22.0 / 13.0))
+                            .rounded(gpui::rems(3.0 / 13.0))
                             .bg(p.bg_canvas)
                             .text_size(gpui::rems(12.0 / 13.0))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -631,8 +635,8 @@ impl GuiApp {
             div()
                 .id("baud-dialog-backdrop")
                 .absolute()
-                .left(px(0.))
-                .top(px(0.))
+                .left(gpui::rems(0.0 / 13.0))
+                .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
                 .on_mouse_down(
@@ -645,13 +649,13 @@ impl GuiApp {
                     div()
                         .id("baud-dialog")
                         .absolute()
-                        .top(px(TOP_BAR_HEIGHT))
+                        .top(px(top_bar_h))
                         .left(px(left))
                         .w(px(width))
                         .max_h(px(max_h))
                         .flex()
                         .flex_col()
-                        .rounded(px(4.))
+                        .rounded(gpui::rems(4.0 / 13.0))
                         .bg(p.bg_elevated)
                         .border_1()
                         .border_color(p.border_default)
@@ -663,10 +667,10 @@ impl GuiApp {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
-                                .px(px(14.))
-                                .pt(px(12.))
-                                .pb(px(8.))
+                                .gap(gpui::rems(2.0 / 13.0))
+                                .px(gpui::rems(14.0 / 13.0))
+                                .pt(gpui::rems(12.0 / 13.0))
+                                .pb(gpui::rems(8.0 / 13.0))
                                 .border_b_1()
                                 .border_color(p.border_subtle)
                                 .flex_shrink_0()
@@ -689,8 +693,8 @@ impl GuiApp {
                         )
                         .children(error.map(|message| {
                             div()
-                                .px(px(14.))
-                                .pt(px(8.))
+                                .px(gpui::rems(14.0 / 13.0))
+                                .pt(gpui::rems(8.0 / 13.0))
                                 .text_size(gpui::rems(1.0))
                                 .text_color(p.danger)
                                 .child(SharedString::from(message))
@@ -699,9 +703,9 @@ impl GuiApp {
                             div()
                                 .id("baud-dialog-list")
                                 .flex_1()
-                                .min_h(px(0.))
+                                .min_h(gpui::rems(0.0 / 13.0))
                                 .overflow_y_scroll()
-                                .py(px(6.))
+                                .py(gpui::rems(6.0 / 13.0))
                                 .children(rows),
                         ),
                 )
