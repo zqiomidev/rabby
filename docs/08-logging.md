@@ -9,9 +9,7 @@ updated: 2026-12-26
 related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 ---
 
-# 日志记录与高亮规则
-
-> 状态：已实现。关联：[02-architecture.md](02-architecture.md)、[03-profile-spec.md](03-profile-spec.md)、[08-logging.md](08-logging.md)、[10-plugin-sdk.md](10-plugin-sdk.md)。
+# 日志记录与高亮
 
 ## 1. 日志分类
 

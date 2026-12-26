@@ -8,12 +8,11 @@ order: 5
 updated: 2026-12-26
 ---
 
-# 终端适配层设计
-
-> 范围说明：当前产品支持 Local PTY、SSH、WSL、Serial、Telnet 五类连接适配器，分层契约与 TerminalIo trait 对全部适配器一致。
-> WSL 适配器为 Windows-only 功能（复用系统已有 `wsl.exe`/ConPTY，不要求开发或发布 Linux 版终端）；WSL 环境同时用于本地真实 SSH/Telnet 联调测试。
+# 终端适配层
 
 ## 1. 分层
+
+当前产品支持 Local PTY、SSH、WSL、Serial、Telnet 五类连接适配器，分层契约与 TerminalIo trait 对全部适配器一致。WSL 适配器为 Windows-only 功能（复用系统已有 `wsl.exe`/ConPTY，不要求开发或发布 Linux 版终端）；WSL 环境同时用于本地真实 SSH/Telnet 联调测试。
 
   ```text
   Session Actor

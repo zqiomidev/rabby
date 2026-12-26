@@ -1,6 +1,6 @@
 ---
 id: docs-index
-title: "文档索引"
+title: "Dotterm 文档索引"
 summary: "文档规范、自动索引、阅读顺序、关键决策摘要与当前边界"
 type: index
 status: current
@@ -10,9 +10,9 @@ tags: [docs, index]
 
 # Dotterm 文档索引
 
-> 索引表由脚本自动生成，不要手改表格内容。更新文档头部元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。进度与待办见 [PROGRESS.md](PROGRESS.md)，历史变更见 [CHANGELOG.md](../CHANGELOG.md)，UI 交互硬性原则见 [AGENTS.md](../AGENTS.md) §3。
+## 1. 说明
 
-## 1. 一句话定义
+索引表由脚本自动生成，不要手改表格内容。更新文档头部元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。进度与待办见 [PROGRESS.md](PROGRESS.md)，历史变更见 [CHANGELOG.md](../CHANGELOG.md)，UI 交互硬性原则见 [AGENTS.md](../AGENTS.md) §3。
 
 Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工作台：Core daemon 是唯一事实来源，GUI / CLI / MCP Server 是薄客户端；连接、会话与插件扩展由 Core 统一持有。
 
@@ -43,8 +43,9 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 
 - **命名**：文档目录索引固定为 `00-index.md`（`docs/00-index.md`、`docs/adr/00-index.md`）；内容文档 `NN-kebab-case.md`（两位序号；现行文档可随增删重排并同步引用，ADR 只增不改/不重排）；`PROGRESS.md` 固定名。小写 ASCII、连字符分隔，禁止空格/下划线。
 - **元信息**：每个 `docs/**/*.md` 顶部必须有 YAML front matter，脚本据此生成索引与校验；正文不再重复维护“状态/相关文档”清单。
+- **正文格式**：H1 必须与 front matter `title` 完全一致；H1 后直接进入 `## 1. ...`（中间不得插入说明块/状态块）；所有 H2 必须按 `## 1.`、`## 2.`… 连续编号，不得跳号/乱序。
 - **两个索引文档**：`docs/00-index.md` 与 `docs/adr/00-index.md` 格式一致——固定 `id`（`docs-index` / `adr-index`）、`type: index`、不设 `order`、不列入内容索引表；各自的表格位于标记区块内且列格式相同（`编号 | 文档 | 摘要 | 状态 | 更新`），只能由 `cargo run -p dotterm-docs -- --write` 生成。
-- **ADR 结构**：正文固定四个二级章节，顺序为 `## 背景`、`## 决策`、`## 后果`、`## 验证`（由 `dotterm-docs` 强校验，不得增删/改名）。
+- **ADR 结构**：正文固定四个二级章节，顺序为 `## 1. 背景`、`## 2. 决策`、`## 3. 后果`、`## 4. 验证`（由 `dotterm-docs` 强校验，不得增删/改名）。
 - **校验**：`cargo run -p dotterm-docs -- --check` 校验命名、front matter、章节结构、`related` 引用、索引新鲜度与 Markdown 本地链接；失败非 0 退出（CI `workspace` job 已接入）。
 - **摘要**：`summary` 写一句话有效信息（建议 20–80 字、不超过 160 字），索引直接展示；禁止空值/换行。
 

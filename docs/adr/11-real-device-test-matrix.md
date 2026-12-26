@@ -9,13 +9,13 @@ updated: 2026-12-26
 related: [05-terminal-adapters]
 ---
 
-# ADR-11：真实设备与真实服务器测试矩阵（限制说明）
+# 真实设备与真实服务器测试矩阵（限制说明）
 
-## 背景
+## 1. 背景
 
 验收要求“不伪造测试结果”。部分适配器依赖真实硬件/受限环境，必须在文档中明确哪些已实测、哪些受限、哪些未验证，避免把单测/夹具测试当作真机验证。
 
-## 决策
+## 2. 决策
 
 1. 测试结果按“已实测 / 部分实测 / 未实测（受限）”三档记录，未实测项不得写成通过；CI 与本地脚本只运行环境可用的部分，真实设备验证以报告与脚本输出为准。
 
@@ -29,12 +29,12 @@ related: [05-terminal-adapters]
 | Telnet | WSL `inetutils-telnetd` 真实登录与交互 | 本地 mock server：协商/NAWS/TTYPE/半关闭/重连/恶意包不 panic | 老旧交换机/真实网络设备兼容矩阵未验证（无硬件） |
 | Serial | 无 | 单测：配置校验、缺失设备错误码（`serial_config_error`/`serial_open_failed`） | 真实串口硬件、USB 拔出、真实设备波特率/流控未验证（无硬件） |
 
-## 后果
+## 3. 后果
 
 - `docs/PROGRESS.md` 中 Serial 真机、Telnet 真实设备矩阵保持未勾选，直到有硬件/设备环境验证。
 - 任何新增“已实测”项需附脚本或可复现命令与输出摘要（如 `scripts/perf/README.md`）。
 
-## 验证
+## 4. 验证
 
 - WSL：`cargo build -p dotterm-core -p dotterm-cli && bash scripts/runtime/run-wsl-e2e.sh`
 - Windows 生命周期：`bash scripts/runtime/run-windows-lifecycle.sh`

@@ -8,7 +8,7 @@ order: 2
 updated: 2026-12-26
 ---
 
-# 架构与核心契约（Architecture / Spec）
+# 架构与核心契约
 
 ## 1. 总体形态
 

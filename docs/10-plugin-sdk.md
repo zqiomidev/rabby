@@ -9,11 +9,7 @@ updated: 2026-12-26
 related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server, 08-logging]
 ---
 
-# 外部 SDK、插件与 Hook 设计
-
-> 状态：已实现（2026-12-26 更新）：`dotterm-sdk` 全量覆盖安全暴露的 Core 操作/事件；多目标插件体系（`core` / `gui` / `cli` target；官方内置插件静态编译 + 第三方外部进程 + 声明式贡献）与内置 logging/command-bar 插件已落地；详见 §4.4、§6。
->
-> 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[03-profile-spec.md](03-profile-spec.md)、[06-mcp-server.md](06-mcp-server.md)、[08-logging.md](08-logging.md)。
+# SDK、插件与 Hook
 
 ## 1. 目标与非目标
 

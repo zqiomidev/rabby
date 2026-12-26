@@ -8,11 +8,11 @@ order: 4
 updated: 2026-12-26
 ---
 
-# 配置系统设计
-
-> 范围说明：Profile 仅支持 YAML 单格式（不再支持 TOML，降低双格式维护成本）。
+# 配置系统
 
 ## 1. 职责
+
+Profile 仅支持 YAML 单格式（不再支持 TOML，降低双格式维护成本）。
 
 配置系统负责把磁盘上的 YAML 变成 Core 可执行的 `ResolvedProfile`，并保证：
 

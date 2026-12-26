@@ -56,6 +56,8 @@ struct Doc {
     rel: String,
     filename: String,
     meta: Meta,
+    h1: Option<String>,
+    preamble_nonempty: bool,
     body_headings: Vec<String>,
     is_adr: bool,
     is_index: bool,
@@ -249,11 +251,43 @@ fn load_doc(docs_dir: &Path, path: &Path, is_adr_dir: bool, docs: &mut Vec<Doc>,
     match parse_front_matter(&content) {
         Ok((meta, body)) => {
             let number = number_prefix(&filename);
-            let body_headings = body
-                .lines()
-                .filter_map(|line| line.strip_prefix("## ").map(|h| h.trim().to_string()))
-                .collect();
-            docs.push(Doc { rel, filename, meta, body_headings, is_adr, is_index, number });
+            let mut h1 = None;
+            let mut body_headings = Vec::new();
+            let mut preamble_nonempty = false;
+            let mut seen_h1 = false;
+            let mut seen_h2 = false;
+            for line in body.lines() {
+                let trimmed = line.trim();
+                if !seen_h1 {
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Some(title) = line.strip_prefix("# ") {
+                        h1 = Some(title.trim().to_string());
+                        seen_h1 = true;
+                    } else {
+                        preamble_nonempty = true;
+                    }
+                    continue;
+                }
+                if let Some(heading) = line.strip_prefix("## ") {
+                    body_headings.push(heading.trim().to_string());
+                    seen_h2 = true;
+                } else if !seen_h2 && !trimmed.is_empty() {
+                    preamble_nonempty = true;
+                }
+            }
+            docs.push(Doc {
+                rel,
+                filename,
+                meta,
+                h1,
+                preamble_nonempty,
+                body_headings,
+                is_adr,
+                is_index,
+                number,
+            });
         }
         Err(err) => errors.push(format!("{rel}: {err}")),
     }
@@ -341,6 +375,32 @@ fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<Stri
             }
         }
 
+        match &doc.h1 {
+            Some(h1) if h1 == &meta.title => {}
+            Some(h1) => errors.push(format!(
+                "{rel}: H1 `# {h1}` must equal front matter title `{}`",
+                meta.title
+            )),
+            None => errors.push(format!("{rel}: missing H1 heading")),
+        }
+        if doc.preamble_nonempty {
+            errors.push(format!(
+                "{rel}: no preamble content is allowed between H1 and the first `## 1.` section"
+            ));
+        }
+        for (index, heading) in doc.body_headings.iter().enumerate() {
+            let prefix = format!("{}. ", index + 1);
+            if !heading.starts_with(&prefix) {
+                errors.push(format!(
+                    "{rel}: H2 headings must be numbered sequentially starting at `## 1.` (expected `{prefix}...`, got `## {heading}`)"
+                ));
+                break;
+            }
+        }
+        if doc.body_headings.is_empty() {
+            errors.push(format!("{rel}: missing `## 1.` section"));
+        }
+
         if doc.is_index {
             let expected_id = if rel.starts_with("adr/") {
                 ADR_INDEX_ID
@@ -383,11 +443,11 @@ fn validate_docs(docs: &[Doc], errors: &mut Vec<String>, warnings: &mut Vec<Stri
                     "{rel}: ADR filename must be NN-kebab-case.md (01-...)"
                 )),
             }
-            let expected = ["背景", "决策", "后果", "验证"];
+            let expected = ["1. 背景", "2. 决策", "3. 后果", "4. 验证"];
             let actual: Vec<&str> = doc.body_headings.iter().map(String::as_str).collect();
             if actual.as_slice() != expected {
                 errors.push(format!(
-                    "{rel}: ADR sections must be exactly `## 背景`, `## 决策`, `## 后果`, `## 验证` in order (found: {actual:?})"
+                    "{rel}: ADR sections must be exactly `## 1. 背景`, `## 2. 决策`, `## 3. 后果`, `## 4. 验证` in order (found: {actual:?})"
                 ));
             }
         } else {

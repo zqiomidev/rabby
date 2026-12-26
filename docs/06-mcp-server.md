@@ -8,14 +8,15 @@ order: 6
 updated: 2026-12-26
 ---
 
-# MCP Server 设计
-
-> 定位：**本产品作为 MCP Server**，向外部 Agent（Claude、Cursor、脚本化 Agent 等）暴露受控的终端操作能力。
-> 本产品不实现 MCP Client，不连接外部 MCP Server，不提供 MCP 管理面板或聊天 UI。
-> MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`dotterm-mcp-server`，rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
-> **唯一两种入口**：① **Streamable HTTP 内嵌 Core**：`global.mcp_server.http.auto_start: true` 时由 Core 在本进程内复用 `crates/mcp-server` 库启动 `/mcp` 监听并自连 IPC（固定 `source=mcp`）；② **stdio 由 `dotterm mcp`（CLI 子命令）提供**（嵌入同一库，由 MCP Host 作为子进程拉起）。不再提供独立的 `dotterm-mcp-server.exe` 或外部手动 HTTP 进程。
+# MCP Server
 
 ## 1. 边界
+
+本产品作为 **MCP Server**，向外部 Agent（Claude、Cursor、脚本化 Agent 等）暴露受控的终端操作能力；不实现 MCP Client，不连接外部 MCP Server，不提供 MCP 管理面板或聊天 UI。
+
+MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`dotterm-mcp-server`，rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
+
+**唯一两种入口**：① **Streamable HTTP 内嵌 Core**：`global.mcp_server.http.auto_start: true` 时由 Core 在本进程内复用 `crates/mcp-server` 库启动 `/mcp` 监听并自连 IPC（固定 `source=mcp`）；② **stdio 由 `dotterm mcp`（CLI 子命令）提供**（嵌入同一库，由 MCP Host 作为子进程拉起）。不再提供独立的 `dotterm-mcp-server.exe` 或外部手动 HTTP 进程。
 
   ```text
   External Agent / MCP Host
