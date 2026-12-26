@@ -429,7 +429,7 @@ settings:
     line_height: "行间距"
     line_height_desc: "终端行高倍率（0.8–2.5）"
     font_required: "字体不能为空"
-    invalid_size: "字号需在 6–48 之间"
+    invalid_size: "字号需在 6–48 px 之间"
     invalid_line_height: "行间距需在 0.8–2.5 之间"
   terminal:
     group:
@@ -616,13 +616,13 @@ settings:
     ui_font_placeholder: "留空使用系统默认字体"
     ui_font_system: "系统默认"
     ui_size: "界面字号"
-    ui_size_desc: "界面基础字号（8–20）"
+    ui_size_desc: "界面基础字号（8–20 px）"
     ui_scale: "放大模式"
     ui_scale_desc: "整体放大界面与操作栏，适合大屏幕"
     ui_scale_standard: "标准（100%）"
     restore_layout: "恢复上次布局"
     restore_layout_desc: "启动时恢复上次布局尺寸；关闭后使用默认布局"
-    invalid_ui_size: "界面字号需在 8–20 之间"
+    invalid_ui_size: "界面字号需在 8–20 px 之间"
   config_file:
     save: "保存并应用"
     invalid_syntax: "语法错误"

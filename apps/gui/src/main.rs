@@ -1500,8 +1500,8 @@ mod tests {
         let protocol = include_str!("../../../crates/protocol/src/lib.rs");
         let core_rpc = include_str!("../../../apps/core/src/rpc.rs");
 
-        // Appearance: font weight dropdowns, cursor shape segmented control,
-        // cursor blink toggle, PreviewStyle reflects weights.
+        // Appearance: font weight dropdowns, cursor shape dropdown,
+        // cursor blink toggle, PreviewStyle reflects weights/cursor and px units.
         for needle in [
             "\"settings-appearance-font-weight\"",
             "\"settings-appearance-font-weight-bold\"",
@@ -1509,6 +1509,7 @@ mod tests {
             "\"settings-appearance-cursor-blink\"",
             "SettingsDropdownKind::FontWeight",
             "SettingsDropdownKind::FontWeightBold",
+            "SettingsDropdownKind::CursorShape",
             "settings.appearance.font_weight",
             "settings.appearance.font_weight_bold",
             "settings.appearance.cursor_shape",
@@ -1517,10 +1518,20 @@ mod tests {
             "set_font_weight_bold",
             "set_terminal_cursor_shape",
             "set_terminal_cursor_blink",
+            "pixel_label(self.settings.mono_size)",
+            "pixel_label(self.settings.ui_size)",
+            "cursor_rect(style.cursor_shape",
+            "cursor_blink_visible",
         ] {
             let found = [view, settings].iter().any(|source| source.contains(needle));
             assert!(found, "appearance control/wiring missing: {needle}");
         }
+        assert!(!view.contains("segmented_control(\n            p,\n            \"settings-appearance-cursor-shape\""));
+        assert!(settings.contains("pixel_choices(FONT_SIZE_CHOICES"));
+        assert!(settings.contains("pixel_choices(UI_SIZE_CHOICES"));
+        assert!(settings.contains("parse_px_f32"));
+        assert!(view.contains("cursor_shape_label(cursor_shape)"));
+        assert!(view.contains("render_font_preview("));
         for needle in [
             "pub fn patch_font_weight",
             "pub fn patch_font_weight_bold",

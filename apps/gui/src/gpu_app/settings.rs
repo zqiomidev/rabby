@@ -240,6 +240,7 @@ pub(super) enum SettingsDropdownKind {
     LineHeight,
     FontWeight,
     FontWeightBold,
+    CursorShape,
     Density,
     UiFont,
     UiSize,
@@ -312,6 +313,29 @@ const UI_SIZE_CHOICES: &[f32] = &[
 
 /// Preset levels for the overall UI zoom (`app.ui_scale`).
 const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.25, 1.5];
+
+pub(super) fn pixel_label(value: f32) -> String {
+    format!("{} px", format_float(value))
+}
+
+pub(super) fn cursor_shape_label(shape: CursorShapePref) -> String {
+    match shape {
+        CursorShapePref::Block => t("settings.appearance.cursor_shape_option.block"),
+        CursorShapePref::Beam => t("settings.appearance.cursor_shape_option.beam"),
+        CursorShapePref::Underline => t("settings.appearance.cursor_shape_option.underline"),
+    }
+}
+
+fn cursor_shape_choices() -> Vec<(String, CursorShapePref)> {
+    [
+        CursorShapePref::Block,
+        CursorShapePref::Beam,
+        CursorShapePref::Underline,
+    ]
+    .into_iter()
+    .map(|shape| (cursor_shape_label(shape), shape))
+    .collect()
+}
 
 pub(super) fn ui_scale_label(scale: f32) -> String {
     if (scale - 1.0).abs() < 1e-4 {
@@ -399,6 +423,13 @@ fn numeric_choices(presets: &[f32], current: f32) -> Vec<String> {
         }
     }
     out
+}
+
+fn pixel_choices(presets: &[f32], current: f32) -> Vec<String> {
+    numeric_choices(presets, current)
+        .into_iter()
+        .map(|value| format!("{value} px"))
+        .collect()
 }
 
 /// Open anchored dropdown state. Positioning comes from the trigger bounds
@@ -1184,7 +1215,7 @@ impl GuiApp {
                     patch_font_mono(yaml, &trimmed)
                 });
             }
-            SettingsField::FontSize => match parse_range_f32(&value, 6.0, 48.0) {
+            SettingsField::FontSize => match parse_px_f32(&value, 6.0, 48.0) {
                 Some(size) => {
                     self.set_field_error("font_size", None);
                     self.settings_apply_patch(cx, false, move |yaml| {
@@ -1228,7 +1259,7 @@ impl GuiApp {
                     patch_font_ui(yaml, &trimmed)
                 });
             }
-            SettingsField::UiSize => match parse_range_f32(&value, 8.0, 20.0) {
+            SettingsField::UiSize => match parse_px_f32(&value, 8.0, 20.0) {
                 Some(size) => {
                     self.set_field_error("ui_size", None);
                     self.settings_apply_patch(cx, false, move |yaml| patch_font_ui_size(yaml, size));
@@ -1364,8 +1395,8 @@ impl GuiApp {
                     .collect()
             }
             SettingsDropdownKind::FontSize => {
-                let current = format_float(self.settings.mono_size);
-                numeric_choices(FONT_SIZE_CHOICES, self.settings.mono_size)
+                let current = pixel_label(self.settings.mono_size);
+                pixel_choices(FONT_SIZE_CHOICES, self.settings.mono_size)
                     .into_iter()
                     .map(|label| {
                         let selected = label == current;
@@ -1387,6 +1418,13 @@ impl GuiApp {
             SettingsDropdownKind::FontWeightBold => {
                 weight_choices(self.settings.font_weight_bold)
             }
+            SettingsDropdownKind::CursorShape => {
+                let current = self.terminal_ui.cursor_shape;
+                cursor_shape_choices()
+                    .into_iter()
+                    .map(|(label, shape)| (label, shape == current))
+                    .collect()
+            }
             SettingsDropdownKind::Density => density_choices()
                 .into_iter()
                 .map(|(label, density)| (label, density == self.density))
@@ -1407,8 +1445,8 @@ impl GuiApp {
                     .collect()
             }
             SettingsDropdownKind::UiSize => {
-                let current = format_float(self.settings.ui_size);
-                numeric_choices(UI_SIZE_CHOICES, self.settings.ui_size)
+                let current = pixel_label(self.settings.ui_size);
+                pixel_choices(UI_SIZE_CHOICES, self.settings.ui_size)
                     .into_iter()
                     .map(|label| {
                         let selected = label == current;
@@ -1552,6 +1590,14 @@ impl GuiApp {
                     if let Ok(weight) = label.parse::<u32>() {
                         self.set_font_weight_bold(weight, cx);
                     }
+                }
+            }
+            SettingsDropdownKind::CursorShape => {
+                if let Some(shape) = cursor_shape_choices()
+                    .get(index)
+                    .map(|(_, shape)| *shape)
+                {
+                    self.set_terminal_cursor_shape(shape, cx);
                 }
             }
             SettingsDropdownKind::Density => {
@@ -2205,6 +2251,20 @@ fn parse_range_f32(raw: &str, min: f32, max: f32) -> Option<f32> {
     }
 }
 
+fn parse_px_f32(raw: &str, min: f32, max: f32) -> Option<f32> {
+    let trimmed = raw.trim();
+    let number = if trimmed.len() >= 2
+        && trimmed
+            .get(trimmed.len() - 2..)
+            .is_some_and(|unit| unit.eq_ignore_ascii_case("px"))
+    {
+        trimmed[..trimmed.len() - 2].trim_end()
+    } else {
+        trimmed
+    };
+    parse_range_f32(number, min, max)
+}
+
 fn launch_url(url: &str) -> Result<(), String> {
     let mut cmd = if cfg!(target_os = "windows") {
         let mut cmd = std::process::Command::new("cmd");
@@ -2235,6 +2295,7 @@ fn launch_url(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{AppearanceTab, McpTab};
+    use crate::settings_config::CursorShapePref;
 
     #[test]
     fn appearance_tab_ids_and_titles_are_complete() {
@@ -2273,6 +2334,43 @@ mod tests {
         assert_eq!(
             McpTab::for_issue_field("permissions.tools_allow"),
             McpTab::Permissions
+        );
+    }
+
+    #[test]
+    fn font_size_choices_include_px_unit_and_accept_px_input() {
+        assert_eq!(super::pixel_label(18.0), "18 px");
+        assert_eq!(super::pixel_label(13.0), "13 px");
+        let choices = super::pixel_choices(super::FONT_SIZE_CHOICES, 18.0);
+        assert_eq!(choices[0], "18 px");
+        assert!(choices.contains(&"13 px".to_string()));
+        let ui_choices = super::pixel_choices(super::UI_SIZE_CHOICES, 13.0);
+        assert_eq!(ui_choices[0], "13 px");
+        assert!(ui_choices.contains(&"15 px".to_string()));
+
+        assert_eq!(super::parse_px_f32("18 px", 6.0, 48.0), Some(18.0));
+        assert_eq!(super::parse_px_f32("18px", 6.0, 48.0), Some(18.0));
+        assert_eq!(super::parse_px_f32(" 18 PX ", 6.0, 48.0), Some(18.0));
+        assert_eq!(super::parse_px_f32("18", 6.0, 48.0), Some(18.0));
+        assert_eq!(super::parse_px_f32("18 px", 8.0, 20.0), Some(18.0));
+        assert_eq!(super::parse_px_f32("5 px", 6.0, 48.0), None);
+        assert_eq!(super::parse_px_f32("汉字", 6.0, 48.0), None);
+        assert_eq!(super::parse_px_f32("px", 6.0, 48.0), None);
+    }
+
+    #[test]
+    fn cursor_shape_choices_cover_all_shapes_in_order() {
+        let shapes: Vec<CursorShapePref> = super::cursor_shape_choices()
+            .into_iter()
+            .map(|(_, shape)| shape)
+            .collect();
+        assert_eq!(
+            shapes,
+            vec![
+                CursorShapePref::Block,
+                CursorShapePref::Beam,
+                CursorShapePref::Underline
+            ]
         );
     }
 }

@@ -12,8 +12,8 @@ use dotterm_theme::{ThemeMode, TokenKey};
 
 use super::icons::icon;
 use super::settings::{
-    density_label, ui_font_label, ui_scale_label, AppearanceTab, ColorSchemeTab, McpTab,
-    SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
+    cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
+    ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::settings_widgets::*;
 use super::util::{mono_font, tip, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
@@ -24,6 +24,7 @@ use crate::settings_config::{
     format_float, hotkey_action_label, CursorShapePref, McpIssue, RightClickMode, ThemeModePref,
     UiDensity, HOTKEY_ACTIONS,
 };
+use crate::terminal_layout::cursor_rect;
 use crate::workspace_config::GuiSettings;
 
 /// Fixed MCP tab geometry: 5 tabs × 104px, 40px strip, 64px form rows.
@@ -282,7 +283,7 @@ impl GuiApp {
             .errors(ui_font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
-        let ui_size_label = format_float(self.settings.ui_size);
+        let ui_size_label = pixel_label(self.settings.ui_size);
         let ui_size_select = self.select_dropdown(
             p,
             "settings-window-ui-size",
@@ -390,7 +391,7 @@ impl GuiApp {
 
         let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
         let font_label = self.settings.mono_font.clone();
-        let size_label = format_float(self.settings.mono_size);
+        let size_label = pixel_label(self.settings.mono_size);
         let line_label = format_float(self.settings.line_height);
 
         let font_select = self.select_dropdown(
@@ -482,36 +483,18 @@ impl GuiApp {
             .render(p);
 
         let cursor_shape = self.terminal_ui.cursor_shape;
-        let cursor_shape_control = segmented_control(
+        let cursor_shape_select = self.select_dropdown(
             p,
             "settings-appearance-cursor-shape",
-            vec![
-                (
-                    t("settings.appearance.cursor_shape_option.block"),
-                    cursor_shape == CursorShapePref::Block,
-                ),
-                (
-                    t("settings.appearance.cursor_shape_option.beam"),
-                    cursor_shape == CursorShapePref::Beam,
-                ),
-                (
-                    t("settings.appearance.cursor_shape_option.underline"),
-                    cursor_shape == CursorShapePref::Underline,
-                ),
-            ],
+            cursor_shape_label(cursor_shape),
+            SettingsDropdownKind::CursorShape,
+            open_kind == Some(SettingsDropdownKind::CursorShape),
+            false,
             cx,
-            move |this, idx, cx| {
-                let shape = match idx {
-                    0 => CursorShapePref::Block,
-                    1 => CursorShapePref::Beam,
-                    _ => CursorShapePref::Underline,
-                };
-                this.set_terminal_cursor_shape(shape, cx);
-            },
         );
         let cursor_shape_row = FormRow::new(t("settings.appearance.cursor_shape"))
-            .width(CONTROL_WIDTH)
-            .control(cursor_shape_control)
+            .width(SELECT_CONTROL_WIDTH)
+            .control(cursor_shape_select)
             .render(p);
 
         let cursor_blink = self.terminal_ui.cursor_blink;
@@ -526,7 +509,14 @@ impl GuiApp {
             .control(cursor_blink_toggle)
             .render(p);
 
-        let preview = render_font_preview(self.settings.clone(), &self.theme, p);
+        let preview = render_font_preview(
+            self.settings.clone(),
+            cursor_shape,
+            cursor_blink,
+            self.cursor_blink_visible,
+            &self.theme,
+            p,
+        );
 
         div()
             .flex()
@@ -684,11 +674,12 @@ impl GuiApp {
             .resolve(&base_id)
             .map(|theme| theme.name)
             .unwrap_or_else(|_| base_id.clone());
+        let cursor_shape = self.terminal_ui.cursor_shape;
         let current_preview = self
             .theme_registry
             .resolve(&base_id)
             .ok()
-            .map(|resolved| render_theme_preview(&resolved, &self.settings, p))
+            .map(|resolved| render_theme_preview(&resolved, &self.settings, cursor_shape, p))
             .unwrap_or_else(|| div().into_any_element());
         let current_card = div()
             .flex()
@@ -763,7 +754,7 @@ impl GuiApp {
             let resolved = self.theme_registry.resolve(&id).ok();
             let preview = resolved
                 .as_ref()
-                .map(|theme| render_theme_preview(theme, &self.settings, p))
+                .map(|theme| render_theme_preview(theme, &self.settings, cursor_shape, p))
                 .unwrap_or_else(|| div().into_any_element());
             let swatches = resolved
                 .as_ref()
@@ -2226,6 +2217,9 @@ struct PreviewStyle {
     ligatures: bool,
     font_weight: u32,
     font_weight_bold: u32,
+    cursor_shape: CursorShapePref,
+    cursor_blink: bool,
+    cursor_blink_visible: bool,
     bg: gpui::Rgba,
     fg: gpui::Rgba,
     prompt: gpui::Rgba,
@@ -2237,6 +2231,34 @@ struct PreviewStyle {
 
 fn render_preview(style: &PreviewStyle) -> AnyElement {
     let line_h = (style.font_size * style.line_height).max(style.font_size + 3.0);
+    let cell_w = (style.font_size * 0.6).max(2.0);
+    let (cursor_dx, cursor_dy, cursor_w, cursor_h) =
+        cursor_rect(style.cursor_shape, cell_w, line_h);
+    let cursor_visible = !style.cursor_blink || style.cursor_blink_visible;
+    let cursor = if cursor_visible {
+        div()
+            .relative()
+            .w(px(cell_w))
+            .h(px(line_h))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(cursor_dx))
+                    .top(px(cursor_dy))
+                    .w(px(cursor_w))
+                    .h(px(cursor_h))
+                    .bg(style.prompt)
+                    .into_any_element(),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .w(px(cell_w))
+            .h(px(line_h))
+            .flex_shrink_0()
+            .into_any_element()
+    };
     let mut container = div()
         .flex()
         .flex_col()
@@ -2292,14 +2314,31 @@ fn render_preview(style: &PreviewStyle) -> AnyElement {
             ("-rwxr-xr-x 1 root ".to_string(), style.fg, false),
             ("Music".to_string(), style.cyan, true),
         ]))
-        .child(line(vec![
-            ("> ".to_string(), style.prompt, true),
-            ("█".to_string(), style.prompt, false),
-        ]))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(line_h))
+                .child(
+                    div()
+                        .text_size(px(style.font_size))
+                        .text_color(style.prompt)
+                        .font_weight(FontWeight(style.font_weight_bold.clamp(100, 900) as f32))
+                        .child(SharedString::from("> ".to_string())),
+                )
+                .child(cursor),
+        )
         .into_any_element()
 }
 
-fn render_font_preview(settings: GuiSettings, theme: &dotterm_theme::ResolvedTheme, p: &Palette) -> AnyElement {
+fn render_font_preview(
+    settings: GuiSettings,
+    cursor_shape: CursorShapePref,
+    cursor_blink: bool,
+    cursor_blink_visible: bool,
+    theme: &dotterm_theme::ResolvedTheme,
+    p: &Palette,
+) -> AnyElement {
     let _ = p;
     let style = PreviewStyle {
         font_family: settings.mono_font,
@@ -2308,6 +2347,9 @@ fn render_font_preview(settings: GuiSettings, theme: &dotterm_theme::ResolvedThe
         ligatures: settings.ligatures,
         font_weight: settings.font_weight,
         font_weight_bold: settings.font_weight_bold,
+        cursor_shape,
+        cursor_blink,
+        cursor_blink_visible,
         bg: to_gpui(theme.token(TokenKey::BgTerminal)),
         fg: to_gpui(theme.token(TokenKey::TextPrimary)),
         prompt: to_gpui(theme.token(TokenKey::AccentPrimary)),
@@ -2322,6 +2364,7 @@ fn render_font_preview(settings: GuiSettings, theme: &dotterm_theme::ResolvedThe
 fn render_theme_preview(
     theme: &dotterm_theme::ResolvedTheme,
     settings: &GuiSettings,
+    cursor_shape: CursorShapePref,
     _p: &Palette,
 ) -> AnyElement {
     let style = PreviewStyle {
@@ -2331,6 +2374,9 @@ fn render_theme_preview(
         ligatures: settings.ligatures,
         font_weight: settings.font_weight,
         font_weight_bold: settings.font_weight_bold,
+        cursor_shape,
+        cursor_blink: false,
+        cursor_blink_visible: true,
         bg: to_gpui(theme.token(TokenKey::BgTerminal)),
         fg: to_gpui(theme.token(TokenKey::TextPrimary)),
         prompt: to_gpui(theme.token(TokenKey::AccentPrimary)),
