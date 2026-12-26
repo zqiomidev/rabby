@@ -1551,10 +1551,10 @@ impl GuiApp {
             &p,
             vec![
                 TabStripItem {
-                    id: "connections-tab-configs",
+                    id: "connections-tab-configs".to_string(),
                     label: t("connections_ui.tab_profiles"),
                     active: page_tab == UiPageTab::Configs,
-                    on_click: Box::new(|this, cx| {
+                    on_click: Box::new(|this, _window, cx| {
                         this.connections_ui.page_tab = UiPageTab::Configs;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
@@ -1563,10 +1563,10 @@ impl GuiApp {
                     }),
                 },
                 TabStripItem {
-                    id: "connections-tab-advanced",
+                    id: "connections-tab-advanced".to_string(),
                     label: t("connections_ui.tab_advanced"),
                     active: page_tab == UiPageTab::Advanced,
-                    on_click: Box::new(|this, cx| {
+                    on_click: Box::new(|this, _window, cx| {
                         this.connections_ui.page_tab = UiPageTab::Advanced;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
