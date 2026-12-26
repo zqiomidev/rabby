@@ -80,7 +80,7 @@ tags: [ui, design, tabby]
 - **MCP 页**：使用顶部 Tab 分页——`基本`（enabled/stdio/streamable-http/auto_start）、`监听与认证`（监听 IP 下拉（本机回环/IPv6 回环/本机局域网/所有网卡/自定义）+ `IP:PORT` 输入、allow_non_loopback、认证 Token 掩码输入 + 显示/隐藏眼睛按钮 +「生成」64 位随机 Token +「复制安装提示词」）、`访问控制`（allow/deny/hosts/origins/trusted_proxies）、`限额`（max_body_bytes/max_concurrent/request_timeout/rate_limit）、`工具权限`（4 个工具分组开关：会话与终端/输入与命令/配置读取/配置写入；关闭的组写入 deny 列表）。每页统一 FormRow 网格与底部保存/重置，保存成功显示紧凑 toast；Token 可为 `secret://` 引用或 64 位高熵 base64 明文，校验失败绝不回显明文。
 - **顶部栏配置选择器**：按配置页一致的分组展示（最近 / 未分组 / 用户分组父子路径 / 从 ~/.ssh/config 导入 / 内置），选中任意配置后立即在标签栏新建会话标签并以「正在连接…」状态发起连接（同一配置连接中仅聚焦已有标签，禁止重复排队）；连接失败时错误、重试与「打开配置」直接显示在该新标签页内，成功后就地替换为真实会话。
 - **配置和连接页**（真实 Core 数据）：
-  - 顶部：`新标签页的默认配置` 下拉（写回 `workspace.default_profile`）、筛选框、`+ 新建` 下拉（新配置 / 新建分组）。
+  - 顶部：`新标签页的默认配置` 下拉（写回 `workspace.default_profile`；隐藏兼容内置 `local-default`，未配置时显示实际选用的具体 Shell）、筛选框、`+ 新建` 下拉（新配置 / 新建分组）。
   - 列表：未分组 / 用户分组（支持父子分组与折叠、编辑、删除）/ 从 `~/.ssh/config` 导入 / 内置；行内悬停直接显示启动、克隆、隐藏/显示（黑名单）、删除图标（只读项不显示编辑/删除）；隐藏项降低透明度但保留在列表，选择器/最近过滤。
   - `高级设置` 页：最近配置数量（`profiles.show_recent`）、显示内置配置（`profiles.show_builtin`）、Windows 终端标识（`profiles.terminal_identification`）、默认快速连接类型（`profiles.default_quick_connect`）、按连接类型的全局默认值；分组默认值在分组编辑弹窗中维护。
   - 新建弹窗：模板选择（SSH / Telnet / 串口 / 原始套接字，原始套接字复用 Telnet 连接类型）或复制已有配置；保存时校验命名并生成唯一 id。

@@ -341,7 +341,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
 - `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。`sidebar_width` / `sidebar_collapsed` 仅作为旧配置字段在 Profile schema 中保留解析兼容，GUI 已无侧栏，不读取也不写入（默认模板不再生成）。
-- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
+- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；兼容用 `local-default` 保留供 Core 内部兜底但从所有 UI 列表/选择器/默认配置下拉中隐藏，旧 `open_profiles`/`default_profile: local-default` 自动映射到具体 Shell）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 - 顶部栏选择器分组与「配置和连接」页一致：`最近`（按 `show_recent`）、`收藏`（如有）、`未分组`、用户自定义分组（显示完整父子路径，如 `父 / 子`，按名称排序）、`从 ~/.ssh/config 导入`、`内置`（静态内置与其余自动检测项）；`~/.ssh/config` 自动 Profile 名称为 Host 别名，目标 `user@host:port` 作为次级描述显示，不重复。
@@ -551,7 +551,7 @@ Windows 示例设备：`COM3`。
 
 ### 6.7 自动检测的内置 Profile（只读）
 
-Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存。
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；其中 `local-default` 仅作兼容/内部兜底，不出现在 GUI 选择器、配置和连接页及默认配置下拉中。
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`，additive 字段，旧客户端忽略）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
 - **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑/migrate 操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。

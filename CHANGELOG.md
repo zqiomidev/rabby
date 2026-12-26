@@ -4,6 +4,9 @@
 
 ### 2026-12-26（MCP Token 与配置页改造；配置和连接真实逻辑）
 
+- **隐藏 Local Shell (Auto) 兼容项**（`513677f`）：将仅作 Core 内部兜底的 `local-default` 从顶部选择器、配置和连接页、默认配置下拉与重复模板列表中隐藏；未配置默认终端时改为优先选用检测到的具体本地 Shell（Windows：Windows PowerShell → Command Prompt → PowerShell 7/Bash；Unix：zsh/fish/Bash），旧 `open_profiles`/`default_profile: local-default` 自动映射到具体 Shell；Core Shell 集成同样跳过显式 `local-default`。
+
+
 - **多高亮组与快速命令组配置页**（`fcf2b27`，线性合入 WT3 `19fdf28`）：新增设置→日志、高亮、快速命令三个配置页（导航现为 12 项）；日志页覆盖级别/时区/终端输入/环境/高亮总开关及 app/session 格式、目录、轮转、保留、压缩（注释保留写回 `global.logging`）；高亮规则支持 `regex`/`literal` 匹配模式，新增 `logging.highlight_groups` 命名组按非内置会话绑定（禁用组可关闭指定会话高亮，默认组兜底）并在终端按会话解析编译缓存；`quick_commands.json` 升级 v2 多命令组（默认组 + 按非内置会话绑定），原生 `QuickCommandsStore` 保留每会话显隐、旧插件/旧版扁平文件只读迁移，底部命令栏按当前会话解析命令组；高亮/命令组绑定多选排除 auto 与 builtin 配置；同步添加组/sessions 校验、日志轮转 page 与 GUI e2e 脚本适配。
 
 
