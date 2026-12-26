@@ -23,6 +23,14 @@ pub struct ProfileMeta {
     pub icon: Option<String>,
     /// Explicit `#RRGGBB` / `#RRGGBBAA` badge color from the Profile root.
     pub icon_color: Option<String>,
+    /// Root `color` (profile/tab color) from the Profile root.
+    pub color: Option<String>,
+    /// Parent user group id (`profiles.groups.<id>` in `global`).
+    pub group: Option<String>,
+    pub disable_dynamic_title: bool,
+    /// `behavior_on_session_end`: auto | keep | reconnect | close.
+    pub behavior_on_session_end: String,
+    pub clear_service_messages_on_connect: bool,
     /// Validated custom SVG delivered by Core for `icon: custom:<name>`
     /// (loaded from `<profile_dir>/icons/<name>.svg`). Empty for semantic icons.
     pub custom_icon_svg: Option<String>,
@@ -184,6 +192,18 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         tags,
         icon: get_str("icon"),
         icon_color: get_str("icon_color"),
+        color: get_str("color"),
+        group: get_str("group"),
+        disable_dynamic_title: value
+            .get("disable_dynamic_title")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        behavior_on_session_end: get_str("behavior_on_session_end")
+            .unwrap_or_else(|| "auto".to_string()),
+        clear_service_messages_on_connect: value
+            .get("clear_service_messages_on_connect")
+            .and_then(Value::as_bool)
+            .unwrap_or(connection_type.as_deref() == Some("ssh")),
         custom_icon_svg: None,
         connection_type,
         host,
@@ -206,6 +226,68 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         quick_commands: parse_quick_chips(&value),
         quick_params: parse_quick_params(&value),
         has_mcp_server: value.get("mcp_server").is_some(),
+    }
+}
+
+/// GUI view of `kind: global` `profiles` settings (selector preferences,
+/// blacklist). Group definitions/defaults are read from raw YAML by the
+/// connections page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobalProfilesUi {
+    pub blacklist: Vec<String>,
+    pub show_recent: u32,
+    pub show_builtin: bool,
+    pub default_quick_connect: Option<String>,
+    pub terminal_identification: Option<String>,
+}
+
+impl Default for GlobalProfilesUi {
+    fn default() -> Self {
+        Self {
+            blacklist: Vec::new(),
+            show_recent: 3,
+            show_builtin: true,
+            default_quick_connect: None,
+            terminal_identification: None,
+        }
+    }
+}
+
+pub fn parse_global_profiles_ui(yaml: &str) -> GlobalProfilesUi {
+    let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
+        return GlobalProfilesUi::default();
+    };
+    let Some(profiles) = value.get("profiles") else {
+        return GlobalProfilesUi::default();
+    };
+    GlobalProfilesUi {
+        blacklist: profiles
+            .get("blacklist")
+            .and_then(Value::as_sequence)
+            .map(|seq| {
+                seq.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        show_recent: profiles
+            .get("show_recent")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32)
+            .unwrap_or(3),
+        show_builtin: profiles
+            .get("show_builtin")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        default_quick_connect: profiles
+            .get("default_quick_connect")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        terminal_identification: profiles
+            .get("terminal_identification")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     }
 }
 

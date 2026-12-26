@@ -151,6 +151,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | `favorite` | bool | 否 | 默认 false |
 | `icon` | string | 否 | 语义图标名（见下表）或 `custom:<name>`；不使用 emoji |
 | `icon_color` | string | 否 | 可选徽标颜色 `#RRGGBB` / `#RRGGBBAA`，覆盖主题 `icons` 调色板与内置默认色 |
+| `color` | string | 否 | 可选 Profile/标签颜色 `#RRGGBB` / `#RRGGBBAA`（与 `icon_color` 独立） |
+| `group` | string | 否 | 所属用户分组 id（对应 `global.yaml` 的 `profiles.groups.<id>`；仅 `kind: terminal` 生效，未分组可省略） |
+| `disable_dynamic_title` | bool | 否 | 默认 false；为 true 时忽略终端 OSC 标题更新，标签名保持 Profile 名称 |
+| `behavior_on_session_end` | enum | 否 | 会话结束行为：`auto`（默认）/ `keep` / `reconnect` / `close` |
+| `clear_service_messages_on_connect` | bool | 否 | 默认 false；为 true 时首次连接成功后清空本地终端显示（SSH/Serial/Telnet 可配置） |
+| `profiles` | map | 否 | 仅 `kind: global` 允许（见 §5）；其他 kind 出现时报 `profile.semantic.profiles_kind` |
 | `metadata` | map | 否 | 用户自定义元数据，不参与执行 |
 
 语义图标名（大小写不敏感，`_` 等价 `-`）：`git-bash`、`bash`、`cmd`、`powershell`、`pwsh`（PowerShell 7）、`wsl`、`ubuntu`、`debian`、`ssh`/`server`、`serial`/`uart`、`telnet`、`terminal`/`local`。显式 `icon` 覆盖 GUI 自动识别的 Shell/连接徽标；未知名称产生 warning 诊断（`profile.semantic.icon_unknown`）并回退自动识别，保持旧 Profile（如 `icon: server`）兼容。
@@ -204,6 +210,27 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     bottom_bar_hidden: false
     default_profile: local-default        # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
     open_profiles: [local-default]        # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
+
+  profiles:                   # 配置和连接：分组、默认值、选择器偏好（GUI 乐观写回，保留注释）
+    show_recent: 3            # 选择器“最近”显示数量；0 禁用最近分组
+    show_builtin: true        # 选择器是否显示内置/自动检测配置
+    terminal_identification: wt   # wt（WT_SESSION=0）| cygwin（TERM=cygwin）；仅 Windows 本地会话
+    default_quick_connect: ssh    # 快速连接默认类型：ssh | telnet | serial
+    blacklist: [hidden-profile]   # 在选择器/最近中隐藏，但保留在配置列表
+    groups:
+      work:
+        name: 工作
+        parent: ~             # 可选父分组 id；禁止成环
+        icon: server
+        color: "#0275d8"
+        defaults:             # 分组默认值（按连接类型），祖先 -> 子分组依次合并
+          ssh:
+            connection:
+              username: deploy
+    defaults:                 # 全局默认值（按连接类型），先于分组默认值合并
+      ssh:
+        connection:
+          keepalive: { interval_seconds: 30, count: 3 }
 
   mcp_server:
     enabled: true
@@ -318,6 +345,14 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 
+`profiles` 段（配置和连接，见 docs/12-ui-design.md）：
+
+- `show_recent`（默认 3，0 禁用）、`show_builtin`（默认 true）、`default_quick_connect`（`ssh`/`telnet`/`serial`，默认 `ssh`）、`terminal_identification`（`wt`/`cygwin`）由顶部栏选择器与快速连接消费；设置页「高级设置」直接写回本段。
+- `blacklist`：隐藏的 Profile id；列表页仍显示（眼睛图标切换）以便恢复，顶部栏选择器与最近分组过滤掉它们。
+- `groups.<id>`：`name`（必填）、`parent`（可省略）、`icon`、`color`、`defaults`（可选，按连接类型分桶）；禁止父级成环（`profile.semantic.group_cycle` 由 Core 校验，GUI 下拉预过滤）。
+- `defaults.<type>`：按 `connection.type`（`local` / `ssh` / `serial` / `telnet` / `wsl`）定义默认字段；Core 在 `resolve` 时按「全局默认值 -> 最外层祖先分组 -> ... -> 当前分组 -> Profile 具体字段」深度合并（map 递归合并，标量与列表由后者覆盖），仅用于 `kind: terminal`，且不会改变 Profile 文件中实际保存的内容。
+- 配置文件中的 `group` 指向分组 id；删除分组时 GUI 可选择一并删除或把成员移入未分组，并从 `blacklist` 清理被删 Profile。
+
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
 - `wasm`：WASM 插件默认沙箱资源限制（可选；GUI 设置 → 插件页的三个输入框对应此段）。`timeout_ms`（100–60000，默认 5000）、`max_memory_bytes`（1–64 MiB，默认 16 MiB）、`max_fuel`（1000–10000000000，默认 500000000）。插件 `plugin.yaml` 的 `runtime.*` 显式声明对应字段时优先于这里的默认值；未声明时回退到本段，再回退到内置默认。越界报 `profile.semantic.plugin_wasm_limit`。
@@ -415,9 +450,12 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
     port: 22
     username: deploy
     auth:
-      method: agent
+      method: auto            # auto: 依次优先 private_key(s)、password_secret，否则 agent
       private_key: ~/.ssh/id_ed25519
+      private_keys:           # Tabby 风格有序私钥列表（与旧 private_key 合并去重，依次尝试）
+        - ~/.ssh/id_ed25519_work
       password_secret: secret://ssh/dev-server/password
+      passphrase_secret: secret://ssh/dev-server/passphrase
     known_hosts:
       policy: accept-new
       path: ~/.ssh/known_hosts
@@ -430,11 +468,13 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
       local:
         - bind: 127.0.0.1:8080
           destination: 127.0.0.1:3000
+          description: web
       remote: []
+    term: xterm-256color    # 请求的终端类型；省略使用默认终端
     connect_timeout_seconds: 15
   ```
 
-`auth.method`：`agent` / `private_key` / `password` / `keyboard-interactive`。
+`auth.method`：`auto`（默认自动选择：已配置私钥优先，其次密码引用，否则 agent）/ `agent` / `private_key` / `password` / `keyboard-interactive`。私钥支持 `private_key`（兼容旧值）与 `private_keys` 列表，均按顺序尝试；加密私钥口令只通过 `passphrase_secret`（或旧通用字段 `password_secret` 用于 private_key 时）引用，绝不写明文。`forwards.local/remote/dynamic` 支持可选 `description`，IPv6 绑定/目标使用 `[addr]:port` 形式。
 
 安全要求：
 
@@ -464,6 +504,7 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
     flow_control: none
     encoding: utf-8
     line_ending: crlf
+    slow_send: false        # 慢速逐字节发送（部分设备需要）
 
   terminal:
     local_echo: false
@@ -533,6 +574,19 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 - 文件不存在或无具体 `Host` 时无结果；解析过程不输出配置内容。
 
 环境覆盖（测试/定制）：`DOTTERM_SSH_CONFIG` 指定 ssh config 路径；`DOTTERM_AUTO_DETECT=0|false|off` 关闭全部自动检测；`DOTTERM_WSL_LIST_VERBOSE=1` 跳过 `--list --quiet` 仅走 verbose 回退。
+
+### 6.8 GUI「配置和连接」编辑范围与降级说明
+
+设置 → 配置和连接（Tabby 风格列表/弹窗）真实读写 Core 与 `global.yaml`，已实现的字段子集：
+
+- 通用：名称、分组、图标、颜色、禁止动态标题、会话结束行为、连接后清空终端；分组弹窗（名称/父分组/图标/颜色/分组默认值）；模板选择器（SSH/Telnet/串口/原始套接字；原始套接字复用 Telnet 配置类型）；复制已有配置、隐藏/显示（黑名单）、删除、设为默认新标签页配置；列表筛选。
+- SSH：连接模式（直连/跳板机引用）、主机/端口/用户名、认证方式（Auto/密码/私钥/Agent/keyboard-interactive）、系统钥匙串密码设置/忘记与 `secret://` 引用、私钥路径列表、端口转发（local/remote/dynamic + 描述）、终端类型、保活间隔/次数、连接超时。
+- 串口：设备、波特率、数据位、停止位（one/two）、校验位（none/odd/even）、RTS/CTS 与 XON/XOFF 互斥开关、慢速发送。
+- Telnet：主机、端口。
+- 本地终端：命令行/argv 切换、Shell 预设保留（未输入命令行时沿用原 preset）、工作目录、环境变量列表。
+- WSL：发行版、用户名、Shell 预设（auto/bash/zsh/fish）、Shell 程序/参数、工作目录、环境变量。
+
+因后端能力/复杂度降级而未在 GUI 暴露的 Tabby 字段（无对应控件/占位）：SSH ProxyCommand 与 SOCKS/HTTP 代理模式、X11 转发、Agent 转发、跳过 MoTD/Banner、复用已有会话、记住工作目录、加密算法/KEX/HMAC/主机密钥算法 Tab、登录脚本、输入流处理（回显/readline/hex、换行转换）、串口与 Telnet 的输入/输出编码与换行策略行、以管理员身份运行、本地目录浏览按钮、私钥 passphrase 设置界面（已有 `passphrase_secret` 保留）、多跳板机（仅首个 `jump_hosts` 项编辑）、校验位 Mark/Space、停止位 1.5、Xany。相关 schema 字段仍保持向后兼容解析。
 
 ## 7. `terminal` 公共配置
 | 字段 | 默认值 | 说明 |
@@ -777,10 +831,12 @@ Profile 可以覆盖全局外观：
 
 - 继承链最大深度 16。
 
+`global.yaml` 的 `profiles.defaults.<type>` 与 `profiles.groups.<id>.defaults.<type>` 是 Profile 解析期默认值：先应用全局默认值，再按分组祖先链（外层 -> 当前分组）依次深度合并，最后合并 Profile 自身字段（Profile 具体字段始终胜出；`connection`、`terminal` 等嵌套 map 递归合并，标量/列表由后者替换）。默认值仅作用于 `kind: terminal` 且按 `connection.type` 分桶。
+
 优先级：
 
   ```text
-  内置默认 < 用户全局 < 用户 Profile < 项目 Profile < CLI 临时覆盖
+  内置默认 < 全局 profiles.defaults < 分组祖先默认值 < 用户 Profile < 项目 Profile < CLI 临时覆盖
   ```
 
 CLI 临时覆盖不写回文件。

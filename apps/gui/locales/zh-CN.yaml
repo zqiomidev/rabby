@@ -358,6 +358,8 @@ connections:
     delete_failed: "删除配置失败：%{message}"
     core_offline: "Core 离线：无法保存配置"
     unsupported_kind: "不支持的连接类型"
+    group_parent_cycle: "分组不能成为自己的上级分组"
+    forward_invalid: "端口转发需要填写有效的端口和主机"
 
 settings:
   title: "设置"
@@ -600,6 +602,7 @@ settings:
 
 connections_ui:
   page_title: "配置"
+  default_profile_unset: "未设置默认配置"
   tab_profiles: "配置"
   tab_advanced: "高级设置"
   default_profile: "新标签页的默认配置"
@@ -687,7 +690,7 @@ connections_ui:
     host: "主机"
     port: "端口"
     username: "用户名"
-    username_placeholder: "Ask every time"
+    username_placeholder: "默认用户名"
     jump_host: "跳板机"
     select: "选择"
     socks_host: "SOCKS 代理主机"
@@ -822,6 +825,7 @@ connections_ui:
     save: "保存"
     cancel: "取消"
     new_title: "新建分组"
+    save_first: "请先保存分组，再设置分组默认值"
   remove:
     title: "删除“%{name}”？"
     hint: "将删除该配置文件，且无法撤销。"

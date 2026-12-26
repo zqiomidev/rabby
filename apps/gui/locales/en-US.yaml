@@ -358,6 +358,8 @@ connections:
     delete_failed: "Failed to delete config: %{message}"
     core_offline: "Core offline: cannot save config"
     unsupported_kind: "Unsupported connection type"
+    group_parent_cycle: "A group cannot be its own parent or descendant"
+    forward_invalid: "Port forwarding requires valid ports and hosts"
 
 settings:
   title: "Settings"
@@ -600,6 +602,7 @@ settings:
 
 connections_ui:
   page_title: "Configs"
+  default_profile_unset: "No default config set"
   tab_profiles: "Configs"
   tab_advanced: "Advanced"
   default_profile: "Default config for new tabs"
@@ -687,7 +690,7 @@ connections_ui:
     host: "Host"
     port: "Port"
     username: "Username"
-    username_placeholder: "Ask every time"
+    username_placeholder: "Default user"
     jump_host: "Jump host"
     select: "Select"
     socks_host: "SOCKS proxy host"
@@ -822,6 +825,7 @@ connections_ui:
     save: "Save"
     cancel: "Cancel"
     new_title: "New group"
+    save_first: "Save the group before setting its defaults"
   remove:
     title: "Delete \"%{name}\"?"
     hint: "This deletes the config file and cannot be undone."

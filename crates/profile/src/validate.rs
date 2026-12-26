@@ -401,6 +401,57 @@ fn semantic_checks(
             );
         }
     }
+    if let Some(color) = p.color.as_deref() {
+        if !is_valid_hex_color(color) {
+            push(
+                "profile.semantic.color_format",
+                format!("color '{color}' must be #RRGGBB or #RRGGBBAA"),
+                "/color",
+                out,
+            );
+        }
+    }
+    if p.profiles.is_some() && p.kind != ProfileKind::Global {
+        push(
+            "profile.semantic.profiles_kind",
+            "the 'profiles' section is only valid in a kind: global Profile".into(),
+            "/profiles",
+            out,
+        );
+    }
+    if let (Some(cfg), ProfileKind::Global) = (&p.profiles, p.kind) {
+        for (id, group) in &cfg.groups {
+            if let Some(color) = group.color.as_deref() {
+                if !is_valid_hex_color(color) {
+                    let ptr = format!("/profiles/groups/{id}/color");
+                    push(
+                        "profile.semantic.group_color_format",
+                        format!("group color '{color}' must be #RRGGBB or #RRGGBBAA"),
+                        &ptr,
+                        out,
+                    );
+                }
+            }
+            let mut seen = HashSet::new();
+            let mut current = group.parent.clone();
+            while let Some(parent) = current.filter(|p| !p.trim().is_empty()) {
+                if parent == *id {
+                    let ptr = format!("/profiles/groups/{id}/parent");
+                    push(
+                        "profile.semantic.group_cycle",
+                        format!("profile group '{id}' has a cyclic parent chain"),
+                        &ptr,
+                        out,
+                    );
+                    break;
+                }
+                if !seen.insert(parent.clone()) {
+                    break;
+                }
+                current = cfg.groups.get(&parent).and_then(|g| g.parent.clone());
+            }
+        }
+    }
 
     // Registry-level secret:// syntax check over all string values.
     walk_strings(value, "", &mut |ptr, s| {
@@ -1137,12 +1188,17 @@ fn validate_connection(
                         "/connection/auth",
                         out,
                     ),
-                    AuthMethod::PrivateKey if auth.private_key.is_none() => push(
-                        "profile.semantic.private_key_required",
-                        "private_key auth requires private_key path".into(),
-                        "/connection/auth",
-                        out,
-                    ),
+                    AuthMethod::PrivateKey
+                        if auth.private_key.is_none()
+                            && auth.private_keys.iter().all(|p| p.trim().is_empty()) =>
+                    {
+                        push(
+                            "profile.semantic.private_key_required",
+                            "private_key auth requires private_key or private_keys path".into(),
+                            "/connection/auth",
+                            out,
+                        )
+                    }
                     _ => {}
                 }
                 for (field, value) in [

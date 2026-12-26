@@ -1261,10 +1261,47 @@ impl ProfileStore {
             }
         }
         let mut resolved = dotterm_profile::resolve(id, &nodes)?;
+        // Apply global / group default settings from the global Profile for
+        // terminal Profiles (concrete Profile fields always win).
+        if id != "global" {
+            let global_cfg = self.global_profiles_config();
+            let conn_kind = resolved
+                .value
+                .get("connection")
+                .and_then(|c| c.get("type"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !conn_kind.is_empty()
+                && dotterm_profile::apply_profile_defaults(&mut resolved.value, &global_cfg, &conn_kind)
+            {
+                resolved.profile = dotterm_profile::from_value(resolved.value.clone())
+                    .map_err(|e| StoreError::Invalid(format!("invalid defaults for '{id}': {e}")))?;
+            }
+        }
         dotterm_profile::expand_profile(&mut resolved.profile, &dotterm_profile::std_env).map_err(|e| {
             StoreError::Invalid(format!("variable expansion failed for '{id}': {e}"))
         })?;
         Ok(resolved)
+    }
+
+    /// Parse `profiles` settings from the raw `global` Profile (defaults,
+    /// groups, blacklist, selector preferences). Missing/invalid section
+    /// yields defaults.
+    pub fn global_profiles_config(&self) -> dotterm_profile::GlobalProfilesConfig {
+        let value = self
+            .entries
+            .read()
+            .unwrap()
+            .get("global")
+            .and_then(|e| e.value.clone());
+        value
+            .as_ref()
+            .and_then(|v| v.get("profiles"))
+            .and_then(|s| {
+                serde_json::from_value::<dotterm_profile::GlobalProfilesConfig>(s.clone()).ok()
+            })
+            .unwrap_or_default()
     }
 
     /// Atomically save Profile content with optimistic locking on `expected_revision`.

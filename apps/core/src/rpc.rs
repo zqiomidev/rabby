@@ -18,7 +18,9 @@ use dotterm_adapter_ssh::{AdapterError as SshAdapterError, SshAdapter, SshSpawnS
 use dotterm_adapter_telnet::{AdapterError as TelnetAdapterError, TelnetAdapter, TelnetSpawnSpec};
 use dotterm_adapter_wsl::{AdapterError as WslAdapterError, WslAdapter, WslSpawnSpec};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use dotterm_profile::{ConnectionConfig, QuickCommand, ShellPreset};
+use dotterm_profile::{
+    ConnectionConfig, QuickCommand, ShellPreset, TerminalIdentification,
+};
 use dotterm_profile_store::ProfileStore;
 use dotterm_protocol::{
     ClientSource, ConnectionType, Event, Message, Request, Response, SessionReadResult, Target,
@@ -1540,10 +1542,28 @@ impl CoreState {
         profile: &dotterm_profile::Profile,
         cwd_override: Option<&str>,
     ) -> Response {
-        let spec = match PtySpawnSpec::from_profile_with_cwd(profile, 80, 24, cwd_override) {
+        let mut spec = match PtySpawnSpec::from_profile_with_cwd(profile, 80, 24, cwd_override) {
             Ok(s) => s,
             Err(e) => return rpc_err(e),
         };
+        // Windows terminal identification (docs/03 §5 `profiles.terminal_identification`,
+        // matching Tabby's Windows shell env vars).
+        #[cfg(windows)]
+        {
+            match self
+                .store
+                .global_profiles_config()
+                .terminal_identification
+            {
+                Some(TerminalIdentification::Wt) => {
+                    spec.env.insert("WT_SESSION".to_string(), "0".to_string());
+                }
+                Some(TerminalIdentification::Cygwin) => {
+                    spec.env.insert("TERM".to_string(), "cygwin".to_string());
+                }
+                None => {}
+            }
+        }
         let revision = self.profile_revision(profile_id);
         let session_log = self.session_log_opener(Some(profile), false);
         let reconnect = {

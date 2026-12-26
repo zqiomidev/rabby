@@ -1,36 +1,44 @@
-//! Tabby-style "Configs & connections" UI preview (GUI presentation layer only).
+//! Tabby-style "Configs & connections" management page (real Core-backed UI).
 //!
-//! This module intentionally renders a local preview/demo state so the page,
-//! template picker, edit modals and group modal can be reviewed 1:1 against
-//! Tabby. No Core RPC, profile schema, persistence or runtime logic is wired
-//! here yet; the previous Core-backed implementation in `connections.rs`
-//! remains compiled and untouched for the follow-up logic phase.
+//! Profiles, groups, defaults, blacklist and selector preferences are persisted
+//! through Core (`profile.list/read/save/create/delete`) and `global.yaml`
+//! (`profiles` section); secrets are stored only through `secret://` refs and
+//! the OS keychain. Unsupported Tabby-only controls are intentionally absent.
 
 #![allow(dead_code)]
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use dotterm_theme::{Color, ResolvedTheme};
 use gpui::{
-    anchored, deferred, div, point, px, Anchor, AnyElement, Bounds, ClickEvent, Context, Div,
-    FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Rgba,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, Bounds, ClickEvent,
+    Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement, Pixels, Rgba, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window,
 };
+use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
+use serde_yaml::Value as YamlValue;
 
 use super::icons::icon;
-use super::profile_icons::{badge as shell_badge, ShellIconKind};
+use super::profile_icons::{badge as shell_badge, kind_for, ShellIconKind};
 use super::settings_widgets::{tab_strip, TabStripItem};
-use super::util::{mono_font, tip, to_gpui, Palette};
-use super::GuiApp;
+use super::util::{input_widget, mono_font, tip, to_gpui, Palette};
+use super::{GuiApp, Pending};
+use crate::config_file_edit::{
+    connection_kind_from_meta, describe_connection, patch_yaml_fields, profile_origin,
+    replace_top_level_id, suggest_connection_id, validate_profile_id_full, ConnectionKind,
+    ConnectionOrigin, FieldPatch,
+};
 use crate::i18n::{t, t_args};
+use crate::profile_parse::parse_global_profiles_ui;
 
 const CONTENT_MAX_W: f32 = 660.0;
 const CONTENT_PAD_X: f32 = 30.0;
 const PAGE_TOP: f32 = 18.0;
-const LIST_ROW_H: f32 = 30.0;
-const LIST_GROUP_H: f32 = 32.0;
+const LIST_ROW_H: f32 = 38.0;
+const LIST_GROUP_H: f32 = 40.0;
 const MODAL_W: f32 = 840.0;
 const MODAL_PAD_X: f32 = 24.0;
 const MODAL_LEFT_W: f32 = 250.0;
@@ -121,21 +129,9 @@ fn tabs_for_kind(kind: UiKind) -> &'static [UiModalTab] {
         UiModalTab::General,
         UiModalTab::Ports,
         UiModalTab::Advanced,
-        UiModalTab::Ciphers,
-        UiModalTab::LoginScripts,
-        UiModalTab::Input,
     ];
-    const SERIAL_TABS: &[UiModalTab] = &[
-        UiModalTab::General,
-        UiModalTab::Advanced,
-        UiModalTab::LoginScripts,
-        UiModalTab::Input,
-    ];
-    const TELNET_TABS: &[UiModalTab] = &[
-        UiModalTab::General,
-        UiModalTab::LoginScripts,
-        UiModalTab::Input,
-    ];
+    const SERIAL_TABS: &[UiModalTab] = &[UiModalTab::General, UiModalTab::Advanced];
+    const TELNET_TABS: &[UiModalTab] = &[UiModalTab::General];
     const GENERAL_ONLY: &[UiModalTab] = &[UiModalTab::General];
     match kind {
         UiKind::Ssh => SSH_TABS,
@@ -319,8 +315,9 @@ impl UiBackspace {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 enum UiForwardType {
+    #[default]
     Local,
     Remote,
     Dynamic,
@@ -344,38 +341,6 @@ enum UiBadge {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum TerminalId {
-    Wt,
-    Cygwin,
-}
-
-impl TerminalId {
-    fn label_key(self) -> &'static str {
-        match self {
-            Self::Wt => "connections_ui.ident_wt",
-            Self::Cygwin => "connections_ui.ident_cygwin",
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum QuickKind {
-    Ssh,
-    Telnet,
-    Serial,
-}
-
-impl QuickKind {
-    fn label_key(self) -> &'static str {
-        match self {
-            Self::Ssh => "connections.badge.ssh",
-            Self::Telnet => "connections.badge.telnet",
-            Self::Serial => "connections.badge.serial",
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum DropdownKind {
     ConnectionMode,
     SessionEnd,
@@ -390,6 +355,8 @@ enum DropdownKind {
     DefaultProfile,
     TerminalId,
     QuickConnect,
+    JumpHost,
+    WslShell,
     ScriptMenu(usize),
 }
 
@@ -411,12 +378,36 @@ struct UiScript {
     optional: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum DefaultsTarget {
+    Global,
+    Group(String),
+}
+
+#[derive(Clone, Default)]
+struct NewForwardDraft {
+    kind: UiForwardType,
+    host: String,
+    port: String,
+    target_host: String,
+    target_port: String,
+    description: String,
+}
+
 #[derive(Clone)]
 struct UiModal {
     kind: UiKind,
     defaults_mode: bool,
     defaults_from_group: bool,
+    defaults_target: DefaultsTarget,
+    is_new: bool,
+    profile_id: String,
+    original_content: String,
+    revision: u64,
     active_tab: UiModalTab,
+    error: Option<String>,
+    busy: bool,
+    // base fields
     name: String,
     group: String,
     icon: String,
@@ -427,6 +418,7 @@ struct UiModal {
     connectable: bool,
     // SSH
     connection_mode: UiConnMode,
+    jump_host_id: String,
     host: String,
     port: String,
     username: String,
@@ -435,9 +427,13 @@ struct UiModal {
     proxy_port: String,
     auth: UiAuth,
     has_saved_password: bool,
+    password_secret: String,
+    passphrase_secret: String,
+    password_editor_open: bool,
     private_keys: Vec<String>,
     forwards: Vec<UiForward>,
     new_forward_type: UiForwardType,
+    new_forward: NewForwardDraft,
     x11: bool,
     agent_forward: bool,
     skip_banner: bool,
@@ -460,6 +456,7 @@ struct UiModal {
     data_bits: String,
     stop_bits: String,
     parity: UiParity,
+    flow_control: String,
     rtscts: bool,
     xon: bool,
     xoff: bool,
@@ -467,7 +464,9 @@ struct UiModal {
     slow_feed: bool,
     // Local
     local_argv_mode: bool,
+    local_preset: String,
     local_command: String,
+    local_program: String,
     local_args: Vec<String>,
     run_as_admin: bool,
     cwd: String,
@@ -504,32 +503,12 @@ impl UiModal {
 
 #[derive(Clone)]
 struct UiGroupModal {
-    editing_id: Option<&'static str>,
+    editing_id: Option<String>,
+    is_new: bool,
     name: String,
     parent: String,
     icon: String,
     color: String,
-}
-
-#[derive(Clone)]
-struct UiAdvanced {
-    default_config: String,
-    show_recent: String,
-    show_builtin: bool,
-    terminal_id: TerminalId,
-    quick_connect: QuickKind,
-}
-
-impl Default for UiAdvanced {
-    fn default() -> Self {
-        Self {
-            default_config: "Bash".to_string(),
-            show_recent: "3".to_string(),
-            show_builtin: true,
-            terminal_id: TerminalId::Wt,
-            quick_connect: QuickKind::Ssh,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -540,484 +519,58 @@ struct UiDeleteProfile {
 
 #[derive(Clone)]
 struct UiDeleteGroup {
-    id: &'static str,
+    id: String,
     name: String,
     has_profiles: bool,
+    profile_ids: Vec<String>,
 }
 
 pub(super) struct ConnectionsUi {
     page_tab: UiPageTab,
+    filter: String,
     new_menu_open: bool,
     picker_open: bool,
+    picker_query: String,
     picker_selected: usize,
     modal: Option<UiModal>,
     group_modal: Option<UiGroupModal>,
     delete_profile: Option<UiDeleteProfile>,
     delete_group: Option<UiDeleteGroup>,
-    hidden: HashSet<String>,
-    deleted: HashSet<String>,
     collapsed: HashSet<String>,
-    advanced: UiAdvanced,
     dropdown: Option<DropdownKind>,
     anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
     new_button_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    inputs: HashMap<String, Entity<InputState>>,
+    input_subs: Vec<Subscription>,
+    sync_inputs: bool,
+    syncing_inputs: bool,
+    global_synced_rev: Option<u64>,
 }
 
 impl Default for ConnectionsUi {
     fn default() -> Self {
         Self {
             page_tab: UiPageTab::Configs,
+            filter: String::new(),
             new_menu_open: false,
             picker_open: false,
+            picker_query: String::new(),
             picker_selected: 0,
             modal: None,
             group_modal: None,
             delete_profile: None,
             delete_group: None,
-            hidden: HashSet::new(),
-            deleted: HashSet::new(),
             collapsed: HashSet::new(),
-            advanced: UiAdvanced::default(),
             dropdown: None,
             anchors: Rc::new(RefCell::new(HashMap::new())),
             new_button_bounds: Rc::new(RefCell::new(None)),
+            inputs: HashMap::new(),
+            input_subs: Vec::new(),
+            sync_inputs: true,
+            syncing_inputs: false,
+            global_synced_rev: None,
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Static preview data (matches the Tabby reference screenshots)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-struct PreviewProfile {
-    id: &'static str,
-    name_key: &'static str,
-    description: &'static str,
-    icon: ShellIconKind,
-    badge: Option<UiBadge>,
-    group: &'static str,
-    builtin: bool,
-    template: bool,
-    kind: UiKind,
-    icon_text: &'static str,
-    color: &'static str,
-    host: &'static str,
-    port: &'static str,
-    username: &'static str,
-    target: &'static str,
-    device: &'static str,
-    connectable: bool,
-}
-
-const fn p(
-    id: &'static str,
-    name_key: &'static str,
-    description: &'static str,
-    icon: ShellIconKind,
-    badge: Option<UiBadge>,
-    group: &'static str,
-    builtin: bool,
-    template: bool,
-    kind: UiKind,
-    icon_text: &'static str,
-) -> PreviewProfile {
-    PreviewProfile {
-        id,
-        name_key,
-        description,
-        icon,
-        badge,
-        group,
-        builtin,
-        template,
-        kind,
-        icon_text,
-        color: "#000000",
-        host: "",
-        port: "",
-        username: "",
-        target: "",
-        device: "",
-        connectable: matches!(kind, UiKind::Ssh | UiKind::Serial | UiKind::Telnet),
-    }
-}
-
-const PROFILES: &[PreviewProfile] = &[
-    // PC (editable user group)
-    PreviewProfile {
-        host: "",
-        port: "",
-        username: "",
-        target: "C:\\Program Files\\Git\\bin\\bash.exe --login -i",
-        device: "",
-        connectable: false,
-        ..p(
-            "pc-bash",
-            "connections_ui.demo.pc_bash",
-            "C:\\Program Files\\Git\\bin\\bash.exe",
-            ShellIconKind::GitBash,
-            None,
-            "pc",
-            false,
-            false,
-            UiKind::Local,
-            "fab fa-git-alt",
-        )
-    },
-    PreviewProfile {
-        target: "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        connectable: false,
-        ..p(
-            "pc-powershell",
-            "connections_ui.demo.pc_powershell",
-            "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-            ShellIconKind::PowerShell,
-            None,
-            "pc",
-            false,
-            false,
-            UiKind::Local,
-            "fas fa-terminal",
-        )
-    },
-    PreviewProfile {
-        target: "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        connectable: false,
-        ..p(
-            "pc-powershell-root",
-            "connections_ui.demo.pc_powershell_root",
-            "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-            ShellIconKind::PowerShell,
-            None,
-            "pc",
-            false,
-            false,
-            UiKind::Local,
-            "fas fa-terminal",
-        )
-    },
-    PreviewProfile {
-        host: "115.159.92.210",
-        port: "22831",
-        username: "ubuntu",
-        connectable: true,
-        ..p(
-            "pc-ubuntu",
-            "connections_ui.demo.pc_ubuntu",
-            "115.159.92.210",
-            ShellIconKind::Ubuntu,
-            Some(UiBadge::Ssh),
-            "pc",
-            false,
-            false,
-            UiKind::Ssh,
-            "fab fa-linux",
-        )
-    },
-    PreviewProfile {
-        target: "wsl.exe",
-        host: "Ubuntu",
-        connectable: false,
-        ..p(
-            "pc-wsl",
-            "connections_ui.demo.pc_wsl",
-            "C:\\WINDOWS\\system32\\wsl.exe",
-            ShellIconKind::Wsl,
-            None,
-            "pc",
-            false,
-            false,
-            UiKind::Wsl,
-            "fab fa-linux",
-        )
-    },
-    // Imported from .ssh/config (read-only)
-    PreviewProfile {
-        host: "8.220.150.125",
-        port: "22",
-        username: "root",
-        connectable: true,
-        ..p(
-            "ssh-aliyun",
-            "connections_ui.demo.ssh_aliyun",
-            "8.220.150.125",
-            ShellIconKind::Ssh,
-            Some(UiBadge::Ssh),
-            "sshconfig",
-            true,
-            false,
-            UiKind::Ssh,
-            "fas fa-terminal",
-        )
-    },
-    PreviewProfile {
-        host: "115.159.92.210",
-        port: "22",
-        username: "root",
-        connectable: true,
-        ..p(
-            "ssh-ubuntu",
-            "connections_ui.demo.ssh_ubuntu",
-            "115.159.92.210",
-            ShellIconKind::Ssh,
-            Some(UiBadge::Ssh),
-            "sshconfig",
-            true,
-            false,
-            UiKind::Ssh,
-            "fas fa-terminal",
-        )
-    },
-    // Built-in
-    PreviewProfile {
-        target: "cmd.exe /K clink inject",
-        connectable: false,
-        ..p(
-            "builtin-cmd-clink",
-            "connections_ui.demo.cmd_clink",
-            "cmd.exe",
-            ShellIconKind::Cmd,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Local,
-            "fas fa-terminal",
-        )
-    },
-    PreviewProfile {
-        target: "cmd.exe",
-        connectable: false,
-        ..p(
-            "builtin-cmd-stock",
-            "connections_ui.demo.cmd_stock",
-            "cmd.exe",
-            ShellIconKind::Cmd,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Local,
-            "fas fa-terminal",
-        )
-    },
-    PreviewProfile {
-        target: "C:\\Program Files\\Git\\bin\\bash.exe --login -i",
-        connectable: false,
-        ..p(
-            "builtin-git-bash",
-            "connections_ui.demo.git_bash",
-            "C:\\Program Files\\Git\\bin\\bash.exe",
-            ShellIconKind::GitBash,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Local,
-            "fab fa-git-alt",
-        )
-    },
-    PreviewProfile {
-        target: "powershell.exe",
-        connectable: false,
-        ..p(
-            "builtin-powershell",
-            "connections_ui.demo.builtin_powershell",
-            "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-            ShellIconKind::PowerShell,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Local,
-            "fas fa-terminal",
-        )
-    },
-    PreviewProfile {
-        host: "",
-        port: "22",
-        username: "root",
-        connectable: true,
-        ..p(
-            "tpl-ssh",
-            "connections_ui.tpl_ssh",
-            "",
-            ShellIconKind::Ssh,
-            Some(UiBadge::Ssh),
-            "builtin",
-            true,
-            true,
-            UiKind::Ssh,
-            "fas fa-desktop",
-        )
-    },
-    PreviewProfile {
-        host: "",
-        port: "23",
-        connectable: true,
-        ..p(
-            "tpl-telnet",
-            "connections_ui.tpl_telnet",
-            "",
-            ShellIconKind::Telnet,
-            Some(UiBadge::Telnet),
-            "builtin",
-            true,
-            true,
-            UiKind::Telnet,
-            "fas fa-network-wired",
-        )
-    },
-    PreviewProfile {
-        target: "wsl.exe",
-        connectable: false,
-        ..p(
-            "wsl-default",
-            "connections_ui.demo_wsl_default",
-            "C:\\WINDOWS\\system32\\wsl.exe",
-            ShellIconKind::Wsl,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Wsl,
-            "fab fa-linux",
-        )
-    },
-    PreviewProfile {
-        host: "Ubuntu-24.04",
-        target: "wsl.exe",
-        connectable: false,
-        ..p(
-            "wsl-ubuntu",
-            "connections_ui.demo_wsl_ubuntu",
-            "C:\\WINDOWS\\system32\\wsl.exe",
-            ShellIconKind::Ubuntu,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Wsl,
-            "fab fa-linux",
-        )
-    },
-    PreviewProfile {
-        device: "COM1",
-        connectable: true,
-        ..p(
-            "serial-std",
-            "connections_ui.demo_serial_std",
-            "COM1",
-            ShellIconKind::Serial,
-            Some(UiBadge::Serial),
-            "builtin",
-            true,
-            false,
-            UiKind::Serial,
-            "fas fa-microchip",
-        )
-    },
-    PreviewProfile {
-        device: "COM3",
-        connectable: true,
-        ..p(
-            "serial-wch",
-            "connections_ui.demo_serial_wch",
-            "COM3",
-            ShellIconKind::Serial,
-            Some(UiBadge::Serial),
-            "builtin",
-            true,
-            false,
-            UiKind::Serial,
-            "fas fa-microchip",
-        )
-    },
-    PreviewProfile {
-        device: "",
-        connectable: true,
-        ..p(
-            "tpl-serial",
-            "connections_ui.tpl_serial",
-            "",
-            ShellIconKind::Serial,
-            Some(UiBadge::Serial),
-            "builtin",
-            true,
-            true,
-            UiKind::Serial,
-            "fas fa-microchip",
-        )
-    },
-    PreviewProfile {
-        host: "",
-        port: "1234",
-        connectable: true,
-        ..p(
-            "tpl-raw",
-            "connections_ui.tpl_raw",
-            "",
-            ShellIconKind::Telnet,
-            Some(UiBadge::Telnet),
-            "builtin",
-            true,
-            true,
-            UiKind::Telnet,
-            "fas fa-network-wired",
-        )
-    },
-    PreviewProfile {
-        host: "Ubuntu-24.04",
-        target: "wsl.exe",
-        connectable: false,
-        ..p(
-            "wsl-system",
-            "connections_ui.demo_system_default",
-            "C:\\WINDOWS\\system32\\wsl.exe",
-            ShellIconKind::Ubuntu,
-            None,
-            "builtin",
-            true,
-            false,
-            UiKind::Wsl,
-            "fab fa-linux",
-        )
-    },
-];
-
-#[derive(Clone, Copy)]
-struct PreviewGroup {
-    id: &'static str,
-    name_key: &'static str,
-    editable: bool,
-}
-
-const GROUPS: &[PreviewGroup] = &[
-    PreviewGroup {
-        id: "ungrouped",
-        name_key: "connections.group_ungrouped",
-        editable: false,
-    },
-    PreviewGroup {
-        id: "pc",
-        name_key: "connections_ui.demo.group_pc",
-        editable: true,
-    },
-    PreviewGroup {
-        id: "sshconfig",
-        name_key: "connections_ui.group_ssh_config",
-        editable: false,
-    },
-    PreviewGroup {
-        id: "builtin",
-        name_key: "connections_ui.group_builtin",
-        editable: false,
-    },
-];
-
-fn profile_by_id(id: &str) -> Option<&'static PreviewProfile> {
-    PROFILES.iter().find(|p| p.id == id)
 }
 
 const CIPHERS: &[&str] = &[
@@ -1110,7 +663,14 @@ fn default_modal(kind: UiKind) -> UiModal {
         kind,
         defaults_mode: false,
         defaults_from_group: false,
+        defaults_target: DefaultsTarget::Global,
+        is_new: true,
+        profile_id: String::new(),
+        original_content: String::new(),
+        revision: 0,
         active_tab: UiModalTab::General,
+        error: None,
+        busy: false,
         name: String::new(),
         group: String::new(),
         icon: "fas fa-terminal".to_string(),
@@ -1120,6 +680,7 @@ fn default_modal(kind: UiKind) -> UiModal {
         clear_terminal: matches!(kind, UiKind::Ssh),
         connectable: matches!(kind, UiKind::Ssh | UiKind::Serial | UiKind::Telnet),
         connection_mode: UiConnMode::Direct,
+        jump_host_id: String::new(),
         host: String::new(),
         port: match kind {
             UiKind::Ssh => "22".to_string(),
@@ -1136,9 +697,13 @@ fn default_modal(kind: UiKind) -> UiModal {
         proxy_port: "5000".to_string(),
         auth: UiAuth::Auto,
         has_saved_password: false,
+        password_secret: String::new(),
+        passphrase_secret: String::new(),
+        password_editor_open: false,
         private_keys: Vec::new(),
         forwards: Vec::new(),
         new_forward_type: UiForwardType::Local,
+        new_forward: NewForwardDraft::default(),
         x11: false,
         agent_forward: false,
         skip_banner: false,
@@ -1160,13 +725,16 @@ fn default_modal(kind: UiKind) -> UiModal {
         data_bits: String::new(),
         stop_bits: String::new(),
         parity: UiParity::None,
+        flow_control: "none".to_string(),
         rtscts: false,
         xon: false,
         xoff: false,
         xany: false,
         slow_feed: false,
         local_argv_mode: false,
+        local_preset: String::new(),
         local_command: String::new(),
+        local_program: String::new(),
         local_args: Vec::new(),
         run_as_admin: false,
         cwd: String::new(),
@@ -1179,329 +747,26 @@ fn default_modal(kind: UiKind) -> UiModal {
     }
 }
 
-fn modal_from_profile(profile: &PreviewProfile) -> UiModal {
-    let mut modal = default_modal(profile.kind);
-    modal.name = t(profile.name_key);
-    modal.group = match profile.group {
-        "pc" => t("connections_ui.demo.group_pc"),
-        _ => String::new(),
-    };
-    modal.icon = profile.icon_text.to_string();
-    modal.color = profile.color.to_string();
-    modal.connectable = profile.connectable;
-    modal.clear_terminal = matches!(profile.kind, UiKind::Ssh) && profile.id != "tpl-ssh";
-    modal.disable_dynamic_title = profile.id == "pc-ubuntu";
-    match profile.kind {
-        UiKind::Ssh => {
-            modal.host = profile.host.to_string();
-            modal.port = profile.port.to_string();
-            modal.username = profile.username.to_string();
-            modal.auth = if profile.id == "pc-ubuntu" {
-                UiAuth::Key
-            } else {
-                UiAuth::Auto
-            };
-            if profile.id == "pc-ubuntu" {
-                modal.private_keys = vec!["C:\\Users\\admin\\.ssh\\id_ed25519".to_string()];
-            }
-            modal.forwards = vec![
-                UiForward {
-                    kind: UiForwardType::Local,
-                    host: "127.0.0.1".into(),
-                    port: "8000".into(),
-                    target_host: "127.0.0.1".into(),
-                    target_port: "80".into(),
-                    description: "Web app".into(),
-                },
-                UiForward {
-                    kind: UiForwardType::Remote,
-                    host: "0.0.0.0".into(),
-                    port: "9000".into(),
-                    target_host: "127.0.0.1".into(),
-                    target_port: "9000".into(),
-                    description: "Debug".into(),
-                },
-            ];
-            modal.scripts = vec![
-                UiScript {
-                    expect: "login:".into(),
-                    send: "ubuntu".into(),
-                    is_regex: false,
-                    optional: false,
-                },
-                UiScript {
-                    expect: "^Welcome".into(),
-                    send: "echo ready".into(),
-                    is_regex: true,
-                    optional: false,
-                },
-            ];
-        }
-        UiKind::Serial => {
-            modal.device = profile.device.to_string();
-            modal.icon = "fas fa-microchip".to_string();
-        }
-        UiKind::Telnet => {
-            modal.host = profile.host.to_string();
-            modal.port = profile.port.to_string();
-            modal.input_mode = UiInputMode::Readline;
-            modal.output_newlines = UiNewline::Crlf;
-            if profile.id == "tpl-raw" {
-                modal.input_mode = UiInputMode::Normal;
-                modal.output_newlines = UiNewline::Keep;
-            }
-        }
-        UiKind::Local => {
-            modal.local_command = profile.target.to_string();
-            modal.env = vec![("TERM".into(), "xterm-256color".into())];
-        }
-        UiKind::Wsl => {
-            modal.wsl_distro = if profile.host.is_empty() {
-                modal.wsl_distro
-            } else {
-                profile.host.to_string()
-            };
-            modal.wsl_user = if profile.id == "wsl-system" {
-                "pttest".to_string()
-            } else {
-                String::new()
-            };
-            modal.wsl_program = "/bin/bash".to_string();
-            modal.wsl_args = "--login".to_string();
-            modal.env = vec![("TERM".into(), "xterm-256color".into())];
-        }
-    }
-    modal
-}
-
-fn defaults_modal(kind: UiKind, from_group: bool) -> UiModal {
-    let mut modal = default_modal(kind);
-    modal.defaults_mode = true;
-    modal.defaults_from_group = from_group;
-    modal.icon = match kind {
-        UiKind::Ssh => "fas fa-desktop".into(),
-        UiKind::Serial => "fas fa-microchip".into(),
-        UiKind::Telnet => "fas fa-network-wired".into(),
-        _ => "fas fa-terminal".into(),
-    };
-    if kind == UiKind::Local {
-        modal.env = Vec::new();
-    }
-    modal
-}
-
-fn group_modal_pc() -> UiGroupModal {
-    UiGroupModal {
-        editing_id: Some("pc"),
-        name: t("connections_ui.demo.group_pc"),
-        parent: String::new(),
-        icon: "far fa-folder".to_string(),
-        color: "#0275d8".to_string(),
-    }
-}
-
-fn group_modal_new() -> UiGroupModal {
-    UiGroupModal {
-        editing_id: None,
-        name: String::new(),
-        parent: String::new(),
-        icon: "far fa-folder".to_string(),
-        color: "#000000".to_string(),
-    }
-}
-
 // ---------------------------------------------------------------------------
-// State transitions (local preview only; no Core / persistence)
+// UI actions and modal state transitions
 // ---------------------------------------------------------------------------
-
-impl ConnectionsUi {
-    pub(super) fn apply_scene(&mut self, scene: &str) {
-        *self = Self::default();
-        match scene {
-            "new-menu" => {
-                self.new_menu_open = true;
-            }
-            "picker" => {
-                self.picker_open = true;
-                self.picker_selected = 0;
-            }
-            "advanced" => {
-                self.page_tab = UiPageTab::Advanced;
-            }
-            "ssh-general" | "ssh-ports" | "ssh-advanced" | "ssh-ciphers" | "ssh-scripts"
-            | "ssh-input" => {
-                let profile = profile_by_id("pc-ubuntu").expect("pc-ubuntu");
-                let mut modal = modal_from_profile(profile);
-                modal.active_tab = match scene {
-                    "ssh-ports" => UiModalTab::Ports,
-                    "ssh-advanced" => UiModalTab::Advanced,
-                    "ssh-ciphers" => UiModalTab::Ciphers,
-                    "ssh-scripts" => UiModalTab::LoginScripts,
-                    "ssh-input" => UiModalTab::Input,
-                    _ => UiModalTab::General,
-                };
-                self.modal = Some(modal);
-            }
-            "serial-general" | "serial-advanced" => {
-                let profile = profile_by_id("serial-wch").expect("serial-wch");
-                let mut modal = modal_from_profile(profile);
-                modal.active_tab = if scene == "serial-advanced" {
-                    UiModalTab::Advanced
-                } else {
-                    UiModalTab::General
-                };
-                self.modal = Some(modal);
-            }
-            "local-general" => {
-                let profile = profile_by_id("pc-bash").expect("pc-bash");
-                self.modal = Some(modal_from_profile(profile));
-            }
-            "telnet-general" => {
-                let mut modal = default_modal(UiKind::Telnet);
-                modal.name = "192.168.1.10".into();
-                modal.host = "192.168.1.10".into();
-                modal.port = "23".into();
-                modal.input_mode = UiInputMode::Readline;
-                modal.output_newlines = UiNewline::Crlf;
-                modal.output_mode = UiOutputMode::Normal;
-                modal.icon = "fas fa-network-wired".into();
-                self.modal = Some(modal);
-            }
-            "group-edit" => {
-                self.group_modal = Some(group_modal_pc());
-            }
-            "new-group" => {
-                self.group_modal = Some(group_modal_new());
-            }
-            "defaults-ssh" => {
-                self.page_tab = UiPageTab::Advanced;
-                self.modal = Some(defaults_modal(UiKind::Ssh, false));
-            }
-            "delete-group" => {
-                self.delete_group = Some(UiDeleteGroup {
-                    id: "pc",
-                    name: t("connections_ui.demo.group_pc"),
-                    has_profiles: true,
-                });
-            }
-            _ => {}
-        }
-    }
-}
 
 impl GuiApp {
-    pub(super) fn ui_picker_indices(&self) -> Vec<usize> {
-        let ui = &self.connections_ui;
-        let mut out: Vec<usize> = Vec::new();
-        for (idx, profile) in PROFILES.iter().enumerate() {
-            if profile.template && !ui.hidden.contains(profile.id) && !ui.deleted.contains(profile.id)
-            {
-                out.push(idx);
-            }
-        }
-        for (idx, profile) in PROFILES.iter().enumerate() {
-            if !profile.template
-                && !ui.hidden.contains(profile.id)
-                && !ui.deleted.contains(profile.id)
-            {
-                out.push(idx);
-            }
-        }
-        out
-    }
-
-    fn ui_open_modal(&mut self, modal: UiModal, cx: &mut Context<Self>) {
-        self.connections_ui.modal = Some(modal);
-        self.connections_ui.picker_open = false;
-        self.connections_ui.new_menu_open = false;
-        self.connections_ui.dropdown = None;
-        cx.notify();
-    }
-
-    fn ui_open_profile_edit(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(profile) = profile_by_id(id) {
-            let modal = modal_from_profile(profile);
-            self.ui_open_modal(modal, cx);
-        }
-    }
-
-    fn ui_open_profile_from_picker(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let indices = self.ui_picker_indices();
-        let Some(&profile_idx) = indices.get(idx) else {
-            return;
-        };
-        let profile = &PROFILES[profile_idx];
-        let mut modal = modal_from_profile(profile);
-        if profile.template {
-            modal.name.clear();
-        } else if !profile.builtin {
-            let base = modal.name.clone();
-            modal.name = t_args("connections.copy_name", &[("name", base)]);
-        }
-        self.ui_open_modal(modal, cx);
-    }
-
     fn ui_close_modal(&mut self, cx: &mut Context<Self>) {
         self.connections_ui.modal = None;
         self.connections_ui.dropdown = None;
+        // Drop the password input entity so an unsubmitted secret is not
+        // retained in memory or restored when another modal opens.
+        self.connections_ui.inputs.remove("modal.password");
+        self.connections_ui.sync_inputs = true;
         cx.notify();
     }
 
     fn ui_close_picker(&mut self, cx: &mut Context<Self>) {
         self.connections_ui.picker_open = false;
         self.connections_ui.picker_selected = 0;
-        cx.notify();
-    }
-
-    fn ui_confirm_picker(&mut self, cx: &mut Context<Self>) {
-        let idx = self.connections_ui.picker_selected;
-        self.ui_open_profile_from_picker(idx, cx);
-    }
-
-    fn ui_open_group_modal(&mut self, group_id: Option<&'static str>, cx: &mut Context<Self>) {
-        let modal = match group_id {
-            Some("pc") => group_modal_pc(),
-            Some(_) => group_modal_pc(),
-            None => group_modal_new(),
-        };
-        self.connections_ui.group_modal = Some(modal);
-        self.connections_ui.delete_group = None;
-        self.connections_ui.dropdown = None;
-        cx.notify();
-    }
-
-    fn ui_open_defaults(&mut self, kind: UiKind, from_group: bool, cx: &mut Context<Self>) {
-        self.connections_ui.modal = Some(defaults_modal(kind, from_group));
-        self.connections_ui.dropdown = None;
-        cx.notify();
-    }
-
-    fn ui_toggle_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.connections_ui.hidden.remove(id) {
-            self.connections_ui.hidden.insert(id.to_string());
-        }
-        cx.notify();
-    }
-
-    fn ui_toggle_collapsed(&mut self, group_id: &str, cx: &mut Context<Self>) {
-        if !self.connections_ui.collapsed.remove(group_id) {
-            self.connections_ui.collapsed.insert(group_id.to_string());
-        }
-        cx.notify();
-    }
-
-    fn ui_ask_delete_profile(&mut self, profile: &PreviewProfile, cx: &mut Context<Self>) {
-        self.connections_ui.delete_profile = Some(UiDeleteProfile {
-            id: profile.id.to_string(),
-            name: t(profile.name_key),
-        });
-        cx.notify();
-    }
-
-    fn ui_confirm_delete_profile(&mut self, cx: &mut Context<Self>) {
-        if let Some(confirm) = self.connections_ui.delete_profile.take() {
-            self.connections_ui.deleted.insert(confirm.id);
-        }
+        self.connections_ui.picker_query.clear();
+        self.connections_ui.sync_inputs = true;
         cx.notify();
     }
 
@@ -1517,10 +782,7 @@ impl GuiApp {
                 if let Some(modal) = self.connections_ui.modal.as_mut() {
                     modal.connection_mode = match idx {
                         0 => UiConnMode::Direct,
-                        1 => UiConnMode::ProxyCommand,
-                        2 => UiConnMode::JumpHost,
-                        3 => UiConnMode::Socks,
-                        _ => UiConnMode::Http,
+                        _ => UiConnMode::JumpHost,
                     };
                 }
             }
@@ -1535,103 +797,146 @@ impl GuiApp {
                     };
                 }
             }
-            DropdownKind::InputMode => {
-                if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.input_mode = match idx {
-                        0 => UiInputMode::Normal,
-                        1 => UiInputMode::LocalEcho,
-                        2 => UiInputMode::Readline,
-                        _ => UiInputMode::Hex,
-                    };
-                }
-            }
-            DropdownKind::OutputMode => {
-                if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.output_mode = if idx == 0 {
-                        UiOutputMode::Normal
-                    } else {
-                        UiOutputMode::Hex
-                    };
-                }
-            }
-            DropdownKind::InputNewlines => {
-                if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.input_newlines = newline_by_index(idx);
-                }
-            }
-            DropdownKind::OutputNewlines => {
-                if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.output_newlines = newline_by_index(idx);
-                }
-            }
             DropdownKind::Parity => {
                 if let Some(modal) = self.connections_ui.modal.as_mut() {
                     modal.parity = match idx {
                         0 => UiParity::None,
                         1 => UiParity::Even,
-                        2 => UiParity::Odd,
-                        3 => UiParity::Mark,
-                        _ => UiParity::Space,
-                    };
-                }
-            }
-            DropdownKind::Backspace => {
-                if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.backspace = match idx {
-                        0 => UiBackspace::PassThrough,
-                        1 => UiBackspace::CtrlH,
-                        2 => UiBackspace::CtrlQ,
-                        _ => UiBackspace::Delete,
+                        _ => UiParity::Odd,
                     };
                 }
             }
             DropdownKind::ProfileGroup => {
+                let _ = label;
+                let group_id = self
+                    .ui_groups_map()
+                    .values()
+                    .nth(idx.saturating_sub(1))
+                    .filter(|_| idx > 0)
+                    .map(|g| g.id.clone())
+                    .unwrap_or_default();
                 if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.group = if idx == 0 {
-                        String::new()
-                    } else {
-                        t("connections_ui.demo.group_pc")
-                    };
+                    modal.group = group_id;
                 }
             }
             DropdownKind::ParentGroup => {
+                let _ = label;
+                let groups = self.ui_groups_map();
+                let editing = self
+                    .connections_ui
+                    .group_modal
+                    .as_ref()
+                    .and_then(|g| g.editing_id.clone())
+                    .unwrap_or_default();
+                let group_id = if idx == 0 {
+                    String::new()
+                } else {
+                    let visible: Vec<&UiGroupDef> = groups
+                        .values()
+                        .filter(|g| !self.ui_group_has_cycle(&groups, &editing, &g.id))
+                        .collect();
+                    visible
+                        .get(idx - 1)
+                        .map(|g| g.id.clone())
+                        .unwrap_or_default()
+                };
                 if let Some(group) = self.connections_ui.group_modal.as_mut() {
-                    group.parent = if idx == 0 {
-                        String::new()
-                    } else {
-                        t("connections_ui.demo.group_pc")
-                    };
+                    group.parent = group_id;
+                }
+            }
+            DropdownKind::JumpHost => {
+                let _ = label;
+                let own_id = self
+                    .connections_ui
+                    .modal
+                    .as_ref()
+                    .map(|m| m.profile_id.clone())
+                    .unwrap_or_default();
+                let jump_id = if idx == 0 {
+                    String::new()
+                } else {
+                    self.profile_summaries
+                        .iter()
+                        .filter(|s| s.id != own_id)
+                        .filter(|s| {
+                            self.profile_meta
+                                .get(&s.id)
+                                .and_then(|m| m.connection_type.as_deref())
+                                == Some("ssh")
+                        })
+                        .nth(idx - 1)
+                        .map(|s| s.id.clone())
+                        .unwrap_or_default()
+                };
+                if let Some(modal) = self.connections_ui.modal.as_mut() {
+                    modal.jump_host_id = jump_id;
                 }
             }
             DropdownKind::DefaultProfile => {
-                self.connections_ui.advanced.default_config = label.to_string();
-            }
-            DropdownKind::TerminalId => {
-                self.connections_ui.advanced.terminal_id = if idx == 0 {
-                    TerminalId::Wt
+                let _ = label;
+                let custom_count = self
+                    .profile_summaries
+                    .iter()
+                    .filter(|s| !s.auto)
+                    .count();
+                let id = if idx >= 1 && idx <= custom_count {
+                    self.profile_summaries
+                        .iter()
+                        .filter(|s| !s.auto)
+                        .nth(idx - 1)
+                        .map(|p| p.id.clone())
+                } else if idx > custom_count + 2 {
+                    self.profile_summaries
+                        .iter()
+                        .filter(|s| s.auto)
+                        .nth(idx - custom_count - 3)
+                        .map(|p| p.id.clone())
                 } else {
-                    TerminalId::Cygwin
+                    None
                 };
-            }
-            DropdownKind::QuickConnect => {
-                self.connections_ui.advanced.quick_connect = match idx {
-                    0 => QuickKind::Ssh,
-                    1 => QuickKind::Telnet,
-                    _ => QuickKind::Serial,
-                };
-            }
-            DropdownKind::ScriptMenu(script_idx) => {
-                if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    if let Some(script) = modal.scripts.get_mut(script_idx) {
-                        match idx {
-                            0 => script.is_regex = false,
-                            1 => script.is_regex = true,
-                            2 => script.optional = !script.optional,
-                            _ => {}
-                        }
-                    }
+                if let Some(id) = id {
+                    self.set_default_profile(&id, cx);
                 }
             }
+            DropdownKind::TerminalId => {
+                let value = if idx == 0 { "wt" } else { "cygwin" };
+                self.ui_patch_global(
+                    cx,
+                    vec![FieldPatch::scalar(
+                        "profiles.terminal_identification",
+                        value,
+                    )],
+                    true,
+                );
+            }
+            DropdownKind::QuickConnect => {
+                let value = match idx {
+                    0 => "ssh",
+                    1 => "telnet",
+                    _ => "serial",
+                };
+                self.ui_patch_global(
+                    cx,
+                    vec![FieldPatch::scalar(
+                        "profiles.default_quick_connect",
+                        value,
+                    )],
+                    true,
+                );
+                self.refresh_quick_picker_items();
+            }
+            DropdownKind::WslShell => {
+                if let Some(modal) = self.connections_ui.modal.as_mut() {
+                    modal.wsl_shell = match idx {
+                        0 => "auto",
+                        1 => "bash",
+                        2 => "zsh",
+                        _ => "fish",
+                    }
+                    .to_string();
+                }
+            }
+            _ => {}
         }
         self.connections_ui.dropdown = None;
         cx.notify();
@@ -1666,6 +971,20 @@ impl GuiApp {
         }
         if self.connections_ui.modal.is_some() {
             if key == "escape" {
+                let edited_password = self
+                    .connections_ui
+                    .modal
+                    .as_ref()
+                    .is_some_and(|m| m.password_editor_open);
+                if edited_password {
+                    if let Some(modal) = self.connections_ui.modal.as_mut() {
+                        modal.password_editor_open = false;
+                    }
+                    self.connections_ui.inputs.remove("modal.password");
+                    self.connections_ui.sync_inputs = true;
+                    cx.notify();
+                    return Some(true);
+                }
                 self.ui_close_modal(cx);
                 return Some(true);
             }
@@ -1673,14 +992,13 @@ impl GuiApp {
         }
         if self.connections_ui.group_modal.is_some() {
             if key == "escape" {
-                self.connections_ui.group_modal = None;
-                cx.notify();
+                self.ui_cancel_group_modal(cx);
                 return Some(true);
             }
             return Some(false);
         }
         if self.connections_ui.picker_open {
-            let count = self.ui_picker_indices().len();
+            let count = self.ui_picker_filtered_entries().len();
             match key {
                 "escape" => {
                     self.ui_close_picker(cx);
@@ -1701,7 +1019,8 @@ impl GuiApp {
                     return Some(true);
                 }
                 "enter" => {
-                    self.ui_confirm_picker(cx);
+                    let idx = self.connections_ui.picker_selected;
+                    self.ui_picker_confirm(idx, cx);
                     return Some(true);
                 }
                 _ => return Some(false),
@@ -1798,6 +1117,56 @@ fn select_box(p: &Palette, value: &str, width: f32, height: f32) -> Div {
                 .child(SharedString::from(value.to_string())),
         )
         .child(icon("chevron-down", 13.0, p.text_secondary))
+}
+
+fn toggle_switch_action(
+    p: &Palette,
+    id: String,
+    checked: bool,
+    cx: &mut Context<GuiApp>,
+    on_toggle: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
+) -> AnyElement {
+    let knob = if checked {
+        div()
+            .absolute()
+            .right(px(3.))
+            .top(px(2.))
+            .w(px(14.))
+            .h(px(14.))
+            .rounded_full()
+            .bg(p.text_inverse)
+    } else {
+        div()
+            .absolute()
+            .left(px(3.))
+            .top(px(2.))
+            .w(px(14.))
+            .h(px(14.))
+            .rounded_full()
+            .bg(p.text_secondary)
+    };
+    div()
+        .id(SharedString::from(id))
+        .role(Role::Button)
+        .aria_selected(checked)
+        .relative()
+        .flex()
+        .items_center()
+        .w(px(38.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(if checked { p.accent } else { p.bg_active })
+        .border_1()
+        .border_color(if checked { p.accent } else { p.border_default })
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            on_toggle(this, cx);
+            cx.notify();
+        }))
+        .child(knob)
+        .into_any_element()
 }
 
 fn toggle_switch_ui(
@@ -2017,18 +1386,6 @@ fn badge_element(label: String, bg: Rgba, fg: Rgba) -> AnyElement {
         .into_any_element()
 }
 
-fn profile_badge(profile: &PreviewProfile, p: &Palette) -> Option<AnyElement> {
-    profile.badge.map(|badge| match badge {
-        UiBadge::Ssh => badge_element(t("connections_ui.badge_ssh"), p.bg_active, p.text_primary),
-        UiBadge::Serial => {
-            badge_element(t("connections_ui.badge_serial"), p.success, p.text_inverse)
-        }
-        UiBadge::Telnet => {
-            badge_element(t("connections_ui.badge_telnet"), p.info, p.text_inverse)
-        }
-    })
-}
-
 fn modal_icon_preview(
     icon_text: &str,
     kind: UiKind,
@@ -2171,9 +1528,10 @@ fn required_checkbox(
 impl GuiApp {
     pub(super) fn render_connections_ui_page(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.ui_inputs_prepare(window, cx);
         let p = Palette::from_theme(&self.theme);
         let page_tab = self.connections_ui.page_tab;
 
@@ -2200,6 +1558,7 @@ impl GuiApp {
                         this.connections_ui.page_tab = UiPageTab::Configs;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
+                        this.connections_ui.sync_inputs = true;
                         cx.notify();
                     }),
                 },
@@ -2211,6 +1570,7 @@ impl GuiApp {
                         this.connections_ui.page_tab = UiPageTab::Advanced;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
+                        this.connections_ui.sync_inputs = true;
                         cx.notify();
                     }),
                 },
@@ -2219,8 +1579,8 @@ impl GuiApp {
         );
 
         let body = match page_tab {
-            UiPageTab::Configs => self.render_ui_configs_tab(&p, cx),
-            UiPageTab::Advanced => self.render_ui_advanced_tab(&p, cx),
+            UiPageTab::Configs => self.render_ui_configs_tab_real(&p, cx),
+            UiPageTab::Advanced => self.render_ui_advanced_tab_real(&p, cx),
         };
 
         div()
@@ -2249,728 +1609,12 @@ impl GuiApp {
             .into_any_element()
     }
 
-    fn render_ui_configs_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        // Default config row
-        let default_label = self.connections_ui.advanced.default_config.clone();
-        let default_trigger = select_box(p, &default_label, 195., 36.);
-        let default_anchor = anchor_wrap(
-            default_trigger.into_any_element(),
-            Some(195.),
-            self.connections_ui.anchors.clone(),
-            DropdownKind::DefaultProfile,
-        );
-        let default_row = div()
-            .flex()
-            .items_center()
-            .gap(px(20.))
-            .w_full()
-            .h(px(36.))
-            .mb(px(10.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("connections_ui.default_profile"))),
-            )
-            .child(
-                div()
-                    .id("connections-default-profile")
-                    .w(px(195.))
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.connections_ui.new_menu_open = false;
-                        this.connections_ui.dropdown =
-                            if this.connections_ui.dropdown == Some(DropdownKind::DefaultProfile) {
-                                None
-                            } else {
-                                Some(DropdownKind::DefaultProfile)
-                            };
-                        cx.notify();
-                    }))
-                    .child(default_anchor),
-            );
-
-        // Filter row + New button
-        let search = div()
-            .id("connections-filter-box")
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .flex_1()
-            .min_w(px(0.))
-            .h(px(36.))
-            .px(px(10.))
-            .rounded(px(4.))
-            .bg(p.bg_canvas)
-            .border_1()
-            .border_color(p.border_default)
-            .child(icon("search", 15.0, p.text_secondary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .text_size(px(14.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("connections_ui.filter"))),
-            );
-
-        let new_bounds = self.connections_ui.new_button_bounds.clone();
-        let open_new_menu = self.connections_ui.new_menu_open;
-        let new_button = div()
-            .id("connections-new")
-            .role(Role::Button)
-            .aria_label(t("connections_ui.new"))
-            .aria_expanded(open_new_menu)
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .h(px(36.))
-            .px(px(12.))
-            .rounded(px(6.))
-            .bg(p.accent)
-            .cursor_pointer()
-            .hover(|s| s.opacity(0.92))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.connections_ui.dropdown = None;
-                this.connections_ui.new_menu_open = !this.connections_ui.new_menu_open;
-                cx.notify();
-            }))
-            .child(icon("plus", 13.0, p.text_inverse))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_inverse)
-                    .child(SharedString::from(t("connections_ui.new"))),
-            )
-            .child(icon("caret-down", 10.0, p.text_inverse));
-        let new_wrap = div()
-            .flex_shrink_0()
-            .child(new_button)
-            .on_children_prepainted(move |bounds, _window, _cx| {
-                if let Some(b) = bounds.first() {
-                    *new_bounds.borrow_mut() = Some(*b);
-                }
-            });
-
-        let filter_row = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .w_full()
-            .mb(px(12.))
-            .child(search)
-            .child(new_wrap);
-
-        // Group tree card
-        let list = self.render_ui_profile_tree(p, cx);
-
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .child(default_row)
-            .child(filter_row)
-            .child(list)
-            .into_any_element()
-    }
-
-    fn render_ui_profile_tree(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let collapsed = self.connections_ui.collapsed.clone();
-        let mut children: Vec<AnyElement> = Vec::new();
-        for group in GROUPS {
-            children.push(self.render_ui_group_header(group, p, cx));
-            if collapsed.contains(group.id) {
-                continue;
-            }
-            for (idx, profile) in PROFILES.iter().enumerate() {
-                if profile.group != group.id {
-                    continue;
-                }
-                if self.connections_ui.deleted.contains(profile.id) {
-                    continue;
-                }
-                children.push(self.render_ui_profile_row(idx, profile, p, cx));
-            }
-        }
-        if children.is_empty() {
-            div()
-                .id("connections-list")
-                .flex()
-                .flex_1()
-                .min_h(px(160.))
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .rounded(px(8.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_subtle)
-                .child(icon("terminal", 26.0, p.text_muted))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(t("connections.empty"))),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .id("connections-list")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .rounded(px(8.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_subtle)
-                .overflow_y_scroll()
-                .py(px(4.))
-                .children(children)
-                .into_any_element()
-        }
-    }
-
-    fn render_ui_group_header(
-        &mut self,
-        group: &'static PreviewGroup,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let collapsed = self.connections_ui.collapsed.contains(group.id);
-        let hover_group: &'static str = match group.id {
-            "pc" => "conn-grp-pc",
-            "sshconfig" => "conn-grp-sshconfig",
-            "builtin" => "conn-grp-builtin",
-            _ => "conn-grp-ungrouped",
-        };
-        let mut row = div()
-            .id(SharedString::from(format!("conn-ui-group-{}", group.id)))
-            .group(hover_group)
-            .role(Role::Button)
-            .aria_label(t(group.name_key))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w_full()
-            .h(px(LIST_GROUP_H))
-            .px(px(12.))
-            .rounded(px(4.))
-            .cursor_pointer()
-            .hover(|s| s.bg(p.bg_hover))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.ui_toggle_collapsed(group.id, cx);
-            }))
-            .child(icon(
-                if collapsed { "folder" } else { "folder-open" },
-                15.0,
-                p.text_muted,
-            ))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .line_height(px(18.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t(group.name_key))),
-            )
-            .child(div().flex_1());
-
-        if group.editable {
-            let group_id = group.id;
-            row = row.child(tip(
-                div()
-                    .id(SharedString::from(format!("conn-edit-group-{}", group.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections.edit"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.))
-                    .h(px(24.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover(hover_group, |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.ui_open_group_modal(Some(group_id), cx);
-                    }))
-                    .child(icon("pencil", 13.0, p.text_secondary)),
-                t("connections.edit"),
-                p,
-            ));
-            let group_name = t(group.name_key);
-            row = row.child(tip(
-                div()
-                    .id(SharedString::from(format!("conn-del-group-{}", group.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.delete"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.))
-                    .h(px(24.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover(hover_group, |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.connections_ui.delete_group = Some(UiDeleteGroup {
-                            id: group_id,
-                            name: group_name.clone(),
-                            has_profiles: PROFILES.iter().any(|p| p.group == group_id),
-                        });
-                        cx.notify();
-                    }))
-                    .child(icon("trash", 13.0, p.text_secondary)),
-                t("connections_ui.delete"),
-                p,
-            ));
-        }
-        row.into_any_element()
-    }
-
-    fn render_ui_profile_row(
-        &mut self,
-        _idx: usize,
-        profile: &'static PreviewProfile,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let hidden = self.connections_ui.hidden.contains(profile.id);
-        let read_only = profile.builtin || profile.template;
-        let name = t(profile.name_key);
-        let mut row = div()
-            .id(SharedString::from(format!("conn-row-{}", profile.id)))
-            .group("conn-row")
-            .role(Role::Button)
-            .aria_label(name.clone())
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w_full()
-            .h(px(LIST_ROW_H))
-            .pl(px(28.))
-            .pr(px(10.))
-            .rounded(px(4.))
-            .opacity(if hidden { 0.55 } else { 1.0 })
-            .hover(|s| s.bg(p.bg_hover));
-
-        if !read_only {
-            let id = profile.id.to_string();
-            row = row.cursor_pointer().on_click(cx.listener(
-                move |this, _: &ClickEvent, _window, cx| {
-                    this.ui_open_profile_edit(&id.clone(), cx);
-                },
-            ));
-        }
-
-        row = row
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(18.))
-                    .h(px(18.))
-                    .flex_shrink_0()
-                    .child(shell_badge(profile.icon, 18.0, Some(&self.theme), None, None)),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(170.))
-                    .truncate()
-                    .text_size(px(14.))
-                    .line_height(px(18.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(name)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(profile.description.to_string())),
-            );
-
-        let mut actions = div().flex().items_center().gap(px(0.)).flex_shrink_0();
-
-        if !profile.template {
-            let pid = profile.id.to_string();
-            let play = tip(
-                div()
-                    .id(SharedString::from(format!("conn-play-{}", profile.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.launch"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.))
-                    .h(px(24.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover("conn-row", |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.open_session_for_profile(&pid.clone(), cx);
-                    }))
-                    .child(icon("play", 12.0, p.text_secondary)),
-                t("connections_ui.launch"),
-                p,
-            );
-            actions = actions.child(play);
-        }
-
-        let duplicate = tip(
-            div()
-                .id(SharedString::from(format!("conn-dup-{}", profile.id)))
-                .role(Role::Button)
-                .aria_label(t("connections_ui.duplicate"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(24.))
-                .h(px(24.))
-                .rounded(px(4.))
-                .opacity(0.)
-                .group_hover("conn-row", |s| s.opacity(1.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_active))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    let mut modal = modal_from_profile(profile);
-                    modal.name = t_args(
-                        "connections.copy_name",
-                        &[("name", t(profile.name_key))],
-                    );
-                    this.ui_open_modal(modal, cx);
-                }))
-                .child(icon("copy", 12.0, p.text_secondary)),
-            t("connections_ui.duplicate"),
-            p,
-        );
-        actions = actions.child(duplicate);
-
-        let eye_id = profile.id.to_string();
-        let eye_label = if hidden {
-            t("connections_ui.show")
-        } else {
-            t("connections_ui.hide")
-        };
-        let eye = tip(
-            div()
-                .id(SharedString::from(format!("conn-eye-{}", profile.id)))
-                .role(Role::Button)
-                .aria_label(eye_label.clone())
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(24.))
-                .h(px(24.))
-                .rounded(px(4.))
-                .opacity(0.)
-                .group_hover("conn-row", |s| s.opacity(1.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_active))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    this.ui_toggle_hidden(&eye_id.clone(), cx);
-                }))
-                .child(icon(
-                    if hidden { "eye" } else { "eye-slash" },
-                    13.0,
-                    p.text_secondary,
-                )),
-            eye_label,
-            p,
-        );
-        actions = actions.child(eye);
-
-        if !profile.builtin {
-            let del_id = profile.id.to_string();
-            let delete = tip(
-                div()
-                    .id(SharedString::from(format!("conn-del-{}", profile.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.delete"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.))
-                    .h(px(24.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover("conn-row", |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        if let Some(profile) = profile_by_id(&del_id) {
-                            this.ui_ask_delete_profile(profile, cx);
-                        }
-                    }))
-                    .child(icon("trash", 12.0, p.text_secondary)),
-                t("connections_ui.delete"),
-                p,
-            );
-            actions = actions.child(delete);
-        }
-
-        row = row.child(actions);
-        if hidden {
-            row = row.child(icon("eye-slash", 13.0, p.text_muted));
-        }
-        if let Some(badge) = profile_badge(profile, p) {
-            row = row.child(badge);
-        }
-        row.into_any_element()
-    }
-
-    fn render_ui_advanced_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let recent = self.connections_ui.advanced.show_recent.clone();
-        let recent_input = div()
-            .w(px(MODAL_CONTROL_W))
-            .child(static_input(p, &recent, "0", false).into_any_element())
-            .into_any_element();
-        let row_recent = form_row(
-            p,
-            t("connections_ui.advanced_recent"),
-            Some(t("connections_ui.advanced_recent_desc")),
-            MODAL_CONTROL_W,
-            recent_input,
-        );
-
-        let show_builtin = self.connections_ui.advanced.show_builtin;
-        let row_builtin = form_row(
-            p,
-            t("connections_ui.advanced_builtin"),
-            Some(t("connections_ui.advanced_builtin_desc")),
-            MODAL_CONTROL_W,
-            div()
-                .flex()
-                .justify_end()
-                .w_full()
-                .child(toggle_switch_ui(
-                    p,
-                    "ui-advanced-builtin".into(),
-                    show_builtin,
-                    cx,
-                    |this| this.connections_ui.advanced.show_builtin = !this.connections_ui.advanced.show_builtin,
-                ))
-                .into_any_element(),
-        );
-
-        let ident_label = t(self.connections_ui.advanced.terminal_id.label_key());
-        let ident = select_box(p, &ident_label, MODAL_CONTROL_W, 36.);
-        let ident = div()
-            .id("ui-advanced-ident")
-            .w(px(MODAL_CONTROL_W))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.connections_ui.dropdown = if this.connections_ui.dropdown
-                    == Some(DropdownKind::TerminalId)
-                {
-                    None
-                } else {
-                    Some(DropdownKind::TerminalId)
-                };
-                cx.notify();
-            }))
-            .child(anchor_wrap(
-                ident.into_any_element(),
-                Some(MODAL_CONTROL_W),
-                self.connections_ui.anchors.clone(),
-                DropdownKind::TerminalId,
-            ));
-        let row_ident = if cfg!(target_os = "windows") {
-            form_row(
-                p,
-                t("connections_ui.advanced_ident"),
-                Some(t("connections_ui.advanced_ident_desc")),
-                MODAL_CONTROL_W,
-                ident.into_any_element(),
-            )
-        } else {
-            div().into_any_element()
-        };
-
-        let quick_label = t(self.connections_ui.advanced.quick_connect.label_key());
-        let quick = select_box(p, &quick_label, MODAL_CONTROL_W, 36.);
-        let quick = div()
-            .id("ui-advanced-quick")
-            .w(px(MODAL_CONTROL_W))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.connections_ui.dropdown = if this.connections_ui.dropdown
-                    == Some(DropdownKind::QuickConnect)
-                {
-                    None
-                } else {
-                    Some(DropdownKind::QuickConnect)
-                };
-                cx.notify();
-            }))
-            .child(anchor_wrap(
-                quick.into_any_element(),
-                Some(MODAL_CONTROL_W),
-                self.connections_ui.anchors.clone(),
-                DropdownKind::QuickConnect,
-            ));
-        let row_quick = form_row(
-            p,
-            t("connections_ui.advanced_quick"),
-            Some(t("connections_ui.advanced_quick_desc")),
-            MODAL_CONTROL_W,
-            quick.into_any_element(),
-        );
-
-        let defaults_header = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .w_full()
-            .mt(px(12.))
-            .mb(px(12.))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("connections_ui.defaults_title"))),
-            )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("connections_ui.defaults_desc"))),
-            );
-
-        let providers = [
-            (UiKind::Local, "conn-def-local", "connections_ui.provider_local"),
-            (UiKind::Ssh, "conn-def-ssh", "connections_ui.provider_ssh"),
-            (
-                UiKind::Serial,
-                "conn-def-serial",
-                "connections_ui.provider_serial",
-            ),
-            (
-                UiKind::Telnet,
-                "conn-def-telnet",
-                "connections_ui.provider_telnet",
-            ),
-        ];
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (kind, group_name, key) in providers {
-            let label = t(key);
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("ui-default-row-{}", kind.id())))
-                    .group(group_name)
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .h(px(38.))
-                    .px(px(14.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.ui_open_defaults(kind, false, cx);
-                    }))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(label)),
-                    )
-                    .child(tip(
-                        div()
-                            .id(SharedString::from(format!("ui-default-restore-{}", kind.id())))
-                            .role(Role::Button)
-                            .aria_label(t("connections_ui.restore_defaults"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded(px(4.))
-                            .opacity(0.)
-                            .group_hover(group_name, |s| s.opacity(1.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_active))
-                            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| {
-                                cx.stop_propagation();
-                            }))
-                            .child(icon("trash", 13.0, p.text_secondary)),
-                        t("connections_ui.restore_defaults"),
-                        p,
-                    ))
-                    .into_any_element(),
-            );
-        }
-        let defaults_list = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(p.bg_surface)
-            .border_1()
-            .border_color(p.border_subtle)
-            .children(rows);
-
-        div()
-            .id("connections-advanced-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .overflow_y_scroll()
-            .child(row_recent)
-            .child(row_builtin)
-            .child(row_ident)
-            .child(row_quick)
-            .child(defaults_header)
-            .child(defaults_list)
-            .child(div().h(px(24.)))
-            .into_any_element()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Overlays (modals, picker, dropdowns, new menu)
-// ---------------------------------------------------------------------------
-
-impl GuiApp {
     pub(super) fn render_connections_ui_overlays(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.ui_inputs_prepare(window, cx);
         let p = Palette::from_theme(&self.theme);
         let (vw, vh) = self.viewport;
 
@@ -2984,7 +1628,7 @@ impl GuiApp {
             return Some(self.render_ui_new_menu_layer(&p, vw, vh, cx));
         }
         if self.connections_ui.picker_open {
-            return Some(self.render_ui_picker_layer(&p, vw, vh, cx));
+            return Some(self.render_ui_picker_layer_real(&p, vw, vh, cx));
         }
         if let Some(confirm) = self.connections_ui.delete_profile.clone() {
             return Some(self.render_ui_delete_profile_layer(&confirm, &p, vw, vh, cx));
@@ -3064,7 +1708,9 @@ impl GuiApp {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.picker_open = true;
+                        this.connections_ui.picker_query.clear();
                         this.connections_ui.picker_selected = 0;
+                        this.connections_ui.sync_inputs = true;
                         cx.notify();
                     }))
                     .child(icon("plus", 13.0, p.text_secondary))
@@ -3126,251 +1772,6 @@ impl GuiApp {
             )
             .child(menu);
         backdrop.into_any_element()
-    }
-
-    fn render_ui_picker_layer(
-        &mut self,
-        p: &Palette,
-        vw: f32,
-        vh: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let indices = self.ui_picker_indices();
-        let selected = self.connections_ui.picker_selected.min(indices.len().saturating_sub(1));
-        let width = PICKER_W.min((vw - 32.).max(320.));
-        let height = (vh - 48.).clamp(360., 760.);
-        let left = ((vw - width) / 2.).max(8.);
-        let top = ((vh - height) / 2.).max(12.);
-        let theme = self.theme.clone();
-
-        let search = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(46.))
-            .px(px(16.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.accent)
-            .rounded_t(px(6.))
-            .text_size(px(15.))
-            .text_color(p.text_muted)
-            .child(SharedString::from(t("connections_ui.picker_placeholder")));
-
-        let templates: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| PROFILES[i].template)
-            .collect();
-        let duplicates: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| !PROFILES[i].template)
-            .collect();
-
-        let mut list_children: Vec<AnyElement> = Vec::new();
-        let mut global_idx = 0usize;
-        if !templates.is_empty() {
-            list_children.push(
-                div()
-                    .px(px(16.))
-                    .pt(px(12.))
-                    .pb(px(8.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("connections_ui.picker_template")))
-                    .into_any_element(),
-            );
-            for profile_idx in templates {
-                list_children.push(self.render_ui_picker_row(
-                    profile_idx,
-                    global_idx,
-                    selected,
-                    false,
-                    &theme,
-                    p,
-                    cx,
-                ));
-                global_idx += 1;
-            }
-        }
-        if !duplicates.is_empty() {
-            list_children.push(
-                div()
-                    .px(px(16.))
-                    .pt(px(16.))
-                    .pb(px(8.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("connections_ui.picker_duplicate")))
-                    .into_any_element(),
-            );
-            for profile_idx in duplicates {
-                list_children.push(self.render_ui_picker_row(
-                    profile_idx,
-                    global_idx,
-                    selected,
-                    true,
-                    &theme,
-                    p,
-                    cx,
-                ));
-                global_idx += 1;
-            }
-        }
-
-        let card = div()
-            .id("connections-picker")
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(width))
-            .h(px(height))
-            .flex()
-            .flex_col()
-            .rounded(px(6.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
-            .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(search)
-            .child(
-                div()
-                    .id("connections-picker-list")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .px(px(8.))
-                    .pb(px(8.))
-                    .children(list_children),
-            );
-
-        Self::overlay_backdrop(vw, vh, false)
-            .id("connections-picker-backdrop")
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                    this.ui_close_picker(cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                    this.ui_close_picker(cx);
-                }),
-            )
-            .child(card)
-            .into_any_element()
-    }
-
-    fn render_ui_picker_row(
-        &mut self,
-        profile_idx: usize,
-        selected_idx: usize,
-        selected: usize,
-        duplicate: bool,
-        theme: &ResolvedTheme,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let profile = &PROFILES[profile_idx];
-        let base_name = t(profile.name_key);
-        let title = if duplicate {
-            match profile.group {
-                "pc" => format!("{} / {}", t("connections_ui.demo.group_pc"), base_name),
-                "sshconfig" => {
-                    format!("{} / {}", t("connections_ui.group_ssh_config"), base_name)
-                }
-                _ => base_name,
-            }
-        } else {
-            base_name
-        };
-        let is_selected = selected_idx == selected;
-        let text_color = if is_selected {
-            p.text_inverse
-        } else {
-            p.text_primary
-        };
-        let desc_color = if is_selected {
-            p.text_inverse
-        } else {
-            p.text_muted
-        };
-        let mut row = div()
-            .id(SharedString::from(format!("connections-picker-row-{}", profile.id)))
-            .role(Role::Button)
-            .aria_label(title.clone())
-            .aria_selected(is_selected)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w_full()
-            .h(px(32.))
-            .px(px(10.))
-            .rounded(px(5.))
-            .cursor_pointer()
-            .bg(if is_selected { p.accent } else { p.bg_elevated })
-            .hover(|s| {
-                if is_selected {
-                    s
-                } else {
-                    s.bg(p.bg_hover)
-                }
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.connections_ui.picker_selected = selected_idx;
-                this.ui_open_profile_from_picker(selected_idx, cx);
-            }))
-            .child(shell_badge(profile.icon, 16.0, Some(theme), None, None))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(300.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(text_color)
-                    .child(SharedString::from(title)),
-            );
-        if !profile.description.is_empty() {
-            row = row.child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .text_color(desc_color)
-                    .child(SharedString::from(profile.description.to_string())),
-            );
-        } else {
-            row = row.child(div().flex_1());
-        }
-        if is_selected {
-            row = row.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .h(px(19.))
-                    .px(px(8.))
-                    .rounded(px(10.))
-                    .bg(p.bg_canvas)
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from("ENTER"))
-                    .child(icon("arrow-right", 10.0, p.text_primary)),
-            );
-        }
-        row.into_any_element()
     }
 
     fn render_ui_delete_profile_layer(
@@ -3507,8 +1908,7 @@ impl GuiApp {
                     None,
                     cx,
                     |this, _, cx| {
-                        this.connections_ui.delete_group = None;
-                        cx.notify();
+                        this.ui_confirm_delete_group(true, cx);
                     },
                 )
             } else {
@@ -3530,9 +1930,7 @@ impl GuiApp {
                 t("connections_ui.remove.delete"),
                 cx,
                 |this, _, cx| {
-                    this.connections_ui.delete_group = None;
-                    this.connections_ui.group_modal = None;
-                    cx.notify();
+                    this.ui_confirm_delete_group(false, cx);
                 },
             ));
         let card = div()
@@ -3612,13 +2010,7 @@ impl GuiApp {
                     .as_ref()
                     .map(|m| m.connection_mode)
                     .unwrap_or(UiConnMode::Direct);
-                [
-                    UiConnMode::Direct,
-                    UiConnMode::ProxyCommand,
-                    UiConnMode::JumpHost,
-                    UiConnMode::Socks,
-                    UiConnMode::Http,
-                ]
+                [UiConnMode::Direct, UiConnMode::JumpHost]
                 .into_iter()
                 .map(|mode| DropOption {
                     label: t(mode.label_key()),
@@ -3729,12 +2121,7 @@ impl GuiApp {
                     .as_ref()
                     .map(|m| m.parity)
                     .unwrap_or(UiParity::None);
-                let mut values = vec![UiParity::None, UiParity::Even, UiParity::Odd];
-                if cfg!(target_os = "windows") {
-                    values.push(UiParity::Mark);
-                    values.push(UiParity::Space);
-                }
-                values
+                [UiParity::None, UiParity::Even, UiParity::Odd]
                     .into_iter()
                     .map(|v| DropOption {
                         label: t(v.label_key()),
@@ -3773,59 +2160,103 @@ impl GuiApp {
                     .as_ref()
                     .map(|m| m.group.clone())
                     .unwrap_or_default();
-                let pc = t("connections_ui.demo.group_pc");
-                vec![
-                    DropOption {
-                        label: t("connections.group_ungrouped"),
+                let mut options = vec![DropOption {
+                    label: t("connections.group_ungrouped"),
+                    desc: None,
+                    selected: current.is_empty(),
+                    header: false,
+                }];
+                for group in self.ui_groups_map().values() {
+                    options.push(DropOption {
+                        label: group.name.clone(),
                         desc: None,
-                        selected: current.is_empty(),
+                        selected: current == group.id,
                         header: false,
-                    },
-                    DropOption {
-                        label: pc.clone(),
-                        desc: None,
-                        selected: current == pc,
-                        header: false,
-                    },
-                ]
+                    });
+                }
+                options
             }
             DropdownKind::ParentGroup => {
+                let modal = self.connections_ui.group_modal.as_ref();
+                let current = modal.map(|g| g.parent.clone()).unwrap_or_default();
+                let editing = modal.and_then(|g| g.editing_id.clone()).unwrap_or_default();
+                let groups = self.ui_groups_map();
+                let mut options = vec![DropOption {
+                    label: t("connections.group_ungrouped"),
+                    desc: None,
+                    selected: current.is_empty(),
+                    header: false,
+                }];
+                for group in groups.values() {
+                    if self.ui_group_has_cycle(&groups, &editing, &group.id) {
+                        continue;
+                    }
+                    options.push(DropOption {
+                        label: group.name.clone(),
+                        desc: None,
+                        selected: current == group.id,
+                        header: false,
+                    });
+                }
+                options
+            }
+            DropdownKind::JumpHost => {
                 let current = self
                     .connections_ui
-                    .group_modal
+                    .modal
                     .as_ref()
-                    .map(|g| g.parent.clone())
+                    .map(|m| m.jump_host_id.clone())
                     .unwrap_or_default();
-                let pc = t("connections_ui.demo.group_pc");
-                vec![
-                    DropOption {
-                        label: t("connections.group_ungrouped"),
-                        desc: None,
-                        selected: current.is_empty(),
+                let own_id = self
+                    .connections_ui
+                    .modal
+                    .as_ref()
+                    .map(|m| m.profile_id.clone())
+                    .unwrap_or_default();
+                let mut options = vec![DropOption {
+                    label: t("connections_ui.ssh_options.select"),
+                    desc: None,
+                    selected: current.is_empty(),
+                    header: false,
+                }];
+                for summary in &self.profile_summaries {
+                    if summary.id == own_id {
+                        continue;
+                    }
+                    let Some(meta) = self.profile_meta.get(&summary.id) else {
+                        continue;
+                    };
+                    if meta.connection_type.as_deref() != Some("ssh") {
+                        continue;
+                    }
+                    options.push(DropOption {
+                        label: summary.name.clone(),
+                        desc: Some(summary.id.clone()),
+                        selected: current == summary.id,
                         header: false,
-                    },
-                    DropOption {
-                        label: pc.clone(),
-                        desc: None,
-                        selected: current == pc,
-                        header: false,
-                    },
-                ]
+                    });
+                }
+                options
             }
             DropdownKind::DefaultProfile => {
-                let current = self.connections_ui.advanced.default_config.clone();
+                let current = self
+                    .settings
+                    .layout
+                    .default_profile
+                    .clone()
+                    .or_else(|| self.resolve_default_profile())
+                    .unwrap_or_default();
                 let mut options = vec![DropOption {
                     label: t("connections_ui.custom_configs"),
                     desc: None,
                     selected: false,
                     header: true,
                 }];
-                for profile in PROFILES.iter().filter(|p| !p.builtin) {
-                    let label = t(profile.name_key);
+                for summary in self.profile_summaries.iter().filter(|s| !s.auto) {
                     options.push(DropOption {
-                        label: label.clone(),
+                        label: summary.name.clone(),
                         desc: None,
-                        selected: label == current,
+                        selected: summary.id == current,
                         header: false,
                     });
                 }
@@ -3835,40 +2266,62 @@ impl GuiApp {
                     selected: false,
                     header: true,
                 });
-                for profile in PROFILES
-                    .iter()
-                    .filter(|p| p.builtin && !p.template)
-                {
-                    let label = t(profile.name_key);
+                for summary in self.profile_summaries.iter().filter(|s| s.auto) {
                     options.push(DropOption {
-                        label: label.clone(),
+                        label: summary.name.clone(),
                         desc: None,
-                        selected: label == current,
+                        selected: summary.id == current,
                         header: false,
                     });
                 }
                 options
             }
             DropdownKind::TerminalId => {
-                let current = self.connections_ui.advanced.terminal_id;
-                [TerminalId::Wt, TerminalId::Cygwin]
+                let current = self
+                    .ui_global_profiles_ui()
+                    .terminal_identification
+                    .unwrap_or_else(|| "wt".to_string());
+                [("wt", "connections_ui.ident_wt"), ("cygwin", "connections_ui.ident_cygwin")]
                     .into_iter()
-                    .map(|v| DropOption {
-                        label: t(v.label_key()),
+                    .map(|(value, key)| DropOption {
+                        label: t(key),
                         desc: None,
-                        selected: v == current,
+                        selected: current == value,
                         header: false,
                     })
                     .collect()
             }
             DropdownKind::QuickConnect => {
-                let current = self.connections_ui.advanced.quick_connect;
-                [QuickKind::Ssh, QuickKind::Telnet, QuickKind::Serial]
+                let current = self
+                    .ui_global_profiles_ui()
+                    .default_quick_connect
+                    .unwrap_or_else(|| "ssh".to_string());
+                [("ssh", "connections.badge.ssh"), ("telnet", "connections.badge.telnet"), ("serial", "connections.badge.serial")]
                     .into_iter()
-                    .map(|v| DropOption {
-                        label: t(v.label_key()),
+                    .map(|(value, key)| DropOption {
+                        label: t(key),
                         desc: None,
-                        selected: v == current,
+                        selected: current == value,
+                        header: false,
+                    })
+                    .collect()
+            }
+            DropdownKind::WslShell => {
+                let current = self
+                    .connections_ui
+                    .modal
+                    .as_ref()
+                    .map(|m| m.wsl_shell.clone())
+                    .unwrap_or_else(|| "auto".to_string());
+                [("auto", "connections_ui.wsl.shell_auto"), ("bash", "connections.badge.ssh"), ("zsh", "connections.badge.ssh"), ("fish", "connections.badge.ssh")]
+                    .into_iter()
+                    .map(|(value, _key)| DropOption {
+                        label: match value {
+                            "auto" => t("connections_ui.wsl.shell_auto"),
+                            other => other.to_string(),
+                        },
+                        desc: None,
+                        selected: current == value,
                         header: false,
                     })
                     .collect()
@@ -4219,6 +2672,7 @@ impl GuiApp {
                         modal.active_tab = *tab;
                     }
                     this.connections_ui.dropdown = None;
+                    this.connections_ui.sync_inputs = true;
                     cx.notify();
                 }))
                 .child(SharedString::from(label))
@@ -4249,13 +2703,18 @@ impl GuiApp {
         let name_field = modal_field(
             p,
             t("connections_ui.modal.name"),
-            static_input(p, &modal.name, "", false),
+            self.ui_text_input(p, "modal.name", 36., false),
         );
 
+        let group_display = self
+            .ui_groups_map()
+            .get(&modal.group)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
         let group_control = anchored_input_control(
             p,
-            &modal.group,
-            "Ungrouped",
+            &group_display,
+            &t("connections.group_ungrouped"),
             250.,
             DropdownKind::ProfileGroup,
             anchors.clone(),
@@ -4272,7 +2731,7 @@ impl GuiApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(static_input(p, &modal.icon, "", false)),
+                    .child(self.ui_text_input(p, "modal.icon", 36., false)),
             )
             .child(modal_icon_preview(&modal.icon, modal.kind, theme, p));
         let icon_field = modal_field(p, t("connections_ui.modal.icon"), icon_input);
@@ -4284,7 +2743,11 @@ impl GuiApp {
             .w_full()
             .child(label_div(t("connections_ui.modal.color"), p))
             .child(div().flex_1())
-            .child(div().w(px(110.)).child(static_input(p, &modal.color, "#000000", true)));
+            .child(
+                div()
+                    .w(px(110.))
+                    .child(self.ui_text_input(p, "modal.color", 36., true)),
+            );
         let color_field = div()
             .flex()
             .flex_col()
@@ -4530,8 +2993,25 @@ impl GuiApp {
         }
         body = body.child(right_col);
 
-        let save_label = t("connections_ui.modal.save");
+        let save_label = if modal.busy {
+            t("connections.saving")
+        } else {
+            t("connections_ui.modal.save")
+        };
         let cancel_label = t("connections_ui.modal.cancel");
+        let error_el = modal.error.clone().map(|message| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(MODAL_PAD_X))
+                .pb(px(8.))
+                .flex_shrink_0()
+                .text_size(px(13.))
+                .text_color(p.danger)
+                .child(icon("alert", 15.0, p.danger))
+                .child(SharedString::from(message))
+        });
         let footer = div()
             .flex()
             .items_center()
@@ -4547,7 +3027,7 @@ impl GuiApp {
                 None,
                 cx,
                 |this, _window, cx| {
-                    this.ui_close_modal(cx);
+                    this.ui_save_modal(cx);
                 },
             ))
             .child(danger_button(
@@ -4579,6 +3059,7 @@ impl GuiApp {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(header)
             .child(body)
+            .children(error_el)
             .child(footer);
 
         Self::overlay_backdrop(vw, vh, true)
@@ -4636,13 +3117,18 @@ impl GuiApp {
         let name_field = modal_field(
             p,
             t("connections_ui.group.name"),
-            static_input(p, &group.name, "", false),
+            self.ui_text_input(p, "group.name", 36., false),
         );
 
+        let parent_display = self
+            .ui_groups_map()
+            .get(&group.parent)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
         let parent_control = anchored_input_control(
             p,
-            &group.parent,
-            "Ungrouped",
+            &parent_display,
+            &t("connections.group_ungrouped"),
             MODAL_LEFT_W,
             DropdownKind::ParentGroup,
             anchors.clone(),
@@ -4665,7 +3151,7 @@ impl GuiApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(static_input(p, &group.icon, "", false)),
+                    .child(self.ui_text_input(p, "group.icon", 36., false)),
             )
             .child(
                 div()
@@ -4702,7 +3188,7 @@ impl GuiApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(static_input(p, &group.color, "#000000", true)),
+                    .child(self.ui_text_input(p, "group.color", 36., true)),
             );
         let color_field = modal_field(p, t("connections_ui.group.color"), color_input);
 
@@ -4736,7 +3222,7 @@ impl GuiApp {
             ),
         ];
         let mut provider_rows: Vec<AnyElement> = Vec::new();
-        for (kind, group_name, key) in providers {
+        for (kind, group_name, key) in providers.into_iter().take(if group.is_new { 0 } else { 4 }) {
             let label = t(key);
             provider_rows.push(
                 div()
@@ -4754,7 +3240,17 @@ impl GuiApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.ui_open_defaults(kind, true, cx);
+                        let (gid, is_new) = this
+                            .connections_ui
+                            .group_modal
+                            .as_ref()
+                            .map(|g| (g.editing_id.clone().unwrap_or_default(), g.is_new))
+                            .unwrap_or_default();
+                        if is_new || gid.trim().is_empty() {
+                            this.notice_warning(t("connections_ui.group.save_first"), cx);
+                            return;
+                        }
+                        this.ui_open_defaults_modal(kind, DefaultsTarget::Group(gid), cx);
                     }))
                     .child(
                         div()
@@ -4780,8 +3276,25 @@ impl GuiApp {
                             .group_hover(group_name, |s| s.opacity(1.))
                             .cursor_pointer()
                             .hover(|s| s.bg(p.bg_active))
-                            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 cx.stop_propagation();
+                                let (gid, is_new) = this
+                                    .connections_ui
+                                    .group_modal
+                                    .as_ref()
+                                    .map(|g| (g.editing_id.clone().unwrap_or_default(), g.is_new))
+                                    .unwrap_or_default();
+                                if is_new || gid.trim().is_empty() {
+                                    return;
+                                }
+                                this.ui_patch_global(
+                                    cx,
+                                    vec![FieldPatch::remove(format!(
+                                        "profiles.groups.{gid}.defaults.{}",
+                                        kind.id()
+                                    ))],
+                                    true,
+                                );
                             }))
                             .child(icon("trash", 13.0, p.text_secondary)),
                         t("connections_ui.restore_defaults"),
@@ -4814,7 +3327,14 @@ impl GuiApp {
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("connections_ui.group.defaults_desc"))),
             )
-            .child(
+            .child(if group.is_new {
+                div()
+                    .mt(px(12.))
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("connections_ui.group.save_first")))
+                    .into_any_element()
+            } else {
                 div()
                     .flex()
                     .flex_col()
@@ -4825,8 +3345,9 @@ impl GuiApp {
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
-                    .children(provider_rows),
-            )
+                    .children(provider_rows)
+                    .into_any_element()
+            })
             .into_any_element();
 
         let body = div()
@@ -4856,9 +3377,8 @@ impl GuiApp {
                 None,
                 cx,
                 |this, _window, cx| {
-                    this.connections_ui.group_modal = None;
-                    this.connections_ui.dropdown = None;
-                    cx.notify();
+                    this.ui_collect_inputs_into_modal(cx);
+                    this.ui_save_group_modal(cx);
                 },
             ))
             .child(danger_button(
@@ -4867,9 +3387,7 @@ impl GuiApp {
                 t("connections_ui.group.cancel"),
                 cx,
                 |this, _window, cx| {
-                    this.connections_ui.group_modal = None;
-                    this.connections_ui.dropdown = None;
-                    cx.notify();
+                    this.ui_cancel_group_modal(cx);
                 },
             ));
 
@@ -4899,17 +3417,13 @@ impl GuiApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                    this.connections_ui.group_modal = None;
-                    this.connections_ui.dropdown = None;
-                    cx.notify();
+                    this.ui_cancel_group_modal(cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                    this.connections_ui.group_modal = None;
-                    this.connections_ui.dropdown = None;
-                    cx.notify();
+                    this.ui_cancel_group_modal(cx);
                 }),
             )
             .child(card)
@@ -4919,39 +3433,3683 @@ impl GuiApp {
     fn ui_modal_content(
         &mut self,
         modal: &UiModal,
-        theme: &ResolvedTheme,
+        _theme: &ResolvedTheme,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tab = modal.current_tab();
         match modal.kind {
             UiKind::Ssh => match tab {
-                UiModalTab::General => self.ui_ssh_general_rows(modal, p, cx),
-                UiModalTab::Ports => self.ui_ssh_ports_rows(modal, p, cx),
-                UiModalTab::Advanced => ui_tight_rows(self.ui_ssh_advanced_rows(modal, p, cx)),
-                UiModalTab::Ciphers => ui_tight_rows(self.ui_ssh_ciphers_rows(modal, p, cx)),
-                UiModalTab::LoginScripts => self.ui_login_scripts_rows(modal, p, cx),
-                UiModalTab::Input => self.ui_input_rows(modal, p, cx),
+                UiModalTab::General => self.ui_ssh_general_rows_real(modal, p, cx),
+                UiModalTab::Ports => self.ui_ssh_ports_rows_real(modal, p, cx),
+                UiModalTab::Advanced => ui_tight_rows(self.ui_ssh_advanced_rows_real(modal, p, cx)),
+                _ => Vec::new(),
             },
             UiKind::Serial => match tab {
-                UiModalTab::General => self.ui_serial_general_rows(modal, p, cx),
-                UiModalTab::Advanced => ui_tight_rows(self.ui_serial_advanced_rows(modal, p, cx)),
-                UiModalTab::LoginScripts => self.ui_login_scripts_rows(modal, p, cx),
-                UiModalTab::Input => self.ui_input_rows(modal, p, cx),
+                UiModalTab::General => self.ui_serial_general_rows_real(modal, p, cx),
+                UiModalTab::Advanced => {
+                    ui_tight_rows(self.ui_serial_advanced_rows_real(modal, p, cx))
+                }
                 _ => Vec::new(),
             },
-            UiKind::Telnet => match tab {
-                UiModalTab::General => self.ui_telnet_general_rows(modal, p, cx),
-                UiModalTab::LoginScripts => self.ui_login_scripts_rows(modal, p, cx),
-                UiModalTab::Input => self.ui_input_rows(modal, p, cx),
-                _ => Vec::new(),
+            UiKind::Telnet => self.ui_telnet_general_rows_real(modal, p, cx),
+            UiKind::Local => self.ui_local_general_rows_real(modal, p, cx),
+            UiKind::Wsl => self.ui_wsl_general_rows_real(modal, p, cx),
+        }
+    }
+}
+
+struct UiGroupDef {
+    id: String,
+    name: String,
+    parent: String,
+    icon: String,
+    color: String,
+}
+
+fn ui_kind_to_connection(kind: UiKind) -> ConnectionKind {
+    match kind {
+        UiKind::Local => ConnectionKind::Local,
+        UiKind::Ssh => ConnectionKind::Ssh,
+        UiKind::Serial => ConnectionKind::Serial,
+        UiKind::Telnet => ConnectionKind::Telnet,
+        UiKind::Wsl => ConnectionKind::Wsl,
+    }
+}
+
+fn ui_kind_from_connection(kind: ConnectionKind) -> UiKind {
+    match kind {
+        ConnectionKind::Local => UiKind::Local,
+        ConnectionKind::Ssh => UiKind::Ssh,
+        ConnectionKind::Serial => UiKind::Serial,
+        ConnectionKind::Telnet => UiKind::Telnet,
+        ConnectionKind::Wsl => UiKind::Wsl,
+    }
+}
+
+fn yaml_str<'a>(value: &'a YamlValue, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(YamlValue::as_str)
+}
+
+fn yaml_bool(value: &YamlValue, key: &str) -> Option<bool> {
+    value.get(key).and_then(YamlValue::as_bool)
+}
+
+fn yaml_u64(value: &YamlValue, key: &str) -> Option<u64> {
+    value.get(key).and_then(YamlValue::as_u64)
+}
+
+fn yaml_env_rows(value: &YamlValue) -> Vec<(String, String)> {
+    value
+        .as_mapping()
+        .map(|map| {
+            map.iter()
+                .filter_map(|(k, v)| {
+                    let key = k.as_str()?.to_string();
+                    let val = match v {
+                        YamlValue::String(s) => s.clone(),
+                        YamlValue::Null => String::new(),
+                        other => serde_yaml::to_string(other)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                    };
+                    Some((key, val))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn ui_flow_toggles(flow_control: &str) -> (bool, bool) {
+    match flow_control.trim().to_ascii_lowercase().as_str() {
+        "hardware" | "rtscts" => (true, false),
+        "software" | "xonxoff" => (false, true),
+        _ => (false, false),
+    }
+}
+
+fn ui_flow_control_value(rtscts: bool, xon: bool) -> &'static str {
+    if rtscts {
+        "hardware"
+    } else if xon {
+        "software"
+    } else {
+        "none"
+    }
+}
+
+fn ui_parity_from_str(raw: &str) -> UiParity {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "even" => UiParity::Even,
+        "odd" => UiParity::Odd,
+        "mark" => UiParity::Mark,
+        "space" => UiParity::Space,
+        _ => UiParity::None,
+    }
+}
+
+fn ui_parity_str(parity: UiParity) -> &'static str {
+    match parity {
+        UiParity::None => "none",
+        UiParity::Even => "even",
+        UiParity::Odd => "odd",
+        UiParity::Mark => "mark",
+        UiParity::Space => "space",
+    }
+}
+
+fn ui_session_end_from_str(raw: &str) -> UiSessionEnd {
+    match raw.trim() {
+        "keep" => UiSessionEnd::Keep,
+        "reconnect" => UiSessionEnd::Reconnect,
+        "close" => UiSessionEnd::Close,
+        _ => UiSessionEnd::Auto,
+    }
+}
+
+fn ui_session_end_str(end: UiSessionEnd) -> &'static str {
+    match end {
+        UiSessionEnd::Auto => "auto",
+        UiSessionEnd::Keep => "keep",
+        UiSessionEnd::Reconnect => "reconnect",
+        UiSessionEnd::Close => "close",
+    }
+}
+
+fn ui_auth_from_str(raw: Option<&str>) -> UiAuth {
+    match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "password" => UiAuth::Password,
+        "private_key" | "privatekey" | "private-key" | "key" => UiAuth::Key,
+        "agent" => UiAuth::Agent,
+        "keyboard-interactive" | "keyboardinteractive" | "keyboard_interactive" | "interactive" => {
+            UiAuth::Interactive
+        }
+        _ => UiAuth::Auto,
+    }
+}
+
+fn ui_auth_str(auth: UiAuth) -> &'static str {
+    match auth {
+        UiAuth::Auto => "auto",
+        UiAuth::Password => "password",
+        UiAuth::Key => "private_key",
+        UiAuth::Agent => "agent",
+        UiAuth::Interactive => "keyboard-interactive",
+    }
+}
+
+fn secret_ref_for(profile_id: &str, field: &str) -> String {
+    let id = profile_id.trim();
+    let id = if id.is_empty() { "profile" } else { id };
+    format!("secret://ssh/{id}/{field}")
+}
+
+fn secret_is_configured(uri: &str) -> bool {
+    let uri = uri.trim();
+    if uri.is_empty() {
+        return false;
+    }
+    dotterm_secrets::SecretResolver::default().is_configured(uri)
+}
+
+fn split_command_line(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+    let mut has = false;
+    for ch in raw.chars() {
+        if escape {
+            cur.push(ch);
+            escape = false;
+            has = true;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escape = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                cur.push(ch);
+            }
+            has = true;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                has = true;
+            }
+            c if c.is_whitespace() => {
+                if has {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        out.push(cur);
+    }
+    out
+}
+
+fn quote_command_token(token: &str) -> String {
+    if token.is_empty() {
+        return "\"\"".to_string();
+    }
+    if token.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'')) {
+        format!("\"{}\"", token.replace('"', "\\\""))
+    } else {
+        token.to_string()
+    }
+}
+
+fn join_command_line(program: &str, args: &[String]) -> String {
+    let mut tokens = Vec::new();
+    if !program.trim().is_empty() {
+        tokens.push(quote_command_token(program.trim()));
+    }
+    for arg in args {
+        tokens.push(quote_command_token(arg));
+    }
+    tokens.join(" ")
+}
+
+fn split_host_port(raw: &str) -> (String, String) {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix('[') {
+        if let Some((host, port)) = rest.split_once("]:") {
+            return (host.to_string(), port.to_string());
+        }
+    }
+    if let Some((host, port)) = raw.rsplit_once(':') {
+        if !host.contains(':') {
+            return (host.to_string(), port.to_string());
+        }
+    }
+    (raw.to_string(), String::new())
+}
+
+fn format_host_port(host: &str, port: &str) -> String {
+    let host = host.trim();
+    let port = port.trim();
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn modal_from_yaml(
+    kind: UiKind,
+    yaml: &str,
+    is_new: bool,
+    profile_id: &str,
+    revision: u64,
+) -> UiModal {
+    let mut modal = default_modal(kind);
+    modal.is_new = is_new;
+    modal.profile_id = profile_id.to_string();
+    modal.original_content = yaml.to_string();
+    modal.revision = revision;
+    modal.connectable = matches!(kind, UiKind::Ssh | UiKind::Serial | UiKind::Telnet);
+    let value = serde_yaml::from_str::<YamlValue>(yaml).unwrap_or(YamlValue::Null);
+    modal.name = yaml_str(&value, "name").unwrap_or("").to_string();
+    modal.group = yaml_str(&value, "group").unwrap_or("").to_string();
+    modal.icon = yaml_str(&value, "icon").unwrap_or("").to_string();
+    modal.color = yaml_str(&value, "color").unwrap_or("").to_string();
+    modal.disable_dynamic_title = yaml_bool(&value, "disable_dynamic_title").unwrap_or(false);
+    modal.session_end =
+        ui_session_end_from_str(yaml_str(&value, "behavior_on_session_end").unwrap_or("auto"));
+    modal.clear_terminal = yaml_bool(&value, "clear_service_messages_on_connect")
+        .unwrap_or(matches!(kind, UiKind::Ssh | UiKind::Serial | UiKind::Telnet));
+    let conn = value.get("connection").cloned().unwrap_or(YamlValue::Null);
+    modal.local_argv_mode = false;
+    match kind {
+        UiKind::Ssh => {
+            modal.host = yaml_str(&conn, "host").unwrap_or("").to_string();
+            modal.port = yaml_u64(&conn, "port").map(|v| v.to_string()).unwrap_or_default();
+            modal.username = yaml_str(&conn, "username").unwrap_or("").to_string();
+            modal.term = yaml_str(&conn, "term").unwrap_or("").to_string();
+            if let Some(auth) = conn.get("auth") {
+                modal.auth = ui_auth_from_str(yaml_str(auth, "method"));
+                if let Some(key) = yaml_str(auth, "private_key") {
+                    let key = key.trim();
+                    if !key.is_empty() {
+                        modal.private_keys.push(key.to_string());
+                    }
+                }
+                if let Some(seq) = auth.get("private_keys").and_then(YamlValue::as_sequence) {
+                    for item in seq {
+                        if let Some(key) = item.as_str() {
+                            let key = key.trim();
+                            if !key.is_empty() && !modal.private_keys.iter().any(|k| k == key) {
+                                modal.private_keys.push(key.to_string());
+                            }
+                        }
+                    }
+                }
+                modal.password_secret = yaml_str(auth, "password_secret").unwrap_or("").to_string();
+                modal.passphrase_secret =
+                    yaml_str(auth, "passphrase_secret").unwrap_or("").to_string();
+            }
+            if let Some(seq) = conn.get("jump_hosts").and_then(YamlValue::as_sequence) {
+                if let Some(id) = seq.first().and_then(|v| yaml_str(v, "id")) {
+                    modal.jump_host_id = id.to_string();
+                }
+            }
+            modal.connection_mode = if modal.jump_host_id.trim().is_empty() {
+                UiConnMode::Direct
+            } else {
+                UiConnMode::JumpHost
+            };
+            if let Some(forwards) = conn.get("forwards") {
+                for (key, kind) in [("local", UiForwardType::Local), ("remote", UiForwardType::Remote)]
+                {
+                    if let Some(seq) = forwards.get(key).and_then(YamlValue::as_sequence) {
+                        for fwd in seq {
+                            let bind = yaml_str(fwd, "bind").unwrap_or("");
+                            let dest = yaml_str(fwd, "destination").unwrap_or("");
+                            let (h, p) = split_host_port(bind);
+                            let (th, tp) = split_host_port(dest);
+                            modal.forwards.push(UiForward {
+                                kind,
+                                host: h,
+                                port: p,
+                                target_host: th,
+                                target_port: tp,
+                                description: yaml_str(fwd, "description").unwrap_or("").to_string(),
+                            });
+                        }
+                    }
+                }
+                if let Some(seq) = forwards.get("dynamic").and_then(YamlValue::as_sequence) {
+                    for fwd in seq {
+                        let bind = yaml_str(fwd, "bind").unwrap_or("");
+                        let (h, p) = split_host_port(bind);
+                        modal.forwards.push(UiForward {
+                            kind: UiForwardType::Dynamic,
+                            host: h,
+                            port: p,
+                            target_host: String::new(),
+                            target_port: String::new(),
+                            description: yaml_str(fwd, "description").unwrap_or("").to_string(),
+                        });
+                    }
+                }
+            }
+            if let Some(keepalive) = conn.get("keepalive") {
+                modal.keepalive_interval = yaml_u64(keepalive, "interval_seconds")
+                    .map(|v| (v * 1000).to_string())
+                    .unwrap_or_default();
+                modal.keepalive_count = yaml_u64(keepalive, "count")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+            }
+            modal.ready_timeout = yaml_u64(&conn, "connect_timeout_seconds")
+                .map(|v| (v * 1000).to_string())
+                .unwrap_or_default();
+        }
+        UiKind::Serial => {
+            modal.device = yaml_str(&conn, "device").unwrap_or("").to_string();
+            modal.baud = yaml_u64(&conn, "baud_rate")
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            modal.data_bits = yaml_u64(&conn, "data_bits")
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            modal.stop_bits = yaml_str(&conn, "stop_bits").unwrap_or("").to_string();
+            modal.parity = yaml_str(&conn, "parity")
+                .map(ui_parity_from_str)
+                .unwrap_or(UiParity::None);
+            let flow = yaml_str(&conn, "flow_control").unwrap_or("none");
+            let (rtscts, xon) = ui_flow_toggles(flow);
+            modal.rtscts = rtscts;
+            modal.xon = xon;
+            modal.flow_control = flow.to_string();
+            modal.slow_feed = yaml_bool(&conn, "slow_send").unwrap_or(false);
+        }
+        UiKind::Local => {
+            if let Some(shell) = conn.get("shell") {
+                let preset = yaml_str(shell, "preset").unwrap_or("").to_string();
+                let program = yaml_str(shell, "program").unwrap_or("").to_string();
+                let args: Vec<String> = shell
+                    .get("args")
+                    .and_then(YamlValue::as_sequence)
+                    .map(|seq| {
+                        seq.iter()
+                            .filter_map(YamlValue::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if program.trim().is_empty() && !preset.trim().is_empty() {
+                    // Keep the shell preset (and its args) untouched unless the
+                    // user enters an explicit command override.
+                    modal.local_preset = preset;
+                    modal.local_command.clear();
+                    modal.local_program.clear();
+                    modal.local_args = args;
+                } else {
+                    modal.local_preset.clear();
+                    modal.local_command = join_command_line(&program, &args);
+                    modal.local_program = program;
+                    modal.local_args = args;
+                }
+            }
+            modal.cwd = yaml_str(&conn, "cwd").unwrap_or("").to_string();
+            modal.env = yaml_env_rows(conn.get("env").unwrap_or(&YamlValue::Null));
+        }
+        UiKind::Telnet => {
+            modal.host = yaml_str(&conn, "host").unwrap_or("").to_string();
+            modal.port = yaml_u64(&conn, "port").map(|v| v.to_string()).unwrap_or_default();
+        }
+        UiKind::Wsl => {
+            modal.wsl_distro = yaml_str(&conn, "distro").unwrap_or("").to_string();
+            modal.wsl_user = yaml_str(&conn, "username").unwrap_or("").to_string();
+            modal.wsl_shell = yaml_str(&conn, "shell.preset").unwrap_or("auto").to_string();
+            if let Some(shell) = conn.get("shell") {
+                modal.wsl_shell = yaml_str(shell, "preset").unwrap_or("auto").to_string();
+                modal.wsl_program = yaml_str(shell, "program").unwrap_or("").to_string();
+                modal.wsl_args = shell
+                    .get("args")
+                    .and_then(YamlValue::as_sequence)
+                    .map(|seq| {
+                        seq.iter()
+                            .filter_map(YamlValue::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+            }
+            modal.cwd = yaml_str(&conn, "cwd").unwrap_or("").to_string();
+            modal.env = yaml_env_rows(conn.get("env").unwrap_or(&YamlValue::Null));
+        }
+    }
+    if !modal.password_secret.trim().is_empty() {
+        modal.has_saved_password = secret_is_configured(&modal.password_secret);
+    }
+    modal
+}
+
+fn deep_merge_yaml(base: &mut YamlValue, overlay: &YamlValue) {
+    match (&mut *base, overlay) {
+        (YamlValue::Mapping(base_map), YamlValue::Mapping(overlay_map)) => {
+            for (k, v) in overlay_map {
+                match base_map.get_mut(k) {
+                    Some(existing) if existing.is_mapping() && v.is_mapping() => {
+                        deep_merge_yaml(existing, v);
+                    }
+                    _ => {
+                        base_map.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        _ => *base = overlay.clone(),
+    }
+}
+
+impl GuiApp {
+    fn ui_global_yaml(&self) -> String {
+        self.settings_ui
+            .desired_content
+            .clone()
+            .or_else(|| self.global_doc.as_ref().map(|d| d.content.clone()))
+            .unwrap_or_default()
+    }
+
+    fn ui_global_profiles_ui(&self) -> crate::profile_parse::GlobalProfilesUi {
+        parse_global_profiles_ui(&self.ui_global_yaml())
+    }
+
+    fn ui_groups_map(&self) -> BTreeMap<String, UiGroupDef> {
+        let Ok(value) = serde_yaml::from_str::<YamlValue>(&self.ui_global_yaml()) else {
+            return BTreeMap::new();
+        };
+        let Some(groups) = value
+            .get("profiles")
+            .and_then(|p| p.get("groups"))
+            .and_then(YamlValue::as_mapping)
+        else {
+            return BTreeMap::new();
+        };
+        let mut out = BTreeMap::new();
+        for (key, group) in groups {
+            let Some(id) = key.as_str() else { continue };
+            let name = yaml_str(group, "name").unwrap_or("").to_string();
+            if name.trim().is_empty() {
+                continue;
+            }
+            out.insert(
+                id.to_string(),
+                UiGroupDef {
+                    id: id.to_string(),
+                    name,
+                    parent: yaml_str(group, "parent").unwrap_or("").to_string(),
+                    icon: yaml_str(group, "icon")
+                        .unwrap_or("far fa-folder")
+                        .to_string(),
+                    color: yaml_str(group, "color").unwrap_or("").to_string(),
+                },
+            );
+        }
+        out
+    }
+
+    fn ui_group_has_cycle(&self, groups: &BTreeMap<String, UiGroupDef>, id: &str, parent: &str) -> bool {
+        let mut current = parent.to_string();
+        let mut seen = HashSet::new();
+        while !current.is_empty() {
+            if current == id {
+                return true;
+            }
+            if !seen.insert(current.clone()) {
+                return true;
+            }
+            current = groups
+                .get(&current)
+                .map(|g| g.parent.clone())
+                .unwrap_or_default();
+        }
+        false
+    }
+
+    pub(super) fn ui_patch_global(&mut self, cx: &mut Context<Self>, patches: Vec<FieldPatch>, immediate: bool) {
+        if patches.is_empty() {
+            return;
+        }
+        self.settings_apply_patch(cx, immediate, |base| patch_yaml_fields(base, &patches));
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    fn ui_defaults_value(&self, target: &DefaultsTarget, kind: UiKind) -> YamlValue {
+        let Ok(value) = serde_yaml::from_str::<YamlValue>(&self.ui_global_yaml()) else {
+            return YamlValue::Null;
+        };
+        let kind_key = kind.id();
+        let defaults = match target {
+            DefaultsTarget::Global => value.get("profiles").and_then(|p| p.get("defaults")),
+            DefaultsTarget::Group(id) => value
+                .get("profiles")
+                .and_then(|p| p.get("groups"))
+                .and_then(|g| g.get(id))
+                .and_then(|g| g.get("defaults")),
+        };
+        defaults
+            .and_then(|d| d.get(kind_key))
+            .cloned()
+            .unwrap_or(YamlValue::Null)
+    }
+
+    fn ui_open_defaults_modal(&mut self, kind: UiKind, target: DefaultsTarget, cx: &mut Context<Self>) {
+        let defaults = self.ui_defaults_value(&target, kind);
+        let mut root = serde_yaml::Mapping::new();
+        root.insert("schema_version".into(), YamlValue::Number(1.into()));
+        root.insert("id".into(), YamlValue::String("defaults".into()));
+        root.insert("kind".into(), YamlValue::String("terminal".into()));
+        let mut conn = serde_yaml::Mapping::new();
+        conn.insert("type".into(), YamlValue::String(kind.id().into()));
+        if let Some(map) = defaults.as_mapping() {
+            for (k, v) in map {
+                if k.as_str() == Some("connection") {
+                    if let Some(c) = v.as_mapping() {
+                        for (ck, cv) in c {
+                            if ck.as_str() != Some("type") {
+                                conn.insert(ck.clone(), cv.clone());
+                            }
+                        }
+                    }
+                } else {
+                    root.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        root.insert("connection".into(), YamlValue::Mapping(conn));
+        let yaml = serde_yaml::to_string(&YamlValue::Mapping(root)).unwrap_or_default();
+        let mut modal = modal_from_yaml(kind, &yaml, true, "", 0);
+        modal.defaults_mode = true;
+        modal.defaults_from_group = matches!(target, DefaultsTarget::Group(_));
+        modal.defaults_target = target;
+        modal.name.clear();
+        modal.group.clear();
+        modal.icon.clear();
+        modal.color.clear();
+        modal.error = None;
+        modal.busy = false;
+        self.connections_ui.modal = Some(modal);
+        self.connections_ui.dropdown = None;
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    fn ui_open_template(&mut self, kind: UiKind, cx: &mut Context<Self>) {
+        let template = crate::profile_templates::new_connection_template(
+            "new-config",
+            ui_kind_to_connection(kind).as_str(),
+        );
+        let mut modal = modal_from_yaml(kind, &template, true, "", 0);
+        modal.name.clear();
+        modal.original_content.clear();
+        // The bundled templates carry commented sample values; start a new
+        // config modal with empty endpoints so placeholders guide the user.
+        match kind {
+            UiKind::Ssh => {
+                modal.host.clear();
+                modal.username.clear();
+                modal.port.clear();
+                modal.auth = UiAuth::Auto;
+            }
+            UiKind::Serial => {
+                modal.device.clear();
+            }
+            UiKind::Telnet => {
+                modal.host.clear();
+                modal.port.clear();
+            }
+            UiKind::Wsl => {
+                modal.wsl_distro.clear();
+            }
+            UiKind::Local => {}
+        }
+        if matches!(kind, UiKind::Ssh | UiKind::Serial | UiKind::Telnet) {
+            modal.clear_terminal = matches!(kind, UiKind::Ssh);
+        }
+        self.connections_ui.modal = Some(modal);
+        self.connections_ui.picker_open = false;
+        self.connections_ui.new_menu_open = false;
+        self.connections_ui.dropdown = None;
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    fn ui_open_group_modal(&mut self, group_id: Option<String>, cx: &mut Context<Self>) {
+        let groups = self.ui_groups_map();
+        let modal = match group_id {
+            Some(id) => {
+                let g = groups.get(&id);
+                UiGroupModal {
+                    editing_id: Some(id.clone()),
+                    is_new: false,
+                    name: g.map(|g| g.name.clone()).unwrap_or_default(),
+                    parent: g.map(|g| g.parent.clone()).unwrap_or_default(),
+                    icon: g
+                        .map(|g| g.icon.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "far fa-folder".to_string()),
+                    color: g
+                        .map(|g| g.color.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "#000000".to_string()),
+                }
+            }
+            None => {
+                let base = format!("group-{}", groups.len() + 1);
+                let mut id = base.clone();
+                let mut n = 2;
+                while groups.contains_key(&id) {
+                    id = format!("{base}-{n}");
+                    n += 1;
+                }
+                UiGroupModal {
+                    editing_id: Some(id),
+                    is_new: true,
+                    name: String::new(),
+                    parent: String::new(),
+                    icon: "far fa-folder".to_string(),
+                    color: "#000000".to_string(),
+                }
+            }
+        };
+        self.connections_ui.group_modal = Some(modal);
+        self.connections_ui.delete_group = None;
+        self.connections_ui.dropdown = None;
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_edit_document(
+        &mut self,
+        id: String,
+        doc: dotterm_protocol::ProfileDocument,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kind) = crate::config_file_edit::ConnectionForm::detect_kind(&doc.content)
+            .or_else(|| connection_kind_from_meta(self.profile_meta.get(&id)))
+        else {
+            self.notice_warning(t("connections.error.unsupported_kind"), cx);
+            return;
+        };
+        let modal = modal_from_yaml(
+            ui_kind_from_connection(kind),
+            &doc.content,
+            false,
+            &id,
+            doc.revision,
+        );
+        self.connections_ui.modal = Some(modal);
+        self.connections_ui.dropdown = None;
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_duplicate_document(
+        &mut self,
+        source_id: String,
+        doc: dotterm_protocol::ProfileDocument,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kind) = crate::config_file_edit::ConnectionForm::detect_kind(&doc.content)
+            .or_else(|| connection_kind_from_meta(self.profile_meta.get(&source_id)))
+        else {
+            self.notice_warning(t("connections.error.unsupported_kind"), cx);
+            return;
+        };
+        let summary = self.profile_summaries.iter().find(|p| p.id == source_id);
+        let builtin = summary.is_some_and(|s| s.auto)
+            || doc.path.starts_with("builtin://")
+            || doc.path.starts_with("auto://")
+            || self
+                .profile_meta
+                .get(&source_id)
+                .and_then(|m| m.path.as_deref())
+                .is_some_and(|p| p.starts_with("builtin://") || p.starts_with("auto://"));
+        let mut modal = modal_from_yaml(
+            ui_kind_from_connection(kind),
+            &doc.content,
+            true,
+            "",
+            0,
+        );
+        modal.original_content = doc.content.clone();
+        modal.profile_id.clear();
+        if !builtin {
+            let base = if modal.name.trim().is_empty() {
+                source_id.clone()
+            } else {
+                modal.name.clone()
+            };
+            modal.name = t_args("connections.copy_name", &[("name", base)]);
+        }
+        // Keep the source name for built-ins; templates keep their name too.
+        if builtin && modal.name.trim().is_empty() {
+            modal.name = self.profile_display_name(&source_id);
+        }
+        modal.is_new = true;
+        self.connections_ui.modal = Some(modal);
+        self.connections_ui.picker_open = false;
+        self.connections_ui.new_menu_open = false;
+        self.connections_ui.dropdown = None;
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    fn ui_open_edit_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+            self.notice_error(t("connections.error.core_offline"), cx);
+            return;
+        }
+        let rid = self.ipc.profile_read(id);
+        self.track(
+            rid,
+            Pending::ConnectionsEditFetch {
+                id: id.to_string(),
             },
-            UiKind::Local => self.ui_local_general_rows(modal, theme, p, cx),
-            UiKind::Wsl => self.ui_wsl_general_rows(modal, theme, p, cx),
+        );
+    }
+
+    fn ui_open_duplicate_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+            self.notice_error(t("connections.error.core_offline"), cx);
+            return;
+        }
+        let rid = self.ipc.profile_read(id);
+        self.track(
+            rid,
+            Pending::ConnectionsDuplicateFetch {
+                source_id: id.to_string(),
+            },
+        );
+    }
+
+    fn ui_toggle_blacklist(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mut ui = self.ui_global_profiles_ui();
+        if let Some(pos) = ui.blacklist.iter().position(|x| x == id) {
+            ui.blacklist.remove(pos);
+        } else {
+            ui.blacklist.push(id.to_string());
+        }
+        self.ui_patch_global(
+            cx,
+            vec![FieldPatch::list("profiles.blacklist", ui.blacklist)],
+            true,
+        );
+        self.rebuild_picker_items();
+    }
+
+    fn ui_ask_delete_profile(&mut self, id: &str, name: String, cx: &mut Context<Self>) {
+        self.connections_ui.delete_profile = Some(UiDeleteProfile {
+            id: id.to_string(),
+            name,
+        });
+        cx.notify();
+    }
+
+    fn ui_confirm_delete_profile(&mut self, cx: &mut Context<Self>) {
+        let Some(confirm) = self.connections_ui.delete_profile.take() else {
+            return;
+        };
+        if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+            self.connections_ui.delete_profile = Some(confirm);
+            self.notice_error(t("connections.error.core_offline"), cx);
+            return;
+        }
+        let rid = self.ipc.profile_delete(&confirm.id);
+        self.track(rid, Pending::ConnectionsDelete { id: confirm.id });
+        cx.notify();
+    }
+
+    fn ui_save_group_modal(&mut self, cx: &mut Context<Self>) {
+        self.ui_collect_inputs_into_modal(cx);
+        let Some(group) = self.connections_ui.group_modal.clone() else {
+            return;
+        };
+        let Some(id) = group.editing_id.clone() else {
+            return;
+        };
+        let Some(name) = Some(group.name.trim()).filter(|n| !n.is_empty()) else {
+            if let Some(g) = self.connections_ui.group_modal.as_mut() {
+                g.name = group.name;
+            }
+            self.notice_warning(t("connections.error.name_required"), cx);
+            return;
+        };
+        let groups = self.ui_groups_map();
+        if !group.parent.trim().is_empty() && self.ui_group_has_cycle(&groups, &id, group.parent.trim()) {
+            self.notice_warning(t("connections.error.group_parent_cycle"), cx);
+            return;
+        }
+        let prefix = format!("profiles.groups.{id}");
+        let mut patches = vec![FieldPatch::scalar(format!("{prefix}.name"), name)];
+        if group.parent.trim().is_empty() {
+            patches.push(FieldPatch::remove(format!("{prefix}.parent")));
+        } else {
+            patches.push(FieldPatch::scalar(format!("{prefix}.parent"), group.parent.trim()));
+        }
+        if group.icon.trim().is_empty() {
+            patches.push(FieldPatch::remove(format!("{prefix}.icon")));
+        } else {
+            patches.push(FieldPatch::scalar(format!("{prefix}.icon"), group.icon.trim()));
+        }
+        if group.color.trim().is_empty() {
+            patches.push(FieldPatch::remove(format!("{prefix}.color")));
+        } else {
+            patches.push(FieldPatch::scalar(format!("{prefix}.color"), group.color.trim()));
+        }
+        self.connections_ui.group_modal = None;
+        self.connections_ui.dropdown = None;
+        self.ui_patch_global(cx, patches, true);
+    }
+
+    fn ui_cancel_group_modal(&mut self, cx: &mut Context<Self>) {
+        if self.connections_ui.group_modal.take().is_none() {
+            return;
+        }
+        self.connections_ui.dropdown = None;
+        cx.notify();
+    }
+
+    fn ui_confirm_delete_group(&mut self, move_profiles: bool, cx: &mut Context<Self>) {
+        let Some(confirm) = self.connections_ui.delete_group.take() else {
+            return;
+        };
+        let mut patches = vec![FieldPatch::remove(format!("profiles.groups.{}", confirm.id))];
+        let ui = self.ui_global_profiles_ui();
+        if ui.blacklist.iter().any(|x| confirm.profile_ids.contains(x)) {
+            let remaining: Vec<String> = ui
+                .blacklist
+                .iter()
+                .filter(|x| !confirm.profile_ids.contains(x))
+                .cloned()
+                .collect();
+            patches.push(FieldPatch::list("profiles.blacklist", remaining));
+        }
+        self.ui_patch_global(cx, patches, true);
+        if matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+            for profile_id in confirm.profile_ids {
+                if move_profiles {
+                    let rid = self.ipc.profile_read(&profile_id);
+                    self.track(rid, Pending::ConnectionsGroupMoveFetch { id: profile_id });
+                } else {
+                    let rid = self.ipc.profile_delete(&profile_id);
+                    self.track(rid, Pending::ConnectionsDelete { id: profile_id });
+                }
+            }
+        }
+        self.connections_ui.group_modal = None;
+        cx.notify();
+    }
+
+    fn ui_adjust_modal_inputs(&mut self) {
+        self.connections_ui.sync_inputs = true;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Editable inputs (InputState bridge)
+// ---------------------------------------------------------------------------
+
+fn ui_modal_field_mut<'a>(modal: &'a mut UiModal, key: &str) -> Option<&'a mut String> {
+    match key {
+        "modal.name" => Some(&mut modal.name),
+        "modal.icon" => Some(&mut modal.icon),
+        "modal.color" => Some(&mut modal.color),
+        "modal.host" => Some(&mut modal.host),
+        "modal.port" => Some(&mut modal.port),
+        "modal.username" => Some(&mut modal.username),
+        "modal.term" => Some(&mut modal.term),
+        "modal.keepalive_interval" => Some(&mut modal.keepalive_interval),
+        "modal.keepalive_count" => Some(&mut modal.keepalive_count),
+        "modal.ready_timeout" => Some(&mut modal.ready_timeout),
+        "modal.device" => Some(&mut modal.device),
+        "modal.baud" => Some(&mut modal.baud),
+        "modal.data_bits" => Some(&mut modal.data_bits),
+        "modal.stop_bits" => Some(&mut modal.stop_bits),
+        "modal.local_command" => Some(&mut modal.local_command),
+        "modal.local_program" => Some(&mut modal.local_program),
+        "modal.cwd" => Some(&mut modal.cwd),
+        "modal.wsl_distro" => Some(&mut modal.wsl_distro),
+        "modal.wsl_user" => Some(&mut modal.wsl_user),
+        "modal.wsl_program" => Some(&mut modal.wsl_program),
+        "modal.wsl_args" => Some(&mut modal.wsl_args),
+        _ => {
+            if let Some(rest) = key.strip_prefix("modal.privkey.") {
+                let idx: usize = rest.parse().ok()?;
+                return modal.private_keys.get_mut(idx);
+            }
+            if let Some(rest) = key.strip_prefix("modal.forward.") {
+                let (idx, field) = rest.split_once('.')?;
+                let idx: usize = idx.parse().ok()?;
+                let fwd = modal.forwards.get_mut(idx)?;
+                return match field {
+                    "host" => Some(&mut fwd.host),
+                    "port" => Some(&mut fwd.port),
+                    "target_host" => Some(&mut fwd.target_host),
+                    "target_port" => Some(&mut fwd.target_port),
+                    "description" => Some(&mut fwd.description),
+                    _ => None,
+                };
+            }
+            if let Some(field) = key.strip_prefix("modal.new_forward.") {
+                return match field {
+                    "host" => Some(&mut modal.new_forward.host),
+                    "port" => Some(&mut modal.new_forward.port),
+                    "target_host" => Some(&mut modal.new_forward.target_host),
+                    "target_port" => Some(&mut modal.new_forward.target_port),
+                    "description" => Some(&mut modal.new_forward.description),
+                    _ => None,
+                };
+            }
+            if let Some(rest) = key.strip_prefix("modal.local_arg.") {
+                let idx: usize = rest.parse().ok()?;
+                return modal.local_args.get_mut(idx);
+            }
+            if let Some(rest) = key.strip_prefix("modal.env.") {
+                let (idx, field) = rest.split_once('.')?;
+                let idx: usize = idx.parse().ok()?;
+                let row = modal.env.get_mut(idx)?;
+                return match field {
+                    "key" => Some(&mut row.0),
+                    "value" => Some(&mut row.1),
+                    _ => None,
+                };
+            }
+            None
+        }
+    }
+}
+
+impl GuiApp {
+    fn ui_input_specs(&self) -> Vec<(String, String, String, bool)> {
+        let mut out: Vec<(String, String, String, bool)> = Vec::new();
+        out.push((
+            "page.filter".into(),
+            self.connections_ui.filter.clone(),
+            t("connections_ui.filter"),
+            false,
+        ));
+        let global = self.ui_global_profiles_ui();
+        if self.connections_ui.page_tab == UiPageTab::Advanced {
+            out.push((
+                "advanced.show_recent".into(),
+                global.show_recent.to_string(),
+                "3".into(),
+                false,
+            ));
+        }
+        if self.connections_ui.picker_open {
+            out.push((
+                "picker.search".into(),
+                self.connections_ui.picker_query.clone(),
+                t("connections_ui.picker_placeholder"),
+                false,
+            ));
+        }
+        if let Some(modal) = &self.connections_ui.modal {
+            if !modal.defaults_mode {
+                out.push(("modal.name".into(), modal.name.clone(), String::new(), false));
+                out.push(("modal.icon".into(), modal.icon.clone(), String::new(), false));
+                out.push((
+                    "modal.color".into(),
+                    modal.color.clone(),
+                    "#000000".into(),
+                    false,
+                ));
+            }
+            match modal.kind {
+                UiKind::Ssh => {
+                    out.push(("modal.host".into(), modal.host.clone(), String::new(), false));
+                    out.push(("modal.port".into(), modal.port.clone(), "22".into(), false));
+                    out.push((
+                        "modal.username".into(),
+                        modal.username.clone(),
+                        t("connections_ui.ssh_options.username_placeholder"),
+                        false,
+                    ));
+                    if matches!(modal.auth, UiAuth::Auto | UiAuth::Password) {
+                        if modal.password_editor_open {
+                            out.push((
+                                "modal.password".into(),
+                                String::new(),
+                                t("connection.password_placeholder"),
+                                true,
+                            ));
+                        }
+                    }
+                    if matches!(modal.auth, UiAuth::Auto | UiAuth::Key) {
+                        for (idx, key) in modal.private_keys.iter().enumerate() {
+                            out.push((
+                                format!("modal.privkey.{idx}"),
+                                key.clone(),
+                                "~/.ssh/id_ed25519".into(),
+                                false,
+                            ));
+                        }
+                    }
+                    if modal.current_tab() == UiModalTab::Ports {
+                        for (idx, fwd) in modal.forwards.iter().enumerate() {
+                            for (field, value, placeholder) in [
+                                ("host", &fwd.host, "127.0.0.1"),
+                                ("port", &fwd.port, "8000"),
+                                ("target_host", &fwd.target_host, "127.0.0.1"),
+                                ("target_port", &fwd.target_port, "80"),
+                                ("description", &fwd.description, "Description"),
+                            ] {
+                                out.push((
+                                    format!("modal.forward.{idx}.{field}"),
+                                    value.clone(),
+                                    placeholder.into(),
+                                    false,
+                                ));
+                            }
+                        }
+                        for (field, value, placeholder) in [
+                            ("host", &modal.new_forward.host, "127.0.0.1"),
+                            ("port", &modal.new_forward.port, "8000"),
+                            ("target_host", &modal.new_forward.target_host, "127.0.0.1"),
+                            ("target_port", &modal.new_forward.target_port, "80"),
+                            (
+                                "description",
+                                &modal.new_forward.description,
+                                "Description",
+                            ),
+                        ] {
+                            out.push((
+                                format!("modal.new_forward.{field}"),
+                                value.clone(),
+                                placeholder.into(),
+                                false,
+                            ));
+                        }
+                    }
+                    if modal.current_tab() == UiModalTab::Advanced {
+                        out.push((
+                            "modal.term".into(),
+                            modal.term.clone(),
+                            "xterm-256color".into(),
+                            false,
+                        ));
+                        out.push((
+                            "modal.keepalive_interval".into(),
+                            modal.keepalive_interval.clone(),
+                            "0".into(),
+                            false,
+                        ));
+                        out.push((
+                            "modal.keepalive_count".into(),
+                            modal.keepalive_count.clone(),
+                            "3".into(),
+                            false,
+                        ));
+                        out.push((
+                            "modal.ready_timeout".into(),
+                            modal.ready_timeout.clone(),
+                            "20000".into(),
+                            false,
+                        ));
+                    }
+                }
+                UiKind::Serial => {
+                    out.push((
+                        "modal.device".into(),
+                        modal.device.clone(),
+                        "COM3".into(),
+                        false,
+                    ));
+                    out.push((
+                        "modal.baud".into(),
+                        modal.baud.clone(),
+                        "115200".into(),
+                        false,
+                    ));
+                    if modal.current_tab() == UiModalTab::Advanced {
+                        out.push((
+                            "modal.data_bits".into(),
+                            modal.data_bits.clone(),
+                            "8".into(),
+                            false,
+                        ));
+                        out.push((
+                            "modal.stop_bits".into(),
+                            modal.stop_bits.clone(),
+                            "1".into(),
+                            false,
+                        ));
+                    }
+                }
+                UiKind::Local => {
+                    if modal.local_argv_mode {
+                        out.push((
+                            "modal.local_program".into(),
+                            modal.local_program.clone(),
+                            String::new(),
+                            false,
+                        ));
+                        for (idx, arg) in modal.local_args.iter().enumerate() {
+                            out.push((
+                                format!("modal.local_arg.{idx}"),
+                                arg.clone(),
+                                String::new(),
+                                false,
+                            ));
+                        }
+                    } else {
+                        out.push((
+                            "modal.local_command".into(),
+                            modal.local_command.clone(),
+                            String::new(),
+                            false,
+                        ));
+                    }
+                    out.push((
+                        "modal.cwd".into(),
+                        modal.cwd.clone(),
+                        t("connections_ui.local.cwd_placeholder"),
+                        false,
+                    ));
+                    for (idx, (key, value)) in modal.env.iter().enumerate() {
+                        out.push((
+                            format!("modal.env.{idx}.key"),
+                            key.clone(),
+                            t("connections_ui.local.var_name"),
+                            false,
+                        ));
+                        out.push((
+                            format!("modal.env.{idx}.value"),
+                            value.clone(),
+                            t("connections_ui.local.var_value"),
+                            false,
+                        ));
+                    }
+                }
+                UiKind::Telnet => {
+                    out.push(("modal.host".into(), modal.host.clone(), String::new(), false));
+                    out.push(("modal.port".into(), modal.port.clone(), "23".into(), false));
+                }
+                UiKind::Wsl => {
+                    out.push((
+                        "modal.wsl_distro".into(),
+                        modal.wsl_distro.clone(),
+                        "Ubuntu-24.04".into(),
+                        false,
+                    ));
+                    out.push((
+                        "modal.wsl_user".into(),
+                        modal.wsl_user.clone(),
+                        String::new(),
+                        false,
+                    ));
+                    out.push((
+                        "modal.wsl_program".into(),
+                        modal.wsl_program.clone(),
+                        "/bin/bash".into(),
+                        false,
+                    ));
+                    out.push((
+                        "modal.wsl_args".into(),
+                        modal.wsl_args.clone(),
+                        String::new(),
+                        false,
+                    ));
+                    out.push((
+                        "modal.cwd".into(),
+                        modal.cwd.clone(),
+                        t("connections_ui.wsl.cwd_placeholder"),
+                        false,
+                    ));
+                    for (idx, (key, value)) in modal.env.iter().enumerate() {
+                        out.push((
+                            format!("modal.env.{idx}.key"),
+                            key.clone(),
+                            t("connections_ui.local.var_name"),
+                            false,
+                        ));
+                        out.push((
+                            format!("modal.env.{idx}.value"),
+                            value.clone(),
+                            t("connections_ui.local.var_value"),
+                            false,
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(group) = &self.connections_ui.group_modal {
+            out.push((
+                "group.name".into(),
+                group.name.clone(),
+                String::new(),
+                false,
+            ));
+            out.push((
+                "group.icon".into(),
+                group.icon.clone(),
+                "far fa-folder".into(),
+                false,
+            ));
+            out.push((
+                "group.color".into(),
+                group.color.clone(),
+                "#000000".into(),
+                false,
+            ));
+        }
+        out
+    }
+
+    fn ui_inputs_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_ui.open || self.settings_ui.page != super::settings::SettingsPage::Connections {
+            return;
+        }
+        let specs = self.ui_input_specs();
+        let mut new_keys: Vec<String> = Vec::new();
+        for (key, _value, placeholder, masked) in &specs {
+            if !self.connections_ui.inputs.contains_key(key) {
+                let placeholder = placeholder.clone();
+                let masked = *masked;
+                let entity = cx.new(|cx| {
+                    let mut state = InputState::new(window, cx).placeholder(placeholder);
+                    if masked {
+                        state = state.masked(true);
+                    }
+                    state
+                });
+                let key_clone = key.clone();
+                let sub = cx.subscribe_in(&entity, window, move |this, input, event, _window, cx| {
+                    if matches!(event, BaseInputEvent::Change)
+                        && !this.connections_ui.syncing_inputs
+                    {
+                        let value = input.read(cx).value().to_string();
+                        this.on_ui_input_change(&key_clone, value, cx);
+                    }
+                });
+                self.connections_ui.input_subs.push(sub);
+                self.connections_ui.inputs.insert(key.clone(), entity);
+                new_keys.push(key.clone());
+            }
+        }
+        let sync_all = self.connections_ui.sync_inputs;
+        self.connections_ui.sync_inputs = false;
+        self.connections_ui.syncing_inputs = true;
+        for (key, value, _placeholder, _masked) in specs {
+            let should = sync_all || new_keys.iter().any(|k| k == &key);
+            if !should {
+                continue;
+            }
+            if let Some(entity) = self.connections_ui.inputs.get(&key) {
+                if entity.read(cx).value() != value {
+                    entity.update(cx, |state, cx| state.set_value(value, window, cx));
+                }
+            }
+        }
+        let global_content = self.ui_global_yaml();
+        if let Some(doc) = &self.global_doc {
+            if self.connections_ui.global_synced_rev != Some(doc.revision) {
+                self.connections_ui.global_synced_rev = Some(doc.revision);
+                let show_recent =
+                    parse_global_profiles_ui(&global_content).show_recent.to_string();
+                if let Some(entity) = self.connections_ui.inputs.get("advanced.show_recent") {
+                    if entity.read(cx).value() != show_recent {
+                        entity.update(cx, |state, cx| state.set_value(show_recent, window, cx));
+                    }
+                }
+            }
+        }
+        self.connections_ui.syncing_inputs = false;
+    }
+
+    fn on_ui_input_change(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
+        match key {
+            "page.filter" => {
+                self.connections_ui.filter = value;
+            }
+            "picker.search" => {
+                self.connections_ui.picker_query = value;
+                self.connections_ui.picker_selected = 0;
+            }
+            "advanced.show_recent" => {
+                if let Ok(n) = value.trim().parse::<u32>() {
+                    self.settings_apply_patch(cx, false, |base| {
+                        patch_yaml_fields(
+                            base,
+                            &[FieldPatch::number("profiles.show_recent", n.to_string())],
+                        )
+                    });
+                }
+            }
+            "modal.password" => {}
+            k if k.starts_with("modal.") => {
+                if let Some(modal) = self.connections_ui.modal.as_mut() {
+                    if let Some(field) = ui_modal_field_mut(modal, k) {
+                        *field = value;
+                        modal.error = None;
+                    }
+                }
+            }
+            k if k.starts_with("group.") => {
+                if let Some(group) = self.connections_ui.group_modal.as_mut() {
+                    match k {
+                        "group.name" => group.name = value,
+                        "group.icon" => group.icon = value,
+                        "group.color" => group.color = value,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn ui_input(&self, key: &str) -> Option<Entity<InputState>> {
+        self.connections_ui.inputs.get(key).cloned()
+    }
+
+    fn ui_text_input(
+        &self,
+        p: &Palette,
+        key: &str,
+        height: f32,
+        mono: bool,
+    ) -> AnyElement {
+        let Some(entity) = self.ui_input(key) else {
+            return static_input(p, "", "", mono).into_any_element();
+        };
+        let mut box_el = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(height))
+            .px(px(10.))
+            .rounded(px(4.))
+            .bg(p.bg_canvas)
+            .border_1()
+            .border_color(p.border_default)
+            .overflow_hidden()
+            .text_size(px(13.))
+            .text_color(p.text_primary)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .child(input_widget(&entity)),
+            );
+        if mono {
+            box_el = box_el.font_family(mono_font());
+        }
+        box_el.into_any_element()
+    }
+
+    fn ui_collect_inputs_into_modal(&mut self, cx: &Context<Self>) {
+        let active_keys: HashSet<String> = self
+            .ui_input_specs()
+            .into_iter()
+            .map(|(key, _, _, _)| key)
+            .filter(|k| k.starts_with("modal.") || k.starts_with("group."))
+            .collect();
+        let keys: Vec<String> = self
+            .connections_ui
+            .inputs
+            .keys()
+            .filter(|k| active_keys.contains(*k))
+            .cloned()
+            .collect();
+        for key in keys {
+            let Some(entity) = self.connections_ui.inputs.get(&key) else {
+                continue;
+            };
+            let value = entity.read(cx).value().to_string();
+            if let Some(modal) = self.connections_ui.modal.as_mut() {
+                if let Some(field) = ui_modal_field_mut(modal, &key) {
+                    *field = value.clone();
+                }
+            }
+            if let Some(group) = self.connections_ui.group_modal.as_mut() {
+                match key.as_str() {
+                    "group.name" => group.name = value.clone(),
+                    "group.icon" => group.icon = value.clone(),
+                    "group.color" => group.color = value.clone(),
+                    _ => {}
+                }
+            }
         }
     }
 
-    fn ui_ssh_general_rows(
+    fn ui_suggest_modal_name(&self, modal: &UiModal) -> String {
+        match modal.kind {
+            UiKind::Ssh => {
+                let host = modal.host.trim();
+                if host.is_empty() {
+                    return "SSH".into();
+                }
+                let user = modal.username.trim();
+                let port = modal.port.trim();
+                match (user.is_empty(), port.is_empty(), port == "22") {
+                    (false, false, false) => format!("{user}@{host}:{port}"),
+                    (false, _, _) => format!("{user}@{host}"),
+                    (true, false, false) => format!("{host}:{port}"),
+                    _ => host.to_string(),
+                }
+            }
+            UiKind::Serial => {
+                let device = modal.device.trim();
+                if device.is_empty() {
+                    "Serial".into()
+                } else {
+                    device.to_string()
+                }
+            }
+            UiKind::Telnet => {
+                let host = modal.host.trim();
+                if host.is_empty() {
+                    "Telnet".into()
+                } else {
+                    host.to_string()
+                }
+            }
+            UiKind::Wsl => {
+                let distro = modal.wsl_distro.trim();
+                if distro.is_empty() {
+                    "WSL".into()
+                } else {
+                    format!("WSL / {distro}")
+                }
+            }
+            UiKind::Local => {
+                let program = if modal.local_argv_mode {
+                    modal.local_program.trim()
+                } else {
+                    modal.local_command.split_whitespace().next().unwrap_or("")
+                };
+                if program.is_empty() {
+                    "Local".into()
+                } else {
+                    program.to_string()
+                }
+            }
+        }
+    }
+
+    fn ui_modal_endpoint_hint(&self, modal: &UiModal) -> String {
+        match modal.kind {
+            UiKind::Ssh | UiKind::Telnet => modal.host.clone(),
+            UiKind::Serial => modal.device.clone(),
+            UiKind::Wsl => modal.wsl_distro.clone(),
+            UiKind::Local => {
+                if modal.local_argv_mode {
+                    modal.local_program.clone()
+                } else {
+                    modal.local_command.clone()
+                }
+            }
+        }
+    }
+
+    fn ui_modal_patches(
+        &self,
+        modal: &UiModal,
+    ) -> Result<Vec<FieldPatch>, String> {
+        let connection_kind = ui_kind_to_connection(modal.kind);
+        let prefix = if modal.defaults_mode {
+            match &modal.defaults_target {
+                DefaultsTarget::Global => format!("profiles.defaults.{}", modal.kind.id()),
+                DefaultsTarget::Group(id) => {
+                    format!("profiles.groups.{id}.defaults.{}", modal.kind.id())
+                }
+            }
+        } else {
+            String::new()
+        };
+        let path = |p: &str| -> String {
+            if prefix.is_empty() {
+                p.to_string()
+            } else {
+                format!("{prefix}.{p}")
+            }
+        };
+        let push_scalar = |out: &mut Vec<FieldPatch>, field: &str, value: &str| {
+            let field = path(field);
+            if value.trim().is_empty() {
+                out.push(FieldPatch::remove(field));
+            } else {
+                out.push(FieldPatch::scalar(field, value.trim()));
+            }
+        };
+        let push_number = |out: &mut Vec<FieldPatch>, field: &str, value: &str| {
+            let field = path(field);
+            if value.trim().is_empty() {
+                out.push(FieldPatch::remove(field));
+            } else {
+                out.push(FieldPatch::number(field, value.trim()));
+            }
+        };
+        let mut out = Vec::new();
+        if !modal.defaults_mode {
+            if modal.name.trim().is_empty() {
+                return Err(t("connections.error.name_required"));
+            }
+            out.push(FieldPatch::scalar("name", modal.name.trim()));
+            if modal.group.trim().is_empty() {
+                out.push(FieldPatch::remove("group"));
+            } else {
+                out.push(FieldPatch::scalar("group", modal.group.trim()));
+            }
+            if modal.icon.trim().is_empty() {
+                out.push(FieldPatch::remove("icon"));
+            } else if !crate::config_file_edit::is_valid_icon_name(modal.icon.trim()) {
+                return Err(t("connections.error.icon_invalid"));
+            } else {
+                out.push(FieldPatch::scalar("icon", modal.icon.trim()));
+            }
+            if modal.color.trim().is_empty() {
+                out.push(FieldPatch::remove("color"));
+            } else if !crate::config_file_edit::is_valid_hex_color(modal.color.trim()) {
+                return Err(t("connections.error.color_invalid"));
+            } else {
+                out.push(FieldPatch::scalar("color", modal.color.trim()));
+            }
+            out.push(FieldPatch::bool(
+                "disable_dynamic_title",
+                modal.disable_dynamic_title,
+            ));
+            out.push(FieldPatch::scalar(
+                "behavior_on_session_end",
+                ui_session_end_str(modal.session_end),
+            ));
+            if modal.connectable {
+                out.push(FieldPatch::bool(
+                    "clear_service_messages_on_connect",
+                    modal.clear_terminal,
+                ));
+            }
+        }
+        match modal.kind {
+            UiKind::Ssh => {
+                let host = modal.host.trim();
+                if host.is_empty() && !modal.defaults_mode {
+                    return Err(t("connections.error.host_required"));
+                }
+                push_scalar(&mut out, "connection.host", host);
+                if !modal.port.trim().is_empty() {
+                    let port: u16 = modal
+                        .port
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|p| *p > 0)
+                        .ok_or_else(|| t("connections.error.port_invalid"))?;
+                    push_number(&mut out, "connection.port", &port.to_string());
+                } else {
+                    push_number(&mut out, "connection.port", "");
+                }
+                push_scalar(&mut out, "connection.username", &modal.username);
+                // Auth: in defaults mode skip the untouched Auto default to avoid
+                // forcing every profile to auto; explicit choices are saved.
+                let auth_fields_touched = modal.auth != UiAuth::Auto
+                    || !modal.private_keys.is_empty()
+                    || !modal.password_secret.trim().is_empty();
+                if !modal.defaults_mode || auth_fields_touched {
+                    out.push(FieldPatch::scalar(
+                        path("connection.auth.method"),
+                        ui_auth_str(modal.auth),
+                    ));
+                    let keys: Vec<String> = modal
+                        .private_keys
+                        .iter()
+                        .map(|k| k.trim().to_string())
+                        .filter(|k| !k.is_empty())
+                        .collect();
+                    if modal.auth == UiAuth::Key && keys.is_empty() {
+                        return Err(t("connections.error.private_key_required"));
+                    }
+                    if keys.is_empty() {
+                        out.push(FieldPatch::remove(path(
+                            "connection.auth.private_key",
+                        )));
+                        out.push(FieldPatch::remove(path(
+                            "connection.auth.private_keys",
+                        )));
+                    } else {
+                        out.push(FieldPatch::remove(path(
+                            "connection.auth.private_key",
+                        )));
+                        out.push(FieldPatch::list(
+                            path("connection.auth.private_keys"),
+                            keys,
+                        ));
+                    }
+                    if modal.auth == UiAuth::Key
+                        && !modal.passphrase_secret.trim().is_empty()
+                    {
+                        out.push(FieldPatch::scalar(
+                            path("connection.auth.passphrase_secret"),
+                            modal.passphrase_secret.trim(),
+                        ));
+                    } else {
+                        out.push(FieldPatch::remove(path(
+                            "connection.auth.passphrase_secret",
+                        )));
+                    }
+                    let password_secret = modal.password_secret.trim();
+                    if modal.auth == UiAuth::Password && password_secret.is_empty() {
+                        return Err(t("connections.error.password_secret_required"));
+                    }
+                    if !password_secret.is_empty()
+                        && !crate::config_file_edit::is_valid_secret_ref(password_secret)
+                    {
+                        return Err(t("connections.error.secret_invalid"));
+                    }
+                    if password_secret.is_empty() {
+                        out.push(FieldPatch::remove(path(
+                            "connection.auth.password_secret",
+                        )));
+                    } else {
+                        out.push(FieldPatch::scalar(
+                            path("connection.auth.password_secret"),
+                            password_secret,
+                        ));
+                    }
+                }
+                if modal.connection_mode == UiConnMode::JumpHost {
+                    let jump = modal.jump_host_id.trim();
+                    if jump.is_empty() && !modal.defaults_mode {
+                        return Err(t("connections.error.host_required"));
+                    }
+                    if jump.is_empty() {
+                        out.push(FieldPatch::remove(path("connection.jump_hosts")));
+                    } else {
+                        let mut item = serde_yaml::Mapping::new();
+                        item.insert("id".into(), YamlValue::String(jump.to_string()));
+                        out.push(FieldPatch::yaml(
+                            path("connection.jump_hosts"),
+                            YamlValue::Sequence(vec![YamlValue::Mapping(item)]),
+                        ));
+                    }
+                } else {
+                    out.push(FieldPatch::remove(path("connection.jump_hosts")));
+                }
+                // Port forwards
+                let mut local = Vec::new();
+                let mut remote = Vec::new();
+                let mut dynamic = Vec::new();
+                for fwd in &modal.forwards {
+                    let host = fwd.host.trim();
+                    let port = fwd.port.trim();
+                    if host.is_empty() || port.is_empty() {
+                        return Err(t("connections.error.forward_invalid"));
+                    }
+                    port.parse::<u16>()
+                        .ok()
+                        .filter(|p| *p > 0)
+                        .ok_or_else(|| t("connections.error.forward_invalid"))?;
+                    let mut m = serde_yaml::Mapping::new();
+                    m.insert(
+                        "bind".into(),
+                        YamlValue::String(format_host_port(host, port)),
+                    );
+                    if !fwd.description.trim().is_empty() {
+                        m.insert(
+                            "description".into(),
+                            YamlValue::String(fwd.description.trim().to_string()),
+                        );
+                    }
+                    match fwd.kind {
+                        UiForwardType::Local | UiForwardType::Remote => {
+                            let th = fwd.target_host.trim();
+                            let tp = fwd.target_port.trim();
+                            if th.is_empty() || tp.is_empty() {
+                                return Err(t("connections.error.forward_invalid"));
+                            }
+                            tp.parse::<u16>()
+                                .ok()
+                                .filter(|p| *p > 0)
+                                .ok_or_else(|| t("connections.error.forward_invalid"))?;
+                            m.insert(
+                                "destination".into(),
+                                YamlValue::String(format_host_port(th, tp)),
+                            );
+                            if fwd.kind == UiForwardType::Local {
+                                local.push(YamlValue::Mapping(m));
+                            } else {
+                                remote.push(YamlValue::Mapping(m));
+                            }
+                        }
+                        UiForwardType::Dynamic => dynamic.push(YamlValue::Mapping(m)),
+                    }
+                }
+                if local.is_empty() && remote.is_empty() && dynamic.is_empty() {
+                    out.push(FieldPatch::remove(path("connection.forwards")));
+                } else {
+                    let mut fwds = serde_yaml::Mapping::new();
+                    if !local.is_empty() {
+                        fwds.insert("local".into(), YamlValue::Sequence(local));
+                    }
+                    if !remote.is_empty() {
+                        fwds.insert("remote".into(), YamlValue::Sequence(remote));
+                    }
+                    if !dynamic.is_empty() {
+                        fwds.insert("dynamic".into(), YamlValue::Sequence(dynamic));
+                    }
+                    out.push(FieldPatch::yaml(
+                        path("connection.forwards"),
+                        YamlValue::Mapping(fwds),
+                    ));
+                }
+                push_scalar(&mut out, "connection.term", &modal.term);
+                let interval_ms: Option<u64> = if modal.keepalive_interval.trim().is_empty() {
+                    None
+                } else {
+                    Some(
+                        modal
+                            .keepalive_interval
+                            .trim()
+                            .parse::<u64>()
+                            .ok()
+                            .filter(|v| *v > 0)
+                            .ok_or_else(|| t("connections.error.port_invalid"))?,
+                    )
+                };
+                let count: Option<u32> = if modal.keepalive_count.trim().is_empty() {
+                    None
+                } else {
+                    Some(
+                        modal
+                            .keepalive_count
+                            .trim()
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|v| *v > 0)
+                            .ok_or_else(|| t("connections.error.port_invalid"))?,
+                    )
+                };
+                if interval_ms.is_none() && count.is_none() {
+                    out.push(FieldPatch::remove(path("connection.keepalive")));
+                } else {
+                    if let Some(ms) = interval_ms {
+                        let seconds = ((ms + 999) / 1000).max(1);
+                        out.push(FieldPatch::number(
+                            path("connection.keepalive.interval_seconds"),
+                            seconds.to_string(),
+                        ));
+                    }
+                    if let Some(count) = count {
+                        out.push(FieldPatch::number(
+                            path("connection.keepalive.count"),
+                            count.to_string(),
+                        ));
+                    }
+                }
+                if modal.ready_timeout.trim().is_empty() {
+                    out.push(FieldPatch::remove(path("connection.connect_timeout_seconds")));
+                } else {
+                    let ms: u64 = modal
+                        .ready_timeout
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|v| *v > 0)
+                        .ok_or_else(|| t("connections.error.port_invalid"))?;
+                    let seconds = ((ms + 999) / 1000).max(1);
+                    out.push(FieldPatch::number(
+                        path("connection.connect_timeout_seconds"),
+                        seconds.to_string(),
+                    ));
+                }
+            }
+            UiKind::Serial => {
+                let device = modal.device.trim();
+                if device.is_empty() && !modal.defaults_mode {
+                    return Err(t("connections.error.device_required"));
+                }
+                push_scalar(&mut out, "connection.device", device);
+                let baud_raw = if modal.baud.trim().is_empty() {
+                    "115200"
+                } else {
+                    modal.baud.trim()
+                };
+                let baud: u32 = baud_raw
+                    .parse()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| t("connections.error.baud_invalid"))?;
+                out.push(FieldPatch::number(path("connection.baud_rate"), baud.to_string()));
+                push_number(&mut out, "connection.data_bits", &modal.data_bits);
+                push_scalar(&mut out, "connection.stop_bits", &modal.stop_bits);
+                let parity = ui_parity_str(modal.parity);
+                out.push(FieldPatch::scalar(path("connection.parity"), parity));
+                out.push(FieldPatch::scalar(
+                    path("connection.flow_control"),
+                    ui_flow_control_value(modal.rtscts, modal.xon),
+                ));
+                out.push(FieldPatch::bool(
+                    path("connection.slow_send"),
+                    modal.slow_feed,
+                ));
+            }
+            UiKind::Local => {
+                let (program, args) = if modal.local_argv_mode {
+                    (
+                        modal.local_program.trim().to_string(),
+                        modal
+                            .local_args
+                            .iter()
+                            .map(|a| a.trim().to_string())
+                            .filter(|a| !a.is_empty())
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    let tokens = split_command_line(modal.local_command.trim());
+                    if tokens.is_empty() {
+                        (String::new(), Vec::new())
+                    } else {
+                        (tokens[0].clone(), tokens[1..].to_vec())
+                    }
+                };
+                if program.is_empty() {
+                    if modal.local_preset.trim().is_empty() {
+                        out.push(FieldPatch::remove(path("connection.shell.program")));
+                        out.push(FieldPatch::remove(path("connection.shell.args")));
+                    } else if modal.defaults_mode {
+                        out.push(FieldPatch::scalar(
+                            path("connection.shell.preset"),
+                            modal.local_preset.trim(),
+                        ));
+                    }
+                    // Editing a preset-only profile without entering a command
+                    // keeps the existing shell.preset and args untouched.
+                } else {
+                    out.push(FieldPatch::scalar(path("connection.shell.program"), &program));
+                    out.push(FieldPatch::remove(path("connection.shell.preset")));
+                    if args.is_empty() {
+                        out.push(FieldPatch::remove(path("connection.shell.args")));
+                    } else {
+                        out.push(FieldPatch::list(path("connection.shell.args"), args));
+                    }
+                }
+                push_scalar(&mut out, "connection.cwd", &modal.cwd);
+                let env: BTreeMap<String, String> = modal
+                    .env
+                    .iter()
+                    .filter(|(k, _)| !k.trim().is_empty())
+                    .map(|(k, v)| (k.trim().to_string(), v.clone()))
+                    .collect();
+                if env.is_empty() {
+                    out.push(FieldPatch::remove(path("connection.env")));
+                } else {
+                    out.push(FieldPatch::map(
+                        path("connection.env"),
+                        env.into_iter().collect(),
+                    ));
+                }
+            }
+            UiKind::Telnet => {
+                let host = modal.host.trim();
+                if host.is_empty() && !modal.defaults_mode {
+                    return Err(t("connections.error.host_required"));
+                }
+                push_scalar(&mut out, "connection.host", host);
+                if !modal.port.trim().is_empty() {
+                    let port: u16 = modal
+                        .port
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|p| *p > 0)
+                        .ok_or_else(|| t("connections.error.port_invalid"))?;
+                    push_number(&mut out, "connection.port", &port.to_string());
+                } else {
+                    push_number(&mut out, "connection.port", "");
+                }
+            }
+            UiKind::Wsl => {
+                push_scalar(&mut out, "connection.distro", &modal.wsl_distro);
+                push_scalar(&mut out, "connection.username", &modal.wsl_user);
+                push_scalar(&mut out, "connection.shell.preset", &modal.wsl_shell);
+                push_scalar(&mut out, "connection.shell.program", &modal.wsl_program);
+                let args = split_command_line(modal.wsl_args.trim());
+                if args.is_empty() {
+                    out.push(FieldPatch::remove(path("connection.shell.args")));
+                } else {
+                    out.push(FieldPatch::list(path("connection.shell.args"), args));
+                }
+                push_scalar(&mut out, "connection.cwd", &modal.cwd);
+                let env: BTreeMap<String, String> = modal
+                    .env
+                    .iter()
+                    .filter(|(k, _)| !k.trim().is_empty())
+                    .map(|(k, v)| (k.trim().to_string(), v.clone()))
+                    .collect();
+                if env.is_empty() {
+                    out.push(FieldPatch::remove(path("connection.env")));
+                } else {
+                    out.push(FieldPatch::map(
+                        path("connection.env"),
+                        env.into_iter().collect(),
+                    ));
+                }
+            }
+        }
+        let _ = connection_kind;
+        Ok(out)
+    }
+
+    fn ui_save_modal(&mut self, cx: &mut Context<Self>) {
+        if self.connections_ui.modal.as_ref().is_none_or(|m| m.busy) {
+            return;
+        }
+        self.ui_collect_inputs_into_modal(cx);
+        let Some(mut modal) = self.connections_ui.modal.clone() else {
+            return;
+        };
+        if modal.defaults_mode {
+            let patches = match self.ui_modal_patches(&modal) {
+                Ok(p) => p,
+                Err(message) => {
+                    if let Some(m) = self.connections_ui.modal.as_mut() {
+                        m.error = Some(message);
+                    }
+                    cx.notify();
+                    return;
+                }
+            };
+            self.connections_ui.modal = None;
+            self.connections_ui.dropdown = None;
+            self.ui_patch_global(cx, patches, true);
+            cx.notify();
+            return;
+        }
+        if modal.name.trim().is_empty() {
+            if modal.is_new {
+                modal.name = self.ui_suggest_modal_name(&modal);
+            }
+            if modal.name.trim().is_empty() {
+                if let Some(m) = self.connections_ui.modal.as_mut() {
+                    m.error = Some(t("connections.error.name_required"));
+                }
+                cx.notify();
+                return;
+            }
+        }
+        let patches = match self.ui_modal_patches(&modal) {
+            Ok(p) => p,
+            Err(message) => {
+                if let Some(m) = self.connections_ui.modal.as_mut() {
+                    m.error = Some(message);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let offline = !matches!(
+            self.connection,
+            crate::ipc_client::ConnectionStatus::Online { .. }
+        );
+        if offline {
+            if let Some(m) = self.connections_ui.modal.as_mut() {
+                m.error = Some(t("connections.error.core_offline"));
+            }
+            cx.notify();
+            return;
+        }
+        if modal.is_new {
+            let existing: HashSet<String> = self
+                .profile_summaries
+                .iter()
+                .map(|p| p.id.clone())
+                .collect();
+            let id = if validate_profile_id_full(modal.profile_id.trim()) {
+                modal.profile_id.trim().to_string()
+            } else {
+                suggest_connection_id(
+                    ui_kind_to_connection(modal.kind),
+                    modal.name.trim(),
+                    self.ui_modal_endpoint_hint(&modal).as_str(),
+                    &existing,
+                )
+            };
+            if existing.contains(&id) {
+                if let Some(m) = self.connections_ui.modal.as_mut() {
+                    m.error = Some(t("connections.error.already_exists"));
+                }
+                cx.notify();
+                return;
+            }
+            let mut content = if modal.original_content.trim().is_empty() {
+                crate::profile_templates::new_connection_template(
+                    &id,
+                    ui_kind_to_connection(modal.kind).as_str(),
+                )
+            } else {
+                replace_top_level_id(&modal.original_content, &id)
+                    .unwrap_or_else(|| modal.original_content.clone())
+            };
+            content = patch_yaml_fields(&content, &patches);
+            if let Some(m) = self.connections_ui.modal.as_mut() {
+                m.profile_id = id.clone();
+                m.busy = true;
+                m.error = None;
+            }
+            let rid = self.ipc.profile_create(&id, &content);
+            self.track(rid, Pending::ConnectionsCreate { id, duplicate: false });
+            cx.notify();
+        } else {
+            let content = patch_yaml_fields(&modal.original_content, &patches);
+            if content == modal.original_content {
+                self.connections_ui.modal = None;
+                self.connections_ui.dropdown = None;
+                cx.notify();
+                return;
+            }
+            let id = modal.profile_id.clone();
+            if let Some(m) = self.connections_ui.modal.as_mut() {
+                m.busy = true;
+                m.error = None;
+            }
+            let rid = self.ipc.profile_save(&id, modal.revision, &content);
+            self.track(rid, Pending::ConnectionsSave { id });
+            cx.notify();
+        }
+    }
+
+    pub(super) fn on_connections_ui_saved(&mut self, id: String, created: bool, cx: &mut Context<Self>) {
+        self.connections_ui.modal = None;
+        self.connections_ui.dropdown = None;
+        self.connections_ui.inputs.remove("modal.password");
+        let rid = self.ipc.profile_list();
+        self.track(rid, Pending::Profiles);
+        let rid = self.ipc.profile_read(&id);
+        self.track(rid, Pending::ProfileMeta { id: id.clone() });
+        let rid = self.ipc.profile_validate(&id);
+        self.track(rid, Pending::ConnectionsValidate { id: id.clone() });
+        if created {
+            self.notice_success(t_args("connections.created", &[("id", id)]), cx);
+        } else {
+            self.notice_success(t_args("connections.saved", &[("id", id)]), cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_saved_duplicate(&mut self, id: String, cx: &mut Context<Self>) {
+        self.connections_ui.modal = None;
+        self.connections_ui.dropdown = None;
+        self.connections_ui.inputs.remove("modal.password");
+        let rid = self.ipc.profile_list();
+        self.track(rid, Pending::Profiles);
+        let rid = self.ipc.profile_read(&id);
+        self.track(rid, Pending::ProfileMeta { id: id.clone() });
+        self.notice_success(t_args("connections.copied", &[("id", id)]), cx);
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_save_error(&mut self, code: &str, message: &str, cx: &mut Context<Self>) {
+        let text = match code {
+            "already_exists" => t("connections.error.already_exists"),
+            "revision_conflict" => t("connections.error.revision_conflict"),
+            "builtin_read_only" => t("connections.error.read_only"),
+            _ => t_args(
+                "connections.error.save_failed_code",
+                &[("code", code.to_string()), ("message", message.to_string())],
+            ),
+        };
+        if let Some(modal) = self.connections_ui.modal.as_mut() {
+            modal.busy = false;
+            modal.error = Some(text);
+        } else {
+            self.notice_error(text, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_delete_error(&mut self, code: &str, message: &str, cx: &mut Context<Self>) {
+        if code == "builtin_read_only" {
+            self.notice_warning(t("connections.error.read_only"), cx);
+        } else {
+            self.notice_error(
+                t_args("connections.error.delete_failed", &[("message", message.to_string())]),
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn on_connections_ui_deleted(&mut self, id: String, cx: &mut Context<Self>) {
+        let rid = self.ipc.profile_list();
+        self.track(rid, Pending::Profiles);
+        self.recent_profiles.retain(|p| p != &id);
+        let ui = self.ui_global_profiles_ui();
+        if ui.blacklist.iter().any(|p| p == &id) {
+            let remaining: Vec<String> = ui
+                .blacklist
+                .into_iter()
+                .filter(|p| p != &id)
+                .collect();
+            self.ui_patch_global(
+                cx,
+                vec![FieldPatch::list("profiles.blacklist", remaining)],
+                true,
+            );
+        }
+        self.rebuild_picker_items();
+        self.notice_success(t_args("connections.deleted", &[("id", id)]), cx);
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_group_move_document(
+        &mut self,
+        id: String,
+        doc: dotterm_protocol::ProfileDocument,
+        cx: &mut Context<Self>,
+    ) {
+        let content = patch_yaml_fields(&doc.content, &[FieldPatch::remove("group")]);
+        if content == doc.content {
+            return;
+        }
+        if matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_save(&id, doc.revision, &content);
+            self.track(rid, Pending::ConnectionsGroupMoveSave { id });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_group_move_saved(&mut self, _id: String, cx: &mut Context<Self>) {
+        let rid = self.ipc.profile_list();
+        self.track(rid, Pending::Profiles);
+        cx.notify();
+    }
+
+    fn ui_modal_sync_after_row_change(&mut self) {
+        self.connections_ui.sync_inputs = true;
+    }
+
+    fn ui_add_forward(&mut self, cx: &mut Context<Self>) {
+        self.ui_collect_inputs_into_modal(cx);
+        let Some(modal) = self.connections_ui.modal.as_mut() else {
+            return;
+        };
+        let kind = modal.new_forward_type;
+        let draft = modal.new_forward.clone();
+        if draft.host.trim().is_empty() || draft.port.trim().is_empty() {
+            modal.error = Some(t("connections.error.forward_invalid"));
+            return;
+        }
+        if draft.port.trim().parse::<u16>().ok().filter(|p| *p > 0).is_none() {
+            modal.error = Some(t("connections.error.forward_invalid"));
+            return;
+        }
+        if kind != UiForwardType::Dynamic
+            && (draft.target_host.trim().is_empty()
+                || draft.target_port.trim().is_empty()
+                || draft
+                    .target_port
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|p| *p > 0)
+                    .is_none())
+        {
+            modal.error = Some(t("connections.error.forward_invalid"));
+            return;
+        }
+        modal.forwards.push(UiForward {
+            kind,
+            host: draft.host.trim().to_string(),
+            port: draft.port.trim().to_string(),
+            target_host: draft.target_host.trim().to_string(),
+            target_port: draft.target_port.trim().to_string(),
+            description: draft.description.trim().to_string(),
+        });
+        modal.new_forward = NewForwardDraft {
+            kind,
+            ..NewForwardDraft::default()
+        };
+        modal.error = None;
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    fn ui_open_password_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(modal) = self.connections_ui.modal.as_mut() {
+            modal.password_editor_open = true;
+            modal.error = None;
+        }
+        cx.notify();
+    }
+
+    fn ui_set_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self
+            .connections_ui
+            .inputs
+            .get("modal.password")
+            .map(|e| e.read(cx).value().to_string())
+            .unwrap_or_default();
+        let Some(current) = self.connections_ui.modal.clone() else {
+            return;
+        };
+        if value.is_empty() {
+            if let Some(m) = self.connections_ui.modal.as_mut() {
+                m.error = Some(t("connection.password_required"));
+            }
+            cx.notify();
+            return;
+        }
+        let id = if !current.profile_id.trim().is_empty() {
+            current.profile_id.trim().to_string()
+        } else {
+            let existing: HashSet<String> = self
+                .profile_summaries
+                .iter()
+                .map(|p| p.id.clone())
+                .collect();
+            suggest_connection_id(
+                ui_kind_to_connection(current.kind),
+                current.name.trim(),
+                &self.ui_modal_endpoint_hint(&current),
+                &existing,
+            )
+        };
+        let secret_ref = if current.password_secret.trim().is_empty() {
+            secret_ref_for(&id, "password")
+        } else {
+            current.password_secret.trim().to_string()
+        };
+        let result = dotterm_secrets::SecretResolver::default().set(&secret_ref, &value);
+        if let Some(entity) = self.connections_ui.inputs.get("modal.password") {
+            entity.update(cx, |state, cx| state.set_value(String::new(), window, cx));
+        }
+        self.connections_ui.inputs.remove("modal.password");
+        if let Some(modal) = self.connections_ui.modal.as_mut() {
+            modal.password_editor_open = false;
+            match result {
+                Ok(()) => {
+                    if modal.profile_id.trim().is_empty() {
+                        // Pin the generated id so the saved Profile and the
+                        // keychain reference stay aligned.
+                        modal.profile_id = id;
+                    }
+                    modal.password_secret = secret_ref;
+                    modal.has_saved_password = true;
+                    modal.error = None;
+                }
+                Err(e) => {
+                    modal.error = Some(format!("{}: {}", t("connection.password_store_failed"), e));
+                }
+            }
+        }
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    fn ui_forget_password(&mut self, cx: &mut Context<Self>) {
+        let Some(modal) = self.connections_ui.modal.as_mut() else {
+            return;
+        };
+        let secret_ref = modal.password_secret.trim().to_string();
+        if !secret_ref.is_empty() {
+            let _ = dotterm_secrets::SecretResolver::default().delete(&secret_ref);
+        }
+        modal.has_saved_password = false;
+        modal.password_editor_open = false;
+        modal.password_secret.clear();
+        modal.error = None;
+        self.connections_ui.inputs.remove("modal.password");
+        self.connections_ui.sync_inputs = true;
+        cx.notify();
+    }
+
+    pub(super) fn on_connections_ui_request_error(
+        &mut self,
+        pending: Pending,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(modal) = self.connections_ui.modal.as_mut() {
+            modal.busy = false;
+            if !message.is_empty() {
+                modal.error = Some(message.clone());
+            }
+        }
+        if !message.is_empty() {
+            self.notice_error(message, cx);
+        }
+        match pending {
+            Pending::ConnectionsDelete { .. } => {
+                let rid = self.ipc.profile_list();
+                self.track(rid, Pending::Profiles);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn ui_picker_entries(&self) -> Vec<UiPickerEntry> {
+        let mut out = Vec::new();
+        for (kind, key, icon, badge) in [
+            (UiKind::Ssh, "connections_ui.tpl_ssh", ShellIconKind::Ssh, Some(UiBadge::Ssh)),
+            (
+                UiKind::Telnet,
+                "connections_ui.tpl_telnet",
+                ShellIconKind::Telnet,
+                Some(UiBadge::Telnet),
+            ),
+            (
+                UiKind::Serial,
+                "connections_ui.tpl_serial",
+                ShellIconKind::Serial,
+                Some(UiBadge::Serial),
+            ),
+            (
+                UiKind::Telnet,
+                "connections_ui.tpl_raw",
+                ShellIconKind::Telnet,
+                Some(UiBadge::Telnet),
+            ),
+        ] {
+            out.push(UiPickerEntry {
+                section: PickerSection::Template,
+                template_kind: Some(kind),
+                profile_id: None,
+                title: t(key),
+                description: String::new(),
+                icon,
+                badge,
+            });
+        }
+        let global = self.ui_global_profiles_ui();
+        let groups = self.ui_groups_map();
+        for summary in &self.profile_summaries {
+            if global.blacklist.iter().any(|id| id == &summary.id) {
+                continue;
+            }
+            let meta = self.profile_meta.get(&summary.id);
+            let kind = connection_kind_from_meta(meta);
+            let origin = profile_origin(
+                &summary.id,
+                summary.auto,
+                meta.and_then(|m| m.path.as_deref()),
+            );
+            let badge = match kind {
+                Some(ConnectionKind::Ssh) => Some(UiBadge::Ssh),
+                Some(ConnectionKind::Serial) => Some(UiBadge::Serial),
+                Some(ConnectionKind::Telnet) => Some(UiBadge::Telnet),
+                _ => None,
+            };
+            let badge_str = match badge {
+                Some(UiBadge::Ssh) => "SSH",
+                Some(UiBadge::Serial) => "SERIAL",
+                Some(UiBadge::Telnet) => "TELNET",
+                None => "",
+            };
+            let icon = kind_for(&summary.id, &summary.name, badge_str, meta, None);
+            let mut title = summary.name.clone();
+            if let Some(group_id) = meta.and_then(|m| m.group.as_deref()) {
+                if let Some(group) = groups.get(group_id) {
+                    title = format!("{} / {}", group.name, summary.name);
+                }
+            } else if origin == ConnectionOrigin::AutoSsh {
+                title = format!(
+                    "{} / {}",
+                    t("connections_ui.group_ssh_config"),
+                    summary.name
+                );
+            }
+            let description = describe_connection(meta, kind, &summary.id);
+            let description = if description.is_empty() {
+                meta.and_then(|m| m.description.clone()).unwrap_or_default()
+            } else {
+                description
+            };
+            out.push(UiPickerEntry {
+                section: PickerSection::Existing,
+                template_kind: None,
+                profile_id: Some(summary.id.clone()),
+                title,
+                description,
+                icon,
+                badge,
+            });
+        }
+        out
+    }
+
+    fn ui_picker_filtered_entries(&self) -> Vec<UiPickerEntry> {
+        let query = self.connections_ui.picker_query.trim().to_ascii_lowercase();
+        self.ui_picker_entries()
+            .into_iter()
+            .filter(|entry| {
+                query.is_empty()
+                    || entry.title.to_ascii_lowercase().contains(&query)
+                    || entry.description.to_ascii_lowercase().contains(&query)
+            })
+            .collect()
+    }
+
+    fn ui_picker_confirm(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let entries = self.ui_picker_filtered_entries();
+        let Some(entry) = entries.get(idx) else {
+            return;
+        };
+        let entry = entry.clone();
+        self.connections_ui.picker_open = false;
+        self.connections_ui.picker_selected = 0;
+        match entry.section {
+            PickerSection::Template => {
+                if let Some(kind) = entry.template_kind {
+                    self.ui_open_template(kind, cx);
+                }
+            }
+            PickerSection::Existing => {
+                if let Some(id) = entry.profile_id {
+                    self.ui_open_duplicate_profile(&id, cx);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickerSection {
+    Template,
+    Existing,
+}
+
+#[derive(Clone)]
+struct UiPickerEntry {
+    section: PickerSection,
+    template_kind: Option<UiKind>,
+    profile_id: Option<String>,
+    title: String,
+    description: String,
+    icon: ShellIconKind,
+    badge: Option<UiBadge>,
+}
+
+// ---------------------------------------------------------------------------
+// Real page rendering
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct UiProfileRender {
+    id: String,
+    name: String,
+    description: String,
+    icon: ShellIconKind,
+    badge: Option<UiBadge>,
+    read_only: bool,
+    hidden: bool,
+    error_count: usize,
+    warning_count: usize,
+}
+
+#[derive(Clone)]
+struct UiGroupRender {
+    id: String,
+    name: String,
+    editable: bool,
+    depth: f32,
+    icon: String,
+    color: String,
+    profiles: Vec<UiProfileRender>,
+}
+
+fn push_fixed_group(
+    id: &str,
+    buckets: &mut HashMap<String, Vec<UiProfileRender>>,
+    query: &str,
+    out: &mut Vec<UiGroupRender>,
+) {
+    let profiles = buckets.remove(id).unwrap_or_default();
+    if !query.is_empty() && profiles.is_empty() {
+        return;
+    }
+    let name = match id {
+        "ungrouped" => t("connections.group_ungrouped"),
+        "sshconfig" => t("connections_ui.group_ssh_config"),
+        _ => t("connections_ui.group_builtin"),
+    };
+    out.push(UiGroupRender {
+        id: id.to_string(),
+        name,
+        editable: false,
+        depth: 0.0,
+        icon: "far fa-folder".to_string(),
+        color: String::new(),
+        profiles,
+    });
+}
+
+impl GuiApp {
+    fn ui_build_group_renders(&self) -> Vec<UiGroupRender> {
+        let global = self.ui_global_profiles_ui();
+        let groups = self.ui_groups_map();
+        let query = self.connections_ui.filter.trim().to_ascii_lowercase();
+        let blacklist: HashSet<String> = global.blacklist.into_iter().collect();
+        let mut buckets: HashMap<String, Vec<UiProfileRender>> = HashMap::new();
+        for summary in &self.profile_summaries {
+            let meta = self.profile_meta.get(&summary.id);
+            let kind = connection_kind_from_meta(meta);
+            let origin = profile_origin(
+                &summary.id,
+                summary.auto,
+                meta.and_then(|m| m.path.as_deref()),
+            );
+            let mut description = describe_connection(meta, kind, &summary.id);
+            if description.is_empty() {
+                description = meta.and_then(|m| m.description.clone()).unwrap_or_default();
+            }
+            let badge = match kind {
+                Some(ConnectionKind::Ssh) => Some(UiBadge::Ssh),
+                Some(ConnectionKind::Serial) => Some(UiBadge::Serial),
+                Some(ConnectionKind::Telnet) => Some(UiBadge::Telnet),
+                _ => None,
+            };
+            let badge_str = match badge {
+                Some(UiBadge::Ssh) => "SSH",
+                Some(UiBadge::Serial) => "SERIAL",
+                Some(UiBadge::Telnet) => "TELNET",
+                None => "",
+            };
+            let icon = kind_for(&summary.id, &summary.name, badge_str, meta, None);
+            if !query.is_empty() {
+                let mut haystack =
+                    format!("{} {} {}", summary.name, description, summary.id).to_ascii_lowercase();
+                if let Some(kind) = kind {
+                    haystack.push(' ');
+                    haystack.push_str(kind.as_str());
+                    for kw in kind.filter_keywords() {
+                        haystack.push(' ');
+                        haystack.push_str(kw);
+                    }
+                }
+                if !haystack.contains(&query) {
+                    continue;
+                }
+            }
+            let group_id = if origin == ConnectionOrigin::User {
+                meta.and_then(|m| m.group.as_deref())
+                    .filter(|g| groups.contains_key(*g))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "ungrouped".to_string())
+            } else if origin == ConnectionOrigin::AutoSsh {
+                "sshconfig".to_string()
+            } else {
+                "builtin".to_string()
+            };
+            buckets.entry(group_id).or_default().push(UiProfileRender {
+                id: summary.id.clone(),
+                name: summary.name.clone(),
+                description,
+                icon,
+                badge,
+                read_only: origin != ConnectionOrigin::User,
+                hidden: blacklist.contains(&summary.id),
+                error_count: summary.diagnostic_error_count,
+                warning_count: summary.diagnostic_warning_count,
+            });
+        }
+        for list in buckets.values_mut() {
+            list.sort_by(|a, b| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+        let mut out = Vec::new();
+        push_fixed_group("ungrouped", &mut buckets, &query, &mut out);
+        // User groups: roots sorted by name, children recursively after profiles.
+        let mut roots: Vec<&UiGroupDef> = groups
+            .values()
+            .filter(|g| g.parent.trim().is_empty() || !groups.contains_key(g.parent.trim()))
+            .collect();
+        roots.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        let mut visited: HashSet<String> = HashSet::new();
+        fn push_group(
+            group: &UiGroupDef,
+            depth: f32,
+            groups: &BTreeMap<String, UiGroupDef>,
+            buckets: &mut HashMap<String, Vec<UiProfileRender>>,
+            query: &str,
+            visited: &mut HashSet<String>,
+            out: &mut Vec<UiGroupRender>,
+        ) {
+            if !visited.insert(group.id.clone()) || depth > 8.0 {
+                return;
+            }
+            let profiles = buckets.remove(&group.id).unwrap_or_default();
+            let mut children: Vec<&UiGroupDef> = groups
+                .values()
+                .filter(|g| g.parent.trim() == group.id)
+                .collect();
+            children.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+            let has_visible = !query.is_empty() && !profiles.is_empty();
+            let _ = has_visible;
+            if !query.is_empty() && profiles.is_empty() && children.is_empty() {
+                return;
+            }
+            out.push(UiGroupRender {
+                id: group.id.clone(),
+                name: group.name.clone(),
+                editable: true,
+                depth,
+                icon: if group.icon.trim().is_empty() {
+                    "far fa-folder".to_string()
+                } else {
+                    group.icon.clone()
+                },
+                color: group.color.clone(),
+                profiles,
+            });
+            for child in children {
+                push_group(child, depth + 1.0, groups, buckets, query, visited, out);
+            }
+        }
+        for root in roots {
+            push_group(
+                root,
+                0.0,
+                &groups,
+                &mut buckets,
+                &query,
+                &mut visited,
+                &mut out,
+            );
+        }
+        push_fixed_group("sshconfig", &mut buckets, &query, &mut out);
+        push_fixed_group("builtin", &mut buckets, &query, &mut out);
+        out
+    }
+
+    fn render_ui_configs_tab_real(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let default_id = self
+            .settings
+            .layout
+            .default_profile
+            .clone()
+            .or_else(|| self.resolve_default_profile());
+        let default_name = default_id
+            .as_deref()
+            .and_then(|id| {
+                self.profile_summaries
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map(|s| s.name.clone())
+            })
+            .unwrap_or_else(|| t("connections_ui.default_profile_unset"));
+        let default_trigger = select_box(p, &default_name, 195., 36.);
+        let default_anchor = anchor_wrap(
+            default_trigger.into_any_element(),
+            Some(195.),
+            self.connections_ui.anchors.clone(),
+            DropdownKind::DefaultProfile,
+        );
+        let default_row = div()
+            .flex()
+            .items_center()
+            .gap(px(20.))
+            .w_full()
+            .h(px(36.))
+            .mb(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(t("connections_ui.default_profile"))),
+            )
+            .child(
+                div()
+                    .id("connections-default-profile")
+                    .w(px(195.))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.connections_ui.new_menu_open = false;
+                        this.connections_ui.dropdown =
+                            if this.connections_ui.dropdown == Some(DropdownKind::DefaultProfile) {
+                                None
+                            } else {
+                                Some(DropdownKind::DefaultProfile)
+                            };
+                        cx.notify();
+                    }))
+                    .child(default_anchor),
+            );
+
+        let filter_entity = self.ui_input("page.filter");
+        let search = div()
+            .id("connections-filter-box")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(36.))
+            .px(px(10.))
+            .rounded(px(4.))
+            .bg(p.bg_canvas)
+            .border_1()
+            .border_color(p.border_default)
+            .child(icon("search", 15.0, p.text_secondary))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .text_size(px(14.))
+                    .text_color(p.text_primary)
+                    .children(filter_entity.map(|e| input_widget(&e))),
+            );
+
+        let new_bounds = self.connections_ui.new_button_bounds.clone();
+        let open_new_menu = self.connections_ui.new_menu_open;
+        let new_button = div()
+            .id("connections-new")
+            .role(Role::Button)
+            .aria_label(t("connections_ui.new"))
+            .aria_expanded(open_new_menu)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .h(px(36.))
+            .px(px(12.))
+            .rounded(px(6.))
+            .bg(p.accent)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.92))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.connections_ui.dropdown = None;
+                this.connections_ui.new_menu_open = !this.connections_ui.new_menu_open;
+                cx.notify();
+            }))
+            .child(icon("plus", 13.0, p.text_inverse))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_inverse)
+                    .child(SharedString::from(t("connections_ui.new"))),
+            )
+            .child(icon("caret-down", 10.0, p.text_inverse));
+        let new_wrap = div()
+            .flex_shrink_0()
+            .child(new_button)
+            .on_children_prepainted(move |bounds, _window, _cx| {
+                if let Some(b) = bounds.first() {
+                    *new_bounds.borrow_mut() = Some(*b);
+                }
+            });
+
+        let filter_row = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .w_full()
+            .mb(px(12.))
+            .child(search)
+            .child(new_wrap);
+
+        let groups = self.ui_build_group_renders();
+        let mut list_children: Vec<AnyElement> = Vec::new();
+        for group in groups {
+            list_children.push(self.render_ui_group_header_real(&group, p, cx));
+            if self.connections_ui.collapsed.contains(&group.id) {
+                continue;
+            }
+            for profile in &group.profiles {
+                list_children.push(self.render_ui_profile_row_real(
+                    profile,
+                    group.depth,
+                    p,
+                    cx,
+                ));
+            }
+        }
+        let list = if list_children.is_empty() {
+            div()
+                .id("connections-list")
+                .flex()
+                .flex_1()
+                .min_h(px(160.))
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .rounded(px(8.))
+                .bg(p.bg_surface)
+                .border_1()
+                .border_color(p.border_subtle)
+                .child(icon("terminal", 26.0, p.text_muted))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.text_muted)
+                        .child(SharedString::from(if self.connections_ui.filter.trim().is_empty() {
+                            t("connections.empty")
+                        } else {
+                            t("connections.no_matching")
+                        })),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("connections-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .rounded(px(8.))
+                .bg(p.bg_surface)
+                .border_1()
+                .border_color(p.border_subtle)
+                .overflow_y_scroll()
+                .py(px(6.))
+                .children(list_children)
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(default_row)
+            .child(filter_row)
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_ui_group_header_real(
+        &mut self,
+        group: &UiGroupRender,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let collapsed = self.connections_ui.collapsed.contains(&group.id);
+        let group_name = group.name.clone();
+        let group_id = group.id.clone();
+        let indent = 12.0 + group.depth * 18.0;
+        let mut row = div()
+            .id(SharedString::from(format!("conn-ui-group-{}", group.id)))
+            .group("conn-group-hover")
+            .role(Role::Button)
+            .aria_label(group.name.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .w_full()
+            .h(px(LIST_GROUP_H))
+            .pl(px(indent))
+            .pr(px(10.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.bg_hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                if !this.connections_ui.collapsed.remove(&group_id) {
+                    this.connections_ui.collapsed.insert(group_id.clone());
+                }
+                cx.notify();
+            }))
+            .child(icon(
+                if collapsed { "folder" } else { "folder-open" },
+                15.0,
+                p.text_muted,
+            ))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .line_height(px(18.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(group.name.clone())),
+            )
+            .child(div().flex_1());
+        if group.editable {
+            let edit_id = group.id.clone();
+            row = row.child(tip(
+                div()
+                    .id(SharedString::from(format!("conn-edit-group-{}", group.id)))
+                    .role(Role::Button)
+                    .aria_label(t("connections.edit"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(28.))
+                    .h(px(28.))
+                    .rounded(px(4.))
+                    .opacity(0.)
+                    .group_hover("conn-group-hover", |s| s.opacity(1.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.bg_active))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.ui_open_group_modal(Some(edit_id.clone()), cx);
+                    }))
+                    .child(icon("pencil", 14.0, p.text_secondary)),
+                t("connections.edit"),
+                p,
+            ));
+            let del_id = group.id.clone();
+            let del_name = group_name.clone();
+            row = row.child(tip(
+                div()
+                    .id(SharedString::from(format!("conn-del-group-{}", group.id)))
+                    .role(Role::Button)
+                    .aria_label(t("connections_ui.delete"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(28.))
+                    .h(px(28.))
+                    .rounded(px(4.))
+                    .opacity(0.)
+                    .group_hover("conn-group-hover", |s| s.opacity(1.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.bg_active))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        let groups = this.ui_groups_map();
+                        let mut target_ids: HashSet<String> = HashSet::new();
+                        target_ids.insert(del_id.clone());
+                        loop {
+                            let before = target_ids.len();
+                            for g in groups.values() {
+                                if target_ids.contains(g.parent.trim()) {
+                                    target_ids.insert(g.id.clone());
+                                }
+                            }
+                            if target_ids.len() == before {
+                                break;
+                            }
+                        }
+                        let profile_ids: Vec<String> = this
+                            .ui_build_group_renders()
+                            .into_iter()
+                            .filter(|g| target_ids.contains(&g.id))
+                            .flat_map(|g| g.profiles.into_iter().map(|p| p.id))
+                            .collect();
+                        this.connections_ui.delete_group = Some(UiDeleteGroup {
+                            id: del_id.clone(),
+                            name: del_name.clone(),
+                            has_profiles: !profile_ids.is_empty(),
+                            profile_ids,
+                        });
+                        cx.notify();
+                    }))
+                    .child(icon("trash", 14.0, p.text_secondary)),
+                t("connections_ui.delete"),
+                p,
+            ));
+        }
+        row.into_any_element()
+    }
+
+    fn render_ui_profile_row_real(
+        &mut self,
+        profile: &UiProfileRender,
+        depth: f32,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.theme.clone();
+        let name = profile.name.clone();
+        let id = profile.id.clone();
+        let mut row = div()
+            .id(SharedString::from(format!("conn-row-{}", profile.id)))
+            .group("conn-row")
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .w_full()
+            .h(px(LIST_ROW_H))
+            .flex_shrink_0()
+            .pl(px(30.0 + depth * 18.0))
+            .pr(px(10.))
+            .rounded(px(4.))
+            .opacity(if profile.hidden { 0.55 } else { 1.0 })
+            .hover(|s| s.bg(p.bg_hover));
+        if !profile.read_only {
+            let edit_id = id.clone();
+            row = row.cursor_pointer().on_click(cx.listener(
+                move |this, _: &ClickEvent, _window, cx| {
+                    this.ui_open_edit_profile(&edit_id.clone(), cx);
+                },
+            ));
+        }
+        row = row
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(20.))
+                    .h(px(20.))
+                    .flex_shrink_0()
+                    .child(shell_badge(profile.icon, 20.0, Some(&theme), None, None)),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(180.))
+                    .truncate()
+                    .text_size(px(14.))
+                    .line_height(px(18.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(name.clone())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(profile.description.clone())),
+            );
+        let mut actions = div().flex().items_center().gap(px(2.)).flex_shrink_0();
+        let play_id = id.clone();
+        actions = actions.child(tip(
+            div()
+                .id(SharedString::from(format!("conn-play-{}", profile.id)))
+                .role(Role::Button)
+                .aria_label(t("connections_ui.launch"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(28.))
+                .h(px(28.))
+                .rounded(px(4.))
+                .opacity(0.)
+                .group_hover("conn-row", |s| s.opacity(1.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.bg_active))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.open_session_for_profile(&play_id.clone(), cx);
+                }))
+                .child(icon("play", 13.0, p.text_secondary)),
+            t("connections_ui.launch"),
+            p,
+        ));
+        let dup_id = id.clone();
+        actions = actions.child(tip(
+            div()
+                .id(SharedString::from(format!("conn-dup-{}", profile.id)))
+                .role(Role::Button)
+                .aria_label(t("connections_ui.duplicate"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(28.))
+                .h(px(28.))
+                .rounded(px(4.))
+                .opacity(0.)
+                .group_hover("conn-row", |s| s.opacity(1.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.bg_active))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.ui_open_duplicate_profile(&dup_id.clone(), cx);
+                }))
+                .child(icon("copy", 13.0, p.text_secondary)),
+            t("connections_ui.duplicate"),
+            p,
+        ));
+        let eye_id = id.clone();
+        let eye_label = if profile.hidden {
+            t("connections_ui.show")
+        } else {
+            t("connections_ui.hide")
+        };
+        actions = actions.child(tip(
+            div()
+                .id(SharedString::from(format!("conn-eye-{}", profile.id)))
+                .role(Role::Button)
+                .aria_label(eye_label.clone())
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(28.))
+                .h(px(28.))
+                .rounded(px(4.))
+                .opacity(0.)
+                .group_hover("conn-row", |s| s.opacity(1.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.bg_active))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.ui_toggle_blacklist(&eye_id.clone(), cx);
+                }))
+                .child(icon(
+                    if profile.hidden { "eye" } else { "eye-slash" },
+                    14.0,
+                    p.text_secondary,
+                )),
+            eye_label,
+            p,
+        ));
+        if !profile.read_only {
+            let del_id = id.clone();
+            let del_name = name.clone();
+            actions = actions.child(tip(
+                div()
+                    .id(SharedString::from(format!("conn-del-{}", profile.id)))
+                    .role(Role::Button)
+                    .aria_label(t("connections_ui.delete"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(28.))
+                    .h(px(28.))
+                    .rounded(px(4.))
+                    .opacity(0.)
+                    .group_hover("conn-row", |s| s.opacity(1.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.bg_active))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.ui_ask_delete_profile(&del_id.clone(), del_name.clone(), cx);
+                        },
+                    ))
+                    .child(icon("trash", 13.0, p.text_secondary)),
+                t("connections_ui.delete"),
+                p,
+            ));
+        }
+        row = row.child(actions);
+        if profile.error_count > 0 || profile.warning_count > 0 {
+            let color = if profile.error_count > 0 {
+                p.danger
+            } else {
+                p.warning
+            };
+            row = row.child(icon("alert", 14.0, color));
+        }
+        if let Some(badge) = profile.badge {
+            row = row.child(match badge {
+                UiBadge::Ssh => {
+                    badge_element(t("connections_ui.badge_ssh"), p.bg_active, p.text_primary)
+                }
+                UiBadge::Serial => {
+                    badge_element(t("connections_ui.badge_serial"), p.success, p.text_inverse)
+                }
+                UiBadge::Telnet => {
+                    badge_element(t("connections_ui.badge_telnet"), p.info, p.text_inverse)
+                }
+            });
+        }
+        row.into_any_element()
+    }
+
+    fn render_ui_advanced_tab_real(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let global = self.ui_global_profiles_ui();
+        let recent_input = self.ui_text_input(p, "advanced.show_recent", 36., false);
+        let row_recent = form_row(
+            p,
+            t("connections_ui.advanced_recent"),
+            Some(t("connections_ui.advanced_recent_desc")),
+            MODAL_CONTROL_W,
+            div().w(px(MODAL_CONTROL_W)).child(recent_input).into_any_element(),
+        );
+
+        let show_builtin = global.show_builtin;
+        let row_builtin = form_row(
+            p,
+            t("connections_ui.advanced_builtin"),
+            Some(t("connections_ui.advanced_builtin_desc")),
+            MODAL_CONTROL_W,
+            div()
+                .flex()
+                .justify_end()
+                .w_full()
+                .child(toggle_switch_action(
+                    p,
+                    "ui-advanced-builtin".into(),
+                    show_builtin,
+                    cx,
+                    |this, cx| {
+                        let next = !this.ui_global_profiles_ui().show_builtin;
+                        this.ui_patch_global(
+                            cx,
+                            vec![FieldPatch::bool("profiles.show_builtin", next)],
+                            true,
+                        );
+                        this.rebuild_picker_items();
+                    },
+                ))
+                .into_any_element(),
+        );
+
+        let ident_value = match global.terminal_identification.as_deref() {
+            Some("cygwin") => t("connections_ui.ident_cygwin"),
+            _ => t("connections_ui.ident_wt"),
+        };
+        let ident = anchored_select_control(
+            p,
+            ident_value,
+            MODAL_CONTROL_W,
+            36.,
+            DropdownKind::TerminalId,
+            self.connections_ui.anchors.clone(),
+            cx,
+        );
+        let row_ident = if cfg!(target_os = "windows") {
+            form_row(
+                p,
+                t("connections_ui.advanced_ident"),
+                Some(t("connections_ui.advanced_ident_desc")),
+                MODAL_CONTROL_W,
+                ident,
+            )
+        } else {
+            div().into_any_element()
+        };
+
+        let quick_value = match global.default_quick_connect.as_deref() {
+            Some("telnet") => t("connections.badge.telnet"),
+            Some("serial") => t("connections.badge.serial"),
+            _ => t("connections.badge.ssh"),
+        };
+        let quick = anchored_select_control(
+            p,
+            quick_value,
+            MODAL_CONTROL_W,
+            36.,
+            DropdownKind::QuickConnect,
+            self.connections_ui.anchors.clone(),
+            cx,
+        );
+        let row_quick = form_row(
+            p,
+            t("connections_ui.advanced_quick"),
+            Some(t("connections_ui.advanced_quick_desc")),
+            MODAL_CONTROL_W,
+            quick,
+        );
+
+        let defaults_header = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .w_full()
+            .mt(px(12.))
+            .mb(px(12.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(t("connections_ui.defaults_title"))),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("connections_ui.defaults_desc"))),
+            );
+
+        let providers = [
+            (UiKind::Local, "conn-def-local", "connections_ui.provider_local"),
+            (UiKind::Ssh, "conn-def-ssh", "connections_ui.provider_ssh"),
+            (
+                UiKind::Serial,
+                "conn-def-serial",
+                "connections_ui.provider_serial",
+            ),
+            (
+                UiKind::Telnet,
+                "conn-def-telnet",
+                "connections_ui.provider_telnet",
+            ),
+        ];
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (kind, group_name, key) in providers {
+            let label = t(key);
+            let kind_id = kind.id();
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("ui-default-row-{}", kind_id)))
+                    .group(group_name)
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .h(px(42.))
+                    .px(px(14.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.bg_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.connections_ui.group_modal = None;
+                        this.ui_open_defaults_modal(kind, DefaultsTarget::Global, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(p.text_primary)
+                            .child(SharedString::from(label)),
+                    )
+                    .child(tip(
+                        div()
+                            .id(SharedString::from(format!(
+                                "ui-default-restore-{}",
+                                kind_id
+                            )))
+                            .role(Role::Button)
+                            .aria_label(t("connections_ui.restore_defaults"))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(26.))
+                            .h(px(26.))
+                            .rounded(px(4.))
+                            .opacity(0.)
+                            .group_hover(group_name, |s| s.opacity(1.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.bg_active))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.ui_patch_global(
+                                    cx,
+                                    vec![FieldPatch::remove(format!(
+                                        "profiles.defaults.{kind_id}"
+                                    ))],
+                                    true,
+                                );
+                            }))
+                            .child(icon("trash", 14.0, p.text_secondary)),
+                        t("connections_ui.restore_defaults"),
+                        p,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let defaults_list = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(p.bg_surface)
+            .border_1()
+            .border_color(p.border_subtle)
+            .children(rows);
+
+        div()
+            .id("connections-advanced-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .child(row_recent)
+            .child(row_builtin)
+            .child(row_ident)
+            .child(row_quick)
+            .child(defaults_header)
+            .child(defaults_list)
+            .child(div().h(px(24.)))
+            .into_any_element()
+    }
+
+    fn render_ui_picker_layer_real(
+        &mut self,
+        p: &Palette,
+        vw: f32,
+        vh: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entries = self.ui_picker_filtered_entries();
+        let selected = self
+            .connections_ui
+            .picker_selected
+            .min(entries.len().saturating_sub(1));
+        let width = PICKER_W.min((vw - 32.).max(320.));
+        let height = (vh - 48.).clamp(360., 760.);
+        let left = ((vw - width) / 2.).max(8.);
+        let top = ((vh - height) / 2.).max(12.);
+        let theme = self.theme.clone();
+        let search_input = self.ui_input("picker.search");
+        let search = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(46.))
+            .px(px(16.))
+            .bg(p.bg_elevated)
+            .border_1()
+            .border_color(p.accent)
+            .rounded(px(6.))
+            .text_size(px(15.))
+            .text_color(p.text_primary)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .children(search_input.map(|e| input_widget(&e))),
+            );
+
+        let mut list_children: Vec<AnyElement> = Vec::new();
+        let mut last_section: Option<PickerSection> = None;
+        let mut rendered_any = false;
+        for (idx, entry) in entries.iter().enumerate() {
+            if last_section != Some(entry.section) {
+                last_section = Some(entry.section);
+                let header_key = match entry.section {
+                    PickerSection::Template => "connections_ui.picker_template",
+                    PickerSection::Existing => "connections_ui.picker_duplicate",
+                };
+                list_children.push(
+                    div()
+                        .px(px(16.))
+                        .pt(px(12.))
+                        .pb(px(8.))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(t(header_key)))
+                        .into_any_element(),
+                );
+            }
+            rendered_any = true;
+            let is_selected = idx == selected;
+            let text_color = if is_selected {
+                p.text_inverse
+            } else {
+                p.text_primary
+            };
+            let desc_color = if is_selected {
+                p.text_inverse
+            } else {
+                p.text_muted
+            };
+            let mut row = div()
+                .id(SharedString::from(format!("connections-picker-row-{idx}")))
+                .role(Role::Button)
+                .aria_label(entry.title.clone())
+                .aria_selected(is_selected)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .w_full()
+                .h(px(34.))
+                .px(px(10.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .bg(if is_selected { p.accent } else { p.bg_elevated })
+                .hover(move |s| {
+                    if is_selected {
+                        s
+                    } else {
+                        s.bg(p.bg_hover)
+                    }
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.connections_ui.picker_selected = idx;
+                    this.ui_picker_confirm(idx, cx);
+                }))
+                .child(shell_badge(
+                    entry.icon,
+                    16.0,
+                    Some(&theme),
+                    None,
+                    None,
+                ))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(310.))
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_color)
+                        .child(SharedString::from(entry.title.clone())),
+                );
+            if !entry.description.is_empty() {
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(desc_color)
+                        .child(SharedString::from(entry.description.clone())),
+                );
+            } else {
+                row = row.child(div().flex_1());
+            }
+            if let Some(badge) = entry.badge {
+                if !is_selected {
+                    row = row.child(match badge {
+                        UiBadge::Ssh => badge_element(
+                            t("connections_ui.badge_ssh"),
+                            p.bg_active,
+                            p.text_primary,
+                        ),
+                        UiBadge::Serial => badge_element(
+                            t("connections_ui.badge_serial"),
+                            p.success,
+                            p.text_inverse,
+                        ),
+                        UiBadge::Telnet => badge_element(
+                            t("connections_ui.badge_telnet"),
+                            p.info,
+                            p.text_inverse,
+                        ),
+                    });
+                }
+            }
+            if is_selected {
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .h(px(19.))
+                        .px(px(8.))
+                        .rounded(px(10.))
+                        .bg(p.bg_canvas)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(SharedString::from("ENTER"))
+                        .child(icon("arrow-right", 10.0, p.text_primary)),
+                );
+            }
+            list_children.push(row.into_any_element());
+        }
+        if !rendered_any {
+            list_children.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(120.))
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("picker.no_matching")))
+                    .into_any_element(),
+            );
+        }
+
+        let card = div()
+            .id("connections-picker")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .h(px(height))
+            .flex()
+            .flex_col()
+            .rounded(px(6.))
+            .bg(p.bg_elevated)
+            .border_1()
+            .border_color(p.border_default)
+            .shadow_md()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(search)
+            .child(
+                div()
+                    .id("connections-picker-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .children(list_children),
+            );
+
+        Self::overlay_backdrop(vw, vh, false)
+            .id("connections-picker-backdrop")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                    this.connections_ui.picker_open = false;
+                    this.connections_ui.picker_selected = 0;
+                    cx.notify();
+                }),
+            )
+            .child(card)
+            .into_any_element()
+    }
+
+    fn ui_ssh_general_rows_real(
         &mut self,
         modal: &UiModal,
         p: &Palette,
@@ -4960,140 +7118,106 @@ impl GuiApp {
         let anchors = self.connections_ui.anchors.clone();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mode = modal.connection_mode;
-
         let connection_field = modal_field(
             p,
             t("connections_ui.ssh_options.connection"),
             anchored_select_control(
                 p,
                 t(mode.label_key()),
-                78.,
+                104.,
                 36.,
                 DropdownKind::ConnectionMode,
                 anchors.clone(),
                 cx,
             ),
         );
-        let mut top_fields = div()
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .w_full()
-            .child(div().w(px(78.)).flex_shrink_0().child(connection_field));
-        match mode {
-            UiConnMode::ProxyCommand => {
-                top_fields = top_fields.child(
+        rows.push(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .w_full()
+                .child(
+                    div()
+                        .w(px(104.))
+                        .flex_shrink_0()
+                        .child(connection_field),
+                )
+                .child(
                     div().flex_1().min_w(px(0.)).child(modal_field(
                         p,
-                        t("connections_ui.ssh_options.proxy_command"),
-                        static_input(p, &modal.proxy_command, "", false),
+                        t("connections_ui.ssh_options.host"),
+                        self.ui_text_input(p, "modal.host", 36., false),
                     )),
-                );
-            }
-            _ => {
-                top_fields = top_fields
-                    .child(
-                        div().flex_1().min_w(px(0.)).child(modal_field(
-                            p,
-                            t("connections_ui.ssh_options.host"),
-                            static_input(p, &modal.host, "", false),
-                        )),
-                    )
-                    .child(
-                        div().w(px(110.)).flex_shrink_0().child(modal_field(
-                            p,
-                            t("connections_ui.ssh_options.port"),
-                            static_input(p, &modal.port, "22", false),
-                        )),
-                    );
-            }
-        }
-        rows.push(top_fields.into_any_element());
-
-        match mode {
-            UiConnMode::JumpHost => {
-                let jump_trigger = select_box(
+                )
+                .child(
+                    div().w(px(110.)).flex_shrink_0().child(modal_field(
+                        p,
+                        t("connections_ui.ssh_options.port"),
+                        self.ui_text_input(p, "modal.port", 36., false),
+                    )),
+                )
+                .into_any_element(),
+        );
+        if mode == UiConnMode::JumpHost {
+            let jump_name = self
+                .profile_summaries
+                .iter()
+                .find(|s| s.id == modal.jump_host_id)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| t("connections_ui.ssh_options.select"));
+            let jump_control = anchored_select_control(
+                p,
+                jump_name,
+                MODAL_W - 2. * MODAL_PAD_X - MODAL_LEFT_W - MODAL_GAP,
+                36.,
+                DropdownKind::JumpHost,
+                anchors.clone(),
+                cx,
+            );
+            rows.push(
+                modal_field(
                     p,
-                    &t("connections_ui.ssh_options.select"),
-                    MODAL_W - 2. * MODAL_PAD_X - MODAL_LEFT_W - MODAL_GAP,
-                    36.,
-                );
-                rows.push(
-                    modal_field(p, t("connections_ui.ssh_options.jump_host"), jump_trigger)
-                        .into_any_element(),
-                );
-            }
-            UiConnMode::Socks => {
-                rows.push(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .w_full()
-                        .child(
-                            div().flex_1().min_w(px(0.)).child(modal_field(
-                                p,
-                                t("connections_ui.ssh_options.socks_host"),
-                                static_input(p, &modal.proxy_host, "", false),
-                            )),
-                        )
-                        .child(
-                            div().w(px(110.)).flex_shrink_0().child(modal_field(
-                                p,
-                                t("connections_ui.ssh_options.socks_port"),
-                                static_input(p, &modal.proxy_port, "5000", false),
-                            )),
-                        )
-                        .into_any_element(),
-                );
-            }
-            UiConnMode::Http => {
-                rows.push(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .w_full()
-                        .child(
-                            div().flex_1().min_w(px(0.)).child(modal_field(
-                                p,
-                                t("connections_ui.ssh_options.http_host"),
-                                static_input(p, &modal.proxy_host, "", false),
-                            )),
-                        )
-                        .child(
-                            div().w(px(110.)).flex_shrink_0().child(modal_field(
-                                p,
-                                t("connections_ui.ssh_options.http_port"),
-                                static_input(p, &modal.proxy_port, "5000", false),
-                            )),
-                        )
-                        .into_any_element(),
-                );
-            }
-            _ => {}
+                    t("connections_ui.ssh_options.jump_host"),
+                    jump_control,
+                )
+                .into_any_element(),
+            );
         }
-
         rows.push(
             modal_field(
                 p,
                 t("connections_ui.ssh_options.username"),
-                static_input(
-                    p,
-                    &modal.username,
-                    &t("connections_ui.ssh_options.username_placeholder"),
-                    false,
-                ),
+                self.ui_text_input(p, "modal.username", 36., false),
             )
             .into_any_element(),
         );
 
-        // Authentication method segmented control
         let auth_options = [
-            (UiAuth::Auto, "connections_ui.ssh_options.auth_auto", "lightbulb", "auto"),
-            (UiAuth::Password, "connections_ui.ssh_options.auth_password", "font", "password"),
-            (UiAuth::Key, "connections_ui.ssh_options.auth_key", "key", "key"),
-            (UiAuth::Agent, "connections_ui.ssh_options.auth_agent", "user-secret", "agent"),
+            (
+                UiAuth::Auto,
+                "connections_ui.ssh_options.auth_auto",
+                "lightbulb",
+                "auto",
+            ),
+            (
+                UiAuth::Password,
+                "connections_ui.ssh_options.auth_password",
+                "font",
+                "password",
+            ),
+            (
+                UiAuth::Key,
+                "connections_ui.ssh_options.auth_key",
+                "key",
+                "key",
+            ),
+            (
+                UiAuth::Agent,
+                "connections_ui.ssh_options.auth_agent",
+                "user-secret",
+                "agent",
+            ),
             (
                 UiAuth::Interactive,
                 "connections_ui.ssh_options.auth_interactive",
@@ -5130,7 +7254,11 @@ impl GuiApp {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     if let Some(m) = this.connections_ui.modal.as_mut() {
                         m.auth = auth;
+                        m.password_editor_open = false;
+                        m.error = None;
                     }
+                    this.connections_ui.inputs.remove("modal.password");
+                    this.connections_ui.sync_inputs = true;
                     cx.notify();
                 }))
                 .child(icon(
@@ -5165,10 +7293,7 @@ impl GuiApp {
                 .into_any_element(),
         );
 
-        // Password row (shown for auto/password auth when a username is present)
-        if !modal.username.trim().is_empty()
-            && matches!(modal.auth, UiAuth::Auto | UiAuth::Password)
-        {
+        if matches!(modal.auth, UiAuth::Auto | UiAuth::Password) {
             let saved = modal.has_saved_password;
             let label = if saved {
                 t("connections_ui.ssh_options.forget")
@@ -5199,11 +7324,14 @@ impl GuiApp {
                 .flex_shrink_0()
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.92))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    if let Some(m) = this.connections_ui.modal.as_mut() {
-                        m.has_saved_password = !m.has_saved_password;
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if saved {
+                        this.ui_forget_password(cx);
+                    } else {
+                        this.ui_open_password_editor(cx);
+                        this.connections_ui.sync_inputs = true;
+                        cx.notify();
                     }
-                    cx.notify();
                 }))
                 .child(icon(icon_name, 13.0, p.text_inverse))
                 .child(
@@ -5232,7 +7360,9 @@ impl GuiApp {
                                     .text_size(px(14.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text_primary)
-                                    .child(SharedString::from(t("connections_ui.ssh_options.password"))),
+                                    .child(SharedString::from(t(
+                                        "connections_ui.ssh_options.password",
+                                    ))),
                             )
                             .child(
                                 div()
@@ -5244,9 +7374,54 @@ impl GuiApp {
                     .child(btn)
                     .into_any_element(),
             );
+            if modal.password_editor_open {
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .w_full()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(self.ui_text_input(p, "modal.password", 36., false)),
+                        )
+                        .child(primary_button(
+                            p,
+                            "ui-ssh-password-save",
+                            t("connection.ok"),
+                            None,
+                            cx,
+                            |this, window, cx| {
+                                this.ui_set_password(window, cx);
+                            },
+                        ))
+                        .child(secondary_button(
+                            p,
+                            "ui-ssh-password-cancel",
+                            t("connection.cancel"),
+                            None,
+                            cx,
+                            |this, window, cx| {
+                                if let Some(entity) = this.connections_ui.inputs.get("modal.password") {
+                                    entity.update(cx, |state, cx| {
+                                        state.set_value(String::new(), window, cx)
+                                    });
+                                }
+                                this.connections_ui.inputs.remove("modal.password");
+                                if let Some(m) = this.connections_ui.modal.as_mut() {
+                                    m.password_editor_open = false;
+                                }
+                                this.connections_ui.sync_inputs = true;
+                                cx.notify();
+                            },
+                        ))
+                        .into_any_element(),
+                );
+            }
         }
 
-        // Private keys (shown for auto/public-key auth)
         if matches!(modal.auth, UiAuth::Auto | UiAuth::Key) {
             let mut col = div()
                 .flex()
@@ -5254,431 +7429,49 @@ impl GuiApp {
                 .gap(px(8.))
                 .w_full()
                 .child(label_div(t("connections_ui.ssh_options.private_keys"), p));
-            if !modal.private_keys.is_empty() {
-                let mut list = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .rounded(px(4.))
-                    .bg(p.bg_canvas)
-                    .border_1()
-                    .border_color(p.border_default)
-                    .overflow_hidden();
-                for (idx, key) in modal.private_keys.iter().enumerate() {
-                    let key_text = key.clone();
-                    list = list.child(
-                        div()
-                            .id(SharedString::from(format!("ui-private-key-{idx}")))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .w_full()
-                            .h(px(34.))
-                            .px(px(10.))
-                            .child(icon("key", 13.0, p.text_secondary))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from(key_text)),
-                            )
-                            .child(tip(
-                                div()
-                                    .id(SharedString::from(format!("ui-private-key-del-{idx}")))
-                                    .role(Role::Button)
-                                    .aria_label(t("connections_ui.delete"))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .w(px(24.))
-                                    .h(px(24.))
-                                    .rounded(px(4.))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(p.bg_active))
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                        if let Some(m) = this.connections_ui.modal.as_mut() {
-                                            if idx < m.private_keys.len() {
-                                                m.private_keys.remove(idx);
-                                            }
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(icon("trash", 13.0, p.text_secondary)),
-                                t("connections_ui.delete"),
-                                p,
-                            )),
-                    );
-                }
-                col = col.child(list);
-            }
-            col = col.child(div().flex().child(secondary_button(
-                p,
-                "ui-ssh-add-key",
-                t("connections_ui.ssh_options.add_private_key"),
-                Some("folder-open"),
-                cx,
-                |this, _, cx| {
-                    if let Some(m) = this.connections_ui.modal.as_mut() {
-                        let path = "C:\\Users\\admin\\.ssh\\id_rsa".to_string();
-                        if !m.private_keys.contains(&path) {
-                            m.private_keys.push(path);
-                        }
-                    }
-                    cx.notify();
-                },
-            )));
-            rows.push(col.into_any_element());
-        }
-        rows
-    }
-
-    fn ui_stream_rows(
-        &mut self,
-        modal: &UiModal,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let anchors = self.connections_ui.anchors.clone();
-        let input_mode = compact_select_control(
-            p,
-            t(modal.input_mode.label_key()),
-            88.,
-            DropdownKind::InputMode,
-            anchors.clone(),
-            cx,
-        );
-        let input_newlines = anchored_select_control(
-            p,
-            t(modal.input_newlines.label_key()),
-            160.,
-            36.,
-            DropdownKind::InputNewlines,
-            anchors.clone(),
-            cx,
-        );
-        let output_mode = compact_select_control(
-            p,
-            t(modal.output_mode.label_key()),
-            88.,
-            DropdownKind::OutputMode,
-            anchors.clone(),
-            cx,
-        );
-        let output_newlines = anchored_select_control(
-            p,
-            t(modal.output_newlines.label_key()),
-            160.,
-            36.,
-            DropdownKind::OutputNewlines,
-            anchors,
-            cx,
-        );
-        let right = |child: AnyElement| -> AnyElement {
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .w_full()
-                .child(child)
-                .into_any_element()
-        };
-        vec![
-            form_row(
-                p,
-                t("connections_ui.serial_options.input_mode"),
-                None,
-                MODAL_CONTROL_W,
-                right(input_mode),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.input_newlines"),
-                None,
-                MODAL_CONTROL_W,
-                right(input_newlines),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.output_mode"),
-                None,
-                MODAL_CONTROL_W,
-                right(output_mode),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.output_newlines"),
-                None,
-                MODAL_CONTROL_W,
-                right(output_newlines),
-            ),
-        ]
-    }
-
-    fn ui_serial_general_rows(
-        &mut self,
-        modal: &UiModal,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(12.))
-                .w_full()
-                .child(
-                    div().flex_1().min_w(px(0.)).child(modal_field(
-                        p,
-                        t("connections_ui.serial_options.device"),
-                        static_input(p, &modal.device, "COM3", false),
-                    )),
-                )
-                .child(
-                    div().flex_1().min_w(px(0.)).child(modal_field(
-                        p,
-                        t("connections_ui.serial_options.baud"),
-                        static_input(
-                            p,
-                            &modal.baud,
-                            &t("connections_ui.serial_options.baud_placeholder"),
-                            false,
-                        ),
-                    )),
-                )
-                .into_any_element(),
-        );
-        rows.extend(self.ui_stream_rows(modal, p, cx));
-        rows
-    }
-
-    fn ui_telnet_general_rows(
-        &mut self,
-        modal: &UiModal,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(
-            modal_field(
-                p,
-                t("connections_ui.ssh_options.host"),
-                static_input(p, &modal.host, "", false),
-            )
-            .into_any_element(),
-        );
-        rows.push(
-            modal_field(
-                p,
-                t("connections_ui.ssh_options.port"),
-                static_input(p, &modal.port, "22", false),
-            )
-            .into_any_element(),
-        );
-        rows.extend(self.ui_stream_rows(modal, p, cx));
-        rows
-    }
-
-    fn ui_serial_advanced_rows(
-        &mut self,
-        modal: &UiModal,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let anchors = self.connections_ui.anchors.clone();
-        let input_right = |child: Div| -> AnyElement {
-            div().w(px(MODAL_CONTROL_W)).child(child).into_any_element()
-        };
-        let parity_select = anchored_select_control(
-            p,
-            t(modal.parity.label_key()),
-            MODAL_CONTROL_W,
-            36.,
-            DropdownKind::Parity,
-            anchors,
-            cx,
-        );
-        vec![
-            form_row(
-                p,
-                t("connections_ui.serial_options.data_bits"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(static_input(p, &modal.data_bits, "8", false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.stop_bits"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(static_input(p, &modal.stop_bits, "1", false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.parity"),
-                None,
-                MODAL_CONTROL_W,
-                parity_select,
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.rtscts"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-rtscts", modal.rtscts, |m| m.rtscts = !m.rtscts, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.xon"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-xon", modal.xon, |m| m.xon = !m.xon, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.xoff"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-xoff", modal.xoff, |m| m.xoff = !m.xoff, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.xany"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-xany", modal.xany, |m| m.xany = !m.xany, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.slow_feed"),
-                Some(t("connections_ui.serial_options.slow_feed_desc")),
-                MODAL_CONTROL_W,
-                ui_toggle_modal(
-                    p,
-                    "ui-serial-slow-feed",
-                    modal.slow_feed,
-                    |m| m.slow_feed = !m.slow_feed,
-                    cx,
-                ),
-            ),
-        ]
-    }
-
-    fn ui_ssh_ports_rows(
-        &mut self,
-        modal: &UiModal,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if !modal.forwards.is_empty() {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .rounded(px(6.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_subtle)
-                .overflow_hidden();
-            for (idx, fw) in modal.forwards.iter().enumerate() {
-                let group_name = format!("fwd-row-{idx}");
-                let type_label = t(fw.kind.label_key());
-                let mut line = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .w_full()
-                    .min_h(px(28.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(type_label)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(format!("{}:{}", fw.host, fw.port))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from("→")),
-                    );
-                if fw.kind == UiForwardType::Dynamic {
-                    line = line.child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t("connections_ui.ports.socks_proxy"))),
-                    );
-                } else {
-                    line = line.child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(format!(
-                                "{}:{}",
-                                fw.target_host, fw.target_port
-                            ))),
-                    );
-                }
-                let g1 = group_name.clone();
-                list = list.child(
+            for (idx, _) in modal.private_keys.iter().enumerate() {
+                let key = format!("modal.privkey.{idx}");
+                col = col.child(
                     div()
-                        .id(SharedString::from(format!("ui-forward-{idx}")))
-                        .group(group_name)
+                        .id(SharedString::from(format!("ui-private-key-row-{idx}")))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(6.))
                         .w_full()
-                        .px(px(12.))
-                        .py(px(7.))
-                        .border_b_1()
-                        .border_color(p.border_subtle)
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap(px(1.))
+                                .items_center()
+                                .justify_center()
+                                .w(px(20.))
+                                .child(icon("key", 13.0, p.text_secondary)),
+                        )
+                        .child(
+                            div()
                                 .flex_1()
                                 .min_w(px(0.))
-                                .child(line)
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(p.text_muted)
-                                        .child(SharedString::from(fw.description.clone())),
-                                ),
+                                .child(self.ui_text_input(p, &key, 34., true)),
                         )
                         .child(tip(
                             div()
-                                .id(SharedString::from(format!("ui-forward-del-{idx}")))
+                                .id(SharedString::from(format!("ui-private-key-del-{idx}")))
                                 .role(Role::Button)
                                 .aria_label(t("connections_ui.delete"))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .w(px(24.))
-                                .h(px(24.))
+                                .w(px(32.))
+                                .h(px(34.))
                                 .rounded(px(4.))
-                                .opacity(0.)
-                                .group_hover(g1, |s| s.opacity(1.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.bg_active))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                     if let Some(m) = this.connections_ui.modal.as_mut() {
-                                        if idx < m.forwards.len() {
-                                            m.forwards.remove(idx);
+                                        if idx < m.private_keys.len() {
+                                            m.private_keys.remove(idx);
                                         }
                                     }
+                                    this.connections_ui.sync_inputs = true;
                                     cx.notify();
                                 }))
                                 .child(icon("trash", 13.0, p.text_secondary)),
@@ -5687,9 +7480,160 @@ impl GuiApp {
                         )),
                 );
             }
-            rows.push(list.into_any_element());
+            col = col.child(div().flex().child(secondary_button(
+                p,
+                "ui-ssh-add-key",
+                t("connections_ui.ssh_options.add_private_key"),
+                Some("plus"),
+                cx,
+                |this, _, cx| {
+                    if let Some(m) = this.connections_ui.modal.as_mut() {
+                        m.private_keys.push(String::new());
+                    }
+                    this.connections_ui.sync_inputs = true;
+                    cx.notify();
+                },
+            )));
+            rows.push(col.into_any_element());
         }
+        rows
+    }
 
+    fn ui_ssh_ports_rows_real(
+        &mut self,
+        modal: &UiModal,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if !modal.forwards.is_empty() {
+            let mut list = div().flex().flex_col().gap(px(8.)).w_full();
+            for (idx, fwd) in modal.forwards.iter().enumerate() {
+                let kind_label = t(fwd.kind.label_key());
+                let base = format!("modal.forward.{idx}");
+                let host_key = format!("{base}.host");
+                let port_key = format!("{base}.port");
+                let target_host_key = format!("{base}.target_host");
+                let target_port_key = format!("{base}.target_port");
+                let desc_key = format!("{base}.description");
+                let mut line = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .w_full()
+                    .child(
+                        div()
+                            .w(px(52.))
+                            .flex_shrink_0()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text_primary)
+                            .child(SharedString::from(kind_label)),
+                    )
+                    .child(
+                        div()
+                            .w(px(118.))
+                            .flex_shrink_0()
+                            .child(self.ui_text_input(p, &host_key, 32., false)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(":")),
+                    )
+                    .child(
+                        div()
+                            .w(px(66.))
+                            .flex_shrink_0()
+                            .child(self.ui_text_input(p, &port_key, 32., false)),
+                    );
+                if fwd.kind == UiForwardType::Dynamic {
+                    line = line
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.text_muted)
+                                .child(SharedString::from("→")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.text_primary)
+                                .child(SharedString::from(t("connections_ui.ports.socks_proxy"))),
+                        );
+                } else {
+                    line = line
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.text_muted)
+                                .child(SharedString::from("→")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(self.ui_text_input(p, &target_host_key, 32., false)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.text_muted)
+                                .child(SharedString::from(":")),
+                        )
+                        .child(
+                            div()
+                                .w(px(62.))
+                                .flex_shrink_0()
+                                .child(self.ui_text_input(p, &target_port_key, 32., false)),
+                        );
+                }
+                line = line.child(tip(
+                    div()
+                        .id(SharedString::from(format!("ui-forward-del-{idx}")))
+                        .role(Role::Button)
+                        .aria_label(t("connections_ui.delete"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(30.))
+                        .h(px(32.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.bg_active))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if let Some(m) = this.connections_ui.modal.as_mut() {
+                                if idx < m.forwards.len() {
+                                    m.forwards.remove(idx);
+                                }
+                            }
+                            this.connections_ui.sync_inputs = true;
+                            cx.notify();
+                        }))
+                        .child(icon("trash", 13.0, p.text_secondary)),
+                    t("connections_ui.delete"),
+                    p,
+                ));
+                list = list
+                    .child(line)
+                    .child(div().w_full().child(self.ui_text_input(p, &desc_key, 30., false)));
+            }
+            rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(6.))
+                    .bg(p.bg_surface)
+                    .border_1()
+                    .border_color(p.border_subtle)
+                    .child(list)
+                    .into_any_element(),
+            );
+        }
         rows.push(
             div()
                 .text_size(px(16.))
@@ -5699,18 +7643,17 @@ impl GuiApp {
                 .child(SharedString::from(t("connections_ui.ports.add_title")))
                 .into_any_element(),
         );
-
         let dynamic = modal.new_forward_type == UiForwardType::Dynamic;
-        let mut form_row_el = div()
+        let mut add_row = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .w_full()
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(static_input(p, "127.0.0.1", "127.0.0.1", false)),
+                    .child(self.ui_text_input(p, "modal.new_forward.host", 34., false)),
             )
             .child(
                 div()
@@ -5718,9 +7661,14 @@ impl GuiApp {
                     .text_color(p.text_muted)
                     .child(SharedString::from(":")),
             )
-            .child(div().w(px(76.)).flex_shrink_0().child(static_input(p, "8000", "8000", false)));
+            .child(
+                div()
+                    .w(px(66.))
+                    .flex_shrink_0()
+                    .child(self.ui_text_input(p, "modal.new_forward.port", 34., false)),
+            );
         if dynamic {
-            form_row_el = form_row_el
+            add_row = add_row
                 .child(
                     div()
                         .text_size(px(13.))
@@ -5732,7 +7680,7 @@ impl GuiApp {
                         .flex()
                         .flex_1()
                         .items_center()
-                        .h(px(36.))
+                        .h(px(34.))
                         .px(px(10.))
                         .rounded(px(4.))
                         .bg(p.bg_surface)
@@ -5743,7 +7691,7 @@ impl GuiApp {
                         .child(SharedString::from(t("connections_ui.ports.socks_proxy"))),
                 );
         } else {
-            form_row_el = form_row_el
+            add_row = add_row
                 .child(
                     div()
                         .text_size(px(13.))
@@ -5754,7 +7702,7 @@ impl GuiApp {
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .child(static_input(p, "127.0.0.1", "", false)),
+                        .child(self.ui_text_input(p, "modal.new_forward.target_host", 34., false)),
                 )
                 .child(
                     div()
@@ -5762,21 +7710,20 @@ impl GuiApp {
                         .text_color(p.text_muted)
                         .child(SharedString::from(":")),
                 )
-                .child(div().w(px(68.)).flex_shrink_0().child(static_input(p, "80", "", false)));
+                .child(
+                    div()
+                        .w(px(62.))
+                        .flex_shrink_0()
+                        .child(self.ui_text_input(p, "modal.new_forward.target_port", 34., false)),
+                );
         }
-        rows.push(form_row_el.into_any_element());
+        rows.push(add_row.into_any_element());
         rows.push(
             div()
                 .w_full()
-                .child(static_input(
-                    p,
-                    "",
-                    &t("connections_ui.ports.description_placeholder"),
-                    false,
-                ))
+                .child(self.ui_text_input(p, "modal.new_forward.description", 34., false))
                 .into_any_element(),
         );
-
         let mut seg = div()
             .flex()
             .items_center()
@@ -5839,355 +7786,199 @@ impl GuiApp {
                     t("connections_ui.ports.forward"),
                     Some("check"),
                     cx,
-                    |this, _, cx| {
-                        if let Some(m) = this.connections_ui.modal.as_mut() {
-                            let kind = m.new_forward_type;
-                            m.forwards.push(UiForward {
-                                kind,
-                                host: "127.0.0.1".into(),
-                                port: "8000".into(),
-                                target_host: "127.0.0.1".into(),
-                                target_port: "80".into(),
-                                description: String::new(),
-                            });
-                        }
-                        cx.notify();
-                    },
+                    |this, _, cx| this.ui_add_forward(cx),
                 ))
                 .into_any_element(),
         );
         rows
     }
 
-    fn ui_ssh_advanced_rows(
+    fn ui_ssh_advanced_rows_real(
         &mut self,
-        modal: &UiModal,
+        _modal: &UiModal,
         p: &Palette,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let input_right = |child: Div| -> AnyElement {
-            div().w(px(MODAL_CONTROL_W)).child(child).into_any_element()
+        let input_right = |child: AnyElement| -> AnyElement {
+            div()
+                .w(px(MODAL_CONTROL_W))
+                .flex_shrink_0()
+                .child(child)
+                .into_any_element()
         };
         vec![
-            form_row(
-                p,
-                t("connections_ui.advanced.x11"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-ssh-x11", modal.x11, |m| m.x11 = !m.x11, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.agent_forward"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(
-                    p,
-                    "ui-ssh-agent-forward",
-                    modal.agent_forward,
-                    |m| m.agent_forward = !m.agent_forward,
-                    cx,
-                ),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.skip_banner"),
-                Some(t("connections_ui.advanced.skip_banner_desc")),
-                MODAL_CONTROL_W,
-                ui_toggle_modal(
-                    p,
-                    "ui-ssh-skip-banner",
-                    modal.skip_banner,
-                    |m| m.skip_banner = !m.skip_banner,
-                    cx,
-                ),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.reuse_session"),
-                Some(t("connections_ui.advanced.reuse_session_desc")),
-                MODAL_CONTROL_W,
-                ui_toggle_modal(
-                    p,
-                    "ui-ssh-reuse-session",
-                    modal.reuse_session,
-                    |m| m.reuse_session = !m.reuse_session,
-                    cx,
-                ),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.remember_cwd"),
-                Some(t("connections_ui.advanced.remember_cwd_desc")),
-                MODAL_CONTROL_W,
-                ui_toggle_modal(
-                    p,
-                    "ui-ssh-remember-cwd",
-                    modal.remember_cwd,
-                    |m| m.remember_cwd = !m.remember_cwd,
-                    cx,
-                ),
-            ),
             form_row(
                 p,
                 t("connections_ui.advanced.terminal_type"),
                 Some(t("connections_ui.advanced.terminal_type_desc")),
                 MODAL_CONTROL_W,
-                input_right(static_input(p, &modal.term, "xterm-256color", false)),
+                input_right(self.ui_text_input(p, "modal.term", 36., false)),
             ),
             form_row(
                 p,
                 t("connections_ui.advanced.keepalive_interval"),
                 None,
                 MODAL_CONTROL_W,
-                input_right(static_input(p, &modal.keepalive_interval, "0", false)),
+                input_right(self.ui_text_input(p, "modal.keepalive_interval", 36., false)),
             ),
             form_row(
                 p,
                 t("connections_ui.advanced.keepalive_count"),
                 None,
                 MODAL_CONTROL_W,
-                input_right(static_input(p, &modal.keepalive_count, "3", false)),
+                input_right(self.ui_text_input(p, "modal.keepalive_count", 36., false)),
             ),
             form_row(
                 p,
                 t("connections_ui.advanced.ready_timeout"),
                 None,
                 MODAL_CONTROL_W,
-                input_right(static_input(p, &modal.ready_timeout, "20000", false)),
+                input_right(self.ui_text_input(p, "modal.ready_timeout", 36., false)),
             ),
         ]
     }
 
-    fn ui_ssh_ciphers_rows(
+    fn ui_serial_general_rows_real(
         &mut self,
-        modal: &UiModal,
+        _modal: &UiModal,
         p: &Palette,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let groups: [(&str, &str, &[&str]); 5] = [
-            ("connections_ui.ciphers.ciphers", "cipher", CIPHERS),
-            ("connections_ui.ciphers.kex", "kex", KEX_ALGS),
-            ("connections_ui.ciphers.hmac", "hmac", HMAC_ALGS),
-            ("connections_ui.ciphers.host_key", "hostkey", HOSTKEY_ALGS),
-            (
-                "connections_ui.ciphers.compression",
-                "compression",
-                COMPRESSION_ALGS,
-            ),
-        ];
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (title_key, id_prefix, algs) in groups {
-            let mut col = div().flex().flex_col().gap(px(1.)).flex_1().min_w(px(0.));
-            for (idx, alg) in algs.iter().enumerate() {
-                let checked = modal.checked_algs.contains(*alg);
-                let alg_label: &'static str = alg;
-                let id = format!("ui-alg-{id_prefix}-{idx}");
-                col = col.child(required_checkbox(
+        vec![div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .w_full()
+            .child(
+                div().flex_1().min_w(px(0.)).child(modal_field(
                     p,
-                    id,
-                    alg_label,
-                    checked,
-                    cx,
-                    move |this| {
-                        if let Some(m) = this.connections_ui.modal.as_mut() {
-                            if !m.checked_algs.remove(alg_label) {
-                                m.checked_algs.insert(alg_label.to_string());
-                            }
-                        }
-                    },
-                ));
-            }
-            rows.push(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(20.))
-                    .w_full()
-                    .py(px(6.))
-                    .child(
-                        div()
-                            .w(px(110.))
-                            .flex_shrink_0()
-                            .pt(px(2.))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t(title_key))),
-                    )
-                    .child(col)
-                    .into_any_element(),
-            );
-        }
-        rows
+                    t("connections_ui.serial_options.device"),
+                    self.ui_text_input(p, "modal.device", 36., false),
+                )),
+            )
+            .child(
+                div().flex_1().min_w(px(0.)).child(modal_field(
+                    p,
+                    t("connections_ui.serial_options.baud"),
+                    self.ui_text_input(p, "modal.baud", 36., false),
+                )),
+            )
+            .into_any_element()]
     }
 
-    fn ui_login_scripts_rows(
+    fn ui_serial_advanced_rows_real(
         &mut self,
         modal: &UiModal,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let anchors = self.connections_ui.anchors.clone();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let mut list = div().flex().flex_col().gap(px(8.)).w_full();
-        for (idx, script) in modal.scripts.iter().enumerate() {
-            let group_name = format!("script-row-{idx}");
-            let gear_group = group_name.clone();
-            let trash_group = group_name.clone();
-            let gear_anchors = anchors.clone();
-            let row = div()
-                .id(SharedString::from(format!("ui-script-row-{idx}")))
-                .group(group_name)
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .w_full()
-                .child(
-                    div().flex_1().min_w(px(0.)).child(static_input(
-                        p,
-                        &script.expect,
-                        &t("connections_ui.scripts.expect"),
-                        false,
-                    )),
-                )
-                .child(
-                    div().flex_1().min_w(px(0.)).child(static_input(
-                        p,
-                        &script.send,
-                        &t("connections_ui.scripts.send"),
-                        false,
-                    )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(tip(
-                            div()
-                                .id(SharedString::from(format!("ui-script-gear-{idx}")))
-                                .role(Role::Button)
-                                .aria_label(t("connections_ui.scripts.exact"))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(28.))
-                                .h(px(32.))
-                                .rounded(px(4.))
-                                .opacity(0.)
-                                .group_hover(gear_group, |s| s.opacity(1.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.bg_active))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    let kind = DropdownKind::ScriptMenu(idx);
-                                    this.connections_ui.dropdown =
-                                        if this.connections_ui.dropdown == Some(kind) {
-                                            None
-                                        } else {
-                                            Some(kind)
-                                        };
-                                    cx.notify();
-                                }))
-                                .child(anchor_wrap(
-                                    icon("gear", 13.0, p.text_secondary).into_any_element(),
-                                    Some(28.),
-                                    gear_anchors.clone(),
-                                    DropdownKind::ScriptMenu(idx),
-                                )),
-                            t("connections_ui.scripts.exact"),
-                            p,
-                        ))
-                        .child(tip(
-                            div()
-                                .id(SharedString::from(format!("ui-script-del-{idx}")))
-                                .role(Role::Button)
-                                .aria_label(t("connections_ui.delete"))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(28.))
-                                .h(px(32.))
-                                .rounded(px(4.))
-                                .opacity(0.)
-                                .group_hover(trash_group, |s| s.opacity(1.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.bg_active))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    if let Some(m) = this.connections_ui.modal.as_mut() {
-                                        if idx < m.scripts.len() {
-                                            m.scripts.remove(idx);
-                                        }
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(icon("trash", 13.0, p.text_secondary)),
-                            t("connections_ui.delete"),
-                            p,
-                        )),
-                );
-            list = list.child(row);
-        }
-        rows.push(list.into_any_element());
-        rows.push(
+        let input_right = |child: AnyElement| -> AnyElement {
             div()
-                .flex()
-                .child(secondary_button(
-                    p,
-                    "ui-script-add",
-                    t("connections_ui.scripts.new_item"),
-                    Some("plus"),
-                    cx,
-                    |this, _, cx| {
-                        if let Some(m) = this.connections_ui.modal.as_mut() {
-                            m.scripts.push(UiScript {
-                                expect: String::new(),
-                                send: String::new(),
-                                is_regex: false,
-                                optional: false,
-                            });
-                        }
-                        cx.notify();
-                    },
-                ))
-                .into_any_element(),
-        );
-        rows
-    }
-
-    fn ui_input_rows(
-        &mut self,
-        modal: &UiModal,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let anchors = self.connections_ui.anchors.clone();
-        let control = anchored_select_control(
+                .w(px(MODAL_CONTROL_W))
+                .flex_shrink_0()
+                .child(child)
+                .into_any_element()
+        };
+        let parity_select = anchored_select_control(
             p,
-            t(modal.backspace.label_key()),
+            t(modal.parity.label_key()),
             MODAL_CONTROL_W,
             36.,
-            DropdownKind::Backspace,
+            DropdownKind::Parity,
             anchors,
             cx,
         );
-        vec![form_row(
-            p,
-            t("connections_ui.input.backspace"),
-            None,
-            MODAL_CONTROL_W,
-            control,
-        )]
+        vec![
+            form_row(
+                p,
+                t("connections_ui.serial_options.data_bits"),
+                None,
+                MODAL_CONTROL_W,
+                input_right(self.ui_text_input(p, "modal.data_bits", 36., false)),
+            ),
+            form_row(
+                p,
+                t("connections_ui.serial_options.stop_bits"),
+                None,
+                MODAL_CONTROL_W,
+                input_right(self.ui_text_input(p, "modal.stop_bits", 36., false)),
+            ),
+            form_row(
+                p,
+                t("connections_ui.serial_options.parity"),
+                None,
+                MODAL_CONTROL_W,
+                parity_select,
+            ),
+            form_row(
+                p,
+                t("connections_ui.serial_options.rtscts"),
+                None,
+                MODAL_CONTROL_W,
+                ui_toggle_modal(p, "ui-serial-rtscts", modal.rtscts, |m| {
+                    m.rtscts = !m.rtscts;
+                    if m.rtscts {
+                        m.xon = false;
+                    }
+                }, cx),
+            ),
+            form_row(
+                p,
+                t("connections_ui.serial_options.xon"),
+                None,
+                MODAL_CONTROL_W,
+                ui_toggle_modal(p, "ui-serial-xon", modal.xon, |m| {
+                    m.xon = !m.xon;
+                    if m.xon {
+                        m.rtscts = false;
+                    }
+                }, cx),
+            ),
+            form_row(
+                p,
+                t("connections_ui.serial_options.slow_feed"),
+                Some(t("connections_ui.serial_options.slow_feed_desc")),
+                MODAL_CONTROL_W,
+                ui_toggle_modal(p, "ui-serial-slow-feed", modal.slow_feed, |m| {
+                    m.slow_feed = !m.slow_feed
+                }, cx),
+            ),
+        ]
     }
 
-    fn ui_env_editor(
+    fn ui_telnet_general_rows_real(
+        &mut self,
+        _modal: &UiModal,
+        p: &Palette,
+        _cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        vec![
+            modal_field(
+                p,
+                t("connections_ui.ssh_options.host"),
+                self.ui_text_input(p, "modal.host", 36., false),
+            )
+            .into_any_element(),
+            modal_field(
+                p,
+                t("connections_ui.ssh_options.port"),
+                self.ui_text_input(p, "modal.port", 36., false),
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn ui_env_editor_real(
         &mut self,
         modal: &UiModal,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut rows = div().flex().flex_col().gap(px(8.)).w_full();
-        for (idx, (key, value)) in modal.env.iter().enumerate() {
+        for (idx, _) in modal.env.iter().enumerate() {
+            let key_field = format!("modal.env.{idx}.key");
+            let value_field = format!("modal.env.{idx}.value");
             rows = rows.child(
                 div()
                     .id(SharedString::from(format!("ui-env-row-{idx}")))
@@ -6199,12 +7990,7 @@ impl GuiApp {
                         div()
                             .w(px(130.))
                             .flex_shrink_0()
-                            .child(static_input(
-                                p,
-                                key,
-                                &t("connections_ui.local.var_name"),
-                                true,
-                            )),
+                            .child(self.ui_text_input(p, &key_field, 36., true)),
                     )
                     .child(
                         div()
@@ -6213,12 +7999,10 @@ impl GuiApp {
                             .child(SharedString::from("=")),
                     )
                     .child(
-                        div().flex_1().min_w(px(0.)).child(static_input(
-                            p,
-                            value,
-                            &t("connections_ui.local.var_value"),
-                            true,
-                        )),
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(self.ui_text_input(p, &value_field, 36., true)),
                     )
                     .child(tip(
                         div()
@@ -6243,6 +8027,7 @@ impl GuiApp {
                                         m.env.remove(idx);
                                     }
                                 }
+                                this.connections_ui.sync_inputs = true;
                                 cx.notify();
                             }))
                             .child(icon("trash", 13.0, p.text_secondary)),
@@ -6257,21 +8042,20 @@ impl GuiApp {
             .justify_between()
             .w_full()
             .mt(px(2.))
-            .child(
-                div().flex().child(secondary_button(
-                    p,
-                    "ui-env-add",
-                    t("connections_ui.local.add"),
-                    Some("plus"),
-                    cx,
-                    |this, _, cx| {
-                        if let Some(m) = this.connections_ui.modal.as_mut() {
-                            m.env.push((String::new(), String::new()));
-                        }
-                        cx.notify();
-                    },
-                )),
-            )
+            .child(div().flex().child(secondary_button(
+                p,
+                "ui-env-add",
+                t("connections_ui.local.add"),
+                Some("plus"),
+                cx,
+                |this, _, cx| {
+                    if let Some(m) = this.connections_ui.modal.as_mut() {
+                        m.env.push((String::new(), String::new()));
+                    }
+                    this.connections_ui.sync_inputs = true;
+                    cx.notify();
+                },
+            )))
             .child(
                 div()
                     .flex()
@@ -6290,14 +8074,12 @@ impl GuiApp {
         rows.child(add_row).into_any_element()
     }
 
-    fn ui_local_general_rows(
+    fn ui_local_general_rows_real(
         &mut self,
         modal: &UiModal,
-        theme: &ResolvedTheme,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let _ = theme;
         let mut rows: Vec<AnyElement> = Vec::new();
         if !modal.local_argv_mode {
             let prefix = div()
@@ -6318,8 +8100,16 @@ impl GuiApp {
                 .hover(|s| s.bg(p.bg_hover))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     if let Some(m) = this.connections_ui.modal.as_mut() {
+                        if m.local_program.trim().is_empty() {
+                            let tokens = split_command_line(m.local_command.trim());
+                            if !tokens.is_empty() {
+                                m.local_program = tokens[0].clone();
+                                m.local_args = tokens[1..].to_vec();
+                            }
+                        }
                         m.local_argv_mode = true;
                     }
+                    this.connections_ui.sync_inputs = true;
                     cx.notify();
                 }))
                 .child(icon("caret-right", 12.0, p.text_secondary));
@@ -6334,12 +8124,10 @@ impl GuiApp {
                         .w_full()
                         .child(prefix)
                         .child(
-                            div().flex_1().min_w(px(0.)).child(static_input(
-                                p,
-                                &modal.local_command,
-                                "",
-                                true,
-                            )),
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(self.ui_text_input(p, "modal.local_command", 36., true)),
                         ),
                 )
                 .into_any_element(),
@@ -6362,9 +8150,12 @@ impl GuiApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(p.bg_hover))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.ui_collect_inputs_into_modal(cx);
                     if let Some(m) = this.connections_ui.modal.as_mut() {
+                        m.local_command = join_command_line(&m.local_program, &m.local_args);
                         m.local_argv_mode = false;
                     }
+                    this.connections_ui.sync_inputs = true;
                     cx.notify();
                 }))
                 .child(icon("caret-down", 12.0, p.text_secondary));
@@ -6379,12 +8170,10 @@ impl GuiApp {
                         .w_full()
                         .child(prefix)
                         .child(
-                            div().flex_1().min_w(px(0.)).child(static_input(
-                                p,
-                                &modal.local_command,
-                                "",
-                                true,
-                            )),
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(self.ui_text_input(p, "modal.local_program", 36., true)),
                         ),
                 )
                 .into_any_element(),
@@ -6395,7 +8184,8 @@ impl GuiApp {
                 .gap(px(6.))
                 .w_full()
                 .child(label_div(t("connections_ui.local.arguments"), p));
-            for (idx, arg) in modal.local_args.iter().enumerate() {
+            for (idx, _) in modal.local_args.iter().enumerate() {
+                let key = format!("modal.local_arg.{idx}");
                 args_col = args_col.child(
                     div()
                         .id(SharedString::from(format!("ui-local-arg-{idx}")))
@@ -6407,7 +8197,7 @@ impl GuiApp {
                             div()
                                 .flex_1()
                                 .min_w(px(0.))
-                                .child(static_input(p, arg, "", true)),
+                                .child(self.ui_text_input(p, &key, 36., true)),
                         )
                         .child(
                             div()
@@ -6432,6 +8222,7 @@ impl GuiApp {
                                             m.local_args.remove(idx);
                                         }
                                     }
+                                    this.connections_ui.sync_inputs = true;
                                     cx.notify();
                                 }))
                                 .child(icon("trash", 13.0, p.text_secondary)),
@@ -6448,93 +8239,54 @@ impl GuiApp {
                     if let Some(m) = this.connections_ui.modal.as_mut() {
                         m.local_args.push(String::new());
                     }
+                    this.connections_ui.sync_inputs = true;
                     cx.notify();
                 },
             )));
             rows.push(args_col.into_any_element());
         }
-
-        rows.push(form_row(
-            p,
-            t("connections_ui.local.run_as_admin"),
-            None,
-            MODAL_CONTROL_W,
-            div()
-                .flex()
-                .justify_end()
-                .w_full()
-                .child(toggle_switch_ui(
-                    p,
-                    "ui-local-admin".into(),
-                    modal.run_as_admin,
-                    cx,
-                    |this| {
-                        if let Some(m) = this.connections_ui.modal.as_mut() {
-                            m.run_as_admin = !m.run_as_admin;
-                        }
-                    },
-                ))
-                .into_any_element(),
-        ));
-
         rows.push(
             modal_field(
                 p,
                 t("connections_ui.local.cwd"),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .w_full()
-                    .child(
-                        div().flex_1().min_w(px(0.)).child(static_input(
-                            p,
-                            &modal.cwd,
-                            &t("connections_ui.local.cwd_placeholder"),
-                            false,
-                        )),
-                    )
-                    .child(
-                        div()
-                            .id("ui-local-cwd-pick")
-                            .role(Role::Button)
-                            .aria_label(t("connections_ui.local.cwd"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(38.))
-                            .h(px(36.))
-                            .flex_shrink_0()
-                            .rounded(px(4.))
-                            .bg(p.bg_surface)
-                            .border_1()
-                            .border_color(p.border_default)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_hover))
-                            .child(icon("folder-open", 15.0, p.text_secondary)),
-                    ),
+                self.ui_text_input(p, "modal.cwd", 36., false),
             )
             .into_any_element(),
         );
-
-        let env_control = self.ui_env_editor(modal, p, cx);
+        let env_control = self.ui_env_editor_real(modal, p, cx);
         rows.push(modal_field(p, t("connections_ui.local.env"), env_control).into_any_element());
         rows
     }
 
-    fn ui_wsl_general_rows(
+    fn ui_wsl_general_rows_real(
         &mut self,
         modal: &UiModal,
-        _theme: &ResolvedTheme,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let anchors = self.connections_ui.anchors.clone();
+        let shell_label = if modal.wsl_shell.trim().is_empty() {
+            t("connections_ui.wsl.shell_auto")
+        } else if modal.wsl_shell == "auto" {
+            t("connections_ui.wsl.shell_auto")
+        } else {
+            modal.wsl_shell.clone()
+        };
+        let shell_control = anchored_select_control(
+            p,
+            shell_label,
+            MODAL_CONTROL_W,
+            36.,
+            DropdownKind::WslShell,
+            anchors,
+            cx,
+        );
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             modal_field(
                 p,
                 t("connections_ui.wsl.distro"),
-                static_input(p, &modal.wsl_distro, "Ubuntu-24.04", false),
+                self.ui_text_input(p, "modal.wsl_distro", 36., false),
             )
             .into_any_element(),
         );
@@ -6542,23 +8294,18 @@ impl GuiApp {
             modal_field(
                 p,
                 t("connections_ui.wsl.username"),
-                static_input(p, &modal.wsl_user, "", false),
+                self.ui_text_input(p, "modal.wsl_user", 36., false),
             )
             .into_any_element(),
         );
         rows.push(
-            modal_field(
-                p,
-                t("connections_ui.wsl.shell_preset"),
-                select_box(p, &t("connections_ui.wsl.shell_auto"), MODAL_CONTROL_W, 36.),
-            )
-            .into_any_element(),
+            modal_field(p, t("connections_ui.wsl.shell_preset"), shell_control).into_any_element(),
         );
         rows.push(
             modal_field(
                 p,
                 t("connections_ui.wsl.shell_program"),
-                static_input(p, &modal.wsl_program, "/bin/bash", true),
+                self.ui_text_input(p, "modal.wsl_program", 36., true),
             )
             .into_any_element(),
         );
@@ -6566,7 +8313,7 @@ impl GuiApp {
             modal_field(
                 p,
                 t("connections_ui.wsl.shell_args"),
-                static_input(p, &modal.wsl_args, "", true),
+                self.ui_text_input(p, "modal.wsl_args", 36., true),
             )
             .into_any_element(),
         );
@@ -6574,16 +8321,11 @@ impl GuiApp {
             modal_field(
                 p,
                 t("connections_ui.wsl.cwd"),
-                static_input(
-                    p,
-                    &modal.cwd,
-                    &t("connections_ui.wsl.cwd_placeholder"),
-                    false,
-                ),
+                self.ui_text_input(p, "modal.cwd", 36., false),
             )
             .into_any_element(),
         );
-        let env_control = self.ui_env_editor(modal, p, cx);
+        let env_control = self.ui_env_editor_real(modal, p, cx);
         rows.push(modal_field(p, t("connections_ui.wsl.env"), env_control).into_any_element());
         rows
     }

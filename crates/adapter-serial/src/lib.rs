@@ -59,6 +59,7 @@ pub struct SerialAdapter {
     stream: Option<Box<dyn SerialStream>>,
     encoding: SerialEncoding,
     line_ending: LineEndingPolicy,
+    slow_send: bool,
     closed: bool,
     status: TransportStatus,
 }
@@ -89,6 +90,7 @@ impl SerialAdapter {
             stream: Some(Box::new(stream)),
             encoding: spec.encoding,
             line_ending: spec.line_ending,
+            slow_send: spec.slow_send,
             closed: false,
             status: TransportStatus::Connected,
         }
@@ -182,13 +184,27 @@ impl TerminalIo for SerialAdapter {
         if bytes.is_empty() {
             return Ok(());
         }
-        if let Err(e) = stream.write_all(&bytes).await {
-            self.status = TransportStatus::Failed;
-            return Err(e);
-        }
-        if let Err(e) = stream.flush().await {
-            self.status = TransportStatus::Failed;
-            return Err(e);
+        if self.slow_send {
+            for byte in &bytes {
+                if let Err(e) = stream.write_all(&[*byte]).await {
+                    self.status = TransportStatus::Failed;
+                    return Err(e);
+                }
+                if let Err(e) = stream.flush().await {
+                    self.status = TransportStatus::Failed;
+                    return Err(e);
+                }
+                tokio::task::yield_now().await;
+            }
+        } else {
+            if let Err(e) = stream.write_all(&bytes).await {
+                self.status = TransportStatus::Failed;
+                return Err(e);
+            }
+            if let Err(e) = stream.flush().await {
+                self.status = TransportStatus::Failed;
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -240,6 +256,7 @@ mod tests {
             flow_control: FlowControl::None,
             encoding: SerialEncoding::Utf8,
             line_ending: LineEndingPolicy::Crlf,
+            slow_send: false,
         }
     }
 

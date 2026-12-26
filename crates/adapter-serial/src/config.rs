@@ -203,6 +203,7 @@ pub struct SerialSpawnSpec {
     pub flow_control: FlowControl,
     pub encoding: SerialEncoding,
     pub line_ending: LineEndingPolicy,
+    pub slow_send: bool,
 }
 
 impl SerialSpawnSpec {
@@ -217,6 +218,7 @@ impl SerialSpawnSpec {
             flow_control,
             encoding,
             line_ending,
+            slow_send,
         }) = &profile.connection
         else {
             return Err(AdapterError::NotSerial);
@@ -268,6 +270,7 @@ impl SerialSpawnSpec {
             flow_control,
             encoding,
             line_ending,
+            slow_send: slow_send.unwrap_or(false),
         })
     }
 }

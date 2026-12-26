@@ -13,17 +13,22 @@ pub mod variables;
 
 pub use assets::{is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES};
 pub use diagnostic::{diagnostic, Diagnostic, Format, SourceRange, SpanMap};
-pub use inherit::{merge_into, resolve, InheritError, ProfileNode, ResolvedProfile, MAX_INHERIT_DEPTH};
+pub use inherit::{
+    apply_profile_defaults, merge_into, resolve, InheritError, ProfileNode, ResolvedProfile,
+    MAX_INHERIT_DEPTH,
+};
 pub use model::{
     from_value, json_schema, normalize_mcp_origin, parse_ip_cidr, parse_mcp_bind_addr,
-    parse_mcp_host_pattern, AppearanceConfig, AppConfig, AuthMethod, BellMode,
-    ConnectionConfig, CursorShape, DynamicForwardConfig, GlobalLoggingConfig, IpCidr, JumpHostConfig,
-    KeepaliveConfig, KeyBinding, KeymapConfig, KnownHostsConfig, KnownHostsPolicy, LineEnding,
+    parse_mcp_host_pattern, AppearanceConfig, AppConfig, AuthMethod, BehaviorOnSessionEnd, BellMode,
+    ConnectionConfig, CursorShape, DynamicForwardConfig, GlobalLoggingConfig,
+    GlobalProfilesConfig, IpCidr, JumpHostConfig, KeepaliveConfig, KeyBinding, KeymapConfig,
+    KnownHostsConfig, KnownHostsPolicy, LineEnding,
     KEYMAP_ACTIONS,
     LogLevel, McpConfig, McpHostPattern, McpHttpAccessConfig, McpHttpAuthConfig, McpHttpConfig,
     McpHttpLimitsConfig, McpPermissionDefault, McpPermissions,
     McpServerConfig, McpServerEnvelope, McpServerPermissions, McpServerRef, McpServerSettings,
-    McpServerToolPermissions, McpTransport, MouseReporting, PortForwardConfig, Profile, ProfileKind,
+    McpServerToolPermissions, McpTransport, MouseReporting, PortForwardConfig, Profile,
+    ProfileGroupConfig, ProfileKind, TerminalIdentification,
     GlobalPluginEntry, GlobalPluginsConfig, GlobalWasmConfig, PluginsEnvelope,
     DEFAULT_WASM_TIMEOUT_MS, MIN_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS,
     DEFAULT_WASM_MAX_MEMORY_BYTES, MIN_WASM_MAX_MEMORY_BYTES, MAX_WASM_MAX_MEMORY_BYTES,
@@ -395,6 +400,7 @@ quick_commands:
     #[test]
     fn ssh_auth_method_accepts_canonical_and_legacy_yaml_names() {
         for (raw, expected) in [
+            ("auto", AuthMethod::Auto),
             ("agent", AuthMethod::Agent),
             ("private_key", AuthMethod::PrivateKey),
             ("privatekey", AuthMethod::PrivateKey),
@@ -419,6 +425,7 @@ quick_commands:
                     // Serialization always emits the canonical docs/03 name.
                     let json = serde_json::to_value(auth.method).unwrap();
                     let canonical = match expected {
+                        AuthMethod::Auto => "auto",
                         AuthMethod::Agent => "agent",
                         AuthMethod::PrivateKey => "private_key",
                         AuthMethod::Password => "password",
@@ -1695,6 +1702,50 @@ plugins:
                 .diagnostics
                 .iter()
                 .any(|d| d.message.contains("unexpected_field")),
+            "{:?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
+    fn global_profiles_groups_reject_parent_cycles_and_bad_colors() {
+        let cyclic = "schema_version: 1
+id: global
+kind: global
+profiles:
+  groups:
+    a:
+      name: A
+      parent: b
+    b:
+      name: B
+      parent: a
+";
+        let report = validate_text(cyclic, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "profile.semantic.group_cycle"),
+            "{:?}",
+            report.diagnostics
+        );
+        let bad_color = "schema_version: 1
+id: global
+kind: global
+profiles:
+  groups:
+    work:
+      name: Work
+      color: red
+";
+        let report = validate_text(bad_color, Format::Yaml, "global.yaml", &ctx());
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "profile.semantic.group_color_format"),
             "{:?}",
             report.diagnostics
         );

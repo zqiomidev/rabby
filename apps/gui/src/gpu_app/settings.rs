@@ -915,6 +915,8 @@ impl GuiApp {
         self.cached_metrics = None;
         self.refresh_theme(cx);
         self.sync_command_rows(cx);
+        self.rebuild_picker_items();
+        self.refresh_quick_picker_items();
         cx.notify();
     }
 

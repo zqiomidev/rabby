@@ -64,7 +64,9 @@ use crate::keymap::{
     map_keystroke, resolve_shortcut_with_bindings, KeymapBindings, ModifierState, Shortcut,
     ShortcutContext,
 };
-use crate::profile_parse::{is_terminal_kind, parse_profile_meta, ProfileMeta};
+use crate::profile_parse::{
+    is_terminal_kind, parse_global_profiles_ui, parse_profile_meta, ProfileMeta,
+};
 use crate::quickbar_logic::{
     add_quick_command_yaml as append_quick_command, encode_command_input, resolve_target,
     update_quick_command_yaml, CommandHistory,
@@ -124,6 +126,8 @@ pub(super) enum Pending {
     ConnectionsSave { id: String },
     ConnectionsDelete { id: String },
     ConnectionsValidate { id: String },
+    ConnectionsGroupMoveFetch { id: String },
+    ConnectionsGroupMoveSave { id: String },
     QuickCommandFetch {
         profile_id: String,
         edit_id: Option<String>,
@@ -175,6 +179,9 @@ pub(super) struct SessionView {
     /// Per-session bottom command dock visibility (default hidden; follows the
     /// session when switching tabs).
     pub bottom_bar_visible: bool,
+    /// One-shot flags derived from the profile's behavior settings.
+    pub cleared_on_connect: bool,
+    pub session_end_handled: bool,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
 }
@@ -685,13 +692,6 @@ impl GuiApp {
             }
         })
         .detach();
-        if let Ok(scene) = std::env::var("DOTTERM_UI_PREVIEW_SCENE") {
-            let scene = scene.trim();
-            if !scene.is_empty() {
-                app.connections_ui.apply_scene(scene);
-                app.open_section(settings::SettingsPage::Connections, window, cx);
-            }
-        }
         app
     }
 
@@ -2460,6 +2460,8 @@ impl GuiApp {
                 selecting: false,
                 last_error: None,
                 bottom_bar_visible: false,
+                cleared_on_connect: false,
+                session_end_handled: false,
                 shape_cache: Rc::new(RefCell::new(
                     crate::terminal_element::TerminalShapeCache::default(),
                 )),
@@ -2560,7 +2562,7 @@ impl GuiApp {
         }
         self.recent_profiles.retain(|id| id != profile_id);
         self.recent_profiles.insert(0, profile_id.to_string());
-        self.recent_profiles.truncate(8);
+        self.recent_profiles.truncate(50);
         self.rebuild_picker_items();
     }
 
@@ -2823,10 +2825,27 @@ impl GuiApp {
     // ------------------------------------------------------------------
 
     pub(super) fn rebuild_picker_items(&mut self) {
+        let global_owned = self
+            .settings_ui
+            .desired_content
+            .clone()
+            .or_else(|| self.global_doc.as_ref().map(|d| d.content.clone()));
+        let ui = parse_global_profiles_ui(global_owned.as_deref().unwrap_or(""));
+        let blacklist: HashSet<&str> = ui.blacklist.iter().map(String::as_str).collect();
+        let show_recent = ui.show_recent.max(0) as usize;
         let mut items: Vec<PickerItem> = Vec::new();
         // Tabby keeps recent entries in their own group and also leaves them in
         // their normal group (the screenshot shows `ubuntu` under 最近 and PC).
-        for (weight, id) in self.recent_profiles.iter().enumerate() {
+        for (weight, id) in self.recent_profiles.iter().take(show_recent).enumerate() {
+            if blacklist.contains(id.as_str()) {
+                continue;
+            }
+            let Some(summary) = self.profile_summaries.iter().find(|p| p.id == *id) else {
+                continue;
+            };
+            if !ui.show_builtin && self.summary_is_builtin(summary) {
+                continue;
+            }
             let Some(mut item) = self.build_picker_item_for_id(id) else {
                 continue;
             };
@@ -2835,9 +2854,26 @@ impl GuiApp {
             items.push(item);
         }
         for summary in &self.profile_summaries {
+            if blacklist.contains(summary.id.as_str()) {
+                continue;
+            }
+            if !ui.show_builtin && self.summary_is_builtin(summary) {
+                continue;
+            }
             items.push(self.build_picker_item(summary));
         }
         self.picker.set_items(items);
+    }
+
+    pub(super) fn summary_is_builtin(&self, summary: &ProfileSummary) -> bool {
+        summary.auto
+            || self
+                .profile_meta
+                .get(&summary.id)
+                .and_then(|m| m.path.as_deref())
+                .is_some_and(|path| {
+                    path.starts_with("builtin://") || path.starts_with("auto://")
+                })
     }
 
     fn build_picker_item_for_id(&self, id: &str) -> Option<PickerItem> {
@@ -2961,10 +2997,35 @@ impl GuiApp {
     /// looks like a serial device / has a `telnet ` prefix).
     pub(super) fn refresh_quick_picker_items(&mut self) {
         let query = self.picker.query.trim().to_string();
+        let global_owned = self
+            .settings_ui
+            .desired_content
+            .clone()
+            .or_else(|| self.global_doc.as_ref().map(|d| d.content.clone()));
+        let configured = parse_global_profiles_ui(global_owned.as_deref().unwrap_or(""))
+            .default_quick_connect;
+        let configured_kind = match configured.as_deref() {
+            Some("telnet") => quick_connect::QuickKind::Telnet,
+            Some("serial") => quick_connect::QuickKind::Serial,
+            _ => quick_connect::QuickKind::Ssh,
+        };
         let default_kind = if query.is_empty() {
-            quick_connect::QuickKind::Ssh
-        } else {
+            configured_kind
+        } else if query.starts_with("ssh ")
+            || query.starts_with("ssh://")
+            || query.starts_with("telnet ")
+            || query.starts_with("telnet://")
+            || query.starts_with("serial:")
+            || query.starts_with("COM")
+        {
             quick_connect::default_quick_kind(&query)
+        } else {
+            match quick_connect::default_quick_kind(&query) {
+                // A bare serial device looks distinct enough to win over the
+                // configured default; a bare `user@host` follows it.
+                quick_connect::QuickKind::Serial => quick_connect::QuickKind::Serial,
+                _ => configured_kind,
+            }
         };
         let mut order = vec![default_kind];
         for kind in [
@@ -3412,8 +3473,10 @@ impl GuiApp {
                             | Pending::ConnectionsSave { .. }
                             | Pending::ConnectionsDelete { .. }
                             | Pending::ConnectionsValidate { .. }
+                            | Pending::ConnectionsGroupMoveFetch { .. }
+                            | Pending::ConnectionsGroupMoveSave { .. }
                     ) {
-                        self.on_connections_request_error(pending, message, cx);
+                        self.on_connections_ui_request_error(pending, message, cx);
                     } else if !message.is_empty() {
                         self.notice_error(message, cx);
                     }
@@ -3534,7 +3597,7 @@ impl GuiApp {
                     }
                 }
                 Pending::ConnectionsDelete { id } => {
-                    self.on_connections_deleted(id, cx);
+                    self.on_connections_ui_deleted(id, cx);
                 }
                 _ => {}
             },
@@ -3901,20 +3964,20 @@ impl GuiApp {
                     self.notice_error(msg, cx);
                 }
             }
-            Pending::ConnectionsEditFetch { .. } => {
+            Pending::ConnectionsEditFetch { .. } | Pending::ConnectionsDuplicateFetch { .. } => {
                 self.on_connections_fetch_error(false, code, message, cx);
             }
-            Pending::ConnectionsDuplicateFetch { .. } => {
-                self.on_connections_fetch_error(true, code, message, cx);
+            Pending::ConnectionsGroupMoveFetch { .. } | Pending::ConnectionsGroupMoveSave { .. } => {
+                self.notice_error(format!("{code}: {message}"), cx);
             }
-            Pending::ConnectionsCreate { duplicate, .. } => {
-                self.on_connections_save_error(duplicate, code, message, cx);
+            Pending::ConnectionsCreate { .. } => {
+                self.on_connections_ui_save_error(code, message, cx);
             }
             Pending::ConnectionsSave { .. } => {
-                self.on_connections_save_error(false, code, message, cx);
+                self.on_connections_ui_save_error(code, message, cx);
             }
             Pending::ConnectionsDelete { .. } => {
-                self.on_connections_delete_error(code, message, cx);
+                self.on_connections_ui_delete_error(code, message, cx);
             }
             Pending::ConnectionsValidate { .. } => {}
             _ => {
@@ -4297,10 +4360,13 @@ impl GuiApp {
                 }
             }
             Pending::ConnectionsEditFetch { id } => {
-                self.on_connections_edit_document(id, doc, cx);
+                self.on_connections_ui_edit_document(id, doc, cx);
             }
             Pending::ConnectionsDuplicateFetch { source_id } => {
-                self.on_connections_duplicate_document(source_id, doc, cx);
+                self.on_connections_ui_duplicate_document(source_id, doc, cx);
+            }
+            Pending::ConnectionsGroupMoveFetch { id } => {
+                self.on_connections_ui_group_move_document(id, doc, cx);
             }
             _ => {
                 let target = self.active_profile_id().or_else(|| self.profiles.selected.clone());
@@ -4369,11 +4435,19 @@ impl GuiApp {
             }
             Pending::ConnectionsCreate { id, duplicate } => {
                 let _ = revision;
-                self.on_connections_created(id, duplicate, cx);
+                if duplicate {
+                    self.on_connections_ui_saved_duplicate(id, cx);
+                } else {
+                    self.on_connections_ui_saved(id, true, cx);
+                }
             }
             Pending::ConnectionsSave { id } => {
                 let _ = revision;
-                self.on_connections_saved(id, cx);
+                self.on_connections_ui_saved(id, false, cx);
+            }
+            Pending::ConnectionsGroupMoveSave { id } => {
+                let _ = revision;
+                self.on_connections_ui_group_move_saved(id, cx);
             }
             _ => {}
         }
@@ -4407,13 +4481,72 @@ impl GuiApp {
                 self.absorb_session(info, false, cx);
             }
             Event::SessionStateChanged { session_id, state } => {
+                let profile_id = self
+                    .sessions
+                    .get(&session_id)
+                    .map(|s| s.info.profile_id.clone());
+                let meta = profile_id
+                    .as_deref()
+                    .and_then(|id| self.profile_meta.get(id))
+                    .cloned();
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.info.state = state.clone();
                     // No technical debug text in the UI; the status bar and
                     // session toolbar express the state itself.
                     session.last_error = None;
+                    if !matches!(state, SessionState::Closed) {
+                        session.session_end_handled = false;
+                    }
+                    if matches!(state, SessionState::Reconnecting) {
+                        session.cleared_on_connect = false;
+                    }
+                    if matches!(state, SessionState::Connected)
+                        && meta
+                            .as_ref()
+                            .is_some_and(|m| m.clear_service_messages_on_connect)
+                        && !session.cleared_on_connect
+                    {
+                        session.cleared_on_connect = true;
+                        session.grid.clear_screen_local();
+                    }
                 }
-                self.tab_bar.set_state(&session_id, state);
+                self.tab_bar.set_state(&session_id, state.clone());
+                if matches!(state, SessionState::Closed) {
+                    let behavior = meta
+                        .as_ref()
+                        .map(|m| m.behavior_on_session_end.as_str())
+                        .unwrap_or("auto");
+                    let already_handled = self
+                        .sessions
+                        .get(&session_id)
+                        .map(|s| s.session_end_handled)
+                        .unwrap_or(true);
+                    if !already_handled {
+                        if let Some(session) = self.sessions.get_mut(&session_id) {
+                            session.session_end_handled = true;
+                        }
+                        match behavior {
+                            "close" => {
+                                self.sessions.remove(&session_id);
+                                self.tab_bar.close(&session_id);
+                                if self.tab_bar.active_index.is_none() {
+                                    self.pending_focus = Some(FocusTarget::Terminal);
+                                }
+                                self.sync_open_profiles(cx);
+                            }
+                            "reconnect" => {
+                                if matches!(self.connection, ConnectionStatus::Online { .. })
+                                    && self.sessions.contains_key(&session_id)
+                                {
+                                    self.reconnect_session(&session_id, cx);
+                                }
+                            }
+                            _ => {
+                                self.pending_focus = Some(FocusTarget::Terminal);
+                            }
+                        }
+                    }
+                }
             }
             Event::TerminalDelta(delta) => self.queue_delta(delta, cx),
             Event::TerminalResync { session_id, .. } => {
@@ -4425,12 +4558,26 @@ impl GuiApp {
                 self.request_snapshot(&session_id);
             }
             Event::TerminalTitleChanged { session_id, title } => {
-                if let Some(session) = self.sessions.get_mut(&session_id) {
-                    session.title = Some(title.clone());
-                }
-                if let Some(tab) = self.tab_bar.tabs.iter_mut().find(|t| t.session_id == session_id) {
-                    if !title.is_empty() {
-                        tab.name = title;
+                let disable_dynamic_title = self
+                    .sessions
+                    .get(&session_id)
+                    .and_then(|s| self.profile_meta.get(&s.info.profile_id))
+                    .is_some_and(|m| m.disable_dynamic_title);
+                if disable_dynamic_title {
+                    // Profile pinned its name; ignore OSC title updates.
+                } else {
+                    if let Some(session) = self.sessions.get_mut(&session_id) {
+                        session.title = Some(title.clone());
+                    }
+                    if let Some(tab) = self
+                        .tab_bar
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.session_id == session_id)
+                    {
+                        if !title.is_empty() {
+                            tab.name = title;
+                        }
                     }
                 }
             }

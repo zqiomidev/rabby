@@ -514,45 +514,61 @@ pub fn duplicate_profile_id(source_id: &str, existing: &HashSet<String>) -> Stri
 // Comment-preserving YAML patching
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PatchValue {
     /// YAML scalar string (quoted when needed).
     Scalar(String),
     /// Already-validated unsigned integer scalar (never quoted).
     Number(String),
+    /// YAML boolean scalar (`true` / `false`).
+    Bool(bool),
     /// YAML flow sequence of strings (`[a, "b c"]`).
     List(Vec<String>),
     /// Block mapping (`KEY: value` lines).
     Map(Vec<(String, String)>),
+    /// Arbitrary YAML value rendered as an indented block (lists of maps etc.).
+    Yaml(serde_yaml::Value),
     /// Remove the key (and its value block) when present.
     Remove,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FieldPatch {
-    pub path: &'static str,
+    pub path: String,
     pub value: PatchValue,
 }
 
 impl FieldPatch {
-    pub fn scalar(path: &'static str, value: impl Into<String>) -> Self {
-        Self { path, value: PatchValue::Scalar(value.into()) }
+    pub fn at(path: impl Into<String>, value: PatchValue) -> Self {
+        Self { path: path.into(), value }
     }
 
-    pub fn number(path: &'static str, value: impl Into<String>) -> Self {
-        Self { path, value: PatchValue::Number(value.into()) }
+    pub fn scalar(path: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { path: path.into(), value: PatchValue::Scalar(value.into()) }
     }
 
-    pub fn list(path: &'static str, items: Vec<String>) -> Self {
-        Self { path, value: PatchValue::List(items) }
+    pub fn number(path: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { path: path.into(), value: PatchValue::Number(value.into()) }
     }
 
-    pub fn map(path: &'static str, entries: Vec<(String, String)>) -> Self {
-        Self { path, value: PatchValue::Map(entries) }
+    pub fn bool(path: impl Into<String>, value: bool) -> Self {
+        Self { path: path.into(), value: PatchValue::Bool(value) }
     }
 
-    pub fn remove(path: &'static str) -> Self {
-        Self { path, value: PatchValue::Remove }
+    pub fn list(path: impl Into<String>, items: Vec<String>) -> Self {
+        Self { path: path.into(), value: PatchValue::List(items) }
+    }
+
+    pub fn map(path: impl Into<String>, entries: Vec<(String, String)>) -> Self {
+        Self { path: path.into(), value: PatchValue::Map(entries) }
+    }
+
+    pub fn yaml(path: impl Into<String>, value: serde_yaml::Value) -> Self {
+        Self { path: path.into(), value: PatchValue::Yaml(value) }
+    }
+
+    pub fn remove(path: impl Into<String>) -> Self {
+        Self { path: path.into(), value: PatchValue::Remove }
     }
 }
 
@@ -1016,6 +1032,25 @@ fn write_value_at(
             let rendered = raw.trim();
             lines[key_idx] = render_key_line(key_indent, key, Some(rendered), comment);
         }
+        PatchValue::Bool(value) => {
+            lines[key_idx] = render_key_line(
+                key_indent,
+                key,
+                Some(if *value { "true" } else { "false" }),
+                comment,
+            );
+        }
+        PatchValue::Yaml(value) => {
+            lines[key_idx] = render_key_line(key_indent, key, None, comment);
+            let rendered = serde_yaml::to_string(value).unwrap_or_default();
+            let child_indent = key_indent + 2;
+            let new_lines: Vec<String> = rendered
+                .trim_end_matches('\n')
+                .lines()
+                .map(|line| format!("{}{}", " ".repeat(child_indent), line))
+                .collect();
+            lines.splice(key_idx + 1..key_idx + 1, new_lines);
+        }
         PatchValue::List(items) => {
             let rendered = if items.is_empty() {
                 "[]".to_string()
@@ -1171,6 +1206,12 @@ fn rebuild_with_patches(content: &str, patches: &[FieldPatch]) -> String {
                 } else {
                     map.insert(leaf_key, Value::String(n.clone()));
                 }
+            }
+            PatchValue::Bool(value) => {
+                map.insert(leaf_key, Value::Bool(*value));
+            }
+            PatchValue::Yaml(value) => {
+                map.insert(leaf_key, value.clone());
             }
             PatchValue::List(items) => {
                 map.insert(

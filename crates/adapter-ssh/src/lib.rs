@@ -417,7 +417,7 @@ impl client::Handler for ClientHandler {
 enum ResolvedAuth {
     Agent,
     Password(String),
-    PrivateKey(Arc<russh::keys::PrivateKey>),
+    PrivateKey(Vec<Arc<russh::keys::PrivateKey>>),
     KeyboardInteractive { password: Option<String> },
 }
 
@@ -1071,15 +1071,19 @@ async fn resolve_auth(
             Ok(ResolvedAuth::Password(value.expose().to_string()))
         }
         SshAuthSpec::PrivateKey {
-            path,
+            paths,
             passphrase_secret,
         } => {
             let passphrase = match passphrase_secret {
                 Some(uri) => Some(resolve_secret(resolver, uri).await?.expose().to_string()),
                 None => None,
             };
-            let key = load_private_key(path, passphrase.as_deref())?;
-            Ok(ResolvedAuth::PrivateKey(Arc::new(key)))
+            let mut keys = Vec::with_capacity(paths.len());
+            for path in paths {
+                let key = load_private_key(path, passphrase.as_deref())?;
+                keys.push(Arc::new(key));
+            }
+            Ok(ResolvedAuth::PrivateKey(keys))
         }
         SshAuthSpec::KeyboardInteractive { password_secret } => {
             let password = match password_secret {
@@ -1131,21 +1135,26 @@ async fn authenticate(
             }
             Ok(())
         }
-        ResolvedAuth::PrivateKey(key) => {
+        ResolvedAuth::PrivateKey(keys) => {
             let hash_alg = session
                 .best_supported_rsa_hash()
                 .await
                 .map_err(|e| auth_err(format!("key algorithm negotiation failed: {e}")))?
                 .flatten();
-            let key = PrivateKeyWithHashAlg::new(Arc::clone(key), hash_alg);
-            let result = session
-                .authenticate_publickey(username, key)
-                .await
-                .map_err(|e| auth_err(format!("protocol error: {e}")))?;
-            if !result.success() {
-                return Err(auth_err("server rejected the public key".into()));
+            if keys.is_empty() {
+                return Err(auth_err("no private keys configured".into()));
             }
-            Ok(())
+            for key in keys {
+                let key = PrivateKeyWithHashAlg::new(Arc::clone(key), hash_alg);
+                let result = session
+                    .authenticate_publickey(username, key)
+                    .await
+                    .map_err(|e| auth_err(format!("protocol error: {e}")))?;
+                if result.success() {
+                    return Ok(());
+                }
+            }
+            Err(auth_err("server rejected the public key".into()))
         }
         ResolvedAuth::Agent => authenticate_agent(session, username, host, port).await,
         ResolvedAuth::KeyboardInteractive { password } => {

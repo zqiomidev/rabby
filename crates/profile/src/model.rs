@@ -52,6 +52,9 @@ pub struct ShellConfig {
 /// canonical form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum AuthMethod {
+    /// Automatic method selection (Tabby `Auto`; adapter currently uses agent).
+    #[serde(rename = "auto")]
+    Auto,
     #[serde(rename = "agent")]
     Agent,
     #[serde(rename = "private_key", alias = "privatekey", alias = "private-key")]
@@ -73,6 +76,7 @@ pub enum AuthMethod {
 #[allow(dead_code)]
 #[serde(rename_all = "lowercase")]
 enum AuthMethodSchema {
+    Auto,
     Agent,
     #[serde(rename = "private_key")]
     PrivateKey,
@@ -94,6 +98,11 @@ pub struct SshAuthConfig {
     pub method: AuthMethod,
     #[serde(default)]
     pub private_key: Option<String>,
+    /// Additional private key paths (Tabby-style ordered key list). The legacy
+    /// single `private_key` remains supported; `private_key` is tried before
+    /// `private_keys` entries.
+    #[serde(default)]
+    pub private_keys: Vec<String>,
     #[serde(default)]
     pub password_secret: Option<String>,
     /// Passphrase for an encrypted `private_key`, referenced as
@@ -147,6 +156,8 @@ impl Default for KeepaliveConfig {
 pub struct PortForwardConfig {
     pub bind: String,
     pub destination: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// Dynamic (`-D`) SOCKS5 forward entry; `bind` is `host:port` on the client.
@@ -154,6 +165,8 @@ pub struct PortForwardConfig {
 #[serde(deny_unknown_fields)]
 pub struct DynamicForwardConfig {
     pub bind: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// SSH port forwarding declarations (docs/03 §6.3, docs/05 §6.5).
@@ -237,6 +250,9 @@ pub enum ConnectionConfig {
         env: BTreeMap<String, String>,
         #[serde(default)]
         connect_timeout_seconds: Option<u32>,
+        /// Value of `$TERM` requested from the remote host (default `xterm-256color`).
+        #[serde(default)]
+        term: Option<String>,
     },
     Wsl {
         #[serde(default)]
@@ -265,6 +281,9 @@ pub enum ConnectionConfig {
         encoding: Option<String>,
         #[serde(default)]
         line_ending: Option<String>,
+        /// Send terminal input one byte at a time (Tabby "Slow feed").
+        #[serde(default)]
+        slow_send: Option<bool>,
     },
     Telnet {
         host: String,
@@ -1360,6 +1379,91 @@ pub use dotterm_logging::LogLevel;
 /// `timezone`, `app`, `sessions`, `highlights` (typed rules, docs/08 §5).
 pub type GlobalLoggingConfig = dotterm_logging::LoggingConfig;
 
+/// Tabby-style "When a session ends" behavior for a terminal Profile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum BehaviorOnSessionEnd {
+    #[default]
+    Auto,
+    Keep,
+    Reconnect,
+    Close,
+}
+
+/// Windows terminal identification used to present Dotterm through env vars
+/// (`wt` => `WT_SESSION=0`, `cygwin` => `TERM=cygwin`, matching Tabby).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalIdentification {
+    Wt,
+    Cygwin,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+fn default_show_recent() -> u32 {
+    3
+}
+
+/// One user-defined profile group (global `profiles.groups.<id>`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileGroupConfig {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Per-provider default profile fields, merged into profiles rendered in
+    /// this group (keys: local / ssh / serial / telnet / wsl).
+    #[serde(default)]
+    pub defaults: BTreeMap<String, serde_json::Value>,
+}
+
+/// Global profile management settings (`kind: global` `profiles` section).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalProfilesConfig {
+    /// User-defined groups keyed by stable group id.
+    #[serde(default)]
+    pub groups: BTreeMap<String, ProfileGroupConfig>,
+    /// Global per-provider defaults merged into every terminal Profile of
+    /// that connection type.
+    #[serde(default)]
+    pub defaults: BTreeMap<String, serde_json::Value>,
+    /// Hidden profile ids (Tabby `profileBlacklist`); hidden profiles remain in
+    /// the settings list but are filtered from the selector.
+    #[serde(default)]
+    pub blacklist: Vec<String>,
+    #[serde(default = "default_show_recent")]
+    pub show_recent: u32,
+    #[serde(default = "default_enabled")]
+    pub show_builtin: bool,
+    #[serde(default)]
+    pub terminal_identification: Option<TerminalIdentification>,
+    #[serde(default)]
+    pub default_quick_connect: Option<String>,
+}
+
+impl Default for GlobalProfilesConfig {
+    fn default() -> Self {
+        Self {
+            groups: BTreeMap::new(),
+            defaults: BTreeMap::new(),
+            blacklist: Vec::new(),
+            show_recent: default_show_recent(),
+            show_builtin: true,
+            terminal_identification: None,
+            default_quick_connect: None,
+        }
+    }
+}
+
 /// A single Profile document. Unknown fields are rejected by the generated L2
 /// schema (and by the derived deserializer below); `mcp_server` is accepted as
 /// part of `kind: global` documents but carried outside this struct (see
@@ -1384,6 +1488,19 @@ pub struct Profile {
     /// Optional `#RRGGBB` / `#RRGGBBAA` color overriding the shell/profile badge color.
     #[serde(default)]
     pub icon_color: Option<String>,
+    /// Optional profile/tab color (`#RRGGBB` / `#RRGGBBAA`).
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Parent user group id (`profiles.groups.<id>` in `global`).
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Use the connection name instead of terminal dynamic titles.
+    #[serde(default)]
+    pub disable_dynamic_title: bool,
+    #[serde(default)]
+    pub behavior_on_session_end: BehaviorOnSessionEnd,
+    #[serde(default)]
+    pub clear_service_messages_on_connect: Option<bool>,
     #[serde(default)]
     pub metadata: BTreeMap<String, serde_json::Value>,
 
@@ -1398,6 +1515,8 @@ pub struct Profile {
     pub keymap: Option<KeymapConfig>,
     #[serde(default)]
     pub logging: Option<GlobalLoggingConfig>,
+    #[serde(default)]
+    pub profiles: Option<GlobalProfilesConfig>,
 
     // kind: terminal
     #[serde(default)]
@@ -1445,6 +1564,16 @@ struct ProfileDe {
     #[serde(default)]
     icon_color: Option<String>,
     #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    disable_dynamic_title: bool,
+    #[serde(default)]
+    behavior_on_session_end: BehaviorOnSessionEnd,
+    #[serde(default)]
+    clear_service_messages_on_connect: Option<bool>,
+    #[serde(default)]
     metadata: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     app: Option<AppConfig>,
@@ -1458,6 +1587,8 @@ struct ProfileDe {
     logging: Option<GlobalLoggingConfig>,
     #[serde(default)]
     mcp_server: Option<McpServerSettings>,
+    #[serde(default)]
+    profiles: Option<GlobalProfilesConfig>,
     #[serde(default)]
     plugins: Option<GlobalPluginsConfig>,
     #[serde(default)]
@@ -1501,12 +1632,18 @@ impl<'de> Deserialize<'de> for Profile {
             favorite: de.favorite,
             icon: de.icon,
             icon_color: de.icon_color,
+            color: de.color,
+            group: de.group,
+            disable_dynamic_title: de.disable_dynamic_title,
+            behavior_on_session_end: de.behavior_on_session_end,
+            clear_service_messages_on_connect: de.clear_service_messages_on_connect,
             metadata: de.metadata,
             app: de.app,
             workspace: de.workspace,
             status_bar: de.status_bar,
             keymap: de.keymap,
             logging: de.logging,
+            profiles: de.profiles,
             connection: de.connection,
             terminal: de.terminal,
             appearance: de.appearance,
@@ -1595,6 +1732,7 @@ mod tests {
     #[test]
     fn auth_method_accepts_canonical_and_legacy_names() {
         // Canonical names from docs/03 §6.3.
+        assert_eq!(parse_method("auto"), AuthMethod::Auto);
         assert_eq!(parse_method("agent"), AuthMethod::Agent);
         assert_eq!(parse_method("private_key"), AuthMethod::PrivateKey);
         assert_eq!(parse_method("password"), AuthMethod::Password);
@@ -1610,6 +1748,7 @@ mod tests {
     #[test]
     fn auth_method_serializes_canonical_names() {
         let cases = [
+            (AuthMethod::Auto, "auto"),
             (AuthMethod::Agent, "agent"),
             (AuthMethod::PrivateKey, "private_key"),
             (AuthMethod::Password, "password"),

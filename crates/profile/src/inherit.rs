@@ -415,3 +415,149 @@ fn dfs_cycles(
     }
     stack.pop();
 }
+
+/// Deep-merge `overlay` over `base` for profile default settings: maps merge
+/// recursively, scalars/arrays are replaced by the overlay (the concrete
+/// Profile always wins over defaults).
+fn merge_default_value(base: &mut Value, overlay: &Value) {
+    match (&mut *base, overlay) {
+        (Value::Object(base_map), Value::Object(overlay_map)) => {
+            for (key, value) in overlay_map {
+                match base_map.get_mut(key) {
+                    Some(existing) if existing.is_object() && value.is_object() => {
+                        merge_default_value(existing, value);
+                    }
+                    _ => {
+                        base_map.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        _ => *base = overlay.clone(),
+    }
+}
+
+/// Apply global and group default settings (`kind: global` `profiles.defaults`
+/// and `profiles.groups.<id>.defaults`) to a resolved raw Profile value.
+///
+/// The concrete Profile always wins; defaults only fill missing fields. Group
+/// defaults override global defaults, and child groups override parent groups.
+/// Returns `true` when `value` changed.
+pub fn apply_profile_defaults(
+    value: &mut Value,
+    cfg: &crate::model::GlobalProfilesConfig,
+    kind: &str,
+) -> bool {
+    let Some(profile_obj) = value.as_object() else {
+        return false;
+    };
+    if kind == "global" || kind == "theme" || kind == "mcp" {
+        return false;
+    }
+    let mut base = Value::Object(Map::new());
+    if let Some(defaults) = cfg.defaults.get(kind) {
+        merge_default_value(&mut base, defaults);
+    }
+    if let Some(group_id) = profile_obj.get("group").and_then(Value::as_str) {
+        // Collect ancestor chain (outermost parent first) with a small cycle guard.
+        let mut chain: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = Some(group_id.to_string());
+        while let Some(id) = current {
+            if !seen.insert(id.clone()) || chain.len() >= 16 {
+                break;
+            }
+            chain.push(id.clone());
+            current = cfg
+                .groups
+                .get(&id)
+                .and_then(|g| g.parent.clone())
+                .filter(|p| !p.trim().is_empty());
+        }
+        chain.reverse();
+        for id in chain {
+            if let Some(group) = cfg.groups.get(&id) {
+                if let Some(defaults) = group.defaults.get(kind) {
+                    merge_default_value(&mut base, defaults);
+                }
+            }
+        }
+    }
+    if !base.as_object().is_some_and(|m| !m.is_empty()) {
+        return false;
+    }
+    merge_default_value(&mut base, value);
+    if &base == value {
+        return false;
+    }
+    *value = base;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{GlobalProfilesConfig, ProfileGroupConfig};
+    use serde_json::json;
+
+    #[test]
+    fn defaults_merge_global_then_group_ancestors_then_profile() {
+        let mut cfg = GlobalProfilesConfig::default();
+        cfg.defaults.insert(
+            "ssh".into(),
+            json!({
+                "disable_dynamic_title": true,
+                "connection": { "username": "global", "port": 2222 }
+            }),
+        );
+        cfg.groups.insert(
+            "parent".into(),
+            ProfileGroupConfig {
+                name: "Parent".into(),
+                parent: None,
+                icon: None,
+                color: None,
+                defaults: [(
+                    "ssh".into(),
+                    json!({ "connection": { "username": "parent", "port": 2200 } }),
+                )]
+                .into_iter()
+                .collect(),
+            },
+        );
+        cfg.groups.insert(
+            "child".into(),
+            ProfileGroupConfig {
+                name: "Child".into(),
+                parent: Some("parent".into()),
+                icon: None,
+                color: None,
+                defaults: [(
+                    "ssh".into(),
+                    json!({ "connection": { "username": "child" } }),
+                )]
+                .into_iter()
+                .collect(),
+            },
+        );
+        let mut profile = json!({
+            "group": "child",
+            "connection": { "type": "ssh", "host": "concrete.example" }
+        });
+        assert!(apply_profile_defaults(&mut profile, &cfg, "ssh"));
+        assert_eq!(profile["disable_dynamic_title"], json!(true));
+        assert_eq!(profile["connection"]["host"], json!("concrete.example"));
+        assert_eq!(profile["connection"]["port"], json!(2200));
+        assert_eq!(profile["connection"]["username"], json!("child"));
+
+        // Profiles outside a group still receive global defaults only, and
+        // non-terminal kinds are left untouched.
+        let mut plain = json!({ "connection": { "type": "ssh", "host": "h" } });
+        assert!(apply_profile_defaults(&mut plain, &cfg, "ssh"));
+        assert_eq!(plain["connection"]["username"], json!("global"));
+        assert_eq!(plain["connection"]["port"], json!(2222));
+
+        let mut global = json!({ "foo": "bar" });
+        assert!(!apply_profile_defaults(&mut global, &cfg, "global"));
+    }
+}

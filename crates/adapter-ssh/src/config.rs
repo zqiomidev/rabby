@@ -38,8 +38,8 @@ pub enum SshAuthSpec {
         password_secret: String,
     },
     PrivateKey {
-        /// Local path (already `~`-expanded).
-        path: PathBuf,
+        /// Local paths (already `~`-expanded), tried in order.
+        paths: Vec<PathBuf>,
         /// Optional canonical `secret://` URI holding the key passphrase.
         passphrase_secret: Option<String>,
     },
@@ -241,6 +241,7 @@ impl SshSpawnSpec {
             cwd,
             env,
             connect_timeout_seconds,
+            term,
         }) = &profile.connection
         else {
             return Err(AdapterError::NotSsh);
@@ -285,7 +286,12 @@ impl SshSpawnSpec {
             cwd,
             env: merged_env,
             connect_timeout: endpoint.connect_timeout,
-            term: DEFAULT_TERM.to_string(),
+            term: term
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_TERM)
+                .to_string(),
             cols: cols.max(1),
             rows: rows.max(1),
             keepalive: endpoint.keepalive,
@@ -557,40 +563,32 @@ fn parse_auth(auth: Option<&dotterm_profile::model::SshAuthConfig>) -> Result<Ss
         )
     })?;
     match auth.method {
+        // Auto picks the most specific configured credential (private key, then
+        // saved password) and falls back to the local SSH agent, mirroring
+        // Tabby's automatic auth mode.
+        AuthMethod::Auto => {
+            if has_private_key(auth) {
+                parse_private_key_auth(auth)
+            } else if auth
+                .password_secret
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                let secret = require_secret_uri(
+                    auth.password_secret.as_deref(),
+                    "password auth requires password_secret: secret://...",
+                )?;
+                Ok(SshAuthSpec::Password { password_secret: secret })
+            } else {
+                Ok(SshAuthSpec::Agent)
+            }
+        }
         AuthMethod::Agent => Ok(SshAuthSpec::Agent),
         AuthMethod::Password => {
             let secret = require_secret_uri(auth.password_secret.as_deref(), "password auth requires password_secret: secret://...")?;
             Ok(SshAuthSpec::Password { password_secret: secret })
         }
-        AuthMethod::PrivateKey => {
-            let raw = auth
-                .private_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| AdapterError::Config("private_key auth requires private_key path".into()))?;
-            let path = expand_local_path(raw).ok_or_else(|| {
-                AdapterError::Config(format!(
-                    "cannot expand private_key path '{raw}': home directory is unknown"
-                ))
-            })?;
-            // Prefer the dedicated passphrase_secret field; keep the legacy
-            // generic password_secret field working for private_key auth.
-            let passphrase_raw = auth
-                .passphrase_secret
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .or_else(|| auth.password_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()));
-            let passphrase_secret = match passphrase_raw {
-                Some(raw) => Some(validate_secret_uri(raw)?),
-                None => None,
-            };
-            Ok(SshAuthSpec::PrivateKey {
-                path,
-                passphrase_secret,
-            })
-        }
+        AuthMethod::PrivateKey => parse_private_key_auth(auth),
         AuthMethod::KeyboardInteractive => {
             let password_secret = match auth.password_secret.as_deref() {
                 Some(raw) if !raw.trim().is_empty() => Some(validate_secret_uri(raw.trim())?),
@@ -599,6 +597,66 @@ fn parse_auth(auth: Option<&dotterm_profile::model::SshAuthConfig>) -> Result<Ss
             Ok(SshAuthSpec::KeyboardInteractive { password_secret })
         }
     }
+}
+
+fn has_private_key(auth: &dotterm_profile::model::SshAuthConfig) -> bool {
+    auth.private_key
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || auth.private_keys.iter().any(|s| !s.trim().is_empty())
+}
+
+fn parse_private_key_auth(
+    auth: &dotterm_profile::model::SshAuthConfig,
+) -> Result<SshAuthSpec, AdapterError> {
+    let mut raw_paths: Vec<&str> = Vec::new();
+    if let Some(raw) = auth.private_key.as_deref() {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            raw_paths.push(trimmed);
+        }
+    }
+    for raw in &auth.private_keys {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !raw_paths.contains(&trimmed) {
+            raw_paths.push(trimmed);
+        }
+    }
+    if raw_paths.is_empty() {
+        return Err(AdapterError::Config(
+            "private_key auth requires private_key or private_keys path".into(),
+        ));
+    }
+    let mut paths = Vec::with_capacity(raw_paths.len());
+    for raw in raw_paths {
+        let path = expand_local_path(raw).ok_or_else(|| {
+            AdapterError::Config(format!(
+                "cannot expand private_keys path '{raw}': home directory is unknown"
+            ))
+        })?;
+        paths.push(path);
+    }
+    // Prefer the dedicated passphrase_secret field; keep the legacy generic
+    // password_secret field working for private_key auth.
+    let passphrase_raw = auth
+        .passphrase_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            auth.password_secret
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let passphrase_secret = match passphrase_raw {
+        Some(raw) => Some(validate_secret_uri(raw)?),
+        None => None,
+    };
+    Ok(SshAuthSpec::PrivateKey {
+        paths,
+        passphrase_secret,
+    })
 }
 
 fn require_secret_uri(raw: Option<&str>, missing_msg: &str) -> Result<String, AdapterError> {
@@ -724,6 +782,43 @@ mod tests {
     }
 
     #[test]
+    fn auto_auth_prefers_configured_credentials_then_agent() {
+        let plain = ssh_profile("  host: example.com
+  auth:
+    method: auto
+");
+        let spec = SshSpawnSpec::from_profile(&plain, 80, 24).unwrap();
+        assert_eq!(spec.auth, SshAuthSpec::Agent);
+
+        let with_password = ssh_profile(
+            "  host: example.com
+  auth:
+    method: auto
+    password_secret: secret://ssh/auto/password
+",
+        );
+        let spec = SshSpawnSpec::from_profile(&with_password, 80, 24).unwrap();
+        let SshAuthSpec::Password { password_secret } = spec.auth else {
+            panic!("expected password auth from auto");
+        };
+        assert_eq!(password_secret, "secret://ssh/auto/password");
+
+        let with_key = ssh_profile(
+            "  host: example.com
+  auth:
+    method: auto
+    private_keys: [~/.ssh/id_ed25519]
+",
+        );
+        let spec = SshSpawnSpec::from_profile(&with_key, 80, 24).unwrap();
+        let SshAuthSpec::PrivateKey { paths, .. } = spec.auth else {
+            panic!("expected private key auth from auto");
+        };
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].ends_with("id_ed25519"));
+    }
+
+    #[test]
     fn parses_password_profile_with_defaults() {
         let profile = ssh_profile(
             "  host: example.com\n  username: deploy\n  auth:\n    method: password\n    password_secret: secret://ssh/dev-server/password\n",
@@ -773,10 +868,11 @@ mod tests {
         assert_eq!(spec.connect_timeout, Duration::from_secs(5));
         assert_eq!(spec.known_hosts.policy, KnownHostsPolicy::Strict);
         assert_eq!(spec.known_hosts.path, home_dir().unwrap().join(".ssh/known_hosts_custom"));
-        let SshAuthSpec::PrivateKey { path, passphrase_secret } = spec.auth else {
+        let SshAuthSpec::PrivateKey { paths, passphrase_secret } = spec.auth else {
             panic!("expected private key auth");
         };
-        assert!(path.ends_with("id_ed25519"));
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].ends_with("id_ed25519"));
         assert_eq!(
             passphrase_secret.as_deref(),
             Some("secret://ssh/dev-server/passphrase")
