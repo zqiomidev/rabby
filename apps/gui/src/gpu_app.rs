@@ -7,6 +7,7 @@
 mod bottom;
 mod connection_dialogs;
 mod connections;
+mod help;
 mod icons;
 mod main_panel;
 mod picker;
@@ -346,6 +347,9 @@ pub struct GuiApp {
     pub(super) baud_dialog: Option<connection_dialogs::BaudDialog>,
     pub(super) term_menu: Option<TermContextMenu>,
     pub(super) bottom_menu_open: bool,
+    /// Top-bar help popover visibility and anchor (button bounds).
+    pub(super) help_open: bool,
+    pub(super) help_anchor: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Per-session I/O stats sampled for the status bar (active session only).
     pub(super) session_stats: HashMap<String, status_bar::StatsView>,
     pub(super) stats_session: Option<String>,
@@ -466,6 +470,8 @@ impl GuiApp {
             baud_dialog: None,
             term_menu: None,
             bottom_menu_open: false,
+            help_open: false,
+            help_anchor: Rc::new(RefCell::new(None)),
             session_stats: HashMap::new(),
             stats_session: None,
             stats_last_poll: None,
@@ -972,6 +978,15 @@ impl GuiApp {
             return;
         }
 
+        // The top-bar help popover closes on Esc before any settings / menu
+        // Esc handling below (including closing the settings surface itself).
+        if key == "escape" && self.help_open {
+            self.help_open = false;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
         // Settings UI owns the keyboard while open: hotkey capture consumes
         // raw keystrokes; Esc closes the dropdown / settings; Ctrl+W returns to
         // the terminal; everything else is left to the focused settings input.
@@ -1255,6 +1270,7 @@ impl GuiApp {
         self.settings_ui.open = false;
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
+        self.help_open = false;
         self.rebuild_picker_items();
         self.picker.set_query("");
         self.refresh_quick_picker_items();
@@ -2220,6 +2236,7 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.overflow_open = false;
+        self.help_open = false;
         self.term_menu = None;
         if self.tab_bar.activate(&session_id) {
             if let Some(session) = self.sessions.get(&session_id) {
@@ -2264,6 +2281,7 @@ impl GuiApp {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
                 self.settings_ui.open = false;
+                self.help_open = false;
                 if let Some(profile_id) = self.sessions.get(id).map(|s| s.info.profile_id.clone()) {
                     self.apply_meta_for_profile(&profile_id);
                 }

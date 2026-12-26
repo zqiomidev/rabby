@@ -75,6 +75,7 @@ topbar:
   hide_command_bar: "Hide command bar"
   show_command_bar: "Show command bar"
   global_config: "Settings"
+  help: "Help"
 
 bottom:
   placeholder: "Type a command · Enter to send · Shift+Enter for newline"
@@ -183,6 +184,14 @@ notices:
   pending_args: "Arguments pending: %{names}"
   params: "Arguments: %{params}"
   open_url_failed: "Could not open link: %{message}"
+
+help:
+  github: "GitHub repository"
+  github_desc: "View source code and issue tracker"
+  issues: "Report a problem"
+  issues_desc: "Open an issue on GitHub"
+  folder: "Open config folder"
+  folder_desc: "Open the configuration directory in the file manager"
 
 connections:
   title: "Configs & connections"
@@ -360,29 +369,23 @@ settings:
     saved: "Saved"
     error: "Save failed"
   nav:
-    application: "Application"
+    general: "General"
     appearance: "Appearance"
     connections: "Connections"
     terminal: "Terminal"
-    color_scheme: "Color scheme"
     config_sync: "Config sync"
     hotkeys: "Hotkeys"
     mcp: "MCP"
     plugins: "Plugins"
-    window: "Window"
     config_file: "Config file"
   language:
     title: "Language"
     description: "Interface language; applies immediately"
     auto: "Automatic"
-  app:
-    link_github: "GitHub"
-    link_github_desc: "View source code and issue tracker"
-    link_issues: "Report a problem"
-    link_issues_desc: "Open an issue on GitHub"
-    link_folder: "Open config folder"
-    link_folder_desc: "Open the configuration directory in the file manager"
   appearance:
+    tab:
+      font: "Font"
+      colors: "Color scheme"
     font: "Font"
     font_size: "Font size"
     ligatures: "Enable font ligatures"

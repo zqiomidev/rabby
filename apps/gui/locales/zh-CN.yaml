@@ -75,6 +75,7 @@ topbar:
   hide_command_bar: "隐藏命令栏"
   show_command_bar: "显示命令栏"
   global_config: "设置"
+  help: "帮助"
 
 bottom:
   placeholder: "输入命令，回车发送，Shift+Enter 换行"
@@ -183,6 +184,14 @@ notices:
   pending_args: "待填参数：%{names}"
   params: "参数：%{params}"
   open_url_failed: "打开链接失败：%{message}"
+
+help:
+  github: "GitHub 仓库"
+  github_desc: "查看源码与问题追踪"
+  issues: "报告问题"
+  issues_desc: "在 GitHub 提交问题"
+  folder: "打开配置文件夹"
+  folder_desc: "在系统文件管理器中打开配置目录"
 
 connections:
   title: "配置和连接"
@@ -360,29 +369,23 @@ settings:
     saved: "已保存"
     error: "保存失败"
   nav:
-    application: "应用"
+    general: "常规"
     appearance: "外观"
     connections: "配置和连接"
     terminal: "终端"
-    color_scheme: "配色方案"
     config_sync: "配置同步"
     hotkeys: "快捷键"
     mcp: "MCP"
     plugins: "插件"
-    window: "窗口"
     config_file: "配置文件"
   language:
     title: "语言"
     description: "界面显示语言；切换后立即生效"
     auto: "自动"
-  app:
-    link_github: "GitHub"
-    link_github_desc: "查看源代码与问题追踪"
-    link_issues: "报告问题"
-    link_issues_desc: "在 GitHub 提交问题"
-    link_folder: "打开配置文件夹"
-    link_folder_desc: "在系统文件管理器中打开配置目录"
   appearance:
+    tab:
+      font: "字体"
+      colors: "配色方案"
     font: "字体"
     font_size: "字号"
     ligatures: "启用连结字"

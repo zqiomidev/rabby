@@ -1130,12 +1130,15 @@ function Get-UiLayout {
   $w = [int]$script:E2E.Width
   $h = [int]$script:E2E.Height
 
-  # --- top bar: [tabs...] [+] [picker] ... [gear] [win controls] ---
-  # Gear (42px) sits left of 3x46px Windows caption buttons; no dock toggle.
+  # --- top bar: [tabs...] [+] [picker] ... [?] [gear] [win controls] ---
+  # Help (42px) sits immediately left of gear (42px), then 3x46px Windows
+  # caption buttons; no dock toggle.
   $topWinControlsW = 138
   $topGearW = 42
+  $topHelpW = 42
   $topRowY = 19
   $topGearX = [int]($w - $topWinControlsW - ($topGearW / 2))
+  $topHelpX = [int]($w - $topWinControlsW - $topGearW - ($topHelpW / 2))
 
   # --- status bar: right-aligned action segments; last entry is rightmost ---
   # Strict left -> right order (status_bar.rs):
@@ -1188,20 +1191,20 @@ function Get-UiLayout {
 
   # --- settings navigation (y centers for the 1440x900 compact density) ---
   # Nav rows: 34px high + 1px gap, top padding 20 below the 38px top bar.
-  # Vault / Shell / SSH placeholders were removed; Window / Config file shift up.
+  # Nine categories: General (old Application + Window), Appearance (Font /
+  # Color scheme tabs), Connections, Terminal, Config sync, Hotkeys, MCP,
+  # Plugins, Config file. Vault / Shell / SSH placeholders were removed.
   $settingsNav = @{
     X = 100
-    application = 75
+    general = 75
     appearance = 110
     connections = 145
     terminal = 180
-    "color-scheme" = 215
-    "config-sync" = 250
-    hotkeys = 285
-    mcp = 320
-    plugins = 355
-    window = 390
-    "config-file" = 425
+    "config-sync" = 215
+    hotkeys = 250
+    mcp = 285
+    plugins = 320
+    "config-file" = 355
   }
   # Content column: nav 222 + max width 820 with 32px horizontal padding.
   # Controls are right-aligned at content right (1010); normal column 320
@@ -1218,20 +1221,30 @@ function Get-UiLayout {
     Border = 1
     Padding = 4
   }
-  # Page control centers (measured on the 1440x900 compact layout; row heights
+  # Page control centers (derived from the 1440x900 compact layout; row heights
   # follow docs/12-ui-design.md: title 30+16, FormRow min 48/py8, section 22+24+8).
-  $settingsApplication = @{
-    LanguageSelect = @{ X = $settingsControlX; Y = 304 }
-    # Link cards: logo 240 + gap 32 after content left, cards 400 wide x 52 high
-    # starting below the title.
-    FolderLink = @{ X = ($settingsContentLeft + 240 + 32 + 200); Y = 234 }
+  # General page (former Application + Window): language, density, UI font,
+  # UI size, restore layout; all rows carry descriptions (56px pitch).
+  $settingsGeneral = @{
+    LanguageSelect = @{ X = $settingsControlX; Y = 132 }
+    DensityCompact = @{ X = 675; Y = 188 }
+    DensityCozy = @{ X = 810; Y = 188 }
+    DensityComfortable = @{ X = 944; Y = 188 }
+    UiFont = @{ X = $settingsWideControlX; Y = 244 }
+    UiSize = @{ X = $settingsControlX; Y = 300 }
+    RestoreLayout = @{ X = $settingsToggleX; Y = 356 }
   }
+  # Appearance page: outer TabStrip (Font / Color scheme) sits below the title
+  # and shifts both tabs' content down by 56px. Font tab controls below are
+  # the former appearance page controls shifted by that tab strip.
   $settingsAppearance = @{
-    FontFamily = @{ X = $settingsWideControlX; Y = 129 }
-    FontSize = @{ X = $settingsWideControlX; Y = 179 }
-    Ligatures = @{ X = $settingsToggleX; Y = 228 }
-    Fallback = @{ X = $settingsWideControlX; Y = 280 }
-    LineHeight = @{ X = $settingsControlX; Y = 336 }
+    TabFont = @{ X = 272; Y = 124 }
+    TabColors = @{ X = 342; Y = 124 }
+    FontFamily = @{ X = $settingsWideControlX; Y = 185 }
+    FontSize = @{ X = $settingsWideControlX; Y = 235 }
+    Ligatures = @{ X = $settingsToggleX; Y = 284 }
+    Fallback = @{ X = $settingsWideControlX; Y = 336 }
+    LineHeight = @{ X = $settingsControlX; Y = 392 }
   }
   $settingsTerminal = @{
     ScrollOnInput = @{ X = $settingsToggleX; Y = 186 }
@@ -1239,14 +1252,16 @@ function Get-UiLayout {
     PasteMiddle = @{ X = $settingsToggleX; Y = 342 }
     CopyOnSelect = @{ X = $settingsToggleX; Y = 444 }
   }
+  # Color scheme tab inside Appearance (no duplicate page title; shifted down
+  # by the outer Appearance TabStrip).
   $settingsColors = @{
-    ModeAuto = @{ X = 675; Y = 129 }
-    ModeDark = @{ X = 810; Y = 129 }
-    ModeLight = @{ X = 944; Y = 129 }
-    TabDark = @{ X = 290; Y = 334 }
-    TabLight = @{ X = 370; Y = 334 }
-    Search = @{ X = 400; Y = 386 }
-    FirstDarkCard = @{ X = 554; Y = 500 }
+    ModeAuto = @{ X = 675; Y = 185 }
+    ModeDark = @{ X = 810; Y = 185 }
+    ModeLight = @{ X = 944; Y = 185 }
+    TabDark = @{ X = 290; Y = 390 }
+    TabLight = @{ X = 370; Y = 390 }
+    Search = @{ X = 400; Y = 442 }
+    FirstDarkCard = @{ X = 554; Y = 556 }
   }
   $settingsHotkeys = @{
     Search = @{ X = 420; Y = 121 }
@@ -1254,22 +1269,28 @@ function Get-UiLayout {
     # Configured chip (112px) precedes the built-in default chip and add chip.
     RemoveFirstConfigured = @{ X = 838; Y = 174 }
   }
-  $settingsWindow = @{
-    DensityCompact = @{ X = 675; Y = 132 }
-    DensityCozy = @{ X = 810; Y = 132 }
-    DensityComfortable = @{ X = 944; Y = 132 }
-    UiFont = @{ X = $settingsWideControlX; Y = 188 }
-    UiSize = @{ X = $settingsControlX; Y = 244 }
-    RestoreLayout = @{ X = $settingsToggleX; Y = 300 }
-  }
   $settingsConfigFile = @{
     Editor = @{ X = 500; Y = 320 }
     Defaults = @{ X = 705; Y = 649 }
     OpenFile = @{ X = 828; Y = 649 }
     Save = @{ X = 954; Y = 649 }
   }
-  $settingsConfigSync = @{
-    Folder = @{ X = 632; Y = 293 }
+  # Config sync keeps only an info card (the config-folder entry moved to the
+  # top-bar help popover).
+
+  # --- top-bar help popover (anchored below the help button) ---
+  # 320px wide panel right-aligned to the help button right edge: 8px padding,
+  # 40px header + 8px gap, 52px link cards with 2px gaps.
+  $helpW = 320
+  $helpTop = 38 + 4
+  $helpLeft = $w - $topWinControlsW - $topGearW - $helpW
+  $helpLinkX = $helpLeft + 8 + (($helpW - 16) / 2)
+  $helpCardsTop = $helpTop + 8 + 40 + 8
+  $helpOverlay = @{
+    Panel = @{ X = $helpLeft; Y = $helpTop; W = $helpW; H = 224 }
+    Github = @{ X = [int]$helpLinkX; Y = [int]($helpCardsTop + 26) }
+    Issues = @{ X = [int]$helpLinkX; Y = [int]($helpCardsTop + 54 + 26) }
+    Folder = @{ X = [int]$helpLinkX; Y = [int]($helpCardsTop + 108 + 26) }
   }
 
   # --- settings -> plugins page (measured on 1440x900 compact layout) ---
@@ -1323,8 +1344,10 @@ function Get-UiLayout {
     Height = $h
     TopBar = @{
       RowY = $topRowY
+      Help = @{ X = $topHelpX; Y = $topRowY }
       Gear = @{ X = $topGearX; Y = $topRowY }
     }
+    Help = $helpOverlay
     StatusBar = @{
       Height = $statusH
       Y = $statusY
@@ -1365,14 +1388,12 @@ function Get-UiLayout {
       WideControlX = $settingsWideControlX
       ToggleX = $settingsToggleX
       Dropdown = $settingsDropdown
-      Application = $settingsApplication
+      General = $settingsGeneral
       Appearance = $settingsAppearance
       Terminal = $settingsTerminal
       Colors = $settingsColors
       Hotkeys = $settingsHotkeys
-      Window = $settingsWindow
       ConfigFile = $settingsConfigFile
-      ConfigSync = $settingsConfigSync
       Plugins = $settingsPlugins
     }
     Connections = $connections

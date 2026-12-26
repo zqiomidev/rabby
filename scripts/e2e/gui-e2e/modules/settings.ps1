@@ -1,17 +1,19 @@
 # Module: settings
 # Tabby-style settings surface: gear opens settings, every retained page
-# renders (application/appearance/connections/terminal/color-scheme/config-sync/
-# hotkeys/mcp/plugins/window/config-file), and every regular control has a real
-# observable effect persisted to global.yaml:
-#   - Application: anchored language dropdown hot-switches UI + saves app.locale
-#   - Appearance: font/size/fallback/line-height inputs + ligatures toggle save
+# renders (general/appearance/connections/terminal/config-sync/hotkeys/mcp/
+# plugins/config-file), and every regular control has a real observable effect
+# persisted to global.yaml:
+#   - General: anchored language dropdown, density, UI font/size, restore layout
+#   - Appearance: Font tab (font/size/fallback/line-height/ligatures) and
+#     Color scheme tab (mode segmented control, tabs, theme cards, search)
 #   - Terminal: anchored right-click dropdown (click + keyboard), toggles save
-#   - Color scheme: mode segmented control + tabs + theme cards switch/persist
 #   - Hotkeys: search filter, capture add, conflict (custom/default), remove
-#   - Window: density, UI font/size inputs, restore_layout toggle
 #   - Config file: show defaults, show file (external editor marker), save edit
-#   - Config sync: retained page + open config folder action
-# Removed placeholders (Vault / Shell / SSH) are absent from the navigation.
+#   - Config sync: retained info-only page (no duplicate folder button)
+# Top-bar ? help popover: version/repo/issues/open config folder; closes on
+# outside click, Esc (without closing settings) or clicking the button again.
+# Removed placeholders (Vault / Shell / SSH) and merged legacy pages are absent
+# from the navigation.
 # Esc returns to the terminal with the session intact and accepting input.
 
 function Get-E2ESettingsGlobalContent {
@@ -106,7 +108,7 @@ function Invoke-GuiE2ESettings {
   Ensure-Foreground
   Disable-Ime
   Open-Settings
-  Shot "settings-application"
+  Shot "settings-general"
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "gear opens the in-window settings UI"
   Check ((Get-Sessions).data.Count -eq $sessionCount) "opening settings leaves Core sessions intact"
@@ -116,14 +118,12 @@ function Invoke-GuiE2ESettings {
     @{ key = "connections"; name = "settings-connections" },
     @{ key = "appearance"; name = "settings-appearance" },
     @{ key = "terminal"; name = "settings-terminal" },
-    @{ key = "color-scheme"; name = "settings-colors" },
     @{ key = "config-sync"; name = "settings-sync" },
     @{ key = "hotkeys"; name = "settings-hotkeys" },
     @{ key = "mcp"; name = "settings-mcp" },
     @{ key = "plugins"; name = "settings-plugins" },
-    @{ key = "window"; name = "settings-window" },
     @{ key = "config-file"; name = "settings-config-file" },
-    @{ key = "application"; name = "settings-application-return" }
+    @{ key = "general"; name = "settings-general-return" }
   )
   foreach ($page in $pages) {
     Open-SettingsPage $page.key
@@ -134,14 +134,16 @@ function Invoke-GuiE2ESettings {
   foreach ($removed in @("shell", "ssh", "vault")) {
     Check (-not $S.Nav.ContainsKey($removed)) "removed placeholder page '$removed' is absent from navigation"
   }
+  $navPageCount = @($S.Nav.Keys | Where-Object { $_ -ne "X" }).Count
+  Check ($navPageCount -eq 9) "settings navigation exposes exactly 9 categories"
 
   # ------------------------------------------------------------------
-  # Application: anchored language dropdown + hot-switch + persistence
+  # General: anchored language dropdown + hot-switch + persistence
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] application language dropdown (anchored, hot-switch, persistence)"
-  # The page walk ends on the application page, so it is already active.
+  Write-Host "[gui-e2e][settings] general language dropdown (anchored, hot-switch, persistence)"
+  # The page walk ends on the General page, so it is already active.
   Start-Sleep -Milliseconds 250
-  $lang = $S.Application.LanguageSelect
+  $lang = $S.General.LanguageSelect
   $ddProbe = @{ X = $lang.X - 160; Y = $lang.Y + 19; W = 320; H = 130 }
   $ddClosedHash = Get-RegionHash $ddProbe.X $ddProbe.Y $ddProbe.W $ddProbe.H
   Click-Rel $lang.X $lang.Y
@@ -179,26 +181,16 @@ function Invoke-GuiE2ESettings {
   $autoSaved = Wait-E2ESettingsGlobal "locale:\s*null" 4500
   Check ($null -ne $autoSaved) "language dropdown auto option saved app.locale: null"
   Start-Sleep -Milliseconds 200
-  # Open config folder link card launches Explorer at the profiles directory.
-  $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
-  Close-ExplorerWindowForPath $dataProfilesDir
-  Start-Sleep -Milliseconds 250
-  $appLink = $S.Application.FolderLink
-  Click-Rel $appLink.X $appLink.Y
-  $appFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
-  Check ($null -ne $appFolderOpened) "application open-config-folder link opened the profiles folder in Explorer"
-  Check (-not $script:E2E.GuiProc.HasExited) "application open-config-folder link keeps GUI alive"
-  Close-ExplorerWindowForPath $dataProfilesDir
-  Start-Sleep -Milliseconds 300
-  Ensure-Foreground
 
   # ------------------------------------------------------------------
-  # Appearance: terminal font inputs + ligatures toggle
+  # Appearance (Font tab): terminal font inputs + ligatures toggle
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] appearance font inputs and ligatures toggle"
   Open-SettingsPage "appearance"
   Start-Sleep -Milliseconds 250
   $ap = $S.Appearance
+  Click-Rel $ap.TabFont.X $ap.TabFont.Y
+  Start-Sleep -Milliseconds 250
   Invoke-E2ESettingsFieldEdit -Point $ap.FontFamily -Text "Consolas" -GlobalPattern "mono:\s*Consolas" -What "appearance font family input saved app.font.mono"
   Invoke-E2ESettingsFieldEdit -Point $ap.FontFamily -Text "JetBrains Mono" -GlobalPattern "mono:\s*JetBrains Mono" -What "appearance font family restored to default"
   Invoke-E2ESettingsFieldEdit -Point $ap.FontSize -Text "15" -GlobalPattern "mono_size:\s*15" -What "appearance font size input saved app.font.mono_size"
@@ -297,11 +289,13 @@ function Invoke-GuiE2ESettings {
   Shot "settings-terminal-edited"
 
   # ------------------------------------------------------------------
-  # Color scheme: mode segmented control, tabs, theme cards
+  # Appearance -> Color scheme tab: mode segmented control, tabs, theme cards
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] color scheme mode, tabs and theme selection"
-  Open-SettingsPage "color-scheme"
+  Write-Host "[gui-e2e][settings] appearance color scheme tab: mode, tabs and theme selection"
+  Open-SettingsPage "appearance"
   Start-Sleep -Milliseconds 250
+  Click-Rel $S.Appearance.TabColors.X $S.Appearance.TabColors.Y
+  Start-Sleep -Milliseconds 350
   $cc = $S.Colors
   $themeProbe = @{ X = 240; Y = 60; W = 900; H = 420 }
   $darkHash = Get-RegionHash $themeProbe.X $themeProbe.Y $themeProbe.W $themeProbe.H
@@ -436,37 +430,37 @@ function Invoke-GuiE2ESettings {
   Shot "settings-hotkeys-default-conflict"
 
   # ------------------------------------------------------------------
-  # Window: density, UI font/size, restore layout
+  # General (former Window controls): density, UI font/size, restore layout
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] window density, UI font/size and restore layout"
-  Open-SettingsPage "window"
+  Write-Host "[gui-e2e][settings] general density, UI font/size and restore layout"
+  Open-SettingsPage "general"
   Start-Sleep -Milliseconds 250
-  $wn = $S.Window
-  $densityComfort = Click-Until -Point $wn.DensityComfortable -Attempts 3 -TimeoutMs 4000 -What "density comfortable" -Cond {
+  $gn = $S.General
+  $densityComfort = Click-Until -Point $gn.DensityComfortable -Attempts 3 -TimeoutMs 4000 -What "density comfortable" -Cond {
     $c = Get-E2ESettingsGlobalContent
     if ($c -match "density:\s*comfortable") { $c } else { $null }
   }
   Check ($null -ne $densityComfort) "density segmented control saved app.density: comfortable"
-  $densityCompact = Click-Until -Point $wn.DensityCompact -Attempts 3 -TimeoutMs 4000 -What "density compact" -Cond {
+  $densityCompact = Click-Until -Point $gn.DensityCompact -Attempts 3 -TimeoutMs 4000 -What "density compact" -Cond {
     $c = Get-E2ESettingsGlobalContent
     if ($c -match "density:\s*compact") { $c } else { $null }
   }
   Check ($null -ne $densityCompact) "density segmented control restored app.density: compact"
-  Invoke-E2ESettingsFieldEdit -Point $wn.UiFont -Text "Segoe UI" -GlobalPattern "ui:\s*Segoe UI" -What "window UI font input saved app.font.ui"
-  Invoke-E2ESettingsFieldEdit -Point $wn.UiFont -Text "" -GlobalPattern "ui:\s*null" -What "window UI font input reset to system default"
-  Invoke-E2ESettingsFieldEdit -Point $wn.UiSize -Text "15" -GlobalPattern "ui_size:\s*15" -What "window UI font size input saved app.font.ui_size"
-  Invoke-E2ESettingsFieldEdit -Point $wn.UiSize -Text "13" -GlobalPattern "ui_size:\s*13" -What "window UI font size restored"
-  $restoreOff = Click-Until -Point $wn.RestoreLayout -Attempts 3 -TimeoutMs 3500 -What "restore_layout off" -Cond {
+  Invoke-E2ESettingsFieldEdit -Point $gn.UiFont -Text "Segoe UI" -GlobalPattern "ui:\s*Segoe UI" -What "general UI font input saved app.font.ui"
+  Invoke-E2ESettingsFieldEdit -Point $gn.UiFont -Text "" -GlobalPattern "ui:\s*null" -What "general UI font input reset to system default"
+  Invoke-E2ESettingsFieldEdit -Point $gn.UiSize -Text "15" -GlobalPattern "ui_size:\s*15" -What "general UI font size input saved app.font.ui_size"
+  Invoke-E2ESettingsFieldEdit -Point $gn.UiSize -Text "13" -GlobalPattern "ui_size:\s*13" -What "general UI font size restored"
+  $restoreOff = Click-Until -Point $gn.RestoreLayout -Attempts 3 -TimeoutMs 3500 -What "restore_layout off" -Cond {
     $c = Get-E2ESettingsGlobalContent
     if ($c -match "restore_layout:\s*false") { $c } else { $null }
   }
   Check ($null -ne $restoreOff) "restore-layout toggle saved workspace.restore_layout: false"
-  $restoreOn = Click-Until -Point $wn.RestoreLayout -Attempts 3 -TimeoutMs 3500 -What "restore_layout on" -Cond {
+  $restoreOn = Click-Until -Point $gn.RestoreLayout -Attempts 3 -TimeoutMs 3500 -What "restore_layout on" -Cond {
     $c = Get-E2ESettingsGlobalContent
     if ($c -match "restore_layout:\s*true") { $c } else { $null }
   }
   Check ($null -ne $restoreOn) "restore-layout toggle restored workspace.restore_layout: true"
-  Shot "settings-window-edited"
+  Shot "settings-general-edited"
 
   # ------------------------------------------------------------------
   # Config file: show defaults, external editor, raw YAML save
@@ -514,31 +508,87 @@ function Invoke-GuiE2ESettings {
   Shot "settings-config-file-saved"
 
   # ------------------------------------------------------------------
-  # Config sync: retained page + open config folder
+  # Config sync: retained info-only page (folder entry lives in help)
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] config sync page + open config folder"
+  Write-Host "[gui-e2e][settings] config sync info-only page"
   Open-SettingsPage "config-sync"
   Start-Sleep -Milliseconds 300
   Shot "settings-config-sync-page"
+  $script:E2E.GuiProc.Refresh()
+  Check (-not $script:E2E.GuiProc.HasExited) "config-sync info-only page rendered without open-folder button"
+  Start-Sleep -Milliseconds 200
+
+  # ------------------------------------------------------------------
+  # Top-bar help popover: open, toggle/outside/Esc close, folder link
+  # ------------------------------------------------------------------
+  Write-Host "[gui-e2e][settings] top-bar help popover"
+  Open-SettingsPage "general"
+  Start-Sleep -Milliseconds 250
+  $settingsOpenHash = Get-RegionHash 20 55 300 200
+  $H = $L.Help
+  $helpProbe = $H.Panel
+  $helpClosedHash = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
+  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
+  $helpOpened = Wait-For {
+    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
+    if ($h -ne $helpClosedHash) { $h } else { $null }
+  } 2500
+  Check ($null -ne $helpOpened) "top-bar help button opens the anchored help popover"
+  Shot "help-overlay-open"
+  $script:E2E.GuiProc.Refresh()
+  Check (-not $script:E2E.GuiProc.HasExited) "help popover keeps GUI alive"
+  # Clicking the help button again closes the popover.
+  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
+  $helpToggleClosed = Wait-For {
+    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
+    if ($h -eq $helpClosedHash) { $h } else { $null }
+  } 2500
+  Check ($null -ne $helpToggleClosed) "pressing the help button again closes the help popover"
+  # Clicking outside the card closes it and keeps settings open.
+  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
+  Start-Sleep -Milliseconds 300
+  Click-Rel 1100 700
+  $helpOutsideClosed = Wait-For {
+    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
+    if ($h -eq $helpClosedHash) { $h } else { $null }
+  } 2500
+  Check ($null -ne $helpOutsideClosed) "clicking outside the help popover closes it"
+  Check ((Get-RegionHash 20 55 300 200) -eq $settingsOpenHash) "closing help by outside click keeps the settings surface open"
+  # Esc closes the help popover before closing the settings surface.
+  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
+  Start-Sleep -Milliseconds 300
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 120
+  Key $VK.Esc
+  $helpEscClosed = Wait-For {
+    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
+    if ($h -eq $helpClosedHash) { $h } else { $null }
+  } 2500
+  Check ($null -ne $helpEscClosed) "Esc closes the help popover first"
+  Check ((Get-RegionHash 20 55 300 200) -eq $settingsOpenHash) "Esc closing help keeps the settings surface open"
+  # Open config folder is the sole settings/help folder entry and opens Explorer.
+  $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
   Close-ExplorerWindowForPath $dataProfilesDir
   Start-Sleep -Milliseconds 250
-  Click-Rel $S.ConfigSync.Folder.X $S.ConfigSync.Folder.Y
-  $syncFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
-  Check ($null -ne $syncFolderOpened) "config-sync open-folder button opened the profiles folder in Explorer"
+  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
+  Start-Sleep -Milliseconds 300
+  Click-Rel $H.Folder.X $H.Folder.Y
+  $helpFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
+  Check ($null -ne $helpFolderOpened) "help popover open-config-folder link opened the profiles folder in Explorer"
   $script:E2E.GuiProc.Refresh()
-  Check (-not $script:E2E.GuiProc.HasExited) "config-sync open-folder action keeps GUI alive"
-  Check (Test-Path -LiteralPath $dataProfilesDir) "config-sync target profiles directory exists ($dataProfilesDir)"
+  Check (-not $script:E2E.GuiProc.HasExited) "help popover open-config-folder link keeps GUI alive"
+  Check (Test-Path -LiteralPath $dataProfilesDir) "help open-config-folder target profiles directory exists ($dataProfilesDir)"
   Close-ExplorerWindowForPath $dataProfilesDir
   Start-Sleep -Milliseconds 300
   Ensure-Foreground
-  Shot "settings-config-sync-folder"
+  Shot "help-overlay-folder-opened"
   Start-Sleep -Milliseconds 200
 
   # ------------------------------------------------------------------
   # Esc returns to terminal
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] Esc returns to terminal"
-  Open-SettingsPage "application"
+  Click-Rel $S.NavX $S.Nav.general
   Start-Sleep -Milliseconds 200
   Ensure-Foreground
   Start-Sleep -Milliseconds 200

@@ -567,6 +567,7 @@ impl Render for GuiApp {
             None
         };
         let settings_overlay = self.render_settings_overlay(cx);
+        let help_overlay = self.render_help_overlay(cx);
         let picker = if self.profile_picker_open {
             Some(self.render_picker_overlay(cx))
         } else {
@@ -632,6 +633,7 @@ impl Render for GuiApp {
             .children(notice)
             .children(quick_dialog)
             .children(settings_overlay)
+            .children(help_overlay)
             .children(connection_dialogs)
             .children(connections_modals)
     }

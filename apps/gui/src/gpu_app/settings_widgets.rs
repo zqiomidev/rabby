@@ -165,10 +165,10 @@ impl FormRow {
 
 /// One tab in a [`tab_strip`].
 pub(super) struct TabStripItem {
-    pub id: &'static str,
+    pub id: String,
     pub label: String,
     pub active: bool,
-    pub on_click: Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+    pub on_click: Box<dyn Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>)>,
 }
 
 /// Tabby-style underline tab strip (40px row, ≥13px labels, accent underline
@@ -181,7 +181,7 @@ pub(super) fn tab_strip(
     let tabs = items.into_iter().map(|item| {
         let on_click = item.on_click;
         div()
-            .id(item.id)
+            .id(SharedString::from(item.id))
             .role(Role::Button)
             .aria_label(item.label.clone())
             .aria_selected(item.active)
@@ -204,8 +204,8 @@ pub(super) fn tab_strip(
                 p.text_secondary
             })
             .hover(|style| style.text_color(p.text_primary))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                on_click(this, cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                on_click(this, window, cx);
             }))
             .child(SharedString::from(item.label))
             .child(

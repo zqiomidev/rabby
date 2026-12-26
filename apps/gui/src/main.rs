@@ -54,6 +54,7 @@ mod tests {
         for id in [
             "new-default-tab",
             "open-profile-picker",
+            "open-help",
             "open-global",
         ] {
             assert!(topbar.contains(id), "missing top-bar action: {id}");
@@ -173,6 +174,7 @@ mod tests {
         let icons = include_str!("gpu_app/icons.rs");
         assert!(icons.contains("\"pause\""));
         assert!(icons.contains("\"folder\""));
+        assert!(icons.contains("\"help\""));
         // Flat docked tmux-style bottom bar: no floating card/rounded corners,
         // monospace bracketed quick commands and flat prompt input.
         assert!(bottom.contains("bottom-shell"));
@@ -788,6 +790,7 @@ mod tests {
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
         let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
+        let help = include_str!("gpu_app/help.rs");
         let config = include_str!("settings_config.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
@@ -796,34 +799,40 @@ mod tests {
         assert!(app.contains("mod settings;"));
         assert!(app.contains("mod settings_view;"));
         assert!(app.contains("mod settings_widgets;"));
+        assert!(app.contains("mod help;"));
         assert!(app.contains("settings_ui: settings::SettingsUi"));
         assert!(app.contains("handle_hotkey_capture"));
+        assert!(app.contains("help_open"));
         assert!(main_panel.contains("render_main"));
         assert!(main_panel.contains("render_settings_view"));
         assert!(main_panel.contains("render_settings_overlay"));
+        assert!(main_panel.contains("render_help_overlay"));
         assert!(main_panel.contains("apply_pending_input_sync"));
         assert!(main_panel.contains("on_terminal_middle_click"));
-        // Top-bar gear toggles the built-in settings page; external editing of
-        // global.yaml is offered only from Settings → config file.
+        // Top-bar gear toggles the built-in settings page; the adjacent help
+        // button opens an anchored popover. External editing of global.yaml is
+        // offered only from Settings → config file.
         assert!(topbar.contains("toggle_settings"));
+        assert!(topbar.contains("open-help"));
+        assert!(topbar.contains("HELP_ACTION_WIDTH"));
+        assert!(topbar.contains("HELP_ICON_SIZE"));
         assert!(!topbar.contains("open_global_in_editor"));
         assert!(settings_view.contains("open_global_in_editor"));
         assert!(topbar.contains("tab-settings"));
         assert!(topbar.contains("close_settings"));
 
-        // Tabby category order + icons. Vault / Shell / SSH placeholder pages
-        // were removed; Config sync stays as a real local-folder entry.
+        // Tabby category order + icons. Application + Window are merged into
+        // General and Color scheme moved into Appearance tabs; Vault / Shell /
+        // SSH placeholder pages were removed.
         let order = [
-            "Application",
+            "General",
             "Appearance",
             "Connections",
             "Terminal",
-            "ColorScheme",
             "ConfigSync",
             "Hotkeys",
             "Mcp",
             "Plugins",
-            "Window",
             "ConfigFile",
         ];
         let mut last = 0usize;
@@ -835,26 +844,33 @@ mod tests {
             assert!(idx >= last, "navigation order broken at {needle}");
             last = idx;
         }
-        for removed in ["Shell", "Ssh", "Vault"] {
+        for removed in ["Shell", "Ssh", "Vault", "Application", "ColorScheme", "Window"] {
             assert!(
                 !settings.contains(&format!("SettingsPage::{removed}")),
-                "removed placeholder page still present: {removed}"
+                "removed placeholder/merged page still present: {removed}"
             );
         }
         for key in [
-            "settings.nav.application",
+            "settings.nav.general",
             "settings.nav.appearance",
             "settings.nav.connections",
             "settings.nav.terminal",
-            "settings.nav.color_scheme",
             "settings.nav.config_sync",
             "settings.nav.hotkeys",
             "settings.nav.mcp",
             "settings.nav.plugins",
-            "settings.nav.window",
             "settings.nav.config_file",
         ] {
             assert!(settings.contains(key), "missing nav title key {key}");
+        }
+        for removed in [
+            "settings.nav.application",
+            "settings.nav.color_scheme",
+            "settings.nav.window",
+        ] {
+            assert!(!settings.contains(removed), "removed nav title key still present: {removed}");
+            assert!(!zh.contains(removed), "removed nav locale key still present (zh): {removed}");
+            assert!(!en.contains(removed), "removed nav locale key still present (en): {removed}");
         }
         for removed in [
             "settings.nav.shell",
@@ -863,19 +879,48 @@ mod tests {
             "render_settings_shell",
             "render_settings_ssh",
             "render_settings_vault",
+            "render_settings_application",
+            "render_settings_window",
+            "render_settings_colors",
             "settings.app.enable_animations",
             "settings-terminal-render",
             "render_note",
         ] {
             assert!(
                 !settings_view.contains(removed),
-                "removed placeholder control/page still rendered: {removed}"
+                "removed placeholder/merged control/page still rendered: {removed}"
             );
         }
-        for removed in ["\n  vault:", "\n  shell:", "\n  ssh:"] {
+        for removed in ["\n  vault:", "\n  shell:", "\n  ssh:", "\n  app:\n"] {
             assert!(!zh.contains(removed), "removed zh locale section still present: {removed}");
             assert!(!en.contains(removed), "removed en locale section still present: {removed}");
         }
+        for removed in [
+            "link_github:",
+            "link_github_desc:",
+            "link_issues:",
+            "link_issues_desc:",
+            "link_folder:",
+            "link_folder_desc:",
+        ] {
+            assert!(!zh.contains(removed), "removed app-page locale key still present (zh): {removed}");
+            assert!(!en.contains(removed), "removed app-page locale key still present (en): {removed}");
+        }
+        assert!(zh.contains("\nhelp:\n  github:"));
+        assert!(en.contains("\nhelp:\n  github:"));
+        assert!(zh.contains("general: \"常规\""));
+        assert!(en.contains("general: \"General\""));
+        assert!(zh.contains("help: \"帮助\""));
+        assert!(en.contains("help: \"Help\""));
+        assert!(help.contains("render_help_overlay"));
+        assert!(help.contains("help-link-github"));
+        assert!(help.contains("help-link-issues"));
+        assert!(help.contains("help-link-folder"));
+        assert!(help.contains("open_external_url"));
+        assert!(help.contains("open_profiles_folder"));
+        assert!(help.contains("deferred(") && help.contains("anchored()"));
+        assert!(help.contains("help-backdrop"));
+        assert!(app.contains("if key == \"escape\" && self.help_open"));
 
         // Shared Tabby widgets: FormRow grid, TabStrip tabs, anchored
         // SelectDropdown (attached to trigger bounds, never click coordinates).
@@ -1041,11 +1086,13 @@ mod tests {
         let settings = include_str!("gpu_app/settings.rs");
         let view = include_str!("gpu_app/settings_view.rs");
         let config = include_str!("settings_config.rs");
+        let topbar = include_str!("gpu_app/topbar.rs");
+        let help = include_str!("gpu_app/help.rs");
 
         // Every retained page/control id and the state + Core patch it drives.
         let wired: &[(&str, &[&str])] = &[
             (
-                "application/language",
+                "general/language",
                 &[
                     "\"settings-language\"",
                     "SettingsDropdownKind::Language",
@@ -1054,17 +1101,33 @@ mod tests {
                 ],
             ),
             (
-                "application/links",
+                "general/controls",
                 &[
-                    "\"settings-link-github\"",
-                    "\"settings-link-issues\"",
-                    "\"settings-link-folder\"",
-                    "open_external_url",
-                    "open_profiles_folder",
+                    "\"settings-window-density\"",
+                    "\"settings-window-restore-layout\"",
+                    "SettingsField::UiFont",
+                    "SettingsField::UiSize",
+                    "set_density",
+                    "patch_app_density",
+                    "set_restore_layout",
+                    "patch_workspace_restore_layout",
+                    "patch_font_ui",
+                    "patch_font_ui_size",
                 ],
             ),
             (
-                "appearance/controls",
+                "appearance/tabs",
+                &[
+                    "AppearanceTab",
+                    "appearance_tab",
+                    "set_appearance_tab",
+                    "\"settings-appearance-tab-{}\"",
+                    "settings.appearance.tab.font",
+                    "settings.appearance.tab.colors",
+                ],
+            ),
+            (
+                "appearance/font-controls",
                 &[
                     "\"settings-appearance-ligatures\"",
                     "SettingsField::FontFamily",
@@ -1076,6 +1139,19 @@ mod tests {
                     "patch_font_mono_size",
                     "patch_font_cjk_fallback",
                     "patch_font_line_height",
+                ],
+            ),
+            (
+                "appearance/colors-controls",
+                &[
+                    "\"settings-color-mode\"",
+                    "\"settings-colors-tab-dark\"",
+                    "\"settings-colors-tab-light\"",
+                    "\"settings-theme-{}",
+                    "set_theme_mode_pref",
+                    "select_color_theme",
+                    "toggle_color_tab",
+                    "SettingsField::ColorSearch",
                 ],
             ),
             (
@@ -1093,19 +1169,6 @@ mod tests {
                 ],
             ),
             (
-                "colors/controls",
-                &[
-                    "\"settings-color-mode\"",
-                    "\"settings-colors-tab-dark\"",
-                    "\"settings-colors-tab-light\"",
-                    "\"settings-theme-{}",
-                    "set_theme_mode_pref",
-                    "select_color_theme",
-                    "toggle_color_tab",
-                    "SettingsField::ColorSearch",
-                ],
-            ),
-            (
                 "hotkeys/controls",
                 &[
                     "\"hotkey-add-{}",
@@ -1117,21 +1180,6 @@ mod tests {
                     "handle_hotkey_capture",
                     "combo_conflicts",
                     "patch_keymap_bindings",
-                ],
-            ),
-            (
-                "window/controls",
-                &[
-                    "\"settings-window-density\"",
-                    "\"settings-window-restore-layout\"",
-                    "SettingsField::UiFont",
-                    "SettingsField::UiSize",
-                    "set_density",
-                    "patch_app_density",
-                    "set_restore_layout",
-                    "patch_workspace_restore_layout",
-                    "patch_font_ui",
-                    "patch_font_ui_size",
                 ],
             ),
             (
@@ -1148,8 +1196,23 @@ mod tests {
                 ],
             ),
             (
-                "config-sync/controls",
-                &["\"settings-config-sync-folder\"", "render_settings_config_sync"],
+                "config-sync/page",
+                &["render_settings_config_sync", "settings.nav.config_sync"],
+            ),
+            (
+                "help/button-and-overlay",
+                &[
+                    "\"open-help\"",
+                    "help_open",
+                    "help_anchor",
+                    "HELP_ACTION_WIDTH",
+                    "render_help_overlay",
+                    "\"help-link-github\"",
+                    "\"help-link-issues\"",
+                    "\"help-link-folder\"",
+                    "open_external_url",
+                    "open_profiles_folder",
+                ],
             ),
             (
                 "plugins/wasm-limits",
@@ -1167,16 +1230,11 @@ mod tests {
         ];
         for (name, needles) in wired {
             for needle in *needles {
-                let source = if settings.contains(needle) {
-                    settings
-                } else if view.contains(needle) {
-                    view
-                } else if config.contains(needle) {
-                    config
-                } else {
-                    panic!("{name}: control/wiring missing: {needle}");
-                };
-                let _ = source;
+                let haystacks = [settings, view, config, topbar, help];
+                assert!(
+                    haystacks.iter().any(|source| source.contains(needle)),
+                    "{name}: control/wiring missing: {needle}"
+                );
             }
         }
         // Inert animation toggle and its state were removed; interactive
@@ -1186,8 +1244,17 @@ mod tests {
         assert!(!settings.contains("set_animations_enabled"));
         assert!(!settings.contains("reduce_motion"));
         assert!(!include_str!("gpu_app.rs").contains("reduce_motion"));
-        // Config sync stays reachable and opens the real profiles folder.
-        assert!(view.contains("settings-config-sync-folder"));
-        assert!(view.contains("open_profiles_folder"));
+        // Config sync keeps only its info card; the config-folder button moved
+        // exclusively to the top-bar help overlay.
+        assert!(!view.contains("settings-config-sync-folder"));
+        assert!(!view.contains("open_profiles_folder"));
+        assert!(!view.contains("settings-link-folder"));
+        assert!(help.contains("help-link-folder"));
+        // Help overlay is anchored/deferred at window root and closable via
+        // Esc (handled before settings/menus) and outside-click backdrop.
+        assert!(help.contains("deferred("));
+        assert!(help.contains("anchored()"));
+        assert!(help.contains("help-backdrop"));
+        assert!(include_str!("gpu_app.rs").contains("if key == \"escape\" && self.help_open"));
     }
 }

@@ -12,7 +12,8 @@ use dotterm_theme::{ThemeMode, TokenKey};
 
 use super::icons::icon;
 use super::settings::{
-    ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
+    AppearanceTab, ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField,
+    SettingsPage,
 };
 use super::settings_widgets::*;
 use super::util::{mono_font, tip, to_gpui, Palette};
@@ -54,16 +55,14 @@ impl GuiApp {
                 .into_any_element()
         } else {
             let content = match page {
-                SettingsPage::Application => self.render_settings_application(&p, density, cx),
+                SettingsPage::General => self.render_settings_general(&p, density, cx),
                 SettingsPage::Appearance => self.render_settings_appearance(&p, density, cx),
                 SettingsPage::Connections => unreachable!("handled above"),
                 SettingsPage::Terminal => self.render_settings_terminal(&p, density, cx),
-                SettingsPage::ColorScheme => self.render_settings_colors(&p, density, cx),
                 SettingsPage::ConfigSync => self.render_settings_config_sync(&p, density, cx),
                 SettingsPage::Hotkeys => self.render_settings_hotkeys(&p, density, cx),
                 SettingsPage::Mcp => self.render_settings_mcp(&p, density, cx),
                 SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
-                SettingsPage::Window => self.render_settings_window(&p, density, cx),
                 SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
             };
             div()
@@ -163,87 +162,15 @@ impl GuiApp {
     }
 
     // ------------------------------------------------------------------
-    // Application
+    // General (former Application + Window pages)
     // ------------------------------------------------------------------
 
-    fn render_settings_application(
+    fn render_settings_general(
         &mut self,
         p: &Palette,
         _density: UiDensity,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let version = env!("CARGO_PKG_VERSION");
-        let repo_url = env!("CARGO_PKG_REPOSITORY");
-        let issues_url = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
-
-        let logo = div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(6.))
-            .w(px(240.))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(58.))
-                    .h(px(58.))
-                    .rounded(px(14.))
-                    .bg(p.accent)
-                    .child(icon("terminal", 34.0, p.text_inverse)),
-            )
-            .child(
-                div()
-                    .text_size(px(28.))
-                    .line_height(px(34.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from("Dotterm")),
-            )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(version.to_string())),
-            );
-
-        let links = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .max_w(px(400.))
-            .child(link_card(
-                p,
-                "settings-link-github",
-                "github",
-                t("settings.app.link_github"),
-                t("settings.app.link_github_desc"),
-                cx,
-                move |this, cx| this.open_external_url(repo_url, cx),
-            ))
-            .child(link_card(
-                p,
-                "settings-link-issues",
-                "bug",
-                t("settings.app.link_issues"),
-                t("settings.app.link_issues_desc"),
-                cx,
-                move |this, cx| this.open_external_url(issues_url, cx),
-            ))
-            .child(link_card(
-                p,
-                "settings-link-folder",
-                "folder",
-                t("settings.app.link_folder"),
-                t("settings.app.link_folder_desc"),
-                cx,
-                |this, cx| this.open_profiles_folder(cx),
-            ));
-
         let locale_label = match self.settings.locale.as_deref() {
             None => t("settings.language.auto"),
             Some(locale) => match crate::i18n::normalize_locale(locale) {
@@ -270,22 +197,81 @@ impl GuiApp {
             .control(language_select)
             .render(p);
 
+        let ui_font_input = self.settings_input(SettingsField::UiFont);
+        let ui_size_input = self.settings_input(SettingsField::UiSize);
+        let ui_font_error = self.settings_field_error("ui_font");
+        let ui_size_error = self.settings_field_error("ui_size");
+        let density = self.density;
+        let density_control = segmented_control(
+            p,
+            "settings-window-density",
+            vec![
+                (t("settings.window.density_option.compact"), density == UiDensity::Compact),
+                (t("settings.window.density_option.cozy"), density == UiDensity::Cozy),
+                (
+                    t("settings.window.density_option.comfortable"),
+                    density == UiDensity::Comfortable,
+                ),
+            ],
+            cx,
+            |this, idx, cx| {
+                let next = match idx {
+                    0 => UiDensity::Compact,
+                    1 => UiDensity::Cozy,
+                    _ => UiDensity::Comfortable,
+                };
+                this.set_density(next, cx);
+            },
+        );
+        let restore = self.settings.restore_layout;
+        let restore_toggle = toggle_switch(
+            "settings-window-restore-layout",
+            p,
+            restore,
+            cx,
+            move |this, cx| this.set_restore_layout(!restore, cx),
+        );
+
+        let density_row = FormRow::new(t("settings.window.density"))
+            .description(t("settings.window.density_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(density_control)
+            .render(p);
+        let ui_font_row = FormRow::new(t("settings.window.ui_font"))
+            .description(t("settings.window.ui_font_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                ui_font_input,
+                WIDE_CONTROL_WIDTH,
+                ui_font_error,
+            ))
+            .render(p);
+        let ui_size_row = FormRow::new(t("settings.window.ui_size"))
+            .description(t("settings.window.ui_size_desc"))
+            .width(CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                ui_size_input,
+                CONTROL_WIDTH,
+                ui_size_error,
+            ))
+            .render(p);
+        let restore_row = FormRow::new(t("settings.window.restore_layout"))
+            .description(t("settings.window.restore_layout_desc"))
+            .control(restore_toggle)
+            .render(p);
+
         div()
             .flex()
             .flex_col()
             .w_full()
-            .child(page_title(&t("settings.nav.application"), p))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(32.))
-                    .w_full()
-                    .mb(px(16.))
-                    .child(logo)
-                    .child(links),
-            )
+            .child(page_title(&t("settings.nav.general"), p))
             .child(language_row)
+            .child(density_row)
+            .child(ui_font_row)
+            .child(ui_size_row)
+            .child(restore_row)
             .into_any_element()
     }
 
@@ -299,6 +285,37 @@ impl GuiApp {
         _density: UiDensity,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let active_tab = self.settings_ui.appearance_tab;
+        let tabs = tab_strip(
+            p,
+            AppearanceTab::ALL
+                .into_iter()
+                .map(|tab| TabStripItem {
+                    id: format!("settings-appearance-tab-{}", tab.id()),
+                    label: t(tab.title_key()),
+                    active: active_tab == tab,
+                    on_click: Box::new(move |this, window, cx| {
+                        this.set_appearance_tab(tab, window, cx)
+                    }),
+                })
+                .collect(),
+            cx,
+        );
+        let body = match active_tab {
+            AppearanceTab::Font => self.render_appearance_font_tab(p, cx),
+            AppearanceTab::Colors => self.render_color_scheme_tab(p, cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(page_title(&t("settings.nav.appearance"), p))
+            .child(tabs)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_appearance_font_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let font_input = self.settings_input(SettingsField::FontFamily);
         let size_input = self.settings_input(SettingsField::FontSize);
         let fallback_input = self.settings_input(SettingsField::FontFallback);
@@ -366,7 +383,6 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .child(page_title(&t("settings.nav.appearance"), p))
             .child(font_row)
             .child(size_row)
             .child(ligature_row)
@@ -469,15 +485,10 @@ impl GuiApp {
     }
 
     // ------------------------------------------------------------------
-    // Color schemes
+    // Appearance -> Color scheme tab
     // ------------------------------------------------------------------
 
-    fn render_settings_colors(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_color_scheme_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let base_id = self.resolve_base_theme_id();
         let base_mode = self
             .theme_registry
@@ -564,18 +575,18 @@ impl GuiApp {
             p,
             vec![
                 TabStripItem {
-                    id: "settings-colors-tab-dark",
+                    id: "settings-colors-tab-dark".to_string(),
                     label: t("settings.colors.tab.dark"),
                     active: tab == ColorSchemeTab::Dark,
-                    on_click: Box::new(|this, cx| {
+                    on_click: Box::new(|this, _window, cx| {
                         this.toggle_color_tab(ColorSchemeTab::Dark, cx)
                     }),
                 },
                 TabStripItem {
-                    id: "settings-colors-tab-light",
+                    id: "settings-colors-tab-light".to_string(),
                     label: t("settings.colors.tab.light"),
                     active: tab == ColorSchemeTab::Light,
-                    on_click: Box::new(|this, cx| {
+                    on_click: Box::new(|this, _window, cx| {
                         this.toggle_color_tab(ColorSchemeTab::Light, cx)
                     }),
                 },
@@ -679,7 +690,6 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .child(page_title(&t("settings.nav.color_scheme"), p))
             .child(mode_row)
             .child(current_card)
             .child(tab_strip)
@@ -1545,16 +1555,10 @@ impl GuiApp {
         &mut self,
         p: &Palette,
         _density: UiDensity,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
-        let folder_button = secondary_button(
-            p,
-            "settings-config-sync-folder",
-            t("settings.app.link_folder"),
-            "folder",
-            cx,
-            |this, _window, cx| this.open_profiles_folder(cx),
-        );
+        // Config sync has no backend yet: keep the info card only. The config
+        // folder entry lives in the top-bar help overlay.
         div()
             .flex()
             .flex_col()
@@ -1565,94 +1569,8 @@ impl GuiApp {
                 "cloud",
                 t("settings.config_sync.title"),
                 t("settings.config_sync.desc"),
-                Some(folder_button),
+                None,
             ))
-            .into_any_element()
-    }
-
-    // ------------------------------------------------------------------
-    // Window
-    // ------------------------------------------------------------------
-
-    fn render_settings_window(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let ui_font_input = self.settings_input(SettingsField::UiFont);
-        let ui_size_input = self.settings_input(SettingsField::UiSize);
-        let ui_font_error = self.settings_field_error("ui_font");
-        let ui_size_error = self.settings_field_error("ui_size");
-        let density = self.density;
-        let density_control = segmented_control(
-            p,
-            "settings-window-density",
-            vec![
-                (t("settings.window.density_option.compact"), density == UiDensity::Compact),
-                (t("settings.window.density_option.cozy"), density == UiDensity::Cozy),
-                (
-                    t("settings.window.density_option.comfortable"),
-                    density == UiDensity::Comfortable,
-                ),
-            ],
-            cx,
-            |this, idx, cx| {
-                let next = match idx {
-                    0 => UiDensity::Compact,
-                    1 => UiDensity::Cozy,
-                    _ => UiDensity::Comfortable,
-                };
-                this.set_density(next, cx);
-            },
-        );
-        let restore = self.settings.restore_layout;
-        let restore_toggle = toggle_switch(
-            "settings-window-restore-layout",
-            p,
-            restore,
-            cx,
-            move |this, cx| this.set_restore_layout(!restore, cx),
-        );
-
-        let density_row = FormRow::new(t("settings.window.density"))
-            .width(WIDE_CONTROL_WIDTH)
-            .control(density_control)
-            .render(p);
-        let ui_font_row = FormRow::new(t("settings.window.ui_font"))
-            .description(t("settings.window.ui_font_desc"))
-            .width(WIDE_CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                ui_font_input,
-                WIDE_CONTROL_WIDTH,
-                ui_font_error,
-            ))
-            .render(p);
-        let ui_size_row = FormRow::new(t("settings.window.ui_size"))
-            .description(t("settings.window.ui_size_desc"))
-            .width(CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                ui_size_input,
-                CONTROL_WIDTH,
-                ui_size_error,
-            ))
-            .render(p);
-        let restore_row = FormRow::new(t("settings.window.restore_layout"))
-            .description(t("settings.window.restore_layout_desc"))
-            .control(restore_toggle)
-            .render(p);
-
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.window"), p))
-            .child(density_row)
-            .child(ui_font_row)
-            .child(ui_size_row)
-            .child(restore_row)
             .into_any_element()
     }
 

@@ -42,83 +42,73 @@ use crate::workspace_config::{
 
 /// Left navigation categories, in Tabby's settings order.
 ///
-/// Only pages backed by real configuration/controls are listed; the former
-/// Vault / Shell / SSH placeholder pages were removed because they had no
-/// behavior of their own.
+/// Nine categories backed by real configuration/controls. The former
+/// Application + Window pages are merged into General; Color Scheme is a tab
+/// inside Appearance; Vault / Shell / SSH placeholders were removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettingsPage {
-    Application,
+    General,
     Appearance,
     Connections,
     Terminal,
-    ColorScheme,
     ConfigSync,
     Hotkeys,
     Mcp,
     Plugins,
-    Window,
     ConfigFile,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 11] = [
-        SettingsPage::Application,
+    pub const ALL: [SettingsPage; 9] = [
+        SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Connections,
         SettingsPage::Terminal,
-        SettingsPage::ColorScheme,
         SettingsPage::ConfigSync,
         SettingsPage::Hotkeys,
         SettingsPage::Mcp,
         SettingsPage::Plugins,
-        SettingsPage::Window,
         SettingsPage::ConfigFile,
     ];
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::Application => "application",
+            Self::General => "general",
             Self::Appearance => "appearance",
             Self::Connections => "connections",
             Self::Terminal => "terminal",
-            Self::ColorScheme => "color-scheme",
             Self::ConfigSync => "config-sync",
             Self::Hotkeys => "hotkeys",
             Self::Mcp => "mcp",
             Self::Plugins => "plugins",
-            Self::Window => "window",
             Self::ConfigFile => "config-file",
         }
     }
 
     pub fn title_key(self) -> &'static str {
         match self {
-            Self::Application => "settings.nav.application",
+            Self::General => "settings.nav.general",
             Self::Appearance => "settings.nav.appearance",
             Self::Connections => "settings.nav.connections",
             Self::Terminal => "settings.nav.terminal",
-            Self::ColorScheme => "settings.nav.color_scheme",
             Self::ConfigSync => "settings.nav.config_sync",
             Self::Hotkeys => "settings.nav.hotkeys",
             Self::Mcp => "settings.nav.mcp",
             Self::Plugins => "settings.nav.plugins",
-            Self::Window => "settings.nav.window",
             Self::ConfigFile => "settings.nav.config_file",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Application => "window-maximize",
-            Self::Appearance => "font",
+            Self::General => "window",
+            Self::Appearance => "palette",
             Self::Connections => "window-restore",
             Self::Terminal => "terminal",
-            Self::ColorScheme => "palette",
             Self::ConfigSync => "cloud",
             Self::Hotkeys => "keyboard",
             Self::Mcp => "list",
             Self::Plugins => "puzzle",
-            Self::Window => "window",
             Self::ConfigFile => "code",
         }
     }
@@ -128,6 +118,32 @@ impl SettingsPage {
 pub(super) enum ColorSchemeTab {
     Dark,
     Light,
+}
+
+/// Top-level tabs of the Appearance settings page (docs/12 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum AppearanceTab {
+    #[default]
+    Font,
+    Colors,
+}
+
+impl AppearanceTab {
+    pub const ALL: [AppearanceTab; 2] = [AppearanceTab::Font, AppearanceTab::Colors];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Font => "font",
+            Self::Colors => "colors",
+        }
+    }
+
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Font => "settings.appearance.tab.font",
+            Self::Colors => "settings.appearance.tab.colors",
+        }
+    }
 }
 
 /// Top-level tabs of the MCP settings page (docs/12 §4).
@@ -308,6 +324,7 @@ pub(super) struct SettingsUi {
     pub dropdown: Option<SettingsDropdown>,
     /// Window-space bounds of each select trigger, used to anchor its panel.
     pub dropdown_anchors: DropdownAnchors,
+    pub appearance_tab: AppearanceTab,
     pub color_tab: ColorSchemeTab,
     pub hotkey_filter: String,
     pub color_search: String,
@@ -340,9 +357,10 @@ impl SettingsUi {
     pub fn new() -> Self {
         Self {
             open: false,
-            page: SettingsPage::Application,
+            page: SettingsPage::General,
             dropdown: None,
             dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
+            appearance_tab: AppearanceTab::Font,
             color_tab: ColorSchemeTab::Dark,
             hotkey_filter: String::new(),
             color_search: String::new(),
@@ -559,6 +577,7 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
+        self.help_open = false;
         self.profile_picker_open = false;
         self.term_menu = None;
         self.bottom_menu_open = false;
@@ -591,6 +610,7 @@ impl GuiApp {
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
+        self.help_open = false;
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -1291,6 +1311,27 @@ impl GuiApp {
         cx.notify();
     }
 
+    pub(super) fn set_appearance_tab(
+        &mut self,
+        tab: AppearanceTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.appearance_tab != tab {
+            self.settings_ui.appearance_tab = tab;
+            // Switching the outer tab hides the active tab's inputs (notably
+            // the color search box); release focus so typing cannot leak into
+            // a hidden field, and drop transient menu/capture state.
+            self.settings_ui.dropdown = None;
+            self.settings_ui.hotkey_capture = None;
+            self.settings_ui.hotkey_capture_error = None;
+            if let Some(handle) = &self.root_focus {
+                window.focus(handle, cx);
+            }
+            cx.notify();
+        }
+    }
+
     // ------------------------------------------------------------------
     // MCP save / reset
     // ------------------------------------------------------------------
@@ -1631,7 +1672,20 @@ fn launch_url(url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::McpTab;
+    use super::{AppearanceTab, McpTab};
+
+    #[test]
+    fn appearance_tab_ids_and_titles_are_complete() {
+        assert_eq!(AppearanceTab::ALL.len(), 2);
+        assert_eq!(AppearanceTab::default(), AppearanceTab::Font);
+        let mut ids: Vec<&str> = AppearanceTab::ALL.iter().map(|tab| tab.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids, vec!["colors", "font"]);
+        for tab in AppearanceTab::ALL {
+            assert!(!tab.title_key().is_empty());
+        }
+    }
 
     #[test]
     fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {

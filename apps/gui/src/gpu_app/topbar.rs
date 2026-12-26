@@ -1,6 +1,7 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
-//! overflow, 配置 selector button, settings gear (opens the built-in settings
-//! surface) and custom Windows caption buttons. Acts as the window title bar.
+//! overflow, 配置 selector button, help button (? opens the anchored help
+//! popover), settings gear (opens the built-in settings surface) and custom
+//! Windows caption buttons. Acts as the window title bar.
 //! Per-session actions (command-bar toggle / reconnect / log recording) live
 //! in the tmux-style segmented status bar at the bottom of the main column.
 
@@ -22,6 +23,8 @@ const TOP_ACTION_WIDTH: f32 = 38.0;
 const TOP_ICON_SIZE: f32 = 18.0;
 const GEAR_ACTION_WIDTH: f32 = 42.0;
 const GEAR_ICON_SIZE: f32 = 20.0;
+const HELP_ACTION_WIDTH: f32 = 42.0;
+const HELP_ICON_SIZE: f32 = 20.0;
 const WINDOW_CONTROL_WIDTH: f32 = 46.0;
 const WINDOW_CONTROL_ICON_SIZE: f32 = 14.0;
 
@@ -94,7 +97,7 @@ impl GuiApp {
             0.0
         };
         let left_actions = TOP_ACTION_WIDTH * 2.0;
-        let right_actions = GEAR_ACTION_WIDTH + windows_controls;
+        let right_actions = HELP_ACTION_WIDTH + GEAR_ACTION_WIDTH + windows_controls;
         let settings_tab_width = if self.settings_ui.open {
             layout::TAB_WIDTH as f32
         } else {
@@ -445,6 +448,36 @@ impl GuiApp {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
+            // Help popover button sits immediately left of the settings gear.
+            // Its bounds are captured for the anchored overlay at window root
+            // so the top bar never clips the floating card.
+            .child({
+                let help_anchor = self.help_anchor.clone();
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .child(
+                        action_button(
+                            "open-help",
+                            "help",
+                            &p,
+                            t("topbar.help"),
+                            HELP_ACTION_WIDTH,
+                            HELP_ICON_SIZE,
+                        )
+                        .role(Role::Button)
+                        .aria_label(t("topbar.help"))
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
+                            this.help_open = !this.help_open;
+                            cx.notify();
+                        })),
+                    )
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        if let Some(bounds) = bounds.first() {
+                            *help_anchor.borrow_mut() = Some(*bounds);
+                        }
+                    })
+            })
             // Settings gear sits next to the window controls and opens the
             // built-in settings UI. The command-bar toggle lives in the
             // bottom status-bar action segment instead of the top bar.
