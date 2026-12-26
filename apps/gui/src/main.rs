@@ -724,6 +724,7 @@ mod tests {
         assert!(settings_view.contains("settings.plugins.wasm.fuel_desc"));
         assert!(settings_view.contains("settings.plugins.wasm.timeout_desc"));
         assert!(settings_view.contains("settings.plugins.installed"));
+        assert!(settings_view.contains("settings-plugins-installed-list"));
         assert!(settings_view.contains("SettingsField::WasmDefaultMemory"));
         assert!(settings_view.contains("SettingsField::WasmDefaultFuel"));
         assert!(settings_view.contains("SettingsField::WasmDefaultTimeout"));

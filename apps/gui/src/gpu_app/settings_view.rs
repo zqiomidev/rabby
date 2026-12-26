@@ -1582,9 +1582,7 @@ impl GuiApp {
             )
             .child(folder_button);
 
-        let plugin_rows: AnyElement = if plugins.is_empty() {
-            div().into_any_element()
-        } else {
+        let installed_rows: Vec<AnyElement> = {
             let mut rows: Vec<AnyElement> = Vec::new();
             for plugin in &plugins {
                 let plugin_id = plugin.id.clone();
@@ -1723,14 +1721,22 @@ impl GuiApp {
                     );
                 rows.push(row.into_any_element());
             }
-            div()
-                .flex()
-                .flex_col()
-                .gap(gpui::rems(8.0 / 13.0))
-                .w_full()
-                .children(rows)
-                .into_any_element()
+            rows
         };
+        let plugin_rows = div()
+            .id("settings-plugins-installed-list")
+            .flex()
+            .flex_col()
+            .gap(gpui::rems(8.0 / 13.0))
+            .w_full()
+            .min_h(gpui::rems(84.0 / 13.0))
+            .p(gpui::rems(12.0 / 13.0))
+            .rounded(gpui::rems(8.0 / 13.0))
+            .bg(p.bg_canvas)
+            .border_1()
+            .border_color(p.border_default)
+            .children(installed_rows)
+            .into_any_element();
 
         let memory_input = self.settings_input(SettingsField::WasmDefaultMemory);
         let memory_error = self.settings_field_error("wasm_memory");
@@ -1850,7 +1856,7 @@ impl GuiApp {
             .flex_col()
             .flex_1()
             .min_w(gpui::rems(0.0 / 13.0))
-            .h(gpui::rems(480.0 / 13.0))
+            .h(gpui::rems(600.0 / 13.0))
             .rounded(gpui::rems(4.0 / 13.0))
             .bg(p.bg_surface)
             .border_1()
@@ -1877,7 +1883,7 @@ impl GuiApp {
                 .flex_col()
                 .flex_1()
                 .min_w(gpui::rems(0.0 / 13.0))
-                .h(gpui::rems(480.0 / 13.0))
+                .h(gpui::rems(600.0 / 13.0))
                 .rounded(gpui::rems(4.0 / 13.0))
                 .bg(p.bg_surface)
                 .border_1()
