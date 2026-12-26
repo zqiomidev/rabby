@@ -45,7 +45,6 @@ picker:
   no_matching: "没有匹配的配置"
   open_folder: "打开文件夹"
   edit_file: "编辑 Profile 文件"
-  edit_external: "用外部编辑器打开"
   set_default: "设为默认终端"
 
 topbar:
@@ -145,22 +144,6 @@ editor:
   format_syntax_error: "文档存在语法错误，已跳过格式化"
   duplicate_quick_command: "快速命令 id '%{id}' 重复"
   invalid_profile_id: "Profile id 只能包含字母、数字、'-' 和 '_'，且必须以字母或数字开头"
-  placeholder: "编辑 YAML Profile…"
-  read_only: "只读"
-  loading: "正在加载…"
-  materializing: "正在创建用户配置…"
-  read_only_builtin: "内置 Profile 尚未保存为用户配置，当前以只读方式打开。"
-  read_only_auto: "自动检测的 Profile 为只读；请新建用户配置后编辑。"
-  files_tooltip: "切换配置文件"
-  file_menu_empty: "没有配置文件"
-  open_external: "用外部编辑器打开"
-  format_document: "格式化文档"
-  format_tooltip: "格式化文档 (Ctrl+Shift+F)"
-  unsaved_title: "有未保存的修改"
-  unsaved_close_body: "%{file} 有未保存的修改，关闭前是否保存？"
-  unsaved_switch_body: "%{file} 有未保存的修改，切换前是否保存？"
-  discard: "不保存"
-  cancel: "取消"
   doc:
     icon: "内置语义图标名，覆盖自动识别的 Shell/Profile 徽标：git-bash / bash / cmd / powershell / pwsh / wsl / ubuntu / debian / ssh / serial / telnet / terminal / local / server；或 custom:<name> 引用 Profile 同目录 icons/<name>.svg（由 Core 安全校验，≤64 KiB，禁止脚本/外部引用）。未知名称回退自动识别。"
     icon_color: "可选徽标颜色，覆盖主题 icons 调色板与内置默认色；格式 #RRGGBB 或 #RRGGBBAA。"
@@ -241,7 +224,6 @@ editor:
     keymap: "快捷键配置；bindings 列表可覆盖默认键位。"
     logging: "日志配置。"
 notices:
-  editor_open_failed: "无法打开编辑器窗口：%{message}"
   plugin_action_failed: "插件动作失败：{action}"
   open_folder_failed: "打开文件夹失败：%{message}"
   open_file_failed: "打开文件失败：%{message}"

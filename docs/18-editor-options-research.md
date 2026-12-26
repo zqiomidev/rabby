@@ -3,8 +3,6 @@
 > 调研日期：2026-12-25。用户问题：“编辑器能不能外置？或者是一个单独的文件？例如一个轻量级的带语法的编辑器，直接用开源项目的？也支持配置编辑器”。
 >
 > 说明：另一并行任务负责“外部编辑器命令配置 + 打开 Profile/Global”的最小实现；本文只做方案比较、边界与推荐，不修改 GUI 代码。关联文档：[03-ui-design.md](03-ui-design.md)（GUI 硬性原则）、[06-profile-editor.md](06-profile-editor.md)、[10-library-selection.md](10-library-selection.md)、[14-naming-and-packaging.md](14-naming-and-packaging.md)。
->
-> **后续实现状态（2026-12-25）**：最终采用“同进程独立窗口 + 复用 `gpui-base`/`editor_logic`/`editor_support`”的内置编辑器方案（同一 `dotterm-gui` 进程多窗口，不新增 exe/WebView；见 [06-profile-editor.md](06-profile-editor.md) 与 [03-ui-design.md](03-ui-design.md) §7），`app.editor` 外部编辑器作为可选次级入口保留。本文保留调研过程与方案对比。
 
 ## 1. 结论摘要
 

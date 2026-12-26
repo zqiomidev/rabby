@@ -38,32 +38,17 @@ mod tests {
         assert!(app.contains("open_quick_add_dialog"));
         assert!(app.contains("open_quick_edit_dialog"));
         assert!(app.contains("builtin_quick_commands"));
-        // Sidebar stays removed; the built-in YAML editor is now an
-        // independent in-process GPUI window (not embedded in the main panel).
-        let editor_window = include_str!("gpu_app/editor_window.rs");
-        let editor_view = include_str!("gpu_app/editor_view.rs");
-        let editor_support = include_str!("editor_support.rs");
+        // Built-in sidebar and YAML editor UI are gone; only pure logic stays.
         assert!(!app.contains("mod sidebar"));
-        assert!(app.contains("mod editor_window;"));
-        assert!(app.contains("mod editor_view;"));
-        assert!(app.contains("editor_windows"));
-        assert!(app.contains("open_editor_window"));
-        assert!(app.contains("open_window"));
-        assert!(app.contains("on_window_should_close"));
-        assert!(app.contains("allow_main_close"));
-        assert!(app.contains("push_editor_appearance"));
-        assert!(app.contains("configure_editor_languages"));
-        assert!(editor_window.contains("EditorState"));
-        assert!(editor_view.contains("BaseEditor::new"));
-        assert!(editor_support.contains("ProfileHighlighter"));
-        assert!(include_str!("lib.rs").contains("pub mod editor_support;"));
+        assert!(!app.contains("mod editor_view"));
+        assert!(!app.contains("EditorState"));
         assert!(!app.contains("show_editor"));
         assert!(!app.contains("sidebar_menu"));
         assert!(!main_panel.contains("render_sidebar"));
         assert!(!main_panel.contains("render_editor"));
         assert!(!main_panel.contains("render_sidebar_menu"));
         // Top bar: tabs + new default terminal + selector + bottom toggle +
-        // gear (user global.yaml in the built-in editor window) + window controls.
+        // gear (global.yaml external editor) + window controls.
         let topbar = include_str!("gpu_app/topbar.rs");
         for id in [
             "new-default-tab",
@@ -89,9 +74,7 @@ mod tests {
         assert!(topbar.contains("WindowControlArea::Close"));
         // Profile selector lists real connectable Profiles only (no Built-in
         // templates), single click connects, has open-folder footer and a
-        // right-click menu for built-in editing / optional external editing /
-        // default terminal (de-duplicated: built-in first, external only when
-        // configured).
+        // right-click menu for external editing / default terminal.
         let picker = include_str!("gpu_app/picker.rs");
         assert!(app.contains("picker.placeholder"));
         assert!(!picker.contains("Built-in"));
@@ -100,15 +83,8 @@ mod tests {
         assert!(picker.contains("picker-open-folder"));
         assert!(picker.contains("picker.open_folder"));
         assert!(picker.contains("picker-menu-edit"));
-        assert!(picker.contains("picker-menu-edit-external"));
         assert!(picker.contains("picker-menu-set-default"));
         assert!(picker.contains("open_profile_in_editor"));
-        assert!(picker.contains("open_profile_in_external_editor"));
-        assert!(picker.contains("external_editor_configured"));
-        let builtin_menu = picker.find("picker-menu-edit").unwrap();
-        let external_menu = picker.find("picker-menu-edit-external").unwrap();
-        let default_menu = picker.find("picker-menu-set-default").unwrap();
-        assert!(builtin_menu < external_menu && external_menu < default_menu);
         assert!(picker.contains("open_profiles_folder"));
         assert!(picker.contains("BACKSPACE"));
         assert!(picker.contains("ENTER →"));
@@ -116,61 +92,7 @@ mod tests {
         // External editor + folder helpers are wired through a pure module.
         assert!(include_str!("lib.rs").contains("pub mod external_open;"));
         assert!(include_str!("external_open.rs").contains("DOTTERM_EDITOR"));
-        assert!(include_str!("external_open.rs").contains("external_editor_configured"));
         assert!(include_str!("workspace_config.rs").contains("pub editor: Option<String>"));
-        // Built-in editor window: independent IPC client, Core read/save/
-        // validate/watch, events, dirty-close modal and file switcher.
-        let editor_window = include_str!("gpu_app/editor_window.rs");
-        for needle in [
-            "EditorWindow",
-            "IpcClient::new(None)",
-            "profile_read",
-            "profile_save",
-            "profile_validate",
-            "profile_watch",
-            "ProfileChanged",
-            "ProfileDiagnostics",
-            "on_window_should_close",
-            "ConfirmRequest",
-            "write_new_profile_file",
-            "list_profile_file_ids",
-            "three_way_merge",
-            "secret_refs",
-            "format_document",
-            "clear_secret_ref",
-        ] {
-            assert!(editor_window.contains(needle), "editor window missing {needle}");
-        }
-        let editor_view = include_str!("gpu_app/editor_view.rs");
-        for id in [
-            "editor-file-name",
-            "editor-file-option-",
-            "editor-file-format",
-            "editor-file-external",
-            "editor-save",
-            "editor-save-connect",
-            "editor-toggle-outline",
-            "editor-toggle-problems",
-            "editor-outline",
-            "editor-problems-list",
-            "editor-readonly-banner",
-            "editor-confirm-card",
-            "editor-confirm-cancel",
-            "editor-confirm-discard",
-            "editor-confirm-save",
-            "conflict-reload",
-            "conflict-merge",
-            "conflict-overwrite",
-            "notice-toast",
-        ] {
-            assert!(editor_view.contains(id), "editor view missing {id}");
-        }
-        // Visible UI text must not bake shortcut strings; shortcuts live in
-        // tooltips (`editor.save_tooltip` / `editor.format_tooltip`).
-        assert!(!editor_view.contains("Ctrl+"));
-        assert!(!editor_window.contains("Ctrl+"));
-        assert!(editor_window.contains("editor.save_tooltip") || editor_view.contains("editor.save_tooltip"));
-        assert!(editor_view.contains("editor.format_tooltip"));
     }
 
     #[cfg(feature = "gpu")]
@@ -188,8 +110,6 @@ mod tests {
         let bottom = include_str!("gpu_app/bottom.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let picker = include_str!("gpu_app/picker.rs");
-        let editor_view = include_str!("gpu_app/editor_view.rs");
-        let editor_window = include_str!("gpu_app/editor_window.rs");
         let profile_parse = include_str!("profile_parse.rs");
         let editor_logic = include_str!("editor_logic.rs");
 
@@ -203,7 +123,7 @@ mod tests {
             "0e · 0w",
             "目标：当前会话",
         ] {
-            for source in [app, topbar, bottom, main_panel, picker, editor_view, editor_window] {
+            for source in [app, topbar, bottom, main_panel, picker] {
                 assert!(!source.contains(forbidden), "forbidden UI copy: {forbidden}");
             }
         }
@@ -285,8 +205,6 @@ mod tests {
         assert!(app.contains("bottom_bar_visible"));
         // GUI YAML parsing only speaks YAML.
         assert!(!editor_logic.to_lowercase().contains("toml"));
-        assert!(!editor_view.to_lowercase().contains("toml"));
-        assert!(!editor_window.to_lowercase().contains("toml"));
         assert!(!profile_parse.to_lowercase().contains("toml"));
         // Icons are crisp inline SVGs, not emoji/unicode glyphs.
         assert!(icons.contains("<svg"));

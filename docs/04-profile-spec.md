@@ -56,9 +56,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时**复制迁移**（不覆盖已有文件、不删除旧目录，见 docs/14 §4.1）。
 
-- **内置编辑器的用户副本物化**：在独立内置编辑器窗口打开只读内置 Profile（`builtin://`）时，GUI 不修改只读内置文件，而是先按 `<data-root>/profiles` 语义以 `create_new` 生成 `<id>.yaml` 用户副本（已有同名用户文件则不覆盖），再由 Core watcher 加载该用户文件；`auto://` 自动检测 Profile 或物化失败时保持只读显示与禁用保存。
-
-- **模板注释规范（man 风格）**：所有用户可见的生成 YAML（内置 Profile、CLI/示例模板、示例插件与模板）都带中文参考手册风格注释：头部说明用途、最小必填、常用示例、安全提醒与文档链接；按 section 分组标注默认值、可选值与注意事项；不逐行堆叠噪音注释。字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
+- **模板注释规范（man 风格）**：所有用户可见的生成 YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）都带中文参考手册风格注释：头部说明用途、最小必填、常用示例、安全提醒与文档链接；按 section 分组标注默认值、可选值与注意事项；不逐行堆叠噪音注释。字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
 
 - **注释保留**：保存/写回路径不得丢弃注释。`profile.save`（Core 原样原子写回）、GUI 布局/主题行级 patch、`profile import`（含 `--id` 重写）、`profile migrate`（`schema_version` 重写）、`plugin enable/disable`（`plugins.entries` 行级 patch）与快速命令 YAML helper 均保留原有注释与格式；新增 key 插入在所属块内，不插进后续 section 的头部注释块中间。
 
@@ -277,7 +275,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [16-i18n.md](16-i18n.md)。
 
-`app.editor`：可选，**外部编辑器**命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。GUI 默认使用同进程独立窗口的内置 YAML 编辑器打开 `global.yaml`（顶栏齿轮）与选择器右键“编辑 Profile 文件”；仅当显式配置 `app.editor` 或设置 `DOTTERM_EDITOR`/`EDITOR` 时，选择器右键与编辑器文件菜单额外提供“用外部编辑器打开”（菜单去重，默认仍是内置编辑器）。外部命令启动失败给简短错误 toast。缺省/留空不强制外部编辑器。旧字段/未知字段兼容：缺省不做任何覆盖。
+`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。GUI 用它打开 `global.yaml`（顶栏齿轮）与选择器右键菜单中的 Profile 文件；缺省/留空回退默认方式。旧字段/未知字段兼容：缺省不做任何覆盖。
 
 `workspace` 字段说明：
 
@@ -285,7 +283,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `sidebar_width` / `sidebar_collapsed` / `bottom_bar_hidden`：为旧配置兼容保留解析与原样持久化；GUI 已移除侧栏，`sidebar_*` 不再影响布局，命令栏显隐按当前会话独立保存（见 docs/03 §8）。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置侧栏/底栏等几何尺寸，不丢弃 `default_profile`/`open_profiles`。
-- Profile 选择器右键菜单中的“设为默认终端”会更新 `default_profile` 并持久化；选择器底部“打开文件夹”打开用户 Profile 目录（`<data-root>/profiles`）；右键“编辑 Profile 文件”与顶栏齿轮（`global.yaml`）默认在独立内置编辑器窗口打开（只读 built-in 会先物化用户副本，不写 built-in）；已配置 `app.editor` / `DOTTERM_EDITOR` / `EDITOR` 时另提供“用外部编辑器打开”（外部命令按上述优先级解析，缺省回退系统默认打开方式）。
+- Profile 选择器右键菜单中的“设为默认终端”会更新 `default_profile` 并持久化；选择器底部“打开文件夹”打开用户 Profile 目录；右键“编辑 Profile 文件”与顶栏齿轮（`global.yaml`）使用外部编辑器（`app.editor` / `DOTTERM_EDITOR` / `EDITOR` / 系统默认打开方式）。
 
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/15 §6.4）：
 
@@ -298,7 +296,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `keymap` 规则（docs/03 §11）：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
-- `bindings[].action` 必须是规范动作名（动作名集合保持兼容：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`；未知动作报 `profile.semantic.keymap_unknown_action`。GUI 无侧栏、无新建草稿编辑器，因此 `view.toggle_sidebar`/`profile.new` 不再响应；内置独立编辑器窗口使用固定快捷键（`Ctrl+S`/`Ctrl+Enter`/`Ctrl+Shift+F`/`Ctrl+Space`/`Ctrl+Shift+M`/`Ctrl+Shift+O`），不通过 `keymap.bindings` 重绑定）。
+- `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键为 `Ctrl`/`Alt`/`Shift`/`Super`（兼容 `Control`/`Option`/`Cmd`/`Meta`/`Platform`），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效）；未覆盖的动作沿用内置默认。Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。
 
@@ -459,9 +457,9 @@ Windows 示例设备：`COM3`。
     encoding: utf-8
   ```
 
-### 6.6 连接类型模板（参考；GUI 选择器不提供新建模板）
+### 6.6 内置连接模板（GUI 连接选择器）
 
-GUI 选择器不显示 Built-in 模板分组，也不提供新建草稿编辑器；新建 Profile 通过“打开文件夹”后在 `<data-root>/profiles` 新建/复制 `<id>.yaml`、外部编辑器或 CLI 模板完成（Core watcher 自动发现）。以下连接类型骨架供手工编写或 CLI/脚本生成参考（模板自带 man 风格中文注释，含用途/最小必填/示例/安全提醒/默认值与文档链接）：
+顶部栏连接选择器提供“新建连接”内置模板，选中后生成可编辑的用户 Profile 草稿（保存后写入 `<data-root>/profiles/<id>.yaml`；模板自带 man 风格中文注释，含用途/最小必填/示例/安全提醒/默认值与文档链接）：
 
 | 模板 | `connection.type` | 初始字段 |
 | --- | --- | --- |
@@ -471,7 +469,7 @@ GUI 选择器不显示 Built-in 模板分组，也不提供新建草稿编辑器
 | Telnet | `telnet` | `host`、`port: 23` |
 | 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控 |
 
-连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
+内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
 
 ### 6.7 自动检测的内置 Profile（只读）
 

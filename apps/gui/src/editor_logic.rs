@@ -2260,35 +2260,6 @@ pub fn write_new_profile_file(dir: &Path, id: &str, content: &str) -> io::Result
     Ok(path)
 }
 
-/// List Profile YAML file stems directly under `dir` (sorted, hidden files
-/// excluded). The editor's file switcher uses this to browse
-/// `<data-root>/profiles`; contents are still read and saved through Core.
-pub fn list_profile_file_ids(dir: &Path) -> Vec<String> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return Vec::new(),
-    };
-    let mut ids = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-        if !extension.eq_ignore_ascii_case("yaml") && !extension.eq_ignore_ascii_case("yml") {
-            continue;
-        }
-        if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-            if !stem.is_empty() && !stem.starts_with('.') {
-                ids.push(stem.to_string());
-            }
-        }
-    }
-    ids.sort();
-    ids.dedup();
-    ids
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2707,14 +2678,6 @@ appearance:
         // Never overwrites an existing file.
         assert!(write_new_profile_file(&dir, "my-profile", &yaml).is_err());
         assert!(write_new_profile_file(&dir, "bad id", &yaml).is_err());
-        std::fs::write(dir.join("alpha.yml"), "id: alpha\n").unwrap();
-        std::fs::write(dir.join("README.txt"), "not yaml").unwrap();
-        std::fs::write(dir.join(".hidden.yaml"), "id: hidden\n").unwrap();
-        assert_eq!(
-            list_profile_file_ids(&dir),
-            vec!["alpha".to_string(), "my-profile".to_string()]
-        );
-        assert!(list_profile_file_ids(&dir.join("missing")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
