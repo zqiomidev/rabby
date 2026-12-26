@@ -12,8 +12,8 @@ use dotterm_theme::{ThemeMode, TokenKey};
 
 use super::icons::icon;
 use super::settings::{
-    AppearanceTab, ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField,
-    SettingsPage,
+    density_label, ui_font_label, AppearanceTab, ColorSchemeTab, McpTab, SaveStatus,
+    SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::settings_widgets::*;
 use super::util::{mono_font, tip, to_gpui, Palette};
@@ -198,32 +198,75 @@ impl GuiApp {
             .control(language_select)
             .render(p);
 
-        let ui_font_input = self.settings_input(SettingsField::UiFont);
-        let ui_size_input = self.settings_input(SettingsField::UiSize);
         let ui_font_error = self.settings_field_error("ui_font");
         let ui_size_error = self.settings_field_error("ui_size");
-        let density = self.density;
-        let density_control = segmented_control(
+        let select_with_error = |control: AnyElement, error: Option<String>| -> AnyElement {
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(4.))
+                .w_full()
+                .child(control)
+                .children(error.map(|msg| {
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(p.danger)
+                        .child(SharedString::from(msg))
+                }))
+                .into_any_element()
+        };
+        let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
+
+        let density_label = density_label(self.density);
+        let density_select = self.select_dropdown(
             p,
             "settings-window-density",
-            vec![
-                (t("settings.window.density_option.compact"), density == UiDensity::Compact),
-                (t("settings.window.density_option.cozy"), density == UiDensity::Cozy),
-                (
-                    t("settings.window.density_option.comfortable"),
-                    density == UiDensity::Comfortable,
-                ),
-            ],
+            density_label,
+            SettingsDropdownKind::Density,
+            open_kind == Some(SettingsDropdownKind::Density),
+            false,
             cx,
-            |this, idx, cx| {
-                let next = match idx {
-                    0 => UiDensity::Compact,
-                    1 => UiDensity::Cozy,
-                    _ => UiDensity::Comfortable,
-                };
-                this.set_density(next, cx);
-            },
         );
+        let density_row = FormRow::new(t("settings.window.density"))
+            .description(t("settings.window.density_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(density_select)
+            .render(p);
+
+        let ui_font_label = ui_font_label(&self.settings.ui_font);
+        let ui_font_select = self.select_dropdown(
+            p,
+            "settings-window-ui-font",
+            ui_font_label,
+            SettingsDropdownKind::UiFont,
+            open_kind == Some(SettingsDropdownKind::UiFont),
+            false,
+            cx,
+        );
+        let ui_font_row = FormRow::new(t("settings.window.ui_font"))
+            .description(t("settings.window.ui_font_desc"))
+            .width(WIDE_CONTROL_WIDTH)
+            .control(select_with_error(ui_font_select, ui_font_error))
+            .render(p);
+
+        let ui_size_label = format_float(self.settings.ui_size);
+        let ui_size_select = self.select_dropdown(
+            p,
+            "settings-window-ui-size",
+            ui_size_label,
+            SettingsDropdownKind::UiSize,
+            open_kind == Some(SettingsDropdownKind::UiSize),
+            false,
+            cx,
+        );
+        let ui_size_row = FormRow::new(t("settings.window.ui_size"))
+            .description(t("settings.window.ui_size_desc"))
+            .width(CONTROL_WIDTH)
+            .control(select_with_error(ui_size_select, ui_size_error))
+            .render(p);
+
         let restore = self.settings.restore_layout;
         let restore_toggle = toggle_switch(
             "settings-window-restore-layout",
@@ -232,32 +275,6 @@ impl GuiApp {
             cx,
             move |this, cx| this.set_restore_layout(!restore, cx),
         );
-
-        let density_row = FormRow::new(t("settings.window.density"))
-            .description(t("settings.window.density_desc"))
-            .width(WIDE_CONTROL_WIDTH)
-            .control(density_control)
-            .render(p);
-        let ui_font_row = FormRow::new(t("settings.window.ui_font"))
-            .description(t("settings.window.ui_font_desc"))
-            .width(WIDE_CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                ui_font_input,
-                WIDE_CONTROL_WIDTH,
-                ui_font_error,
-            ))
-            .render(p);
-        let ui_size_row = FormRow::new(t("settings.window.ui_size"))
-            .description(t("settings.window.ui_size_desc"))
-            .width(CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                ui_size_input,
-                CONTROL_WIDTH,
-                ui_size_error,
-            ))
-            .render(p);
         let restore_row = FormRow::new(t("settings.window.restore_layout"))
             .description(t("settings.window.restore_layout_desc"))
             .control(restore_toggle)

@@ -218,6 +218,9 @@ pub(super) enum SettingsDropdownKind {
     FontFamily,
     FontSize,
     LineHeight,
+    Density,
+    UiFont,
+    UiSize,
 }
 
 /// Curated monospace families offered by the Appearance font dropdown.
@@ -249,6 +252,70 @@ const FONT_SIZE_CHOICES: &[f32] = &[
 const LINE_HEIGHT_CHOICES: &[f32] = &[
     0.8, 0.9, 1.0, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 1.8, 2.0, 2.2, 2.5,
 ];
+
+/// Curated UI font families (`app.font.ui`); the first option is the system
+/// default (stored as null).
+const UI_FONT_CHOICES: &[&str] = &[
+    "Inter",
+    "Segoe UI",
+    "Microsoft YaHei UI",
+    "PingFang SC",
+    "Noto Sans SC",
+    "Arial",
+    "Helvetica Neue",
+    "Roboto",
+];
+
+const UI_SIZE_CHOICES: &[f32] = &[
+    8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0,
+    32.0,
+];
+
+pub(super) fn is_system_ui_font(family: &str) -> bool {
+    let trimmed = family.trim();
+    trimmed.is_empty() || trimmed == ".SystemUIFont"
+}
+
+pub(super) fn ui_font_label(current: &str) -> String {
+    if is_system_ui_font(current) {
+        t("settings.window.ui_font_system")
+    } else {
+        current.trim().to_string()
+    }
+}
+
+/// `(display label, stored value)` pairs: system default first, then the
+/// current custom value, then presets.
+fn ui_font_choices(current: &str) -> Vec<(String, String)> {
+    let system_label = t("settings.window.ui_font_system");
+    let mut out: Vec<(String, String)> = vec![(system_label, String::new())];
+    let current = current.trim();
+    if !is_system_ui_font(current) {
+        out.push((current.to_string(), current.to_string()));
+    }
+    for choice in UI_FONT_CHOICES {
+        if *choice != current && !out.iter().any(|(label, _)| label == choice) {
+            out.push(((*choice).to_string(), (*choice).to_string()));
+        }
+    }
+    out
+}
+
+fn density_choices() -> Vec<(String, UiDensity)> {
+    vec![
+        (t("settings.window.density_option.compact"), UiDensity::Compact),
+        (t("settings.window.density_option.cozy"), UiDensity::Cozy),
+        (t("settings.window.density_option.comfortable"), UiDensity::Comfortable),
+    ]
+}
+
+pub(super) fn density_label(density: UiDensity) -> String {
+    match density {
+        UiDensity::Compact => t("settings.window.density_option.compact"),
+        UiDensity::Cozy => t("settings.window.density_option.cozy"),
+        UiDensity::Comfortable => t("settings.window.density_option.comfortable"),
+    }
+}
 
 /// Current value first (so the selected row is visible in the anchored
 /// panel), followed by the preset choices in order.
@@ -1223,6 +1290,35 @@ impl GuiApp {
                     })
                     .collect()
             }
+            SettingsDropdownKind::Density => density_choices()
+                .into_iter()
+                .map(|(label, density)| (label, density == self.density))
+                .collect(),
+            SettingsDropdownKind::UiFont => {
+                let current_system = is_system_ui_font(&self.settings.ui_font);
+                let current = self.settings.ui_font.trim().to_string();
+                ui_font_choices(&self.settings.ui_font)
+                    .into_iter()
+                    .map(|(label, value)| {
+                        let selected = if value.is_empty() {
+                            current_system
+                        } else {
+                            value == current
+                        };
+                        (label, selected)
+                    })
+                    .collect()
+            }
+            SettingsDropdownKind::UiSize => {
+                let current = format_float(self.settings.ui_size);
+                numeric_choices(UI_SIZE_CHOICES, self.settings.ui_size)
+                    .into_iter()
+                    .map(|label| {
+                        let selected = label == current;
+                        (label, selected)
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -1317,6 +1413,30 @@ impl GuiApp {
                         .cloned()
                 {
                     self.handle_settings_field_change(SettingsField::LineHeight, line_height, cx);
+                }
+            }
+            SettingsDropdownKind::Density => {
+                let density = match index {
+                    0 => UiDensity::Compact,
+                    1 => UiDensity::Cozy,
+                    _ => UiDensity::Comfortable,
+                };
+                self.set_density(density, cx);
+            }
+            SettingsDropdownKind::UiFont => {
+                if let Some((_, value)) = ui_font_choices(&self.settings.ui_font)
+                    .get(index)
+                    .cloned()
+                {
+                    self.handle_settings_field_change(SettingsField::UiFont, value, cx);
+                }
+            }
+            SettingsDropdownKind::UiSize => {
+                if let Some(size) = numeric_choices(UI_SIZE_CHOICES, self.settings.ui_size)
+                    .get(index)
+                    .cloned()
+                {
+                    self.handle_settings_field_change(SettingsField::UiSize, size, cx);
                 }
             }
         }

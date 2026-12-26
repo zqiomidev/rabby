@@ -551,6 +551,7 @@ settings:
     ui_font: "界面字体"
     ui_font_desc: "主界面与设置页使用的字体族"
     ui_font_placeholder: "留空使用系统默认字体"
+    ui_font_system: "系统默认"
     ui_size: "界面字号"
     ui_size_desc: "界面基础字号（8–32）"
     restore_layout: "恢复上次布局"
