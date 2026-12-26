@@ -25,9 +25,10 @@ use crate::settings_config::{
     patch_app_locale, patch_app_reduce_motion, patch_app_theme, patch_app_theme_light,
     patch_app_theme_mode, patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height,
     patch_font_mono, patch_font_mono_size, patch_font_ui, patch_font_ui_size,
-    patch_keymap_bindings, patch_mcp_settings, patch_terminal_copy_on_select,
-    patch_terminal_paste_on_middle_click, patch_terminal_right_click,
-    patch_terminal_scroll_on_input, patch_workspace_restore_layout, remove_binding, text_to_list,
+    patch_keymap_bindings, patch_mcp_settings, patch_plugin_enabled,
+    patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
+    patch_terminal_right_click, patch_terminal_scroll_on_input,
+    patch_workspace_restore_layout, remove_binding, text_to_list,
     ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
 };
 use crate::workspace_config::{
@@ -493,6 +494,9 @@ impl GuiApp {
             let rid = self.ipc.profile_validate("global");
             self.track(rid, Pending::SettingsValidate);
         }
+        if self.settings_ui.page == SettingsPage::Plugins {
+            self.request_plugin_list();
+        }
         cx.notify();
     }
 
@@ -533,6 +537,9 @@ impl GuiApp {
         }
         if page == SettingsPage::ConfigFile && !self.settings_ui.config_dirty {
             self.sync_config_text_from_doc();
+        }
+        if page == SettingsPage::Plugins {
+            self.request_plugin_list();
         }
         self.settings_ui.pending_input_sync = true;
         if let Some(handle) = &self.root_focus {
@@ -620,6 +627,7 @@ impl GuiApp {
         self.cached_metrics = None;
         self.refresh_theme(cx);
         self.sync_command_rows(cx);
+        self.plugin_host.sync_from_global_yaml(content);
         cx.notify();
     }
 
@@ -784,6 +792,7 @@ impl GuiApp {
         if matches!(self.connection, ConnectionStatus::Online { .. }) {
             let rid = self.ipc.profile_validate("global");
             self.track(rid, Pending::SettingsValidate);
+            self.request_plugin_list();
         }
         if created {
             // Refresh path/revision metadata for the newly materialised
@@ -993,6 +1002,49 @@ impl GuiApp {
         self.settings_apply_patch(cx, true, move |yaml| {
             patch_terminal_scroll_on_input(yaml, enabled)
         });
+    }
+
+    /// Enable/disable a plugin by patching `plugins.entries.<id>.enabled` in
+    /// `global.yaml` (comment-preserving, via the shared Core-backed settings
+    /// save queue). The GUI registry updates immediately for degraded UI and
+    /// Core `plugin.list` re-syncs after the save / `plugin.changed` reload.
+    pub(super) fn set_plugin_enabled(
+        &mut self,
+        plugin_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_warning(t("settings.core_offline"), cx);
+            cx.notify();
+            return;
+        }
+        let id = plugin_id.to_string();
+        // Optimistic immediate effect (also applied when the YAML reloads).
+        self.plugin_host.set_enabled(&id, enabled);
+        for row in &mut self.plugins {
+            if row.id == id {
+                row.enabled = enabled;
+                row.state = if enabled {
+                    dotterm_protocol::PluginRuntimeState::Running
+                } else {
+                    dotterm_protocol::PluginRuntimeState::Disabled
+                };
+            }
+        }
+        if !self.plugin_host.command_bar_enabled() {
+            self.bottom_menu_open = false;
+        }
+        if !self.plugin_host.logging_enabled() {
+            for session in self.sessions.values_mut() {
+                session.info.recording = false;
+            }
+        }
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_plugin_enabled(yaml, &id, enabled)
+        });
+        self.request_plugin_list();
+        cx.notify();
     }
 
     pub(super) fn set_theme_mode_pref(&mut self, mode: ThemeModePref, cx: &mut Context<Self>) {

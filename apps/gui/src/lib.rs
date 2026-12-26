@@ -13,6 +13,7 @@ pub mod ime_composition;
 pub mod ipc_client;
 pub mod keymap;
 pub mod perf_probe;
+pub mod plugin_host;
 pub mod profile_parse;
 pub mod profile_templates;
 pub mod quickbar_logic;

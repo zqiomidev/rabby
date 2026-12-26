@@ -1,7 +1,13 @@
 //! tmux-style segmented session status bar at the bottom of the main column.
 //! One flat bar: active-session block (state dot + name + state), connection
-//! target, traffic rates, then right-aligned reconnect and log-recording
-//! segments (the only session-action entry points).
+//! target, traffic rates, then right-aligned plugin status segments + reconnect
+//! (rightmost) as the session-action entry points.
+//!
+//! The right action segment order is strictly:
+//! `[插件更多（有插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [重新连接]`.
+//! The command-bar toggle and logging segment come from the builtin GUI plugin
+//! registry (`GuiPluginHost::status_bar`, ordered by manifest `slot`/`order`);
+//! disabling a plugin removes its segment without affecting reconnect.
 //!
 //! All chrome text uses the monospace UI family so the bar reads like a
 //! classic terminal statusline rather than a toolbar card.
@@ -10,15 +16,22 @@ use gpui::{
     div, px, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
     ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
-use dotterm_protocol::{SessionState, SessionStats};
+use dotterm_builtin_plugins::{
+    COMMAND_BAR_ACTION_TOGGLE, COMMAND_BAR_PLUGIN_ID, LOGGING_ACTION_TOGGLE_RECORDING,
+    LOGGING_PLUGIN_ID,
+};
+use dotterm_plugin::GuiStatusBarEntry;
+use dotterm_protocol::{SessionState, SessionStats, STATUS_BAR_SLOT_RIGHT};
 use dotterm_ui_kit::layout;
 
 use super::icons::icon;
 use super::util::{mono_font, status_dot, tip, Palette};
 use super::GuiApp;
+use crate::i18n::t;
 
 const RECONNECT_SEG_WIDTH: f32 = 64.0;
 const RECORDING_SEG_WIDTH: f32 = 64.0;
+const COMMAND_BAR_SEG_WIDTH: f32 = 72.0;
 
 /// Sampled per-session counters plus derived byte rates (GUI-only view state).
 #[derive(Debug, Default)]
@@ -203,6 +216,27 @@ impl GuiApp {
             &p,
         );
 
+        // Plugin-contributed status-bar segments (`command-bar-toggle` order
+        // 30, `logging-recording` order 40) sorted by the GUI plugin registry.
+        let entries = self.plugin_host.status_bar();
+        let mut plugin_segments: Vec<AnyElement> = Vec::new();
+        for entry in entries
+            .into_iter()
+            .filter(|entry| entry.item.slot == STATUS_BAR_SLOT_RIGHT)
+        {
+            let action = entry.item.action.clone().unwrap_or_default();
+            if entry.plugin_id == COMMAND_BAR_PLUGIN_ID || action == COMMAND_BAR_ACTION_TOGGLE {
+                plugin_segments.push(self.render_command_bar_segment(&p, cx));
+            } else if entry.plugin_id == LOGGING_PLUGIN_ID
+                || action == LOGGING_ACTION_TOGGLE_RECORDING
+            {
+                plugin_segments.push(self.render_recording_segment(&session_id, recording, &p, cx));
+            } else {
+                plugin_segments
+                    .push(self.render_generic_plugin_segment(&session_id, &entry, &p, cx));
+            }
+        }
+
         let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
         let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
         let reconnect_id = session_id.clone();
@@ -241,7 +275,78 @@ impl GuiApp {
             &p,
         );
 
-        let rec_id = session_id.clone();
+        div()
+            .id("session-status-bar")
+            .flex()
+            .items_stretch()
+            .h(px(layout::STATUS_BAR_HEIGHT as f32))
+            .w_full()
+            .flex_shrink_0()
+            .bg(p.bg_surface)
+            .border_t_1()
+            .border_color(p.border_subtle)
+            .font_family(mono_font())
+            .child(identity)
+            .child(target_seg)
+            .child(div().flex_1().min_w(px(4.)))
+            .child(stats_group)
+            .children(plugin_more)
+            .children(plugin_segments)
+            .child(reconnect)
+            .into_any_element()
+    }
+
+    /// Status-bar command-bar visibility toggle (owned by the builtin
+    /// command-bar plugin's `status_bar` contribution).
+    fn render_command_bar_segment(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let visible = self.bottom_bar_visible();
+        let tooltip = if visible {
+            t("topbar.hide_command_bar")
+        } else {
+            t("topbar.show_command_bar")
+        };
+        let color = if visible { p.text_primary } else { p.text_secondary };
+        let mut button = div()
+            .id("status-dock-toggle")
+            .role(Role::Button)
+            .aria_label(tooltip.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .w(px(COMMAND_BAR_SEG_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(p.border_subtle)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.bg_hover))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_bottom_bar(window, cx);
+            }))
+            .child(icon("panel-bottom", 13.0, color))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(color)
+                    .child(SharedString::from("命令栏")),
+            );
+        if visible {
+            button = button.bg(p.bg_active);
+        }
+        tip(button, tooltip, p).into_any_element()
+    }
+
+    /// Status-bar log-recording toggle (owned by the builtin logging plugin's
+    /// GUI status-bar contribution; toggles run in Core via `plugin.action`).
+    fn render_recording_segment(
+        &mut self,
+        session_id: &str,
+        recording: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rec_id = session_id.to_string();
         let (rec_icon, rec_color, rec_tip, rec_label, rec_aria) = if recording {
             ("pause", p.danger, "录制中：点击暂停录制", "暂停", "暂停录制")
         } else {
@@ -275,27 +380,62 @@ impl GuiApp {
         if recording {
             rec_button = rec_button.bg(p.danger_tint);
         }
-        let recording = tip(rec_button, rec_tip, &p);
+        tip(rec_button, rec_tip, p).into_any_element()
+    }
 
-        div()
-            .id("session-status-bar")
+    /// Generic external/plugin status-bar entry (pure data contribution).
+    fn render_generic_plugin_segment(
+        &mut self,
+        session_id: &str,
+        entry: &GuiStatusBarEntry,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = entry
+            .item
+            .text
+            .clone()
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| entry.item.id.clone());
+        let icon_name = entry
+            .item
+            .icon
+            .clone()
+            .unwrap_or_else(|| "puzzle".to_string());
+        let plugin_id = entry.plugin_id.clone();
+        let action_id = entry.item.action.clone();
+        let session = session_id.to_string();
+        let mut button = div()
+            .id(SharedString::from(format!(
+                "status-plugin-{}-{}",
+                entry.plugin_id, entry.item.id
+            )))
+            .role(Role::Button)
+            .aria_label(label.clone())
             .flex()
-            .items_stretch()
-            .h(px(layout::STATUS_BAR_HEIGHT as f32))
-            .w_full()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .h_full()
+            .px(px(10.))
             .flex_shrink_0()
-            .bg(p.bg_surface)
-            .border_t_1()
+            .border_l_1()
             .border_color(p.border_subtle)
-            .font_family(mono_font())
-            .child(identity)
-            .child(target_seg)
-            .child(div().flex_1().min_w(px(4.)))
-            .child(stats_group)
-            .children(plugin_more)
-            .child(reconnect)
-            .child(recording)
-            .into_any_element()
+            .cursor_pointer()
+            .hover(|s| s.bg(p.bg_hover))
+            .child(icon(&icon_name, 13.0, p.text_secondary))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(label.clone())),
+            );
+        if let Some(action_id) = action_id {
+            button = button.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.invoke_plugin_action(&plugin_id, &action_id, &session, cx);
+            }));
+        }
+        tip(button, label, p).into_any_element()
     }
 }
 

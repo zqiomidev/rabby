@@ -24,14 +24,24 @@ impl GuiApp {
         let Some(active_id) = self.active_session_id() else {
             return;
         };
-        let mut now_visible = false;
+        if !self.plugin_host.command_bar_enabled() {
+            self.notice_warning(t("notices.command_bar_plugin_disabled"), cx);
+            cx.notify();
+            return;
+        }
+        let visible = match self.plugin_host.toggle_command_bar(&active_id) {
+            Ok(visible) => visible,
+            Err(err) => {
+                self.notice_command_bar_error(err, cx);
+                return;
+            }
+        };
         if let Some(session) = self.sessions.get_mut(&active_id) {
-            session.bottom_bar_visible = !session.bottom_bar_visible;
-            now_visible = session.bottom_bar_visible;
+            session.bottom_bar_visible = visible;
         }
         self.bottom_menu_open = false;
         self.sync_command_rows(cx);
-        if now_visible {
+        if visible {
             self.focus_command_input(window, cx);
         } else {
             self.focus_terminal(window, cx);
@@ -176,6 +186,10 @@ impl GuiApp {
             .child(add_button);
 
         let command_input = self.command_input.clone();
+        let show_input = self
+            .plugin_host
+            .command_bar_show_input()
+            .unwrap_or(true);
         let input_row = div()
             .flex()
             .flex_1()
@@ -255,7 +269,7 @@ impl GuiApp {
                             ),
                     )
                     .child(quick_row)
-                    .child(input_row),
+                    .children(show_input.then_some(input_row)),
             )
             .into_any_element()
     }

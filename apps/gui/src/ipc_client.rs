@@ -286,11 +286,24 @@ impl IpcClient {
 
     /// Invoke a declared plugin action (dispatched by Core with bounded timeout).
     pub fn plugin_action(&self, plugin_id: &str, action_id: &str, session_id: Option<String>) -> u64 {
+        self.plugin_action_with_args(plugin_id, action_id, session_id, BTreeMap::new())
+    }
+
+    /// Invoke a declared plugin action with string arguments (e.g. builtin
+    /// logging/builtin action contracts). The connection's fixed `source=gui`
+    /// is authoritative; no caller can forge a plugin source.
+    pub fn plugin_action_with_args(
+        &self,
+        plugin_id: &str,
+        action_id: &str,
+        session_id: Option<String>,
+        args: BTreeMap<String, String>,
+    ) -> u64 {
         self.send_request(Request::PluginAction {
             plugin_id: plugin_id.to_string(),
             action_id: action_id.to_string(),
             session_id,
-            args: BTreeMap::new(),
+            args,
         })
     }
 

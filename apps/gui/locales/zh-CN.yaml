@@ -124,7 +124,11 @@ main:
   state_message: "会话状态：%{state}"
 
 notices:
-  plugin_action_failed: "插件动作失败：{action}"
+  plugin_action_failed: "插件动作失败：%{action}"
+  plugin_disabled: "插件已禁用：%{plugin}"
+  command_bar_action_failed: "命令栏操作失败：%{message}"
+  command_bar_plugin_disabled: "命令栏插件已禁用：在 global.yaml 的 plugins.entries 中启用"
+  logging_plugin_disabled: "会话日志插件已禁用：在 global.yaml 的 plugins.entries 中启用"
   open_folder_failed: "打开文件夹失败：%{message}"
   open_file_failed: "打开文件失败：%{message}"
   core_offline_reconnect: "Core 离线：无法重新连接"
@@ -521,12 +525,29 @@ settings:
   plugins:
     folder: "插件目录"
     empty_title: "尚未发现插件"
-    empty_desc: "插件以外部进程方式运行，权限与启用状态在 global.yaml 的 plugins.entries 中配置。"
+    empty_desc: "未发现插件。内置插件默认可用；外部插件需放入插件目录。"
     state:
       enabled: "已启用"
       disabled: "已停用"
       invalid: "无效"
-    note: "插件以外部进程方式运行；启用与授权请编辑 global.yaml 的 plugins.entries（或使用 CLI）。"
+    kind:
+      builtin: "内置"
+      external: "外部"
+    targets: "目标：%{targets}"
+    contributions: "贡献：%{summary}"
+    contrib:
+      command_bar: "命令栏"
+      quick_commands: "快速命令"
+      status_bar: "状态栏"
+      toolbar: "工具栏"
+      actions: "动作"
+      cli_commands: "CLI 命令"
+      none: "无"
+    diagnostic:
+      error: "错误"
+      warning: "警告"
+    last_error: "最近错误：%{message}"
+    note: "内置插件默认启用，外部插件以独立进程运行；启用状态与权限保存在 global.yaml 的 plugins.entries。"
   vault:
     title: "使用系统密钥库"
     desc: "密码、口令与 Token 由操作系统密钥库保存，配置中只写入 secret:// 引用；界面不读取、也不显示密钥明文。可使用 CLI 管理密钥。"

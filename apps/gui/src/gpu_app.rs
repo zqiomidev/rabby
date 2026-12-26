@@ -34,6 +34,11 @@ use gpui_kit::base::input::{
     InputEvent as BaseInputEvent, InputState, TextareaState,
 };
 use gpui_platform::application;
+use dotterm_builtin_plugins::{
+    COMMAND_BAR_ACTION_RUN_QUICK_COMMAND, COMMAND_BAR_ACTION_SUBMIT, LOGGING_ACTION_TOGGLE_RECORDING,
+    LOGGING_PLUGIN_ID,
+};
+use dotterm_plugin::{PluginActionRequest, TargetError};
 use dotterm_protocol::{
     Event, ProfileDocument, ProfileSummary, Response, SessionInfo, SessionState, Target,
     TerminalDelta, TerminalSnapshot,
@@ -63,9 +68,10 @@ use crate::keymap::{
 };
 use crate::profile_parse::{is_terminal_kind, parse_profile_meta, ProfileMeta};
 use crate::quickbar_logic::{
-    add_quick_command_yaml as append_quick_command, builtin_quick_commands, decide_send,
-    encode_command_input, resolve_target, update_quick_command_yaml, CommandHistory, SendDecision,
+    add_quick_command_yaml as append_quick_command, builtin_quick_commands,
+    encode_command_input, resolve_target, update_quick_command_yaml, CommandHistory,
 };
+use crate::plugin_host::GuiPluginHost;
 use crate::terminal_element::TerminalMetrics;
 use crate::terminal_layout::{cell_at, pixel_size, TerminalFontSpec};
 use crate::workspace_config::{
@@ -130,6 +136,9 @@ pub(super) enum Pending {
     DataPlaneAttach { session_id: String },
     PluginList,
     PluginAction { plugin_id: String, action_id: String },
+    /// Builtin logging `toggle-recording` action (executed by Core, fixed
+    /// `source=gui`); response data carries `{recording: bool}`.
+    LoggingToggle { session_id: String },
     /// Serialize a quick-connect / serial-baud-confirmed Profile through Core
     /// `profile.create`; retried with a unique id suffix on `already_exists`.
     ProfileCreate {
@@ -358,6 +367,8 @@ pub struct GuiApp {
     pub(super) plugins: Vec<dotterm_protocol::PluginStatus>,
     /// Whether the session-toolbar plugin "more" popup is open.
     pub(super) plugin_menu_open: bool,
+    /// GUI-target builtin plugin host (command-bar + logging declarations).
+    pub(super) plugin_host: GuiPluginHost,
 
     // Command bar and notices
     pub(super) quick_bar: QuickBarState,
@@ -471,6 +482,7 @@ impl GuiApp {
             focus_mode: false,
             plugins: Vec::new(),
             plugin_menu_open: false,
+            plugin_host: GuiPluginHost::new(),
             quick_bar,
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),
@@ -505,11 +517,15 @@ impl GuiApp {
         app.root_focus = Some(cx.focus_handle());
         app.terminal_focus = Some(cx.focus_handle());
 
+        let command_placeholder = app
+            .plugin_host
+            .command_bar_placeholder()
+            .unwrap_or_else(|| t("bottom.placeholder"));
         let command_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(1, 3)
-                .placeholder(t("bottom.placeholder"))
+                .placeholder(command_placeholder)
         });
         let picker_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("picker.placeholder")));
@@ -1125,11 +1141,30 @@ impl GuiApp {
                 if self.focus_mode {
                     self.focus_mode = false;
                 }
+                if !self.plugin_host.command_bar_enabled() {
+                    self.notice_warning(t("notices.command_bar_plugin_disabled"), cx);
+                    return true;
+                }
                 let Some(active_id) = self.active_session_id() else {
                     return false;
                 };
-                if let Some(session) = self.sessions.get_mut(&active_id) {
-                    session.bottom_bar_visible = true;
+                let already_visible = self
+                    .sessions
+                    .get(&active_id)
+                    .map(|session| session.bottom_bar_visible)
+                    .unwrap_or(false);
+                if !already_visible {
+                    match self.plugin_host.toggle_command_bar(&active_id) {
+                        Ok(visible) => {
+                            if let Some(session) = self.sessions.get_mut(&active_id) {
+                                session.bottom_bar_visible = visible;
+                            }
+                        }
+                        Err(err) => {
+                            self.notice_command_bar_error(err, cx);
+                            return true;
+                        }
+                    }
                 }
                 self.bottom_menu_open = false;
                 self.sync_command_rows(cx);
@@ -1202,8 +1237,16 @@ impl GuiApp {
             return;
         }
         if let Some(active_id) = self.active_session_id() {
-            if let Some(session) = self.sessions.get_mut(&active_id) {
-                session.bottom_bar_visible = false;
+            match self.plugin_host.toggle_command_bar(&active_id) {
+                Ok(visible) => {
+                    if let Some(session) = self.sessions.get_mut(&active_id) {
+                        session.bottom_bar_visible = visible;
+                    }
+                }
+                Err(err) => {
+                    self.notice_command_bar_error(err, cx);
+                    return;
+                }
             }
         }
         self.bottom_menu_open = false;
@@ -1672,46 +1715,58 @@ impl GuiApp {
     fn send_command(&mut self, force_all_splits: bool, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.command_draft(cx);
         self.quick_bar.draft = draft.clone();
-        let chip = self
-            .applied_chip
-            .as_deref()
-            .and_then(|id| self.quick_bar.chip(id).cloned());
-        let Some(decision) = decide_send(&draft, chip.as_ref()) else {
+        if draft.trim().is_empty() {
             return;
+        }
+        if !self.plugin_host.command_bar_enabled() {
+            self.notice_warning(t("notices.command_bar_plugin_disabled"), cx);
+            cx.notify();
+            return;
+        }
+        let active_id = self.active_session_id();
+        let mut args = BTreeMap::new();
+        args.insert("text".to_string(), draft.clone());
+        let request = PluginActionRequest {
+            session_id: active_id.clone(),
+            args,
+            payload: None,
         };
+        // The command-bar plugin owns validation/submission; the GUI Core
+        // client still delivers the bytes with its fixed `source=gui`.
+        let text = match self
+            .plugin_host
+            .dispatch_command_bar(COMMAND_BAR_ACTION_SUBMIT, &request)
+        {
+            Ok(outcome) => outcome
+                .data
+                .as_ref()
+                .and_then(|data| data.get("text"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| draft.clone()),
+            Err(err) => {
+                self.notice_command_bar_error(err, cx);
+                return;
+            }
+        };
+        if text.trim().is_empty() {
+            return;
+        }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_send"), cx);
             cx.notify();
             return;
         }
-        let Some(active_id) = self.active_session_id() else {
+        let Some(active_id) = active_id else {
             self.notice_warning(t("notices.no_active_session_open_profile"), cx);
             cx.notify();
             return;
         };
         let target = resolve_target(force_all_splits, self.quick_bar.target.as_ref());
-        let profile_id = self
-            .sessions
-            .get(&active_id)
-            .map(|s| s.info.profile_id.clone())
-            .or_else(|| self.profiles.selected.clone())
-            .unwrap_or_default();
         let sent_draft = draft.clone();
-        match decision {
-            SendDecision::QuickCommand { command_id } => {
-                let cmd_target = match target {
-                    Target::Active => Target::Session(active_id.clone()),
-                    other => other,
-                };
-                let rid = self.ipc.command_run(&profile_id, &command_id, BTreeMap::new(), cmd_target);
-                self.track(rid, Pending::CommandRun);
-            }
-            SendDecision::RawInput => {
-                let bytes = encode_command_input(&draft);
-                let rid = self.ipc.session_input(&active_id, target, &bytes);
-                self.track(rid, Pending::SessionInput { session_id: active_id });
-            }
-        }
+        let bytes = encode_command_input(&text);
+        let rid = self.ipc.session_input(&active_id, target, &bytes);
+        self.track(rid, Pending::SessionInput { session_id: active_id });
         self.command_history.record(&sent_draft);
         if let Some(input) = &self.command_input {
             input.update(cx, |state, cx| state.set_value("", window, cx));
@@ -1721,7 +1776,40 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Surface a command-bar plugin dispatch failure without crashing: a
+    /// disabled plugin degrades with an explicit notice, other failures keep
+    /// the stable plugin-action failure wording.
+    pub(super) fn notice_command_bar_error(&mut self, err: TargetError, cx: &mut Context<Self>) {
+        let text = if err.code == "plugin_disabled" {
+            t("notices.command_bar_plugin_disabled")
+        } else {
+            t_args(
+                "notices.command_bar_action_failed",
+                &[("message", err.message.clone())],
+            )
+        };
+        self.notice_error(text, cx);
+        cx.notify();
+    }
+
     pub(super) fn display_quick_chips(&self) -> Vec<dotterm_ui_kit::QuickChip> {
+        if let Some(commands) = self.plugin_host.quick_commands() {
+            return commands
+                .into_iter()
+                .map(|item| {
+                    let label = item.name.clone().unwrap_or_else(|| item.id.clone());
+                    let needs_args = item.command.contains("${");
+                    dotterm_ui_kit::QuickChip {
+                        id: item.id,
+                        label,
+                        template: item.command,
+                        needs_args,
+                        confirm: false,
+                        target: None,
+                    }
+                })
+                .collect();
+        }
         if !self.quick_bar.chips.is_empty() {
             return self.quick_bar.chips.clone();
         }
@@ -1757,16 +1845,11 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_save_quick"), cx);
+        if !self.plugin_host.command_bar_enabled() {
+            self.notice_warning(t("notices.command_bar_plugin_disabled"), cx);
             cx.notify();
             return;
         }
-        let Some(profile_id) = self.quick_profile_id() else {
-            self.notice_warning(t("notices.no_selected_profile"), cx);
-            cx.notify();
-            return;
-        };
         let draft = self.command_draft(cx);
         let name: String = if draft.trim().is_empty() {
             String::new()
@@ -1785,7 +1868,7 @@ impl GuiApp {
             window,
             cx,
             QuickCommandDialog {
-                profile_id,
+                profile_id: self.quick_profile_id().unwrap_or_default(),
                 edit_id: None,
                 name,
                 command: draft,
@@ -1801,17 +1884,12 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_save_quick"), cx);
+        if !self.plugin_host.command_bar_enabled() {
+            self.notice_warning(t("notices.command_bar_plugin_disabled"), cx);
             cx.notify();
             return;
         }
         let Some(chip) = self.display_quick_chips().into_iter().find(|c| c.id == chip_id) else {
-            return;
-        };
-        let Some(profile_id) = self.quick_profile_id() else {
-            self.notice_warning(t("notices.no_selected_profile"), cx);
-            cx.notify();
             return;
         };
         let edit_id = if chip.id.starts_with("builtin:") {
@@ -1823,7 +1901,7 @@ impl GuiApp {
             window,
             cx,
             QuickCommandDialog {
-                profile_id,
+                profile_id: self.quick_profile_id().unwrap_or_default(),
                 edit_id,
                 name: chip.label,
                 command: chip.template,
@@ -1883,15 +1961,33 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+        if !self.plugin_host.command_bar_enabled() {
+            let msg = t("notices.command_bar_plugin_disabled");
             if let Some(active) = self.quick_dialog.as_mut() {
-                active.error = Some(t("notices.core_offline_save_quick"));
+                active.error = Some(msg.clone());
             }
+            self.notice_warning(msg, cx);
             cx.notify();
             return;
         }
+        // Quick commands live in the command-bar plugin data directory
+        // (`quick_commands.json`), persisted via `save-quick-commands`.
+        let mut commands = self.plugin_host.quick_commands().unwrap_or_default();
         let command_id = match &dialog.edit_id {
-            Some(id) => id.clone(),
+            Some(id) => {
+                let Some(existing) = commands.iter_mut().find(|item| &item.id == id) else {
+                    let msg = t("notices.quick_not_editable");
+                    if let Some(active) = self.quick_dialog.as_mut() {
+                        active.error = Some(msg.clone());
+                    }
+                    self.notice_warning(msg, cx);
+                    cx.notify();
+                    return;
+                };
+                existing.name = Some(name);
+                existing.command = command;
+                id.clone()
+            }
             None => {
                 let from_name = command_id_from_draft_hint(&name);
                 let base_id = if from_name == "cmd" {
@@ -1899,17 +1995,20 @@ impl GuiApp {
                 } else {
                     from_name
                 };
-                let existing: HashSet<String> = self
-                    .profile_meta
-                    .get(&dialog.profile_id)
-                    .map(|m| m.quick_commands.iter().map(|c| c.id.clone()).collect())
-                    .unwrap_or_default();
+                let existing: HashSet<String> =
+                    commands.iter().map(|item| item.id.clone()).collect();
                 let mut command_id = base_id.clone();
                 let mut n = 2;
                 while existing.contains(&command_id) {
                     command_id = format!("{base_id}-{n}");
                     n += 1;
                 }
+                commands.push(dotterm_protocol::PluginQuickCommandItem {
+                    id: command_id.clone(),
+                    name: Some(name),
+                    command,
+                    description: None,
+                });
                 command_id
             }
         };
@@ -1917,17 +2016,37 @@ impl GuiApp {
             active.busy = true;
             active.error = None;
         }
-        let rid = self.ipc.profile_read(&dialog.profile_id);
-        self.track(
-            rid,
-            Pending::QuickCommandFetch {
-                profile_id: dialog.profile_id,
-                edit_id: dialog.edit_id,
-                command_id,
-                label: name,
-                command,
-            },
-        );
+        match self.plugin_host.save_quick_commands(&commands) {
+            Ok(()) => {
+                self.quick_dialog = None;
+                self.quick_bar.set_chips(Vec::new());
+                self.applied_chip = None;
+                self.pending_focus = Some(if self.bottom_bar_visible() {
+                    FocusTarget::Command
+                } else {
+                    FocusTarget::Terminal
+                });
+                self.notice_success(
+                    t_args(
+                        "notices.saved_quick_command",
+                        &[("command", command_id.to_string())],
+                    ),
+                    cx,
+                );
+            }
+            Err(err) => {
+                let msg = if err.code == "plugin_disabled" {
+                    t("notices.command_bar_plugin_disabled")
+                } else {
+                    t_args("notices.save_quick_failed", &[("message", err.message.clone())])
+                };
+                if let Some(active) = self.quick_dialog.as_mut() {
+                    active.busy = false;
+                    active.error = Some(msg.clone());
+                }
+                self.notice_error(msg, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -2038,6 +2157,7 @@ impl GuiApp {
     /// (follows the session when switching tabs). Also hidden in focus mode.
     pub(super) fn bottom_bar_visible(&self) -> bool {
         !self.focus_mode
+            && self.plugin_host.command_bar_enabled()
             && self
                 .active_session_id()
                 .and_then(|id| self.sessions.get(&id))
@@ -2143,18 +2263,34 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Toggle live session-log recording for a session.
+    /// Toggle live session-log recording for a session through the builtin
+    /// logging plugin action (executed by Core with the GUI connection's fixed
+    /// `source=gui`; the GUI never writes log files directly).
     pub(super) fn toggle_session_logging(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_logging"), cx);
+        if !self.plugin_host.logging_enabled() {
+            self.notice_warning(t("notices.logging_plugin_disabled"), cx);
+            cx.notify();
             return;
         }
-        let Some(session) = self.sessions.get(session_id) else {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_logging"), cx);
+            cx.notify();
             return;
-        };
-        let next = !session.info.recording;
-        let rid = self.ipc.session_logging(session_id, Some(next));
-        self.track(rid, Pending::SessionLogging { session_id: session_id.to_string() });
+        }
+        if !self.sessions.contains_key(session_id) {
+            return;
+        }
+        let rid = self.ipc.plugin_action(
+            LOGGING_PLUGIN_ID,
+            LOGGING_ACTION_TOGGLE_RECORDING,
+            Some(session_id.to_string()),
+        );
+        self.track(
+            rid,
+            Pending::LoggingToggle {
+                session_id: session_id.to_string(),
+            },
+        );
         cx.notify();
     }
 
@@ -2351,14 +2487,11 @@ impl GuiApp {
         if active.as_deref().is_some_and(|active| active != profile_id) {
             return;
         }
-        if let Some(meta) = self.profile_meta.get(profile_id).cloned() {
-            self.quick_bar.set_chips(meta.quick_commands);
-            self.applied_chip = None;
-        } else if profile_id != "global" {
-            // Meta not loaded yet: clear stale chips from the previous profile.
-            self.quick_bar.set_chips(Vec::new());
-            self.applied_chip = None;
-        }
+        // Quick commands are owned by the builtin command-bar plugin (plugin
+        // data file / manifest defaults); keep the legacy per-profile cache
+        // empty so the plugin data is always authoritative.
+        self.quick_bar.set_chips(Vec::new());
+        self.applied_chip = None;
     }
 
     fn push_recent(&mut self, profile_id: &str) {
@@ -2999,7 +3132,13 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        // Plain quick command: send immediately (like pressing its chip).
+        if !self.plugin_host.command_bar_enabled() {
+            self.notice_warning(t("notices.command_bar_plugin_disabled"), cx);
+            cx.notify();
+            return;
+        }
+        // Plain quick command: resolve via the plugin action, then send raw
+        // bytes through the GUI Core client (`source=gui`).
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_send"), cx);
             cx.notify();
@@ -3010,26 +3149,42 @@ impl GuiApp {
             cx.notify();
             return;
         };
-        let profile_id = self
-            .sessions
-            .get(&active_id)
-            .map(|s| s.info.profile_id.clone())
-            .or_else(|| self.profiles.selected.clone())
-            .unwrap_or_default();
-        let target = chip.target.unwrap_or(Target::Active);
+        let mut args = BTreeMap::new();
+        args.insert("id".to_string(), chip.id.clone());
+        args.insert("command".to_string(), chip.template.clone());
+        let request = PluginActionRequest {
+            session_id: Some(active_id.clone()),
+            args,
+            payload: None,
+        };
+        let command = match self
+            .plugin_host
+            .dispatch_command_bar(COMMAND_BAR_ACTION_RUN_QUICK_COMMAND, &request)
+        {
+            Ok(outcome) => outcome
+                .data
+                .as_ref()
+                .and_then(|data| data.get("command"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| chip.template.clone()),
+            Err(err) => {
+                self.notice_command_bar_error(err, cx);
+                return;
+            }
+        };
+        if command.trim().is_empty() {
+            return;
+        }
+        let target = chip.target.clone().unwrap_or(Target::Active);
         let cmd_target = match target {
             Target::Active => Target::Session(active_id.clone()),
             other => other,
         };
-        if is_builtin {
-            let bytes = encode_command_input(&chip.template);
-            let rid = self.ipc.session_input(&active_id, cmd_target, &bytes);
-            self.track(rid, Pending::SessionInput { session_id: active_id });
-        } else {
-            let rid = self.ipc.command_run(&profile_id, &chip.id, BTreeMap::new(), cmd_target);
-            self.track(rid, Pending::CommandRun);
-        }
-        self.command_history.record(&chip.template);
+        let bytes = encode_command_input(&command);
+        let rid = self.ipc.session_input(&active_id, cmd_target, &bytes);
+        self.track(rid, Pending::SessionInput { session_id: active_id });
+        self.command_history.record(&command);
         self.applied_chip = None;
         cx.notify();
     }
@@ -3292,13 +3447,41 @@ impl GuiApp {
         self.refresh_theme(cx);
     }
 
+    /// Request Core's authoritative plugin list (builtin + external statuses).
+    pub(super) fn request_plugin_list(&mut self) {
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.plugin_list();
+            self.track(rid, Pending::PluginList);
+        }
+    }
+
+    /// Apply Core `plugin.list` statuses and sync builtin GUI plugin
+    /// enablement so disabled plugins immediately hide their entries.
+    pub(super) fn apply_plugin_list(&mut self, plugins: Vec<dotterm_protocol::PluginStatus>) {
+        self.plugins = plugins;
+        let snapshot = self.plugins.clone();
+        self.plugin_host.sync_from_plugin_statuses(&snapshot);
+        if self.plugin_toolbar_items().is_empty() {
+            self.plugin_menu_open = false;
+        }
+        if !self.plugin_host.command_bar_enabled() {
+            self.bottom_menu_open = false;
+        }
+        if !self.plugin_host.logging_enabled() {
+            // Core stops live logging sinks when the logging plugin is
+            // disabled; mirror that so re-enabling starts from idle.
+            for session in self.sessions.values_mut() {
+                session.info.recording = false;
+            }
+        }
+    }
+
     fn bootstrap_requests(&mut self) {
         let rid = self.ipc.profile_list();
         self.track(rid, Pending::Profiles);
         let rid = self.ipc.session_list();
         self.track(rid, Pending::Sessions);
-        let rid = self.ipc.plugin_list();
-        self.track(rid, Pending::PluginList);
+        self.request_plugin_list();
         let rid = self.ipc.profile_watch();
         self.track(rid, Pending::Ignore);
         if self.global_doc.is_none() && !self.pending.values().any(|p| matches!(p, Pending::GlobalRead)) {
@@ -3410,23 +3593,54 @@ impl GuiApp {
             Response::McpStatus { .. } | Response::McpResult(_) => {}
             Response::DataPlane(_) => {}
             Response::PluginList { plugins } => {
-                self.plugins = plugins;
-                if self.plugin_toolbar_items().is_empty() {
-                    self.plugin_menu_open = false;
-                }
+                self.apply_plugin_list(plugins);
             }
-            Response::PluginAction(result) => {
-                if !result.ok {
-                    if let Some(message) = result.message {
-                        self.notice_error(message, cx);
+            Response::PluginAction(result) => match pending {
+                Pending::LoggingToggle { session_id } => {
+                    if result.ok {
+                        if let Some(recording) = result
+                            .data
+                            .as_ref()
+                            .and_then(|data| data.get("recording"))
+                            .and_then(|value| value.as_bool())
+                        {
+                            if let Some(session) = self.sessions.get_mut(&session_id) {
+                                session.info.recording = recording;
+                            }
+                        } else if let Some(session) = self.sessions.get_mut(&session_id) {
+                            // Older Core without action data: fall back to the
+                            // session list's next refresh (current flip).
+                            session.info.recording = !session.info.recording;
+                        }
                     } else {
+                        let message = result
+                            .message
+                            .unwrap_or_else(|| result.action_id.clone());
                         self.notice_error(
-                            t_args("notices.plugin_action_failed", &[("action", result.action_id)]),
+                            t_args(
+                                "notices.logging_failed_code",
+                                &[
+                                    ("code", "plugin_action_failed".to_string()),
+                                    ("message", message),
+                                ],
+                            ),
                             cx,
                         );
                     }
                 }
-            }
+                _ => {
+                    if !result.ok {
+                        if let Some(message) = result.message {
+                            self.notice_error(message, cx);
+                        } else {
+                            self.notice_error(
+                                t_args("notices.plugin_action_failed", &[("action", result.action_id)]),
+                                cx,
+                            );
+                        }
+                    }
+                }
+            },
             Response::PluginHello { .. }
             | Response::PluginStatus(_)
             | Response::SessionRead(_)
@@ -3449,11 +3663,33 @@ impl GuiApp {
             // Plugin list is optional (older Core without plugin capability) and
             // must never surface an error notice in the terminal UI.
             Pending::PluginList => {}
-            Pending::PluginAction { action_id, .. } => {
-                self.notice_error(
-                    t_args("notices.plugin_action_failed", &[("action", action_id)]),
-                    cx,
-                );
+            Pending::PluginAction { plugin_id, action_id } => {
+                if code == "plugin_disabled" {
+                    self.notice_error(
+                        t_args("notices.plugin_disabled", &[("plugin", plugin_id)]),
+                        cx,
+                    );
+                    self.request_plugin_list();
+                } else {
+                    self.notice_error(
+                        t_args("notices.plugin_action_failed", &[("action", action_id)]),
+                        cx,
+                    );
+                }
+            }
+            Pending::LoggingToggle { .. } => {
+                if code == "plugin_disabled" {
+                    self.notice_error(t("notices.logging_plugin_disabled"), cx);
+                    self.request_plugin_list();
+                } else {
+                    self.notice_error(
+                        t_args(
+                            "notices.logging_failed_code",
+                            &[("code", code.to_string()), ("message", message.to_string())],
+                        ),
+                        cx,
+                    );
+                }
             }
             // Shared-memory attach failed: stay on JSON deltas silently.
             Pending::DataPlaneAttach { .. } => {}
@@ -3503,6 +3739,9 @@ impl GuiApp {
                         cx,
                     );
                 }
+                // A failed save may have left the optimistic plugin toggle
+                // ahead of global.yaml; resync from Core's authoritative list.
+                self.request_plugin_list();
             }
             Pending::GlobalCreate { .. } => {
                 self.settings_save_in_flight = false;
@@ -3514,6 +3753,7 @@ impl GuiApp {
                     self.track(rid, Pending::GlobalRead);
                 }
                 self.notice_info(t("notices.global_builtin_readonly"), cx);
+                self.request_plugin_list();
             }
             Pending::SessionOpen { profile_id } => {
                 // The password dialog is waiting on this attempt: keep it open
@@ -3902,6 +4142,7 @@ impl GuiApp {
                 .theme
                 .clone()
                 .unwrap_or_else(|| "graphite-dark".to_string());
+            self.plugin_host.sync_from_global_yaml(&doc.content);
         }
         self.profile_meta.insert(doc_id.clone(), meta.clone());
         if let Some(summary) = self.profile_summaries.iter_mut().find(|p| p.id == doc_id) {
@@ -4149,9 +4390,11 @@ impl GuiApp {
                 let rid = self.ipc.profile_list();
                 self.track(rid, Pending::Profiles);
                 if id == "global" {
-                    // Hot-reload global display settings (e.g. logging.highlights).
+                    // Hot-reload global display settings (e.g. logging.highlights)
+                    // and plugin enablement (`plugins.entries.<id>.enabled`).
                     let rid = self.ipc.profile_read("global");
                     self.track(rid, Pending::GlobalRead);
+                    self.request_plugin_list();
                 }
                 let active_or_selected = self.active_profile_id().as_deref() == Some(id.as_str())
                     || self.profiles.selected.as_deref() == Some(id.as_str());

@@ -1210,6 +1210,20 @@ pub fn patch_terminal_scroll_on_input(yaml: &str, enabled: bool) -> String {
     )
 }
 
+/// Toggle one plugin's `plugins.entries.<id>.enabled` flag in `global.yaml`
+/// (comment-preserving; other entries/permissions are untouched).
+pub fn patch_plugin_enabled(yaml: &str, plugin_id: &str, enabled: bool) -> String {
+    let plugin_id = plugin_id.trim();
+    if plugin_id.is_empty() {
+        return yaml.to_string();
+    }
+    patch_yaml_path(
+        yaml,
+        &["plugins", "entries", plugin_id, "enabled"],
+        PatchValue::Bool(enabled),
+    )
+}
+
 /// Replace `keymap.bindings` with `bindings` while preserving comments and
 /// other keys (`keymap.preset`, other sections).
 pub fn patch_keymap_bindings(yaml: &str, bindings: &[(String, String)]) -> String {
@@ -2280,6 +2294,41 @@ logging:
         assert_eq!(parsed["mcp_server"]["transports"][0].as_str(), Some("stdio"));
         assert_eq!(parsed["mcp_server"]["http"]["bind"].as_str(), Some(DEFAULT_MCP_BIND));
         assert_eq!(parse_mcp_settings(&patched), data);
+    }
+
+    #[test]
+    fn patch_plugin_enabled_preserves_comments_and_other_entries() {
+        let base = "schema_version: 1\nid: global\nkind: global\n# keep global comment\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      # keep logging comment\n      enabled: true # keep inline\n      operations: [session.logging]\n    com.example.ext:\n      enabled: true\n      operations: []\n";
+        let disabled = patch_plugin_enabled(base, "com.dotterm.builtin.logging", false);
+        assert!(disabled.contains("# keep global comment"), "{disabled}");
+        assert!(disabled.contains("# keep logging comment"), "{disabled}");
+        assert!(disabled.contains("enabled: false # keep inline"), "{disabled}");
+        let parsed: Value = serde_yaml::from_str(&disabled).unwrap();
+        assert_eq!(
+            parsed["plugins"]["entries"]["com.dotterm.builtin.logging"]["enabled"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            parsed["plugins"]["entries"]["com.dotterm.builtin.logging"]["operations"][0].as_str(),
+            Some("session.logging")
+        );
+        assert_eq!(
+            parsed["plugins"]["entries"]["com.example.ext"]["enabled"].as_bool(),
+            Some(true)
+        );
+
+        // Missing section/entry is created without touching other content.
+        let created = patch_plugin_enabled(
+            "schema_version: 1\nid: global\n# trailing\n",
+            "com.dotterm.builtin.command-bar",
+            false,
+        );
+        assert!(created.contains("# trailing"), "{created}");
+        let parsed: Value = serde_yaml::from_str(&created).unwrap();
+        assert_eq!(
+            parsed["plugins"]["entries"]["com.dotterm.builtin.command-bar"]["enabled"].as_bool(),
+            Some(false)
+        );
     }
 
     #[test]

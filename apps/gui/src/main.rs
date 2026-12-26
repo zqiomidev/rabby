@@ -47,17 +47,23 @@ mod tests {
         assert!(!main_panel.contains("render_sidebar"));
         assert!(!main_panel.contains("render_editor"));
         assert!(!main_panel.contains("render_sidebar_menu"));
-        // Top bar: tabs + new default terminal + selector + bottom toggle +
-        // settings gear + window controls.
+        // Top bar: tabs + new default terminal + selector + title drag +
+        // settings gear + window controls (command-bar toggle lives in the
+        // bottom status bar).
         let topbar = include_str!("gpu_app/topbar.rs");
         for id in [
             "new-default-tab",
             "open-profile-picker",
             "open-global",
-            "toggle-bottom-bar",
         ] {
             assert!(topbar.contains(id), "missing top-bar action: {id}");
         }
+        assert!(
+            !topbar.contains("toggle-bottom-bar"),
+            "command-bar toggle must live in the status bar, not the top bar"
+        );
+        assert!(!topbar.contains("hide_command_bar"));
+        assert!(!topbar.contains("show_command_bar"));
         assert!(!topbar.contains("toggle-sidebar"));
         assert!(!topbar.contains("editor-tab"));
         assert!(topbar.contains("browsers"));
@@ -602,6 +608,127 @@ mod tests {
             "editor_open",
         ] {
             assert!(!keymap.contains(removed), "removed shortcut still in keymap: {removed}");
+        }
+    }
+
+    #[test]
+    fn builtin_gui_plugins_own_dock_and_status_segments_and_degrade_safely() {
+        let lib = include_str!("lib.rs");
+        let host = include_str!("plugin_host.rs");
+        let app = include_str!("gpu_app.rs");
+        let bottom = include_str!("gpu_app/bottom.rs");
+        let status_bar = include_str!("gpu_app/status_bar.rs");
+        let topbar = include_str!("gpu_app/topbar.rs");
+        let settings = include_str!("gpu_app/settings.rs");
+        let settings_view = include_str!("gpu_app/settings_view.rs");
+        let config = include_str!("settings_config.rs");
+        let dialogs = include_str!("gpu_app/connection_dialogs.rs");
+        let picker = include_str!("gpu_app/picker.rs");
+        let zh = include_str!("../locales/zh-CN.yaml");
+        let en = include_str!("../locales/en-US.yaml");
+
+        // GUI target builtin plugin host: command-bar + logging declarations.
+        assert!(lib.contains("pub mod plugin_host;"));
+        assert!(host.contains("impl GuiPlugin for CommandBarPlugin"));
+        assert!(host.contains("impl GuiPlugin for LoggingGuiPlugin"));
+        assert!(host.contains("GuiPluginRegistry"));
+        assert!(host.contains("COMMAND_BAR_ACTION_SUBMIT"));
+        assert!(host.contains("COMMAND_BAR_ACTION_RUN_QUICK_COMMAND"));
+        assert!(host.contains("COMMAND_BAR_ACTION_SAVE_QUICK_COMMANDS"));
+        assert!(host.contains("COMMAND_BAR_DATA_FILE"));
+        assert!(host.contains("quick_commands.json"));
+        assert!(host.contains("sync_from_plugin_statuses"));
+        assert!(host.contains("sync_from_global_yaml"));
+        assert!(host.contains("plugin_page_rows"));
+        assert!(host.contains("plugin_disabled"));
+
+        // App wiring: enablement sync, plugin-owned dock data, logging action,
+        // and explicit degraded notices when a builtin plugin is disabled.
+        assert!(app.contains("plugin_host: GuiPluginHost"));
+        assert!(app.contains("command_bar_enabled()"));
+        assert!(app.contains("command_bar_placeholder"));
+        assert!(app.contains("COMMAND_BAR_ACTION_SUBMIT"));
+        assert!(app.contains("COMMAND_BAR_ACTION_RUN_QUICK_COMMAND"));
+        assert!(app.contains("apply_plugin_list"));
+        assert!(app.contains("notices.command_bar_plugin_disabled"));
+        assert!(app.contains("notices.logging_plugin_disabled"));
+        assert!(app.contains("notices.plugin_disabled"));
+        assert!(app.contains("LOGGING_ACTION_TOGGLE_RECORDING"));
+        assert!(app.contains("plugin_host.save_quick_commands"));
+        assert!(app.contains("quick_not_editable"));
+        assert!(bottom.contains("plugin_host.toggle_command_bar"));
+        assert!(bottom.contains("notices.command_bar_plugin_disabled"));
+        assert!(bottom.contains("display_quick_chips"));
+
+        // Status-bar right action order is strictly plugin-more -> plugin
+        // segments (command-bar toggle then logging) -> reconnect (rightmost).
+        let more_at = status_bar
+            .find(".children(plugin_more)")
+            .expect("plugin_more in status bar");
+        let segments_at = status_bar
+            .find(".children(plugin_segments)")
+            .expect("plugin_segments in status bar");
+        let reconnect_at = status_bar
+            .find(".child(reconnect)")
+            .expect("reconnect in status bar");
+        assert!(
+            more_at < segments_at && segments_at < reconnect_at,
+            "status bar action segment order"
+        );
+        assert!(status_bar.contains("plugin_host.status_bar()"));
+        assert!(status_bar.contains("status-dock-toggle"));
+        assert!(status_bar.contains("status-recording"));
+        assert!(status_bar.contains("status-reconnect"));
+        assert!(status_bar.contains("COMMAND_BAR_PLUGIN_ID"));
+        assert!(status_bar.contains("LOGGING_PLUGIN_ID"));
+        assert!(status_bar.contains("topbar.hide_command_bar"));
+        assert!(status_bar.contains("topbar.show_command_bar"));
+        assert!(!topbar.contains("toggle-bottom-bar"));
+
+        // Settings → Plugins renders Core plugin.list rows (builtins + external)
+        // with a comment-preserving enable toggle via the settings save queue.
+        assert!(settings_view.contains("plugin_page_rows"));
+        assert!(settings_view.contains("settings-plugin-toggle-"));
+        assert!(settings_view.contains("set_plugin_enabled"));
+        assert!(settings_view.contains("plugin_contributions_summary"));
+        assert!(settings_view.contains("settings.plugins.contributions"));
+        assert!(settings_view.contains("settings.plugins.diagnostic"));
+        assert!(settings.contains("set_plugin_enabled"));
+        assert!(settings.contains("patch_plugin_enabled"));
+        assert!(config.contains("pub fn patch_plugin_enabled"));
+
+        // Picker, password and baud dialogs share the top-centered Tabby
+        // floating-card style (no dark scrim).
+        for source in [picker, dialogs] {
+            assert!(source.contains("top(px(TOP_BAR_HEIGHT))"));
+            assert!(source.contains("bg(p.bg_elevated)"));
+            assert!(source.contains("border_color(p.border_default)"));
+            assert!(source.contains("shadow_md()"));
+            assert!(source.contains("rounded(px(4.))"));
+        }
+        assert!(!picker.contains("rgba("));
+        assert!(!dialogs.contains("rgba("));
+        assert!(!dialogs.contains("0x00000059"));
+        assert!(dialogs.contains("password-dialog"));
+        assert!(dialogs.contains("baud-dialog"));
+        assert!(dialogs.contains("default_baud_index"));
+
+        // Locale keys for plugin controls/degrades exist in both locales.
+        for text in [zh, en] {
+            for key in [
+                "plugin_disabled:",
+                "command_bar_plugin_disabled:",
+                "logging_plugin_disabled:",
+                "command_bar_action_failed:",
+                "kind:",
+                "targets:",
+                "contributions:",
+                "contrib:",
+                "diagnostic:",
+                "last_error:",
+            ] {
+                assert!(text.contains(key), "missing locale key {key}");
+            }
         }
     }
 

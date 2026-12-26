@@ -1241,7 +1241,7 @@ impl GuiApp {
     }
 
     // ------------------------------------------------------------------
-    // Plugins / Vault / Config sync / Shell / SSH placeholders
+    // Plugins
     // ------------------------------------------------------------------
 
     fn render_settings_plugins(
@@ -1250,7 +1250,7 @@ impl GuiApp {
         _density: UiDensity,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let plugins = self.plugins.clone();
+        let plugins = self.plugin_host.plugin_page_rows(&self.plugins);
         let folder_button = secondary_button(
             p,
             "settings-plugins-folder",
@@ -1278,70 +1278,187 @@ impl GuiApp {
         } else {
             let mut rows: Vec<AnyElement> = Vec::new();
             for plugin in &plugins {
-                let state_label = if !plugin.valid {
+                let plugin_id = plugin.id.clone();
+                let toggle_id = plugin_id.clone();
+                let enabled = plugin.enabled;
+                let valid = plugin.valid;
+                let state_label = if !valid {
                     t("settings.plugins.state.invalid")
-                } else if plugin.enabled {
+                } else if enabled {
                     t("settings.plugins.state.enabled")
                 } else {
                     t("settings.plugins.state.disabled")
                 };
-                let state_color = if !plugin.valid {
+                let state_color = if !valid {
                     p.danger
-                } else if plugin.enabled {
+                } else if enabled {
                     p.success
                 } else {
                     p.text_muted
                 };
-                let row = div()
+                let kind_label = if plugin.kind == dotterm_protocol::PluginKind::Builtin {
+                    t("settings.plugins.kind.builtin")
+                } else {
+                    t("settings.plugins.kind.external")
+                };
+                let targets: Vec<&str> =
+                    plugin.targets.iter().map(|target| target.as_str()).collect();
+                let targets_line = if targets.is_empty() {
+                    String::new()
+                } else {
+                    t_args(
+                        "settings.plugins.targets",
+                        &[("targets", targets.join(", "))],
+                    )
+                };
+                let contrib_summary = {
+                    let contributions = if plugin.kind == dotterm_protocol::PluginKind::Builtin
+                        && plugin.contributions.command_bar.is_none()
+                        && plugin.contributions.status_bar.is_empty()
+                        && plugin.contributions.toolbar.is_empty()
+                        && plugin.contributions.actions.is_empty()
+                        && plugin.contributions.cli_commands.is_empty()
+                        && plugin.contributions.quick_commands.is_empty()
+                    {
+                        // Disabled builtin rows carry empty contributions from
+                        // Core; show what the embedded manifest declares.
+                        dotterm_builtin_plugins::manifest_for(&plugin.id)
+                            .map(|manifest| manifest.wire_contributions())
+                            .unwrap_or_default()
+                    } else {
+                        plugin.contributions.clone()
+                    };
+                    plugin_contributions_summary(&contributions)
+                };
+                let contrib_line = if contrib_summary.is_empty() {
+                    t_args("settings.plugins.contributions", &[("summary", t("settings.plugins.contrib.none"))])
+                } else {
+                    t_args(
+                        "settings.plugins.contributions",
+                        &[("summary", contrib_summary.join(", "))],
+                    )
+                };
+                let diagnostics: Vec<(String, bool)> = plugin
+                    .diagnostics
+                    .iter()
+                    .filter(|diag| diag.severity == "error" || diag.severity == "warning")
+                    .map(|diag| {
+                        let severity = if diag.severity == "error" {
+                            t("settings.plugins.diagnostic.error")
+                        } else {
+                            t("settings.plugins.diagnostic.warning")
+                        };
+                        (
+                            format!("{severity}  {}: {}", diag.code, diag.message),
+                            diag.severity == "error",
+                        )
+                    })
+                    .collect();
+                let toggle = toggle_switch(
+                    SharedString::from(format!("settings-plugin-toggle-{}", plugin_id)),
+                    p,
+                    enabled,
+                    cx,
+                    move |this, cx| this.set_plugin_enabled(&toggle_id, !enabled, cx),
+                );
+
+                let mut info = div()
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .w_full()
-                    .min_h(px(52.))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(6.))
-                    .bg(p.bg_surface)
-                    .border_1()
-                    .border_color(p.border_subtle)
-                    .child(icon("puzzle", 18.0, p.text_secondary))
+                    .flex_col()
+                    .gap(px(3.))
+                    .flex_1()
+                    .min_w(px(0.))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .flex_1()
-                            .min_w(px(0.))
+                            .items_center()
+                            .gap(px(8.))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .text_color(p.text_primary)
-                                            .child(SharedString::from(plugin.name.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(p.text_muted)
-                                            .child(SharedString::from(plugin.version.clone())),
-                                    ),
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text_primary)
+                                    .child(SharedString::from(plugin.name.clone())),
                             )
-                            .children(plugin.description.clone().map(|desc| {
+                            .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(p.text_muted)
-                                    .child(SharedString::from(desc))
-                            })),
+                                    .child(SharedString::from(plugin.version.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(p.text_secondary)
+                                    .child(SharedString::from(kind_label)),
+                            ),
                     )
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(state_color)
-                            .child(SharedString::from(state_label)),
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(targets_line)),
+                    )
+                    .children(plugin.description.clone().map(|desc| {
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(desc))
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.text_secondary)
+                            .child(SharedString::from(contrib_line)),
+                    );
+                for (message, is_error) in diagnostics {
+                    info = info.child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(if is_error { p.danger } else { p.warning })
+                            .child(SharedString::from(message)),
+                    );
+                }
+                if let Some(error) = plugin.last_error.clone() {
+                    info = info.child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.danger)
+                            .child(SharedString::from(t_args(
+                                "settings.plugins.last_error",
+                                &[("message", error)],
+                            ))),
+                    );
+                }
+
+                let row = div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .w_full()
+                    .min_h(px(64.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(p.bg_surface)
+                    .border_1()
+                    .border_color(p.border_subtle)
+                    .child(icon("puzzle", 18.0, p.text_secondary))
+                    .child(info)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(px(6.))
+                            .flex_shrink_0()
+                            .child(toggle)
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(state_color)
+                                    .child(SharedString::from(state_label)),
+                            ),
                     );
                 rows.push(row.into_any_element());
             }
@@ -1885,6 +2002,59 @@ impl GuiApp {
 // ---------------------------------------------------------------------------
 // Shared widget helpers
 // ---------------------------------------------------------------------------
+
+fn plugin_contributions_summary(
+    contributions: &dotterm_protocol::PluginContributions,
+) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if contributions.command_bar.is_some() {
+        parts.push(t("settings.plugins.contrib.command_bar"));
+    }
+    if contributions.command_bar.as_ref().is_some_and(|cb| !cb.quick_commands.is_empty()) {
+        let count = contributions
+            .command_bar
+            .as_ref()
+            .map(|cb| cb.quick_commands.len())
+            .unwrap_or(0);
+        parts.push(format!("{} {}", t("settings.plugins.contrib.quick_commands"), count));
+    }
+    if !contributions.status_bar.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            t("settings.plugins.contrib.status_bar"),
+            contributions.status_bar.len()
+        ));
+    }
+    if !contributions.toolbar.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            t("settings.plugins.contrib.toolbar"),
+            contributions.toolbar.len()
+        ));
+    }
+    if !contributions.actions.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            t("settings.plugins.contrib.actions"),
+            contributions.actions.len()
+        ));
+    }
+    if !contributions.cli_commands.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            t("settings.plugins.contrib.cli_commands"),
+            contributions.cli_commands.len()
+        ));
+    }
+    if contributions.command_bar.is_none() && !contributions.quick_commands.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            t("settings.plugins.contrib.quick_commands"),
+            contributions.quick_commands.len()
+        ));
+    }
+    parts
+}
 
 fn page_title(text: &str, p: &Palette) -> Div {
     div()

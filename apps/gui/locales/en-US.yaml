@@ -124,7 +124,11 @@ main:
   state_message: "Session state: %{state}"
 
 notices:
-  plugin_action_failed: "Plugin action failed: {action}"
+  plugin_action_failed: "Plugin action failed: %{action}"
+  plugin_disabled: "Plugin is disabled: %{plugin}"
+  command_bar_action_failed: "Command bar action failed: %{message}"
+  command_bar_plugin_disabled: "Command bar plugin is disabled: enable it in global.yaml plugins.entries"
+  logging_plugin_disabled: "Session logging plugin is disabled: enable it in global.yaml plugins.entries"
   open_folder_failed: "Failed to open folder: %{message}"
   open_file_failed: "Failed to open file: %{message}"
   core_offline_reconnect: "Core offline: cannot reconnect"
@@ -521,12 +525,29 @@ settings:
   plugins:
     folder: "Plugins folder"
     empty_title: "No plugins discovered"
-    empty_desc: "Plugins run as external processes; enablement and permissions live in global.yaml plugins.entries."
+    empty_desc: "No plugins discovered. Built-in plugins are available by default; external plugins live in the plugins folder."
     state:
       enabled: "Enabled"
       disabled: "Disabled"
       invalid: "Invalid"
-    note: "Plugins run as external processes; edit global.yaml plugins.entries (or use the CLI) to enable and authorize them."
+    kind:
+      builtin: "Built-in"
+      external: "External"
+    targets: "Targets: %{targets}"
+    contributions: "Contributions: %{summary}"
+    contrib:
+      command_bar: "Command bar"
+      quick_commands: "Quick commands"
+      status_bar: "Status bar"
+      toolbar: "Toolbar"
+      actions: "Actions"
+      cli_commands: "CLI commands"
+      none: "None"
+    diagnostic:
+      error: "Error"
+      warning: "Warning"
+    last_error: "Last error: %{message}"
+    note: "Built-in plugins are enabled by default and external plugins run as isolated processes; enablement and permissions live in global.yaml plugins.entries."
   vault:
     title: "Uses the system keychain"
     desc: "Passwords, passphrases and tokens are stored in the OS keychain and only secret:// references are written to config; the UI never reads or displays secret values. Use the CLI to manage secrets."

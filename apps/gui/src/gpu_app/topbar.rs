@@ -1,9 +1,8 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
-//! overflow, Profile selector button, bottom-bar toggle, settings gear (opens
-//! the built-in settings surface) and custom Windows caption buttons. Acts as
-//! the window title bar.
-//! Per-session actions (reconnect / log recording) live in the tmux-style
-//! segmented status bar at the bottom of the main column.
+//! overflow, 配置 selector button, settings gear (opens the built-in settings
+//! surface) and custom Windows caption buttons. Acts as the window title bar.
+//! Per-session actions (command-bar toggle / reconnect / log recording) live
+//! in the tmux-style segmented status bar at the bottom of the main column.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, Context, Div, InteractiveElement as _,
@@ -95,7 +94,7 @@ impl GuiApp {
             0.0
         };
         let left_actions = TOP_ACTION_WIDTH * 2.0;
-        let right_actions = TOP_ACTION_WIDTH + GEAR_ACTION_WIDTH + windows_controls;
+        let right_actions = GEAR_ACTION_WIDTH + windows_controls;
         let settings_tab_width = if self.settings_ui.open {
             layout::TAB_WIDTH as f32
         } else {
@@ -395,7 +394,6 @@ impl GuiApp {
             None
         };
 
-        let bottom_visible = self.bottom_bar_visible();
         let new_terminal_tip = self
             .resolve_default_profile()
             .map(|id| {
@@ -447,19 +445,9 @@ impl GuiApp {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            .child(
-                tab_action_button(
-                    "toggle-bottom-bar",
-                    "panel-bottom",
-                    &p,
-                    if bottom_visible { t("topbar.hide_command_bar") } else { t("topbar.show_command_bar") },
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    this.toggle_bottom_bar(window, cx);
-                })),
-            )
             // Settings gear sits next to the window controls and opens the
-            // built-in settings UI.
+            // built-in settings UI. The command-bar toggle lives in the
+            // bottom status-bar action segment instead of the top bar.
             .child(
                 action_button(
                     "open-global",
