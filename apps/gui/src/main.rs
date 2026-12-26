@@ -720,6 +720,10 @@ mod tests {
         assert!(settings_view.contains("settings.plugins.diagnostic.warning"));
         assert!(settings_view.contains("settings.plugins.last_error"));
         assert!(settings_view.contains("settings.plugins.wasm.title"));
+        assert!(settings_view.contains("settings.plugins.wasm.memory_desc"));
+        assert!(settings_view.contains("settings.plugins.wasm.fuel_desc"));
+        assert!(settings_view.contains("settings.plugins.wasm.timeout_desc"));
+        assert!(settings_view.contains("settings.plugins.installed"));
         assert!(settings_view.contains("SettingsField::WasmDefaultMemory"));
         assert!(settings_view.contains("SettingsField::WasmDefaultFuel"));
         assert!(settings_view.contains("SettingsField::WasmDefaultTimeout"));
@@ -762,8 +766,12 @@ mod tests {
                 "plugin_disabled:",
                 "wasm:",
                 "memory:",
+                "memory_desc:",
                 "fuel:",
+                "fuel_desc:",
                 "timeout:",
+                "timeout_desc:",
+                "installed:",
                 "kind:",
                 "diagnostic:",
                 "last_error:",

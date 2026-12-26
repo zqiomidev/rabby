@@ -519,11 +519,15 @@ settings:
       invalid_number: "Not a valid number: %{detail}"
   plugins:
     folder: "Plugins folder"
+    installed: "Installed plugins"
     wasm:
       title: "WASM resource limits"
       memory: "Default memory cap (MiB)"
+      memory_desc: "Maximum linear memory a WASM plugin may use (1–64 MiB)"
       fuel: "Default CPU budget (Fuel)"
+      fuel_desc: "Wasmtime fuel (CPU budget) per WASM action call (1000–10000000000)"
       timeout: "Default execution timeout (ms)"
+      timeout_desc: "Wall-clock timeout per WASM action call (100–60000 ms)"
       error:
         memory: "Memory cap must be between 1 and 64 MiB"
         fuel: "CPU budget must be between 1000 and 10000000000"

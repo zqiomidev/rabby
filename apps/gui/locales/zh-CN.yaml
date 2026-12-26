@@ -519,11 +519,15 @@ settings:
       invalid_number: "不是有效数字：%{detail}"
   plugins:
     folder: "插件目录"
+    installed: "已安装的插件"
     wasm:
       title: "WASM 资源限制"
       memory: "默认内存上限（MiB）"
+      memory_desc: "单个 WASM 插件可使用的最大线性内存，范围 1–64 MiB"
       fuel: "默认 CPU 配额（Fuel）"
+      fuel_desc: "单次 WASM 动作可消耗的 Wasmtime fuel（CPU 预算），范围 1000–10000000000"
       timeout: "默认执行超时（毫秒）"
+      timeout_desc: "单次 WASM 动作的最长执行时间，范围 100–60000 毫秒"
       error:
         memory: "内存上限需在 1–64 MiB 之间"
         fuel: "CPU 配额需在 1000–10000000000 之间"

@@ -1533,6 +1533,7 @@ impl GuiApp {
         let timeout_input = self.settings_input(SettingsField::WasmDefaultTimeout);
         let timeout_error = self.settings_field_error("wasm_timeout");
         let memory_row = FormRow::new(t("settings.plugins.wasm.memory"))
+            .description(t("settings.plugins.wasm.memory_desc"))
             .width(NUMERIC_CONTROL_WIDTH)
             .control(text_input_control(
                 p,
@@ -1542,6 +1543,7 @@ impl GuiApp {
             ))
             .render(p);
         let fuel_row = FormRow::new(t("settings.plugins.wasm.fuel"))
+            .description(t("settings.plugins.wasm.fuel_desc"))
             .width(NUMERIC_CONTROL_WIDTH)
             .control(text_input_control(
                 p,
@@ -1551,6 +1553,7 @@ impl GuiApp {
             ))
             .render(p);
         let timeout_row = FormRow::new(t("settings.plugins.wasm.timeout"))
+            .description(t("settings.plugins.wasm.timeout_desc"))
             .width(NUMERIC_CONTROL_WIDTH)
             .control(text_input_control(
                 p,
@@ -1563,36 +1566,24 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .child(
-                div()
-                    .mb(gpui::rems(4.0 / 13.0))
-                    .text_size(gpui::rems(16.0 / 13.0))
-                    .line_height(gpui::rems(22.0 / 13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("settings.plugins.wasm.title"))),
-            )
+            .child(section_title(&t("settings.plugins.wasm.title"), p))
             .child(memory_row)
             .child(fuel_row)
             .child(timeout_row);
+        let installed_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(section_title(&t("settings.plugins.installed"), p))
+            .child(plugin_rows);
 
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(header)
-            .child(
-                div()
-                    .w_full()
-                    .mt(gpui::rems(12.0 / 13.0))
-                    .child(plugin_rows),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .mt(gpui::rems(24.0 / 13.0))
-                    .child(wasm_section),
-            )
+            .child(wasm_section)
+            .child(installed_section)
             .into_any_element()
     }
 
