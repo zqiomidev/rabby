@@ -2030,7 +2030,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "clap",
  "dotterm-core-client",
  "dotterm-ipc",
  "dotterm-profile",
@@ -2046,7 +2045,6 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

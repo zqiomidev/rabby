@@ -24,8 +24,8 @@ GUI_ARTIFACT_DIR="${GUI_ARTIFACT_DIR:-$ROOT/target/gui-e2e}"
 export BIN_DIR
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  echo "== build (core, cli, mcp-server, gui) =="
-  cargo build -p dotterm-core -p dotterm-cli -p dotterm-mcp-server || exit 2
+  echo "== build (core, cli, gui) =="
+  cargo build -p dotterm-core -p dotterm-cli || exit 2
   if [ "$IS_WINDOWS" = "1" ]; then
     cargo build -p dotterm-gui || exit 2
   fi

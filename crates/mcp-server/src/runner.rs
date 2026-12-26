@@ -271,7 +271,7 @@ pub async fn start_http_listener(
 }
 
 /// Serve MCP over Streamable HTTP with mandatory bearer authentication and
-/// full access/limit controls (external `mcp-server --transport http`).
+/// full access/limit controls (used by Core embedded Streamable HTTP).
 pub async fn run_http(options: ServerOptions) -> Result<(), ClientError> {
     // 1. Open the optional default Profile first (core_unavailable surfaces here).
     let ctx = prepare_context(&options, TransportMode::Http).await?;

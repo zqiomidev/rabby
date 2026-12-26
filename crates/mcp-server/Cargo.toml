@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "MCP Server exposing dotterm Core terminal operations to external Agents (stdio + Streamable HTTP)"
+description = "MCP Server library shared by Core embedded Streamable HTTP and CLI stdio entry points"
 
 [dependencies]
 dotterm-core-client = { path = "../../crates/core-client" }
@@ -19,10 +19,8 @@ serde_json.workspace = true
 schemars.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
-clap.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 rmcp = { version = "3.17", default-features = false, features = [
     "base64",
     "macros",
@@ -47,7 +45,3 @@ rmcp = { version = "3.17", default-features = false, features = [
 ] }
 tokio = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
-
-[[bin]]
-name = "dotterm-mcp-server"
-path = "src/main.rs"

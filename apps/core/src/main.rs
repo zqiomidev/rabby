@@ -98,7 +98,7 @@ struct Args {
     data_plane: DataPlaneArg,
     /// Temporarily suppress auto-starting the embedded MCP Streamable HTTP
     /// listener even when `global.mcp_server.http.auto_start: true` (also
-    /// DOTTERM_NO_MCP_AUTOSTART=1). External `mcp-server --transport http` is
+    /// DOTTERM_NO_MCP_AUTOSTART=1). HTTP is served only by this embedded listener;
     /// unaffected.
     #[arg(long = "no-mcp-autostart")]
     no_mcp_autostart: bool,

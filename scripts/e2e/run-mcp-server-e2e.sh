@@ -4,7 +4,7 @@
 # Runs on Windows Git Bash (MINGW/MSYS) and Unix-like systems:
 #   scripts/e2e/run-mcp-server-e2e.sh
 #
-# Builds `core`, `mcp-server` and `cli`, starts an isolated Core daemon (temp
+# Builds `core` and `cli`, starts an isolated Core daemon (temp
 # --profile-dir + unique --socket), writes the `local-mcp` Profile fixture and a
 # writable `global` Profile, then runs the mcp-server integration tests against
 # it. The tests speak real MCP (initialize -> tools/list -> tools/call) over
@@ -15,8 +15,11 @@
 #   - --profile default session and --close-on-exit
 #   - core_unavailable without spawning Core (mcp-server and `cli mcp`)
 #
+# The shared MCP Server library lives in `crates/mcp-server`; tests drive stdio through
+# `dotterm mcp` and embedded Streamable HTTP through Core (no standalone mcp-server exe).
+#
 # Env:
-#   SKIP_BUILD=1  skip `cargo build -p dotterm-core -p dotterm-mcp-server -p dotterm-cli`
+#   SKIP_BUILD=1  skip `cargo build -p dotterm-core -p dotterm-cli`
 #   KEEP_TMP=1    keep the temp directory (Core log + Profile fixtures)
 #   BIN_DIR=...   override the binary directory (default: target/debug)
 
@@ -48,8 +51,8 @@ case "$(uname -s)" in
 esac
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  echo "Building core, mcp-server and cli..."
-  (cd "$ROOT" && cargo build -p dotterm-core -p dotterm-mcp-server -p dotterm-cli) || {
+  echo "Building core and cli..."
+  (cd "$ROOT" && cargo build -p dotterm-core -p dotterm-cli) || {
     echo "cargo build failed" >&2
     exit 2
   }
@@ -57,11 +60,10 @@ fi
 
 if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
 CORE="$BIN_DIR/dotterm-core$EXE"
-MCP="$BIN_DIR/dotterm-mcp-server$EXE"
 CLI="$BIN_DIR/dotterm$EXE"
-for bin in "$CORE" "$MCP" "$CLI"; do
+for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-mcp-server -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
     exit 2
   fi
 done
@@ -158,7 +160,7 @@ if [ "$READY" != "1" ]; then
 fi
 echo "Core ready (pid $CORE_PID)"
 
-echo "Running MCP Server e2e tests (stdio + raw JSON-RPC + HTTP auth + permissions + cli mcp)..."
+echo "Running MCP Server e2e tests (dotterm mcp stdio + raw JSON-RPC + embedded Core HTTP + permissions + cli mcp)..."
 (cd "$ROOT" && \
   PT_E2E_SOCKET="$SOCKET" PT_E2E_PROFILE_ID="local-mcp" PT_E2E_REQUIRE_CORE=1 \
   PT_CORE_BIN="$CORE" PT_CLI_BIN="$CLI_NATIVE" \

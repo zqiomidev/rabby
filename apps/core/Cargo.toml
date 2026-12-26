@@ -22,7 +22,7 @@ dotterm-adapter-serial = { path = "../../crates/adapter-serial" }
 dotterm-adapter-telnet = { path = "../../crates/adapter-telnet" }
 dotterm-adapter-wsl = { path = "../../crates/adapter-wsl" }
 dotterm-logging = { path = "../../crates/logging" }
-dotterm-mcp-server = { path = "../mcp-server" }
+dotterm-mcp-server = { workspace = true }
 tokio.workspace = true
 clap.workspace = true
 anyhow.workspace = true

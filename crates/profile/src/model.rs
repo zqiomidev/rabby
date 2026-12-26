@@ -703,7 +703,7 @@ pub struct McpHttpConfig {
     #[serde(default)]
     pub auth: Option<McpHttpAuthConfig>,
     /// Start the Streamable HTTP listener inside Core automatically when Core
-    /// starts (default false; external `mcp-server --transport http` is
+    /// starts (default false; Core embedded HTTP is the only HTTP listener;
     /// unaffected).
     #[serde(default)]
     pub auto_start: bool,

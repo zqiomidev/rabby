@@ -1,6 +1,6 @@
 //! Core RPC routing: system.*, profile.*, session.* and command.run.
 //!
-//! Terminal exposes an MCP **Server** (`apps/mcp-server`) that proxies Core
+//! Terminal exposes an MCP **Server** (`crates/mcp-server` library) that proxies Core
 //! RPCs; the legacy in-Core MCP Client runtime was removed, so the old
 //! `mcp.invoke` / `mcp.status` protocol methods answer `unsupported_capability`.
 //! Core optionally runs the embedded Streamable HTTP MCP listener in-process
@@ -1281,10 +1281,10 @@ impl CoreState {
             }
             // Legacy MCP Client DTOs stay deserializable for compatibility, but
             // Core no longer runs an MCP Client runtime (docs/08: the product
-            // exposes an MCP Server via `apps/mcp-server`).
+            // exposes an MCP Server via Core embedded HTTP and `dotterm mcp`).
             Request::McpInvoke { .. } | Request::McpStatus => error(
                 "unsupported_capability",
-                "MCP Client removed; terminal exposes MCP Server via apps/mcp-server",
+                "MCP Client removed; terminal exposes MCP Server via Core embedded HTTP and dotterm mcp",
             ),
             Request::McpHttpStatus => Response::McpStatus {
                 servers: vec![self.mcp_http.status()],
@@ -2255,7 +2255,7 @@ mod tests {
         let (_dir, state) = core_state(&[]);
         let (code, message) = expect_error(call(&state, Request::McpStatus).await);
         assert_eq!(code, "unsupported_capability");
-        assert!(message.contains("apps/mcp-server"), "unexpected message: {message}");
+        assert!(message.contains("dotterm mcp"), "unexpected message: {message}");
         let (code, _) = expect_error(
             call(
                 &state,

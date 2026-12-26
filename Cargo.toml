@@ -11,10 +11,9 @@ members = [
     "crates/*",
     "apps/core",
     "apps/cli",
-    "apps/mcp-server",
     "apps/gui",
 ]
-default-members = ["crates/*", "apps/core", "apps/cli", "apps/mcp-server"]
+default-members = ["crates/*", "apps/core", "apps/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -52,6 +51,7 @@ dotterm-ui-kit = { path = "crates/ui-kit" }
 dotterm-adapter-pty = { path = "crates/adapter-pty" }
 dotterm-adapter-ssh = { path = "crates/adapter-ssh" }
 dotterm-plugin = { path = "crates/plugin" }
+dotterm-mcp-server = { path = "crates/mcp-server" }
 
 # 序列化与配置
 serde = { version = "1", features = ["derive"] }

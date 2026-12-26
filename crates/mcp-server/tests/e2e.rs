@@ -42,7 +42,6 @@ use tempfile::TempDir;
 use tokio::io::AsyncBufReadExt;
 
 const PROFILE_ID: &str = "local-mcp";
-const MCP_BIN: &str = env!("CARGO_BIN_EXE_dotterm-mcp-server");
 
 /// Default writable `global` Profile used by tests (no `mcp_server` section:
 /// allow-all tools, stdio only).
@@ -72,7 +71,7 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
-        .expect("apps/mcp-server lives two levels below the workspace root")
+        .expect("crates/mcp-server lives two levels below the workspace root")
         .to_path_buf()
 }
 
@@ -154,6 +153,25 @@ fn locate_cli_binary() -> Option<PathBuf> {
     locate_binary("dotterm")
 }
 
+/// Build a stdio MCP Server command from the CLI (`dotterm mcp`), which
+/// embeds the shared MCP Server library. Tests skip when the CLI binary has not
+/// been built yet (the e2e script always builds it and sets PT_CLI_BIN/BIN_DIR).
+fn mcp_stdio_command(socket: &str) -> Result<tokio::process::Command> {
+    let cli = locate_cli_binary()
+        .context("dotterm CLI binary not found (run: cargo build -p dotterm-cli)")?;
+    let mut command = tokio::process::Command::new(cli);
+    command.arg("--socket").arg(socket).arg("mcp");
+    Ok(command)
+}
+
+fn skip_without_cli(test_name: &str) -> bool {
+    if locate_cli_binary().is_some() {
+        return false;
+    }
+    eprintln!("skipping {test_name}: dotterm CLI binary not found (run: cargo build -p dotterm-cli)");
+    true
+}
+
 fn unique_socket(tag: &str) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -191,6 +209,10 @@ fn core_ready(socket: &str) -> bool {
 }
 
 async fn setup_core() -> Result<Option<CoreGuard>> {
+    if locate_cli_binary().is_none() && env::var("PT_E2E_REQUIRE_CORE").as_deref() != Ok("1") {
+        eprintln!("skipping Core-dependent MCP e2e test: dotterm CLI binary not found (run cargo build -p dotterm-cli)");
+        return Ok(None);
+    }
     if let Ok(socket) = env::var("PT_E2E_SOCKET") {
         if !socket.is_empty() {
             let profile_id =
@@ -365,8 +387,7 @@ async fn connect_stdio_with(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<RunningService<RoleClient, ()>> {
-    let mut command = tokio::process::Command::new(MCP_BIN);
-    command.arg("--socket").arg(socket);
+    let mut command = mcp_stdio_command(socket)?;
     for arg in args {
         command.arg(arg);
     }
@@ -375,7 +396,7 @@ async fn connect_stdio_with(
         command.env(key, value);
     }
     let transport = TokioChildProcess::new(command)
-        .context("failed to spawn mcp-server stdio child")?;
+        .context("failed to spawn dotterm mcp stdio child")?;
     let client = tokio::time::timeout(Duration::from_secs(20), ().serve(transport))
         .await
         .context("timed out waiting for MCP initialize handshake")?
@@ -1198,12 +1219,13 @@ async fn stdio_e2e_background_mode_never_changes_focus_or_default_session() -> R
 
 #[tokio::test]
 async fn stdio_raw_jsonrpc_initialize_list_and_call() -> Result<()> {
+    if skip_without_cli("stdio_raw_jsonrpc_initialize_list_and_call") {
+        return Ok(());
+    }
     let Some(core) = setup_core().await? else {
         return Ok(());
     };
-    let mut child = tokio::process::Command::new(MCP_BIN)
-        .arg("--socket")
-        .arg(&core.socket)
+    let mut child = mcp_stdio_command(&core.socket)?
         .env("RUST_LOG", "info")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1374,6 +1396,9 @@ async fn stdio_raw_jsonrpc_initialize_list_and_call() -> Result<()> {
 
 #[tokio::test]
 async fn stdio_e2e_core_unavailable_is_structured_error_and_never_spawns_core() -> Result<()> {
+    if skip_without_cli("stdio_e2e_core_unavailable_is_structured_error_and_never_spawns_core") {
+        return Ok(());
+    }
     let socket = unique_socket("missing");
     let missing_core = workspace_root()
         .join("target")
@@ -1403,14 +1428,15 @@ async fn stdio_e2e_core_unavailable_is_structured_error_and_never_spawns_core() 
 
 #[tokio::test]
 async fn mcp_server_profile_flag_with_missing_core_exits_with_core_unavailable() -> Result<()> {
+    if skip_without_cli("mcp_server_profile_flag_with_missing_core_exits_with_core_unavailable") {
+        return Ok(());
+    }
     let socket = unique_socket("missing-profile");
     let missing_core = workspace_root()
         .join("target")
         .join("debug")
         .join("definitely-not-a-core-binary");
-    let output = tokio::process::Command::new(MCP_BIN)
-        .arg("--socket")
-        .arg(&socket)
+    let output = mcp_stdio_command(&socket)?
         .arg("--profile")
         .arg(PROFILE_ID)
         .env("DOTTERM_CORE", &missing_core)
@@ -1520,10 +1546,8 @@ async fn raw_profile_session_and_exit(
     socket: &str,
     extra_args: &[&str],
 ) -> Result<String> {
-    let mut command = tokio::process::Command::new(MCP_BIN);
+    let mut command = mcp_stdio_command(socket)?;
     command
-        .arg("--socket")
-        .arg(socket)
         .arg("--profile")
         .arg(PROFILE_ID);
     for arg in extra_args {
@@ -1894,120 +1918,6 @@ fn free_loopback_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-struct HttpServerGuard {
-    child: tokio::process::Child,
-}
-
-impl Drop for HttpServerGuard {
-    fn drop(&mut self) {
-        let _ = self.child.start_kill();
-    }
-}
-
-async fn wait_http_ready(child: &mut tokio::process::Child, addr: &str, stderr_path: &Path) -> Result<()> {
-    for _ in 0..100 {
-        if let Ok(Some(status)) = child.try_wait() {
-            let logs = fs::read_to_string(stderr_path).unwrap_or_default();
-            bail!("mcp-server http exited early ({status}): {logs}");
-        }
-        if tokio::net::TcpStream::connect(addr).await.is_ok() {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let logs = fs::read_to_string(stderr_path).unwrap_or_default();
-    bail!("mcp-server Streamable HTTP did not start on {addr}: {logs}");
-}
-
-#[tokio::test]
-async fn http_binary_enforces_bearer_token_with_keychain_secret() -> Result<()> {
-    let Some(core) = setup_core().await? else {
-        return Ok(());
-    };
-    let secret_uri = format!("secret://mcp/e2e-{}/token", std::process::id());
-    let token_text = format!("e2e-http-token-{}-9f3a", std::process::id());
-    let resolver = SecretResolver::default();
-    if resolver.set(&secret_uri, &token_text).is_err() {
-        eprintln!("skipping keychain-backed HTTP auth test: OS keychain backend unavailable");
-        return Ok(());
-    }
-    let _cleanup = SecretCleanup {
-        resolver: resolver.clone(),
-        uri: secret_uri.clone(),
-    };
-    let _guard = GlobalProfileGuard::set(
-        &core.socket,
-        &format!(
-            "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio, streamable-http]\n  http:\n    bind: 127.0.0.1:{}\n    auth:\n      token_secret: {secret_uri}\n",
-            free_loopback_port()?
-        ),
-    )?;
-    let port = free_loopback_port()?;
-    let addr = format!("127.0.0.1:{port}");
-    let log_path = env::temp_dir().join(format!("pt-mcp-http-e2e-{}.log", std::process::id()));
-    let log_file = fs::File::create(&log_path)?;
-    let log_err = log_file.try_clone()?;
-    let child = tokio::process::Command::new(MCP_BIN)
-        .arg("--socket")
-        .arg(&core.socket)
-        .arg("--transport")
-        .arg("http")
-        .arg("--bind")
-        .arg(&addr)
-        .env("RUST_LOG", "rmcp=debug,dotterm_mcp_server=debug")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(log_err))
-        .spawn()
-        .context("failed to spawn mcp-server http child")?;
-    let mut guard = HttpServerGuard { child };
-    wait_http_ready(&mut guard.child, &addr, &log_path).await?;
-
-    // 401 without / with wrong token, no token leak in body or logs.
-    let missing = raw_http_first_bytes(&addr, &[], INITIALIZE_BODY).await?;
-    assert_eq!(status_code(&missing), 401, "missing token: {missing}");
-    let wrong = raw_http_first_bytes(
-        &addr,
-        &[("Authorization", "Bearer not-the-token")],
-        INITIALIZE_BODY,
-    )
-    .await?;
-    assert_eq!(status_code(&wrong), 401, "wrong token: {wrong}");
-    assert!(!wrong.contains(&token_text));
-    assert!(!wrong.contains("not-the-token"));
-
-    // Valid token -> full MCP handshake and tool call.
-    let uri = format!("http://{addr}/mcp");
-    let transport = StreamableHttpClientTransport::from_config(
-        StreamableHttpClientTransportConfig::with_uri(uri).auth_header(token_text.clone()),
-    );
-    let client = tokio::time::timeout(Duration::from_secs(20), ().serve(transport))
-        .await
-        .context("timed out waiting for HTTP MCP handshake")?
-        .context("HTTP MCP handshake failed")?;
-    let tools = client.list_all_tools().await?;
-    let names = tool_names(&tools);
-    for required in REQUIRED_TOOLS {
-        assert!(names.iter().any(|n| n == required), "HTTP tools/list missing {required}: {names:?}");
-    }
-    let status = call_ok(&client, "terminal_status", json!({})).await?;
-    assert!(status["version"].is_string());
-    let sessions = call_ok(&client, "session_list", json!({})).await?;
-    assert!(!sessions.to_string().contains(&token_text));
-    // profile_show of global returns the secret:// reference only, never the resolved token.
-    let shown = call_ok(&client, "profile_show", json!({"id": "global"})).await?;
-    let content = shown["profile"]["content"].as_str().unwrap_or_default();
-    assert!(content.contains(&secret_uri));
-    assert!(!content.contains(&token_text));
-    let _ = client.cancel().await;
-    drop(guard);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let logs = fs::read_to_string(&log_path).unwrap_or_default();
-    assert!(!logs.contains(&token_text), "token must never appear in logs");
-    let _ = fs::remove_file(&log_path);
-    Ok(())
-}
-
 struct SecretCleanup {
     resolver: SecretResolver,
     uri: String,
@@ -2020,118 +1930,21 @@ impl Drop for SecretCleanup {
 }
 
 #[tokio::test]
-async fn http_binary_refuses_start_without_token_or_when_disabled() -> Result<()> {
-    let Some(core) = setup_core().await? else {
+async fn cli_mcp_help_lists_profile_and_close_options() -> Result<()> {
+    if skip_without_cli("cli_mcp_help_lists_profile_and_close_options") {
         return Ok(());
-    };
-    // Missing token on an HTTP-enabled config -> refuse to start.
-    {
-        let _guard = GlobalProfileGuard::set(
-            &core.socket,
-            "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [streamable-http]\n  http:\n    bind: 127.0.0.1:8787\n",
-        )?;
-        let output = tokio::process::Command::new(MCP_BIN)
-            .arg("--socket")
-            .arg(&core.socket)
-            .args(["--transport", "http", "--bind", "127.0.0.1:0"])
-            .env("RUST_LOG", "warn")
-            .stdin(Stdio::null())
-            .output()
-            .await
-            .context("failed to run mcp-server http without token")?;
-        assert!(!output.status.success(), "HTTP without token must refuse to start");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("mcp_http_token_required"),
-            "stderr should report mcp_http_token_required: {stderr}"
-        );
     }
-    // Disabled MCP server -> refuse to start.
-    {
-        let _guard = GlobalProfileGuard::set(
-            &core.socket,
-            "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: false\n",
-        )?;
-        let output = tokio::process::Command::new(MCP_BIN)
-            .arg("--socket")
-            .arg(&core.socket)
-            .args(["--transport", "http"])
-            .env("RUST_LOG", "warn")
-            .stdin(Stdio::null())
-            .output()
-            .await
-            .context("failed to run mcp-server http disabled")?;
-        assert!(!output.status.success(), "disabled MCP server must refuse to start");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("mcp_server_disabled"), "stderr: {stderr}");
-    }
-    // HTTP transport not listed in transports -> refuse to start.
-    {
-        let _guard = GlobalProfileGuard::set(
-            &core.socket,
-            "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n",
-        )?;
-        let output = tokio::process::Command::new(MCP_BIN)
-            .arg("--socket")
-            .arg(&core.socket)
-            .args(["--transport", "http"])
-            .env("RUST_LOG", "warn")
-            .stdin(Stdio::null())
-            .output()
-            .await
-            .context("failed to run mcp-server http transport-disabled")?;
-        assert!(!output.status.success(), "HTTP transport not enabled must refuse to start");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("mcp_transport_disabled"), "stderr: {stderr}");
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn http_startup_without_core_reports_core_unavailable() -> Result<()> {
-    let socket = unique_socket("http-missing-core");
-    let missing_core = workspace_root()
-        .join("target")
-        .join("debug")
-        .join("definitely-not-a-core-binary");
-    let output = tokio::process::Command::new(MCP_BIN)
-        .arg("--socket")
-        .arg(&socket)
-        .args(["--transport", "http", "--bind", "127.0.0.1:0"])
-        .env("DOTTERM_CORE", &missing_core)
-        .env("RUST_LOG", "warn")
+    let cli = locate_cli_binary().context("missing CLI")?;
+    let output = tokio::process::Command::new(cli)
+        .args(["mcp", "--help"])
         .stdin(Stdio::null())
         .output()
         .await
-        .context("failed to run mcp-server http without core")?;
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("core_unavailable"), "stderr: {stderr}");
-    assert!(!stderr.contains("core_not_found"), "must not attempt to launch Core: {stderr}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn help_lists_transports_and_options() -> Result<()> {
-    let output = tokio::process::Command::new(MCP_BIN)
-        .arg("--help")
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .context("failed to run mcp-server --help")?;
+        .context("failed to run dotterm mcp --help")?;
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for needle in [
-        "--socket",
-        "--transport",
-        "--bind",
-        "--profile",
-        "--close-on-exit",
-        "stdio",
-        "http",
-        "token",
-    ] {
-        assert!(stdout.contains(needle), "--help missing {needle}: {stdout}");
+    for needle in ["--profile", "--close-on-exit", "--socket"] {
+        assert!(stdout.contains(needle), "dotterm mcp --help missing {needle}: {stdout}");
     }
     Ok(())
 }
