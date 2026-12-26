@@ -14,9 +14,9 @@ updated: 2026-12-26
 
 ## 当前快照（2026-12-26）
 
-- **分支/状态**：`master` 本地（未推送；未经用户明确指示不 push）。已线性合入：Tabby 设置/配置和连接/选择器/快速连接（`566b7ec`）、MCP 共享库收口（`9fde09a`）、多目标插件后端 + 内置 logging/command-bar + SDK Target API（`aa6bc59`）、GUI 编辑器/侧栏残留清理（`b87631c`）、分模块 GUI e2e 脚本（`3a34ea5`）、文档精简与重排（`9729564` 等）。
-- **进行中**：Agent 2（`../terminal-wt-2`，`feat/gui-plugin-statusbar`）— GUI Target 插件宿主、内置 command-bar/logging GUI 段、状态栏顺序、顶栏底栏按钮迁移、顶部浮层弹窗、插件设置页与禁用降级；未合并，尚未实机跑 GUI e2e。
-- **已验证**：`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui` 通过；plugin e2e 61 checks、core e2e 252 assertions、MCP e2e 22 tests 通过；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
+- **分支/状态**：`master` 本地（未推送；未经用户明确指示不 push）。已线性合入：Tabby 设置/配置和连接/选择器/快速连接（`566b7ec`）、MCP 共享库收口（`9fde09a`）、多目标插件后端 + 内置 logging/command-bar + SDK Target API（`aa6bc59`）、GUI 编辑器/侧栏残留清理（`b87631c`）、分模块 GUI e2e 脚本（`3a34ea5`）、GUI 插件宿主与状态栏/浮层/插件页（`af6273b`）、文档精简重排与 Cargo 文档索引工具（`565091b`、`21390b3`）。
+- **进行中**：主 Agent 实机调试与 GUI e2e 分模块适配（见待办），无后台 Agent 运行。
+- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo check -p dotterm-gui --all-targets`、`cargo test -p dotterm-gui --no-default-features`（99+7+5）、`cargo test -p dotterm-gui`（118+8+5）通过；`cargo test --workspace --exclude dotterm-gui` 通过；plugin e2e 61 checks、core e2e 252 assertions、MCP e2e 22 tests 通过；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
 
 ## 已完成功能
 
@@ -27,17 +27,16 @@ updated: 2026-12-26
 | 外部 SDK | ✅ | `dotterm-sdk` 全量覆盖安全操作/事件、阻塞门面、`PluginClient`、`plugin_runtime`、Target API 重导出 |
 | 多目标插件后端 | ✅ | `core`/`gui`/`cli` target；内置 `com.dotterm.builtin.logging`（Core 会话日志写盘/轮转/保留 + GUI 录制段 + CLI `logs`）与 `com.dotterm.builtin.command-bar`（GUI 契约）；禁用/热停用与 `plugin_disabled` |
 | GUI 基础界面 | ✅ | Tabby 风格设置页、配置和连接管理、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端右键菜单、日志录制、底部命令栏 |
-| GUI 插件化与状态栏调整 | 🟡 | Agent 2 开发中：GUI Target 宿主、command-bar 纯 GUI 插件、logging GUI 段、状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[重连最右]`、弹窗统一顶部浮层、插件设置页展示/禁用降级 |
-| 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档编号 00–11 连续（UI 设计并入 AGENTS §3，Release 体积文档删除） |
-| GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入（smoke/terminal/command-bar/workspace/settings/connections/quick-connect/reconnect/status-bar/plugins[pending]）；待 Agent 2 合并后调坐标/启用 plugins 模块并实机跑全量 |
+| GUI 插件化与状态栏调整 | ✅ | `GuiPluginHost` 注册内置 command-bar/logging 贡献；dock/快速命令数据归插件（`quick_commands.json`）；状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页展示/启停内置与外部插件并即时降级 |
+| 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/README.md` 同步生成） |
+| GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入；待按 Agent 2 新 UI 调整坐标/断言、启用 `plugins` 模块并实机跑全量 |
 
 ## 待办（按顺序）
 
-1. 审查并线性合并 Agent 2（`feat/gui-plugin-statusbar`）到 master；跑 GUI 非 GPU/GPU 测试与源码结构测试。
-2. 更新 `scripts/e2e/gui-e2e/`（坐标、状态栏新顺序、连接页新增 `conn-default-` 按钮、弹窗浮层、插件禁用降级、`plugins` 模块启用），构建 core/cli/gui 后由主 Agent **实机逐模块**调试；`run-all-e2e.sh` 按需改 `-Module all`。
-3. 文档最终整理：按最终 UI/插件状态同步 `AGENTS.md`、`docs/02-architecture.md`、`docs/03-profile-spec.md`、`docs/10-plugin-sdk.md` 等与 `CHANGELOG.md`；保持文档精简，不再新增非必要文档。
-4. 最终验证：`cargo check/test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/compat e2e、GUI 模块 `all`；确认 `git status` 干净且未 push。
-5. 已知限制/后续：分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
+1. 更新 `scripts/e2e/gui-e2e/`：状态栏新段坐标/顺序（`status-dock-toggle`/`status-recording`/`status-reconnect`）、顶栏 `toggle-bottom-bar` 移除、密码浮层 `Y=38`、快速命令数据源 `quick_commands.json`（默认 chip `clear`/`help`，提交走 `session.input`）、插件页开关、`plugins` 模块启用；构建 core/cli/gui 后由主 Agent **实机逐模块**调试并跑 `all`。
+2. 按最终 UI/插件状态补齐 `CHANGELOG.md` 与 `AGENTS.md`/文档细节；保持 `cargo run -p dotterm-docs -- --check` 通过。
+3. 最终验证：`cargo check/test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/compat e2e、GUI 模块 `all`；确认 `git status` 干净且未 push。
+4. 已知限制/后续：分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
 ## 常用验证命令
 
