@@ -1,3 +1,13 @@
+---
+id: 09-naming-and-packaging
+title: "命名与安装布局"
+summary: "Dotterm 命名规范、安装布局、统一数据目录与打包分发"
+type: guide
+status: current
+order: 9
+updated: 2026-12-26
+---
+
 # 命名与安装布局（Naming & Packaging）
 
 > 状态：**已执行**（2026-12-23）。产品、crate、二进制、默认路径与文档统一为 **Dotterm / dotterm**；**不做旧名兼容、不保留别名**。

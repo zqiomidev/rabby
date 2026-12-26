@@ -62,13 +62,7 @@ bash scripts/packaging/package-windows.sh
 
 默认用户 Profile 目录：`<数据根>/profiles`（便携安装为 `<安装根>/data/profiles`；安装目录不可写时为 `%LOCALAPPDATA%\dotterm\profiles` 等用户数据目录；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均带 man 风格中文注释（用途/最小必填/示例/安全提醒/字段默认值）。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时复制迁移（不覆盖已有文件、不删除旧目录）。
 
-- [docs/00-document-matrix.md](docs/00-document-matrix.md)：设计文档入口与阅读顺序
-- [docs/02-architecture.md](docs/02-architecture.md)：架构、进程边界、IPC 与性能
-- [docs/03-profile-spec.md](docs/03-profile-spec.md)：YAML Profile 规范与 `secret://` 引用
-- [docs/06-mcp-server.md](docs/06-mcp-server.md)：MCP Server 工具接口、权限与认证
-- [docs/07-theme-design.md](docs/07-theme-design.md)：主题 Token 与 ANSI 调色板
-- [docs/08-logging.md](docs/08-logging.md)：日志记录与正则高亮
-- [docs/10-plugin-sdk.md](docs/10-plugin-sdk.md)：SDK、多目标插件（Core/GUI/CLI）与 Hook
+- [docs/00-document-matrix.md](docs/00-document-matrix.md)：文档入口、文档规范与自动索引
 - [docs/PROGRESS.md](docs/PROGRESS.md)：当前开发进度、待办与优先级
 - [CHANGELOG.md](CHANGELOG.md)：历史变更记录
 

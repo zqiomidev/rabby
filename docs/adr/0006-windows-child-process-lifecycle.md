@@ -1,7 +1,15 @@
+---
+id: 0006-windows-child-process-lifecycle
+title: "Windows 子进程生命周期"
+summary: "使用 Job Object 管理 Windows PTY/WSL 子进程生命周期"
+type: adr
+status: accepted
+updated: 2026-12-26
+related: [02-architecture, 05-terminal-adapters]
+---
+
 # ADR-0006：Windows 子进程生命周期
 
-- 状态：已接受
-- 相关：`docs/02-architecture.md` §8、`docs/05-terminal-adapters.md` §4.3/§10、`crates/adapter-pty`、`crates/adapter-wsl`
 
 ## 背景
 

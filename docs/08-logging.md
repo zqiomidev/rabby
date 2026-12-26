@@ -1,3 +1,14 @@
+---
+id: 08-logging
+title: "日志记录与高亮"
+summary: "调试/会话日志格式、轮转保留、正则高亮与内置 logging 插件边界"
+type: spec
+status: current
+order: 8
+updated: 2026-12-26
+related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
+---
+
 # 日志记录与高亮规则
 
 > 状态：已实现。关联：[02-architecture.md](02-architecture.md)、[03-profile-spec.md](03-profile-spec.md)、[08-logging.md](08-logging.md)、[10-plugin-sdk.md](10-plugin-sdk.md)。

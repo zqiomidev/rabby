@@ -1,7 +1,15 @@
+---
+id: 0004-profile-schema-and-inheritance
+title: "Profile Schema 与继承语义"
+summary: "YAML-only Profile Schema、继承合并与结构校验语义"
+type: adr
+status: accepted
+updated: 2026-12-26
+related: [03-profile-spec, 04-config-system]
+---
+
 # ADR-0004：Profile Schema 与继承语义
 
-- 状态：已接受
-- 相关：`docs/03-profile-spec.md`、`docs/04-config-system.md`、`crates/profile`
 
 ## 背景
 

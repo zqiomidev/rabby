@@ -1,3 +1,13 @@
+---
+id: 02-architecture
+title: "架构与核心契约"
+summary: "Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界"
+type: spec
+status: current
+order: 2
+updated: 2026-12-26
+---
+
 # 架构与核心契约（Architecture / Spec）
 
 ## 1. 总体形态

@@ -1,7 +1,15 @@
+---
+id: 0005-ssh-known-hosts-and-auth
+title: "SSH known_hosts 与认证策略"
+summary: "SSH 主机密钥校验、认证方式、ProxyJump 与转发策略"
+type: adr
+status: accepted
+updated: 2026-12-26
+related: [05-terminal-adapters, 03-profile-spec]
+---
+
 # ADR-0005：SSH known_hosts 与认证策略
 
-- 状态：已接受
-- 相关：`docs/05-terminal-adapters.md` §6、`docs/03-profile-spec.md` §6.3、`crates/adapter-ssh`
 
 ## 背景
 

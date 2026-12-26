@@ -36,6 +36,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: docs check --check
+        run: cargo run --quiet -p dotterm-docs -- --check
       - name: cargo check --workspace --exclude dotterm-gui
         run: cargo check --workspace --exclude dotterm-gui
       - name: cargo test --workspace --exclude dotterm-gui

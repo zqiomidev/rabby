@@ -1,7 +1,16 @@
+---
+id: 0011-real-device-test-matrix
+title: "真实设备与真实服务器测试矩阵（限制说明）"
+summary: "真实设备与真实服务器测试矩阵的分档记录与限制说明"
+type: adr
+status: accepted
+status_note: "持续更新"
+updated: 2026-12-26
+related: [05-terminal-adapters]
+---
+
 # ADR-0011：真实设备与真实服务器测试矩阵（限制说明）
 
-- 状态：已接受（持续更新）
-- 相关：`docs/05-terminal-adapters.md` §11、`scripts/perf/README.md`
 
 ## 背景
 

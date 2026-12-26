@@ -35,7 +35,8 @@
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 关键规范：`docs/00-document-matrix.md`（文档入口）、`docs/02-architecture.md`（架构/通信）、`docs/03-profile-spec.md`（YAML 配置）、`docs/04-config-system.md`、`docs/06-mcp-server.md`（MCP Server）、`docs/08-logging.md`（日志与内置 logging 插件）、`docs/09-naming-and-packaging.md`、`docs/10-plugin-sdk.md`（SDK/多目标插件/Hook）、`docs/11-i18n.md`。
+- 文档规范与自动索引见 [docs/00-document-matrix.md](docs/00-document-matrix.md)：现行文档 `docs/NN-kebab-case.md`（2 位序号），ADR `docs/adr/NNNN-kebab-case.md`（4 位编号只增不改）；每篇文档顶部必须有 YAML front matter（`id/title/summary/type/status/updated` 等），索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。
+- 关键规范：以 `docs/00-document-matrix.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/README.md`。
 - 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/09-naming-and-packaging.md`。
 
 ## 5. 开发流程（并行 Agent）

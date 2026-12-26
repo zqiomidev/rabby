@@ -1,7 +1,15 @@
+---
+id: 0010-workspace-restore-and-runtime-state-boundary
+title: "Workspace 恢复与运行状态边界"
+summary: "Profile 配置与运行状态边界及 Workspace 恢复保守策略"
+type: adr
+status: accepted
+updated: 2026-12-26
+related: [02-architecture, 03-profile-spec]
+---
+
 # ADR-0010：Workspace 恢复与运行状态边界
 
-- 状态：已接受
-- 相关：`docs/02-architecture.md` §6/§7、`docs/03-profile-spec.md` §10、`crates/session/src/persistence.rs`
 
 ## 背景
 

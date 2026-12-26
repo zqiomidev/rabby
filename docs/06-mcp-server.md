@@ -1,3 +1,13 @@
+---
+id: 06-mcp-server
+title: "MCP Server"
+summary: "对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配置与权限审计"
+type: spec
+status: current
+order: 6
+updated: 2026-12-26
+---
+
 # MCP Server 设计
 
 > 定位：**本产品作为 MCP Server**，向外部 Agent（Claude、Cursor、脚本化 Agent 等）暴露受控的终端操作能力。

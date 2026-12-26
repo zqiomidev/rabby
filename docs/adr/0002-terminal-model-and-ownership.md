@@ -1,7 +1,15 @@
+---
+id: 0002-terminal-model-and-ownership
+title: "Terminal Model 与线程所有权"
+summary: "使用 alacritty_terminal + vte，并明确 Terminal Model 线程所有权"
+type: adr
+status: accepted
+updated: 2026-12-26
+related: [02-architecture, 05-terminal-adapters]
+---
+
 # ADR-0002：Terminal Model 与线程所有权
 
-- 状态：已接受
-- 相关：`docs/02-architecture.md` §4、`docs/05-terminal-adapters.md` §2
 
 ## 背景
 

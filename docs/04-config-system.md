@@ -1,3 +1,13 @@
+---
+id: 04-config-system
+title: "配置系统"
+summary: "YAML 加载、合并、校验、热更新、保存与乐观锁"
+type: spec
+status: current
+order: 4
+updated: 2026-12-26
+---
+
 # 配置系统设计
 
 > 范围说明：Profile 仅支持 YAML 单格式（不再支持 TOML，降低双格式维护成本）。

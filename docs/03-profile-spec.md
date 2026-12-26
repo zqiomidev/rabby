@@ -1,3 +1,13 @@
+---
+id: 03-profile-spec
+title: "Profile / 配置规范"
+summary: "YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验"
+type: spec
+status: current
+order: 3
+updated: 2026-12-26
+---
+
 # Profile 规范 v0.1
 
 > 范围说明：Profile 仅支持 YAML 单格式（TOML 支持已废弃/移除，降低双格式维护成本）。§6.3（SSH）等连接字段均已支持。

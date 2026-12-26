@@ -1,3 +1,13 @@
+---
+id: 05-terminal-adapters
+title: "终端适配层"
+summary: "Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界"
+type: spec
+status: current
+order: 5
+updated: 2026-12-26
+---
+
 # 终端适配层设计
 
 > 范围说明：当前产品支持 Local PTY、SSH、WSL、Serial、Telnet 五类连接适配器，分层契约与 TerminalIo trait 对全部适配器一致。

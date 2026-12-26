@@ -1,3 +1,13 @@
+---
+id: 01-product-principles
+title: "产品原则与范围"
+summary: "Dotterm 定位、核心原则、范围边界与明确不做项"
+type: guide
+status: current
+order: 1
+updated: 2026-12-26
+---
+
 # 产品原则与范围
 
 > 最后整理：2026-12-26。进度以 [PROGRESS.md](PROGRESS.md) 为准。

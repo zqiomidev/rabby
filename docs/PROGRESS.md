@@ -1,3 +1,13 @@
+---
+id: PROGRESS
+title: "开发进度"
+summary: "当前开发快照、已完成模块、待办与验证命令（唯一进度真相源）"
+type: progress
+status: current
+order: 90
+updated: 2026-12-26
+---
+
 # 开发进度
 
 > 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)。文档入口见 [00-document-matrix.md](00-document-matrix.md)。

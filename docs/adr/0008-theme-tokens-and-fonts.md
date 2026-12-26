@@ -1,7 +1,15 @@
+---
+id: 0008-theme-tokens-and-fonts
+title: "主题 Token 与字体分发"
+summary: "主题 Token 分组、内置主题与字体分发策略"
+type: adr
+status: accepted
+updated: 2026-12-26
+related: [07-theme-design]
+---
+
 # ADR-0008：主题 Token 与字体分发
 
-- 状态：已接受
-- 相关：`docs/07-theme-design.md`、`crates/theme`
 
 ## 背景
 

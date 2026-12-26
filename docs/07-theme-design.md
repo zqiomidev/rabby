@@ -1,3 +1,13 @@
+---
+id: 07-theme-design
+title: "主题与设计令牌"
+summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、密度与可访问性"
+type: spec
+status: current
+order: 7
+updated: 2026-12-26
+---
+
 # 主题与设计令牌
 
 ## 1. 原则
