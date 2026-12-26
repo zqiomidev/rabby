@@ -1,0 +1,1124 @@
+# Dotterm GUI e2e shared library (Windows PowerShell 5.1 compatible).
+#
+# Provides:
+#   - Win32 input/focus/screenshot helpers (real foreground window + real keys/mouse)
+#   - isolated Core + GUI lifecycle (per module temp HOME/profiles/logs/socket/processes)
+#   - fixture writers, check/pass/fail helpers, CLI wrappers
+#   - centralized UI geometry (Get-UiLayout) so coordinates can be tuned in one place
+#     after GUI layout changes (see TODO markers below).
+#
+# This file is dot-sourced by scripts/e2e/run-gui-e2e.ps1; module files live in
+# scripts/e2e/gui-e2e/modules/<module>.ps1 and define Invoke-GuiE2E<Module>.
+#
+# Keep this file ASCII-only: Windows PowerShell 5.1 reads BOM-less scripts using
+# the system ANSI code page, so non-ASCII literals can be corrupted.
+
+$ErrorActionPreference = "Stop"
+
+# ---------------------------------------------------------------------------
+# Win32 helpers
+# ---------------------------------------------------------------------------
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+
+if (-not ("DottermGuiE2E" -as [type])) {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class DottermGuiE2E {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extraInfo);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "VkKeyScanW")] public static extern short VkKeyScan(char ch);
+    [DllImport("imm32.dll")] public static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
+    [DllImport("imm32.dll")] public static extern bool ImmAssociateContextEx(IntPtr hWnd, IntPtr hIMC, uint flags);
+    [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")] public static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
+
+    public static string WindowTitle(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder(256);
+        GetWindowTextW(hWnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static uint WindowPid(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return 0;
+        uint procId = 0;
+        GetWindowThreadProcessId(hWnd, out procId);
+        return procId;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public struct INPUT {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public ushort wVk;
+        [FieldOffset(10)] public ushort wScan;
+        [FieldOffset(12)] public uint dwFlags;
+        [FieldOffset(16)] public uint time;
+        [FieldOffset(24)] public IntPtr dwExtraInfo;
+    }
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    public static bool IsExtended(byte vk) {
+        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E;
+    }
+    public static void KeyDown(byte vk) {
+        uint flags = IsExtended(vk) ? 0x0001u : 0u;
+        keybd_event(vk, (byte)MapVirtualKey(vk, 0), flags, UIntPtr.Zero);
+    }
+    public static void KeyUp(byte vk) {
+        uint flags = (IsExtended(vk) ? 0x0001u : 0u) | 0x0002u;
+        keybd_event(vk, (byte)MapVirtualKey(vk, 0), flags, UIntPtr.Zero);
+    }
+    public static void KeyTap(byte vk) {
+        KeyDown(vk);
+        System.Threading.Thread.Sleep(25);
+        KeyUp(vk);
+        System.Threading.Thread.Sleep(25);
+    }
+    public static void Combo(byte[] mods, byte vk) {
+        foreach (var m in mods) { KeyDown(m); System.Threading.Thread.Sleep(15); }
+        KeyDown(vk);
+        System.Threading.Thread.Sleep(30);
+        KeyUp(vk);
+        for (int i = mods.Length - 1; i >= 0; i--) { KeyUp(mods[i]); System.Threading.Thread.Sleep(15); }
+    }
+    public static void UnicodeChar(char ch) {
+        var inputs = new INPUT[2];
+        inputs[0].type = 1;
+        inputs[0].wVk = 0;
+        inputs[0].wScan = ch;
+        inputs[0].dwFlags = 0x0004;
+        inputs[1].type = 1;
+        inputs[1].wVk = 0;
+        inputs[1].wScan = ch;
+        inputs[1].dwFlags = 0x0004 | 0x0002;
+        SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static void TapVk(ushort vk, bool extended) {
+        var inputs = new INPUT[2];
+        inputs[0].type = 1;
+        inputs[0].wVk = vk;
+        inputs[0].wScan = (ushort)MapVirtualKey(vk, 0);
+        inputs[0].dwFlags = extended ? 0x0001u : 0u;
+        inputs[1] = inputs[0];
+        inputs[1].dwFlags |= 0x0002u;
+        SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static void Mouse(uint flags) {
+        mouse_event(flags, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    public static void ForceForeground(IntPtr hWnd) {
+        SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+        IntPtr fg = GetForegroundWindow();
+        uint procId = 0;
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out procId) : 0;
+        uint curThread = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != curThread) {
+            AttachThreadInput(curThread, fgThread, true);
+        }
+        keybd_event(0x12, 0, 0, UIntPtr.Zero);
+        keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        ShowWindow(hWnd, 9);
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+        SetFocus(hWnd);
+        if (fgThread != 0 && fgThread != curThread) {
+            AttachThreadInput(curThread, fgThread, false);
+        }
+    }
+    public static void EnsureForegroundFor(IntPtr hWnd) {
+        for (int i = 0; i < 6; i++) {
+            if (GetForegroundWindow() == hWnd) { return; }
+            ForceForeground(hWnd);
+            System.Threading.Thread.Sleep(80);
+        }
+    }
+    public static void UnicodeCharFocused(char ch, IntPtr hWnd) {
+        EnsureForegroundFor(hWnd);
+        UnicodeChar(ch);
+    }
+    public static void TypeText(string text, IntPtr hWnd) {
+        bool capsLock = (GetKeyState(0x14) & 1) != 0;
+        foreach (char ch in text) {
+            EnsureForegroundFor(hWnd);
+            short mapped = VkKeyScan(ch);
+            if (mapped == -1) continue;
+            byte vk = (byte)(mapped & 0xff);
+            byte mods = (byte)((mapped >> 8) & 0xff);
+            bool shift = (mods & 1) != 0;
+            bool ctrl = (mods & 2) != 0;
+            bool alt = (mods & 4) != 0;
+            if (capsLock && vk >= 0x41 && vk <= 0x5A) { shift = !shift; }
+            if (shift) KeyDown(0x10);
+            if (ctrl) KeyDown(0x11);
+            if (alt) KeyDown(0x12);
+            KeyTap(vk);
+            if (alt) KeyUp(0x12);
+            if (ctrl) KeyUp(0x11);
+            if (shift) KeyUp(0x10);
+            System.Threading.Thread.Sleep(18);
+        }
+    }
+}
+"@
+}
+
+$script:E2E = $null
+
+$VK = @{
+  Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Esc = 0x1B; Tab = 0x09; Backspace = 0x08
+  Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27
+}
+
+# ---------------------------------------------------------------------------
+# Context / lifecycle
+# ---------------------------------------------------------------------------
+function New-E2EContext {
+  param(
+    [string]$Module,
+    [string]$BinDir,
+    [string]$Core,
+    [string]$Cli,
+    [string]$Gui,
+    [string]$ArtifactRoot,
+    [switch]$Keep
+  )
+  return @{
+    Module = $Module
+    BinDir = $BinDir
+    Core = $Core
+    Cli = $Cli
+    Gui = $Gui
+    ArtifactRoot = $ArtifactRoot
+    ArtifactDir = (Join-Path $ArtifactRoot $Module)
+    Keep = [bool]$Keep
+    Tmp = $null
+    Profiles = $null
+    HomeDir = $null
+    WorkDir = $null
+    LogsDir = $null
+    WorkNative = $null
+    LogsNative = $null
+    Socket = $null
+    CoreProc = $null
+    GuiProc = $null
+    Hwnd = [IntPtr]::Zero
+    Rect = $null
+    Left = 0
+    Top = 0
+    Width = 0
+    Height = 0
+    Checks = 0
+    Failed = 0
+    ShotIndex = 0
+    FocusRetries = 0
+    DiagLog = $null
+    EditorMarker = $null
+    EditorHelper = $null
+    CoreLogIndex = 0
+    CoreOutPath = $null
+    CoreErrPath = $null
+    PrevEnv = $null
+    Initialized = $false
+  }
+}
+
+function Initialize-E2EEnvironment {
+  $e = $script:E2E
+  New-Item -ItemType Directory -Force -Path $e.ArtifactDir | Out-Null
+  $e.DiagLog = Join-Path $e.ArtifactDir "gui-e2e-$($e.Module)-diagnostics.log"
+  if (Test-Path -LiteralPath $e.DiagLog) { Remove-Item -Force -ErrorAction SilentlyContinue $e.DiagLog }
+
+  $e.Tmp = Join-Path $env:TEMP ("dotterm-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random))
+  $e.Profiles = Join-Path $e.Tmp "profiles"
+  $e.HomeDir = Join-Path $e.Tmp "home"
+  $e.WorkDir = Join-Path $e.Tmp "work"
+  $e.LogsDir = Join-Path $e.Tmp "logs"
+  New-Item -ItemType Directory -Force -Path $e.Profiles, $e.HomeDir, $e.WorkDir, $e.LogsDir | Out-Null
+  $e.WorkNative = $e.WorkDir -replace '\\', '/'
+  $e.LogsNative = $e.LogsDir -replace '\\', '/'
+  $e.Socket = "dotterm-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random)
+  $e.EditorMarker = Join-Path $e.Tmp "editor-marker.log"
+  $e.EditorHelper = Join-Path $e.Tmp "editor-helper.cmd"
+
+  $e.PrevEnv = @{
+    DOTTERM_SOCKET = $env:DOTTERM_SOCKET
+    HOME = $env:HOME
+    USERPROFILE = $env:USERPROFILE
+    DOTTERM_CORE = $env:DOTTERM_CORE
+  }
+  $env:DOTTERM_SOCKET = $e.Socket
+  $env:HOME = $e.HomeDir
+  $env:USERPROFILE = $e.HomeDir
+  $env:DOTTERM_CORE = $e.Core
+
+  Write-GuiFixtures
+  Start-CoreProcess
+  Start-GuiWindow
+  $e.Initialized = $true
+}
+
+function Cleanup-E2EEnvironment {
+  $e = $script:E2E
+  if ($null -eq $e) { return }
+  if ($e.GuiProc -and -not $e.GuiProc.HasExited) {
+    Stop-Process -Id $e.GuiProc.Id -Force -ErrorAction SilentlyContinue
+  }
+  if ($e.CoreProc -and -not $e.CoreProc.HasExited) {
+    Stop-Process -Id $e.CoreProc.Id -Force -ErrorAction SilentlyContinue
+  }
+  Start-Sleep -Milliseconds 150
+  $keepTmp = $e.Keep -or ($env:GUI_E2E_KEEP -eq "1")
+  if ($e.Tmp) {
+    if ($keepTmp) {
+      Write-Host "kept temp dir: $($e.Tmp)"
+    } else {
+      Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $e.Tmp
+    }
+  }
+  if ($e.PrevEnv) {
+    $env:DOTTERM_SOCKET = $e.PrevEnv.DOTTERM_SOCKET
+    $env:HOME = $e.PrevEnv.HOME
+    $env:USERPROFILE = $e.PrevEnv.USERPROFILE
+    $env:DOTTERM_CORE = $e.PrevEnv.DOTTERM_CORE
+    $e.PrevEnv = $null
+  }
+  $e.Initialized = $false
+}
+
+function Invoke-GuiE2EModule {
+  param(
+    [hashtable]$Spec,
+    [string]$BinDir,
+    [string]$Core,
+    [string]$Cli,
+    [string]$Gui,
+    [string]$ArtifactRoot,
+    [switch]$Keep
+  )
+  $name = $Spec.Name
+  $script:E2E = New-E2EContext -Module $name -BinDir $BinDir -Core $Core -Cli $Cli -Gui $Gui -ArtifactRoot $ArtifactRoot -Keep:$Keep
+  if (-not $Spec.Enabled) {
+    Write-Host ("GUI E2E MODULE {0} SKIPPED ({1})" -f $name, $Spec.Pending)
+    return @{ Name = $name; Passed = $true; Skipped = $true; Checks = 0 }
+  }
+  try {
+    Initialize-E2EEnvironment
+    $null = & $Spec.Function
+    if ($script:E2E.Failed -gt 0) {
+      throw "GUI E2E module $name had $($script:E2E.Failed) failed check(s)"
+    }
+    Write-Host ("GUI E2E MODULE {0} PASSED ({1} checks)" -f $name, $script:E2E.Checks)
+    Write-Host ("  screenshots: {0}; focus retries: {1}" -f $script:E2E.ArtifactDir, $script:E2E.FocusRetries)
+    return @{ Name = $name; Passed = $true; Skipped = $false; Checks = $script:E2E.Checks }
+  } catch {
+    Write-Host ("GUI E2E MODULE {0} FAILED: {1}" -f $name, $_) -ForegroundColor Red
+    if ($script:E2E.DiagLog -and (Test-Path -LiteralPath $script:E2E.DiagLog)) {
+      Write-Host "--- diagnostics tail ($name) ---"
+      Get-Content -LiteralPath $script:E2E.DiagLog -Tail 10 -ErrorAction SilentlyContinue | Write-Host
+    }
+    if ($script:E2E.CoreErrPath -and (Test-Path -LiteralPath $script:E2E.CoreErrPath)) {
+      Write-Host "--- core log tail ($name) ---"
+      Get-Content -LiteralPath $script:E2E.CoreErrPath -Tail 30 -ErrorAction SilentlyContinue | Write-Host
+    }
+    if ($script:E2E.ArtifactDir) {
+      Write-Host ("  screenshots: {0}" -f $script:E2E.ArtifactDir)
+    }
+    return @{ Name = $name; Passed = $false; Skipped = $false; Checks = $script:E2E.Checks }
+  } finally {
+    Cleanup-E2EEnvironment
+  }
+}
+
+function Write-GuiFixtures {
+  $e = $script:E2E
+  $localYaml = @"
+schema_version: 1
+id: gui-local
+kind: terminal
+name: A GUI Local
+connection:
+  type: local
+  shell:
+    program: cmd.exe
+    args: ["/Q"]
+  cwd: '$($e.WorkNative)'
+quick_commands:
+  - id: chip
+    command: echo CHIP_RESULT_%Q%
+    name: Chip
+"@
+  $secondYaml = @"
+schema_version: 1
+id: gui-second
+kind: terminal
+name: B GUI Second
+connection:
+  type: local
+  shell:
+    program: cmd.exe
+    args: ["/Q"]
+  cwd: '$($e.WorkNative)'
+"@
+  Write-Utf8NoBom (Join-Path $e.Profiles "gui-local.yaml") $localYaml
+  Write-Utf8NoBom (Join-Path $e.Profiles "gui-second.yaml") $secondYaml
+  $helperBody = "@echo off`r`necho %*>> `"$($e.EditorMarker)`"`r`n"
+  Write-Utf8NoBom $e.EditorHelper $helperBody
+  $globalYaml = @"
+schema_version: 1
+id: global
+kind: global
+name: Global
+# e2e-global-comment
+app:
+  editor: '"$($e.EditorHelper)" {path}'
+workspace:
+  default_profile: gui-local
+logging:
+  sessions:
+    enabled: false
+    dir: '$($e.LogsNative)'
+    format: text
+"@
+  Write-Utf8NoBom (Join-Path $e.Profiles "global.yaml") $globalYaml
+}
+
+function Start-CoreProcess {
+  $e = $script:E2E
+  $e.CoreLogIndex++
+  $idx = $e.CoreLogIndex
+  $suffix = ""
+  if ($idx -gt 1) { $suffix = [string]$idx }
+  $e.CoreOutPath = Join-Path $e.Tmp ("core$suffix.out.log")
+  $e.CoreErrPath = Join-Path $e.Tmp ("core$suffix.err.log")
+  Write-Host ("[gui-e2e][{0}] starting isolated Core (socket {1})" -f $e.Module, $e.Socket)
+  $e.CoreProc = Start-Process -FilePath $e.Core -ArgumentList @("--socket", $e.Socket, "--profile-dir", $e.Profiles, "--log-level", "info") -PassThru -RedirectStandardOutput $e.CoreOutPath -RedirectStandardError $e.CoreErrPath -WindowStyle Hidden
+  Wait-Until { (Test-Path -LiteralPath $e.CoreErrPath) -and ((Get-Content -LiteralPath $e.CoreErrPath -Raw -ErrorAction SilentlyContinue) -match "listening") } 15000 "Core listening" | Out-Null
+}
+
+function Stop-CoreProcess {
+  $e = $script:E2E
+  if ($e.CoreProc -and -not $e.CoreProc.HasExited) {
+    Stop-Process -Id $e.CoreProc.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+  }
+  $e.CoreProc = $null
+}
+
+function Restart-CoreProcess {
+  Stop-CoreProcess
+  Start-CoreProcess
+}
+
+# ---------------------------------------------------------------------------
+# Logging / checks
+# ---------------------------------------------------------------------------
+function Write-Diag([string]$Message) {
+  try {
+    $e = $script:E2E
+    if ($null -eq $e -or -not $e.DiagLog) { return }
+    $fg = [DottermGuiE2E]::GetForegroundWindow()
+    $fgPid = [DottermGuiE2E]::WindowPid($fg)
+    $title = [DottermGuiE2E]::WindowTitle($fg)
+    $line = "{0} {1} [expected={2} foreground={3} pid={4} title='{5}']" -f (Get-Date).ToUniversalTime().ToString("o"), $Message, $e.Hwnd, $fg, $fgPid, $title
+    Add-Content -Path $e.DiagLog -Value $line -Encoding UTF8
+    Write-Host "  diag: $Message (foreground=$fg pid=$fgPid title='$title')"
+  } catch { }
+}
+
+function Pass([string]$msg) {
+  $script:E2E.Checks++
+  Write-Host "  ok: $msg"
+}
+
+function Fail([string]$msg) {
+  $script:E2E.Failed++
+  Write-Host "  FAIL: $msg" -ForegroundColor Red
+  Write-Diag "FAIL: $msg"
+  try {
+    if ($script:E2E.Hwnd -ne [IntPtr]::Zero -and $script:E2E.Width -gt 0) { Shot "failure" }
+  } catch { }
+  throw "GUI E2E failure: $msg"
+}
+
+function Check([bool]$cond, [string]$msg) {
+  if ($cond) { Pass $msg } else { Fail $msg }
+}
+
+function Invoke-Cli([string[]]$CliArgs, [switch]$AllowFail) {
+  $e = $script:E2E
+  $out = & $e.Cli --socket $e.Socket @CliArgs 2>$null
+  $rc = $LASTEXITCODE
+  $text = ($out -join "`n")
+  if ($rc -ne 0 -and -not $AllowFail) {
+    throw "cli $($CliArgs -join ' ') failed (rc=$rc): $text"
+  }
+  if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+  try { return ($text | ConvertFrom-Json) } catch { return $text }
+}
+
+function Get-Sessions {
+  return (Invoke-Cli @("session", "list"))
+}
+
+function Get-Profiles {
+  $r = Invoke-Cli @("profile", "list")
+  if ($null -eq $r -or $null -eq $r.data) { return @() }
+  return @($r.data)
+}
+
+function Wait-Until([scriptblock]$Cond, [int]$TimeoutMs = 12000, [string]$What = "condition") {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $value = & $Cond
+      if ($value) { return $value }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  Fail "timed out waiting for $What"
+}
+
+# ---------------------------------------------------------------------------
+# Screenshots / screen probes
+# ---------------------------------------------------------------------------
+function Shot([string]$name) {
+  $e = $script:E2E
+  if ($e.Width -le 0 -or $e.Height -le 0) { return }
+  $e.ShotIndex++
+  $file = Join-Path $e.ArtifactDir ("{0:d2}-{1}.png" -f $e.ShotIndex, $name)
+  $w = $e.Width
+  $h = $e.Height
+  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($e.Left, $e.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+  $g.Dispose()
+  $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  Write-Host "  screenshot: $file"
+}
+
+function Get-RegionHash([int]$x, [int]$y, [int]$w, [int]$h) {
+  $e = $script:E2E
+  if ($w -le 0 -or $h -le 0) { return "" }
+  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($e.Left + $x, $e.Top + $y, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+  $g.Dispose()
+  $ms = New-Object System.IO.MemoryStream
+  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  $bytes = $ms.ToArray()
+  $ms.Dispose()
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $hash = [BitConverter]::ToString($sha.ComputeHash($bytes))
+  $sha.Dispose()
+  return $hash
+}
+
+# ---------------------------------------------------------------------------
+# Focus / IME / input
+# ---------------------------------------------------------------------------
+function Get-GuiForegroundInfo {
+  $e = $script:E2E
+  $fg = [DottermGuiE2E]::GetForegroundWindow()
+  $procId = [uint32]0
+  if ($fg -ne [IntPtr]::Zero) { $procId = [DottermGuiE2E]::WindowPid($fg) }
+  $title = [DottermGuiE2E]::WindowTitle($fg)
+  $expectedPid = [uint32]0
+  if ($e.GuiProc) { $expectedPid = [uint32]$e.GuiProc.Id }
+  return @{
+    Hwnd = $fg
+    Pid = $procId
+    Title = $title
+    ExpectedHwnd = $e.Hwnd
+    ExpectedPid = $expectedPid
+    Matched = $false
+  }
+}
+
+function Test-ForegroundInfo($info) {
+  if ($null -eq $info) { return $false }
+  if ($info.ExpectedHwnd -eq [IntPtr]::Zero) { return $false }
+  if ($info.Hwnd -ne $info.ExpectedHwnd) { return $false }
+  if ($info.ExpectedPid -eq [uint32]0) { return $false }
+  if ($info.Pid -ne $info.ExpectedPid) { return $false }
+  if ($info.Title -notlike "*Dotterm*") { return $false }
+  return $true
+}
+
+function Wait-GuiForeground {
+  param([int]$TimeoutMs = 5000, [switch]$Refocus)
+  $e = $script:E2E
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  $info = Get-GuiForegroundInfo
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $info = Get-GuiForegroundInfo
+    if (Test-ForegroundInfo $info) {
+      $info.Matched = $true
+      return $info
+    }
+    if ($Refocus -and $e.Hwnd -ne [IntPtr]::Zero) {
+      [DottermGuiE2E]::ForceForeground($e.Hwnd)
+    }
+    Start-Sleep -Milliseconds 120
+  }
+  if (Test-ForegroundInfo $info) { $info.Matched = $true }
+  return $info
+}
+
+function Confirm-GuiForeground {
+  param([int]$TimeoutMs = 5000)
+  return (Wait-GuiForeground -TimeoutMs $TimeoutMs -Refocus)
+}
+
+function Focus-Gui {
+  $e = $script:E2E
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
+    [DottermGuiE2E]::ForceForeground($e.Hwnd)
+    Start-Sleep -Milliseconds 250
+    $clickX = [Math]::Min($e.Width - 60, 1200)
+    $clickY = [Math]::Min($e.Height - 60, 250)
+    if ($clickX -lt 10) { $clickX = 10 }
+    if ($clickY -lt 10) { $clickY = 10 }
+    [DottermGuiE2E]::SetCursorPos($e.Left + $clickX, $e.Top + $clickY) | Out-Null
+    Start-Sleep -Milliseconds 80
+    [DottermGuiE2E]::Mouse(0x0002)
+    Start-Sleep -Milliseconds 40
+    [DottermGuiE2E]::Mouse(0x0004)
+    for ($i = 0; $i -lt 15; $i++) {
+      Start-Sleep -Milliseconds 100
+      $fg = [DottermGuiE2E]::GetForegroundWindow()
+      if ($fg -eq $e.Hwnd) { break }
+      [DottermGuiE2E]::ForceForeground($e.Hwnd)
+    }
+    if ($fg -eq $e.Hwnd) { break }
+    $e.FocusRetries++
+    Write-Diag "Focus-Gui attempt $($attempt + 1) missed foreground"
+  }
+  Start-Sleep -Milliseconds 400
+  $info = Wait-GuiForeground -TimeoutMs 3000 -Refocus
+  Write-Host ("  focus check: hwnd={0} foreground={1} pid={2} title='{3}' matched={4}" -f $info.ExpectedHwnd, $info.Hwnd, $info.Pid, $info.Title, $info.Matched)
+  if (-not $info.Matched) {
+    Write-Diag "Focus-Gui could not acquire foreground (expected hwnd/pid/title)"
+    try { Shot "focus-failure" } catch { }
+    throw "GUI focus lost: expected hwnd=$($info.ExpectedHwnd) pid=$($info.ExpectedPid) title~Dotterm, actual hwnd=$($info.Hwnd) pid=$($info.Pid) title='$($info.Title)'"
+  }
+  return $info
+}
+
+function Disable-Ime {
+  $e = $script:E2E
+  [DottermGuiE2E]::ImmAssociateContextEx($e.Hwnd, [IntPtr]::Zero, 0) | Out-Null
+  [DottermGuiE2E]::ImmAssociateContext($e.Hwnd, [IntPtr]::Zero) | Out-Null
+  $usHkl = [DottermGuiE2E]::LoadKeyboardLayout("00000409", 1)
+  if ($usHkl -ne [IntPtr]::Zero) {
+    [DottermGuiE2E]::PostMessage($e.Hwnd, 0x0050, [IntPtr]::Zero, $usHkl) | Out-Null
+  }
+}
+
+function Start-GuiWindow {
+  $e = $script:E2E
+  Write-Host "[gui-e2e][$($e.Module)] starting GUI"
+  $e.Hwnd = [IntPtr]::Zero
+  $e.Width = 0
+  $e.Height = 0
+  $e.GuiProc = Start-Process -FilePath $e.Gui -PassThru
+  $hwnd = [IntPtr]::Zero
+  $deadline = [DateTime]::UtcNow.AddSeconds(20)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $e.GuiProc.Refresh()
+    if ($e.GuiProc.HasExited) { Fail "GUI exited early with code $($e.GuiProc.ExitCode)" }
+    if ($e.GuiProc.MainWindowHandle -ne [IntPtr]::Zero) {
+      $hwnd = $e.GuiProc.MainWindowHandle
+      break
+    }
+    Start-Sleep -Milliseconds 120
+  }
+  if ($hwnd -eq [IntPtr]::Zero) { Fail "GUI main window did not appear" }
+  $e.Hwnd = $hwnd
+  # Let the first frame finish painting and mounting hitboxes/focus handles
+  # before injecting any input (debug builds may take >1s to render).
+  Start-Sleep -Milliseconds 3000
+  $client = New-Object DottermGuiE2E+RECT
+  [DottermGuiE2E]::GetClientRect($e.Hwnd, [ref]$client) | Out-Null
+  $origin = New-Object DottermGuiE2E+POINT
+  $origin.X = 0
+  $origin.Y = 0
+  [DottermGuiE2E]::ClientToScreen($e.Hwnd, [ref]$origin) | Out-Null
+  $e.Rect = $client
+  $e.Left = $origin.X
+  $e.Top = $origin.Y
+  $e.Width = $client.Right - $client.Left
+  $e.Height = $client.Bottom - $client.Top
+  Write-Host "[gui-e2e][$($e.Module)] client origin=$($origin.X),$($origin.Y) size=$($e.Width)x$($e.Height)"
+  Disable-Ime
+  Start-Sleep -Milliseconds 200
+  $null = Focus-Gui
+  # Focusing/activating the window may re-associate the default IME; disable again.
+  Disable-Ime
+  Start-Sleep -Milliseconds 150
+}
+
+function Close-GuiWindow {
+  $e = $script:E2E
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
+    $e.GuiProc.Refresh()
+    if ($e.GuiProc.HasExited) { return $true }
+    Click-Rel ($e.Width - 23) 19
+    for ($i = 0; $i -lt 25; $i++) {
+      Start-Sleep -Milliseconds 100
+      $e.GuiProc.Refresh()
+      if ($e.GuiProc.HasExited) { return $true }
+    }
+  }
+  $e.GuiProc.Refresh()
+  return $e.GuiProc.HasExited
+}
+
+function Ensure-Foreground {
+  $e = $script:E2E
+  if ($e.Hwnd -eq [IntPtr]::Zero) { return }
+  $info = Get-GuiForegroundInfo
+  if (Test-ForegroundInfo $info) { return }
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
+    $e.FocusRetries++
+    Write-Diag "foreground mismatch (attempt $($attempt + 1)); refocusing"
+    [DottermGuiE2E]::ForceForeground($e.Hwnd)
+    Start-Sleep -Milliseconds (180 + 90 * $attempt)
+    $info = Get-GuiForegroundInfo
+    if (Test-ForegroundInfo $info) { return }
+  }
+  $info = Wait-GuiForeground -TimeoutMs 1500 -Refocus
+  if (-not $info.Matched) {
+    Write-Diag "unable to acquire foreground after 5 attempts"
+    try { Shot "focus-failure" } catch { }
+    throw "GUI focus lost: expected hwnd=$($info.ExpectedHwnd) pid=$($info.ExpectedPid) title~Dotterm, actual hwnd=$($info.Hwnd) pid=$($info.Pid) title='$($info.Title)'"
+  }
+}
+
+function Key([byte]$vk) {
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [DottermGuiE2E]::KeyTap($vk)
+}
+
+function KeyExt([byte]$vk) {
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [DottermGuiE2E]::TapVk([uint16]$vk, $true)
+  Start-Sleep -Milliseconds 40
+}
+
+function Combo([byte[]]$mods, [byte]$vk) {
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [DottermGuiE2E]::Combo($mods, $vk)
+  [DottermGuiE2E]::KeyUp(0x11)
+  [DottermGuiE2E]::KeyUp(0x10)
+  [DottermGuiE2E]::KeyUp(0x12)
+  Start-Sleep -Milliseconds 40
+}
+
+function Release-Mods {
+  [DottermGuiE2E]::KeyUp(0x11)
+  [DottermGuiE2E]::KeyUp(0x10)
+  [DottermGuiE2E]::KeyUp(0x12)
+  Start-Sleep -Milliseconds 30
+}
+
+function Send-Text([string]$text) {
+  Ensure-Foreground
+  foreach ($ch in $text.ToCharArray()) {
+    [DottermGuiE2E]::UnicodeCharFocused($ch, $script:E2E.Hwnd)
+    Start-Sleep -Milliseconds 20
+  }
+  Start-Sleep -Milliseconds 80
+}
+
+function Type-Ascii([string]$text) {
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [DottermGuiE2E]::TypeText($text, $script:E2E.Hwnd)
+  Start-Sleep -Milliseconds 100
+}
+
+function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
+  $e = $script:E2E
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    Ensure-Foreground
+    [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+    [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
+    Start-Sleep -Milliseconds 160
+    # Another window may steal focus while the cursor settles; re-check right
+    # before injecting the click instead of clicking into the wrong window.
+    if ([DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
+      $e.FocusRetries++
+      Write-Diag "foreground changed before click at $x,$y (attempt $attempt)"
+      continue
+    }
+    if ($button -eq 0) {
+      [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0004)
+    } else {
+      [DottermGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0010)
+    }
+    Start-Sleep -Milliseconds 150
+    return
+  }
+  Write-Diag "click at $x,$y skipped after focus retries"
+}
+
+function DoubleClick-Rel([int]$x, [int]$y) {
+  $e = $script:E2E
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
+  Start-Sleep -Milliseconds 80
+  for ($i = 0; $i -lt 2; $i++) {
+    Ensure-Foreground
+    [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+    [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 25; [DottermGuiE2E]::Mouse(0x0004)
+    Start-Sleep -Milliseconds 90
+  }
+  Start-Sleep -Milliseconds 250
+}
+
+function Drag-Rel([int]$x1, [int]$y1, [int]$x2, [int]$y2) {
+  $e = $script:E2E
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [DottermGuiE2E]::SetCursorPos($e.Left + $x1, $e.Top + $y1) | Out-Null
+  Start-Sleep -Milliseconds 100
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [DottermGuiE2E]::Mouse(0x0002)
+  Start-Sleep -Milliseconds 80
+  $steps = 12
+  for ($i = 1; $i -le $steps; $i++) {
+    $x = [int]($x1 + ($x2 - $x1) * $i / $steps)
+    $y = [int]($y1 + ($y2 - $y1) * $i / $steps)
+    [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
+    Start-Sleep -Milliseconds 35
+  }
+  Start-Sleep -Milliseconds 100
+  [DottermGuiE2E]::Mouse(0x0004)
+  Start-Sleep -Milliseconds 300
+}
+
+# ---------------------------------------------------------------------------
+# Misc helpers
+# ---------------------------------------------------------------------------
+function Write-Utf8NoBom([string]$path, [string]$text) {
+  [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Set-ClipboardText([string]$text) {
+  Set-Clipboard -Value $text
+  Start-Sleep -Milliseconds 80
+}
+
+function Open-ProfilePicker {
+  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'P')
+  Start-Sleep -Milliseconds 350
+}
+
+# Kept for optional external-editor coverage (e.g. settings -> config file page
+# "Show config file" button). The old right-click gear / picker right-click
+# edit entry points are intentionally gone and are no longer tested.
+function Wait-EditorMarker([string]$needle, [int]$TimeoutMs = 6000) {
+  $e = $script:E2E
+  $null = Wait-Until {
+    if (Test-Path -LiteralPath $e.EditorMarker) {
+      $text = Get-Content -LiteralPath $e.EditorMarker -Raw -ErrorAction SilentlyContinue
+      if ($text -match [regex]::Escape($needle)) { $true } else { $null }
+    } else { $null }
+  } $TimeoutMs "external editor marker containing $needle"
+}
+
+# Shared status-bar recording toggle check. The record segment currently lives
+# in the status bar; a built-in logging plugin is expected to own this later.
+# Pass the segment point explicitly so coordinates stay centralized.
+function Test-StatusRecordingToggle {
+  param(
+    [string]$SessionId,
+    [string]$Marker,
+    [hashtable]$Point = $null,
+    [string]$ShotPrefix = ""
+  )
+  $L = Get-UiLayout
+  if ($null -eq $Point) { $Point = $L.StatusBar.Record }
+  $recBefore = Invoke-Cli @("session", "logging", $SessionId)
+  Check (-not $recBefore.data.recording) "recording is off before clicking status-bar toggle"
+  Click-Rel $Point.X $Point.Y
+  $null = Wait-Until {
+    $r = Invoke-Cli @("session", "logging", $SessionId)
+    if ($r.data.recording -eq $true) { $r } else { $null }
+  } 5000 "status-bar recording on"
+  Pass "status-bar recording toggle starts live recording"
+  Shot ($ShotPrefix + "recording-on")
+  Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
+  Start-Sleep -Milliseconds 150
+  Type-Ascii "echo $Marker"
+  Key $VK.Enter
+  Wait-Until {
+    try { $null = Invoke-Cli @("session", "wait", $SessionId, "--text", $Marker, "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
+  } 10000 "recorded marker rendered" | Out-Null
+  Click-Rel $Point.X $Point.Y
+  $null = Wait-Until {
+    $r = Invoke-Cli @("session", "logging", $SessionId)
+    if ($r.data.recording -eq $false) { $r } else { $null }
+  } 5000 "status-bar recording off"
+  Pass "status-bar recording toggle stops live recording"
+  $null = Wait-Until {
+    $hit = $false
+    if (Test-Path -LiteralPath $script:E2E.LogsDir) {
+      foreach ($f in Get-ChildItem -LiteralPath $script:E2E.LogsDir -File -ErrorAction SilentlyContinue) {
+        if ((Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($Marker)) { $hit = $true }
+      }
+    }
+    if ($hit) { $true } else { $null }
+  } 5000 "recorded marker written to session log"
+  Pass "recording toggle writes real session output to the safe log directory"
+  Shot ($ShotPrefix + "recording-off")
+}
+
+# ---------------------------------------------------------------------------
+# Centralized UI geometry
+# ---------------------------------------------------------------------------
+# All coordinates are client-relative pixels for the default 1440x900 frameless
+# window. Keep GUI chrome constants in sync with:
+#   apps/gui/src/gpu_app/topbar.rs, status_bar.rs, bottom.rs, picker.rs,
+#   settings_view.rs, connections.rs, connection_dialogs.rs, term_menu.rs
+# TODO(GUI merge): the main agent should re-tune the coordinates marked TODO
+# after the pending UI merges (status-bar layout, bottom dock toggle move,
+# settings/connections tweaks). Keep changes in this section only.
+function Get-TopPlusX([int]$TabCount) {
+  return $TabCount * 190 + 18
+}
+
+function Get-TopPickerX([int]$TabCount) {
+  return $TabCount * 190 + 54
+}
+
+function Get-BottomDockTogglePoint {
+  $L = Get-UiLayout
+  # TODO(GUI merge): the dock toggle is moving from the top bar to the
+  # bottom-right status bar. When StatusBar.Segments gains "dock-toggle" this
+  # helper switches to it automatically.
+  if ($L.StatusBar.Segments.ContainsKey("dock-toggle")) {
+    return $L.StatusBar.Segments["dock-toggle"]
+  }
+  return $L.TopBar.BottomDockToggle
+}
+
+function Get-UiLayout {
+  $w = [int]$script:E2E.Width
+  $h = [int]$script:E2E.Height
+
+  # --- top bar: [tabs...] [+] [picker] ... [dock toggle] [gear] [win controls] ---
+  $topWinControlsW = 138
+  $topGearW = 42
+  $topActionW = 38
+  $topRowY = 19
+  $topGearX = [int]($w - $topWinControlsW - ($topGearW / 2))
+  $topDockToggleX = [int]($w - $topWinControlsW - $topGearW - ($topActionW / 2))
+
+  # --- status bar: right-aligned action segments; last entry is rightmost ---
+  $statusH = 26
+  $statusY = [int]($h - ($statusH / 2))
+  # TODO(GUI merge): future order (left -> right) is command-bar toggle,
+  # recording, reconnect (rightmost reconnect). Update this list when the new
+  # status-bar layout lands; segment centers are derived automatically.
+  $statusSegments = @(
+    @{ Name = "reconnect"; Width = 64 },
+    @{ Name = "record"; Width = 64 }
+  )
+  $segmentPositions = @{}
+  $cursorX = $w
+  for ($i = $statusSegments.Count - 1; $i -ge 0; $i--) {
+    $seg = $statusSegments[$i]
+    $cursorX = $cursorX - [int]$seg.Width
+    $segmentPositions[$seg.Name] = @{ X = [int]($cursorX + ($seg.Width / 2)); Y = $statusY }
+  }
+  $statusOrder = @($statusSegments | ForEach-Object { $_.Name })
+
+  # --- bottom command dock (default height 108; status bar 26 at the bottom) ---
+  $defaultBottomH = 108
+  $cardTop = $h - $statusH - $defaultBottomH
+  $quickChipY = $cardTop + 5 + 16
+  $quickChipX = 12 + 16
+
+  # --- terminal context menu (anchored at right-click point) ---
+  # Rows are 32px high with 1px gap (step 33), first row center +21 from click.
+  $termMenu = @{
+    X = 600
+    Y = 300
+    ItemXOffset = 88
+    FirstCenter = 21
+    RowHeight = 33
+  }
+
+  # --- connection selector (picker) ---
+  # Panel top = 38, search = 44, group header ~34, row = 38, footer = 34.
+  # TODO(GUI merge): verify row/folder offsets after picker layout changes.
+  $pickerW = 500
+  $pickerLeft = [int](($w - $pickerW) / 2)
+  $pickerRow = @{ X = $pickerLeft + 200; Y = 38 + 44 + 34 + 19 }
+  $pickerFolder = @{ X = $pickerLeft + 60; Y = 38 + 44 + 34 + 38 + 8 + 34 - 17 }
+
+  # --- settings navigation (y centers for the 1440x900 compact density) ---
+  # TODO(GUI merge): update these y positions if the settings nav changes.
+  $settingsNav = @{
+    X = 100
+    application = 75
+    appearance = 110
+    connections = 145
+    terminal = 179
+    "color-scheme" = 214
+    "config-sync" = 249
+    hotkeys = 283
+    mcp = 318
+    plugins = 353
+    shell = 387
+    ssh = 422
+    vault = 457
+    window = 491
+    "config-file" = 526
+  }
+  # Application page "enable animations" row toggle (reduce_motion=false baseline).
+  $settingsAppToggle = @{ X = 1153; Y = 443 }
+
+  # --- settings -> connections page ---
+  $connNavW = 222
+  $connPad = 20
+  $connContentLeft = $connNavW + $connPad
+  $connContentW = [Math]::Min(700, $w - $connNavW - 2 * $connPad)
+  $connListRight = $connContentLeft + $connContentW
+  $connections = @{
+    Filter = @{ X = [int]($connContentLeft + 260); Y = 110 }
+    NewButton = @{ X = [int]($connListRight - 37); Y = 110 }
+    RowX = 420
+    FirstRowY = 202
+    RowHeight = 40
+    ActionRightInset = 12
+    ActionGap = 2
+    ActionWidth = 26
+    DeleteConfirm = @{ X = [int]($w / 2 + 135); Y = [int](($h - 176) / 2 + 99) }
+    ListRegion = @{ X = 250; Y = 140; W = 640; H = 300 }
+    ContentLeft = $connContentLeft
+    ContentWidth = $connContentW
+    ListRight = $connListRight
+  }
+
+  # --- quick command add/edit dialog (centered 460x268) ---
+  $dlgLeft = [int](($w - 460) / 2)
+  $dlgTop = [int](($h - 268) / 2)
+  $quickDialog = @{
+    NameField = @{ X = $dlgLeft + 200; Y = $dlgTop + 62 }
+    CommandField = @{ X = $dlgLeft + 200; Y = $dlgTop + 142 }
+  }
+
+  # --- quick-connect dialogs (reference geometry for tuning) ---
+  $quickConnect = @{
+    PasswordDialog = @{ X = [int](($w - 420) / 2); Y = [int](($h - 220) / 2); W = 420 }
+    BaudDialog = @{ X = [int](($w - 340) / 2); Y = 38; W = 340 }
+  }
+
+  return @{
+    Width = $w
+    Height = $h
+    TopBar = @{
+      RowY = $topRowY
+      Gear = @{ X = $topGearX; Y = $topRowY }
+      BottomDockToggle = @{ X = $topDockToggleX; Y = $topRowY }
+    }
+    StatusBar = @{
+      Height = $statusH
+      Y = $statusY
+      Order = $statusOrder
+      Segments = $segmentPositions
+      Reconnect = $segmentPositions["reconnect"]
+      Record = $segmentPositions["record"]
+    }
+    BottomDock = @{
+      DefaultHeight = $defaultBottomH
+      CardTop = $cardTop
+      QuickChipY = $quickChipY
+      FirstChip = @{ X = $quickChipX; Y = $quickChipY }
+      SecondChip = @{ X = 12 + 57 + 2 + 40; Y = $quickChipY }
+      AddButton = @{ X = $w - 29; Y = $quickChipY }
+      Resizer = @{ X = 700; Y = $cardTop + 2 }
+      DragTargetY = $h - $statusH - 224
+    }
+    Terminal = @{
+      Focus = @{ X = 620; Y = 320 }
+      Menu = $termMenu
+    }
+    Picker = @{
+      Width = $pickerW
+      Left = $pickerLeft
+      Row = $pickerRow
+      Folder = $pickerFolder
+    }
+    Settings = @{
+      NavX = $settingsNav.X
+      Nav = $settingsNav
+      AppAnimationsToggle = $settingsAppToggle
+    }
+    Connections = $connections
+    QuickDialog = $quickDialog
+    QuickConnect = $quickConnect
+    Toast = @{ X = $w - 380; Y = $h - 82; W = 370; H = 46 }
+    # Static background region (away from the terminal prompt and chrome) used
+    # to detect full-screen modal backdrops appearing/disappearing.
+    Probe = @{ X = $w - 220; Y = 60; W = 120; H = 80 }
+  }
+}
+
+function Get-ConnectionRowPoint {
+  param([int]$RowIndex = 0, [string]$Action = "row")
+  $L = Get-UiLayout
+  $C = $L.Connections
+  $y = $C.FirstRowY + $RowIndex * $C.RowHeight
+  $x = $C.RowX
+  if ($Action -ne "row") {
+    $right = $C.ListRight - $C.ActionRightInset
+    $slot = 0
+    switch ($Action) {
+      "del" { $slot = 0 }
+      "dup" { $slot = 1 }
+      "edit" { $slot = 2 }
+      "play" { $slot = 3 }
+      default { $slot = 0 }
+    }
+    $centerOffset = ($C.ActionWidth / 2) + ($slot * ($C.ActionWidth + $C.ActionGap))
+    $x = [int]($right - $centerOffset)
+  }
+  return @{ X = [int]$x; Y = [int]$y }
+}
