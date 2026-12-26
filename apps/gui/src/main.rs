@@ -701,15 +701,13 @@ mod tests {
         assert!(!topbar.contains("toggle-bottom-bar"));
 
         // Settings → Plugins renders Core plugin.list rows (external + WASM)
-        // with a comment-preserving enable toggle via the settings save queue.
+        // with a comment-preserving enable toggle plus editable WASM default
+        // resource limits; stale empty-state/description copy is gone.
         assert!(settings_view.contains("settings-plugin-toggle-"));
         assert!(settings_view.contains("settings-plugins-folder"));
         assert!(settings_view.contains("open_plugins_folder"));
         assert!(settings.contains("open_plugins_folder"));
         assert!(settings_view.contains("set_plugin_enabled"));
-        assert!(settings_view.contains("plugin_contributions_summary"));
-        assert!(settings_view.contains("settings.plugins.contributions"));
-        assert!(settings_view.contains("settings.plugins.description"));
         assert!(settings_view.contains("settings.plugins.folder"));
         assert!(settings_view.contains("settings.plugins.kind.wasm"));
         assert!(settings_view.contains("settings.plugins.kind.external"));
@@ -719,13 +717,25 @@ mod tests {
         assert!(settings_view.contains("settings.plugins.diagnostic.error"));
         assert!(settings_view.contains("settings.plugins.diagnostic.warning"));
         assert!(settings_view.contains("settings.plugins.last_error"));
-        assert!(settings_view.contains("settings.plugins.empty_title"));
-        assert!(settings_view.contains("settings.plugins.empty_desc"));
-        assert!(!settings_view.contains("settings.plugins.note"));
+        assert!(settings_view.contains("settings.plugins.wasm.title"));
+        assert!(settings_view.contains("SettingsField::WasmDefaultMemory"));
+        assert!(settings_view.contains("SettingsField::WasmDefaultFuel"));
+        assert!(settings_view.contains("SettingsField::WasmDefaultTimeout"));
+        assert!(!settings_view.contains("plugin_contributions_summary"));
+        assert!(!settings_view.contains("settings.plugins.description"));
+        assert!(!settings_view.contains("settings.plugins.empty_title"));
+        assert!(!settings_view.contains("settings.plugins.empty_desc"));
+        assert!(!settings_view.contains("settings.plugins.contributions"));
         assert!(settings_view.contains("PluginKind::Wasm"));
         assert!(settings.contains("set_plugin_enabled"));
         assert!(settings.contains("patch_plugin_enabled"));
+        assert!(settings.contains("patch_wasm_default_max_memory_bytes"));
+        assert!(settings.contains("patch_wasm_default_max_fuel"));
+        assert!(settings.contains("patch_wasm_default_timeout_ms"));
         assert!(config.contains("pub fn patch_plugin_enabled"));
+        assert!(config.contains("pub fn patch_wasm_default_max_memory_bytes"));
+        assert!(config.contains("pub fn patch_wasm_default_max_fuel"));
+        assert!(config.contains("pub fn patch_wasm_default_timeout_ms"));
 
         // Picker, password and baud dialogs share the top-centered Tabby
         // floating-card style (no dark scrim).
@@ -743,20 +753,30 @@ mod tests {
         assert!(dialogs.contains("baud-dialog"));
         assert!(dialogs.contains("default_baud_index"));
 
-        // Locale keys for plugin controls/degrades exist in both locales.
+        // Locale keys for plugin controls/degrades exist in both locales;
+        // stale plugin UI contribution/empty-state copy is gone.
         for text in [zh, en] {
             for key in [
                 "plugin_disabled:",
                 "wasm:",
+                "memory:",
+                "fuel:",
+                "timeout:",
                 "kind:",
-                "targets:",
-                "contributions:",
-                "contrib:",
                 "diagnostic:",
                 "last_error:",
             ] {
                 assert!(text.contains(key), "missing locale key {key}");
             }
+            assert!(!text.contains("targets:"));
+            assert!(!text.contains("contributions:"));
+            assert!(!text.contains("empty_title:"));
+            assert!(!text.contains("empty_desc:"));
+            assert!(!text.contains("global.yaml"));
+            assert!(!text.contains("MCP Client"));
+            assert!(!text.contains("MCP client"));
+            assert!(!text.contains("日志录制与底部命令栏为原生功能"));
+            assert!(!text.contains("Logging and the bottom command bar are native features"));
         }
     }
 
@@ -961,7 +981,9 @@ mod tests {
             "listen_auth:",
             "tools_allow_desc:",
             "folder:",
-            "empty_title:",
+            "memory:",
+            "fuel:",
+            "timeout:",
             "state:",
             "kind:",
             "diagnostic:",
@@ -990,6 +1012,12 @@ mod tests {
             assert!(!text.contains("    note: \""), "removed plugins.note locale line still present");
             assert!(!text.contains("内置插件默认启用，外部插件以独立进程运行"));
             assert!(!text.contains("Built-in plugins are enabled by default and external plugins run as isolated processes"));
+            assert!(!text.contains("本产品不提供 MCP Client"));
+            assert!(!text.contains("this product is not an MCP client"));
+            assert!(!text.contains("状态保存在 global.yaml"));
+            assert!(!text.contains("State is stored in global.yaml"));
+            assert!(!text.contains("当前配置仅保存在本机的 global.yaml"));
+            assert!(!text.contains("Edit global.yaml directly"));
         }
 
         // Real GUI behaviours wired to terminal defaults.
@@ -1122,6 +1150,19 @@ mod tests {
             (
                 "config-sync/controls",
                 &["\"settings-config-sync-folder\"", "render_settings_config_sync"],
+            ),
+            (
+                "plugins/wasm-limits",
+                &[
+                    "SettingsField::WasmDefaultMemory",
+                    "SettingsField::WasmDefaultFuel",
+                    "SettingsField::WasmDefaultTimeout",
+                    "parse_wasm_memory_mib",
+                    "patch_wasm_default_max_memory_bytes",
+                    "patch_wasm_default_max_fuel",
+                    "patch_wasm_default_timeout_ms",
+                    "\"settings-plugins-folder\"",
+                ],
             ),
         ];
         for (name, needles) in wired {

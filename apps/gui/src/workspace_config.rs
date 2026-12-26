@@ -606,8 +606,12 @@ workspace:
 #         allow: []             # 非空时仅允许列出的工具
 #         deny: []              # 永远拒绝，优先级高于 allow；密钥读取硬禁止
 #
-# plugins：插件启用与显式授权（默认关闭、默认拒绝；详见 docs/10-plugin-sdk.md）
+# plugins：WASM 默认资源限制与插件启用授权（默认关闭、默认拒绝；详见 docs/10-plugin-sdk.md）
 #   plugins:
+#     wasm:
+#       timeout_ms: 5000
+#       max_memory_bytes: 16777216
+#       max_fuel: 500000000
 #     entries:
 #       com.example.notifier:
 #         enabled: true

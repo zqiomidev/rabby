@@ -158,7 +158,7 @@ notices:
   profile_not_loaded: "Config not loaded by Core yet: %{message}"
   save_conflict_global: "Save conflict: disk content changed; disk was not overwritten"
   save_failed_code: "Save failed (%{code}): %{message}"
-  global_builtin_readonly: "Settings not saved: could not create user global.yaml"
+  global_builtin_readonly: "Settings not saved: could not create the user config file"
   layout_save_conflict: "Layout save conflict: %{message} (will retry)"
   read_profile_for_quick_failed: "Cannot read config %{config} to save quick command: %{message}"
   save_quick_failed: "Failed to save quick command: %{message}"
@@ -353,7 +353,7 @@ settings:
   title: "Settings"
   reset: "Reset"
   core_offline: "Core offline: cannot save settings"
-  core_offline_read: "global configuration has not loaded yet; try again"
+  core_offline_read: "configuration has not loaded yet; try again"
   status:
     unsaved: "Unsaved changes"
     saving: "Saving…"
@@ -449,7 +449,7 @@ settings:
       history_next: "Next command history"
       quick_command_save: "Save current command as quick command"
   mcp:
-    description: "Configure the MCP Server exposed to external agents (this product is not an MCP client)."
+    description: "Configure the MCP Server exposed to external agents."
     tab:
       basic: "Basic"
       listen_auth: "Listen & Auth"
@@ -515,10 +515,16 @@ settings:
       out_of_range: "Out of allowed range %{detail}"
       invalid_number: "Not a valid number: %{detail}"
   plugins:
-    description: "Logging and the bottom command bar are native features; external plugins run as processes and WASM plugins run inside Core. State is stored in global.yaml."
     folder: "Plugins folder"
-    empty_title: "No plugins discovered"
-    empty_desc: "No plugins discovered. External plugins run as isolated processes and WASM plugins run inside Core; install and enable them in the plugins folder."
+    wasm:
+      title: "WASM resource limits"
+      memory: "Default memory cap (MiB)"
+      fuel: "Default CPU budget (Fuel)"
+      timeout: "Default execution timeout (ms)"
+      error:
+        memory: "Memory cap must be between 1 and 64 MiB"
+        fuel: "CPU budget must be between 1000 and 10000000000"
+        timeout: "Execution timeout must be between 100 and 60000 ms"
     state:
       enabled: "Enabled"
       disabled: "Disabled"
@@ -526,26 +532,15 @@ settings:
     kind:
       wasm: "WASM"
       external: "External"
-    targets: "Targets: %{targets}"
-    contributions: "Contributions: %{summary}"
-    contrib:
-      command_bar: "Command bar"
-      quick_commands: "Quick commands"
-      status_bar: "Status bar"
-      toolbar: "Toolbar"
-      actions: "Actions"
-      cli_commands: "CLI commands"
-      none: "None"
     diagnostic:
       error: "Error"
       warning: "Warning"
     last_error: "Last error: %{message}"
   config_sync:
     title: "Config lives on this device"
-    desc: "Configuration is stored only in the local global.yaml; real sync support will come later. Use the button below to open the config folder."
+    desc: "Configuration is stored on this device; sync support will come later."
   window:
     density: "Spaciness"
-    density_desc: "Controls settings navigation height and terminal padding (app.density)"
     density_option:
       compact: "Compact"
       cozy: "Cozy"
@@ -559,7 +554,7 @@ settings:
     restore_layout_desc: "Restore the saved layout geometry on startup; disabled uses defaults"
     invalid_ui_size: "UI font size must be between 8 and 32"
   config_file:
-    description: "Edit global.yaml directly; saving applies immediately and preserves comments."
+    description: "Saving applies immediately and preserves comments."
     save: "Save and apply"
     invalid_syntax: "Invalid syntax"
     show_defaults: "Show defaults"

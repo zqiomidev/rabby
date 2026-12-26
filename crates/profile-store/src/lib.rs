@@ -223,6 +223,10 @@ logging:
 # 插件启用与显式授权（可选；默认关闭、默认拒绝；详情见 docs/10-plugin-sdk.md）
 # ---------------------------------------------------------------------------
 # plugins:
+#   wasm:
+#     timeout_ms: 5000
+#     max_memory_bytes: 16777216
+#     max_fuel: 500000000
 #   entries:
 #     com.example.notifier:
 #       enabled: true
@@ -503,8 +507,7 @@ ansi:
 # 用途：仅用于兼容历史 `kind: mcp` / `mcp.servers` 配置；不再提供新功能。
 # 最小必填：schema_version、id、kind: mcp
 # 常用示例：新配置请改用 kind: global 的 mcp_server 段（见 docs/06-mcp-server.md）。
-# 说明：旧设计用于声明外部 MCP Client 服务器；现产品为 MCP Server，配置统一在
-#       kind: global 的 mcp_server 段。新配置不要使用本文件。
+# 说明：配置统一在 kind: global 的 mcp_server 段。新配置不要使用本文件。
 # 文档：docs/03-profile-spec.md §12
 # ============================================================================
 schema_version: 1
@@ -513,10 +516,10 @@ kind: mcp
 name: MCP (default)
 
 # ---------------------------------------------------------------------------
-# mcp：旧版客户端服务器列表（不再产生新功能）
+# mcp：旧版服务器列表（不再产生新功能）
 # ---------------------------------------------------------------------------
 mcp:
-  # 是否启用旧 MCP Client 配置（保留解析）
+  # 是否启用旧版 mcp 配置（保留解析）
   enabled: true
   # 外部服务器引用列表（已废弃，后续版本移除）
   servers: []

@@ -1250,9 +1250,15 @@ impl CoreState {
                 self.hooks.unsubscribe(conn.conn_id);
                 Response::Ok
             }
-            Request::PluginList => Response::PluginList {
-                plugins: self.plugins.statuses(&self.store),
-            },
+            Request::PluginList => {
+                // Rescan plugin directories on demand so dropping a plugin
+                // folder into `<data-root>/plugins` shows up in the settings
+                // list without restarting Core.
+                self.plugins.reload(&self.store).await;
+                Response::PluginList {
+                    plugins: self.plugins.statuses(&self.store),
+                }
+            }
             Request::PluginStatus { plugin_id } => match self.plugins.status(&self.store, &plugin_id) {
                 Some(status) => Response::PluginStatus(status),
                 None => error(

@@ -349,7 +349,7 @@ contributes:
 - `kind: external | wasm`（缺省 `external`；未知值或已移除的 `builtin` 报 `plugin.manifest.kind`）。磁盘插件目录声明 `kind: builtin` 会被拒绝（防伪造内置插件）。
 - `targets`：`wasm` 强制 `[core]`（声明非 core target 产生 `plugin.manifest.wasm_target` warning 并忽略）；`external` 缺省 `[core, gui]`，旧 Manifest 完全兼容；未知 target 产生 `plugin.manifest.unknown_target` warning 并忽略。
 - 贡献（`contributes`）：`external` 可声明 `toolbar`、`status_bar`/`gui.status_bar`（`slot: left|right`、`order: i32`、`kind: status|toggle|button`、`toggle` data 键）、`command_bar`/`gui.command_bar` 等；`wasm` 插件**不支持任何 UI 贡献**（出现 toolbar/status_bar/command_bar/quick_commands/cli_commands/profiles/themes/icons 时产生 `plugin.manifest.wasm_ui_contribution` warning 并忽略，但后端 `actions` 不受影响）。
-- `runtime`：`external` 为 `type: executable` + `command`、`args`、`timeout_ms`；`wasm` 为 `type: wasm` + `file`（默认 `plugin.wasm`）、`timeout_ms`（100..=60000）、`max_memory_bytes`（1..=64 MiB，默认 16 MiB）、`max_fuel`（默认 500,000,000）、可选 `sha256`。非法路径/越界限额/摘要格式分别报 `plugin.manifest.wasm_file`/`wasm_limit`/`wasm_sha256`。
+- `runtime`：`external` 为 `type: executable` + `command`、`args`、`timeout_ms`；`wasm` 为 `type: wasm` + `file`（默认 `plugin.wasm`）、`timeout_ms`（100..=60000）、`max_memory_bytes`（1..=64 MiB，默认 16 MiB）、`max_fuel`（默认 500,000,000）、可选 `sha256`。非法路径/越界限额/摘要格式分别报 `plugin.manifest.wasm_file`/`wasm_limit`/`wasm_sha256`。`wasm` 的 `timeout_ms`/`max_memory_bytes`/`max_fuel` 均可省略：未显式声明时取 `global.yaml` 的 `plugins.wasm` 默认值（`profile.semantic.plugin_wasm_limit` 校验 100–60000 / 1–64 MiB / 1000–10000000000），再回退内置默认；显式值始终优先。
 
 规则：
 
@@ -359,8 +359,8 @@ contributes:
 
 ### 6.2 生命周期
 
-1. 安装：插件目录被 Core/CLI 发现并校验 Manifest（版本、权限、二进制存在性）；
-2. 启用：在用户配置（全局 Profile 的插件启用/权限覆盖，具体字段后续定义）中启用；
+1. 安装：把插件目录（含 `plugin.yaml` 与可执行入口或 `plugin.wasm`）放入 `<data-root>/plugins/`（设置 → 插件页「插件目录」可直接打开；GUI 重新进入插件页时 Core `plugin.list` 会重新扫描目录），由 Core/CLI 发现并校验 Manifest（版本、权限、二进制/模块存在性）；
+2. 启用：在用户配置（全局 Profile 的 `plugins.entries.<id>` 启用/权限覆盖）或设置 → 插件页开关中启用；
 3. 启动：由后续 `Plugin Host`（独立进程或 CLI 管理）启动插件进程，传入 Core socket 与插件标识；插件通过 SDK 发送 `plugin.hello { plugin_id, manifest_digest, sdk_version, api_version }`；
 4. 订阅：插件声明需要的 Hook 过滤；Core 校验权限后返回 granted capabilities；
 5. 运行：插件接收事件、调用允许的操作；插件退出/崩溃不影响 Core 与终端会话；
@@ -467,7 +467,7 @@ plugins:
 
 **权限强制与审计**：Core 对绑定 `plugin.hello` 的连接按当前 `PluginStatus` 的有效权限逐请求校验（每次重新读取 `global.yaml`，撤销即时生效）；`SessionList`→`session.list`、`SessionSnapshot`/`SessionSnapshotSlice`→`session.snapshot`、`SessionRead`→`session.read`、`SessionInput`→`session.input`、`HooksSubscribe`→`hooks.subscribe`；其余请求（Profile/Lifecycle/Command/Plugin 管理等）一律 `permission_denied`。`SessionInput` 的 `source` 对插件连接强制为 `plugin`（忽略伪造值）并记录 `session.input` 审计与 hook 来源；所有插件连接请求记录 `PluginAuditEntry { at_ms, plugin_id, operation, outcome, detail? }`（操作名/结果码/摘要，不含输入载荷、命令参数或秘密），最近 20 条随 `PluginStatus.audit` 返回，同时写结构化日志 `audit="plugin"`。插件声明或配置 `secret`/`keychain` 等能力被硬拒绝（见上）；`profile.read`/`profile.save` 等不在 v1 插件 allowlist，插件无法经 Core 读取 Profile 或 keychain。
 
-**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存 `<data-root>/state/quick_commands.json`（默认 `clear`/`help`；首次加载若旧路径 `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json` 存在则只读迁移复制，不删旧文件），每会话显隐保存在内存；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页展示 Core `plugin.list` 的外部与 WASM 插件（名称/版本/kind/targets/状态/贡献/诊断），启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
+**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存 `<data-root>/state/quick_commands.json`（默认 `clear`/`help`；首次加载若旧路径 `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json` 存在则只读迁移复制，不删旧文件），每会话显隐保存在内存；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页顶部仅有标题与「插件目录」按钮（安装入口），主体仅有已安装插件行（名称/版本/kind/描述/诊断/启用开关，无空态说明与旧内置/贡献描述）以及 WASM 默认资源限制表单（内存 MiB、CPU fuel、超时 ms，写入 `plugins.wasm.*`，注释保留保存队列，非法输入就地报错）；启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
 
 ### 6.4.2 Core 内嵌 WASM 插件运行时（2026-12-26）
 
@@ -479,7 +479,7 @@ plugins:
 
 **沙箱与安全**：
 
-- 每个插件编译一次缓存 `Module`，每次动作在全新独立 `Store` 中执行；`ResourceLimiter` 限制线性内存（默认 16 MiB，1..=64 MiB）；Wasmtime fuel（`max_fuel`，默认 500,000,000）+ `tokio::time::timeout(timeout_ms)` 双重限制执行时间；`max_wasm_stack` 512 KiB。
+- 每个插件编译一次缓存 `Module`，每次动作在全新独立 `Store` 中执行；`ResourceLimiter` 限制线性内存（默认 16 MiB，1..=64 MiB）；Wasmtime fuel（`max_fuel`，默认 500,000,000）+ `tokio::time::timeout(timeout_ms)` 双重限制执行时间；`max_wasm_stack` 512 KiB。单插件显式声明的 `runtime.*` 优先；省略字段按 `global.plugins.wasm` 默认值解析，每次动作调用时读取当前配置，修改后下次调用即生效。
 - 零 host 导入：无 WASI 文件/网络/时钟/secret 能力；manifest 权限默认拒绝，`secret`/`keychain` 等硬禁止；`plugin.action` 路由要求插件已启用且声明该动作；审计仅记录插件 id/动作 id/结果码（不含 args/payload/秘密），`source` 不可伪造。
 - trap / panic / OOM / 超时 / 非法响应被捕获为稳定错误码，插件进入 `Failed` 状态并记录短诊断（`last_error`），Core 与终端会话不受影响；`reload`（配置变更或 `plugin enable/disable`）可重新加载/重试。
 

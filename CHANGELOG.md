@@ -2,6 +2,14 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-26（插件页清理、WASM 默认资源限制配置）
+
+- **插件页 UI 清理与安装入口**：设置→插件页移除日志/命令栏原生说明、空态占位卡片、插件贡献/目标行（旧内置说明与 `global.yaml` 文案不再出现），顶部保留标题 +「插件目录」按钮；无插件时主体为空；有插件时仅显示名称/版本/类型/描述/诊断与启停开关。Core `plugin.list` 每次重新扫描插件目录，用户把插件目录（`plugin.yaml` + 可执行入口或 `plugin.wasm`）放入 `<data-root>/plugins/` 后重新进入插件页即可发现并启用。
+- **WASM 默认沙箱资源限制**：`global.yaml` 新增 `plugins.wasm.timeout_ms`（100–60000，默认 5000）、`max_memory_bytes`（1–64 MiB，默认 16 MiB）、`max_fuel`（CPU 预算，1000–10000000000，默认 500000000）；Profile schema/语义校验（`profile.semantic.plugin_wasm_limit`）与内置模板同步。插件 `plugin.yaml` 显式声明的限制仍优先，省略字段回退全局默认再回退内置默认；Core 每次 WASM 动作调用按当前配置解析限制。
+- **插件页控件**：新增「WASM 资源限制」表单（默认内存上限 MiB、默认 CPU 配额 Fuel、默认执行超时 ms），输入通过注释保留 patch 写入 `plugins.wasm.*` 并走 Core 保存队列；非法输入就地红框报错不落盘。
+- **文案清理**：移除所有 UI 文案中的 `global.yaml`/YAML 技术描述（配置同步/配置文件页、保存失败提示、密度说明）；MCP 页说明移除“本产品不提供 MCP Client”及其英文对应；旧 `mcp-default.yaml` 注释中的 MCP Client 表述同步清理。
+- **测试与文档**：profile/plugin/core/GUI 非 GPU 测试与 `dotterm-docs -- --check` 通过；更新 `docs/03-profile-spec.md`、`docs/10-plugin-sdk.md`、`docs/12-ui-design.md`、`docs/PROGRESS.md` 与 `global.yaml` 模板注释。
+
 ### 2026-12-26（Core 内嵌 WASM 插件、内置功能原生化；`feat/wasm-plugin-core`）
 
 - **移除内置插件体系，原生实现 logging 与 command-bar**：删除 `crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 与 `kind: builtin` 分支；`com.dotterm.builtin.logging` 改为 Core 原生（`dotterm_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有，`session.logging` RPC + GUI 状态栏原生录制段 + CLI `logs` 原生命令，不再有 `plugin_disabled`/插件开关）；`com.dotterm.builtin.command-bar` 改为 GUI 原生（`QuickCommandsStore`，快捷命令数据迁至 `<data-root>/state/quick_commands.json`，首次加载只读迁移旧插件私有数据文件，每会话显隐保留，提交仍走 `session.input source=gui`）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略；GUI 状态栏顺序保持 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`。

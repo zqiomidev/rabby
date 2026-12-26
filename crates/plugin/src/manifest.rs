@@ -22,9 +22,9 @@ use sha2::{Digest, Sha256};
 
 pub const MANIFEST_FILE: &str = "plugin.yaml";
 pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
-pub const DEFAULT_RUNTIME_TIMEOUT_MS: u64 = 5_000;
-pub const MIN_RUNTIME_TIMEOUT_MS: u64 = 100;
-pub const MAX_RUNTIME_TIMEOUT_MS: u64 = 60_000;
+pub const DEFAULT_RUNTIME_TIMEOUT_MS: u64 = dotterm_profile::DEFAULT_WASM_TIMEOUT_MS;
+pub const MIN_RUNTIME_TIMEOUT_MS: u64 = dotterm_profile::MIN_WASM_TIMEOUT_MS;
+pub const MAX_RUNTIME_TIMEOUT_MS: u64 = dotterm_profile::MAX_WASM_TIMEOUT_MS;
 pub const DEFAULT_TOOLBAR_LOCATION: &str = "session_toolbar_more";
 pub const TOOLBAR_LOCATIONS: &[&str] = &["session_toolbar_more", "top_bar_menu", "command_palette"];
 pub const MAX_CONTRIBUTION_ITEMS: usize = 64;
@@ -34,12 +34,13 @@ pub const MAX_QUICK_COMMAND_CHARS: usize = 2048;
 /// Maximum size of a single `.wasm` plugin module (8 MiB).
 pub const MAX_WASM_BYTES: u64 = 8 * 1024 * 1024;
 pub const DEFAULT_WASM_FILE: &str = "plugin.wasm";
-pub const DEFAULT_WASM_MAX_MEMORY_BYTES: u64 = 16 * 1024 * 1024;
-pub const MIN_WASM_MAX_MEMORY_BYTES: u64 = 1024 * 1024;
-pub const MAX_WASM_MAX_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
-pub const DEFAULT_WASM_MAX_FUEL: u64 = 500_000_000;
-pub const MIN_WASM_MAX_FUEL: u64 = 1_000;
-pub const MAX_WASM_MAX_FUEL: u64 = 10_000_000_000;
+pub const DEFAULT_WASM_MAX_MEMORY_BYTES: u64 =
+    dotterm_profile::DEFAULT_WASM_MAX_MEMORY_BYTES;
+pub const MIN_WASM_MAX_MEMORY_BYTES: u64 = dotterm_profile::MIN_WASM_MAX_MEMORY_BYTES;
+pub const MAX_WASM_MAX_MEMORY_BYTES: u64 = dotterm_profile::MAX_WASM_MAX_MEMORY_BYTES;
+pub const DEFAULT_WASM_MAX_FUEL: u64 = dotterm_profile::DEFAULT_WASM_MAX_FUEL;
+pub const MIN_WASM_MAX_FUEL: u64 = dotterm_profile::MIN_WASM_MAX_FUEL;
+pub const MAX_WASM_MAX_FUEL: u64 = dotterm_profile::MAX_WASM_MAX_FUEL;
 pub const STATUS_BAR_SLOTS: &[&str] = &[
     dotterm_protocol::STATUS_BAR_SLOT_LEFT,
     dotterm_protocol::STATUS_BAR_SLOT_RIGHT,
@@ -68,6 +69,12 @@ pub struct WasmRuntimeSpec {
     pub max_memory_bytes: u64,
     /// Hard cap on Wasmtime fuel per action invocation.
     pub max_fuel: u64,
+    /// True when the manifest explicitly declared the corresponding limit.
+    /// Omitted limits fall back to `global.plugins.wasm` defaults first and
+    /// then to the built-in constants above.
+    pub timeout_ms_explicit: bool,
+    pub max_memory_bytes_explicit: bool,
+    pub max_fuel_explicit: bool,
     /// Optional lowercase hex SHA-256 digest of the `.wasm` bytes.
     pub sha256: Option<String>,
 }
@@ -79,8 +86,46 @@ impl Default for WasmRuntimeSpec {
             timeout_ms: DEFAULT_RUNTIME_TIMEOUT_MS,
             max_memory_bytes: DEFAULT_WASM_MAX_MEMORY_BYTES,
             max_fuel: DEFAULT_WASM_MAX_FUEL,
+            timeout_ms_explicit: false,
+            max_memory_bytes_explicit: false,
+            max_fuel_explicit: false,
             sha256: None,
         }
+    }
+}
+
+impl WasmRuntimeSpec {
+    /// Fill limits omitted from the manifest with `global.plugins.wasm`
+    /// defaults. Explicit manifest values always win; out-of-range global
+    /// values (e.g. hand-edited without validation) are ignored in favour of
+    /// the built-in defaults.
+    pub fn resolved_with(&self, defaults: &dotterm_profile::GlobalWasmConfig) -> Self {
+        let mut out = self.clone();
+        if !self.timeout_ms_explicit {
+            if let Some(v) = defaults
+                .timeout_ms
+                .filter(|v| (MIN_RUNTIME_TIMEOUT_MS..=MAX_RUNTIME_TIMEOUT_MS).contains(v))
+            {
+                out.timeout_ms = v;
+            }
+        }
+        if !self.max_memory_bytes_explicit {
+            if let Some(v) = defaults
+                .max_memory_bytes
+                .filter(|v| (MIN_WASM_MAX_MEMORY_BYTES..=MAX_WASM_MAX_MEMORY_BYTES).contains(v))
+            {
+                out.max_memory_bytes = v;
+            }
+        }
+        if !self.max_fuel_explicit {
+            if let Some(v) = defaults
+                .max_fuel
+                .filter(|v| (MIN_WASM_MAX_FUEL..=MAX_WASM_MAX_FUEL).contains(v))
+            {
+                out.max_fuel = v;
+            }
+        }
+        out
     }
 }
 
@@ -914,6 +959,8 @@ fn parse_wasm_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) ->
         diags,
     );
     spec.timeout_ms = timeout_ms;
+    spec.timeout_ms_explicit =
+        obj.get("timeout_ms").is_some_and(|value| !value.is_null());
     spec.max_memory_bytes = parse_u64_in_range(
         obj.get("max_memory_bytes"),
         MIN_WASM_MAX_MEMORY_BYTES,
@@ -923,6 +970,8 @@ fn parse_wasm_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) ->
         "/runtime/max_memory_bytes",
         diags,
     );
+    spec.max_memory_bytes_explicit =
+        obj.get("max_memory_bytes").is_some_and(|value| !value.is_null());
     spec.max_fuel = parse_u64_in_range(
         obj.get("max_fuel"),
         MIN_WASM_MAX_FUEL,
@@ -932,6 +981,7 @@ fn parse_wasm_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) ->
         "/runtime/max_fuel",
         diags,
     );
+    spec.max_fuel_explicit = obj.get("max_fuel").is_some_and(|value| !value.is_null());
     if let Some(value) = obj.get("sha256") {
         match value {
             Value::String(s) => {

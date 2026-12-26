@@ -77,7 +77,7 @@ use crate::workspace_config::{
 };
 use crate::settings_config::{
     parse_extra_settings, ExtraSettings, RightClickMode, TerminalUiSettings, ThemeModePref,
-    UiDensity,
+    UiDensity, WasmDefaults,
 };
 
 /// Internal helper used by the quick-command dialog to derive command ids.
@@ -292,6 +292,8 @@ pub struct GuiApp {
     pub(super) density: UiDensity,
     /// GUI-consumed `terminal.*` defaults (copy on select, right click, ...).
     pub(super) terminal_ui: TerminalUiSettings,
+    /// Effective `plugins.wasm` default limits shown on the Plugins page.
+    pub(super) wasm_defaults: WasmDefaults,
     /// Profile-driven keymap overrides (`global.yaml` `keymap.bindings`).
     pub(super) keymap_bindings: KeymapBindings,
     pub(super) settings_loaded: bool,
@@ -430,6 +432,7 @@ impl GuiApp {
             system_dark: true,
             density: UiDensity::Compact,
             terminal_ui: TerminalUiSettings::default(),
+            wasm_defaults: WasmDefaults::default(),
             keymap_bindings: KeymapBindings::default(),
             settings_loaded: false,
             global_doc: None,
@@ -3954,6 +3957,7 @@ impl GuiApp {
             self.theme_mode = extra.theme_mode;
             self.density = extra.density;
             self.terminal_ui = extra.terminal;
+            self.wasm_defaults = extra.wasm_defaults;
             self.base_theme_id = parsed
                 .theme
                 .clone()

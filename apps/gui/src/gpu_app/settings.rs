@@ -23,15 +23,18 @@ use crate::i18n::{apply_locale, t, t_args};
 use crate::keymap::KeymapBindings;
 use crate::settings_config::{
     bindings_for_action, combo_conflicts, config_text_is_valid, format_float, format_hotkey_combo,
-    list_to_text, mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form,
-    parse_mcp_settings, patch_app_density, patch_app_locale, patch_app_theme,
-    patch_app_theme_light, patch_app_theme_mode, patch_font_cjk_fallback,
-    patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
-    patch_font_ui, patch_font_ui_size, patch_keymap_bindings, patch_mcp_settings,
-    patch_plugin_enabled, patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
-    patch_terminal_right_click, patch_terminal_scroll_on_input,
+    format_wasm_memory_mib, list_to_text, mcp_tab_for_issue_field, parse_extra_settings,
+    parse_mcp_form, parse_mcp_settings, parse_wasm_memory_mib, patch_app_density,
+    patch_app_locale, patch_app_theme, patch_app_theme_light, patch_app_theme_mode,
+    patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height, patch_font_mono,
+    patch_font_mono_size, patch_font_ui, patch_font_ui_size, patch_keymap_bindings,
+    patch_mcp_settings, patch_plugin_enabled, patch_terminal_copy_on_select,
+    patch_terminal_paste_on_middle_click, patch_terminal_right_click,
+    patch_terminal_scroll_on_input, patch_wasm_default_max_fuel,
+    patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
     patch_workspace_restore_layout, remove_binding, text_to_list, ExtraSettings, McpForm,
-    McpIssue, RightClickMode, ThemeModePref, UiDensity,
+    McpIssue, RightClickMode, ThemeModePref, UiDensity, MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS,
+    MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
 use crate::workspace_config::{
     parse_global_highlights, parse_global_settings, GuiSettings,
@@ -235,10 +238,13 @@ pub(super) enum SettingsField {
     McpRateLimit,
     McpToolsAllow,
     McpToolsDeny,
+    WasmDefaultMemory,
+    WasmDefaultFuel,
+    WasmDefaultTimeout,
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 21] = [
+    pub const ALL: [SettingsField; 24] = [
         SettingsField::HotkeySearch,
         SettingsField::ColorSearch,
         SettingsField::FontFamily,
@@ -260,6 +266,9 @@ impl SettingsField {
         SettingsField::McpRateLimit,
         SettingsField::McpToolsAllow,
         SettingsField::McpToolsDeny,
+        SettingsField::WasmDefaultMemory,
+        SettingsField::WasmDefaultFuel,
+        SettingsField::WasmDefaultTimeout,
     ];
 
     fn placeholder(self) -> String {
@@ -286,6 +295,9 @@ impl SettingsField {
             Self::McpRateLimit => literal("0"),
             Self::McpToolsAllow => literal("session_open, session_input"),
             Self::McpToolsDeny => literal("profile_save"),
+            Self::WasmDefaultMemory => literal("16"),
+            Self::WasmDefaultFuel => literal("500000000"),
+            Self::WasmDefaultTimeout => literal("5000"),
         }
     }
 }
@@ -441,6 +453,9 @@ impl GuiApp {
                         | SettingsField::LineHeight
                         | SettingsField::UiFont
                         | SettingsField::UiSize
+                        | SettingsField::WasmDefaultMemory
+                        | SettingsField::WasmDefaultFuel
+                        | SettingsField::WasmDefaultTimeout
                 ) {
                     self.flush_global_save(cx);
                 }
@@ -505,6 +520,18 @@ impl GuiApp {
             (SettingsField::McpRateLimit, form.rate_limit_per_minute),
             (SettingsField::McpToolsAllow, form.tools_allow),
             (SettingsField::McpToolsDeny, form.tools_deny),
+            (
+                SettingsField::WasmDefaultMemory,
+                format_wasm_memory_mib(self.wasm_defaults.max_memory_bytes),
+            ),
+            (
+                SettingsField::WasmDefaultFuel,
+                self.wasm_defaults.max_fuel.to_string(),
+            ),
+            (
+                SettingsField::WasmDefaultTimeout,
+                self.wasm_defaults.timeout_ms.to_string(),
+            ),
         ]);
         for (field, value) in values {
             if let Some(entity) = self.input_entity(field) {
@@ -673,6 +700,7 @@ impl GuiApp {
         self.theme_mode = extra.theme_mode;
         self.density = extra.density;
         self.terminal_ui = extra.terminal;
+        self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self
             .settings
             .theme
@@ -967,6 +995,51 @@ impl GuiApp {
                     self.set_field_error(
                         "ui_size",
                         Some(t("settings.window.invalid_ui_size")),
+                    );
+                    cx.notify();
+                }
+            },
+            SettingsField::WasmDefaultMemory => match parse_wasm_memory_mib(&value) {
+                Some(bytes) => {
+                    self.set_field_error("wasm_memory", None);
+                    self.settings_apply_patch(cx, false, move |yaml| {
+                        patch_wasm_default_max_memory_bytes(yaml, bytes)
+                    });
+                }
+                None => {
+                    self.set_field_error(
+                        "wasm_memory",
+                        Some(t("settings.plugins.wasm.error.memory")),
+                    );
+                    cx.notify();
+                }
+            },
+            SettingsField::WasmDefaultFuel => match value.trim().parse::<u64>() {
+                Ok(fuel) if (MIN_WASM_MAX_FUEL..=MAX_WASM_MAX_FUEL).contains(&fuel) => {
+                    self.set_field_error("wasm_fuel", None);
+                    self.settings_apply_patch(cx, false, move |yaml| {
+                        patch_wasm_default_max_fuel(yaml, fuel)
+                    });
+                }
+                _ => {
+                    self.set_field_error(
+                        "wasm_fuel",
+                        Some(t("settings.plugins.wasm.error.fuel")),
+                    );
+                    cx.notify();
+                }
+            },
+            SettingsField::WasmDefaultTimeout => match value.trim().parse::<u64>() {
+                Ok(timeout) if (MIN_WASM_TIMEOUT_MS..=MAX_WASM_TIMEOUT_MS).contains(&timeout) => {
+                    self.set_field_error("wasm_timeout", None);
+                    self.settings_apply_patch(cx, false, move |yaml| {
+                        patch_wasm_default_timeout_ms(yaml, timeout)
+                    });
+                }
+                _ => {
+                    self.set_field_error(
+                        "wasm_timeout",
+                        Some(t("settings.plugins.wasm.error.timeout")),
                     );
                     cx.notify();
                 }

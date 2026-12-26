@@ -592,10 +592,12 @@ impl PluginManager {
             ));
         }
         if access.manifest.kind == PluginKind::Wasm {
+            let wasm_defaults = plugins_config(store).wasm;
             return self
                 .invoke_wasm_action(
                     plugin_id,
                     &access,
+                    &wasm_defaults,
                     action_id,
                     session_id.as_deref(),
                     &args,
@@ -670,6 +672,7 @@ impl PluginManager {
         &self,
         plugin_id: &str,
         access: &PluginAccess,
+        wasm_defaults: &dotterm_profile::GlobalWasmConfig,
         action_id: &str,
         session_id: Option<&str>,
         args: &BTreeMap<String, String>,
@@ -679,7 +682,9 @@ impl PluginManager {
             self.record_audit(plugin_id, "plugin.action", "denied", Some("plugin_invalid".into()));
             return Err(("plugin_invalid".into(), "WASM plugin manifest has invalid runtime".into()));
         }
-        let spec = access.manifest.runtime.wasm.clone();
+        // Apply global WASM defaults to limits the manifest did not set
+        // explicitly; global changes take effect on the next action call.
+        let spec = access.manifest.runtime.wasm.resolved_with(wasm_defaults);
         let in_error = self
             .registry
             .lock()
@@ -859,4 +864,28 @@ fn truncate(text: &str, max: usize) -> String {
         out.push(ch);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugins_config_reads_wasm_default_limits_from_global() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("global.yaml"),
+            "schema_version: 1\nid: global\nkind: global\nplugins:\n  wasm:\n    timeout_ms: 2500\n    max_memory_bytes: 33554432\n    max_fuel: 250000000\n  entries:\n    com.example.wasm:\n      enabled: true\n",
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            dotterm_profile_store::ProfileScope::Extra,
+        )]);
+        let cfg = plugins_config(&store);
+        assert_eq!(cfg.wasm.timeout_ms, Some(2500));
+        assert_eq!(cfg.wasm.max_memory_bytes, Some(33_554_432));
+        assert_eq!(cfg.wasm.max_fuel, Some(250_000_000));
+        assert!(cfg.entries.get("com.example.wasm").is_some_and(|e| e.enabled));
+    }
 }

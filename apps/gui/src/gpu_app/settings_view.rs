@@ -30,6 +30,8 @@ const MCP_TAB_WIDTH: f32 = 104.0;
 const MCP_TAB_HEIGHT: f32 = 40.0;
 const MCP_ROW_HEIGHT: f32 = 64.0;
 const MCP_BODY_MIN_HEIGHT: f32 = 332.0;
+/// Numeric defaults on the Plugins page (MiB / fuel / ms).
+const PLUGIN_NUMERIC_CONTROL_WIDTH: f32 = 160.0;
 impl GuiApp {
     pub(super) fn render_settings_view(
         &mut self,
@@ -1308,58 +1310,29 @@ impl GuiApp {
             cx,
             |this, _window, cx| this.open_plugins_folder(cx),
         );
-        // Fixed 60px header (title 32 + description 20) keeps row geometry
-        // stable for the plugins e2e module.
         let header = div()
             .flex()
-            .items_start()
+            .items_center()
             .justify_between()
             .gap(px(24.))
             .w_full()
-            .h(px(60.))
             .child(
                 div()
+                    .h(px(36.))
                     .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .flex_1()
-                    .min_w(px(0.))
+                    .items_center()
                     .child(
                         div()
-                            .h(px(32.))
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_size(px(24.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from(t("settings.nav.plugins"))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(20.))
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(p.text_muted)
-                                    .child(SharedString::from(t("settings.plugins.description"))),
-                            ),
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text_primary)
+                            .child(SharedString::from(t("settings.nav.plugins"))),
                     ),
             )
             .child(folder_button);
 
-        let body: AnyElement = if plugins.is_empty() {
-            info_card(
-                p,
-                "puzzle",
-                t("settings.plugins.empty_title"),
-                t("settings.plugins.empty_desc"),
-                None,
-            )
+        let plugin_rows: AnyElement = if plugins.is_empty() {
+            div().into_any_element()
         } else {
             let mut rows: Vec<AnyElement> = Vec::new();
             for plugin in &plugins {
@@ -1386,28 +1359,6 @@ impl GuiApp {
                 } else {
                     t("settings.plugins.kind.external")
                 };
-                let targets: Vec<&str> =
-                    plugin.targets.iter().map(|target| target.as_str()).collect();
-                let targets_line = if targets.is_empty() {
-                    String::new()
-                } else {
-                    t_args(
-                        "settings.plugins.targets",
-                        &[("targets", targets.join(", "))],
-                    )
-                };
-                let contrib_summary = plugin_contributions_summary(&plugin.contributions);
-                let contrib_line = if contrib_summary.is_empty() {
-                    t_args(
-                        "settings.plugins.contributions",
-                        &[("summary", t("settings.plugins.contrib.none"))],
-                    )
-                } else {
-                    t_args(
-                        "settings.plugins.contributions",
-                        &[("summary", contrib_summary.join(", "))],
-                    )
-                };
                 let diagnostics: Vec<(String, bool)> = plugin
                     .diagnostics
                     .iter()
@@ -1432,20 +1383,6 @@ impl GuiApp {
                     move |this, cx| this.set_plugin_enabled(&toggle_id, !enabled, cx),
                 );
 
-                let mut meta = div().flex().items_center().gap(px(12.)).child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.text_secondary)
-                        .child(SharedString::from(contrib_line)),
-                );
-                if !targets_line.is_empty() {
-                    meta = meta.child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(targets_line)),
-                    );
-                }
                 let mut info = div()
                     .flex()
                     .flex_col()
@@ -1482,8 +1419,7 @@ impl GuiApp {
                             .text_size(px(13.))
                             .text_color(p.text_muted)
                             .child(SharedString::from(desc))
-                    }))
-                    .child(meta);
+                    }));
                 for (message, is_error) in diagnostics {
                     info = info.child(
                         div()
@@ -1545,12 +1481,63 @@ impl GuiApp {
                 .into_any_element()
         };
 
+        let memory_input = self.settings_input(SettingsField::WasmDefaultMemory);
+        let memory_error = self.settings_field_error("wasm_memory");
+        let fuel_input = self.settings_input(SettingsField::WasmDefaultFuel);
+        let fuel_error = self.settings_field_error("wasm_fuel");
+        let timeout_input = self.settings_input(SettingsField::WasmDefaultTimeout);
+        let timeout_error = self.settings_field_error("wasm_timeout");
+        let memory_row = FormRow::new(t("settings.plugins.wasm.memory"))
+            .width(PLUGIN_NUMERIC_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                memory_input,
+                PLUGIN_NUMERIC_CONTROL_WIDTH,
+                memory_error,
+            ))
+            .render(p);
+        let fuel_row = FormRow::new(t("settings.plugins.wasm.fuel"))
+            .width(PLUGIN_NUMERIC_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                fuel_input,
+                PLUGIN_NUMERIC_CONTROL_WIDTH,
+                fuel_error,
+            ))
+            .render(p);
+        let timeout_row = FormRow::new(t("settings.plugins.wasm.timeout"))
+            .width(PLUGIN_NUMERIC_CONTROL_WIDTH)
+            .control(text_input_control(
+                p,
+                timeout_input,
+                PLUGIN_NUMERIC_CONTROL_WIDTH,
+                timeout_error,
+            ))
+            .render(p);
+        let wasm_section = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(
+                div()
+                    .mb(px(4.))
+                    .text_size(px(16.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(t("settings.plugins.wasm.title"))),
+            )
+            .child(memory_row)
+            .child(fuel_row)
+            .child(timeout_row);
+
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(header)
-            .child(div().w_full().mt(px(12.)).child(body))
+            .child(div().w_full().mt(px(12.)).child(plugin_rows))
+            .child(div().w_full().mt(px(24.)).child(wasm_section))
             .into_any_element()
     }
 
@@ -1629,7 +1616,6 @@ impl GuiApp {
         );
 
         let density_row = FormRow::new(t("settings.window.density"))
-            .description(t("settings.window.density_desc"))
             .width(WIDE_CONTROL_WIDTH)
             .control(density_control)
             .render(p);
@@ -1927,58 +1913,6 @@ impl GuiApp {
 // Shared widget helpers
 // ---------------------------------------------------------------------------
 
-fn plugin_contributions_summary(
-    contributions: &dotterm_protocol::PluginContributions,
-) -> Vec<String> {
-    let mut parts: Vec<String> = Vec::new();
-    if contributions.command_bar.is_some() {
-        parts.push(t("settings.plugins.contrib.command_bar"));
-    }
-    if contributions.command_bar.as_ref().is_some_and(|cb| !cb.quick_commands.is_empty()) {
-        let count = contributions
-            .command_bar
-            .as_ref()
-            .map(|cb| cb.quick_commands.len())
-            .unwrap_or(0);
-        parts.push(format!("{} {}", t("settings.plugins.contrib.quick_commands"), count));
-    }
-    if !contributions.status_bar.is_empty() {
-        parts.push(format!(
-            "{} {}",
-            t("settings.plugins.contrib.status_bar"),
-            contributions.status_bar.len()
-        ));
-    }
-    if !contributions.toolbar.is_empty() {
-        parts.push(format!(
-            "{} {}",
-            t("settings.plugins.contrib.toolbar"),
-            contributions.toolbar.len()
-        ));
-    }
-    if !contributions.actions.is_empty() {
-        parts.push(format!(
-            "{} {}",
-            t("settings.plugins.contrib.actions"),
-            contributions.actions.len()
-        ));
-    }
-    if !contributions.cli_commands.is_empty() {
-        parts.push(format!(
-            "{} {}",
-            t("settings.plugins.contrib.cli_commands"),
-            contributions.cli_commands.len()
-        ));
-    }
-    if contributions.command_bar.is_none() && !contributions.quick_commands.is_empty() {
-        parts.push(format!(
-            "{} {}",
-            t("settings.plugins.contrib.quick_commands"),
-            contributions.quick_commands.len()
-        ));
-    }
-    parts
-}
 fn mcp_issue_message(issue: &McpIssue) -> String {
     let key = format!("settings.mcp.error.{}", issue.code);
     if issue.detail.is_empty() {

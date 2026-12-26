@@ -643,6 +643,41 @@ fn validate_plugins(
         );
         return;
     }
+    for (field, value, min, max, label) in [
+        (
+            "timeout_ms",
+            plugins.wasm.timeout_ms,
+            crate::model::MIN_WASM_TIMEOUT_MS,
+            crate::model::MAX_WASM_TIMEOUT_MS,
+            "WASM default timeout",
+        ),
+        (
+            "max_memory_bytes",
+            plugins.wasm.max_memory_bytes,
+            crate::model::MIN_WASM_MAX_MEMORY_BYTES,
+            crate::model::MAX_WASM_MAX_MEMORY_BYTES,
+            "WASM default memory limit",
+        ),
+        (
+            "max_fuel",
+            plugins.wasm.max_fuel,
+            crate::model::MIN_WASM_MAX_FUEL,
+            crate::model::MAX_WASM_MAX_FUEL,
+            "WASM default CPU fuel limit",
+        ),
+    ] {
+        if let Some(v) = value {
+            if !(min..=max).contains(&v) {
+                push(
+                    "error",
+                    "profile.semantic.plugin_wasm_limit",
+                    format!("{label} {v} is outside {min}..={max} (plugins.wasm.{field})"),
+                    &format!("/plugins/wasm/{field}"),
+                    out,
+                );
+            }
+        }
+    }
     for (id, entry) in &plugins.entries {
         let base = format!("/plugins/entries/{id}");
         if !dotterm_protocol::is_valid_plugin_id(id) {

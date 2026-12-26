@@ -158,7 +158,7 @@ notices:
   profile_not_loaded: "配置尚未由 Core 加载：%{message}"
   save_conflict_global: "保存冲突：磁盘内容已被修改，未覆盖磁盘"
   save_failed_code: "保存失败（%{code}）：%{message}"
-  global_builtin_readonly: "设置未保存：无法创建用户 global.yaml"
+  global_builtin_readonly: "设置未保存：无法创建用户配置文件"
   layout_save_conflict: "保存布局设置冲突：%{message}（将重试）"
   read_profile_for_quick_failed: "无法读取配置 %{config} 以保存快速命令：%{message}"
   save_quick_failed: "保存快速命令失败：%{message}"
@@ -353,7 +353,7 @@ settings:
   title: "设置"
   reset: "恢复"
   core_offline: "Core 离线：无法保存设置"
-  core_offline_read: "尚未读取 global 配置，请稍后重试"
+  core_offline_read: "尚未读取配置，请稍后重试"
   status:
     unsaved: "有未保存的修改"
     saving: "保存中…"
@@ -449,7 +449,7 @@ settings:
       history_next: "下一条命令历史"
       quick_command_save: "保存当前命令为快速命令"
   mcp:
-    description: "配置供外部 Agent 调用的 MCP Server（本产品不提供 MCP Client）。"
+    description: "配置供外部 Agent 调用的 MCP Server。"
     tab:
       basic: "基本"
       listen_auth: "监听与认证"
@@ -515,10 +515,16 @@ settings:
       out_of_range: "超出允许范围 %{detail}"
       invalid_number: "不是有效数字：%{detail}"
   plugins:
-    description: "日志录制与底部命令栏为原生功能；外部插件以独立进程运行，WASM 插件在 Core 内运行，状态保存在 global.yaml。"
     folder: "插件目录"
-    empty_title: "尚未发现插件"
-    empty_desc: "未发现插件。外部插件以独立进程运行，WASM 插件在 Core 内运行，均需在插件目录中安装并启用。"
+    wasm:
+      title: "WASM 资源限制"
+      memory: "默认内存上限（MiB）"
+      fuel: "默认 CPU 配额（Fuel）"
+      timeout: "默认执行超时（毫秒）"
+      error:
+        memory: "内存上限需在 1–64 MiB 之间"
+        fuel: "CPU 配额需在 1000–10000000000 之间"
+        timeout: "执行超时需在 100–60000 毫秒之间"
     state:
       enabled: "已启用"
       disabled: "已停用"
@@ -526,26 +532,15 @@ settings:
     kind:
       wasm: "WASM"
       external: "外部"
-    targets: "目标：%{targets}"
-    contributions: "贡献：%{summary}"
-    contrib:
-      command_bar: "命令栏"
-      quick_commands: "快速命令"
-      status_bar: "状态栏"
-      toolbar: "工具栏"
-      actions: "动作"
-      cli_commands: "CLI 命令"
-      none: "无"
     diagnostic:
       error: "错误"
       warning: "警告"
     last_error: "最近错误：%{message}"
   config_sync:
     title: "配置保存在本机"
-    desc: "当前配置仅保存在本机的 global.yaml，实际同步能力将在后续版本提供；可使用下方按钮打开配置文件夹。"
+    desc: "配置仅保存在本机；同步能力将在后续版本提供。"
   window:
     density: "间隔"
-    density_desc: "控制界面导航高度与终端内边距（app.density）"
     density_option:
       compact: "紧凑"
       cozy: "舒适"
@@ -559,7 +554,7 @@ settings:
     restore_layout_desc: "启动时恢复上次布局尺寸；关闭后使用默认布局"
     invalid_ui_size: "界面字号需在 8–32 之间"
   config_file:
-    description: "直接编辑 global.yaml；保存后立即生效并保留注释。"
+    description: "保存后立即生效并保留注释。"
     save: "保存并应用"
     invalid_syntax: "语法错误"
     show_defaults: "显示默认值"

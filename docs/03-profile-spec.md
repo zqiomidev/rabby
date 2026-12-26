@@ -229,6 +229,10 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         deny: []              # 永远拒绝，优先级高于 allow
 
   plugins:                    # 外部 / WASM 插件启用与显式授权（默认关闭/默认拒绝）
+    wasm:                     # WASM 默认沙箱限制（可选；manifest 显式值优先）
+      timeout_ms: 5000        # 单次调用超时 100–60000；默认 5000
+      max_memory_bytes: 16777216  # 单插件内存上限 1–64 MiB；默认 16 MiB
+      max_fuel: 500000000     # 单次调用 CPU 预算（fuel）1000–10000000000；默认 500000000
     entries:
       com.example.notifier:   # 外部进程插件
         enabled: true
@@ -311,6 +315,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
+- `wasm`：WASM 插件默认沙箱资源限制（可选；GUI 设置 → 插件页的三个输入框对应此段）。`timeout_ms`（100–60000，默认 5000）、`max_memory_bytes`（1–64 MiB，默认 16 MiB）、`max_fuel`（1000–10000000000，默认 500000000）。插件 `plugin.yaml` 的 `runtime.*` 显式声明对应字段时优先于这里的默认值；未声明时回退到本段，再回退到内置默认。越界报 `profile.semantic.plugin_wasm_limit`。
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。旧 `com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 条目被静默忽略（不报未知权限错误、不产生插件；二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。

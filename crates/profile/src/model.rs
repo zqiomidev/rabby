@@ -1104,12 +1104,47 @@ pub struct GlobalPluginEntry {
     pub events: Vec<String>,
 }
 
+/// Default sandbox limits for in-Core WASM plugins (`global.plugins.wasm`).
+///
+/// Each field is optional; omitted values fall back to the built-in defaults
+/// below. A WASM plugin's own `plugin.yaml` `runtime.*` value overrides the
+/// corresponding default when it is explicitly present.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalWasmConfig {
+    /// Default wall-clock timeout per WASM action call (ms, 100–60000).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    /// Default linear-memory cap per WASM plugin (bytes, 1–64 MiB).
+    #[serde(default)]
+    pub max_memory_bytes: Option<u64>,
+    /// Default Wasmtime fuel (CPU budget) per WASM action call
+    /// (1000–10000000000).
+    #[serde(default)]
+    pub max_fuel: Option<u64>,
+}
+
+/// Built-in WASM sandbox limit defaults shared with `plugin.yaml` parsing.
+pub const DEFAULT_WASM_TIMEOUT_MS: u64 = 5_000;
+pub const MIN_WASM_TIMEOUT_MS: u64 = 100;
+pub const MAX_WASM_TIMEOUT_MS: u64 = 60_000;
+pub const DEFAULT_WASM_MAX_MEMORY_BYTES: u64 = 16 * 1024 * 1024;
+pub const MIN_WASM_MAX_MEMORY_BYTES: u64 = 1024 * 1024;
+pub const MAX_WASM_MAX_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_WASM_MAX_FUEL: u64 = 500_000_000;
+pub const MIN_WASM_MAX_FUEL: u64 = 1_000;
+pub const MAX_WASM_MAX_FUEL: u64 = 10_000_000_000;
+
 /// `kind: global` `plugins` section. Empty by default (all plugins disabled,
 /// no grants). Secret/keychain capabilities are rejected by validation and
 /// hard-filtered by Core even if a file is hand-edited.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GlobalPluginsConfig {
+    /// Default WASM runtime resource limits (optional; per-plugin manifest
+    /// explicit values take precedence).
+    #[serde(default)]
+    pub wasm: GlobalWasmConfig,
     #[serde(default)]
     pub entries: BTreeMap<String, GlobalPluginEntry>,
 }

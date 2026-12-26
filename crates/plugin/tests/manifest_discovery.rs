@@ -378,6 +378,69 @@ fn checked_in_example_plugin_is_valid() {
 }
 
 #[test]
+fn wasm_manifest_limits_fall_back_to_global_defaults_when_omitted() {
+    let minimal = r#"schema_version: 1
+api_version: "1"
+id: com.example.wasm.defaults
+name: WASM Defaults
+version: 1.0.0
+kind: wasm
+targets: [core]
+runtime:
+  type: wasm
+  file: plugin.wasm
+contributes:
+  actions:
+    - id: greet
+"#;
+    let report = parse_manifest(minimal);
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    let spec = report.manifest.unwrap().runtime.wasm;
+    assert!(!spec.timeout_ms_explicit);
+    assert!(!spec.max_memory_bytes_explicit);
+    assert!(!spec.max_fuel_explicit);
+    assert_eq!(spec.timeout_ms, dotterm_profile::DEFAULT_WASM_TIMEOUT_MS);
+    assert_eq!(spec.max_memory_bytes, dotterm_profile::DEFAULT_WASM_MAX_MEMORY_BYTES);
+    assert_eq!(spec.max_fuel, dotterm_profile::DEFAULT_WASM_MAX_FUEL);
+
+    let defaults = dotterm_profile::GlobalWasmConfig {
+        timeout_ms: Some(2500),
+        max_memory_bytes: Some(32 * 1024 * 1024),
+        max_fuel: Some(123_456_789),
+    };
+    let resolved = spec.resolved_with(&defaults);
+    assert_eq!(resolved.timeout_ms, 2500);
+    assert_eq!(resolved.max_memory_bytes, 32 * 1024 * 1024);
+    assert_eq!(resolved.max_fuel, 123_456_789);
+
+    // Explicit per-plugin values always win over global defaults.
+    let partial = minimal.replace(
+        "  file: plugin.wasm",
+        "  file: plugin.wasm\n  max_fuel: 100000000",
+    );
+    let report = parse_manifest(&partial);
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    let spec = report.manifest.unwrap().runtime.wasm;
+    assert!(spec.max_fuel_explicit);
+    assert!(!spec.max_memory_bytes_explicit);
+    let resolved = spec.resolved_with(&defaults);
+    assert_eq!(resolved.timeout_ms, 2500);
+    assert_eq!(resolved.max_memory_bytes, 32 * 1024 * 1024);
+    assert_eq!(resolved.max_fuel, 100_000_000);
+
+    // Invalid/out-of-range global defaults are ignored (built-in defaults stay).
+    let bad = dotterm_profile::GlobalWasmConfig {
+        timeout_ms: Some(1),
+        max_memory_bytes: Some(1),
+        max_fuel: Some(1),
+    };
+    let resolved = spec.resolved_with(&bad);
+    assert_eq!(resolved.timeout_ms, dotterm_profile::DEFAULT_WASM_TIMEOUT_MS);
+    assert_eq!(resolved.max_memory_bytes, dotterm_profile::DEFAULT_WASM_MAX_MEMORY_BYTES);
+    assert_eq!(resolved.max_fuel, 100_000_000);
+}
+
+#[test]
 fn legacy_external_defaults_and_wasm_manifest_validation() {
     // Legacy external manifest: kind defaults to external, targets to [core, gui].
     let report = parse_manifest(&valid_manifest("com.example.legacy"));
@@ -426,6 +489,9 @@ contributes:
     assert_eq!(m.runtime.wasm.timeout_ms, 2000);
     assert_eq!(m.runtime.wasm.max_memory_bytes, 8 * 1024 * 1024);
     assert_eq!(m.runtime.wasm.max_fuel, 100_000_000);
+    assert!(m.runtime.wasm.timeout_ms_explicit);
+    assert!(m.runtime.wasm.max_memory_bytes_explicit);
+    assert!(m.runtime.wasm.max_fuel_explicit);
     assert!(m.runtime.wasm.sha256.is_some());
     assert_eq!(m.contributes.actions[0].id, "greet");
 

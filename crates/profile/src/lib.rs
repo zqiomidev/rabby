@@ -24,7 +24,10 @@ pub use model::{
     McpHttpLimitsConfig, McpPermissionDefault, McpPermissions,
     McpServerConfig, McpServerEnvelope, McpServerPermissions, McpServerRef, McpServerSettings,
     McpServerToolPermissions, McpTransport, MouseReporting, PortForwardConfig, Profile, ProfileKind,
-    GlobalPluginEntry, GlobalPluginsConfig, PluginsEnvelope,
+    GlobalPluginEntry, GlobalPluginsConfig, GlobalWasmConfig, PluginsEnvelope,
+    DEFAULT_WASM_TIMEOUT_MS, MIN_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS,
+    DEFAULT_WASM_MAX_MEMORY_BYTES, MIN_WASM_MAX_MEMORY_BYTES, MAX_WASM_MAX_MEMORY_BYTES,
+    DEFAULT_WASM_MAX_FUEL, MIN_WASM_MAX_FUEL, MAX_WASM_MAX_FUEL,
     QuickCommand, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
     SshForwardsConfig, StatusBarConfig, TerminalConfig, ToolPermissions, WorkspaceConfig,
@@ -1525,6 +1528,10 @@ schema_version: 1
 id: global
 kind: global
 plugins:
+  wasm:
+    timeout_ms: 2500
+    max_memory_bytes: 33554432
+    max_fuel: 250000000
   entries:
     com.example.notifier:
       enabled: true
@@ -1535,6 +1542,9 @@ plugins:
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         let value: serde_json::Value = serde_yaml::from_str(text).unwrap();
         let cfg = crate::parse_plugins_strict(&value).unwrap().unwrap();
+        assert_eq!(cfg.wasm.timeout_ms, Some(2500));
+        assert_eq!(cfg.wasm.max_memory_bytes, Some(33_554_432));
+        assert_eq!(cfg.wasm.max_fuel, Some(250_000_000));
         let entry = cfg.entries.get("com.example.notifier").unwrap();
         assert!(entry.enabled);
         assert_eq!(entry.operations.len(), 3);
@@ -1546,6 +1556,29 @@ plugins:
             schema["$defs"].get("GlobalPluginsConfig").is_some(),
             "GlobalPluginsConfig definition missing"
         );
+        assert!(
+            schema["$defs"].get("GlobalWasmConfig").is_some(),
+            "GlobalWasmConfig definition missing"
+        );
+
+        let out_of_range = r#"
+schema_version: 1
+id: global
+kind: global
+plugins:
+  wasm:
+    timeout_ms: 5
+    max_memory_bytes: 1
+    max_fuel: 1
+"#;
+        let report = validate_text(out_of_range, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors());
+        let limit_errors = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "profile.semantic.plugin_wasm_limit")
+            .count();
+        assert_eq!(limit_errors, 3, "{:?}", report.diagnostics);
     }
 
     #[test]
