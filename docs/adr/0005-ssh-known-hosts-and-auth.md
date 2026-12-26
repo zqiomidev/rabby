@@ -1,7 +1,7 @@
 # ADR-0005：SSH known_hosts 与认证策略
 
 - 状态：已接受
-- 相关：`docs/06-terminal-adapters.md` §6、`docs/04-profile-spec.md` §6.3、`crates/adapter-ssh`
+- 相关：`docs/05-terminal-adapters.md` §6、`docs/03-profile-spec.md` §6.3、`crates/adapter-ssh`
 
 ## 背景
 

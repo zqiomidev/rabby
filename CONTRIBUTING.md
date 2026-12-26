@@ -5,6 +5,6 @@
 - 文档优先：需求/设计变更先改 `docs/`（并使用 `docs/PROGRESS.md` 维护进度勾选、`CHANGELOG.md` 记录历史变更），再改代码。
 - 代码结构：Core 为唯一事实来源；GUI/CLI/MCP Server 只做薄客户端；CLI/MCP Server 共用 `crates/core-client`；Profile 仅支持 YAML。
 - 安全：不提交密钥/密码/Token；日志与错误必须脱敏；MCP 不允许读取密钥值。
-- GUI：遵循 `docs/03-ui-design.md` §1.1（简洁、控件最小化、无小字堆叠、无快捷键串、无重复信息；侧栏/底部栏可拖拽，底部栏可隐藏）。
+- GUI：遵循 [AGENTS.md](AGENTS.md) §3（简洁、控件最小化、无小字堆叠、无快捷键串、无重复信息；底部栏可拖拽/隐藏）。
 - 验证命令见 AGENTS.md §6。提交信息统一使用 `<type>(<scope>): <中文摘要>`（`type` 如 `feat/fix/docs/refactor/test/chore/perf/merge`，`scope` 可省略；摘要与正文必须中文，代码标识符/标准缩写可保留）；禁止整条英文或中英文混用，同一作者/仓库保持一致语言。
 - 提交 PR 前确认：`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`、`cargo check -p dotterm-gui`（若改动涉及）通过，且进度文档已更新。

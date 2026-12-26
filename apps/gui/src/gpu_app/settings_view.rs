@@ -1,5 +1,4 @@
-//! Tabby-style settings surface (`docs/03-ui-design.md` §14): left category
-//! navigation + right content pane. Every control maps to a real configuration
+//! Tabby-style settings surface: left category navigation + right content pane. Every control maps to a real configuration
 //! field persisted in Core's `global` Profile; unsupported Tabby options are
 //! intentionally cropped instead of rendered as inert switches.
 

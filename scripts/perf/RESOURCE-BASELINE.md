@@ -45,7 +45,7 @@ release 产物（`target/release`，与 `dist/Dotterm` 中文件一致）：
 | `bin/dotterm.exe`（CLI） | 12,273,664 | 11.71 | 21,505,024 | 20.51 | ×0.57 |
 | 三者合计 | 49,048,064 | 46.78 | 85,484,544 | 81.52 | ×0.57 |
 
-安装布局（`bash scripts/packaging/package-windows.sh`，docs/10 §2）：
+安装布局（`bash scripts/packaging/package-windows.sh`，docs/09 §2）：
 
 | `dist/Dotterm/` 文件 | 字节 | MiB |
 | --- | ---: | ---: |

@@ -9,7 +9,7 @@ use dotterm_profile::{ConnectionConfig, LineEnding, Profile};
 
 use crate::AdapterError;
 
-/// Default serial framing parameters (docs/04 §6.4).
+/// Default serial framing parameters (docs/03 §6.4).
 pub const DEFAULT_DATA_BITS: u8 = 8;
 pub const DEFAULT_PARITY: &str = "none";
 pub const DEFAULT_STOP_BITS: &str = "one";
@@ -115,7 +115,7 @@ impl FromStr for FlowControl {
     }
 }
 
-/// Text-mode encoding. docs/06 §7.3: the phase-2 serial MVP only supports
+/// Text-mode encoding. docs/05 §7.3: the phase-2 serial MVP only supports
 /// printable text; non-UTF-8 bytes are replaced lossily.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SerialEncoding {

@@ -1,4 +1,4 @@
-//! SSH terminal adapter via `russh` (docs/06 §6).
+//! SSH terminal adapter via `russh` (docs/05 §6).
 //!
 //! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor stays transport
 //! agnostic: raw remote bytes are handed to the actor, which owns all ANSI/VT
@@ -1307,7 +1307,7 @@ async fn authenticate_keyboard_interactive(
                     return Err(auth_err(detail));
                 };
                 // The Profile model only carries one secret for
-                // keyboard-interactive (docs/04 §6.3); answer every prompt of
+                // keyboard-interactive (docs/03 §6.3); answer every prompt of
                 // every round with it. Servers that require distinct one-time
                 // codes per round are rejected by the server and reported as
                 // an auth failure.

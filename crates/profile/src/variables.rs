@@ -1,4 +1,4 @@
-//! Controlled variable expansion (docs/04 §15, docs/05 §7).
+//! Controlled variable expansion (docs/03 §15, docs/04 §7).
 //!
 //! Supported in configuration fields:
 //! - `${HOME}`, `${USER}`

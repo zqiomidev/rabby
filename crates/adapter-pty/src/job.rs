@@ -1,5 +1,5 @@
 //! Windows Job Object helper for child process lifecycle (docs/02 §8,
-//! docs/06 §10.2).
+//! docs/05 §10.2).
 //!
 //! Every spawned PTY child (and every descendant it creates) is assigned to a
 //! job configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. When the Core

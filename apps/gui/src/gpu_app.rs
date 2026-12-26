@@ -165,7 +165,7 @@ pub(super) struct SessionView {
     pub selecting: bool,
     pub last_error: Option<String>,
     /// Per-session bottom command dock visibility (default hidden; follows the
-    /// session when switching tabs — `docs/03` §8).
+    /// session when switching tabs).
     pub bottom_bar_visible: bool,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
@@ -181,7 +181,7 @@ pub(super) enum NoticeKind {
 
 impl NoticeKind {
     /// Auto-dismiss delay; errors stay until dismissed or replaced.
-    /// Info/success ~2s, warning ~4s (`docs/03`).
+    /// Info/success ~2s, warning ~4s.
     pub(super) fn auto_dismiss(self) -> Option<Duration> {
         match self {
             NoticeKind::Info | NoticeKind::Success => Some(Duration::from_millis(2000)),
@@ -297,7 +297,7 @@ pub struct GuiApp {
     pub(super) settings_save_at: Option<Instant>,
     pub(super) settings_save_in_flight: bool,
     /// Compiled `terminal_output` highlight rules, invalidated when the global
-    /// Profile's `logging.highlights` changes (docs/09 §5 hot update).
+    /// Profile's `logging.highlights` changes (docs/08 §5 hot update).
     pub(super) highlight_cache: HighlightRuleCache,
 
     // IPC
@@ -3886,7 +3886,7 @@ impl GuiApp {
             && (self.settings_ui.desired_content.is_some() || self.settings_save_in_flight);
         if doc_id == "global" && !preserve_local {
             let parsed = parse_global_settings(&doc.content);
-            // Hot-switch UI language without restart (docs/12-i18n.md).
+            // Hot-switch UI language without restart (docs/11-i18n.md).
             apply_locale(parsed.locale.as_deref());
             self.settings.editor = parsed.editor.clone();
             self.settings.highlights = parse_global_highlights(&doc.content);
@@ -4583,7 +4583,7 @@ pub fn run() {
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Dotterm".into()),
                     // Windows: hide the native caption/border so the custom
-                    // Tabby-style top bar is the title bar (docs/03 §4).
+                    // Tabby-style top bar is the title bar.
                     appears_transparent: cfg!(target_os = "windows"),
                     ..Default::default()
                 }),

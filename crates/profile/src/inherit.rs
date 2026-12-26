@@ -1,6 +1,6 @@
 //! `extends` inheritance: cycle detection, topological order and controlled deep merge.
 //!
-//! Rules (docs/04 §13, docs/05 §5):
+//! Rules (docs/03 §13, docs/04 §5):
 //! - Scalars: later wins.
 //! - Maps: recursive deep merge.
 //! - Lists: replaced wholesale, except `quick_commands` and `mcp.servers` which merge by `id`.

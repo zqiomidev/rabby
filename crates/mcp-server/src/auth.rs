@@ -1,4 +1,4 @@
-//! Streamable HTTP Bearer token authentication (docs/07 §3–§4).
+//! Streamable HTTP Bearer token authentication (docs/06 §3–§4).
 //!
 //! - The token comes from `global.mcp_server.http.auth.token_secret`
 //!   resolved through `dotterm_secrets::SecretResolver` (OS keychain) at startup and

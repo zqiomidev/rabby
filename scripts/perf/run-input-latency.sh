@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Input / echo latency benchmark (docs/02 §5.6, docs/11 §8).
+# Input / echo latency benchmark (docs/02 §5.6, docs/10 §8).
 #
 # Covers the full Core -> PTY -> JSON IPC -> GUI paint path and the optional
 # shared-memory data plane:

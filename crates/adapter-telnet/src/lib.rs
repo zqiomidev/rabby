@@ -1,8 +1,8 @@
-//! Telnet terminal adapter on Tokio TCP (docs/06 §8).
+//! Telnet terminal adapter on Tokio TCP (docs/05 §8).
 //!
 //! The `telnet` crate is small, synchronous and blocking, which does not fit
 //! the async `TerminalIo` contract (timeouts, cancellation, NAWS resize). Per
-//! docs/06 §8.3 this adapter uses a controlled subset on Tokio TCP: a pure
+//! docs/05 §8.3 this adapter uses a controlled subset on Tokio TCP: a pure
 //! [`codec::TelnetCodec`] handles IAC parsing, WILL/WONT/DO/DONT negotiation,
 //! NAWS/TTYPE subnegotiation, NVT line endings and 0xFF escaping, while a
 //! background task owns the socket halves and forwards application data into

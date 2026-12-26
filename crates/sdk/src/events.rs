@@ -3,7 +3,7 @@
 //! A [`Subscription`] reads from a dedicated long-lived Core connection in a
 //! background task and forwards events through a bounded channel. If the
 //! consumer falls behind, the reader never blocks Core: it drops events and
-//! coalesces the count into an [`Event::Lagged`] marker (docs/11 §4.3).
+//! coalesces the count into an [`Event::Lagged`] marker (docs/10 §4.3).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -20,7 +20,7 @@ use crate::types::{
     Diagnostic, ProfileId, SessionId, SessionInfo, SessionState, TerminalDelta,
 };
 
-/// SDK public API major version (`docs/11 §3.1` manifest `api_version`).
+/// SDK public API major version (`docs/10 §3.1` manifest `api_version`).
 pub const SDK_API_VERSION: &str = "1";
 /// SDK crate version reported in `system.negotiate`.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -70,7 +70,7 @@ pub enum Event {
         data_json: String,
     },
     /// Observe-only Hook event delivered on a plugin-bound connection
-    /// (`hookEvent`; docs/11 §7). `data` is never printed by `Debug`.
+    /// (`hookEvent`; docs/10 §7). `data` is never printed by `Debug`.
     HookEvent(HookEvent),
     CoreShutdown,
     /// The SDK subscription queue overflowed and dropped `dropped` events.

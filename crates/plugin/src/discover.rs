@@ -1,8 +1,8 @@
-//! Plugin directory discovery and asset/binary validation (docs/11 §6.1, §6.4).
+//! Plugin directory discovery and asset/binary validation (docs/10 §6.1, §6.4).
 //!
 //! Discovery order: explicit `--plugin-dir` / caller directories, then
 //! `DOTTERM_PLUGIN_DIRS`, then the per-user directory
-//! (`<data-root>/plugins`, docs/10 §4), then the install/system directory
+//! (`<data-root>/plugins`, docs/09 §4), then the install/system directory
 //! (`<install-root>/plugins`). A directory may be a plugin root itself
 //! (contains `plugin.yaml`) or contain immediate child plugin directories.
 //!
@@ -71,7 +71,7 @@ impl DiscoveredPlugin {
     }
 }
 
-/// Per-user plugin directory (`<data-root>/plugins`, docs/10 §4).
+/// Per-user plugin directory (`<data-root>/plugins`, docs/09 §4).
 pub fn user_plugin_dir() -> Option<PathBuf> {
     dotterm_paths::user_plugin_dir()
 }

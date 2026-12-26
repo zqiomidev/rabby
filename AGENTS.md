@@ -5,10 +5,10 @@
 ## 1. 项目定位（必须遵守）
 
 - 产品名 **Dotterm**（`Cargo.toml`、crate、二进制、默认路径、keyring 服务名均已是 dotterm；不做旧名兼容/别名）。
-- 以配置文件为唯一控制面：**YAML 单格式，不支持 TOML**（`docs/04-profile-spec.md`）；用户界面统一称「配置 / 配置和连接 / 配置文件」，协议/内部数据结构沿用 `Profile` 命名。
+- 以配置文件为唯一控制面：**YAML 单格式，不支持 TOML**（`docs/03-profile-spec.md`）；用户界面统一称「配置 / 配置和连接 / 配置文件」，协议/内部数据结构沿用 `Profile` 命名。
 - **Core daemon 是唯一事实来源**；GUI / CLI / MCP Server 是薄客户端；不直接读写终端模型/PTY/SSH 连接或用户配置文件（经 Core）。
-- **MCP 身份是 MCP Server**（`docs/07-mcp-server.md`）：本产品对外暴露终端控制 Tools 供外部 Agent 调用；**不做 MCP Client**，不连接第三方 MCP Server，不做 MCP 管理面板。可选的嵌入式 Streamable HTTP 安全配置见 docs/07 §4。
-- 所有客户端输入统一走 Core 的 `session.input` / `command.run`；`source` 由适配器固定（`gui`/`cli`/`mcp`/`sdk`/`plugin`），不可由调用方伪造。**插件身份（plugin_id + target）与 source 分离**：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，只有外部进程插件使用 `source=plugin`（详见 docs/11）。
+- **MCP 身份是 MCP Server**（`docs/06-mcp-server.md`）：本产品对外暴露终端控制 Tools 供外部 Agent 调用；**不做 MCP Client**，不连接第三方 MCP Server，不做 MCP 管理面板。可选的嵌入式 Streamable HTTP 安全配置见 docs/06 §4。
+- 所有客户端输入统一走 Core 的 `session.input` / `command.run`；`source` 由适配器固定（`gui`/`cli`/`mcp`/`sdk`/`plugin`），不可由调用方伪造。**插件身份（plugin_id + target）与 source 分离**：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，只有外部进程插件使用 `source=plugin`（详见 docs/10）。
 - 秘密（keychain 值、SSH 密码/passphrase、MCP HTTP Token 等）永远不进入日志、错误、MCP 响应、SDK/插件载荷；密钥/secret 读取是硬禁止，不可被权限配置覆盖。
 
 ## 2. 进程与通信边界
@@ -20,7 +20,7 @@
 
 ## 3. GUI 硬性原则（用户明确要求）
 
-详见 `docs/03-ui-design.md`，违反即验收不通过：
+违反即验收不通过：
 
 - **直接参照 Tabby 实现**：设置 UI、配置和连接页、连接选择器/快速连接/密码与波特率浮层以 Tabby 截图与源码为准（参考资料在 `D:\Workplace\Codes\tabby-ui-preview\preview\`）；图标可沿用同款。
 - **简洁、可读**：默认 UI 文本 ≥13px（12px 仅确有必要）；不要装饰性小字堆叠；图标 + 正常字号文字交互，图标带 tooltip/可访问名称；无重复信息/重复入口；非必要信息（路径/ID/技术字段）默认隐藏或放 tooltip/展开。
@@ -35,8 +35,8 @@
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 关键规范：`docs/00-document-matrix.md`（文档入口）、`docs/02-architecture.md`（架构/通信）、`docs/03-ui-design.md`（UI 规范）、`docs/04-profile-spec.md`（YAML 配置）、`docs/05-config-system.md`、`docs/07-mcp-server.md`（MCP Server）、`docs/09-logging.md`（日志与内置 logging 插件）、`docs/10-naming-and-packaging.md`、`docs/11-plugin-sdk.md`（SDK/多目标插件/Hook）、`docs/12-i18n.md`、`docs/13-release-size-optimization.md`。
-- 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/10-naming-and-packaging.md`。
+- 关键规范：`docs/00-document-matrix.md`（文档入口）、`docs/02-architecture.md`（架构/通信）、`docs/03-profile-spec.md`（YAML 配置）、`docs/04-config-system.md`、`docs/06-mcp-server.md`（MCP Server）、`docs/08-logging.md`（日志与内置 logging 插件）、`docs/09-naming-and-packaging.md`、`docs/10-plugin-sdk.md`（SDK/多目标插件/Hook）、`docs/11-i18n.md`。
+- 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/09-naming-and-packaging.md`。
 
 ## 5. 开发流程（并行 Agent）
 

@@ -3,7 +3,7 @@
 //! GPUI's `svg()` element paints a monochrome alpha mask, so multi-color
 //! icons are composed from a colored rounded badge plus a line glyph.
 //!
-//! Precedence for the badge color (docs/08 §2.6, docs/04 §4):
+//! Precedence for the badge color (docs/07 §2.6, docs/03 §4):
 //!   1. Profile explicit `icon_color` (`#RRGGBB` / `#RRGGBBAA`)
 //!   2. active theme `icons.shell.*` palette entry
 //!   3. built-in default color per shell/connection family

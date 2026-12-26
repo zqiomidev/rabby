@@ -15,7 +15,7 @@ use crate::{
     parse::parse,
 };
 
-/// Built-in semantic icon names (docs/04 §4, docs/08 §2.6) that override the
+/// Built-in semantic icon names (docs/03 §4, docs/07 §2.6) that override the
 /// GUI auto-detected shell/profile badge. `file:`/path values are intentionally
 /// not accepted; unknown names produce a warning and fall back to shell default.
 pub const SEMANTIC_ICON_NAMES: &[&str] = &[
@@ -35,7 +35,7 @@ pub const SEMANTIC_ICON_NAMES: &[&str] = &[
     "server",
 ];
 
-/// Validate `#RRGGBB` or `#RRGGBBAA` (theme color format, docs/08 §5).
+/// Validate `#RRGGBB` or `#RRGGBBAA` (theme color format, docs/07 §5).
 pub fn is_valid_hex_color(raw: &str) -> bool {
     let Some(hex) = raw.strip_prefix('#') else {
         return false;
@@ -123,7 +123,7 @@ pub fn validate_text(
 /// `spans_by_file` maps origin file paths (as recorded in
 /// [`ResolvedProfile::sources`]) to their per-file [`SpanMap`]. Diagnostics
 /// whose pointer comes from an inherited field are reported against that
-/// inherited file with its own line/column range (docs/05 §6.4); unknown
+/// inherited file with its own line/column range (docs/04 §6.4); unknown
 /// files fall back to line 1 column 1 while keeping the correct `file` and
 /// `pointer` so callers can still locate the defining field.
 pub fn validate_resolved(
@@ -357,7 +357,7 @@ fn semantic_checks(
             out,
         );
     }
-    // Semantic icon name + icon_color (docs/04 §4, docs/08 §2.6). Unknown icon
+    // Semantic icon name + icon_color (docs/03 §4, docs/07 §2.6). Unknown icon
     // names are a warning (GUI falls back to shell auto-detection) to keep old
     // Profiles such as `icon: server` compatible.
     if let Some(icon) = p.icon.as_deref() {
@@ -419,7 +419,7 @@ fn semantic_checks(
         validate_connection(conn, spans, file, out);
     }
 
-    // MCP Server settings on `kind: global` (docs/07 §6.2, §7). Parsed from
+    // MCP Server settings on `kind: global` (docs/06 §6.2, §7). Parsed from
     // the raw value because `mcp_server` is carried outside the Profile struct.
     if let Some(mcp_server) = crate::model::mcp_server_from_value(value) {
         validate_mcp_server(
@@ -441,7 +441,7 @@ fn semantic_checks(
         );
     }
 
-    // Plugin enablement/grants on `kind: global` (docs/04 §5, docs/11 §6.2).
+    // Plugin enablement/grants on `kind: global` (docs/03 §5, docs/10 §6.2).
     if let Some(plugins) = crate::model::plugins_config_from_value(value) {
         validate_plugins(
             p.kind,
@@ -537,7 +537,7 @@ fn semantic_checks(
         }
     }
 
-    // Keymap (docs/04 §5): known preset/actions, valid key combos, unique keys.
+    // Keymap (docs/03 §5): known preset/actions, valid key combos, unique keys.
     if let Some(keymap) = &p.keymap {
         if let Some(preset) = &keymap.preset {
             if preset != "default" {
@@ -747,7 +747,7 @@ fn validate_mcp_server(
     }
 
     // 2.1 Embedded Core HTTP auto-start requires enabled + streamable-http + a
-    // valid token reference (docs/04 §12, docs/07 §4). Profile validation cannot
+    // valid token reference (docs/03 §12, docs/06 §4). Profile validation cannot
     // inspect the keychain; runtime token resolution failures are reported via
     // Core status (`mcp_http_token_unavailable`) without crashing Core.
     if mcp.auto_start() {

@@ -4,7 +4,7 @@
 //! RPCs; the legacy in-Core MCP Client runtime was removed, so the old
 //! `mcp.invoke` / `mcp.status` protocol methods answer `unsupported_capability`.
 //! Core optionally runs the embedded Streamable HTTP MCP listener in-process
-//! (`mcp.httpStatus` reports its read-only state; docs/07 §4).
+//! (`mcp.httpStatus` reports its read-only state; docs/06 §4).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -41,7 +41,7 @@ use crate::metrics::MetricsStore;
 use crate::outbox::ClientOutbox;
 use crate::plugins::PluginManager;
 
-/// Shell escaping dialect for `command.run` (docs/04 §9).
+/// Shell escaping dialect for `command.run` (docs/03 §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellFamily {
     Posix,
@@ -130,7 +130,7 @@ pub const CAPABILITIES: &[&str] = &[
     "command.run",
     "terminal.snapshot",
     "system.metrics",
-    // Plugin / curated capability surface (docs/11 §6.4, §7).
+    // Plugin / curated capability surface (docs/10 §6.4, §7).
     "plugins.manifest-v1",
     "plugins.actions",
     "plugins.targets",
@@ -301,18 +301,18 @@ pub struct CoreState {
     pub supervisor: Arc<SessionSupervisor>,
     pub events: broadcast::Sender<Event>,
     pub metrics: Arc<MetricsStore>,
-    /// Observe-only hook dispatcher (docs/11 §7).
+    /// Observe-only hook dispatcher (docs/10 §7).
     pub hooks: Arc<HookHub>,
-    /// Plugin registry, process host and audit ring (docs/11 §6).
+    /// Plugin registry, process host and audit ring (docs/10 §6).
     pub plugins: Arc<PluginManager>,
-    /// Optional embedded Streamable HTTP MCP listener lifecycle (docs/07 §4).
+    /// Optional embedded Streamable HTTP MCP listener lifecycle (docs/06 §4).
     pub mcp_http: Arc<McpHttpManager>,
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
-    /// Runtime-state persistence (docs/04 §10 `runtime.restore` foundation).
+    /// Runtime-state persistence (docs/03 §10 `runtime.restore` foundation).
     /// Core startup attaches it using `--state-dir` / `DOTTERM_STATE_DIR` or
-    /// the default `<data-root>/state` directory (docs/10 §4); unit tests can
+    /// the default `<data-root>/state` directory (docs/09 §4); unit tests can
     /// leave it `None` for an in-memory CoreState.
     pub runtime_state: Option<Arc<RuntimeStateStore>>,
     /// Suppresses per-event persistence once graceful shutdown has captured the
@@ -473,7 +473,7 @@ impl CoreState {
         }
     }
 
-    /// Conservative Core-side recovery (docs/04 §10 `runtime.restore`):
+    /// Conservative Core-side recovery (docs/03 §10 `runtime.restore`):
     /// re-open sessions recorded in the state file only when the Profile still
     /// resolves, its `runtime.restore.enabled` is true, and its connection type
     /// is supported by `session.open`. When the Profile also opts into
@@ -624,7 +624,7 @@ impl CoreState {
     }
 
     /// Re-evaluate `global.mcp_server` and start/stop/rebind the embedded
-    /// Streamable HTTP MCP listener without restarting Core (docs/07 §4.3).
+    /// Streamable HTTP MCP listener without restarting Core (docs/06 §4.3).
     pub async fn reload_mcp_http(self: &Arc<Self>) {
         self.mcp_http.reload(&self.store).await;
     }
@@ -1315,7 +1315,7 @@ impl CoreState {
                 self.command_run(&profile_id, &command_id, &args, &target, source).await
             }
             // Legacy MCP Client DTOs stay deserializable for compatibility, but
-            // Core no longer runs an MCP Client runtime (docs/07: the product
+            // Core no longer runs an MCP Client runtime (docs/06: the product
             // exposes an MCP Server via Core embedded HTTP and `dotterm mcp`).
             Request::McpInvoke { .. } | Request::McpStatus => error(
                 "unsupported_capability",
@@ -1379,7 +1379,7 @@ impl CoreState {
 
     /// Resolve the effective session log configuration for a terminal Profile:
     /// `global.logging` + `global.logging.sessions` overlaid with the Profile's
-    /// `runtime.logging` (docs/09 §4). `force_enabled` is used by the live
+    /// `runtime.logging` (docs/08 §4). `force_enabled` is used by the live
     /// status-bar recording toggle: it enables output recording with input
     /// recording forced off (never capture typed secrets).
     fn resolve_session_log(
@@ -1629,7 +1629,7 @@ impl CoreState {
 
     /// Open a WSL session (Windows-only): `wsl.exe` runs inside a ConPTY.
     /// WSL has no independent transport layer, so no reconnect factory is
-    /// wired (docs/04 §10, docs/06 §10.1): process exit => `Closed`.
+    /// wired (docs/03 §10, docs/05 §10.1): process exit => `Closed`.
     async fn open_wsl_session(
         self: &Arc<Self>,
         profile_id: &str,
@@ -1639,7 +1639,7 @@ impl CoreState {
             Ok(s) => s,
             Err(e) => return wsl_error(e),
         };
-        // Preflight through `wsl.exe --list --quiet` (docs/06 §5.2) so an
+        // Preflight through `wsl.exe --list --quiet` (docs/05 §5.2) so an
         // unknown distribution is reported as `wsl_open_failed` before a PTY
         // is allocated.
         if let Some(distro) = spec.distro.clone() {
@@ -1960,7 +1960,7 @@ impl CoreState {
     }
 
     /// Bounded read-only tail read of a session's rendered terminal text
-    /// (docs/11 §6.4). Hard caps are enforced on lines and UTF-8 bytes; plugins
+    /// (docs/10 §6.4). Hard caps are enforced on lines and UTF-8 bytes; plugins
     /// need the `session.read` permission. Secrets are never resolved here.
     async fn session_read(
         &self,
@@ -2211,7 +2211,7 @@ pub fn expand_command(
     Ok(out)
 }
 
-/// Escape a single parameter value for the target interactive shell (docs/04 §9).
+/// Escape a single parameter value for the target interactive shell (docs/03 §9).
 pub fn escape_shell_arg(value: &str, family: ShellFamily) -> String {
     match family {
         ShellFamily::Posix => format!("'{}'", value.replace('\'', "'\\''")),

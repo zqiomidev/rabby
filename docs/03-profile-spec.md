@@ -6,7 +6,7 @@
 
 Profile 是应用唯一配置入口。它描述四类内容：
 
-1. **全局应用配置**：主题、语言、字体、快捷键、工作区布局（含侧栏/命令栏/会话状态栏相关 GUI 设置）。
+1. **全局应用配置**：主题、语言、字体、快捷键、底部栏/默认终端与打开会话等 GUI 布局设置。
 
 1. **终端模板**：连接、Shell、环境变量、终端行为。
 
@@ -18,7 +18,7 @@ Profile 不描述运行状态。运行状态属于 Session。
 
 ## 2. 文件组织
 
-推荐目录（`<data-root>` 由共享的 `dotterm-paths` 解析，见 [10-naming-and-packaging.md](10-naming-and-packaging.md) §4；安装目录可写时为 `<安装根>/data`，否则为用户数据目录，可用 `DOTTERM_DATA_DIR` 覆盖）：
+推荐目录（`<data-root>` 由共享的 `dotterm-paths` 解析，见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §4；安装目录可写时为 `<安装根>/data`，否则为用户数据目录，可用 `DOTTERM_DATA_DIR` 覆盖）：
 
   ```text
   <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
@@ -54,7 +54,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - 同一 `id` 冲突时，项目级覆盖用户级，用户级覆盖内置级。
 
-- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时**复制迁移**（不覆盖已有文件、不删除旧目录，见 docs/10 §4.1）。
+- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时**复制迁移**（不覆盖已有文件、不删除旧目录，见 docs/09 §4.1）。
 
 - **模板注释规范（man 风格）**：所有用户可见的生成 YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）都带中文参考手册风格注释：头部说明用途、最小必填、常用示例、安全提醒与文档链接；按 section 分组标注默认值、可选值与注意事项；不逐行堆叠噪音注释。字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
 
@@ -229,7 +229,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       # com.dotterm.builtin.command-bar:
       #   enabled: false
 
-  status_bar:                 # 旧状态栏字段：保留解析但不再渲染（新会话状态栏见 docs/03 §9）
+  status_bar:                 # 旧状态栏字段：保留解析但不再渲染（状态栏见 AGENTS.md §3）
     fields:
       - profile
       - session_state
@@ -279,10 +279,10 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         style: { fg: "#FF6B6B", bold: true }
         priority: 100
 
-详细字段/轮转/高亮规则见 [09-logging.md](09-logging.md)。
+详细字段/轮转/高亮规则见 [08-logging.md](08-logging.md)。
   ```
 
-`app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [12-i18n.md](12-i18n.md)。
+`app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [11-i18n.md](11-i18n.md)。
 
 `app.theme` / `app.theme_light` / `app.theme_mode`：配色方案。`theme` 为深色（或默认当前）主题 id，`theme_light` 为亮色主题 id（默认 `paper-light`）。`theme_mode` 取值 `auto`（跟随系统外观）、`dark`、`light`；缺省时保持旧行为直接使用 `app.theme`。Profile 的 `appearance.theme` 覆盖仍优先于全局选择。
 
@@ -300,16 +300,16 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 
-`plugins` 段（Profile-first，仅 `kind: global` 有效；docs/11 §6）：
+`plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部插件有效权限 = Manifest 声明 ∩ 此处显式授权；内置插件权限固定为 Manifest 声明值，不受 grants 影响，仅 `enabled: false` 可禁用。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
 - 内置插件 `com.dotterm.builtin.logging`（core/gui/cli）与 `com.dotterm.builtin.command-bar`（gui）默认启用；禁用时在 `plugins.entries.<id>.enabled: false`（或 `dotterm plugin disable <id>`）。禁用 logging 后 `session.logging` 与相关动作返回 `plugin_disabled`；禁用 command-bar 后底部 dock 与状态栏显隐段隐藏。
 - 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停插件并重新计算权限。
-- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/10 §4、docs/11 §6.4.1）。插件私有数据目录为 `<data-root>/plugins/<plugin_id>`（`dotterm_paths::plugin_data_dir`）。
+- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.1）。插件私有数据目录为 `<data-root>/plugins/<plugin_id>`（`dotterm_paths::plugin_data_dir`）。
 
-`keymap` 规则（docs/03 §11）：
+`keymap` 规则：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
 - `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应；`editor.format` 已随内置编辑器一并移除，出现会报未知动作）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
@@ -558,7 +558,7 @@ Profile 可以覆盖全局外观：
 
 - `padding` 为终端内边距逻辑像素，范围 0–64（`profile.semantic.padding_range`），默认 12；GUI 将其应用于终端内容区并按可用尺寸重新计算行列（`session.resize`）。
 
-- 未指定字段继承全局 Profile；主题的图标颜色由主题 `icons` 调色板控制（docs/08 §2.6）。
+- 未指定字段继承全局 Profile；主题的图标颜色由主题 `icons` 调色板控制（docs/07 §2.6）。
 
 - 字体回退由主题/全局字体配置提供。
 
@@ -622,17 +622,17 @@ Profile 可以覆盖全局外观：
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [09-logging.md](09-logging.md)。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [08-logging.md](08-logging.md)。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；见 docs/10 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；见 docs/09 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
 
 ## 11. `kind: theme`
 
-主题是 Profile，详见 [08-theme-design.md](08-theme-design.md)。
+主题是 Profile，详见 [07-theme-design.md](07-theme-design.md)。
 
   ```yaml
   schema_version: 1
@@ -669,7 +669,7 @@ Profile 可以覆盖全局外观：
 
 ## 12. `kind: mcp`（已废弃）与 MCP Server 配置
 
-旧设计中 `kind: mcp` 用于声明外部 **MCP Client** 连接的外部 MCP Server 列表，已废弃。本产品改为 **MCP Server**（供外部 Agent 调用本终端，见 `07-mcp-server.md`），配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5），避免多份配置冲突：
+旧设计中 `kind: mcp` 用于声明外部 **MCP Client** 连接的外部 MCP Server 列表，已废弃。本产品改为 **MCP Server**（供外部 Agent 调用本终端，见 `06-mcp-server.md`），配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5），避免多份配置冲突：
 
   ```yaml
   schema_version: 1
@@ -866,7 +866,7 @@ L4 是连接前检查，不应阻止用户保存 Profile。
 
 Profile 仅支持 YAML 单格式，**不再支持 TOML**：
 
-- 原因：Profile 存在深层嵌套（连接联合类型、`quick_commands` 数组、`permissions`、`logging.rotation` 等），YAML 更简洁自然；TOML 的 `[[...]]`/嵌套表冗余且易错；维护两套解析/诊断/存储/编辑器/测试会持续增加复杂度。
+- 原因：Profile 存在深层嵌套（连接联合类型、`quick_commands` 数组、`permissions`、`logging.rotation` 等），YAML 更简洁自然；TOML 的 `[[...]]`/嵌套表冗余且易错；维护两套解析/诊断/存储/工具与测试会持续增加复杂度。
 - `.toml` 文件不再被 Profile 发现/加载；历史实验性 TOML 支持将被移除（如需从旧 `.toml` 迁移，后续可提供一次性 CLI 转换到 YAML，不进入主路径）。
 
 ## 18. 迁移策略

@@ -146,7 +146,7 @@ impl SessionSupervisor {
         )
     }
 
-    /// Create a session with an optional session log sink opener (docs/09).
+    /// Create a session with an optional session log sink opener (docs/08).
     /// Logging is opt-in: `None` means no session log. The opener is supplied
     /// by the registered session-log extension provider (builtin logging Core
     /// plugin); Core never constructs concrete log writers itself. Failure to

@@ -1,5 +1,5 @@
 //! Pure parsing, validation and comment-preserving patching for the
-//! Tabby-style settings UI (`docs/03-ui-design.md` §14, `docs/04` §5).
+//! Tabby-style settings UI (`docs/03-profile-spec.md` §5).
 //!
 //! Everything here is GPUI-free so it can be unit-tested with
 //! `--no-default-features`. The GUI only reads parsed values and patches
@@ -555,7 +555,7 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
     }
 }
 
-/// Validate MCP settings locally (mirrors `crates/profile` / docs/04 §12.1).
+/// Validate MCP settings locally (mirrors `crates/profile` / docs/03 §12.1).
 pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
     let mut issues = Vec::new();
     if !data.stdio && !data.streamable_http {

@@ -500,7 +500,7 @@ impl GuiApp {
         if let Some(session_id) = self.active_session_id() {
             if self.sessions.contains_key(&session_id) {
                 // No separate session toolbar row: identity/actions live in the
-                // tmux-style status bar at the bottom (`docs/03` §8/§9).
+                // tmux-style status bar at the bottom.
                 return self.render_terminal(&session_id, window, cx);
             }
         }

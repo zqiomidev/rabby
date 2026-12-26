@@ -81,7 +81,7 @@ dotterm mcp --profile dev-server --background
 
 ### 4.1 访问控制（IP/CIDR、Host、Origin、可信代理）
 
-全部位于 `global.yaml` `mcp_server.http`，缺省即安全默认（字段定义/默认值/诊断见 `04-profile-spec.md` §12.1）：
+全部位于 `global.yaml` `mcp_server.http`，缺省即安全默认（字段定义/默认值/诊断见 `03-profile-spec.md` §12.1）：
 
 - **IP 访问限制**（`http.access.allow` / `deny`）：支持单 IP 与 IPv4/IPv6 CIDR。`allow` 省略或为空时默认只允许 loopback（`127.0.0.1/32`、`::1/128`）；`deny` 永远优先于 `allow`；校验基于真实 TCP peer 地址（IPv4-mapped IPv6 归一化匹配）。拒绝统一返回 403 `{"code":"forbidden","message":"request is not allowed"}`，不暴露策略。
 - **可信代理**（`http.access.trusted_proxies`）：默认空 = 完全忽略 `X-Forwarded-For`。仅当真实 TCP peer 命中可信代理规则时才解析该头，并从右向左跳过可信代理、取第一个不可信跳作为有效客户端 IP（防止伪造最左值绕过）；链路非法条目按拒绝处理（fail closed）。
@@ -130,7 +130,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 - **参数一致**：参数名（canonical 为 snake_case）、类型、枚举值、默认值、校验规则完全一致；CLI flag 只是 kebab-case 映射，不新增语义。
 - **行为一致**：`target` 解析、`session.wait` 轮询、snapshot 文本化、超时、重试、错误码均复用共享操作层实现。
 - **结果一致**：返回结构使用同一 DTO/字段；错误统一为 `{ "code": "...", "message": "..." }`（CLI JSON 与 MCP tool error 同码）。
-- **来源固定**：`source` 由适配器自动填写（CLI → `cli`，MCP → `mcp`，SDK → `sdk`，插件 → `plugin`），调用方不可伪造；所有输入统一经 Core `session.input` / `command.run` 并记录审计。SDK（`dotterm-sdk`）与 MCP/CLI 共用 `core-client` 操作层语义，错误码一致（docs/11）。
+- **来源固定**：`source` 由适配器自动填写（CLI → `cli`，MCP → `mcp`，SDK → `sdk`，插件 → `plugin`），调用方不可伪造；所有输入统一经 Core `session.input` / `command.run` 并记录审计。SDK（`dotterm-sdk`）与 MCP/CLI 共用 `core-client` 操作层语义，错误码一致（docs/10）。
 - **流式差异**：CLI 的 `session stream` 可持续输出；MCP 以 `session_snapshot` + `session_wait` 为主，流式事件后续可作为 MCP 通知/Resources 扩展，但不得改变核心操作语义。
 
 ### 5.1 Canonical Operations 与 MCP/CLI 对照
@@ -344,7 +344,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
         deny: []              # 永远拒绝；优先级高于 allow
   ```
 
-- 完整字段默认值、校验规则与诊断码见 `04-profile-spec.md` §12 / §12.1。
+- 完整字段默认值、校验规则与诊断码见 `03-profile-spec.md` §12 / §12.1。
 
 - 权限以 MCP Tool 名（见 §5.1）配置；也接受 canonical operation 名，二者等价。
 - 每次调用在 MCP Server 侧和共享操作层做双重校验（defense in depth）；Core 仍保留自身权限与审计。

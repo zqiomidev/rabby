@@ -1,7 +1,7 @@
 //! Canonical operation catalog shared by the CLI and MCP Server adapters.
 //!
 //! The catalog is the single source of truth for operation names, MCP tool
-//! names and read/write classification (docs/07 §5.1). Permission checks in
+//! names and read/write classification (docs/06 §5.1). Permission checks in
 //! `core-client` / `mcp-server` and Profile validation (`mcp_server.permissions`)
 //! all resolve names through this module, so tool names and canonical operation
 //! names stay equivalent.
@@ -45,7 +45,7 @@ pub const OPERATIONS: &[OperationInfo] = &[
 ];
 
 /// Names that must never be reachable as an MCP tool, independent of any
-/// permission configuration (docs/07 §5.3 hard-forbidden secret access).
+/// permission configuration (docs/06 §5.3 hard-forbidden secret access).
 pub const HARD_FORBIDDEN_PATTERNS: &[&str] = &[
     "secret",
     "keychain",
@@ -66,7 +66,7 @@ pub fn find_operation(name: &str) -> Option<&'static OperationInfo> {
     OPERATIONS.iter().find(|op| {
         op.canonical.eq_ignore_ascii_case(name)
             || op.tool.eq_ignore_ascii_case(name)
-            // docs/07 §5.1 spells the status tool `system_status`; the server
+            // docs/06 §5.1 spells the status tool `system_status`; the server
             // keeps the historical `terminal_status` name and accepts both.
             || (op.canonical == "system.status" && name.eq_ignore_ascii_case("system_status"))
     })

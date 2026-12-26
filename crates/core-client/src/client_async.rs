@@ -618,7 +618,7 @@ impl AsyncClient {
         }
     }
 
-    /// Bounded read-only terminal tail read (`session.read`, docs/11 §6.4).
+    /// Bounded read-only terminal tail read (`session.read`, docs/10 §6.4).
     pub async fn session_read(
         &self,
         params: SessionReadParams,

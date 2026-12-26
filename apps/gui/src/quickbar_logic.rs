@@ -1,4 +1,4 @@
-//! Pure helpers for the bottom command bar (`docs/03-ui-design.md` §8).
+//! Pure helpers for the bottom command bar.
 
 use dotterm_protocol::Target;
 use dotterm_terminal_input::{encode_key, encode_paste, Key, KeyEvent};
@@ -57,7 +57,7 @@ pub fn target_label(selector: Option<&TargetSelector>) -> String {
     }
 }
 
-/// Bounded command history with Up/Down navigation (`docs/03` §8.2).
+/// Bounded command history with Up/Down navigation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandHistory {
     entries: Vec<String>,

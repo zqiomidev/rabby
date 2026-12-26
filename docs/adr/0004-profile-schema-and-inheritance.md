@@ -1,7 +1,7 @@
 # ADR-0004：Profile Schema 与继承语义
 
 - 状态：已接受
-- 相关：`docs/04-profile-spec.md`、`docs/05-config-system.md`、`crates/profile`
+- 相关：`docs/03-profile-spec.md`、`docs/04-config-system.md`、`crates/profile`
 
 ## 背景
 

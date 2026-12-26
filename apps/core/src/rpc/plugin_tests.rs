@@ -1,4 +1,4 @@
-//! Core plugin / hook integration tests (docs/11 §6.4, §7).
+//! Core plugin / hook integration tests (docs/10 §6.4, §7).
 //!
 //! Uses isolated temp Profile/plugin directories and in-process CoreState
 //! instances (no shared socket, no default state dir), so they are safe to run

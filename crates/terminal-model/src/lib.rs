@@ -22,7 +22,7 @@ pub use style::{pack_cell_style, CellStyle, StyleColor, StyleTable};
 /// Default maximum scrollback history lines.
 pub const DEFAULT_HISTORY_LINES: usize = 10_000;
 
-/// Per-session scrollback memory budget (docs/11 §8: single session <= 16 MiB).
+/// Per-session scrollback memory budget (docs/10 §8: single session <= 16 MiB).
 /// Requested line counts are capped so the alacritty grid cannot exceed it;
 /// 12 MiB leaves headroom for row metadata and allocator overhead.
 pub const MAX_SCROLLBACK_BYTES: usize = 12 * 1024 * 1024;
@@ -725,7 +725,7 @@ mod tests {
     }
 
     /// Bounded scrollback memory: 1M lines of continuous output must not grow
-    /// RSS past the configured history cap (docs/11 §8: <= 16 MiB).
+    /// RSS past the configured history cap (docs/10 §8: <= 16 MiB).
     #[test]
     #[ignore = "perf acceptance; run scripts/perf/run-ipc-p0.sh"]
     fn perf_scrollback_memory_1m_lines_bounded() {

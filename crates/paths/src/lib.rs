@@ -1,4 +1,4 @@
-//! Centralized Dotterm runtime data layout (docs/10 §4).
+//! Centralized Dotterm runtime data layout (docs/09 §4).
 //!
 //! All binaries (Core, CLI, GUI, MCP Server) share this single resolver so the
 //! Profile directory, logs, runtime state and plugins always live under the

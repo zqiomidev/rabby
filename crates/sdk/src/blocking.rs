@@ -1,4 +1,4 @@
-//! Blocking facade over the async SDK client (`docs/11 §4.1`).
+//! Blocking facade over the async SDK client (`docs/10 §4.1`).
 //!
 //! Every blocking method drives the exact same async operation (same
 //! validation, capability gates, retry policy, timeout and error codes) on a

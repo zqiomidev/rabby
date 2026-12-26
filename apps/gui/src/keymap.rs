@@ -76,7 +76,7 @@ fn single_char(text: &str) -> Option<char> {
     chars.next().is_none().then_some(ch)
 }
 
-/// High-level GUI actions bound by the built-in keymap (`docs/03` §11).
+/// High-level GUI actions bound by the built-in keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
     ProfilePicker,
@@ -110,7 +110,7 @@ pub struct ShortcutContext {
 
 impl Shortcut {
     /// Canonical action name accepted in Profile `keymap.bindings[].action`
-    /// (mirrors `dotterm_profile::KEYMAP_ACTIONS`, docs/04 §5).
+    /// (mirrors `dotterm_profile::KEYMAP_ACTIONS`, docs/03 §5).
     pub fn action_name(self) -> &'static str {
         match self {
             Shortcut::ProfilePicker => "profile.open",

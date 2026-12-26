@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Performance acceptance suite (docs/11 §8), runnable on Windows Git Bash:
+# Performance acceptance suite (docs/10 §8), runnable on Windows Git Bash:
 #   1. Profile 100 full load            <= 500 ms  (in-process Registry timing)
 #   2. Profile hot update               <= 300 ms  (external file write -> Registry event)
 #   3. Local Shell start                <= 1.5 s   (real dotterm-core.exe + dotterm.exe, 10-run median)

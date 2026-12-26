@@ -1,6 +1,6 @@
 //! `secret://<namespace>/<id>/<field>` parsing and OS keychain resolver.
 //!
-//! Design (docs/04 §14, docs/02):
+//! Design (docs/03 §14, docs/02):
 //! - Service name is fixed to [`SERVICE_NAME`] (the application ID).
 //! - Account name is `<namespace>/<id>/<field>`, matching the `secret://` URI.
 //! - Values are wrapped in [`secrecy::SecretString`]; `Debug` never leaks plaintext.

@@ -1,6 +1,6 @@
 # Hello Plugin（Dotterm 示例插件）
 
-这是 `docs/11-plugin-sdk.md` §6.4「v1 精选插件能力面」的示例插件：独立外部进程、声明式 Manifest、最小权限、工具栏/动作与数据贡献。
+这是 `docs/10-plugin-sdk.md` §6.4「v1 精选插件能力面」的示例插件：独立外部进程、声明式 Manifest、最小权限、工具栏/动作与数据贡献。
 
 ## 目录结构
 

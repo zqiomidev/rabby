@@ -1,4 +1,4 @@
-//! Minimal external program using `dotterm-sdk` (docs/11 §9 Phase 1).
+//! Minimal external program using `dotterm-sdk` (docs/10 §9 Phase 1).
 //!
 //! Run against a running Core:
 //!

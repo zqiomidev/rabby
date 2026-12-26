@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Windows subprocess lifecycle acceptance (docs/02 §8, docs/06 §10.2, docs/11 §8):
+# Windows subprocess lifecycle acceptance (docs/02 §8, docs/05 §10.2, docs/10 §8):
 #   1) Force-kill Core -> Job Object (KILL_ON_JOB_CLOSE) kills PTY children
 #      (cmd.exe/ping.exe and wsl.exe + WSL sleep) with no leftovers.
 #   2) Ctrl+Break (same Tokio Windows control-handler path as Ctrl+C) ->

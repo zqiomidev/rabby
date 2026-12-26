@@ -1,4 +1,4 @@
-# 性能验收脚本（docs/11 §8）
+# 性能验收脚本（docs/10 §8）
 
 `scripts/perf/run-perf.sh` 在 Windows Git Bash 上运行可行的性能验收项，并复用既有真实环境脚本；不执行破坏性系统操作，全部使用临时目录与独立 socket。
 

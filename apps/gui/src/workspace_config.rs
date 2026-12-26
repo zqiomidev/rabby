@@ -38,7 +38,7 @@ pub struct GuiSettings {
     pub line_height: f32,
     pub ligatures: bool,
     pub status_bar_fields: Vec<String>,
-    /// Highlight rules from `logging.highlights` (docs/09 §5). Parsed once per
+    /// Highlight rules from `logging.highlights` (docs/08 §5). Parsed once per
     /// global document load; invalid entries are skipped here and reported by
     /// Core Profile diagnostics.
     pub highlights: Vec<dotterm_logging::HighlightRule>,
@@ -87,7 +87,7 @@ impl GuiSettings {
     }
 }
 
-/// Per-Profile `appearance` override (`docs/04` §8).
+/// Per-Profile `appearance` override (`docs/03` §8).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Appearance {
     pub theme: Option<String>,
@@ -528,11 +528,11 @@ pub fn global_template_with_theme(theme: &str) -> String {
 # 常用示例：
 #   - 切换主题：app.theme（引用 kind: theme 的 Profile id，内置 graphite-dark / paper-light）
 #   - 新终端默认 Profile：workspace.default_profile
-#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/09-logging.md）
+#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/08-logging.md）
 # 安全提醒：
 #   密码、Token、passphrase 只能写 secret://<namespace>/<id>/<field>，不要写明文；
 #   MCP HTTP Token 通过 mcp_server.http.auth.token_secret 引用，密钥值不写入日志。
-# 文档：docs/04-profile-spec.md §5、docs/09-logging.md、docs/07-mcp-server.md
+# 文档：docs/03-profile-spec.md §5、docs/08-logging.md、docs/06-mcp-server.md
 # ============================================================================
 schema_version: 1
 id: global
@@ -564,7 +564,7 @@ workspace:
 # ---------------------------------------------------------------------------
 # 其他可选配置段（未写时继承内置默认；按需在下方追加）
 # ---------------------------------------------------------------------------
-# keymap：覆盖内置快捷键（动作名见 docs/04 §5 与 keymap.rs）
+# keymap：覆盖内置快捷键（动作名见 docs/03 §5 与 keymap.rs）
 #   keymap:
 #     preset: default
 #     bindings:
@@ -573,7 +573,7 @@ workspace:
 #       - action: terminal.copy
 #         keys: Alt+C
 #
-# logging：日志轮转与正则高亮（详见 docs/09-logging.md）
+# logging：日志轮转与正则高亮（详见 docs/08-logging.md）
 #   logging:
 #     level: info               # trace | debug | info | warn | error
 #     terminal_input: false     # 记录终端输入（可能包含密码，默认 false）
@@ -592,7 +592,7 @@ workspace:
 #         style: {{ fg: '#FF6B6B', bold: true }}
 #         priority: 100
 #
-# mcp_server：对外 MCP Server 传输/认证/工具权限（详见 docs/07-mcp-server.md）
+# mcp_server：对外 MCP Server 传输/认证/工具权限（详见 docs/06-mcp-server.md）
 #   mcp_server:
 #     enabled: true
 #     transports: [stdio]       # stdio | streamable-http
@@ -606,7 +606,7 @@ workspace:
 #         allow: []             # 非空时仅允许列出的工具
 #         deny: []              # 永远拒绝，优先级高于 allow；密钥读取硬禁止
 #
-# plugins：插件启用与显式授权（默认关闭、默认拒绝；详见 docs/11-plugin-sdk.md）
+# plugins：插件启用与显式授权（默认关闭、默认拒绝；详见 docs/10-plugin-sdk.md）
 #   plugins:
 #     entries:
 #       com.example.notifier:

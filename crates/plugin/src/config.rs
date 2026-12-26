@@ -1,4 +1,4 @@
-//! `global.yaml` `plugins` section helpers for the CLI (docs/04 §5).
+//! `global.yaml` `plugins` section helpers for the CLI (docs/03 §5).
 //!
 //! Plugin enablement and grants live in the `global` Profile (Profile-first
 //! principle), under:

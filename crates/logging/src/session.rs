@@ -1,4 +1,4 @@
-//! Session / terminal log sink (docs/09 §1, §2, §4).
+//! Session / terminal log sink (docs/08 §1, §2, §4).
 //!
 //! The Terminal Actor calls [`SessionLogSink::log_output`] /
 //! [`SessionLogSink::log_input`] synchronously; both only format and enqueue

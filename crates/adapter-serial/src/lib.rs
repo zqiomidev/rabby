@@ -1,4 +1,4 @@
-//! Serial terminal adapter via `tokio-serial` (docs/06 §7).
+//! Serial terminal adapter via `tokio-serial` (docs/05 §7).
 //!
 //! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor stays transport
 //! agnostic. Serial ports have no child process: `read_bytes` streams chunks
@@ -7,7 +7,7 @@
 //! normalisation), `resize` is a no-op (serial has no window size) and
 //! `close` releases the exclusive device handle idempotently.
 //!
-//! Phase-2 scope: printable text mode only (docs/06 §7.3). Raw reads are
+//! Phase-2 scope: printable text mode only (docs/05 §7.3). Raw reads are
 //! handed to the terminal model unchanged so multi-byte UTF-8 sequences split
 //! across reads are not corrupted; the model replaces invalid bytes.
 

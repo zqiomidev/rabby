@@ -153,7 +153,7 @@ pub fn decode_frame_payload(payload: &[u8]) -> Result<Message, IpcError> {
 
 /// Result of lenient frame decoding: an event name that this build does not
 /// know (or whose payload evolved incompatibly) is preserved instead of
-/// tearing down the connection (docs/11 §3.2 rule 3).
+/// tearing down the connection (docs/10 §3.2 rule 3).
 #[derive(Debug, Clone)]
 pub enum LenientFrame {
     /// A well-known request/response/event frame.

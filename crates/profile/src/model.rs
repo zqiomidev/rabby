@@ -1,4 +1,4 @@
-//! Profile data model derived from docs/04-profile-spec.md.
+//! Profile data model derived from docs/03-profile-spec.md.
 //!
 //! All structs are `Serialize + Deserialize + JsonSchema` so that the single
 //! Rust definition drives runtime parsing and the generated JSON Schema 2020-12.
@@ -45,7 +45,7 @@ pub struct ShellConfig {
 
 /// SSH authentication method.
 ///
-/// Canonical serialized names follow docs/04 §6.3: `agent`, `private_key`,
+/// Canonical serialized names follow docs/03 §6.3: `agent`, `private_key`,
 /// `password`, `keyboard-interactive`. Legacy `rename_all = "lowercase"` names
 /// (`privatekey`, `keyboardinteractive`) remain accepted as deserialization
 /// aliases so existing fixtures keep working; serialization always emits the
@@ -98,13 +98,13 @@ pub struct SshAuthConfig {
     pub password_secret: Option<String>,
     /// Passphrase for an encrypted `private_key`, referenced as
     /// `secret://<namespace>/<id>/<field>`; the plaintext passphrase is never
-    /// stored in a Profile (docs/04 §6.3). `password_secret` is still accepted
+    /// stored in a Profile (docs/03 §6.3). `password_secret` is still accepted
     /// for private-key auth as the legacy generic field.
     #[serde(default)]
     pub passphrase_secret: Option<String>,
 }
 
-/// Reference to another SSH Profile used as a ProxyJump bastion (docs/04 §6.3).
+/// Reference to another SSH Profile used as a ProxyJump bastion (docs/03 §6.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JumpHostConfig {
@@ -119,7 +119,7 @@ fn default_keepalive_count() -> u32 {
     3
 }
 
-/// SSH transport keepalive settings (docs/04 §6.3).
+/// SSH transport keepalive settings (docs/03 §6.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeepaliveConfig {
@@ -156,7 +156,7 @@ pub struct DynamicForwardConfig {
     pub bind: String,
 }
 
-/// SSH port forwarding declarations (docs/04 §6.3, docs/06 §6.5).
+/// SSH port forwarding declarations (docs/03 §6.3, docs/05 §6.5).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SshForwardsConfig {
@@ -178,7 +178,7 @@ pub enum KnownHostsPolicy {
 
 impl Default for KnownHostsPolicy {
     /// Record first-seen host keys and reject any later change (docs/02 §8,
-    /// docs/06 §6.4). `insecure` is intentionally not representable.
+    /// docs/05 §6.4). `insecure` is intentionally not representable.
     fn default() -> Self {
         Self::AcceptNew
     }
@@ -364,7 +364,7 @@ pub struct TerminalConfig {
     pub scroll_on_input: bool,
 }
 
-/// Terminal right-click behaviour (`docs/04` §5, `docs/03` settings UI).
+/// Terminal right-click behaviour (`docs/03-profile-spec.md` §5; GUI settings UI).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TerminalRightClick {
@@ -496,7 +496,7 @@ pub struct RestoreConfig {
     pub max_scrollback_mb: u32,
 }
 
-/// Terminal `runtime.logging` overrides (docs/09 §4.2). The type lives in
+/// Terminal `runtime.logging` overrides (docs/08 §4.2). The type lives in
 /// `crates/logging` (`TerminalLoggingConfig`) so the runtime and Profile share
 /// one definition; every field is optional and falls back to `global.logging`.
 pub type RuntimeLoggingConfig = dotterm_logging::TerminalLoggingConfig;
@@ -596,7 +596,7 @@ pub struct McpConfig {
     pub servers: Vec<McpServerRef>,
 }
 
-/// Default `mcp_server.permissions.default` policy (docs/07 §6.1): all read /
+/// Default `mcp_server.permissions.default` policy (docs/06 §6.1): all read /
 /// write tools are allowed unless restricted; secret access is always denied.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -607,7 +607,7 @@ pub enum McpPermissionDefault {
 }
 
 /// `mcp_server.permissions.tools`: tool allow/deny lists. Entries accept MCP
-/// tool names or canonical operation names (docs/07 §5.1); `deny` wins.
+/// tool names or canonical operation names (docs/06 §5.1); `deny` wins.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerToolPermissions {
@@ -645,7 +645,7 @@ pub struct McpHttpAuthConfig {
 }
 
 /// `mcp_server.http.access`: TCP peer IP/CIDR filtering plus Host/Origin and
-/// trusted proxy controls (docs/04 §12, docs/07 §4.1).
+/// trusted proxy controls (docs/03 §12, docs/06 §4.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpHttpAccessConfig {
@@ -716,10 +716,10 @@ pub struct McpHttpConfig {
     pub limits: Option<McpHttpLimitsConfig>,
 }
 
-/// Default Streamable HTTP bind address (loopback only, docs/07 §3).
+/// Default Streamable HTTP bind address (loopback only, docs/06 §3).
 pub const DEFAULT_MCP_HTTP_BIND: &str = "127.0.0.1:8787";
 
-/// Default IP access allow list (loopback only, docs/07 §4.1).
+/// Default IP access allow list (loopback only, docs/06 §4.1).
 pub const DEFAULT_MCP_HTTP_ALLOW: &[&str] = &["127.0.0.1/32", "::1/128"];
 
 pub const DEFAULT_MCP_HTTP_MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
@@ -737,7 +737,7 @@ pub const MAX_MCP_HTTP_REQUEST_TIMEOUT_MS: u64 = 600_000;
 pub const DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 0;
 pub const MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 60_000;
 
-/// `kind: global` `mcp_server` section (docs/04 §5/§12, docs/07 §6.2).
+/// `kind: global` `mcp_server` section (docs/03 §5/§12, docs/06 §6.2).
 ///
 /// `transports` empty defaults to `[stdio]` only; Streamable HTTP must be
 /// enabled explicitly (and then requires `http.auth.token_secret`).
@@ -1091,7 +1091,7 @@ pub fn normalize_mcp_origin(raw: &str) -> Result<String, String> {
 }
 
 /// `global.plugins.entries.<id>`: user enablement + explicit grants for one
-/// plugin (docs/04 §5, docs/11 §6.2/§6.4). Default deny: a plugin only gets the
+/// plugin (docs/03 §5, docs/10 §6.2/§6.4). Default deny: a plugin only gets the
 /// operations/events explicitly listed here (intersected with its manifest).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1211,7 +1211,7 @@ pub struct AppConfig {
     pub reduce_motion: bool,
 }
 
-/// Global colour scheme mode (`app.theme_mode`, docs/04 §5).
+/// Global colour scheme mode (`app.theme_mode`, docs/03 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeModePreference {
@@ -1270,7 +1270,7 @@ pub struct KeymapConfig {
 }
 
 /// Canonical keymap actions accepted in `keymap.bindings[].action`
-/// (docs/04 §5). Kept in sync with the GUI `Shortcut::action_name` mapping.
+/// (docs/03 §5). Kept in sync with the GUI `Shortcut::action_name` mapping.
 pub const KEYMAP_ACTIONS: &[&str] = &[
     "profile.open",
     "session.new_local",
@@ -1310,9 +1310,9 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
 
 pub use dotterm_logging::LogLevel;
 
-/// Global `logging` section (docs/09 §4.1, docs/04 §5). Defined in
+/// Global `logging` section (docs/08 §4.1, docs/03 §5). Defined in
 /// `crates/logging` (`LoggingConfig`): `level`, `terminal_input`, `environment`,
-/// `timezone`, `app`, `sessions`, `highlights` (typed rules, docs/09 §5).
+/// `timezone`, `app`, `sessions`, `highlights` (typed rules, docs/08 §5).
 pub type GlobalLoggingConfig = dotterm_logging::LoggingConfig;
 
 /// A single Profile document. Unknown fields are rejected by the generated L2
@@ -1549,7 +1549,7 @@ mod tests {
 
     #[test]
     fn auth_method_accepts_canonical_and_legacy_names() {
-        // Canonical names from docs/04 §6.3.
+        // Canonical names from docs/03 §6.3.
         assert_eq!(parse_method("agent"), AuthMethod::Agent);
         assert_eq!(parse_method("private_key"), AuthMethod::PrivateKey);
         assert_eq!(parse_method("password"), AuthMethod::Password);
@@ -1597,7 +1597,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({"policy": "strict"})).unwrap();
         assert_eq!(explicit.policy, KnownHostsPolicy::Strict);
 
-        // `insecure` is not a valid policy (docs/04 §6.3).
+        // `insecure` is not a valid policy (docs/03 §6.3).
         assert!(serde_json::from_value::<KnownHostsPolicy>(serde_json::Value::String("insecure".into())).is_err());
     }
 

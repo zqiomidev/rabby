@@ -1,4 +1,4 @@
-//! Golden fixtures for lenient IPC frame decoding (docs/11 §3.2 rule 3).
+//! Golden fixtures for lenient IPC frame decoding (docs/10 §3.2 rule 3).
 
 use dotterm_ipc::{
     decode_frame_payload, decode_frame_payload_lenient, LenientFrame,

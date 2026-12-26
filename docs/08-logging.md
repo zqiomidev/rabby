@@ -1,6 +1,6 @@
 # 日志记录与高亮规则
 
-> 状态：已实现。关联：[02-architecture.md](02-architecture.md)、[04-profile-spec.md](04-profile-spec.md)、[09-logging.md](09-logging.md)、[11-plugin-sdk.md](11-plugin-sdk.md)。
+> 状态：已实现。关联：[02-architecture.md](02-architecture.md)、[03-profile-spec.md](03-profile-spec.md)、[08-logging.md](08-logging.md)、[10-plugin-sdk.md](10-plugin-sdk.md)。
 
 ## 1. 日志分类
 
@@ -28,7 +28,7 @@
 - 时间轮转 `hourly | daily | weekly | none`，大小轮转 `max_size_mb`（先触发者生效）；切分不拆断 UTF-8 字符/逻辑行。
 - 保留策略 `max_files` 与 `max_age_days`；只清理本应用命名的归档文件。
 - 归档命名 `<prefix>.<timestamp>[.<seq>].log`（可选 `.log.gz`）；轮转顺序为关闭旧文件 → 重命名 → 新建活跃文件；忽略损坏的临时文件。
-- 默认路径：日志根 `<data-root>/logs`（解析见 docs/10 §4）；调试日志可用 `DOTTERM_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
+- 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `DOTTERM_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
 - 旧目录 `~/.config/dotterm` 的配置/插件首次启动复制迁移；日志不迁移。
 
 ## 4. 配置（`global.logging` 与 `runtime.logging`）

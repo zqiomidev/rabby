@@ -1,5 +1,4 @@
-//! Settings UI state, Core-backed persistence and interactions
-//! (`docs/03-ui-design.md` §14).
+//! Settings UI state, Core-backed persistence and interactions.
 //!
 //! All configuration lives in Core's `global` Profile: edits patch the raw
 //! YAML text (comments preserved) and are saved via `profile.save`; when the

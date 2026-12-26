@@ -1,7 +1,7 @@
 //! GUI client library: real IPC client, auto-launch, pure view/config logic
 //! and optional GPUI app.
 
-// Embedded i18n resources (`apps/gui/locales/*.yaml`, docs/12-i18n.md).
+// Embedded i18n resources (`apps/gui/locales/*.yaml`, docs/11-i18n.md).
 rust_i18n::i18n!("locales", fallback = "zh-CN");
 
 pub mod config_file_edit;

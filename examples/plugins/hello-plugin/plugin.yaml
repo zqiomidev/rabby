@@ -2,7 +2,7 @@
 # Dotterm Plugin Manifest — Hello Plugin（示例插件）
 # ============================================================================
 # 用途：
-#   演示 docs/11 §6.4 的 v1 插件能力面：声明式工具栏/动作、观察型 Hook、
+#   演示 docs/10 §6.4 的 v1 插件能力面：声明式工具栏/动作、观察型 Hook、
 #   数据贡献（Profile/Theme 模板、SVG 图标、快速命令）与最小权限授权。
 # 最小必填：
 #   schema_version: 1、api_version: "1"、id、name、version、runtime.type/command
@@ -15,14 +15,14 @@
 #     不要尝试在 Manifest 或 global.yaml 中申请密钥读取；
 #   - entry 与资产必须位于插件目录内的相对路径（禁止绝对路径、.. 与逃逸符号链接）；
 #   - 插件通过 SDK/plugin.hello 访问 Core，不得直接读取 Profile/密钥文件。
-# 文档：docs/11-plugin-sdk.md §6、docs/04-profile-spec.md §5
+# 文档：docs/10-plugin-sdk.md §6、docs/03-profile-spec.md §5
 # ============================================================================
 schema_version: 1
 api_version: "1"
 id: com.dotterm.example.hello
 name: Hello Plugin
 version: 1.0.0
-description: Dotterm 示例插件：声明式工具栏/动作、观察型 Hook 与数据贡献（docs/11 §6.4）
+description: Dotterm 示例插件：声明式工具栏/动作、观察型 Hook 与数据贡献（docs/10 §6.4）
 
 # ---------------------------------------------------------------------------
 # runtime：外部进程入口与超时（插件以独立进程运行，不注入 Core/GUI）

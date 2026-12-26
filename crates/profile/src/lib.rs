@@ -1,5 +1,5 @@
 //! Profile model, JSON Schema, L1/L2/L3 diagnostics, inheritance and
-//! controlled variable expansion (docs/04, docs/05).
+//! controlled variable expansion (docs/03, docs/04).
 
 pub mod assets;
 pub mod diagnostic;
@@ -401,7 +401,7 @@ quick_commands:
             match profile.connection.unwrap() {
                 ConnectionConfig::Ssh { auth: Some(auth), .. } => {
                     assert_eq!(auth.method, expected, "method {raw}");
-                    // Serialization always emits the canonical docs/04 name.
+                    // Serialization always emits the canonical docs/03 name.
                     let json = serde_json::to_value(auth.method).unwrap();
                     let canonical = match expected {
                         AuthMethod::Agent => "agent",

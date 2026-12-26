@@ -1,4 +1,4 @@
-//! Clocks, timestamps and file-name-safe time stamps (docs/09 §2).
+//! Clocks, timestamps and file-name-safe time stamps (docs/08 §2).
 //!
 //! Content timestamps use RFC 3339 with millisecond precision in the configured
 //! timezone (`local` or `utc`); file-name timestamps use a filesystem-safe

@@ -1,7 +1,7 @@
-//! tmux-style segmented session status bar at the bottom of the main column
-//! (`docs/03` §8 / §9). One flat bar: active-session block (state dot + name +
-//! state), connection target, traffic rates, then right-aligned reconnect and
-//! log-recording segments (the only session-action entry points).
+//! tmux-style segmented session status bar at the bottom of the main column.
+//! One flat bar: active-session block (state dot + name + state), connection
+//! target, traffic rates, then right-aligned reconnect and log-recording
+//! segments (the only session-action entry points).
 //!
 //! All chrome text uses the monospace UI family so the bar reads like a
 //! classic terminal statusline rather than a toolbar card.

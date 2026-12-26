@@ -96,7 +96,7 @@ impl Palette {
 }
 
 /// Monospace family for the tmux-style status strip and bracketed quick
-/// commands (`docs/03` §8).
+/// commands.
 pub(super) fn mono_font() -> &'static str {
     if cfg!(target_os = "windows") {
         "Consolas"

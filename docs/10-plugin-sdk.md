@@ -2,7 +2,7 @@
 
 > 状态：已实现（2026-12-26 更新）：`dotterm-sdk` 全量覆盖安全暴露的 Core 操作/事件；多目标插件体系（`core` / `gui` / `cli` target；官方内置插件静态编译 + 第三方外部进程 + 声明式贡献）与内置 logging/command-bar 插件已落地；详见 §4.4、§6。
 >
-> 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[04-profile-spec.md](04-profile-spec.md)、[07-mcp-server.md](07-mcp-server.md)、[09-logging.md](09-logging.md)。
+> 关联文档：[02-architecture.md](02-architecture.md)、[01-product-principles.md](01-product-principles.md)、[03-profile-spec.md](03-profile-spec.md)、[06-mcp-server.md](06-mcp-server.md)、[08-logging.md](08-logging.md)。
 
 ## 1. 目标与非目标
 
@@ -168,7 +168,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 ### 4.3 错误、并发、取消与事件语义
 
-- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/07 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`plugin_disabled`、`plugin_target_unavailable`、`plugin_action_unknown`、`plugin_action_failed`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
+- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/06 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`plugin_disabled`、`plugin_target_unavailable`、`plugin_action_unknown`、`plugin_action_failed`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
 - 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅/`profile.watch`/数据面/插件绑定使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `socket`、`client_name`、`call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`）。`PluginClient` 与 SDK 一样默认不拉起 Core。
 - 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.targets`、`plugins.builtin`、`plugins.command-bar`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；旧 Core 不会收到无法解析的方法。
 - 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
@@ -242,10 +242,10 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 | 能力 | 状态 | 理由 |
 | --- | --- | --- |
-| `secret://` 解析、keychain/keyring 读取、SSH 密码/passphrase、MCP HTTP Token 读取 | 永不暴露 | 安全红线（AGENTS §1、docs/11 §8）：协议无此能力，SDK/插件/Hook 不可经配置或权限开启；秘密永不进入日志/错误/Debug/事件 |
+| `secret://` 解析、keychain/keyring 读取、SSH 密码/passphrase、MCP HTTP Token 读取 | 永不暴露 | 安全红线（AGENTS §1、docs/10 §8）：协议无此能力，SDK/插件/Hook 不可经配置或权限开启；秘密永不进入日志/错误/Debug/事件 |
 | 直接读写 PTY/终端模型/Profile 文件、直接访问 Core 内部状态 | 永不暴露 | SDK 是薄客户端，所有操作必须经 Core IPC；`ClientSource` 由 SDK/`PluginClient` 固定，外部不可伪造 |
 | 以 `sdk` 连接调用 `plugin.hello`/`hooks.subscribe` 或插件管理越权 | 不暴露（由 Core 拒绝） | Core 要求插件身份绑定在 `plugin` 来源连接上；SDK 不提供伪造 `source` 的参数，插件连接也不暴露 Profile/生命周期/命令/插件管理 |
-| `plugin` 连接调用 `session.open/close/input` 等 allowlist 外操作 | 不暴露（由 Core 拒绝） | 插件最小权限 allowlist（docs/11 §6.4.1）；`PluginClient` 只封装 `session.list/snapshot/snapshotSlice/read/input` 与 hooks |
+| `plugin` 连接调用 `session.open/close/input` 等 allowlist 外操作 | 不暴露（由 Core 拒绝） | 插件最小权限 allowlist（docs/10 §6.4.1）；`PluginClient` 只封装 `session.list/snapshot/snapshotSlice/read/input` 与 hooks |
 | `mcp.invoke` / `mcp.status` | 不暴露 | 见 §4.4.1：历史兼容请求，Core 返回 `unsupported_capability`；产品不做 MCP Client |
 
 ## 5. 协议增量
@@ -392,7 +392,7 @@ v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥�
 
 **crate 与分层**：新增 `crates/plugin`（包名 `dotterm-plugin`，只依赖 `dotterm-protocol`/`dotterm-profile`/tokio/serde 等，不依赖 Core/GUI/适配器），提供 Manifest 解析校验、权限模型、目录发现、`global.yaml` 配置补丁与外部进程 Host；Core 的 `apps/core/src/plugins.rs` 负责注册表、启动/停止、握手、动作调用与审计环；`apps/core/src/hooks.rs` 负责 Hook 分发、合并窗口、防循环与指标。
 
-**目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `<data-root>/plugins`（crates/paths 解析，见 docs/10 §4）→ 安装目录 `<install-root>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
+**目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `<data-root>/plugins`（crates/paths 解析，见 docs/09 §4）→ 安装目录 `<install-root>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
 
 **Manifest 实际字段**（`schema_version: 1`、`api_version: "1"` 必填；未知字段/未知贡献类型产生 warning 诊断并忽略，不使插件整体失败）：
 
@@ -431,7 +431,7 @@ contributes:
 - 权限 allowlist 定义在 `crates/protocol`：`PLUGIN_OPERATIONS` / `PLUGIN_EVENTS` / `is_plugin_forbidden_permission`；任何含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限在 Manifest 产生 `plugin.manifest.forbidden_permission` **error**（插件不可启用），在 `global.yaml` 产生 `profile.semantic.plugin_forbidden_permission` **error**，且 `PermissionSet` 永远过滤掉，不可能通过配置开启。
 - 示例插件：`examples/plugins/hello-plugin/`（含 `plugin.yaml`、PowerShell/POSIX 入口、Profile 模板与 SVG 图标，并有 `checked_in_example_plugin_is_valid` 测试）。
 
-**启用与授权（Profile-first）**：放在用户 `global.yaml` 的 `plugins` 段（`docs/04` §5），默认关闭、默认拒绝；有效权限 = Manifest 声明 ∩ 用户显式授权：
+**启用与授权（Profile-first）**：放在用户 `global.yaml` 的 `plugins` 段（`docs/03` §5），默认关闭、默认拒绝；有效权限 = Manifest 声明 ∩ 用户显式授权：
 
 ```yaml
 plugins:
@@ -480,7 +480,7 @@ plugins:
 
 | id | targets | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `com.dotterm.builtin.logging` | `[core, gui, cli]` | 启用 | Core 会话日志写盘（见 docs/09 §5）；GUI 状态栏录制段（`slot: right, order: 40, kind: toggle, toggle: recording, action: toggle-recording`，动作 `toggle-recording`/`recording-status` 返回 `data: {"recording": bool}`）；CLI `logs` 命令；声明窄权限 `session.logging` |
+| `com.dotterm.builtin.logging` | `[core, gui, cli]` | 启用 | Core 会话日志写盘（见 docs/08 §5）；GUI 状态栏录制段（`slot: right, order: 40, kind: toggle, toggle: recording, action: toggle-recording`，动作 `toggle-recording`/`recording-status` 返回 `data: {"recording": bool}`）；CLI `logs` 命令；声明窄权限 `session.logging` |
 | `com.dotterm.builtin.command-bar` | `[gui]` | 启用 | 纯 GUI 插件：`command_bar` 贡献（`id: command-bar`、`placeholder`、`show_input`、`data_file: quick_commands.json`、默认快速命令 `clear`/`help`）；状态栏显隐段（`slot: right, order: 30, kind: toggle, toggle: visible, action: toggle`）；动作 `submit`（args `text`）、`run-quick-command`（args `id`/`command`）、`toggle`（`data: {"visible": bool}`）、`save-quick-commands`（写 `quick_commands.json`，`data: {"saved": true}`） |
 
 **启用/禁用与状态**：

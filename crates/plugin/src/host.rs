@@ -1,4 +1,4 @@
-//! External-process Plugin Host (docs/11 §6.2, §8.4).
+//! External-process Plugin Host (docs/10 §6.2, §8.4).
 //!
 //! Each plugin runs in its own OS process; Core never loads plugin code.
 //! Lifecycle:
@@ -100,7 +100,7 @@ pub enum HostError {
 }
 
 impl HostError {
-    /// Stable protocol/CLI error code (docs/11 §8; additive).
+    /// Stable protocol/CLI error code (docs/10 §8; additive).
     pub fn code(&self) -> &'static str {
         match self {
             HostError::NotRunning => "plugin_not_running",

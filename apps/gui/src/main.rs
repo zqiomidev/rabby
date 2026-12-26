@@ -19,7 +19,7 @@ fn main() {
 mod tests {
     #[test]
     fn bottom_command_bar_is_vertical_with_full_width_input_block() {
-        // docs/03 §8: top row quick commands, below a full-width command input block.
+        // Bottom command bar: top row quick commands, below a full-width input block.
         let app = include_str!("gpu_app.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let bottom = include_str!("gpu_app/bottom.rs");
@@ -191,7 +191,7 @@ mod tests {
         assert!(!app.contains("sidebar_search"));
         // Frameless Tabby title bar + searchable Profile selector dropdown.
         assert!(app.contains("appears_transparent"));
-        // UI copy now comes from embedded locale resources (docs/12-i18n.md).
+        // UI copy now comes from embedded locale resources (docs/11-i18n.md).
         assert!(app.contains("picker.placeholder"));
         assert!(picker.contains("picker.no_matching"));
         // Brand block / old top-bar controls are gone; bottom has no target selector.

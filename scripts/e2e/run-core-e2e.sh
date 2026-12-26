@@ -254,7 +254,7 @@ fi
 echo "Core ready on socket $SOCKET (pid $CORE_PID)"
 
 # ---------------------------------------------------------------------------
-# 0. unified data layout (DOTTERM_DATA_DIR override, docs/10 §4)
+# 0. unified data layout (DOTTERM_DATA_DIR override, docs/09 §4)
 # ---------------------------------------------------------------------------
 echo "[0] data layout"
 for sub in profiles logs state plugins; do

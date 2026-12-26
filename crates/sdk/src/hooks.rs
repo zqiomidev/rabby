@@ -1,4 +1,4 @@
-//! Observe-only Hook DTOs and filters (docs/11 §7).
+//! Observe-only Hook DTOs and filters (docs/10 §7).
 //!
 //! Core only delivers `hookEvent` envelopes to connections bound to a plugin
 //! identity via `plugin.hello`, so subscribing lives on
@@ -20,7 +20,7 @@ pub const HOOK_DROPPED_EVENT: &str = "hook.dropped";
 /// High-frequency Hook event carrying coalesced terminal output.
 pub const TERMINAL_OUTPUT_EVENT: &str = "terminal.output";
 
-/// Hook event envelope pushed to plugin subscriptions (docs/11 §5, §7).
+/// Hook event envelope pushed to plugin subscriptions (docs/10 §5, §7).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

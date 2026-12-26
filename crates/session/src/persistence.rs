@@ -1,5 +1,5 @@
 //! Conservative runtime-state persistence foundation for session / workspace
-//! recovery (docs/04 §10 `runtime.restore`, docs/11 §5 phase 3).
+//! recovery (docs/03 §10 `runtime.restore`, docs/10 §5 phase 3).
 //!
 //! Scope boundary: this module persists session metadata and the active
 //! session-id list as one atomically-replaced JSON file. Workspace layout

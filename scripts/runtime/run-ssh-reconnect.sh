@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Real transport-reconnect acceptance against WSL OpenSSH sshd (docs/02 §4.1,
-# docs/04 §10 runtime.reconnect, docs/06 §10.1):
+# docs/03 §10 runtime.reconnect, docs/05 §10.1):
 #   open SSH session -> run command -> kill sshd + session (link drop) ->
 #   verify Reconnecting + input rejected (session_not_connected) + snapshot keeps
 #   history -> restart sshd -> verify Connected, history preserved, input/resync

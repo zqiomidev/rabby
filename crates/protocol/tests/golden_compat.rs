@@ -1,4 +1,4 @@
-//! Golden JSON compatibility fixtures (docs/11 §3.2 rule 8).
+//! Golden JSON compatibility fixtures (docs/10 §3.2 rule 8).
 //!
 //! Offline, deterministic wire-format checks for legacy v1 clients/Cores and
 //! forward-compatible unknown fields/events/error codes.

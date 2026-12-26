@@ -1,4 +1,4 @@
-//! MCP tool permission evaluation (docs/07 §6).
+//! MCP tool permission evaluation (docs/06 §6).
 //!
 //! Precedence: **hard-forbidden secret access / unregistered tools > deny >
 //! non-empty allow whitelist > `default` policy (allow)**.

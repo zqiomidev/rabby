@@ -177,7 +177,7 @@ pub struct CommandRunResult {
     pub source: String,
 }
 
-/// `plugin.list` result (docs/11 §6.4).
+/// `plugin.list` result (docs/10 §6.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginListResult {
     pub plugins: Vec<dotterm_protocol::PluginStatus>,

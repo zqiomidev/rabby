@@ -1,7 +1,7 @@
 //! Stable SDK DTOs and identifiers.
 //!
 //! These types are intentionally independent from `crates/protocol` so wire
-//! refactors never break SDK users (docs/11 §3.3). Conversions live in this
+//! refactors never break SDK users (docs/10 §3.3). Conversions live in this
 //! crate and only use `dotterm-core-client` DTOs + protocol field values.
 
 use std::fmt;

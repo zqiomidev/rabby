@@ -1,4 +1,4 @@
-//! `TerminalIo` adapter contract from docs/06 §1.
+//! `TerminalIo` adapter contract from docs/05 §1.
 //!
 //! Adapters implement this trait; the Terminal Actor owns the adapter and is
 //! the only consumer of raw PTY/transport bytes (no ANSI parsing in adapters).

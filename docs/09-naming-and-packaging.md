@@ -37,7 +37,7 @@
 - **MCP 例外**：`dotterm mcp` 以 stdio MCP 模式运行，绝不启动 Core；Core 不存在返回 `core_unavailable` 并提示用 GUI 或 CLI 启动。
 - `dotterm gui`：按 `current_exe()` 定位 `dotterm-gui(.exe)`（兼容开发 target/debug|release 布局），不依赖当前目录；`DOTTERM_GUI` 可显式覆盖路径。
 - 环境变量/路径解析使用 `DOTTERM_*`（`DOTTERM_CORE`、`DOTTERM_SOCKET`、`DOTTERM_DATA_DIR`、`DOTTERM_PORTABLE`、`DOTTERM_STATE_DIR`、`DOTTERM_LOG_DIR`、`DOTTERM_PLUGIN_DIRS`、`DOTTERM_GUI`）；**无旧名兼容分支**。
-- GUI 启动同样自动拉起 Core；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态（见 `docs/03` §1.2）。
+- GUI 启动同样自动拉起 Core；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态。
 
 ## 4. 数据目录布局 / 默认路径
 
@@ -85,8 +85,8 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 
 - IPC socket / named pipe 基名：`dotterm`（仍位于 OS 运行目录/命名管道命名空间，不在数据根内）。
 - 默认用户 Profile 目录：`<data-root>/profiles`（便携 `<安装根>/data/profiles`）；项目级：`.dotterm/profiles`；`--profile-dir` 追加。发现顺序：内置 < 用户 < 项目 < 显式额外目录。
-- 默认插件目录（docs/11 §6.4.1）：用户 `<data-root>/plugins`；安装/系统 `<install-root>/plugins`（存在时加载）；`dotterm-core --plugin-dir DIR`（可重复）与 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）追加，优先级：显式目录 → 环境变量 → 用户 → 安装目录（重复 id 取先发现者并报错）。插件启用/授权状态保存在用户 `global.yaml` 的 `plugins.entries`。
-- 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/09 §3）。
+- 默认插件目录（docs/10 §6.4.1）：用户 `<data-root>/plugins`；安装/系统 `<install-root>/plugins`（存在时加载）；`dotterm-core --plugin-dir DIR`（可重复）与 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）追加，优先级：显式目录 → 环境变量 → 用户 → 安装目录（重复 id 取先发现者并报错）。插件启用/授权状态保存在用户 `global.yaml` 的 `plugins.entries`。
+- 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/08 §3）。
 - 默认状态目录：`<data-root>/state`（`runtime-state.json`；`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。
 - keyring 服务名：`dotterm`（**不做旧服务名回退**）。
 - GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`dotterm_paths::profiles_dir()` / `dotterm_paths::plugin_data_dir(id)` → `<data-root>/plugins/<plugin_id>`），保证与 Core 监听目录一致。

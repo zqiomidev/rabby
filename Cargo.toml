@@ -80,7 +80,7 @@ alacritty_terminal = "0.24"
 portable-pty = "0.9"
 unicode-width = "0.2"
 unicode-segmentation = "1"
-# Linear-time regex engine for log highlight rules (docs/09 §5; no backtracking engine).
+# Linear-time regex engine for log highlight rules (docs/08 §5; no backtracking engine).
 regex = "1"
 
 # 文件系统与秘密
@@ -103,7 +103,7 @@ criterion = "0.5"
 
 # Release size: a single codegen unit is the dominant safe win (fewer
 # duplicated monomorphizations / unused code); fat LTO trims a bit more at the
-# cost of longer release links. Measured matrix: docs/13-release-size-optimization.md.
+# cost of longer release links.
 [profile.release]
 codegen-units = 1
 lto = "fat"

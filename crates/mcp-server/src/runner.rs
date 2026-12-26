@@ -158,7 +158,7 @@ pub async fn resolve_http_settings(
 }
 
 /// Build the Streamable HTTP router with the full access/limits guard and
-/// bearer authentication (docs/07 §4.1).
+/// bearer authentication (docs/06 §4.1).
 pub fn build_http_router_with_config(
     ctx: Arc<ServerContext>,
     token: dotterm_secrets::SecretValue,
@@ -184,7 +184,7 @@ pub fn build_http_router(ctx: Arc<ServerContext>, token: dotterm_secrets::Secret
     build_http_router_with_config(ctx, token, &config)
 }
 
-/// A running embedded Streamable HTTP listener (owned by Core, docs/07 §4).
+/// A running embedded Streamable HTTP listener (owned by Core, docs/06 §4).
 pub struct HttpListenerHandle {
     addr: SocketAddr,
     shutdown: CancellationToken,

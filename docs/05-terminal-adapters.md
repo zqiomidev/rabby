@@ -168,7 +168,7 @@ Windows 上通过：
 
 - 枚举发行版：`wsl.exe --list --quiet`（`WSL_UTF8=1`，正确解码 UTF-16LE/UTF-8；空结果回退 `--list --verbose`，包含 `*` 默认标记与表头过滤）。
 
-- 自动检测（docs/04 §6.7）：每个已安装发行版生成只读 `auto-wsl-<slug>` Profile（`shell.preset: auto`）；过滤 `docker-desktop*` 辅助发行版与非法/提示行；单条命令超时 2.5 秒并短 TTL 缓存，失败静默降级；仅 Windows 启用。
+- 自动检测（docs/03 §6.7）：每个已安装发行版生成只读 `auto-wsl-<slug>` Profile（`shell.preset: auto`）；过滤 `docker-desktop*` 辅助发行版与非法/提示行；单条命令超时 2.5 秒并短 TTL 缓存，失败静默降级；仅 Windows 启用。
 
 - 检查发行版存在。
 
@@ -300,7 +300,7 @@ Windows 上通过：
 
 ### 7.2 节点
 
-1. 枚举可用串口：自动检测（docs/04 §6.7）在 Windows 读取 `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` 并经 SetupAPI `Ports` 类获取友好名（如 `USB-SERIAL CH340 (COM3)`），Linux 仅枚举 `/dev/ttyUSB*`、`/dev/ttyACM*` 字符设备（不包含 `/dev/ttyS*`），macOS 枚举 `/dev/cu.*`；仅做元数据检查，不打开设备，异常/不可读设备静默跳过。
+1. 枚举可用串口：自动检测（docs/03 §6.7）在 Windows 读取 `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` 并经 SetupAPI `Ports` 类获取友好名（如 `USB-SERIAL CH340 (COM3)`），Linux 仅枚举 `/dev/ttyUSB*`、`/dev/ttyACM*` 字符设备（不包含 `/dev/ttyS*`），macOS 枚举 `/dev/cu.*`；仅做元数据检查，不打开设备，异常/不可读设备静默跳过。
 
 1. 打开设备。
 

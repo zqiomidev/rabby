@@ -1,6 +1,6 @@
 //! `plugin.yaml` (schema_version 1) parsing, validation and diagnostics.
 //!
-//! Rules (docs/11 §3.1, §6.1, §6.4):
+//! Rules (docs/10 §3.1, §6.1, §6.4):
 //! - `schema_version` and `api_version` are required; new fields are optional
 //!   with defaults.
 //! - Unknown top-level fields, unknown contribution types and unknown

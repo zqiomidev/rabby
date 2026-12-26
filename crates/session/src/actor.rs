@@ -3,7 +3,7 @@
 //!
 //! For transports with an independent transport layer (SSH/Serial/Telnet) the
 //! actor can rebuild the adapter per `runtime.reconnect` (docs/02 §4.1,
-//! docs/06 §10.1) while keeping the same terminal model, scrollback and `seq`.
+//! docs/05 §10.1) while keeping the same terminal model, scrollback and `seq`.
 
 use std::{
     collections::VecDeque,
@@ -581,7 +581,7 @@ struct TerminalActor {
     reconnect: Option<ReconnectRuntime>,
     reconnect_state: Option<ReconnectState>,
     state_callback: Option<StateCallback>,
-    /// Optional session log sink (docs/09). Writes are enqueued into a bounded
+    /// Optional session log sink (docs/08). Writes are enqueued into a bounded
     /// queue; a full queue or disk error is counted and never blocks/panics.
     logger: Option<Box<dyn SessionLogTarget>>,
     last_resize: Option<(u16, u16, u16, u16)>,
@@ -887,7 +887,7 @@ impl TerminalActor {
         self.link = LinkStatus::Active;
         self.reconnect_state = None;
         self.notify_state(SessionState::Connected);
-        // Terminal resync (docs/06 §10.1): mark the whole viewport damaged so
+        // Terminal resync (docs/05 §10.1): mark the whole viewport damaged so
         // the first delta after reconnect carries the full visible grid while
         // `seq` continues without gaps and scrollback history is preserved.
         let (cols, rows) = (self.state.terminal.cols(), self.state.terminal.rows());
@@ -1156,7 +1156,7 @@ impl TerminalActor {
     }
 }
 
-/// Hard cap for restored scrollback (docs/02 §6, docs/04 §10: 16 MiB).
+/// Hard cap for restored scrollback (docs/02 §6, docs/03 §10: 16 MiB).
 const MAX_RESTORED_SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
 
 /// Normalize persisted plain-text scrollback into safe CRLF-terminated
@@ -1223,7 +1223,7 @@ pub fn spawn_actor(
 }
 
 /// Spawn a Terminal Actor with a transport reconnect factory and lifecycle
-/// callback (docs/02 §4.1, docs/06 §10.1).
+/// callback (docs/02 §4.1, docs/05 §10.1).
 pub fn spawn_actor_with_reconnect(
     session_id: String,
     revision: u64,
@@ -1277,7 +1277,7 @@ pub fn spawn_actor_with_hooks(
 }
 
 /// Spawn a Terminal Actor with optional lifecycle hooks and an optional session
-/// log sink (docs/09). The sink is polled non-blockingly for output/input and
+/// log sink (docs/08). The sink is polled non-blockingly for output/input and
 /// flushed/archived on close or EOF.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_actor_with_hooks_and_log(

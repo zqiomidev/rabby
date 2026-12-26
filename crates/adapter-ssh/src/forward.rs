@@ -1,4 +1,4 @@
-//! SSH port forwarding helpers (docs/06 §6.5).
+//! SSH port forwarding helpers (docs/05 §6.5).
 //!
 //! - Local (`-L`): binds a local TCP listener, each accepted connection opens
 //!   an SSH `direct-tcpip` channel to `destination`.

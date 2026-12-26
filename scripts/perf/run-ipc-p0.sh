@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IPC P0 performance measurements (docs/02 §5.6, docs/11 §8).
+# IPC P0 performance measurements (docs/02 §5.6, docs/10 §8).
 #
 # Measures real numbers from the in-process perf tests and prints them; the
 # tests themselves assert the acceptance gates:

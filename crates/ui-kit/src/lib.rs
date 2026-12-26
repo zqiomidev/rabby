@@ -1,4 +1,4 @@
-//! Pure-Rust state models for GUI components (`docs/03-ui-design.md`).
+//! Pure-Rust state models for GUI components.
 //!
 //! No GPUI or font types live here: the GUI binds these states to widgets.
 
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use dotterm_protocol::{ConnectionType, ProfileSummary, SessionState, Target};
 use serde::{Deserialize, Serialize};
 
-/// Logical pixel layout constants from `docs/03` §3.
+/// Logical pixel layout constants.
 pub mod layout {
     pub const MIN_WINDOW_WIDTH: u32 = 960;
     pub const MIN_WINDOW_HEIGHT: u32 = 600;
@@ -102,7 +102,7 @@ impl WorkspaceLayout {
     }
 }
 
-/// Visual + semantic status of a session tab (`docs/03` §4.3, §12).
+/// Visual + semantic status of a session tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StatusDot {
     Connected,
@@ -278,7 +278,7 @@ impl TabBarState {
     }
 }
 
-/// A single profile entry in the left sidebar (`docs/03` §5.2).
+/// A single profile entry in the picker/connections UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileEntry {
     pub summary: ProfileSummary,
@@ -392,7 +392,7 @@ impl ProfileListState {
     }
 }
 
-/// A quick command chip from the active Profile's `quick_commands` (`docs/03` §8).
+/// A quick command chip from the active Profile's `quick_commands`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuickChip {
     pub id: String,
@@ -422,7 +422,7 @@ impl From<TargetSelector> for Target {
 }
 
 /// Bottom command bar (vertical): a single panel with the quick-command chips
-/// area on top and the borderless multi-line command input below (`docs/03` §8).
+/// area on top and the borderless multi-line command input below.
 ///
 /// The draft belongs to the GUI only; it is never written back to a Profile
 /// unless the user explicitly saves it as a quick command.
@@ -446,7 +446,7 @@ impl QuickBarState {
     }
 
     /// Clicking a chip fills the command input box with its template; it does
-    /// not execute immediately (`docs/03` §8.2).
+    /// not execute immediately.
     pub fn apply_chip_template(&mut self, id: &str) -> bool {
         if let Some(chip) = self.chip(id) {
             self.draft = chip.template.clone();
@@ -745,7 +745,7 @@ impl ProfilePickerState {
     }
 }
 
-/// Configurable read-only status bar fields (`docs/03` §9).
+/// Configurable read-only status bar fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StatusBarField {

@@ -22,7 +22,7 @@ pub const DEFAULT_SSH_PORT: u16 = 22;
 pub const DEFAULT_CONNECT_TIMEOUT_SECONDS: u32 = 15;
 /// Terminal type requested from the remote sshd.
 pub const DEFAULT_TERM: &str = "xterm-256color";
-/// Default keepalive interval (docs/04 §6.3 example uses 30s).
+/// Default keepalive interval (docs/03 §6.3 example uses 30s).
 pub const DEFAULT_KEEPALIVE_INTERVAL_SECONDS: u32 = 30;
 /// Default number of missed keepalives before the transport is failed.
 pub const DEFAULT_KEEPALIVE_COUNT: u32 = 3;
@@ -128,7 +128,7 @@ pub struct SshForwardsSpec {
     pub dynamic: Vec<DynamicForwardSpec>,
 }
 
-/// Transport reconnect policy (`runtime.reconnect`, docs/04 §10). Only SSH
+/// Transport reconnect policy (`runtime.reconnect`, docs/03 §10). Only SSH
 /// has a transport layer to reconnect; scrollback retention is owned by the
 /// session actor, not this adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,7 +621,7 @@ fn validate_secret_uri(raw: &str) -> Result<String, AdapterError> {
 }
 
 fn parse_known_hosts(config: Option<&dotterm_profile::KnownHostsConfig>) -> Result<KnownHostsSpec, AdapterError> {
-    // Default: record first-seen keys, reject any change (docs/02 §8, docs/06 §6.4).
+    // Default: record first-seen keys, reject any change (docs/02 §8, docs/05 §6.4).
     let policy = config.map(|c| c.policy).unwrap_or(KnownHostsPolicy::AcceptNew);
     let path = match config.and_then(|c| c.path.as_deref()).map(str::trim) {
         Some(raw) if !raw.is_empty() => expand_local_path(raw).ok_or_else(|| {

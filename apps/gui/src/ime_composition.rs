@@ -1,4 +1,4 @@
-//! Terminal IME composition state (docs/03 §6, docs/PROGRESS P3).
+//! Terminal IME composition state.
 //!
 //! Tracks the in-flight preedit text between the platform IME and the terminal
 //! while leaving byte injection to the committed-text path. Pure logic so the

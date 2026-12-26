@@ -97,7 +97,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     icon.foreground: "#FFFFFF"
   ```
 
-颜色优先级（docs/04 §4）：Profile 显式 `icon_color` > 主题 `icons.shell.*` > 内置默认色。自定义 SVG 图标（`icon: custom:<name>`）本身由 Core 从 `<profile_dir>/icons/<name>.svg` 安全加载后经 `ProfileDocument.icon_svg` 下发，GUI 以单色 alpha mask 绘制，前景色取 `icon_color` > `icons.icon.foreground` > `text.secondary`。
+颜色优先级（docs/03 §4）：Profile 显式 `icon_color` > 主题 `icons.shell.*` > 内置默认色。自定义 SVG 图标（`icon: custom:<name>`）本身由 Core 从 `<profile_dir>/icons/<name>.svg` 安全加载后经 `ProfileDocument.icon_svg` 下发，GUI 以单色 alpha mask 绘制，前景色取 `icon_color` > `icons.icon.foreground` > `text.secondary`。
 
 ## 3. 内置主题：Graphite Dark
 
@@ -297,7 +297,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 终端字符密度不受 UI density 影响，由 `font_size` 与 cell padding 决定。
 
-> 视觉减噪约束（详见 `03-ui-design.md` §1.1）：默认 UI 文字 ≥ 13px；12px 仅用于确实必要的次要信息，不得用大量小字堆叠；交互优先用图标 + 正常文字；非必要元数据默认隐藏。
+> 视觉减噪约束：默认 UI 文字 ≥ 13px；12px 仅用于确实必要的次要信息，不得用大量小字堆叠；交互优先用图标 + 正常文字；非必要元数据默认隐藏。
 
 ## 8. 终端颜色规则
 
