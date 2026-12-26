@@ -1210,12 +1210,28 @@ where
                 on_toggle(this, cx);
             }
         }))
-        .child(SharedString::from(label))
-        .child(icon(
-            if open { "chevron-up" } else { "chevron-down" },
-            14.0,
-            p.text_secondary,
-        ));
+        .child(
+            div()
+                .flex_1()
+                .min_w(gpui::rems(0.0 / 13.0))
+                .truncate()
+                .text_size(gpui::rems(1.0))
+                .text_color(if disabled || muted {
+                    p.text_muted
+                } else {
+                    p.text_primary
+                })
+                .child(SharedString::from(label)),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(icon(
+                    if open { "chevron-up" } else { "chevron-down" },
+                    14.0,
+                    p.text_secondary,
+                )),
+        );
     let mut wrapper = div().flex_shrink_0();
     wrapper = match width {
         Some(width) => wrapper.w(gpui::rems(width / 13.0)),
@@ -1261,6 +1277,8 @@ pub(super) fn dropdown_panel(
                 .px(gpui::rems(10.0 / 13.0))
                 .pt(gpui::rems(8.0 / 13.0))
                 .pb(gpui::rems(4.0 / 13.0))
+                .w_full()
+                .truncate()
                 .text_size(gpui::rems(1.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text_muted)
@@ -1329,6 +1347,9 @@ pub(super) fn dropdown_panel(
                     .min_w(gpui::rems(0.0 / 13.0))
                     .child(
                         div()
+                            .w_full()
+                            .min_w(gpui::rems(0.0 / 13.0))
+                            .truncate()
                             .text_size(gpui::rems(1.0))
                             .text_color(if is_selected {
                                 p.text_primary
@@ -1341,6 +1362,8 @@ pub(super) fn dropdown_panel(
         if let Some(desc) = item.description {
             row = row.child(
                 div()
+                    .min_w(gpui::rems(0.0 / 13.0))
+                    .truncate()
                     .text_size(gpui::rems(12.0 / 13.0))
                     .line_height(gpui::rems(16.0 / 13.0))
                     .text_color(p.text_muted)

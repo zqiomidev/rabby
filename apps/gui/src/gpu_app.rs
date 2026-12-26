@@ -189,6 +189,9 @@ pub(super) struct SessionView {
     pub pending_open: bool,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
+    /// Incremented whenever `grid` is replaced by a fresh snapshot grid (its
+    /// per-row version counter restarts, so the shape cache epoch must change).
+    pub shape_generation: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2167,6 +2170,7 @@ impl GuiApp {
             shape_cache: Rc::new(RefCell::new(
                 crate::terminal_element::TerminalShapeCache::default(),
             )),
+            shape_generation: 0,
         };
         self.sessions.insert(placeholder_id.clone(), view);
         self.tab_bar.tabs.push(TabItem::new(
@@ -2801,6 +2805,7 @@ impl GuiApp {
                 shape_cache: Rc::new(RefCell::new(
                     crate::terminal_element::TerminalShapeCache::default(),
                 )),
+                shape_generation: 0,
             };
             self.sessions.insert(id.clone(), session);
         }
@@ -2918,6 +2923,7 @@ impl GuiApp {
                     grid.set_history(old_history);
                 }
                 session.grid = grid;
+                session.shape_generation = session.shape_generation.wrapping_add(1);
                 session.has_snapshot = true;
                 applied = true;
                 if !session.history_loaded && !session.history_in_flight && session.grid.history_len() == 0 {

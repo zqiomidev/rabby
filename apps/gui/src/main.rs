@@ -136,6 +136,8 @@ mod tests {
         assert!(main_panel.contains(".children(tab_overflow_overlay)"));
         assert!(!topbar.contains("bar.children(overflow_popup)"));
         assert!(app.contains("let vpad = pad * 0.5;"));
+        assert!(app.contains("shape_generation"));
+        assert!(main_panel.contains("session.shape_generation.hash"));
         assert!(app.contains("vertical_slack * 0.5"));
         assert!(main_panel.contains("self.term_geometry.origin_y - self.top_bar_height()"));
     }
@@ -148,6 +150,7 @@ mod tests {
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
         assert!(widgets.contains("SELECT_CONTROL_WIDTH: f32 = 200.0"));
+        assert!(widgets.contains(".flex_1()\n                .min_w(gpui::rems(0.0 / 13.0))\n                .truncate()"));
         assert!(view.contains(".width(SELECT_CONTROL_WIDTH)"));
         assert!(view.contains("t(\"settings.plugins.empty\")"));
         assert!(!view.contains(".children(status),"));

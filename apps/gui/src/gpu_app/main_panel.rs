@@ -91,6 +91,7 @@ impl GuiApp {
                 .map(|c| c.key.as_str())
                 .hash(&mut epoch_hasher);
             (std::sync::Arc::as_ptr(&highlight_rules) as usize).hash(&mut epoch_hasher);
+            session.shape_generation.hash(&mut epoch_hasher);
         }
         let shape_epoch = std::hash::Hasher::finish(&epoch_hasher);
         let session_name = session
