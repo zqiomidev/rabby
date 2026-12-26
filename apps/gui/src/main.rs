@@ -2109,11 +2109,12 @@ mod tests {
     }
 
     #[test]
-    fn config_panels_use_dropdowns_switches_templates_and_scope_bindings() {
+    fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() {
         let panels = include_str!("gpu_app/config_panels.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
         let config = include_str!("settings_config.rs");
-        let templates = include_str!("highlight_templates.rs");
+        let defaults = include_str!("highlight_defaults.rs");
+        let workspace = include_str!("workspace_config.rs");
         let profile = include_str!("../../../crates/profile/src/model.rs");
         let mcp_server = include_str!("../../../crates/mcp-server/src/server.rs");
 
@@ -2132,15 +2133,19 @@ mod tests {
         assert!(!panels.contains("PanelDropdown::LogGroup"));
         assert!(!panels.contains("PanelDropdown::LogProfile"));
 
-        // Highlights: built-in templates plus per-group/session binding choices;
-        // no user-facing ID fields in rule/group dialogs.
-        assert!(templates.contains("builtin-common"));
-        assert!(templates.contains("builtin-timestamp"));
-        assert!(templates.contains("builtin-ip"));
-        assert!(templates.contains("builtin-mac"));
-        assert!(templates.contains("builtin-loglevels"));
-        assert!(panels.contains("builtin_templates"));
-        assert!(panels.contains("add_highlight_template"));
+        // Highlights: common rules live directly in the default group; no
+        // separate "built-in" templates layer or user-facing ID fields.
+        assert!(defaults.contains("pub fn default_highlight_rules"));
+        assert!(defaults.contains("\"timestamp\""));
+        assert!(defaults.contains("\"ipv4\""));
+        assert!(defaults.contains("\"mac\""));
+        assert!(defaults.contains("\"info\""));
+        assert!(defaults.contains("\"error\""));
+        assert!(workspace.contains("highlights: default_highlight_rules()"));
+        assert!(workspace.contains("None => default_highlight_rules()"));
+        assert!(!panels.contains("builtin_templates"));
+        assert!(!panels.contains("highlight_templates"));
+        assert!(!panels.contains("add_highlight_template"));
         assert!(panels.contains("settings.common.highlight_off"));
         assert!(config.contains("pub fn unique_id_from_name"));
         for removed in ["hl-d-id", "hl-g-id", "cmd-d-id", "cmd-g-id"] {

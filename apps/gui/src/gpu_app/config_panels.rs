@@ -36,7 +36,6 @@ use super::settings_widgets::{
 };
 use super::util::{rp, mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
-use crate::highlight_templates::{find_template, HIGHLIGHT_TEMPLATES};
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
 use crate::settings_config::{
@@ -634,19 +633,6 @@ impl GuiApp {
                     };
                     out.push(item(name, bound.as_deref() == Some(id.as_str())));
                 }
-                for template in HIGHLIGHT_TEMPLATES
-                    .iter()
-                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
-                {
-                    out.push(item(
-                        format!(
-                            "{} · {}",
-                            t("settings.common.builtin"),
-                            template.display_name()
-                        ),
-                        bound.as_deref() == Some(template.id),
-                    ));
-                }
                 out.push(item(t("settings.common.highlight_off"), off));
                 out
             }
@@ -675,19 +661,6 @@ impl GuiApp {
                         group.name.clone()
                     };
                     out.push(item(name, bound.as_deref() == Some(id.as_str())));
-                }
-                for template in HIGHLIGHT_TEMPLATES
-                    .iter()
-                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
-                {
-                    out.push(item(
-                        format!(
-                            "{} · {}",
-                            t("settings.common.builtin"),
-                            template.display_name()
-                        ),
-                        bound.as_deref() == Some(template.id),
-                    ));
                 }
                 out.push(item(t("settings.common.highlight_off"), off));
                 out
@@ -763,34 +736,17 @@ impl GuiApp {
             }
             PanelDropdown::HlGroup(group_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
-                let template_ids: Vec<&'static str> = HIGHLIGHT_TEMPLATES
-                    .iter()
-                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
-                    .map(|template| template.id)
-                    .collect();
                 for group in self.settings.highlight_groups.values_mut() {
                     group.groups.retain(|id| id != group_id);
                 }
                 self.settings
                     .highlight_disabled_groups
                     .retain(|id| id != group_id);
-                let off_index = 1 + ids.len() + template_ids.len();
                 if index >= 1 && index <= ids.len() {
                     if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
                         group.groups.push(group_id.clone());
                     }
-                } else if index >= ids.len() + 1 && index < off_index {
-                    let template_id = template_ids[index - ids.len() - 1];
-                    if let Some(template) = find_template(template_id) {
-                        self.settings
-                            .highlight_groups
-                            .entry(template_id.to_string())
-                            .or_insert_with(|| template.materialize());
-                        if let Some(group) = self.settings.highlight_groups.get_mut(template_id) {
-                            group.groups.push(group_id.clone());
-                        }
-                    }
-                } else if index == off_index {
+                } else if index == ids.len() + 1 {
                     self.settings
                         .highlight_disabled_groups
                         .push(group_id.clone());
@@ -799,34 +755,17 @@ impl GuiApp {
             }
             PanelDropdown::HlSession(profile_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
-                let template_ids: Vec<&'static str> = HIGHLIGHT_TEMPLATES
-                    .iter()
-                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
-                    .map(|template| template.id)
-                    .collect();
                 for group in self.settings.highlight_groups.values_mut() {
                     group.sessions.retain(|id| id != profile_id);
                 }
                 self.settings
                     .highlight_disabled_sessions
                     .retain(|id| id != profile_id);
-                let off_index = 1 + ids.len() + template_ids.len();
                 if index >= 1 && index <= ids.len() {
                     if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
                         group.sessions.push(profile_id.clone());
                     }
-                } else if index >= ids.len() + 1 && index < off_index {
-                    let template_id = template_ids[index - ids.len() - 1];
-                    if let Some(template) = find_template(template_id) {
-                        self.settings
-                            .highlight_groups
-                            .entry(template_id.to_string())
-                            .or_insert_with(|| template.materialize());
-                        if let Some(group) = self.settings.highlight_groups.get_mut(template_id) {
-                            group.sessions.push(profile_id.clone());
-                        }
-                    }
-                } else if index == off_index {
+                } else if index == ids.len() + 1 {
                     self.settings
                         .highlight_disabled_sessions
                         .push(profile_id.clone());
@@ -1968,62 +1907,6 @@ impl GuiApp {
                 }
                 body.push(group_card.into_any_element());
 
-                body.push(panel_section_header(
-                    p,
-                    t("settings.highlights.builtin_templates"),
-                    None,
-                    false,
-                ));
-                let mut template_card = panel_card(p);
-                for (idx, template) in HIGHLIGHT_TEMPLATES.iter().enumerate() {
-                    let added = self.settings.highlight_groups.contains_key(template.id);
-                    let tid = template.id.to_string();
-                    let label = if added {
-                        t("settings.highlights.template_added")
-                    } else {
-                        t("settings.highlights.template_add")
-                    };
-                    let action = secondary_button(
-                        p,
-                        SharedString::from(format!("hl-template-{}", template.id)),
-                        label,
-                        if added { Some("check") } else { Some("plus") },
-                        cx,
-                        move |this, _window, cx| {
-                            this.add_highlight_template(&tid, cx);
-                        },
-                    );
-                    template_card = template_card.child(
-                        panel_row_container(p, idx == 0)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .gap(gpui::rems(1.0 / 13.0))
-                                    .child(
-                                        div()
-                                            .text_size(gpui::rems(1.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(p.text_primary)
-                                            .child(SharedString::from(template.display_name())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(gpui::rems(12.0 / 13.0))
-                                            .text_color(p.text_muted)
-                                            .child(SharedString::from(t_args(
-                                                "settings.highlights.template_rules",
-                                                &[("count", template.rules.len().to_string())],
-                                            ))),
-                                    ),
-                            )
-                            .child(action),
-                    );
-                }
-                body.push(template_card.into_any_element());
-
                 let group_label = if group.is_empty() {
                     t("settings.highlights.default_group")
                 } else {
@@ -2776,22 +2659,6 @@ impl GuiApp {
 // ---------------------------------------------------------------------------
 
 impl GuiApp {
-    fn add_highlight_template(&mut self, template_id: &str, cx: &mut Context<Self>) {
-        let Some(template) = find_template(template_id) else {
-            return;
-        };
-        if self.settings.highlight_groups.contains_key(template_id) {
-            self.settings_ui.config_panels.hl_group = template_id.to_string();
-            cx.notify();
-            return;
-        }
-        self.settings
-            .highlight_groups
-            .insert(template_id.to_string(), template.materialize());
-        self.settings_ui.config_panels.hl_group = template_id.to_string();
-        self.commit_highlights(cx);
-    }
-
     fn update_highlight_rule(
         &mut self,
         group: &str,
@@ -3013,9 +2880,6 @@ impl GuiApp {
                     None => {
                         let id = unique_id_from_name(&name, "hl-group", |candidate| {
                             self.settings.highlight_groups.contains_key(candidate)
-                                || HIGHLIGHT_TEMPLATES
-                                    .iter()
-                                    .any(|template| template.id == candidate)
                         });
                         let cfg = dotterm_logging::HighlightGroupConfig {
                             name: name.clone(),

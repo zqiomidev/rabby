@@ -8,6 +8,8 @@
 use serde_yaml::Value;
 use dotterm_ui_kit::{WorkspaceLayout, layout};
 
+use crate::highlight_defaults::default_highlight_rules;
+
 pub const DEFAULT_UI_FONT: &str = ".SystemUIFont";
 pub const DEFAULT_MONO_FONT: &str = "JetBrains Mono";
 pub const DEFAULT_MONO_FALLBACKS: &[&str] = &["Cascadia Code", "Consolas", "Courier New"];
@@ -113,7 +115,7 @@ impl Default for GuiSettings {
             font_weight: 400,
             font_weight_bold: 700,
             status_bar_fields: Vec::new(),
-            highlights: Vec::new(),
+            highlights: default_highlight_rules(),
             highlights_enabled: true,
             highlight_groups: std::collections::BTreeMap::new(),
             highlight_disabled_groups: Vec::new(),
@@ -290,7 +292,10 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             .collect();
     }
     if let Some(logging) = value.get("logging") {
-        settings.highlights = parse_highlights_value(logging.get("highlights"));
+        settings.highlights = match logging.get("highlights") {
+            Some(_) => parse_highlights_value(logging.get("highlights")),
+            None => default_highlight_rules(),
+        };
         settings.highlights_enabled = logging
             .get("highlights_enabled")
             .and_then(Value::as_bool)
@@ -301,7 +306,7 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         settings.highlight_disabled_groups = string_values(logging.get("highlight_disabled_groups"));
         settings.highlight_disabled_sessions = string_values(logging.get("highlight_disabled_sessions"));
     } else {
-        settings.highlights = Vec::new();
+        settings.highlights = default_highlight_rules();
         settings.highlights_enabled = true;
         settings.highlight_groups.clear();
         settings.highlight_disabled_groups.clear();
@@ -382,12 +387,19 @@ fn parse_highlight_groups_value(
 }
 
 /// Parse only `logging.highlights` from a global Profile document (used for
-/// hot-reloading the renderer after saves/events).
+/// hot-reloading the renderer after saves/events). Missing `highlights` uses
+/// the default-group rules; an explicit list (including `[]`) is respected.
 pub fn parse_global_highlights(yaml: &str) -> Vec<dotterm_logging::HighlightRule> {
     let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
         return Vec::new();
     };
-    parse_highlights_value(value.get("logging").and_then(|logging| logging.get("highlights")))
+    let highlights = value
+        .get("logging")
+        .and_then(|logging| logging.get("highlights"));
+    match highlights {
+        Some(_) => parse_highlights_value(highlights),
+        None => default_highlight_rules(),
+    }
 }
 
 /// Parse a Profile's `appearance` section from YAML text (YAML only).
@@ -1125,7 +1137,13 @@ logging:
         // Standalone helper returns the same rules for hot reload.
         assert_eq!(parse_global_highlights(yaml), settings.highlights);
         assert!(parse_global_highlights(": not yaml : [").is_empty());
-        assert!(parse_global_settings(GLOBAL).highlights.is_empty());
+        let defaults = parse_global_settings(GLOBAL);
+        assert!(defaults.highlights.iter().any(|rule| rule.id == "error"));
+        assert!(defaults.highlights.iter().any(|rule| rule.id == "timestamp"));
+        // An explicit empty list is respected (user cleared the default group).
+        let cleared = "logging:\n  highlights: []\n";
+        assert!(parse_global_settings(cleared).highlights.is_empty());
+        assert!(parse_global_highlights(cleared).is_empty());
     }
 
     #[test]
