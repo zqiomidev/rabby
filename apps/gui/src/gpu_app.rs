@@ -38,8 +38,8 @@ use gpui_kit::base::input::{
 };
 use gpui_platform::application;
 use dotterm_protocol::{
-    Event, ProfileDocument, ProfileSummary, Response, SessionInfo, SessionState, Target,
-    TerminalDelta, TerminalSnapshot,
+    ConnectionType, Event, ProfileDocument, ProfileSummary, Response, SessionInfo, SessionState,
+    Target, TerminalDelta, TerminalSnapshot,
 };
 use dotterm_logging::HighlightRuleCache;
 use dotterm_terminal_input::{encode_paste, EncodingConfig, Key, KeyEvent, Modifiers};
@@ -107,7 +107,7 @@ pub(super) enum Pending {
     GlobalCreate { content: String, layout: WorkspaceLayout, theme: String, settings_seq: u64 },
     SettingsValidate,
     ThemeDoc { id: String },
-    SessionOpen { profile_id: String },
+    SessionOpen { profile_id: String, placeholder_id: String },
     SessionOpenDirectory { directory: String },
     SessionClose { session_id: String },
     SessionSubscribe { session_id: String },
@@ -153,6 +153,7 @@ pub(super) enum Pending {
     /// the password prompt should be shown (needs `password_secret`/user/host).
     AuthPromptFetch {
         profile_id: String,
+        placeholder_id: String,
         code: String,
         message: String,
     },
@@ -182,6 +183,9 @@ pub(super) struct SessionView {
     /// One-shot flags derived from the profile's behavior settings.
     pub cleared_on_connect: bool,
     pub session_end_handled: bool,
+    /// True for a client-side placeholder tab while `session.open` is in
+    /// flight or after it failed (no Core session exists for this id yet).
+    pub pending_open: bool,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
 }
@@ -192,9 +196,6 @@ pub(super) enum NoticeKind {
     Success,
     Warning,
     Error,
-    /// Persistent progress notice (e.g. connecting to a profile until the
-    /// response arrives or fails).
-    Progress,
 }
 
 impl NoticeKind {
@@ -204,7 +205,7 @@ impl NoticeKind {
         match self {
             NoticeKind::Info | NoticeKind::Success => Some(Duration::from_millis(2000)),
             NoticeKind::Warning => Some(Duration::from_millis(4000)),
-            NoticeKind::Error | NoticeKind::Progress => None,
+            NoticeKind::Error => None,
         }
     }
 }
@@ -385,6 +386,7 @@ pub struct GuiApp {
     pub(super) tab_bar: TabBarState,
     pub(super) overflow_open: bool,
     pub(super) sessions: HashMap<String, SessionView>,
+    pub(super) next_pending_session_id: u64,
     pub(super) failed_open: Option<(String, String)>,
     pub(super) focus_mode: bool,
     /// Declarative plugin contributions fetched from Core (`plugin.list`).
@@ -510,6 +512,7 @@ impl GuiApp {
             tab_bar,
             overflow_open: false,
             sessions: HashMap::new(),
+            next_pending_session_id: 0,
             failed_open: None,
             focus_mode: false,
             plugins: Vec::new(),
@@ -1702,6 +1705,13 @@ impl GuiApp {
             self.notice_warning(t("notices.no_active_session_paste"), cx);
             return;
         };
+        if self
+            .sessions
+            .get(&session_id)
+            .is_some_and(|session| session.pending_open)
+        {
+            return;
+        }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_paste"), cx);
             return;
@@ -1837,6 +1847,13 @@ impl GuiApp {
             cx.notify();
             return;
         };
+        if self
+            .sessions
+            .get(&active_id)
+            .is_some_and(|session| session.pending_open)
+        {
+            return;
+        }
         let target = resolve_target(force_all_splits, self.quick_bar.target.as_ref());
         let sent_draft = draft.clone();
         let bytes = encode_command_input(&text);
@@ -2071,10 +2088,79 @@ impl GuiApp {
         self.open_session_for_profile_inner(profile_id, true, cx);
     }
 
+    fn profile_connection_type(&self, profile_id: &str) -> ConnectionType {
+        let kind = self
+            .profile_meta
+            .get(profile_id)
+            .and_then(|m| m.connection_type.as_deref())
+            .or_else(|| {
+                self.connection_info
+                    .get(profile_id)
+                    .and_then(|c| c.kind)
+                    .map(|k| k.as_str())
+            });
+        match kind {
+            Some("ssh") => ConnectionType::Ssh,
+            Some("wsl") => ConnectionType::Wsl,
+            Some("serial") => ConnectionType::Serial,
+            Some("telnet") => ConnectionType::Telnet,
+            _ => ConnectionType::Local,
+        }
+    }
+
+    /// Create a new session tab immediately so connecting/errors happen inside
+    /// their own tab (Tabby-style) instead of blocking or failing silently.
+    fn create_pending_session_tab(&mut self, profile_id: &str) -> String {
+        self.next_pending_session_id = self.next_pending_session_id.wrapping_add(1);
+        let placeholder_id = format!("pending-{}", self.next_pending_session_id);
+        let name = self.profile_display_name(profile_id);
+        let connection_type = self.profile_connection_type(profile_id);
+        let info = SessionInfo {
+            id: placeholder_id.clone(),
+            profile_id: profile_id.to_string(),
+            state: SessionState::Starting,
+            connection_type,
+            profile_revision: 0,
+            recording: false,
+        };
+        let view = SessionView {
+            info: info.clone(),
+            name: name.clone(),
+            title: None,
+            grid: TerminalGrid::new(80, 24),
+            has_snapshot: false,
+            subscribed: false,
+            snapshot_in_flight: false,
+            history_loaded: false,
+            history_in_flight: false,
+            sent_size: None,
+            selection: None,
+            selecting: false,
+            last_error: None,
+            bottom_bar_visible: false,
+            cleared_on_connect: false,
+            session_end_handled: false,
+            pending_open: true,
+            shape_cache: Rc::new(RefCell::new(
+                crate::terminal_element::TerminalShapeCache::default(),
+            )),
+        };
+        self.sessions.insert(placeholder_id.clone(), view);
+        self.tab_bar.tabs.push(TabItem::new(
+            placeholder_id.clone(),
+            name,
+            SessionState::Starting,
+            connection_type,
+        ));
+        self.tab_bar.active_index = Some(self.tab_bar.tabs.len().saturating_sub(1));
+        self.overflow_open = false;
+        placeholder_id
+    }
+
     fn open_session_for_profile_inner(
         &mut self,
         profile_id: &str,
-        announce: bool,
+        _announce: bool,
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
@@ -2083,34 +2169,217 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        // Ignore repeated clicks while the same connection attempt is in
-        // flight instead of queueing overlapping 15s timeouts.
-        if self.pending.values().any(|pending| {
-            matches!(pending, Pending::SessionOpen { profile_id: id } if id == profile_id)
+        // Repeated clicks while the same connection attempt is in flight just
+        // focus its existing placeholder tab instead of queueing another open.
+        if let Some(existing) = self.sessions.iter().find_map(|(id, session)| {
+            (session.pending_open
+                && session.info.profile_id == profile_id
+                && matches!(session.info.state, SessionState::Starting))
+            .then(|| id.clone())
         }) {
-            if announce {
-                let name = self.profile_display_name(profile_id);
-                self.show_notice(
-                    NoticeKind::Progress,
-                    t_args("notices.connecting_profile", &[("name", name)]),
-                    cx,
-                );
+            if let Some(index) = self
+                .tab_bar
+                .tabs
+                .iter()
+                .position(|tab| tab.session_id == existing)
+            {
+                self.tab_bar.active_index = Some(index);
             }
+            self.overflow_open = false;
+            self.profile_picker_open = false;
+            self.settings_ui.open = false;
+            self.settings_ui.dropdown = None;
+            self.settings_ui.hotkey_capture = None;
+            self.help_open = false;
+            self.term_menu = None;
+            cx.notify();
             return;
         }
         self.failed_open = None;
+        let placeholder_id = self.create_pending_session_tab(profile_id);
+        // Opening a connection always switches to the new session tab first.
+        self.settings_ui.open = false;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.hotkey_capture = None;
+        self.profile_picker_open = false;
+        self.help_open = false;
+        self.term_menu = None;
+        self.bottom_menu_open = false;
         self.pending_focus = Some(FocusTarget::Terminal);
         let rid = self.ipc.session_open(profile_id);
-        self.track(rid, Pending::SessionOpen { profile_id: profile_id.to_string() });
-        if announce {
-            let name = self.profile_display_name(profile_id);
-            self.show_notice(
-                NoticeKind::Progress,
-                t_args("notices.connecting_profile", &[("name", name)]),
-                cx,
-            );
-        }
+        self.track(
+            rid,
+            Pending::SessionOpen {
+                profile_id: profile_id.to_string(),
+                placeholder_id,
+            },
+        );
+        self.refresh_theme(cx);
         cx.notify();
+    }
+
+    /// Retry a failed placeholder tab in place (keeps the same tab).
+    pub(super) fn retry_pending_session(&mut self, placeholder_id: &str, cx: &mut Context<Self>) {
+        let Some(profile_id) = self
+            .sessions
+            .get(placeholder_id)
+            .filter(|s| s.pending_open)
+            .map(|s| s.info.profile_id.clone())
+        else {
+            return;
+        };
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_open"), cx);
+            return;
+        }
+        if self.pending.values().any(|pending| {
+            matches!(pending, Pending::SessionOpen { placeholder_id: id, .. } if id == placeholder_id)
+        }) {
+            return;
+        }
+        if let Some(session) = self.sessions.get_mut(placeholder_id) {
+            session.info.state = SessionState::Starting;
+            session.last_error = None;
+            session.subscribed = false;
+            session.snapshot_in_flight = false;
+        }
+        if let Some(tab) = self
+            .tab_bar
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.session_id == placeholder_id)
+        {
+            tab.state = SessionState::Starting;
+        }
+        self.failed_open = None;
+        let rid = self.ipc.session_open(&profile_id);
+        self.track(
+            rid,
+            Pending::SessionOpen {
+                profile_id,
+                placeholder_id: placeholder_id.to_string(),
+            },
+        );
+        self.refresh_theme(cx);
+        cx.notify();
+    }
+
+    fn mark_pending_session_failed(&mut self, placeholder_id: &str, message: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(placeholder_id) else {
+            return false;
+        };
+        if !session.pending_open {
+            return false;
+        }
+        session.info.state = SessionState::Failed;
+        session.last_error = Some(message.to_string());
+        session.subscribed = false;
+        session.snapshot_in_flight = false;
+        if let Some(tab) = self
+            .tab_bar
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.session_id == placeholder_id)
+        {
+            tab.state = SessionState::Failed;
+        }
+        if self.stats_session.as_deref() == Some(placeholder_id) {
+            self.stats_session = None;
+            self.stats_last_poll = None;
+            self.stats_in_flight = false;
+        }
+        true
+    }
+
+    /// Mark a placeholder tab as failed and show the error inside that tab.
+    pub(super) fn fail_pending_session(
+        &mut self,
+        placeholder_id: &str,
+        profile_id: &str,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !placeholder_id.is_empty() {
+            if let Some(session) = self.sessions.get_mut(placeholder_id) {
+                if session.pending_open {
+                    session.info.state = SessionState::Failed;
+                    session.last_error = Some(message.to_string());
+                    session.subscribed = false;
+                    session.snapshot_in_flight = false;
+                    if let Some(tab) = self
+                        .tab_bar
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.session_id == placeholder_id)
+                    {
+                        tab.state = SessionState::Failed;
+                    }
+                    if self.stats_session.as_deref() == Some(placeholder_id) {
+                        self.stats_session = None;
+                        self.stats_last_poll = None;
+                        self.stats_in_flight = false;
+                    }
+                    self.failed_open = None;
+                    self.sync_open_profiles(cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.failed_open = Some((profile_id.to_string(), message.to_string()));
+        let name = self.profile_display_name(profile_id);
+        self.notice_error(
+            t_args(
+                "notices.open_profile_failed",
+                &[("name", name), ("message", message.to_string())],
+            ),
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn finish_pending_session(
+        &mut self,
+        placeholder_id: &str,
+        info: SessionInfo,
+        cx: &mut Context<Self>,
+    ) {
+        if placeholder_id.is_empty() {
+            self.absorb_session(info, true, cx);
+            return;
+        }
+        let had_placeholder = self
+            .sessions
+            .get(placeholder_id)
+            .is_some_and(|session| session.pending_open);
+        if !had_placeholder {
+            // The user closed the placeholder tab while the request was in
+            // flight: discard the newly connected Core session quietly.
+            if matches!(self.connection, ConnectionStatus::Online { .. }) {
+                let rid = self.ipc.session_close(&info.id);
+                self.track(rid, Pending::Ignore);
+            }
+            return;
+        }
+        self.sessions.remove(placeholder_id);
+        let name = self.profile_display_name(&info.profile_id);
+        if let Some(tab) = self
+            .tab_bar
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.session_id == placeholder_id)
+        {
+            tab.session_id = info.id.clone();
+            tab.name = name;
+            tab.state = info.state.clone();
+            tab.connection_type = info.connection_type;
+        }
+        if self.stats_session.as_deref() == Some(placeholder_id) {
+            self.stats_session = Some(info.id.clone());
+            self.stats_last_poll = None;
+            self.stats_in_flight = false;
+        }
+        self.absorb_session(info, true, cx);
     }
 
     /// Shell integration: open a local terminal in `directory` via Core (Core
@@ -2212,6 +2481,13 @@ impl GuiApp {
             return;
         }
         if let Some(active_id) = self.active_session_id() {
+            if self
+                .sessions
+                .get(&active_id)
+                .is_some_and(|session| session.pending_open)
+            {
+                return;
+            }
             let rid = self.ipc.session_focus(&active_id);
             self.track(rid, Pending::Ignore);
         }
@@ -2300,6 +2576,13 @@ impl GuiApp {
         let Some(session_id) = self.active_session_id() else {
             return;
         };
+        if self
+            .sessions
+            .get(&session_id)
+            .is_some_and(|session| session.pending_open)
+        {
+            return;
+        }
         if self.stats_session.as_deref() != Some(session_id.as_str()) {
             self.stats_session = Some(session_id.clone());
             self.stats_last_poll = None;
@@ -2330,7 +2613,11 @@ impl GuiApp {
             self.notice_error(t("notices.core_offline_reconnect"), cx);
             return;
         }
-        if !self.sessions.contains_key(session_id) {
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        if session.pending_open {
+            self.retry_pending_session(session_id, cx);
             return;
         }
         let rid = self.ipc.session_reconnect(session_id);
@@ -2350,6 +2637,9 @@ impl GuiApp {
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
+        if session.pending_open {
+            return;
+        }
         let next = !session.info.recording;
         let rid = self.ipc.session_logging(session_id, Some(next));
         self.track(
@@ -2391,9 +2681,18 @@ impl GuiApp {
         self.help_open = false;
         self.term_menu = None;
         if self.tab_bar.activate(&session_id) {
-            if let Some(session) = self.sessions.get(&session_id) {
-                let profile_id = session.info.profile_id.clone();
+            let mut connected_profile = None;
+            if let Some((profile_id, pending_open)) = self
+                .sessions
+                .get(&session_id)
+                .map(|session| (session.info.profile_id.clone(), session.pending_open))
+            {
                 self.apply_meta_for_profile(&profile_id);
+                if !pending_open {
+                    connected_profile = Some(profile_id);
+                }
+            }
+            if let Some(profile_id) = connected_profile {
                 self.push_recent(&profile_id);
             }
             self.refresh_term_search_keep_query();
@@ -2405,9 +2704,13 @@ impl GuiApp {
     }
 
     pub(super) fn close_session(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let pending_open = self
+            .sessions
+            .get(session_id)
+            .is_some_and(|session| session.pending_open);
         self.sessions.remove(session_id);
         self.tab_bar.close(session_id);
-        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+        if !pending_open && matches!(self.connection, ConnectionStatus::Online { .. }) {
             let rid = self.ipc.session_close(session_id);
             self.track(rid, Pending::SessionClose { session_id: session_id.to_string() });
         }
@@ -2471,6 +2774,7 @@ impl GuiApp {
                 bottom_bar_visible: false,
                 cleared_on_connect: false,
                 session_end_handled: false,
+                pending_open: false,
                 shape_cache: Rc::new(RefCell::new(
                     crate::terminal_element::TerminalShapeCache::default(),
                 )),
@@ -2530,9 +2834,9 @@ impl GuiApp {
         if !self.sessions_synced && !has_pending_open {
             let stale: Vec<String> = self
                 .sessions
-                .keys()
-                .filter(|id| !listed.contains(*id))
-                .cloned()
+                .iter()
+                .filter(|(id, session)| !listed.contains(*id) && !session.pending_open)
+                .map(|(id, _)| id.clone())
                 .collect();
             for id in stale {
                 self.sessions.remove(&id);
@@ -2765,7 +3069,11 @@ impl GuiApp {
     fn sync_visible_sessions(&mut self, cx: &mut Context<Self>) {
         let desired: Vec<String> = self
             .active_session_id()
-            .filter(|id| self.sessions.contains_key(id))
+            .filter(|id| {
+                self.sessions
+                    .get(id)
+                    .is_some_and(|session| !session.pending_open)
+            })
             .into_iter()
             .collect();
         if self.visible_initialized && desired == self.visible_sessions {
@@ -3542,8 +3850,15 @@ impl GuiApp {
                 self.data_plane_attached.clear();
                 self.connection = status;
                 self.pending.clear();
-                if matches!(self.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Progress)) {
-                    self.notice = None;
+                let offline = t("notices.core_offline_open");
+                let placeholders: Vec<String> = self
+                    .sessions
+                    .iter()
+                    .filter(|(_, session)| session.pending_open && !matches!(session.info.state, SessionState::Failed))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in placeholders {
+                    self.mark_pending_session_failed(&id, &offline);
                 }
                 self.settings_save_in_flight = false;
                 self.stats_in_flight = false;
@@ -3585,6 +3900,7 @@ impl GuiApp {
         let subscriptions: Vec<(String, u64)> = self
             .sessions
             .iter_mut()
+            .filter(|(_, session)| !session.pending_open)
             .map(|(id, session)| {
                 session.subscribed = true;
                 session.snapshot_in_flight = false;
@@ -3625,6 +3941,10 @@ impl GuiApp {
             Response::Saved { revision } => self.handle_saved(pending, revision, cx),
             Response::Session(info) => {
                 let profile_id = info.profile_id.clone();
+                let placeholder_id = match pending {
+                    Pending::SessionOpen { placeholder_id, .. } => Some(placeholder_id),
+                    _ => None,
+                };
                 self.failed_open = None;
                 if self
                     .password_dialog
@@ -3646,7 +3966,12 @@ impl GuiApp {
                     }
                     self.password_clear_pending = true;
                 }
-                self.absorb_session(info, true, cx);
+                match placeholder_id {
+                    Some(placeholder_id) => {
+                        self.finish_pending_session(&placeholder_id, info, cx);
+                    }
+                    None => self.absorb_session(info, true, cx),
+                }
                 self.profile_picker_open = false;
                 self.settings_ui.open = false;
                 self.settings_ui.dropdown = None;
@@ -3810,7 +4135,7 @@ impl GuiApp {
                 self.notice_info(t("notices.global_builtin_readonly"), cx);
                 self.request_plugin_list();
             }
-            Pending::SessionOpen { profile_id } => {
+            Pending::SessionOpen { profile_id, placeholder_id } => {
                 // The password dialog is waiting on this attempt: keep it open
                 // with a short error (never echo the password).
                 let mut auth_retry = false;
@@ -3834,23 +4159,26 @@ impl GuiApp {
                 if close_dialog {
                     self.password_dialog = None;
                     self.password_clear_pending = true;
-                    self.failed_open = Some((profile_id.clone(), message.to_string()));
-                    let name = self.profile_display_name(&profile_id);
-                    self.notice_error(
-                        t_args(
-                            "notices.open_profile_failed",
-                            &[("name", name), ("message", message.to_string())],
-                        ),
-                        cx,
-                    );
+                    self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
                     cx.notify();
                     return;
                 }
                 if auth_retry {
                     self.password_clear_pending = true;
                     self.pending_focus = Some(FocusTarget::Password);
-                    if matches!(self.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Progress)) {
-                        self.notice = None;
+                    // Keep the placeholder tab in its connecting state while the
+                    // password prompt is open.
+                    if let Some(session) = self.sessions.get_mut(&placeholder_id) {
+                        session.info.state = SessionState::Starting;
+                        session.last_error = None;
+                    }
+                    if let Some(tab) = self
+                        .tab_bar
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.session_id == placeholder_id)
+                    {
+                        tab.state = SessionState::Starting;
                     }
                     cx.notify();
                     return;
@@ -3866,29 +4194,17 @@ impl GuiApp {
                             rid,
                             Pending::AuthPromptFetch {
                                 profile_id,
+                                placeholder_id,
                                 code: code.to_string(),
                                 message: message.to_string(),
                             },
                         );
-                        if matches!(self.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Progress)) {
-                            self.notice = None;
-                        }
                         cx.notify();
                         return;
                     }
                 }
-                // Show a persistent error toast even when another session is
-                // active (the centered failure card only replaces an empty view).
                 let _ = code;
-                let name = self.profile_display_name(&profile_id);
-                self.notice_error(
-                    t_args(
-                        "notices.open_profile_failed",
-                        &[("name", name), ("message", message.to_string())],
-                    ),
-                    cx,
-                );
-                self.failed_open = Some((profile_id.clone(), message.to_string()));
+                self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
             }
             Pending::ProfileCreate {
                 profile_id,
@@ -3925,10 +4241,11 @@ impl GuiApp {
             }
             Pending::AuthPromptFetch {
                 profile_id,
+                placeholder_id,
                 message: session_message,
                 ..
             } => {
-                self.failed_open = Some((profile_id, session_message));
+                self.fail_pending_session(&placeholder_id, &profile_id, &session_message, cx);
                 self.notice_error(
                     t_args("notices.profile_read_failed", &[("message", message.to_string())]),
                     cx,
@@ -4123,6 +4440,7 @@ impl GuiApp {
             .filter_map(|tab| {
                 self.sessions
                     .get(&tab.session_id)
+                    .filter(|session| !session.pending_open)
                     .map(|session| session.info.profile_id.clone())
             })
             .collect();
@@ -4330,6 +4648,7 @@ impl GuiApp {
             }
             Pending::AuthPromptFetch {
                 profile_id,
+                placeholder_id,
                 code,
                 message,
             } => {
@@ -4342,6 +4661,7 @@ impl GuiApp {
                 ) {
                     self.open_password_dialog(
                         profile_id,
+                        placeholder_id,
                         info.secret_ref,
                         info.user,
                         info.host,
@@ -4349,7 +4669,7 @@ impl GuiApp {
                         cx,
                     );
                 } else {
-                    self.failed_open = Some((profile_id, message));
+                    self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
                 }
             }
             Pending::QuickCommandFetch { profile_id, edit_id, command_id, label, command } => {
@@ -4511,7 +4831,16 @@ impl GuiApp {
                 }
             }
             Event::SessionCreated(info) => {
-                self.absorb_session(info, false, cx);
+                // When a client-side placeholder tab is waiting for this
+                // `session.open` response, let Response::Session convert that
+                // tab in place; absorbing here would append a duplicate tab.
+                let awaiting_placeholder = self
+                    .sessions
+                    .values()
+                    .any(|s| s.pending_open && s.info.profile_id == info.profile_id);
+                if !awaiting_placeholder {
+                    self.absorb_session(info, false, cx);
+                }
             }
             Event::SessionStateChanged { session_id, state } => {
                 let profile_id = self
@@ -4747,7 +5076,9 @@ impl GuiApp {
         let to_resize: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, session)| session.sent_size != Some((cols, rows)))
+            .filter(|(_, session)| {
+                !session.pending_open && session.sent_size != Some((cols, rows))
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in to_resize {

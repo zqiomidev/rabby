@@ -499,13 +499,109 @@ impl GuiApp {
             return self.render_settings_view(window, cx);
         }
         if let Some(session_id) = self.active_session_id() {
-            if self.sessions.contains_key(&session_id) {
+            if let Some(session) = self.sessions.get(&session_id) {
+                if session.pending_open {
+                    return self.render_pending_session(&session_id, window, cx);
+                }
                 // No separate session toolbar row: identity/actions live in the
                 // tmux-style status bar at the bottom.
                 return self.render_terminal(&session_id, window, cx);
             }
         }
         self.render_empty_state(cx)
+    }
+
+    /// Connecting / failed placeholder tab content: a new session tab opens
+    /// immediately and displays connection errors in place.
+    fn render_pending_session(
+        &mut self,
+        session_id: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::from_theme(&self.theme);
+        let Some(session) = self.sessions.get(session_id) else {
+            return div().into_any_element();
+        };
+        let state = session.info.state.clone();
+        let name = session.name.clone();
+        let error = session.last_error.clone();
+        let card = if matches!(state, SessionState::Failed) {
+            let retry_id = session_id.to_string();
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(gpui::rems(10.0 / 13.0))
+                .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
+                .child(
+                    div()
+                        .text_size(gpui::rems(18.0 / 13.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(t_args(
+                            "main.pending_failed_title",
+                            &[("name", name)],
+                        ))),
+                )
+                .child(
+                    div()
+                        .max_w(gpui::rems(560.0 / 13.0))
+                        .text_size(gpui::rems(1.0))
+                        .line_height(gpui::rems(20.0 / 13.0))
+                        .text_color(p.text_secondary)
+                        .child(SharedString::from(
+                            error.unwrap_or_else(|| t("common.failed")),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(gpui::rems(8.0 / 13.0))
+                        .mt(gpui::rems(6.0 / 13.0))
+                        .child(self.action_button(
+                            &p,
+                            "pending-retry",
+                            &t("common.retry"),
+                            "",
+                            true,
+                            cx,
+                            move |this, _, _, cx| {
+                                this.retry_pending_session(&retry_id, cx);
+                            },
+                        ))
+                        .child(self.action_button(
+                            &p,
+                            "pending-open-connections",
+                            &t("main.pending_open_connections"),
+                            "",
+                            false,
+                            cx,
+                            move |this, _, window, cx| {
+                                this.open_section(SettingsPage::Connections, window, cx);
+                            },
+                        )),
+                )
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(gpui::rems(10.0 / 13.0))
+                .child(self.empty_icon("terminal", p.accent, p.accent_tint, 44.0))
+                .child(
+                    div()
+                        .text_size(gpui::rems(18.0 / 13.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(t_args(
+                            "notices.connecting_profile",
+                            &[("name", name)],
+                        ))),
+                )
+        };
+        center_card(p, card)
     }
 }
 

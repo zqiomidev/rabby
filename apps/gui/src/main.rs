@@ -486,12 +486,22 @@ mod tests {
         assert!(picker.contains(".rows()"));
         assert!(picker.contains("group.locale_key()"));
         // Picker groups follow user-configured groups (ungrouped / group path),
-        // ~/.ssh/config imports and built-ins; connection failures show toast.
+        // ~/.ssh/config imports and built-ins; connecting/errors open inside a
+        // new placeholder session tab.
         assert!(picker.contains("item.group_label"));
         assert!(app.contains("profile_group_path"));
         assert!(app.contains("PickerGroup::Ungrouped"));
-        assert!(app.contains("notices.connecting_profile"));
+        assert!(app.contains("create_pending_session_tab"));
+        assert!(app.contains("finish_pending_session"));
+        assert!(app.contains("fail_pending_session"));
         assert!(app.contains("notices.open_profile_failed"));
+        assert!(main_panel.contains("render_pending_session"));
+        assert!(main_panel.contains("notices.connecting_profile"));
+        assert!(main_panel.contains("main.pending_failed_title"));
+        for key in ["pending_failed_title:", "pending_open_connections:"] {
+            assert!(zh.contains(key), "missing zh key {key}");
+            assert!(en.contains(key), "missing en key {key}");
+        }
         assert!(picker.contains("picker.open_folder"));
         assert!(!picker.contains("picker-menu-edit"));
         assert!(!picker.contains("PickerMenu"));

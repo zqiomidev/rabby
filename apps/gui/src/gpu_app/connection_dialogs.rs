@@ -38,6 +38,8 @@ const BAUD_LIST_MAX_HEIGHT: f32 = 420.0;
 #[derive(Clone)]
 pub(crate) struct PasswordDialog {
     pub profile_id: String,
+    /// Placeholder tab created before connecting; reused for auth retries.
+    pub placeholder_id: String,
     pub secret_ref: String,
     pub user: String,
     pub host: String,
@@ -54,6 +56,7 @@ pub(crate) struct PasswordDialog {
 impl PasswordDialog {
     pub fn new(
         profile_id: String,
+        placeholder_id: String,
         secret_ref: String,
         user: String,
         host: String,
@@ -61,6 +64,7 @@ impl PasswordDialog {
     ) -> Self {
         Self {
             profile_id,
+            placeholder_id,
             secret_ref,
             user,
             host,
@@ -155,6 +159,7 @@ impl GuiApp {
     pub(super) fn open_password_dialog(
         &mut self,
         profile_id: String,
+        placeholder_id: String,
         secret_ref: String,
         user: String,
         host: String,
@@ -163,6 +168,7 @@ impl GuiApp {
     ) {
         self.password_dialog = Some(PasswordDialog::new(
             profile_id,
+            placeholder_id,
             secret_ref,
             user,
             host,
@@ -206,7 +212,17 @@ impl GuiApp {
         }
         self.clear_password_input(window, cx);
         self.focus_terminal(window, cx);
-        self.notice_info(t("connection.password_cancelled"), cx);
+        if !dialog.placeholder_id.is_empty() {
+            let cancelled = t("connection.password_cancelled");
+            self.fail_pending_session(
+                &dialog.placeholder_id,
+                &dialog.profile_id,
+                &cancelled,
+                cx,
+            );
+        } else {
+            self.notice_info(t("connection.password_cancelled"), cx);
+        }
         cx.notify();
     }
 
@@ -267,6 +283,7 @@ impl GuiApp {
             rid,
             super::Pending::SessionOpen {
                 profile_id: dialog.profile_id.clone(),
+                placeholder_id: dialog.placeholder_id.clone(),
             },
         );
         cx.notify();
@@ -735,6 +752,7 @@ mod tests {
     fn password_dialog_starts_unchecked_with_localized_title() {
         let dialog = PasswordDialog::new(
             "ssh-dev".into(),
+            String::new(),
             "secret://ssh/ssh-dev/password".into(),
             "dev".into(),
             "example.com".into(),
@@ -745,6 +763,7 @@ mod tests {
         assert!(dialog.title().contains("dev@example.com"));
         let wrong = PasswordDialog::new(
             "ssh-dev".into(),
+            String::new(),
             "secret://ssh/ssh-dev/password".into(),
             "dev".into(),
             "example.com".into(),
