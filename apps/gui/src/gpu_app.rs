@@ -1136,6 +1136,19 @@ impl GuiApp {
                 cx.stop_propagation();
                 return;
             }
+            // Tab switching shortcuts (Alt/Ctrl+1..9 and bound
+            // `surface.switch_*`) still work while settings is open, matching
+            // terminal-tab behavior and leaving the settings tab in the strip.
+            if let Some(shortcut @ Shortcut::SwitchSurface(_)) =
+                resolve_shortcut_with_bindings(&key, mods, ctx, &self.keymap_bindings)
+            {
+                let handled = self.handle_shortcut(shortcut, window, cx);
+                if handled {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                return;
+            }
             return;
         }
 
@@ -2757,6 +2770,11 @@ impl GuiApp {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
                 self.settings_ui.open = false;
+                self.settings_ui.dropdown = None;
+                self.settings_ui.hotkey_capture = None;
+                self.settings_ui.hotkey_capture_error = None;
+                self.overflow_open = false;
+                self.term_menu = None;
                 if let Some(profile_id) = self.sessions.get(id).map(|s| s.info.profile_id.clone()) {
                     self.apply_meta_for_profile(&profile_id);
                 }

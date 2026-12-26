@@ -887,6 +887,29 @@ mod tests {
     }
 
     #[test]
+    fn settings_page_allows_alt_number_tab_switch() {
+        let app = include_str!("gpu_app.rs");
+        let keymap = include_str!("keymap.rs");
+        assert!(keymap.contains("Alt+1..9 switch tabs"));
+        let settings_block = app
+            .split("if self.settings_ui.open && !self.profile_picker_open {")
+            .nth(1)
+            .and_then(|rest| rest.split("// Tabby selector keyboard").next())
+            .expect("settings keyboard block present");
+        assert!(settings_block.contains("Shortcut::SwitchSurface(_)"));
+        assert!(settings_block.contains(
+            "resolve_shortcut_with_bindings(&key, mods, ctx, &self.keymap_bindings)"
+        ));
+        let switch_surface = app
+            .split("fn switch_surface(")
+            .nth(1)
+            .and_then(|rest| rest.split("fn absorb_session(").next())
+            .expect("switch_surface present");
+        assert!(switch_surface.contains("self.settings_ui.dropdown = None"));
+        assert!(switch_surface.contains("self.settings_ui.hotkey_capture = None"));
+    }
+
+    #[test]
     fn native_command_bar_and_logging_own_dock_and_status_segments() {
         let lib = include_str!("lib.rs");
         let qc = include_str!("quick_commands.rs");
