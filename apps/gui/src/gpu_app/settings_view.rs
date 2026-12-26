@@ -21,8 +21,8 @@ use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::keymap::parse_key_combo;
 use crate::settings_config::{
-    format_float, hotkey_action_label, McpIssue, RightClickMode, ThemeModePref, UiDensity,
-    HOTKEY_ACTIONS,
+    format_float, hotkey_action_label, CursorShapePref, McpIssue, RightClickMode, ThemeModePref,
+    UiDensity, HOTKEY_ACTIONS,
 };
 use crate::workspace_config::GuiSettings;
 
@@ -196,6 +196,25 @@ impl GuiApp {
             .control(language_select)
             .render(p);
 
+        let shell_integration_row = if crate::shell_integration::is_supported() {
+            let installed = self.shell_integration_installed;
+            let toggle = toggle_switch(
+                "settings-shell-integration",
+                p,
+                installed,
+                cx,
+                move |this, cx| this.set_shell_integration(!installed, cx),
+            );
+            Some(
+                FormRow::new(t("settings.shell_integration"))
+                    .description(t("settings.shell_integration_desc"))
+                    .control(toggle)
+                    .render(p),
+            )
+        } else {
+            None
+        };
+
         let ui_font_error = self.settings_field_error("ui_font");
         let ui_size_error = self.settings_field_error("ui_size");
         let select_with_error = |control: AnyElement, error: Option<String>| -> AnyElement {
@@ -300,6 +319,7 @@ impl GuiApp {
             .w_full()
             .child(page_title(&t("settings.nav.general"), p))
             .child(language_row)
+            .children(shell_integration_row)
             .child(density_row)
             .child(ui_font_row)
             .child(ui_size_row)
@@ -416,6 +436,36 @@ impl GuiApp {
             .control(ligature_toggle)
             .render(p);
 
+        let weight_label = self.settings.font_weight.clamp(100, 900).to_string();
+        let weight_select = self.select_dropdown(
+            p,
+            "settings-appearance-font-weight",
+            weight_label,
+            SettingsDropdownKind::FontWeight,
+            open_kind == Some(SettingsDropdownKind::FontWeight),
+            false,
+            cx,
+        );
+        let weight_row = FormRow::new(t("settings.appearance.font_weight"))
+            .width(NUMERIC_CONTROL_WIDTH)
+            .control(weight_select)
+            .render(p);
+
+        let bold_weight_label = self.settings.font_weight_bold.clamp(100, 900).to_string();
+        let bold_weight_select = self.select_dropdown(
+            p,
+            "settings-appearance-font-weight-bold",
+            bold_weight_label,
+            SettingsDropdownKind::FontWeightBold,
+            open_kind == Some(SettingsDropdownKind::FontWeightBold),
+            false,
+            cx,
+        );
+        let bold_weight_row = FormRow::new(t("settings.appearance.font_weight_bold"))
+            .width(NUMERIC_CONTROL_WIDTH)
+            .control(bold_weight_select)
+            .render(p);
+
         let line_select = self.select_dropdown(
             p,
             "settings-appearance-line-height",
@@ -431,6 +481,51 @@ impl GuiApp {
             .control(select_with_error(line_select, line_error))
             .render(p);
 
+        let cursor_shape = self.terminal_ui.cursor_shape;
+        let cursor_shape_control = segmented_control(
+            p,
+            "settings-appearance-cursor-shape",
+            vec![
+                (
+                    t("settings.appearance.cursor_shape_option.block"),
+                    cursor_shape == CursorShapePref::Block,
+                ),
+                (
+                    t("settings.appearance.cursor_shape_option.beam"),
+                    cursor_shape == CursorShapePref::Beam,
+                ),
+                (
+                    t("settings.appearance.cursor_shape_option.underline"),
+                    cursor_shape == CursorShapePref::Underline,
+                ),
+            ],
+            cx,
+            move |this, idx, cx| {
+                let shape = match idx {
+                    0 => CursorShapePref::Block,
+                    1 => CursorShapePref::Beam,
+                    _ => CursorShapePref::Underline,
+                };
+                this.set_terminal_cursor_shape(shape, cx);
+            },
+        );
+        let cursor_shape_row = FormRow::new(t("settings.appearance.cursor_shape"))
+            .width(CONTROL_WIDTH)
+            .control(cursor_shape_control)
+            .render(p);
+
+        let cursor_blink = self.terminal_ui.cursor_blink;
+        let cursor_blink_toggle = toggle_switch(
+            "settings-appearance-cursor-blink",
+            p,
+            cursor_blink,
+            cx,
+            move |this, cx| this.set_terminal_cursor_blink(!cursor_blink, cx),
+        );
+        let cursor_blink_row = FormRow::new(t("settings.appearance.cursor_blink"))
+            .control(cursor_blink_toggle)
+            .render(p);
+
         let preview = render_font_preview(self.settings.clone(), &self.theme, p);
 
         div()
@@ -440,7 +535,11 @@ impl GuiApp {
             .child(font_row)
             .child(size_row)
             .child(ligature_row)
+            .child(weight_row)
+            .child(bold_weight_row)
             .child(line_row)
+            .child(cursor_shape_row)
+            .child(cursor_blink_row)
             .child(section_title(&t("settings.appearance.preview"), p))
             .child(preview)
             .into_any_element()
@@ -2093,6 +2192,8 @@ struct PreviewStyle {
     font_size: f32,
     line_height: f32,
     ligatures: bool,
+    font_weight: u32,
+    font_weight_bold: u32,
     bg: gpui::Rgba,
     fg: gpui::Rgba,
     prompt: gpui::Rgba,
@@ -2112,6 +2213,7 @@ fn render_preview(style: &PreviewStyle) -> AnyElement {
         .p(gpui::rems(10.0 / 13.0))
         .bg(style.bg)
         .font_family(style.font_family.clone())
+        .font_weight(FontWeight(style.font_weight.clamp(100, 900) as f32))
         .text_size(px(style.font_size))
         .text_color(style.fg);
     if !style.ligatures {
@@ -2126,11 +2228,11 @@ fn render_preview(style: &PreviewStyle) -> AnyElement {
                 div()
                     .text_size(px(style.font_size))
                     .text_color(color)
-                    .font_weight(if bold {
-                        FontWeight::SEMIBOLD
+                    .font_weight(FontWeight(if bold {
+                        style.font_weight_bold.clamp(100, 900) as f32
                     } else {
-                        FontWeight::NORMAL
-                    })
+                        style.font_weight.clamp(100, 900) as f32
+                    }))
                     .child(SharedString::from(text))
                     .into_any_element()
             }))
@@ -2172,6 +2274,8 @@ fn render_font_preview(settings: GuiSettings, theme: &dotterm_theme::ResolvedThe
         font_size: settings.mono_size,
         line_height: settings.line_height,
         ligatures: settings.ligatures,
+        font_weight: settings.font_weight,
+        font_weight_bold: settings.font_weight_bold,
         bg: to_gpui(theme.token(TokenKey::BgTerminal)),
         fg: to_gpui(theme.token(TokenKey::TextPrimary)),
         prompt: to_gpui(theme.token(TokenKey::AccentPrimary)),
@@ -2193,6 +2297,8 @@ fn render_theme_preview(
         font_size: settings.mono_size.clamp(11.0, 16.0),
         line_height: settings.line_height.clamp(1.1, 1.6),
         ligatures: settings.ligatures,
+        font_weight: settings.font_weight,
+        font_weight_bold: settings.font_weight_bold,
         bg: to_gpui(theme.token(TokenKey::BgTerminal)),
         fg: to_gpui(theme.token(TokenKey::TextPrimary)),
         prompt: to_gpui(theme.token(TokenKey::AccentPrimary)),

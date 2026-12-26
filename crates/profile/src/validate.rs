@@ -463,6 +463,26 @@ fn semantic_checks(
         );
     }
 
+    if let Some(font) = p.app.as_ref().and_then(|app| app.font.as_ref()) {
+        for (field, value) in [
+            ("font_weight", font.font_weight),
+            ("font_weight_bold", font.font_weight_bold),
+        ] {
+            if let Some(weight) = value {
+                if !(100..=900).contains(&weight) {
+                    push(
+                        "profile.semantic.font_weight_range",
+                        format!(
+                            "{field} {weight} is outside 100..=900 (app.font.{field})"
+                        ),
+                        &format!("/app/font/{field}"),
+                        out,
+                    );
+                }
+            }
+        }
+    }
+
     if let Some(appearance) = &p.appearance {
         if let Some(opacity) = appearance.opacity {
             if !(0.5..=1.0).contains(&opacity) {

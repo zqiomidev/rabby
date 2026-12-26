@@ -1582,6 +1582,22 @@ plugins:
     }
 
     #[test]
+    fn global_app_font_weights_validate_range() {
+        let valid = "schema_version: 1\nid: global\nkind: global\napp:\n  font:\n    font_weight: 500\n    font_weight_bold: 800\n";
+        let report = validate_text(valid, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let invalid = "schema_version: 1\nid: global\nkind: global\napp:\n  font:\n    font_weight: 50\n    font_weight_bold: 1200\n";
+        let report = validate_text(invalid, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors());
+        let count = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "profile.semantic.font_weight_range")
+            .count();
+        assert_eq!(count, 2, "{:?}", report.diagnostics);
+    }
+
+    #[test]
     fn global_plugins_section_rejects_forbidden_and_flags_unknown_permissions() {
         let forbidden = r#"
 schema_version: 1

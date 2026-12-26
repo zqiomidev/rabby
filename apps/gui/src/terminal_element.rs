@@ -20,7 +20,8 @@ use dotterm_theme::{Color, ResolvedTheme, TokenKey};
 
 use crate::frame_pipeline::FrameTiming;
 use crate::gpu_app::GuiApp;
-use crate::terminal_layout::TerminalFontSpec;
+use crate::settings_config::CursorShapePref;
+use crate::terminal_layout::{cursor_rect, TerminalFontSpec};
 use crate::terminal_style::{resolve_highlight_overlay, resolve_paint};
 
 /// Pick the first installed monospace family from the configured chain.
@@ -72,6 +73,7 @@ fn resolve_mono_family(window: &Window, spec: &TerminalFontSpec) -> (String, gpu
 #[derive(Debug, Clone)]
 pub struct TerminalMetrics {
     pub font: Font,
+    pub bold_weight: FontWeight,
     pub font_size: Pixels,
     pub cell_width: Pixels,
     pub line_height: Pixels,
@@ -91,6 +93,7 @@ impl TerminalMetrics {
                 FontFeatures::disable_ligatures()
             },
             fallbacks: Some(FontFallbacks::from_fonts(spec.fallbacks.clone())),
+            weight: FontWeight(spec.font_weight.clamp(100, 900) as f32),
             ..Default::default()
         };
         let font_size = px(spec.size);
@@ -118,6 +121,7 @@ impl TerminalMetrics {
         );
         Self {
             font,
+            bold_weight: FontWeight(spec.font_weight_bold.clamp(100, 900) as f32),
             font_size,
             cell_width: px(cell_w),
             line_height: px(line_h),
@@ -193,6 +197,7 @@ pub struct TerminalElement {
     search_matches: Vec<SearchMatch>,
     current_match: Option<SearchMatch>,
     cursor_visible: bool,
+    cursor_shape: CursorShapePref,
     /// Precompiled `terminal_output` log highlight rules (display overlay only).
     highlight_rules: Option<std::sync::Arc<HighlightRuleSet>>,
     timing: Option<Rc<RefCell<FrameTiming>>>,
@@ -219,6 +224,7 @@ impl TerminalElement {
             search_matches: Vec::new(),
             current_match: None,
             cursor_visible: true,
+            cursor_shape: CursorShapePref::Block,
             highlight_rules: None,
             timing: None,
             a11y_id: None,
@@ -319,6 +325,11 @@ impl TerminalElement {
 
     pub fn with_cursor(mut self, visible: bool) -> Self {
         self.cursor_visible = visible;
+        self
+    }
+
+    pub fn with_cursor_shape(mut self, shape: CursorShapePref) -> Self {
+        self.cursor_shape = shape;
         self
     }
 }
@@ -556,7 +567,7 @@ impl Element for TerminalElement {
                 }
                 let mut run_font = font.clone();
                 if paint.bold {
-                    run_font.weight = FontWeight::BOLD;
+                    run_font.weight = self.metrics.bold_weight;
                 }
                 if paint.italic {
                     run_font.style = FontStyle::Italic;
@@ -651,9 +662,10 @@ impl Element for TerminalElement {
             let x = bounds.left() + cell_width * (self.frame.cursor_column as f32);
             let y = bounds.top() + line_height * (self.frame.cursor_row as f32);
             if y < bounds.bottom() {
+                let (dx, dy, width, height) = cursor_rect(self.cursor_shape, cell_w, line_h);
                 let color = self.theme.token(TokenKey::AccentPrimary);
                 Some(fill(
-                    Bounds::new(point(x, y), size(cell_width.max(px(2.0)), line_height)),
+                    Bounds::new(point(x + px(dx), y + px(dy)), size(px(width), px(height))),
                     to_gpui_alpha(color, 0.85),
                 ))
             } else {

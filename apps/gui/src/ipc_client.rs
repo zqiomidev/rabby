@@ -204,6 +204,12 @@ impl IpcClient {
         })
     }
 
+    pub fn session_open_directory(&self, directory: &str) -> u64 {
+        self.send_request(Request::SessionOpenDirectory {
+            directory: directory.to_string(),
+        })
+    }
+
     pub fn session_list(&self) -> u64 {
         self.send_request(Request::SessionList)
     }

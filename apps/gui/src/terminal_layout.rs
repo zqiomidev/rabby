@@ -3,6 +3,8 @@
 
 use dotterm_terminal_render::CellPos;
 
+use crate::settings_config::CursorShapePref;
+
 /// Font configuration for terminal metrics (`app.font` + Profile appearance).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalFontSpec {
@@ -11,6 +13,10 @@ pub struct TerminalFontSpec {
     pub size: f32,
     pub line_height_ratio: f32,
     pub ligatures: bool,
+    /// Normal terminal text weight (100–900).
+    pub font_weight: u16,
+    /// Bold terminal text weight (100–900).
+    pub font_weight_bold: u16,
 }
 
 impl Default for TerminalFontSpec {
@@ -26,6 +32,34 @@ impl Default for TerminalFontSpec {
             size: 13.0,
             line_height_ratio: 1.25,
             ligatures: true,
+            font_weight: 400,
+            font_weight_bold: 700,
+        }
+    }
+}
+
+/// Cursor geometry relative to the top-left of the cursor cell:
+/// `(dx, dy, width, height)` in logical pixels.
+///
+/// - `block`: full cell.
+/// - `beam`: thin vertical bar at the cell's left edge.
+/// - `underline`: full-width bar along the cell's bottom edge.
+pub fn cursor_rect(
+    shape: CursorShapePref,
+    cell_width: f32,
+    line_height: f32,
+) -> (f32, f32, f32, f32) {
+    let cell_w = cell_width.max(2.0);
+    let line_h = line_height.max(2.0);
+    match shape {
+        CursorShapePref::Block => (0.0, 0.0, cell_w, line_h),
+        CursorShapePref::Beam => {
+            let beam_w = (cell_w * 0.14).clamp(2.0, cell_w);
+            (0.0, 0.0, beam_w, line_h)
+        }
+        CursorShapePref::Underline => {
+            let thickness = (line_h * 0.12).clamp(2.0, 3.0).min(line_h);
+            (0.0, line_h - thickness, cell_w, thickness)
         }
     }
 }
@@ -134,6 +168,21 @@ mod tests {
         assert!((h - 17.6).abs() < 1e-4, "h={h}");
         let (_, h) = cell_metrics_with_font_extent(7.8, &spec, 1.0, 0.0);
         assert!((h - 16.0).abs() < 1e-4, "h={h}");
+    }
+
+    #[test]
+    fn cursor_rect_matches_block_beam_and_underline_shapes() {
+        assert_eq!(cursor_rect(CursorShapePref::Block, 8.0, 16.0), (0.0, 0.0, 8.0, 16.0));
+        let (dx, dy, w, h) = cursor_rect(CursorShapePref::Beam, 10.0, 16.0);
+        assert_eq!((dx, dy, h), (0.0, 0.0, 16.0));
+        assert!((w - 2.0).abs() < 1e-4, "beam w={w}");
+        let (dx, dy, w, h) = cursor_rect(CursorShapePref::Underline, 8.0, 16.0);
+        assert_eq!((dx, w), (0.0, 8.0));
+        assert!((h - 2.0).abs() < 1e-4, "underline h={h}");
+        assert!((dy - 14.0).abs() < 1e-4, "underline dy={dy}");
+        // Tiny cells still yield visible minimum cursor dimensions.
+        let (_, _, w, h) = cursor_rect(CursorShapePref::Beam, 1.0, 1.0);
+        assert!(w >= 2.0 && h >= 2.0);
     }
 
     #[test]

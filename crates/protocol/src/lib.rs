@@ -908,6 +908,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         background: bool,
     },
+    /// Open a local terminal in an existing directory (Shell integration).
+    /// Core selects the configured default terminal when it is a local shell,
+    /// otherwise falls back to a detected local CMD/PowerShell profile.
+    SessionOpenDirectory { directory: String },
     SessionList,
     SessionClose { session_id: String },
     /// Set or query the focused (active) session. `Some(id)` validates the

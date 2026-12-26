@@ -390,6 +390,7 @@ GUI **不持有**：
 | `profile.save` | 乐观锁保存，返回新 revision |
 | `profile.watch` | 订阅 Profile 变更 |
 | `session.open` | 按 Profile 创建 Session（成功后自动成为聚焦会话） |
+| `session.openDirectory` | Shell 集成：在指定本地目录打开终端；默认 Profile 为本地 Shell 时使用它，否则回退本地 PowerShell/CMD（仅本次会话覆盖 `cwd`） |
 | `session.list` | 会话列表与状态 |
 | `session.close` | 关闭会话（关闭聚焦会话时自动回退到剩余会话） |
 | `session.focus` | 设置/查询 Core 当前聚焦（active）会话 |

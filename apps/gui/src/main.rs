@@ -1265,4 +1265,99 @@ mod tests {
         assert!(help.contains("help-backdrop"));
         assert!(include_str!("gpu_app.rs").contains("if key == \"escape\" && self.help_open"));
     }
+
+    #[test]
+    fn shell_integration_and_terminal_appearance_controls_are_wired() {
+        let app = include_str!("gpu_app.rs");
+        let view = include_str!("gpu_app/settings_view.rs");
+        let settings = include_str!("gpu_app/settings.rs");
+        let config = include_str!("settings_config.rs");
+        let shell = include_str!("shell_integration.rs");
+        let terminal = include_str!("terminal_element.rs");
+        let layout = include_str!("terminal_layout.rs");
+        let protocol = include_str!("../../../crates/protocol/src/lib.rs");
+        let core_rpc = include_str!("../../../apps/core/src/rpc.rs");
+
+        // Appearance: font weight dropdowns, cursor shape segmented control,
+        // cursor blink toggle, PreviewStyle reflects weights.
+        for needle in [
+            "\"settings-appearance-font-weight\"",
+            "\"settings-appearance-font-weight-bold\"",
+            "\"settings-appearance-cursor-shape\"",
+            "\"settings-appearance-cursor-blink\"",
+            "SettingsDropdownKind::FontWeight",
+            "SettingsDropdownKind::FontWeightBold",
+            "settings.appearance.font_weight",
+            "settings.appearance.font_weight_bold",
+            "settings.appearance.cursor_shape",
+            "settings.appearance.cursor_blink",
+            "set_font_weight",
+            "set_font_weight_bold",
+            "set_terminal_cursor_shape",
+            "set_terminal_cursor_blink",
+        ] {
+            let found = [view, settings].iter().any(|source| source.contains(needle));
+            assert!(found, "appearance control/wiring missing: {needle}");
+        }
+        for needle in [
+            "pub fn patch_font_weight",
+            "pub fn patch_font_weight_bold",
+            "pub fn patch_terminal_cursor_shape",
+            "pub fn patch_terminal_cursor_blink",
+            "CursorShapePref",
+        ] {
+            assert!(config.contains(needle), "settings_config missing {needle}");
+        }
+        assert!(layout.contains("font_weight"));
+        assert!(layout.contains("cursor_rect"));
+        assert!(terminal.contains("with_cursor_shape"));
+        assert!(terminal.contains("bold_weight"));
+        assert!(terminal.contains("cursor_rect("));
+        assert!(app.contains("cursor_blink_visible"));
+        assert!(app.contains("cursor_visible"));
+
+        // Shell integration: Windows registry install/uninstall, `--open-dir`
+        // CLI argument, single-instance GUI handoff and Core folder open.
+        for needle in [
+            r"Software\Classes\Directory\Background\shell\Dotterm",
+            r"Software\Classes\Directory\shell\Dotterm",
+            "--open-dir",
+            "forward_open_directory",
+            "start_gui_listener",
+            "gui_socket_name",
+            "RegCreateKeyW",
+            "RegDeleteTreeW",
+        ] {
+            assert!(shell.contains(needle), "shell_integration missing {needle}");
+        }
+        assert!(view.contains("\"settings-shell-integration\""));
+        assert!(app.contains("set_shell_integration"));
+        assert!(app.contains("parse_open_directory"));
+        assert!(app.contains("start_gui_listener"));
+        assert!(app.contains("on_open_directory_request"));
+        assert!(app.contains("pending_open_directories"));
+        assert!(app.contains("session_open_directory"));
+        assert!(protocol.contains("SessionOpenDirectory"));
+        assert!(core_rpc.contains("SessionOpenDirectory"));
+        assert!(core_rpc.contains("shell_integration_profile"));
+        assert!(config.contains("pub fn patch_terminal_cursor_shape"));
+        assert!(config.contains("pub fn patch_terminal_cursor_blink"));
+
+        let zh = include_str!("../locales/zh-CN.yaml");
+        let en = include_str!("../locales/en-US.yaml");
+        for text in [zh, en] {
+            for key in [
+                "font_weight:",
+                "font_weight_bold:",
+                "cursor_shape:",
+                "cursor_shape_option:",
+                "cursor_blink:",
+                "shell_integration:",
+                "shell_integration_desc:",
+                "shell_integration_failed:",
+            ] {
+                assert!(text.contains(key), "missing locale key {key}");
+            }
+        }
+    }
 }

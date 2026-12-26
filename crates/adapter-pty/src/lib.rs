@@ -73,6 +73,17 @@ pub struct PtySpawnSpec {
 impl PtySpawnSpec {
     /// Derive spawn parameters from a resolved `kind: terminal` local Profile.
     pub fn from_profile(profile: &Profile, cols: u16, rows: u16) -> Result<Self, AdapterError> {
+        Self::from_profile_with_cwd(profile, cols, rows, None)
+    }
+
+    /// Like [`Self::from_profile`], but optionally overrides the working
+    /// directory for this spawn (Shell integration folder launches).
+    pub fn from_profile_with_cwd(
+        profile: &Profile,
+        cols: u16,
+        rows: u16,
+        cwd_override: Option<&str>,
+    ) -> Result<Self, AdapterError> {
         let (shell, cwd, extra_env) = match &profile.connection {
             Some(ConnectionConfig::Local { shell, cwd, env }) => {
                 (shell.clone(), cwd.clone(), env.clone())
@@ -81,7 +92,12 @@ impl PtySpawnSpec {
             None => (None, None, BTreeMap::new()),
         };
         let terminal = profile.terminal.clone().unwrap_or_default();
-        let cwd_str = cwd.or(terminal.cwd);
+        let cwd_str = cwd_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or(cwd)
+            .or(terminal.cwd);
         let mut env = build_env();
         for (k, v) in terminal.env {
             env.insert(k, v);
@@ -553,6 +569,17 @@ terminal:
         assert_eq!(spec.cwd, home_dir().unwrap());
         assert_eq!(spec.env.get("PT_TEST_VAR").map(String::as_str), Some("yes"));
         assert!(spec.args.contains(&"-NoProfile".to_string()));
+
+        // Folder-launch override wins over the profile's configured cwd.
+        let override_dir = std::env::temp_dir().join(format!(
+            "dotterm-pty-cwd-override-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&override_dir).unwrap();
+        let override_str = override_dir.to_string_lossy().to_string();
+        let spec = PtySpawnSpec::from_profile_with_cwd(&p, 80, 24, Some(&override_str)).unwrap();
+        assert_eq!(spec.cwd, override_dir);
+        let _ = std::fs::remove_dir_all(&override_dir);
     }
 
     #[cfg(windows)]

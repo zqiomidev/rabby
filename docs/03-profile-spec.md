@@ -183,6 +183,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       mono_size: 13
       line_height: 1.25
       ligatures: true
+      font_weight: 400            # 正常字体粗细（100–900，默认 400）
+      font_weight_bold: 700       # 粗体字体粗细（100–900，默认 700）
     density: compact
     ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.25 | 1.5（整体缩放界面与操作栏）
     reduce_motion: false
@@ -193,6 +195,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     right_click: menu            # off | menu（默认）| paste | clipboard（设置 → 终端 / 鼠标）
     paste_on_middle_click: false # 中间键粘贴
     scroll_on_input: true        # 输入时滚动到底部
+    cursor_shape: block          # block | beam | underline（设置 → 外观 / 字体）
+    cursor_blink: true           # 光标闪烁（设置 → 外观 / 字体）
 
   workspace:
     restore_layout: true
@@ -539,8 +543,8 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 | `encoding` | utf-8 | 显示编码 |
 | `local_echo` | false | 主要用于串口/Telnet |
 | `line_ending` | auto | `lf` / `crlf` / `cr` |
-| `cursor_shape` | block | block / beam / underline |
-| `cursor_blink` | true | 光标闪烁 |
+| `cursor_shape` | block | block（方块）/ beam（竖线）/ underline（下划线）；`kind: global` 的 `terminal` 段作为全局默认由 GUI 消费，Profile 自身段仍可覆写 |
+| `cursor_blink` | true | 光标闪烁；`kind: global` 的 `terminal` 段作为全局默认由 GUI 消费，Profile 自身段仍可覆写 |
 | `bracketed_paste` | true | 括号粘贴 |
 | `mouse_reporting` | auto | auto / always / never |
 | `bell` | visual | visual / audible / none |

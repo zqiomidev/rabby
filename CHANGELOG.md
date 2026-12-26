@@ -2,6 +2,12 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-26（Shell 集成、字体粗细、光标形状与闪烁）
+
+- **Shell 集成（Windows 资源管理器）**：设置→常规新增「Shell 集成」开关（仅 Windows 显示），通过 HKCU 注册表安装/移除 `Directory` 与 `Directory\Background` 右键「Open Dotterm here」菜单项，命令为 `<gui> --open-dir "%V"`；GUI 启动参数支持 `--open-dir <dir>`，已有 GUI 时经本地 handoff socket 转发到现有窗口并置前，未运行时启动 GUI 后打开目录。Core 新增 `session.openDirectory`：默认终端为本地终端（如 Git Bash/PowerShell/CMD）时直接使用，若为 SSH/WSL/串口/Telnet 等非本地连接则回退到检测到的本地 PowerShell/CMD（再回退 `local-default`），并通过 `PtySpawnSpec::from_profile_with_cwd` 仅对本次会话覆盖 `cwd`。
+- **终端字体粗细与光标外观**：`global.yaml` `app.font` 新增 `font_weight`（正常，100–900，默认 400）与 `font_weight_bold`（粗体，100–900，默认 700）；`terminal.cursor_shape`（`block | beam | underline`）与 `terminal.cursor_blink`（默认 true）成为可配置全局默认并接入 Schema/模板/校验。外观→字体页新增正常/粗体字体粗细下拉、光标形状分段控件（方块/竖线/下划线）、光标闪烁开关；预览同步使用粗细；TerminalElement 应用正常/粗体权重、按形状绘制方块/竖线/下划线光标，并新增 530ms 闪烁定时器（输入时重置相位）。
+- **测试与文档**：新增 CLI 参数/注册表读写/光标几何/字体粗细与光标解析 patch/Core 本地目录打开回退与 cwd 覆盖测试；更新 `docs/02-architecture.md`、`docs/03-profile-spec.md`、`docs/12-ui-design.md`、`global.yaml` 模板与 `docs/PROGRESS.md`。
+
 ### 2026-12-26（插件页清理、WASM 默认资源限制配置）
 
 - **插件页 UI 清理与安装入口**：设置→插件页移除日志/命令栏原生说明、空态占位卡片、插件贡献/目标行（旧内置说明与 `global.yaml` 文案不再出现），顶部保留标题 +「插件目录」按钮；无插件时主体为空；有插件时仅显示名称/版本/类型/描述/诊断与启停开关。Core `plugin.list` 每次重新扫描插件目录，用户把插件目录（`plugin.yaml` + 可执行入口或 `plugin.wasm`）放入 `<data-root>/plugins/` 后重新进入插件页即可发现并启用。

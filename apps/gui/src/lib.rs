@@ -18,6 +18,7 @@ pub mod profile_templates;
 pub mod quick_commands;
 pub mod quickbar_logic;
 pub mod settings_config;
+pub mod shell_integration;
 pub mod terminal_layout;
 pub mod terminal_style;
 pub mod workspace_config;

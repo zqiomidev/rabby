@@ -1217,6 +1217,12 @@ pub struct AppFontConfig {
     pub line_height: Option<f64>,
     #[serde(default)]
     pub ligatures: bool,
+    /// Normal terminal text weight (100–900, default 400).
+    #[serde(default)]
+    pub font_weight: Option<u32>,
+    /// Bold terminal text weight (100–900, default 700).
+    #[serde(default)]
+    pub font_weight_bold: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

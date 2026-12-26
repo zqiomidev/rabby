@@ -28,13 +28,14 @@ use crate::settings_config::{
     patch_app_locale, patch_app_theme, patch_app_theme_light, patch_app_theme_mode,
     patch_app_ui_scale, patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height,
     patch_font_mono, patch_font_mono_size, patch_font_ui, patch_font_ui_size,
-    patch_keymap_bindings, patch_mcp_settings, patch_plugin_enabled,
-    patch_terminal_copy_on_select, patch_terminal_paste_on_middle_click,
+    patch_font_weight, patch_font_weight_bold, patch_keymap_bindings, patch_mcp_settings,
+    patch_plugin_enabled, patch_terminal_copy_on_select, patch_terminal_cursor_blink,
+    patch_terminal_cursor_shape, patch_terminal_paste_on_middle_click,
     patch_terminal_right_click, patch_terminal_scroll_on_input, patch_wasm_default_max_fuel,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
-    patch_workspace_restore_layout, remove_binding, text_to_list, ExtraSettings, McpForm,
-    McpIssue, RightClickMode, ThemeModePref, UiDensity, MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS,
-    MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
+    patch_workspace_restore_layout, remove_binding, text_to_list, CursorShapePref,
+    ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
+    MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS, MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
 use crate::workspace_config::{
     parse_global_highlights, parse_global_settings, GuiSettings,
@@ -218,6 +219,8 @@ pub(super) enum SettingsDropdownKind {
     FontFamily,
     FontSize,
     LineHeight,
+    FontWeight,
+    FontWeightBold,
     Density,
     UiFont,
     UiSize,
@@ -253,6 +256,22 @@ const FONT_SIZE_CHOICES: &[f32] = &[
 const LINE_HEIGHT_CHOICES: &[f32] = &[
     0.8, 0.9, 1.0, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 1.8, 2.0, 2.2, 2.5,
 ];
+
+/// Font weight choices (`app.font.font_weight` / `font_weight_bold`).
+const FONT_WEIGHT_CHOICES: &[u32] = &[100, 200, 300, 400, 500, 600, 700, 800, 900];
+
+fn weight_choices(current: u32) -> Vec<(String, bool)> {
+    let current = current.clamp(100, 900);
+    let mut choices: Vec<u32> = FONT_WEIGHT_CHOICES.to_vec();
+    if !choices.contains(&current) {
+        choices.push(current);
+        choices.sort_unstable();
+    }
+    choices
+        .into_iter()
+        .map(|weight| (weight.to_string(), weight == current))
+        .collect()
+}
 
 /// Curated UI font families (`app.font.ui`); the first option is the system
 /// default (stored as null).
@@ -1333,6 +1352,10 @@ impl GuiApp {
                     })
                     .collect()
             }
+            SettingsDropdownKind::FontWeight => weight_choices(self.settings.font_weight),
+            SettingsDropdownKind::FontWeightBold => {
+                weight_choices(self.settings.font_weight_bold)
+            }
             SettingsDropdownKind::Density => density_choices()
                 .into_iter()
                 .map(|(label, density)| (label, density == self.density))
@@ -1462,6 +1485,22 @@ impl GuiApp {
                     self.handle_settings_field_change(SettingsField::LineHeight, line_height, cx);
                 }
             }
+            SettingsDropdownKind::FontWeight => {
+                if let Some((label, _)) = weight_choices(self.settings.font_weight).get(index) {
+                    if let Ok(weight) = label.parse::<u32>() {
+                        self.set_font_weight(weight, cx);
+                    }
+                }
+            }
+            SettingsDropdownKind::FontWeightBold => {
+                if let Some((label, _)) =
+                    weight_choices(self.settings.font_weight_bold).get(index)
+                {
+                    if let Ok(weight) = label.parse::<u32>() {
+                        self.set_font_weight_bold(weight, cx);
+                    }
+                }
+            }
             SettingsDropdownKind::Density => {
                 let density = match index {
                     0 => UiDensity::Compact,
@@ -1497,6 +1536,35 @@ impl GuiApp {
 
     pub(super) fn set_density(&mut self, density: UiDensity, cx: &mut Context<Self>) {
         self.settings_apply_patch(cx, true, move |yaml| patch_app_density(yaml, density));
+    }
+
+    pub(super) fn set_font_weight(&mut self, weight: u32, cx: &mut Context<Self>) {
+        let weight = weight.clamp(100, 900);
+        self.settings_apply_patch(cx, true, move |yaml| patch_font_weight(yaml, weight));
+    }
+
+    pub(super) fn set_font_weight_bold(&mut self, weight: u32, cx: &mut Context<Self>) {
+        let weight = weight.clamp(100, 900);
+        self.settings_apply_patch(cx, true, move |yaml| patch_font_weight_bold(yaml, weight));
+    }
+
+    pub(super) fn set_terminal_cursor_shape(
+        &mut self,
+        shape: CursorShapePref,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_cursor_shape(yaml, shape)
+        });
+    }
+
+    pub(super) fn set_terminal_cursor_blink(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !enabled {
+            self.cursor_blink_visible = true;
+        }
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_cursor_blink(yaml, enabled)
+        });
     }
 
     pub(super) fn set_ui_scale(&mut self, scale: f32, cx: &mut Context<Self>) {

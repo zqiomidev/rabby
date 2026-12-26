@@ -23,7 +23,7 @@ mod topbar;
 mod util;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -105,6 +105,7 @@ pub(super) enum Pending {
     SettingsValidate,
     ThemeDoc { id: String },
     SessionOpen { profile_id: String },
+    SessionOpenDirectory { directory: String },
     SessionClose { session_id: String },
     SessionSubscribe { session_id: String },
     SessionSnapshot { session_id: String },
@@ -295,6 +296,14 @@ pub struct GuiApp {
     pub(super) ui_scale: f32,
     /// GUI-consumed `terminal.*` defaults (copy on select, right click, ...).
     pub(super) terminal_ui: TerminalUiSettings,
+    /// Current phase of the terminal cursor blink timer (true = visible).
+    pub(super) cursor_blink_visible: bool,
+    /// Main window handle (used to bring the window to front for shell-integration handoffs).
+    pub(super) window_handle: Option<gpui::AnyWindowHandle>,
+    /// Whether Windows Explorer Shell integration entries are installed.
+    pub(super) shell_integration_installed: bool,
+    /// Folder-launch requests waiting for Core to come online.
+    pub(super) pending_open_directories: VecDeque<String>,
     /// Effective `plugins.wasm` default limits shown on the Plugins page.
     pub(super) wasm_defaults: WasmDefaults,
     /// Profile-driven keymap overrides (`global.yaml` `keymap.bindings`).
@@ -439,6 +448,10 @@ impl GuiApp {
             density: UiDensity::Compact,
             ui_scale: 1.0,
             terminal_ui: TerminalUiSettings::default(),
+            cursor_blink_visible: true,
+            window_handle: None,
+            shell_integration_installed: crate::shell_integration::is_installed(),
+            pending_open_directories: VecDeque::new(),
             wasm_defaults: WasmDefaults::default(),
             keymap_bindings: KeymapBindings::default(),
             settings_loaded: false,
@@ -517,10 +530,33 @@ impl GuiApp {
         }
     }
 
-    pub(super) fn new_in(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new_in(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        mut handoff_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+        initial_open_dir: Option<String>,
+    ) -> Self {
         let mut app = Self::new_with_ipc(IpcClient::default());
         app.root_focus = Some(cx.focus_handle());
         app.terminal_focus = Some(cx.focus_handle());
+        app.window_handle = Some(window.window_handle());
+        if let Some(dir) = initial_open_dir {
+            app.pending_open_directories.push_back(dir);
+        }
+        if let Some(rx) = handoff_rx.take() {
+            cx.spawn(async move |this, cx| {
+                let mut rx = rx;
+                while let Some(dir) = rx.recv().await {
+                    if this
+                        .update(cx, |app, cx| app.on_open_directory_request(dir, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
 
         let command_placeholder = app.quick_commands_store.placeholder();
         let command_input = cx.new(|cx| {
@@ -622,6 +658,29 @@ impl GuiApp {
             .detach();
         }
         util::sync_gpui_base_theme(&app.theme, cx);
+        // Terminal cursor blink phase timer (~530 ms, xterm-like cadence).
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(530)).await;
+                if this
+                    .update(cx, |app, cx| {
+                        if !app.terminal_ui.cursor_blink {
+                            if !app.cursor_blink_visible {
+                                app.cursor_blink_visible = true;
+                                cx.notify();
+                            }
+                        } else if app.active_session_id().is_some() {
+                            app.cursor_blink_visible = !app.cursor_blink_visible;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         app
     }
 
@@ -1516,6 +1575,7 @@ impl GuiApp {
         if self.term_search.open && self.term_search_focused(window, cx) {
             return;
         }
+        self.cursor_blink_visible = true;
         let Some(session_id) = self.active_session_id() else {
             return;
         };
@@ -1988,6 +2048,48 @@ impl GuiApp {
         self.pending_focus = Some(FocusTarget::Terminal);
         let rid = self.ipc.session_open(profile_id);
         self.track(rid, Pending::SessionOpen { profile_id: profile_id.to_string() });
+        cx.notify();
+    }
+
+    /// Shell integration: open a local terminal in `directory` via Core (Core
+    /// picks the local shell profile and falls back from non-local defaults).
+    pub(super) fn open_terminal_in_directory(
+        &mut self,
+        directory: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.pending_open_directories.push_back(directory);
+            return;
+        }
+        self.failed_open = None;
+        self.pending_focus = Some(FocusTarget::Terminal);
+        let rid = self.ipc.session_open_directory(&directory);
+        self.track(rid, Pending::SessionOpenDirectory { directory });
+        cx.notify();
+    }
+
+    fn on_open_directory_request(&mut self, directory: String, cx: &mut Context<Self>) {
+        if let Some(handle) = self.window_handle {
+            let _ = cx.update_window(handle, |_, window, _| window.activate_window());
+        }
+        self.open_terminal_in_directory(directory, cx);
+    }
+
+    /// Toggle Windows Explorer Shell integration (per-user registry entries).
+    pub(super) fn set_shell_integration(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let result = if enabled {
+            crate::shell_integration::install()
+        } else {
+            crate::shell_integration::uninstall()
+        };
+        self.shell_integration_installed = crate::shell_integration::is_installed();
+        if let Err(err) = result {
+            self.notice_error(
+                t_args("notices.shell_integration_failed", &[("message", err)]),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -3922,10 +4024,23 @@ impl GuiApp {
         {
             return;
         }
-        if self.pending.values().any(|p| matches!(p, Pending::SessionOpen { .. })) {
+        if self.pending.values().any(|p| {
+            matches!(
+                p,
+                Pending::SessionOpen { .. } | Pending::SessionOpenDirectory { .. }
+            )
+        }) {
             return;
         }
         self.startup_open_checked = true;
+        if !self.pending_open_directories.is_empty() {
+            let dirs: Vec<String> = self.pending_open_directories.drain(..).collect();
+            for dir in dirs {
+                self.open_terminal_in_directory(dir, cx);
+            }
+            self.sync_open_profiles(cx);
+            return;
+        }
         if !self.sessions.is_empty() {
             // Core already holds sessions (e.g. GUI was restarted while Core
             // kept running): adopt them and mirror their profiles.
@@ -4318,7 +4433,14 @@ impl GuiApp {
             size,
             line_height_ratio: line_height,
             ligatures: self.settings.ligatures,
+            font_weight: self.settings.font_weight.clamp(100, 900) as u16,
+            font_weight_bold: self.settings.font_weight_bold.clamp(100, 900) as u16,
         }
+    }
+
+    /// Effective cursor visibility (respects `terminal.cursor_blink`).
+    pub(super) fn cursor_visible(&self) -> bool {
+        !self.terminal_ui.cursor_blink || self.cursor_blink_visible
     }
 
     fn active_appearance(&self) -> Option<Appearance> {
@@ -4363,11 +4485,13 @@ impl GuiApp {
         let spec = self.terminal_font_spec();
         let scale = window.scale_factor();
         let key = format!(
-            "{}|{}|{}|{}|{:.3}",
+            "{}|{}|{}|{}|{}|{}|{:.3}",
             spec.family,
             spec.size,
             spec.line_height_ratio,
             spec.fallbacks.join(","),
+            spec.font_weight,
+            spec.font_weight_bold,
             scale
         );
         if let Some(cached) = &self.cached_metrics {
@@ -4649,6 +4773,13 @@ impl Default for GuiApp {
 
 pub fn run() {
     crate::i18n::init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let open_dir = crate::shell_integration::parse_open_directory(args);
+    if let Some(dir) = &open_dir {
+        if crate::shell_integration::forward_open_directory(dir) {
+            return;
+        }
+    }
     let socket = dotterm_ipc::resolve_socket_name(None);
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
         crate::core_launch::fatal_error_dialog(
@@ -4657,7 +4788,22 @@ pub fn run() {
         );
         std::process::exit(1);
     }
-    application().run(|cx: &mut App| {
+    let (handoff_tx, handoff_rx) = crate::shell_integration::new_handoff_channel();
+    let listener_started = crate::shell_integration::start_gui_listener(handoff_tx);
+    if !listener_started {
+        if let Some(dir) = &open_dir {
+            // Another GUI instance may be finishing its startup; retry handoff.
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(80));
+                if crate::shell_integration::forward_open_directory(dir) {
+                    return;
+                }
+            }
+        }
+    }
+    let mut initial_open_dir = open_dir;
+    let mut handoff_rx = Some(handoff_rx);
+    application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         // Command-bar key bindings override the textarea's cursor movement for
         // Up/Down/Esc only while focus is inside the bottom input (its wrapper
@@ -4688,7 +4834,11 @@ pub fn run() {
                 window_background: gpui::WindowBackgroundAppearance::Opaque,
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| GuiApp::new_in(window, cx)),
+            move |window, cx| {
+                let rx = handoff_rx.take();
+                let initial = initial_open_dir.take();
+                cx.new(|cx| GuiApp::new_in(window, cx, rx, initial))
+            },
         )
         .expect("open main window");
         cx.activate(true);

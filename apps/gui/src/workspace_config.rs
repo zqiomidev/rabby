@@ -37,6 +37,10 @@ pub struct GuiSettings {
     pub mono_size: f32,
     pub line_height: f32,
     pub ligatures: bool,
+    /// Normal terminal text weight (100–900, default 400).
+    pub font_weight: u32,
+    /// Bold terminal text weight (100–900, default 700).
+    pub font_weight_bold: u32,
     pub status_bar_fields: Vec<String>,
     /// Highlight rules from `logging.highlights` (docs/08 §5). Parsed once per
     /// global document load; invalid entries are skipped here and reported by
@@ -61,6 +65,8 @@ impl Default for GuiSettings {
             mono_size: 13.0,
             line_height: 1.25,
             ligatures: true,
+            font_weight: 400,
+            font_weight_bold: 700,
             status_bar_fields: Vec::new(),
             highlights: Vec::new(),
             keymap_bindings: Vec::new(),
@@ -163,6 +169,16 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         }
         if let Some(ligatures) = font.get("ligatures").and_then(Value::as_bool) {
             settings.ligatures = ligatures;
+        }
+        if let Some(weight) = font.get("font_weight").and_then(Value::as_u64) {
+            if (100..=900).contains(&weight) {
+                settings.font_weight = weight as u32;
+            }
+        }
+        if let Some(weight) = font.get("font_weight_bold").and_then(Value::as_u64) {
+            if (100..=900).contains(&weight) {
+                settings.font_weight_bold = weight as u32;
+            }
         }
     }
 
@@ -546,6 +562,17 @@ app:
   # locale: zh-CN
   # 主题 Profile id（kind: theme）；内置：graphite-dark / paper-light
   theme: {theme}
+  # 终端字体与外观（可选；以下为默认值）：
+  # font:
+  #   mono: JetBrains Mono
+  #   mono_size: 13
+  #   line_height: 1.25
+  #   ligatures: true
+  #   font_weight: 400
+  #   font_weight_bold: 700
+  # terminal:
+  #   cursor_shape: block
+  #   cursor_blink: true
 
 # ---------------------------------------------------------------------------
 # workspace：GUI 布局持久化（底部命令栏 / 默认终端 / 打开会话）

@@ -143,6 +143,35 @@ impl RightClickMode {
     }
 }
 
+/// Terminal cursor shape preference (`terminal.cursor_shape`); mirrors the
+/// Profile schema values `block | beam | underline`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorShapePref {
+    #[default]
+    Block,
+    Beam,
+    Underline,
+}
+
+impl CursorShapePref {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "block" => Some(Self::Block),
+            "beam" | "bar" => Some(Self::Beam),
+            "underline" => Some(Self::Underline),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Beam => "beam",
+            Self::Underline => "underline",
+        }
+    }
+}
+
 /// GUI-consumed terminal defaults from the global `terminal` section.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalUiSettings {
@@ -150,6 +179,8 @@ pub struct TerminalUiSettings {
     pub right_click: RightClickMode,
     pub paste_on_middle_click: bool,
     pub scroll_on_input: bool,
+    pub cursor_shape: CursorShapePref,
+    pub cursor_blink: bool,
 }
 
 impl Default for TerminalUiSettings {
@@ -159,6 +190,8 @@ impl Default for TerminalUiSettings {
             right_click: RightClickMode::Menu,
             paste_on_middle_click: false,
             scroll_on_input: true,
+            cursor_shape: CursorShapePref::Block,
+            cursor_blink: true,
         }
     }
 }
@@ -324,6 +357,15 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .unwrap_or(false);
         extra.terminal.scroll_on_input = terminal
             .get("scroll_on_input")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        extra.terminal.cursor_shape = terminal
+            .get("cursor_shape")
+            .and_then(Value::as_str)
+            .and_then(CursorShapePref::parse)
+            .unwrap_or_default();
+        extra.terminal.cursor_blink = terminal
+            .get("cursor_blink")
             .and_then(Value::as_bool)
             .unwrap_or(true);
     }
@@ -1308,6 +1350,22 @@ pub fn patch_font_ligatures(yaml: &str, enabled: bool) -> String {
     )
 }
 
+pub fn patch_font_weight(yaml: &str, weight: u32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "font_weight"],
+        PatchValue::Int(i64::from(weight)),
+    )
+}
+
+pub fn patch_font_weight_bold(yaml: &str, weight: u32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "font_weight_bold"],
+        PatchValue::Int(i64::from(weight)),
+    )
+}
+
 pub fn patch_font_line_height(yaml: &str, line_height: f32) -> String {
     patch_yaml_path(
         yaml,
@@ -1362,6 +1420,22 @@ pub fn patch_terminal_right_click(yaml: &str, mode: RightClickMode) -> String {
         yaml,
         &["terminal", "right_click"],
         PatchValue::Str(mode.as_yaml().to_string()),
+    )
+}
+
+pub fn patch_terminal_cursor_shape(yaml: &str, shape: CursorShapePref) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "cursor_shape"],
+        PatchValue::Str(shape.as_yaml().to_string()),
+    )
+}
+
+pub fn patch_terminal_cursor_blink(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "cursor_blink"],
+        PatchValue::Bool(enabled),
     )
 }
 
@@ -2674,6 +2748,43 @@ logging:
         assert!(created.contains("# trailing"), "{created}");
         let parsed: Value = serde_yaml::from_str(&created).unwrap();
         assert_eq!(parsed["plugins"]["wasm"]["timeout_ms"].as_u64(), Some(1200));
+    }
+
+    #[test]
+    fn font_weights_and_terminal_cursor_settings_parse_and_patch() {
+        let yaml = "app:\n  font:\n    font_weight: 500\n    font_weight_bold: 800\nterminal:\n  cursor_shape: beam\n  cursor_blink: false\n";
+        let extra = parse_extra_settings(yaml);
+        assert_eq!(extra.terminal.cursor_shape, CursorShapePref::Beam);
+        assert!(!extra.terminal.cursor_blink);
+        let settings = crate::workspace_config::parse_global_settings(yaml);
+        assert_eq!(settings.font_weight, 500);
+        assert_eq!(settings.font_weight_bold, 800);
+        let defaults = crate::workspace_config::parse_global_settings("app:\n  font: {}\n");
+        assert_eq!(defaults.font_weight, 400);
+        assert_eq!(defaults.font_weight_bold, 700);
+        let out_of_range = crate::workspace_config::parse_global_settings(
+            "app:\n  font:\n    font_weight: 1200\n    font_weight_bold: 0\n",
+        );
+        assert_eq!(out_of_range.font_weight, 400);
+        assert_eq!(out_of_range.font_weight_bold, 700);
+        assert_eq!(CursorShapePref::parse("bar"), Some(CursorShapePref::Beam));
+        assert_eq!(CursorShapePref::parse("underline"), Some(CursorShapePref::Underline));
+        assert_eq!(CursorShapePref::parse("nope"), None);
+
+        let base = "schema_version: 1\nid: global\n# keep comment\n";
+        let patched = patch_font_weight(base, 600);
+        let patched = patch_font_weight_bold(&patched, 800);
+        let patched = patch_terminal_cursor_shape(&patched, CursorShapePref::Underline);
+        let patched = patch_terminal_cursor_blink(&patched, false);
+        assert!(patched.contains("# keep comment"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["app"]["font"]["font_weight"].as_u64(), Some(600));
+        assert_eq!(parsed["app"]["font"]["font_weight_bold"].as_u64(), Some(800));
+        assert_eq!(parsed["terminal"]["cursor_shape"].as_str(), Some("underline"));
+        assert_eq!(parsed["terminal"]["cursor_blink"].as_bool(), Some(false));
+        let extra = parse_extra_settings(&patched);
+        assert_eq!(extra.terminal.cursor_shape, CursorShapePref::Underline);
+        assert!(!extra.terminal.cursor_blink);
     }
 
     #[test]

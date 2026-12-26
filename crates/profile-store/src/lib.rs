@@ -115,6 +115,19 @@ app:
   #   mono_size: 13
   #   line_height: 1.25
   #   ligatures: true
+  #   font_weight: 400         # 正常字体粗细（100–900）
+  #   font_weight_bold: 700    # 粗体字体粗细（100–900）
+
+# ---------------------------------------------------------------------------
+# terminal：全局终端默认（可选；GUI 消费）
+# ---------------------------------------------------------------------------
+# terminal:
+#   copy_on_select: false
+#   right_click: menu
+#   paste_on_middle_click: false
+#   scroll_on_input: true
+#   cursor_shape: block        # block | beam | underline
+#   cursor_blink: true
 
 # ---------------------------------------------------------------------------
 # workspace：GUI 布局持久化（底部命令栏 / 默认终端 / 打开会话）

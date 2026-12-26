@@ -199,6 +199,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::ProfileDelete { .. } => PluginDecision::Denied("profile.delete"),
         Request::ProfileWatch => PluginDecision::Denied("profile.watch"),
         Request::SessionOpen { .. } => PluginDecision::Denied("session.open"),
+        Request::SessionOpenDirectory { .. } => PluginDecision::Denied("session.openDirectory"),
         Request::SessionClose { .. } => PluginDecision::Denied("session.close"),
         Request::SessionFocus { .. } => PluginDecision::Denied("session.focus"),
         Request::SessionResize { .. } => PluginDecision::Denied("session.resize"),
@@ -234,6 +235,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::ProfileDelete { .. } => "profile.delete",
         Request::ProfileWatch => "profile.watch",
         Request::SessionOpen { .. } => "session.open",
+        Request::SessionOpenDirectory { .. } => "session.openDirectory",
         Request::SessionList => "session.list",
         Request::SessionClose { .. } => "session.close",
         Request::SessionFocus { .. } => "session.focus",
@@ -994,18 +996,16 @@ impl CoreState {
                 let response = self.session_open(&profile_id).await;
                 if !background {
                     if let Response::Session(info) = &response {
-                        if let Err(e) = self.supervisor.focus(Some(&info.id)) {
-                            warn!(session = %info.id, error = %e, "failed to focus newly opened session");
-                        } else if previous_focus.as_deref() != Some(info.id.as_str()) {
-                            self.hooks.publish(
-                                "session.focus_changed",
-                                Some(&info.id),
-                                Some(&info.profile_id),
-                                None,
-                                serde_json::json!({"focused": true}),
-                            );
-                        }
+                        self.focus_opened_session(previous_focus.as_deref(), info);
                     }
+                }
+                response
+            }
+            Request::SessionOpenDirectory { directory } => {
+                let previous_focus = self.supervisor.focused_session();
+                let response = self.session_open_directory(&directory).await;
+                if let Response::Session(info) = &response {
+                    self.focus_opened_session(previous_focus.as_deref(), info);
                 }
                 response
             }
@@ -1325,6 +1325,94 @@ impl CoreState {
         }
     }
 
+    /// Focus a newly opened session and publish the focus hook event when the
+    /// focused session actually changed.
+    fn focus_opened_session(
+        &self,
+        previous_focus: Option<&str>,
+        info: &dotterm_protocol::SessionInfo,
+    ) {
+        if let Err(e) = self.supervisor.focus(Some(&info.id)) {
+            warn!(session = %info.id, error = %e, "failed to focus newly opened session");
+        } else if previous_focus != Some(info.id.as_str()) {
+            self.hooks.publish(
+                "session.focus_changed",
+                Some(&info.id),
+                Some(&info.profile_id),
+                None,
+                serde_json::json!({"focused": true}),
+            );
+        }
+    }
+
+    /// Select the local shell profile for Shell integration folder launches:
+    /// use `workspace.default_profile` when it is a local terminal profile;
+    /// otherwise fall back to a detected local PowerShell/CMD (then
+    /// `local-default` / first valid local profile).
+    fn shell_integration_profile(&self) -> Option<(String, dotterm_profile::Profile)> {
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(id) = self
+            .store
+            .resolve("global")
+            .ok()
+            .and_then(|resolved| resolved.profile.workspace)
+            .and_then(|workspace| workspace.default_profile)
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+        {
+            candidates.push(id);
+        }
+        for id in [
+            "auto-shell-powershell",
+            "auto-shell-cmd",
+            "windows-pwsh",
+            "local-default",
+        ] {
+            if !candidates.iter().any(|existing| existing == id) {
+                candidates.push(id.to_string());
+            }
+        }
+        for id in &candidates {
+            if let Ok(resolved) = self.store.resolve(id) {
+                if matches!(resolved.profile.connection, Some(ConnectionConfig::Local { .. })) {
+                    return Some((id.clone(), resolved.profile));
+                }
+            }
+        }
+        for summary in self.store.list_summaries() {
+            if candidates.iter().any(|id| id == &summary.id) {
+                continue;
+            }
+            if let Ok(resolved) = self.store.resolve(&summary.id) {
+                if matches!(resolved.profile.connection, Some(ConnectionConfig::Local { .. })) {
+                    return Some((summary.id, resolved.profile));
+                }
+            }
+        }
+        None
+    }
+
+    /// Shell integration: open a local terminal starting in `directory`.
+    async fn session_open_directory(self: &Arc<Self>, directory: &str) -> Response {
+        let dir = directory.trim();
+        if dir.is_empty() {
+            return error("invalid_argument", "directory must not be empty");
+        }
+        if !std::path::Path::new(dir).is_dir() {
+            return error(
+                "invalid_argument",
+                format!("directory does not exist or is not a directory: {dir}"),
+            );
+        }
+        let Some((profile_id, profile)) = self.shell_integration_profile() else {
+            return error(
+                "profile_not_found",
+                "no local shell profile is available for opening a directory",
+            );
+        };
+        self.open_local_session_with_cwd(&profile_id, &profile, Some(dir))
+    }
+
     /// Build a manual-only reconnect setup (local PTY / WSL): the connect
     /// factory supports `session.reconnect`, while automatic transport retry is
     /// disabled regardless of `runtime.reconnect`.
@@ -1443,7 +1531,16 @@ impl CoreState {
     }
 
     fn open_local_session(self: &Arc<Self>, profile_id: &str, profile: &dotterm_profile::Profile) -> Response {
-        let spec = match PtySpawnSpec::from_profile(profile, 80, 24) {
+        self.open_local_session_with_cwd(profile_id, profile, None)
+    }
+
+    fn open_local_session_with_cwd(
+        self: &Arc<Self>,
+        profile_id: &str,
+        profile: &dotterm_profile::Profile,
+        cwd_override: Option<&str>,
+    ) -> Response {
+        let spec = match PtySpawnSpec::from_profile_with_cwd(profile, 80, 24, cwd_override) {
             Ok(s) => s,
             Err(e) => return rpc_err(e),
         };
@@ -2213,6 +2310,120 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[tokio::test]
+    async fn session_open_directory_falls_back_to_local_shell_and_overrides_cwd() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("folder with space");
+        std::fs::create_dir_all(&target).unwrap();
+        let target_str = target.display().to_string();
+        #[cfg(windows)]
+        let (program, args_yaml) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args_yaml) = ("/bin/sh", "args: []");
+        let global = "schema_version: 1\nid: global\nkind: global\nworkspace:\n  default_profile: ssh-remote\n";
+        let ssh = "schema_version: 1\nid: ssh-remote\nkind: terminal\nname: SSH\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: 2222\n  auth:\n    method: agent\n";
+        let fallback = format!(
+            "schema_version: 1\nid: auto-shell-powershell\nkind: terminal\nname: Local Fallback\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args_yaml}\n  cwd: '{}'\n",
+            base.path().display()
+        );
+        let (_dir, state) = core_state(&[
+            ("global.yaml", global),
+            ("ssh-remote.yaml", ssh),
+            ("auto-shell-powershell.yaml", fallback.as_str()),
+        ]);
+        // Non-local default (SSH) falls back to the local PowerShell/CMD profile.
+        let response = call(
+            &state,
+            Request::SessionOpenDirectory { directory: target_str.clone() },
+        )
+        .await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert_eq!(info.profile_id, "auto-shell-powershell");
+        assert_eq!(info.connection_type, ConnectionType::Local);
+        // The session actually starts in the requested directory (override wins
+        // over the profile's configured cwd).
+        #[cfg(windows)]
+        let cmd = "cd\r";
+        #[cfg(not(windows))]
+        let cmd = "pwd\r";
+        match call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(cmd.as_bytes()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await
+        {
+            Response::Ok => {}
+            other => panic!("unexpected input response: {other:?}"),
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            if let Ok(snap) = state.supervisor.snapshot(&info.id).await {
+                let text = snapshot_text(&snap);
+                if text.contains("folder with space") {
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    panic!("requested cwd never appeared in session output: {text}");
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        // Missing/non-directory paths are rejected with a stable error code.
+        let (code, _) = expect_error(
+            call(
+                &state,
+                Request::SessionOpenDirectory {
+                    directory: base.path().join("missing").display().to_string(),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "invalid_argument");
+        let _ = state.shutdown(Duration::from_millis(50)).await;
+    }
+
+    #[tokio::test]
+    async fn session_open_directory_prefers_local_default_profile() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        #[cfg(windows)]
+        let (program, args_yaml) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args_yaml) = ("/bin/sh", "args: []");
+        let global = "schema_version: 1\nid: global\nkind: global\nworkspace:\n  default_profile: custom-local\n";
+        let local = format!(
+            "schema_version: 1\nid: custom-local\nkind: terminal\nname: Local\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args_yaml}\n  cwd: '{}'\n",
+            base.path().display()
+        );
+        let (_dir, state) = core_state(&[
+            ("global.yaml", global),
+            ("custom-local.yaml", local.as_str()),
+        ]);
+        let response = call(
+            &state,
+            Request::SessionOpenDirectory {
+                directory: target.display().to_string(),
+            },
+        )
+        .await;
+        let info = match response {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert_eq!(info.profile_id, "custom-local");
+        assert_eq!(info.connection_type, ConnectionType::Local);
+        let _ = state.shutdown(Duration::from_millis(50)).await;
     }
 
     #[tokio::test]
