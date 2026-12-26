@@ -141,6 +141,24 @@ mod tests {
     }
 
     #[test]
+    fn ui_feedback_controls_use_uniform_select_width_and_trigger_toggle() {
+        let view = include_str!("gpu_app/settings_view.rs");
+        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        let connections = include_str!("gpu_app/connections_ui.rs");
+        let zh = include_str!("../locales/zh-CN.yaml");
+        let en = include_str!("../locales/en-US.yaml");
+        assert!(widgets.contains("SELECT_CONTROL_WIDTH: f32 = 200.0"));
+        assert!(view.contains(".width(SELECT_CONTROL_WIDTH)"));
+        assert!(view.contains("t(\"settings.plugins.empty\")"));
+        assert!(!view.contains(".children(status),"));
+        assert_eq!(view.matches("render_save_status(").count(), 1);
+        assert!(connections.contains("let on_trigger = anchors.borrow().get(&kind)"));
+        assert!(connections.contains(".mt(px(12.))"));
+        assert!(zh.contains("empty: \"当前暂无已安装的插件\""));
+        assert!(en.contains("empty: \"No plugins installed yet\""));
+    }
+
+    #[test]
     fn gui_chrome_is_de_noised_and_yaml_only() {
         let app = include_str!("gpu_app.rs");
         let topbar = include_str!("gpu_app/topbar.rs");

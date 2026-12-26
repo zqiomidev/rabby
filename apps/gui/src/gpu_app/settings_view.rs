@@ -202,7 +202,7 @@ impl GuiApp {
         );
         let language_row = FormRow::new(t("settings.language.title"))
             .description(t("settings.language.description"))
-            .width(CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(language_select)
             .render(p);
 
@@ -241,7 +241,7 @@ impl GuiApp {
         );
         let density_row = FormRow::new(t("settings.window.density"))
             .description(t("settings.window.density_desc"))
-            .width(CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(density_select)
             .render(p);
 
@@ -257,7 +257,7 @@ impl GuiApp {
         );
         let ui_font_row = FormRow::new(t("settings.window.ui_font"))
             .description(t("settings.window.ui_font_desc"))
-            .width(CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(ui_font_select)
             .errors(ui_font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -274,7 +274,7 @@ impl GuiApp {
         );
         let ui_size_row = FormRow::new(t("settings.window.ui_size"))
             .description(t("settings.window.ui_size_desc"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(ui_size_select)
             .errors(ui_size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -291,7 +291,7 @@ impl GuiApp {
         );
         let ui_scale_row = FormRow::new(t("settings.window.ui_scale"))
             .description(t("settings.window.ui_scale_desc"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(ui_scale_select)
             .render(p);
 
@@ -383,7 +383,7 @@ impl GuiApp {
             cx,
         );
         let font_row = FormRow::new(t("settings.appearance.font"))
-            .width(CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(font_select)
             .errors(font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -398,7 +398,7 @@ impl GuiApp {
             cx,
         );
         let size_row = FormRow::new(t("settings.appearance.font_size"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(size_select)
             .errors(size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -426,7 +426,7 @@ impl GuiApp {
             cx,
         );
         let weight_row = FormRow::new(t("settings.appearance.font_weight"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(weight_select)
             .render(p);
 
@@ -441,7 +441,7 @@ impl GuiApp {
             cx,
         );
         let bold_weight_row = FormRow::new(t("settings.appearance.font_weight_bold"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(bold_weight_select)
             .render(p);
 
@@ -456,7 +456,7 @@ impl GuiApp {
         );
         let line_row = FormRow::new(t("settings.appearance.line_height"))
             .description(t("settings.appearance.line_height_desc"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(SELECT_CONTROL_WIDTH)
             .control(line_select)
             .errors(line_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -569,6 +569,7 @@ impl GuiApp {
             cx,
         );
         let right_click_row = FormRow::new(t("settings.terminal.right_click_label"))
+            .width(SELECT_CONTROL_WIDTH)
             .control(right_click_select)
             .render(p);
 
@@ -1538,7 +1539,7 @@ impl GuiApp {
             )
             .child(folder_button);
 
-        let installed_rows: Vec<AnyElement> = {
+        let mut installed_rows: Vec<AnyElement> = {
             let mut rows: Vec<AnyElement> = Vec::new();
             for plugin in &plugins {
                 let plugin_id = plugin.id.clone();
@@ -1679,6 +1680,21 @@ impl GuiApp {
             }
             rows
         };
+        if installed_rows.is_empty() {
+            installed_rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .py(gpui::rems(14.0 / 13.0))
+                    .text_size(gpui::rems(1.0))
+                    .line_height(gpui::rems(18.0 / 13.0))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.plugins.empty")))
+                    .into_any_element(),
+            );
+        }
         let plugin_rows = div()
             .id("settings-plugins-installed-list")
             .flex()
@@ -1791,11 +1807,6 @@ impl GuiApp {
         let text = self.settings_ui.config_text.clone();
         let valid = crate::settings_config::config_text_is_valid(&text);
         let config_input = self.settings_ui.config_input.clone();
-        let status = render_save_status(
-            p,
-            self.settings_ui.save_status,
-            self.settings_ui.save_error.as_deref(),
-        );
         let diagnostics: Vec<(String, String)> = self
             .settings_ui
             .diagnostics
@@ -1886,17 +1897,10 @@ impl GuiApp {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .gap(gpui::rems(12.0 / 13.0))
                     .w_full()
                     .mt(gpui::rems(12.0 / 13.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_w(gpui::rems(0.0 / 13.0))
-                            .children(status),
-                    )
                     .child(
                         div()
                             .flex()
@@ -1941,7 +1945,7 @@ impl GuiApp {
             .copied();
         let width = anchor
             .map(|bounds| f32::from(bounds.size.width))
-            .unwrap_or(CONTROL_WIDTH)
+            .unwrap_or(SELECT_CONTROL_WIDTH)
             .clamp(160.0, 520.0);
         let width = if dd.kind == SettingsDropdownKind::McpBindIp {
             width.max(230.0)

@@ -1990,15 +1990,37 @@ impl GuiApp {
             .into_any_element(),
         };
 
+        let anchors = self.connections_ui.anchors.clone();
+        let close_left = move |this: &mut GuiApp,
+                               event: &gpui::MouseDownEvent,
+                               _window: &mut gpui::Window,
+                               cx: &mut Context<GuiApp>| {
+            // Clicking the open trigger must let its own click handler toggle
+            // the panel closed; closing on mouse-down here would make the
+            // click immediately reopen the panel ("refresh").
+            let on_trigger = anchors.borrow().get(&kind).is_some_and(|bounds| {
+                let pos = event.position;
+                pos.x >= bounds.origin.x
+                    && pos.x <= bounds.origin.x + bounds.size.width
+                    && pos.y >= bounds.origin.y
+                    && pos.y <= bounds.origin.y + bounds.size.height
+            });
+            if !on_trigger {
+                this.connections_ui.dropdown = None;
+                cx.notify();
+            }
+        };
+        let close_right = |this: &mut GuiApp,
+                           _event: &gpui::MouseDownEvent,
+                           _window: &mut gpui::Window,
+                           cx: &mut Context<GuiApp>| {
+            this.connections_ui.dropdown = None;
+            cx.notify();
+        };
         overlay_backdrop(vw, vh, false)
             .id("connections-ui-dropdown-backdrop")
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                    this.connections_ui.dropdown = None;
-                    cx.notify();
-                }),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(close_left))
+            .on_mouse_down(MouseButton::Right, cx.listener(close_right))
             .child(menu)
             .into_any_element()
     }
@@ -5575,6 +5597,7 @@ impl GuiApp {
             .gap(px(20.))
             .w_full()
             .h(px(34.))
+            .mt(px(12.))
             .mb(px(12.))
             .child(
                 div()

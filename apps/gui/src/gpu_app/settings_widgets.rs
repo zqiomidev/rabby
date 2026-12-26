@@ -34,6 +34,8 @@ pub(super) const CONTROL_WIDTH: f32 = 320.0;
 pub(super) const WIDE_CONTROL_WIDTH: f32 = 400.0;
 /// Compact select width for short numeric/enum values (font size, spacing).
 pub(super) const NUMERIC_CONTROL_WIDTH: f32 = 160.0;
+/// Uniform width for select/dropdown triggers across settings pages.
+pub(super) const SELECT_CONTROL_WIDTH: f32 = 200.0;
 /// Control height shared by inputs, selects and buttons.
 pub(super) const CONTROL_HEIGHT: f32 = 34.0;
 /// Row height of an option inside an anchored dropdown menu.
