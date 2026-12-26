@@ -52,11 +52,11 @@ MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`dotterm-mcp
 dotterm mcp --profile dev-server
 dotterm mcp --profile dev-server --background
 
-# Streamable HTTP：在 global.yaml 配置后随 Core 启动
-# mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: secret://mcp/server/token } } }
+# Streamable HTTP：在 global.yaml 配置后随软件启动
+# mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: "<64 位随机 base64 Token>" } } }
 ```
 
-- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），Core 启动后自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
+- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页可生成 64 位随机 Token、下拉选择监听 IP 并一键复制安装提示词。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
 - `dotterm mcp --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`。
 - **后台/非聚焦模式**：`dotterm --background mcp --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
 - **Core 启动边界（强约束）**：只有 GUI 与普通 CLI 命令可以在发现 Core 未运行时自动拉起 Core；`dotterm mcp` 与嵌入式 HTTP 监听一律不得 spawn Core（内嵌监听本身随 Core 生命周期）。
@@ -74,7 +74,7 @@ dotterm mcp --profile dev-server --background
 要求：
 
 - HTTP 默认只绑定 `127.0.0.1`；试图绑定非 loopback 地址时必须显式配置 `mcp_server.http.allow_non_loopback: true` 且提供合法 Token，否则 Profile 诊断报错且运行期拒绝启动；开启后仍记 warning，要求通过反向代理/TLS。
-- Token 来源为 Profile 的 `mcp_server.http.auth.token_secret`（`secret://` 引用），由 MCP Server / 嵌入式 Core 经 `secrets` 读取 keyring 并在内存中校验；不写日志、不出现在错误消息、响应或状态中。
+- Token 来源为 Profile 的 `mcp_server.http.auth.token_secret`：可为 `secret://` 引用（经 `secrets` 读取 keyring）或随机生成的 64 位 base64 明文 Token（由 GUI 设置页生成，存于 `global.yaml`）；运行时仅在内存中校验，不写日志、不出现在错误消息、响应或状态中。明文 Token 须为高熵 base64（≥43 字符、≥12 种字符），弱口令被拒绝。
 - 校验使用常量时间比较；缺失/非法 Token 返回 HTTP 401。
 - 非 loopback 使用应通过反向代理/TLS；首版不内置 TLS 终结。
 - 请求体大小、并发、超时、每 IP 速率（可选）及 IP/CIDR、Host、Origin 访问限制均可配置且带安全默认（§4.1–§4.2）；超限/拒绝返回结构化错误。
@@ -84,9 +84,9 @@ dotterm mcp --profile dev-server --background
 
 - **stdio**：由 MCP Host 启动本地子进程，视为当前用户信任边界；不要求 Token。
 - **Streamable HTTP**：
-  - 必须配置 `mcp_server.http.auth.token_secret`（例如 `secret://mcp/server/token`）；未配置 Token 时 HTTP 传输不可用（拒绝启动）。
+  - 必须配置 `mcp_server.http.auth.token_secret`：可在 GUI 设置页点击「生成」得到 64 位随机 base64 Token（384 bit CSPRNG，明文写入 `global.yaml`），或使用 `secret://` 引用（如 `secret://mcp/server/token`）；未配置 Token 时 HTTP 传输不可用（拒绝启动）。
   - 客户端请求需携带 `Authorization: Bearer <token>`。
-  - Token 可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新。
+  - 使用 keychain 方式时可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新；GUI 设置页的「复制安装提示词」会把监听地址与 Token 组装成一段可直接发给 AI Agent 的安装说明。
   - 认证失败返回 401 且不泄露 token 是否存在等细节。
   - MCP Server 只能读取该 Token 进行校验，绝不通过任何 MCP Tool 返回 Token 或其它密钥值。
 
@@ -113,8 +113,8 @@ dotterm mcp --profile dev-server --background
 
 ### 4.3 嵌入式监听生命周期与热更新
 
-- **启动**：Core 启动后读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `DOTTERM_NO_MCP_AUTOSTART=1` 强制 `disabled`。
-- **Token 解析**：复用 `dotterm-secrets` 从 keychain 解析 `secret://`；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且 Core 继续正常运行。
+- **启动**：软件启动时读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `DOTTERM_NO_MCP_AUTOSTART=1` 强制 `disabled`。
+- **Token 解析**：明文高熵 Token 直接载入内存；`secret://` 引用复用 `dotterm-secrets` 从 keychain 解析；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且软件继续正常运行。
 - **启动失败**：配置非法（`mcp_http_config_invalid`）、非 loopback 未显式允许（`mcp_http_non_loopback_not_allowed`）、端口占用/绑定失败（`http_bind_failed`）均不崩溃 Core，记录结构化日志与状态 `failed` + `error`（绝不含 Token）。
 - **热更新**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。
 - **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
@@ -301,7 +301,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 | `core_unavailable` | Core 未运行或不可达（MCP Server 不会自行拉起 Core） |
 | `mcp_tool_not_allowed` | 被 `global.mcp_server.permissions` 的 `deny`/白名单/`default: deny` 拒绝或秘密类工具硬禁止 |
 | `mcp_server_disabled` / `mcp_transport_disabled` | 全局配置关闭 MCP Server 或当前传输未启用 |
-| `mcp_http_token_required` / `mcp_http_token_unavailable` | HTTP 缺少 `token_secret` 引用 / keychain 中无法解析 Token（嵌入式状态 `failed`，不崩溃 Core） |
+| `mcp_http_token_required` / `mcp_http_token_unavailable` | HTTP 缺少 `token_secret` / `secret://` 引用在 keychain 中无法解析（嵌入式状态 `failed`，不崩溃软件） |
 | `mcp_http_config_invalid` / `mcp_http_non_loopback_not_allowed` | 安全配置非法（CIDR/Host/Origin/限额越界等） / 非 loopback 绑定未显式 `allow_non_loopback: true` |
 | `http_bind_failed` / `mcp_http_server_error` | 端口占用/绑定失败 / 嵌入式监听异常退出（状态记录，Core 继续运行） |
 | `ipc_timeout` | 单次 Core IPC 请求超过 60s 客户端超时 |
@@ -332,11 +332,11 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
       - stdio
       - streamable-http
     http:
-      auto_start: true        # 默认 false；true 时由 Core 进程内自动监听（需 enabled + streamable-http + token）
+      auto_start: true        # 默认 false；true 时软件启动自动监听（需 enabled + streamable-http + token）
       bind: 127.0.0.1:8787
       allow_non_loopback: false
       auth:
-        token_secret: secret://mcp/server/token
+        token_secret: "<64 位随机 base64 Token>"  # 或 secret://mcp/server/token
       access:
         allow: []             # 空=默认仅 loopback [127.0.0.1/32, ::1/128]
         deny: []              # 永远优先于 allow

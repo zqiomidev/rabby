@@ -20,6 +20,7 @@ gpu = [
 
 [dependencies]
 dotterm-paths = { workspace = true }
+dotterm-profile = { workspace = true }
 dotterm-protocol = { workspace = true }
 dotterm-ipc = { workspace = true }
 interprocess = { workspace = true }
@@ -35,6 +36,7 @@ serde_yaml = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 base64 = "0.21"
+rand.workspace = true
 rust-i18n = { workspace = true }
 sys-locale = { workspace = true }
 
@@ -55,5 +57,4 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [dev-dependencies]
-dotterm-profile = { workspace = true }
 tempfile = { workspace = true }

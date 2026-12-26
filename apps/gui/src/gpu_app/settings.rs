@@ -225,6 +225,7 @@ pub(super) enum SettingsDropdownKind {
     UiFont,
     UiSize,
     UiScale,
+    McpBindIp,
 }
 
 /// Curated monospace families offered by the Appearance font dropdown.
@@ -416,15 +417,13 @@ pub(super) enum SettingsField {
     McpMaxConcurrent,
     McpRequestTimeout,
     McpRateLimit,
-    McpToolsAllow,
-    McpToolsDeny,
     WasmDefaultMemory,
     WasmDefaultFuel,
     WasmDefaultTimeout,
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 24] = [
+    pub const ALL: [SettingsField; 22] = [
         SettingsField::HotkeySearch,
         SettingsField::ColorSearch,
         SettingsField::FontFamily,
@@ -444,8 +443,6 @@ impl SettingsField {
         SettingsField::McpMaxConcurrent,
         SettingsField::McpRequestTimeout,
         SettingsField::McpRateLimit,
-        SettingsField::McpToolsAllow,
-        SettingsField::McpToolsDeny,
         SettingsField::WasmDefaultMemory,
         SettingsField::WasmDefaultFuel,
         SettingsField::WasmDefaultTimeout,
@@ -463,7 +460,7 @@ impl SettingsField {
             Self::UiFont => t("settings.window.ui_font_placeholder"),
             Self::UiSize => literal("13"),
             Self::McpBind => literal(crate::settings_config::DEFAULT_MCP_BIND),
-            Self::McpTokenSecret => literal("secret://mcp/server/token"),
+            Self::McpTokenSecret => literal("secret://mcp/server/token 或自动生成的 Token"),
             Self::McpAccessAllow => literal("127.0.0.1/32, ::1/128"),
             Self::McpAccessDeny => String::new(),
             Self::McpAllowedHosts => literal("127.0.0.1, localhost"),
@@ -473,8 +470,6 @@ impl SettingsField {
             Self::McpMaxConcurrent => literal("32"),
             Self::McpRequestTimeout => literal("120000"),
             Self::McpRateLimit => literal("0"),
-            Self::McpToolsAllow => literal("session_open, session_input"),
-            Self::McpToolsDeny => literal("profile_save"),
             Self::WasmDefaultMemory => literal("16"),
             Self::WasmDefaultFuel => literal("500000000"),
             Self::WasmDefaultTimeout => literal("5000"),
@@ -503,6 +498,8 @@ pub(super) struct SettingsUi {
     pub mcp_dirty: bool,
     pub mcp_tab: McpTab,
     pub mcp_issues: Vec<McpIssue>,
+    /// Whether the MCP bearer token is shown in plaintext (eye toggle).
+    pub mcp_token_revealed: bool,
     pub config_text: String,
     pub config_dirty: bool,
     pub show_config_defaults: bool,
@@ -539,6 +536,7 @@ impl SettingsUi {
             mcp_dirty: false,
             mcp_tab: McpTab::Basic,
             mcp_issues: Vec::new(),
+            mcp_token_revealed: false,
             config_text: String::new(),
             config_dirty: false,
             show_config_defaults: false,
@@ -705,8 +703,6 @@ impl GuiApp {
             (SettingsField::McpMaxConcurrent, form.max_concurrent_requests),
             (SettingsField::McpRequestTimeout, form.request_timeout_ms),
             (SettingsField::McpRateLimit, form.rate_limit_per_minute),
-            (SettingsField::McpToolsAllow, form.tools_allow),
-            (SettingsField::McpToolsDeny, form.tools_deny),
             (
                 SettingsField::WasmDefaultMemory,
                 format_wasm_memory_mib(self.wasm_defaults.max_memory_bytes),
@@ -1267,8 +1263,6 @@ impl GuiApp {
                     SettingsField::McpMaxConcurrent => form.max_concurrent_requests = value,
                     SettingsField::McpRequestTimeout => form.request_timeout_ms = value,
                     SettingsField::McpRateLimit => form.rate_limit_per_minute = value,
-                    SettingsField::McpToolsAllow => form.tools_allow = value,
-                    SettingsField::McpToolsDeny => form.tools_deny = value,
                     _ => {}
                 }
                 self.settings_ui.mcp_dirty = true;
@@ -1389,6 +1383,23 @@ impl GuiApp {
                 .into_iter()
                 .map(|(label, scale)| (label, (scale - self.ui_scale).abs() < 1e-4))
                 .collect(),
+            SettingsDropdownKind::McpBindIp => {
+                let form = self.settings_ui.mcp_form.clone();
+                let bind_host = form
+                    .bind
+                    .trim()
+                    .trim_start_matches('[')
+                    .split(']')
+                    .next()
+                    .unwrap_or("127.0.0.1");
+                let mut options: Vec<(String, bool)> = GuiApp::mcp_bind_ip_presets()
+                    .into_iter()
+                    .map(|(ip, label)| (format!("{ip} · {label}"), ip == bind_host))
+                    .collect();
+                let custom = !options.iter().any(|(_, selected)| *selected);
+                options.push((t("settings.mcp.ip.custom"), custom));
+                options
+            }
         }
     }
 
@@ -1434,17 +1445,22 @@ impl GuiApp {
         cx.notify();
     }
 
-    pub(super) fn confirm_settings_dropdown_highlight(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn confirm_settings_dropdown_highlight(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(open) = self.settings_ui.dropdown else {
             return;
         };
-        self.apply_settings_dropdown_choice(open.kind, open.highlighted, cx);
+        self.apply_settings_dropdown_choice(open.kind, open.highlighted, window, cx);
     }
 
     pub(super) fn apply_settings_dropdown_choice(
         &mut self,
         kind: SettingsDropdownKind,
         index: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.settings_ui.dropdown = None;
@@ -1528,6 +1544,11 @@ impl GuiApp {
             SettingsDropdownKind::UiScale => {
                 if let Some((_, scale)) = ui_scale_choices().get(index).cloned() {
                     self.set_ui_scale(scale, cx);
+                }
+            }
+            SettingsDropdownKind::McpBindIp => {
+                if let Some((ip, _)) = GuiApp::mcp_bind_ip_presets().into_iter().nth(index) {
+                    self.set_mcp_bind_ip(&ip, window, cx);
                 }
             }
         }
@@ -1733,6 +1754,125 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Preset IP addresses offered by the MCP bind dropdown (loopback + detected
+    /// LAN IPv4 + wildcard). The final bind value is always IP:PORT, so the
+    /// user can still enter any custom address in the text box.
+    pub(super) fn mcp_bind_ip_presets() -> Vec<(String, String)> {
+        use std::net::UdpSocket;
+        let mut presets = vec![
+            ("127.0.0.1".to_string(), t("settings.mcp.ip.loopback")),
+            ("::1".to_string(), t("settings.mcp.ip.loopback_v6")),
+        ];
+        // Detect the default outbound LAN IPv4 without sending any packet.
+        if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
+            if socket.connect("8.8.8.8:80").is_ok() {
+                if let Ok(addr) = socket.local_addr() {
+                    let ip = addr.ip().to_string();
+                    if !ip.starts_with("127.") {
+                        presets.push((ip, t("settings.mcp.ip.lan")));
+                    }
+                }
+            }
+        }
+        presets.push(("0.0.0.0".to_string(), t("settings.mcp.ip.all")));
+        presets
+    }
+
+    /// Apply a preset IP from the dropdown while keeping the current port.
+    pub(super) fn set_mcp_bind_ip(
+        &mut self,
+        ip: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let bind = self.settings_ui.mcp_form.bind.clone();
+        let port = bind
+            .rsplit_once(':')
+            .map(|(_, p)| p.to_string())
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| "8787".to_string());
+        let next = if ip.contains(':') {
+            format!("[{ip}]:{port}")
+        } else {
+            format!("{ip}:{port}")
+        };
+        let field = self.settings_ui.inputs.get(&SettingsField::McpBind).cloned();
+        if let Some(entity) = field {
+            entity.update(cx, |state, cx| state.set_value(next.clone(), window, cx));
+        }
+        self.settings_ui.mcp_form.bind = next;
+        self.settings_ui.dropdown = None;
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
+    /// Generate a fresh 384-bit CSPRNG bearer token encoded as 64 base64 chars.
+    pub(super) fn generate_mcp_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use base64::Engine as _;
+        use rand::RngCore;
+        let mut bytes = [0u8; 48];
+        rand::rngs::OsRng.fill_bytes(&mut bytes);
+        let token = base64::engine::general_purpose::STANDARD.encode(bytes);
+        debug_assert_eq!(token.len(), 64);
+        let field = self
+            .settings_ui
+            .inputs
+            .get(&SettingsField::McpTokenSecret)
+            .cloned();
+        if let Some(entity) = field {
+            entity.update(cx, |state, cx| state.set_value(token.clone(), window, cx));
+        }
+        self.settings_ui.mcp_form.token_secret = token;
+        self.settings_ui.mcp_token_revealed = true;
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_mcp_token_reveal(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.mcp_token_revealed = !self.settings_ui.mcp_token_revealed;
+        cx.notify();
+    }
+
+    pub(super) fn set_mcp_tool_group(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(on) = self.settings_ui.mcp_form.tool_groups.get_mut(index) {
+            *on = !*on;
+        }
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
+    /// Build a one-click install prompt (URL + Bearer token) that can be pasted
+    /// straight to an AI Agent to register this MCP Server.
+    pub(super) fn copy_mcp_install_prompt(&mut self, cx: &mut Context<Self>) {
+        let form = self.settings_ui.mcp_form.clone();
+        let token = form.token_secret.trim();
+        if token.is_empty() || token.starts_with("secret://") {
+            self.notice_warning(t("settings.mcp.install_prompt_need_token"), cx);
+            return;
+        }
+        let bind = form.bind.trim();
+        if bind.is_empty() || !bind.contains(':') {
+            self.notice_warning(t("settings.mcp.install_prompt_need_bind"), cx);
+            return;
+        }
+        let url = format!("http://{bind}/mcp");
+        let prompt = t_args(
+            "settings.mcp.install_prompt",
+            &[("url", url), ("token", token.to_string())],
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
+        self.notice_success(t("settings.mcp.install_prompt_copied"), cx);
+    }
+
     pub(super) fn save_mcp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
@@ -1767,6 +1907,7 @@ impl GuiApp {
                 self.settings_ui.save_error = None;
                 self.apply_global_content_locally(&next, cx);
                 self.flush_global_save(cx);
+                self.notice_success(t("settings.mcp.saved_toast"), cx);
             }
             Err(issues) => {
                 self.clear_mcp_diagnostics();

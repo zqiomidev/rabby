@@ -13,6 +13,90 @@ use crate::keymap::{parse_key_combo, ModifierState};
 pub const DEFAULT_MCP_BIND: &str = "127.0.0.1:8787";
 pub const DEFAULT_MCP_HTTP_ALLOW: &[&str] = &["127.0.0.1/32", "::1/128"];
 
+/// Tool permission groups, covering all 16 canonical MCP operations
+/// (`crates/profile/src/operations.rs`). Each group is toggled as a single
+/// switch in the GUI instead of per-tool allow/deny lists.
+///
+/// Order is stable and used as the group index in [`McpForm::tool_groups`].
+pub const MCP_TOOL_GROUPS: &[McpToolGroup] = &[
+    McpToolGroup {
+        id: "session",
+        label_key: "settings.mcp.groups.session",
+        desc_key: "settings.mcp.groups.session_desc",
+        tools: &[
+            "terminal_status",
+            "session_open",
+            "session_list",
+            "session_focus",
+            "session_reconnect",
+            "session_close",
+            "session_resize",
+            "session_snapshot",
+            "session_wait",
+            "session_logging",
+        ],
+    },
+    McpToolGroup {
+        id: "input",
+        label_key: "settings.mcp.groups.input",
+        desc_key: "settings.mcp.groups.input_desc",
+        tools: &["session_input", "command_run"],
+    },
+    McpToolGroup {
+        id: "config_read",
+        label_key: "settings.mcp.groups.config_read",
+        desc_key: "settings.mcp.groups.config_read_desc",
+        tools: &["profile_list", "profile_show", "profile_validate"],
+    },
+    McpToolGroup {
+        id: "config_write",
+        label_key: "settings.mcp.groups.config_write",
+        desc_key: "settings.mcp.groups.config_write_desc",
+        tools: &["profile_save"],
+    },
+];
+
+/// One tool-permission group (switch in the GUI, expanded to tool names in
+/// `mcp_server.permissions.tools.allow` / `deny`).
+#[derive(Debug, Clone, Copy)]
+pub struct McpToolGroup {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub desc_key: &'static str,
+    pub tools: &'static [&'static str],
+}
+
+/// Derive per-group switch states from a parsed `McpSettingsData` permissions
+/// policy. A group is "on" when every tool in the group is allowed by the
+/// effective policy; this mirrors `PermissionPolicy::check` precedence
+/// (deny > non-empty allow whitelist > default).
+pub fn mcp_group_states(data: &McpSettingsData) -> Vec<bool> {
+    let allow = &data.permissions.tools_allow;
+    let deny = &data.permissions.tools_deny;
+    let allow_active = allow.iter().any(|e| !e.trim().is_empty());
+    MCP_TOOL_GROUPS
+        .iter()
+        .map(|group| {
+            group.tools.iter().all(|tool| {
+                let matches = |list: &[String]| {
+                    list.iter().any(|entry| {
+                        dotterm_profile::find_operation(entry)
+                            .is_some_and(|op| op.tool == *tool)
+                    })
+                };
+                if matches(deny) {
+                    return false;
+                }
+                if allow_active {
+                    matches(allow)
+                } else {
+                    !data.permissions.default_deny
+                }
+            })
+        })
+        .collect()
+}
+
 pub const DEFAULT_MCP_MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
 pub const MIN_MCP_MAX_BODY_BYTES: u64 = 1024;
 pub const MAX_MCP_MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
@@ -567,9 +651,8 @@ pub struct McpForm {
     pub max_concurrent_requests: String,
     pub request_timeout_ms: String,
     pub rate_limit_per_minute: String,
-    pub permissions_default_deny: bool,
-    pub tools_allow: String,
-    pub tools_deny: String,
+    /// One switch per entry in `MCP_TOOL_GROUPS`.
+    pub tool_groups: Vec<bool>,
 }
 
 impl Default for McpForm {
@@ -597,9 +680,7 @@ impl McpForm {
             max_concurrent_requests: data.limits.max_concurrent_requests.to_string(),
             request_timeout_ms: data.limits.request_timeout_ms.to_string(),
             rate_limit_per_minute: data.limits.rate_limit_per_minute.to_string(),
-            permissions_default_deny: data.permissions.default_deny,
-            tools_allow: list_to_text(&data.permissions.tools_allow),
-            tools_deny: list_to_text(&data.permissions.tools_deny),
+            tool_groups: mcp_group_states(data),
         }
     }
 }
@@ -658,6 +739,14 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
         &mut issues,
     );
     let token = form.token_secret.trim();
+    // Group switches replace the per-tool allow/deny text boxes. Default allow,
+    // and deny exactly the tools belonging to disabled groups.
+    let disabled_tools: Vec<String> = MCP_TOOL_GROUPS
+        .iter()
+        .zip(form.tool_groups.iter())
+        .filter(|(_, on)| !**on)
+        .flat_map(|(group, _)| group.tools.iter().map(|s| (*s).to_string()))
+        .collect();
     let data = McpSettingsData {
         enabled: form.enabled,
         stdio: form.stdio,
@@ -680,9 +769,9 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
             rate_limit_per_minute,
         },
         permissions: McpPermissionsData {
-            default_deny: form.permissions_default_deny,
-            tools_allow: text_to_list(&form.tools_allow),
-            tools_deny: text_to_list(&form.tools_deny),
+            default_deny: false,
+            tools_allow: Vec::new(),
+            tools_deny: disabled_tools,
         },
     };
     issues.extend(validate_mcp_data(&data));
@@ -704,7 +793,7 @@ pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
         issues.push(issue("bind", "invalid_bind", data.bind.clone()));
     }
     if let Some(token) = data.token_secret.as_deref() {
-        if !is_valid_secret_ref(token) {
+        if !dotterm_profile::is_valid_mcp_token(token) {
             // Never echo the offending value: it may be a pasted plaintext
             // token and must not leak into UI errors/logs.
             issues.push(issue("token_secret", "invalid_secret_ref", String::new()));
@@ -713,7 +802,7 @@ pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
     let token_valid = data
         .token_secret
         .as_deref()
-        .is_some_and(is_valid_secret_ref);
+        .is_some_and(dotterm_profile::is_valid_mcp_token);
     if data.streamable_http && !token_valid {
         issues.push(issue("token_secret", "http_token_required", String::new()));
     }
@@ -2431,6 +2520,8 @@ mcp_server:
         let form = McpForm::from_data(&data);
         let parsed = parse_mcp_form(&form).expect("valid form");
         assert_eq!(parsed, data);
+        assert_eq!(form.tool_groups.len(), MCP_TOOL_GROUPS.len());
+        assert!(form.tool_groups.iter().all(|on| *on));
 
         // Missing token for HTTP transport.
         let mut bad = McpForm::default();
@@ -2439,16 +2530,21 @@ mcp_server:
         let issues = parse_mcp_form(&bad).unwrap_err();
         assert!(issues.iter().any(|i| i.code == "http_token_required"), "{issues:?}");
 
-        // Plaintext token is rejected (never stored).
-        let mut plaintext = McpForm::default();
-        plaintext.streamable_http = true;
-        plaintext.token_secret = "hunter2".into();
-        let issues = parse_mcp_form(&plaintext).unwrap_err();
+        // Weak plaintext token is still rejected; generated high-entropy token works.
+        let mut weak = McpForm::default();
+        weak.streamable_http = true;
+        weak.token_secret = "hunter2".into();
+        let issues = parse_mcp_form(&weak).unwrap_err();
         assert!(issues.iter().any(|i| i.code == "invalid_secret_ref"), "{issues:?}");
         assert!(
             issues.iter().all(|i| !i.detail.contains("hunter2")),
             "plaintext token must never be echoed in validation errors: {issues:?}"
         );
+        let mut generated = McpForm::default();
+        generated.streamable_http = true;
+        generated.token_secret =
+            "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2".into();
+        assert!(parse_mcp_form(&generated).is_ok());
 
         // No transport selected.
         let mut none = McpForm::default();
@@ -2496,6 +2592,22 @@ mcp_server:
         public.streamable_http = true;
         public.token_secret = "secret://mcp/server/token".into();
         assert!(parse_mcp_form(&public).is_ok());
+
+        // Tool groups: disabling a group denies exactly that group's tools.
+        let mut grouped = McpForm::default();
+        grouped.tool_groups[1] = false; // input / command group
+        let parsed = parse_mcp_form(&grouped).expect("valid form");
+        assert!(!parsed.permissions.default_deny);
+        assert!(parsed.permissions.tools_allow.is_empty());
+        assert_eq!(parsed.permissions.tools_deny, vec!["session_input", "command_run"]);
+        let round_trip = McpForm::from_data(&parsed);
+        assert_eq!(round_trip.tool_groups, grouped.tool_groups);
+        assert_eq!(MCP_TOOL_GROUPS.len(), 4);
+        let all_tools: Vec<&str> = MCP_TOOL_GROUPS
+            .iter()
+            .flat_map(|g| g.tools.iter().copied())
+            .collect();
+        assert_eq!(all_tools.len(), 16);
     }
 
     #[test]

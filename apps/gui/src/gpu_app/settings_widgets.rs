@@ -591,8 +591,8 @@ impl GuiApp {
                 })
                 .cursor_pointer()
                 .hover(|style| style.bg(p.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.apply_settings_dropdown_choice(kind, idx, cx);
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.apply_settings_dropdown_choice(kind, idx, window, cx);
                 }))
                 .child(if selected {
                     icon("check", 13.0, p.accent).into_any_element()

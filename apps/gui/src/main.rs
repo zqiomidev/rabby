@@ -980,8 +980,8 @@ mod tests {
         assert!(config.contains("pub fn parse_mcp_settings"));
         assert!(config.contains("pub fn format_hotkey_combo"));
 
-        // MCP form covers the documented mcp_server fields and only writes a
-        // secret:// reference (never a plaintext token).
+        // MCP form covers the documented mcp_server fields; token supports a
+        // generated 64-char base64 plaintext value or a secret:// reference.
         for field in [
             "enabled",
             "transports",
@@ -1003,6 +1003,20 @@ mod tests {
         }
         assert!(settings_view.contains("settings.mcp.token_secret"));
         assert!(settings_view.contains("render_connections_page"));
+        // MCP page: 2 compact sections, unified control width, bind IP dropdown,
+        // generated/eye-revealed token, grouped tool switches, install prompt.
+        assert!(settings_view.contains("mcp_form_row"));
+        assert!(settings_view.contains("settings-mcp-bind-ip"));
+        assert!(settings_view.contains("settings-mcp-token-eye"));
+        assert!(settings_view.contains("settings-mcp-token-generate"));
+        assert!(settings_view.contains("settings-mcp-install-prompt"));
+        assert!(settings_view.contains("MCP_TOOL_GROUPS"));
+        assert!(settings.contains("generate_mcp_token"));
+        assert!(settings.contains("copy_mcp_install_prompt"));
+        assert!(settings.contains("set_mcp_bind_ip"));
+        assert!(settings.contains("set_mcp_tool_group"));
+        assert!(config.contains("MCP_TOOL_GROUPS"));
+        assert!(config.contains("fn mcp_group_states"));
 
         // MCP page: 5-tab Tabby strip with inline field errors, aligned form
         // rows and right-aligned save/reset; drafts survive tab switches.
@@ -1032,7 +1046,7 @@ mod tests {
         let en_locale = include_str!("../locales/en-US.yaml");
         for key in [
             "listen_auth:",
-            "tools_allow_desc:",
+            "saved_toast:",
             "folder:",
             "memory:",
             "fuel:",

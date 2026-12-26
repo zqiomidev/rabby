@@ -737,10 +737,10 @@ Profile 可以覆盖全局外观：
 
 | 字段 | 类型 | 默认值 | 校验与诊断 | 热更新行为 | 安全语义 |
 | --- | --- | --- | --- | --- | --- |
-| `http.auto_start` | bool | `false` | 为 true 时必须 `mcp_server.enabled: true`、`transports` 含 `streamable-http`、`token_secret` 为合法 `secret://` 引用，否则 error：`mcp_autostart_requires_enabled` / `mcp_autostart_requires_http_transport` / `mcp_autostart_requires_token` | global 变化后 Core 启动/停止监听，无需重启；`--no-mcp-autostart`/`DOTTERM_NO_MCP_AUTOSTART` 可临时禁用 | 仅 embedded Core 行为；外部 `mcp-server` 进程不受影响 |
+| `http.auto_start` | bool | `false` | 为 true 时必须 `mcp_server.enabled: true`、`transports` 含 `streamable-http`、`token_secret` 为合法 Token（引用或明文），否则 error：`mcp_autostart_requires_enabled` / `mcp_autostart_requires_http_transport` / `mcp_autostart_requires_token` | global 变化后即时启动/停止监听，无需重启；`--no-mcp-autostart`/`DOTTERM_NO_MCP_AUTOSTART` 可临时禁用 | 仅 embedded Core 行为；外部 `mcp-server` 进程不受影响 |
 | `http.bind` | string | `127.0.0.1:8787` | `IP:PORT`，端口 1–65535，否则 `mcp_bind_invalid`；非 loopback 见下 | 改变触发停旧监听 + 重绑新端口 | 默认只绑定 loopback |
 | `http.allow_non_loopback` | bool | `false` | 非 loopback bind 需与合法 token 同时满足，否则 `mcp_bind_non_loopback`（error）；满足时为 warning（TLS/反向代理提示） | 改变触发重新校验/启停 | 显式风险确认 |
-| `http.auth.token_secret` | `secret://` | 无 | 必须 `secret://<ns>/<id>/<field>`，否则 `mcp_token_secret`；HTTP 传输必须存在，否则 `mcp_http_token_required`（auto_start 另报 `mcp_autostart_requires_token`） | 改变触发重新解析 keychain Token 并重建监听 | Bearer Token；常量时间比较；不写日志/错误/响应/状态；运行期解析失败 `mcp_http_token_unavailable` 跳过监听且不崩溃 |
+| `http.auth.token_secret` | 字符串 | 无 | 合法 `secret://<ns>/<id>/<field>` 引用或随机生成的 64 位高熵 base64 Token（≥43 字符、≥12 种字符），否则 `mcp_token_secret`；HTTP 传输必须存在，否则 `mcp_http_token_required`（auto_start 另报 `mcp_autostart_requires_token`） | 改变触发重新解析 Token（`secret://` 读 keychain，明文直接用）并重建监听 | Bearer Token；常量时间比较；不写日志/错误/响应/状态；运行期 `secret://` 解析失败 `mcp_http_token_unavailable` 跳过监听且不崩溃 |
 | `http.access.allow` | list | 空=默认 loopback `[127.0.0.1/32, ::1/128]` | 每项单 IP 或 IPv4/IPv6 CIDR，否则 `mcp_access_rule_invalid`（带行列 pointer） | 改变触发重建监听并刷新规则 | 仅允许列表内 TCP 对端；IPv4-mapped IPv6 归一化匹配 |
 | `http.access.deny` | list | 空 | 同上 | 同上 | 永远优先于 allow |
 | `http.access.allowed_hosts` | list | 空=按 bind 推导（bind IP + loopback 时 `localhost`） | 条目为 `host` / `host:port` / `[v6]` / `[v6]:port`，否则 `mcp_access_rule_invalid` | 同上 | 校验 `Host` 头防 DNS rebinding；带端口条目要求端口一致，不带端口匹配任意端口 |

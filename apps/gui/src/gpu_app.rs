@@ -1079,7 +1079,7 @@ impl GuiApp {
                         return;
                     }
                     "enter" if !mods.ctrl && !mods.alt && !mods.shift => {
-                        self.confirm_settings_dropdown_highlight(cx);
+                        self.confirm_settings_dropdown_highlight(window, cx);
                         cx.stop_propagation();
                         return;
                     }
