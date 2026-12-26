@@ -2980,6 +2980,7 @@ impl GuiApp {
     fn apply_delta_inner(&mut self, delta: &TerminalDelta) -> DeltaOutcome {
         let mut need_snapshot = false;
         let mut applied = false;
+        let scroll_on_output = self.terminal_ui.scroll_on_output;
         if let Some(session) = self.sessions.get_mut(&delta.session_id) {
             if session.has_snapshot {
                 if delta.seq <= session.grid.seq() {
@@ -2989,6 +2990,9 @@ impl GuiApp {
                 } else if session.grid.apply_delta(delta).is_err() {
                     need_snapshot = true;
                 } else {
+                    if scroll_on_output {
+                        session.grid.scroll_to_bottom();
+                    }
                     applied = true;
                 }
             }

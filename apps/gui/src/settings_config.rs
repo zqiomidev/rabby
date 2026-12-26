@@ -551,6 +551,7 @@ pub struct TerminalUiSettings {
     pub right_click: RightClickMode,
     pub paste_on_middle_click: bool,
     pub scroll_on_input: bool,
+    pub scroll_on_output: bool,
     pub cursor_shape: CursorShapePref,
     pub cursor_blink: bool,
 }
@@ -562,6 +563,7 @@ impl Default for TerminalUiSettings {
             right_click: RightClickMode::Menu,
             paste_on_middle_click: false,
             scroll_on_input: true,
+            scroll_on_output: true,
             cursor_shape: CursorShapePref::Block,
             cursor_blink: true,
         }
@@ -729,6 +731,10 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .unwrap_or(false);
         extra.terminal.scroll_on_input = terminal
             .get("scroll_on_input")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        extra.terminal.scroll_on_output = terminal
+            .get("scroll_on_output")
             .and_then(Value::as_bool)
             .unwrap_or(true);
         extra.terminal.cursor_shape = terminal
@@ -1906,6 +1912,14 @@ pub fn patch_terminal_scroll_on_input(yaml: &str, enabled: bool) -> String {
     )
 }
 
+pub fn patch_terminal_scroll_on_output(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "scroll_on_output"],
+        PatchValue::Bool(enabled),
+    )
+}
+
 /// Patch one global default WASM sandbox limit (`plugins.wasm.*`) while
 /// preserving comments and all other plugin entries.
 pub fn patch_wasm_default_timeout_ms(yaml: &str, timeout_ms: u64) -> String {
@@ -2691,6 +2705,7 @@ logging:
         assert!(!extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Menu);
         assert!(extra.terminal.scroll_on_input);
+        assert!(extra.terminal.scroll_on_output);
 
         let rich = r#"
 app:
@@ -2704,6 +2719,7 @@ terminal:
   right_click: clipboard
   paste_on_middle_click: true
   scroll_on_input: false
+  scroll_on_output: false
 "#;
         let extra = parse_extra_settings(rich);
         assert_eq!(extra.theme_light.as_deref(), Some("paper-light"));
@@ -2714,6 +2730,7 @@ terminal:
         assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
         assert!(extra.terminal.paste_on_middle_click);
         assert!(!extra.terminal.scroll_on_input);
+        assert!(!extra.terminal.scroll_on_output);
 
         assert_eq!(parse_extra_settings(": not yaml : ["), ExtraSettings::default());
         // Unknown/invalid values fall back to defaults.
@@ -2816,6 +2833,7 @@ terminal:
         yaml = patch_terminal_right_click(&yaml, RightClickMode::Clipboard);
         yaml = patch_terminal_paste_on_middle_click(&yaml, true);
         yaml = patch_terminal_scroll_on_input(&yaml, false);
+        yaml = patch_terminal_scroll_on_output(&yaml, false);
         let parsed: Value = serde_yaml::from_str(&yaml).unwrap();
         assert_eq!(parsed["app"]["theme_light"].as_str(), Some("paper-light"));
         assert_eq!(parsed["app"]["theme_mode"].as_str(), Some("auto"));
@@ -2832,6 +2850,7 @@ terminal:
         assert_eq!(parsed["terminal"]["right_click"].as_str(), Some("clipboard"));
         assert_eq!(parsed["terminal"]["paste_on_middle_click"].as_bool(), Some(true));
         assert_eq!(parsed["terminal"]["scroll_on_input"].as_bool(), Some(false));
+        assert_eq!(parsed["terminal"]["scroll_on_output"].as_bool(), Some(false));
         assert_eq!(parse_extra_settings(&yaml).theme_mode, ThemeModePref::Auto);
         assert!(yaml.contains("# header doc"));
         assert!(yaml.contains("# logging comment"));

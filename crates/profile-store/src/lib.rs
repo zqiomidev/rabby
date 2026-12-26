@@ -126,6 +126,7 @@ app:
 #   right_click: menu
 #   paste_on_middle_click: false
 #   scroll_on_input: true
+#   scroll_on_output: true
 #   cursor_shape: block        # block | beam | underline
 #   cursor_blink: true
 

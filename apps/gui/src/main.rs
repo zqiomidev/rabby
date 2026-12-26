@@ -1300,6 +1300,8 @@ mod tests {
         assert!(app.contains("RightClickMode::Paste"));
         assert!(app.contains("copy_selection_silent"));
         assert!(app.contains("terminal_ui.scroll_on_input"));
+        assert!(app.contains("terminal_ui.scroll_on_output"));
+        assert!(app.contains("if scroll_on_output {"));
         assert!(app.contains("theme_mode"));
         assert!(app.contains("theme_light"));
         assert!(app.contains("density.terminal_padding"));
@@ -1389,12 +1391,14 @@ mod tests {
                 "terminal/controls",
                 &[
                     "\"settings-terminal-scroll-on-input\"",
+                    "\"settings-terminal-scroll-on-output\"",
                     "\"settings-terminal-right-click\"",
                     "\"settings-terminal-middle-paste\"",
                     "\"settings-terminal-copy-on-select\"",
                     "SettingsDropdownKind::RightClick",
                     "set_terminal_right_click",
                     "set_terminal_scroll_on_input",
+                    "set_terminal_scroll_on_output",
                     "set_terminal_paste_on_middle_click",
                     "set_terminal_copy_on_select",
                 ],

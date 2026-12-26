@@ -438,6 +438,8 @@ settings:
       clipboard: "Clipboard"
     scroll_on_input: "Scroll on input"
     scroll_on_input_desc: "Scroll the terminal to the bottom on user input"
+    scroll_on_output: "Scroll on output"
+    scroll_on_output_desc: "Scroll to the bottom on new output; turn off to keep your place while reading history"
     right_click_label: "Right click"
     right_click:
       off: "Off"

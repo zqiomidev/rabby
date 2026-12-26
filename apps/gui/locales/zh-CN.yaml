@@ -438,6 +438,8 @@ settings:
       clipboard: "剪贴板"
     scroll_on_input: "输入时滚动"
     scroll_on_input_desc: "在用户输入时，将终端滚动至底部"
+    scroll_on_output: "有输出时滚动"
+    scroll_on_output_desc: "有新输出时自动滚动到底部；关闭后查看历史日志时保持当前位置"
     right_click_label: "右键点击"
     right_click:
       off: "关闭"

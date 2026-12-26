@@ -673,6 +673,8 @@ app:
   #   font_weight: 400
   #   font_weight_bold: 700
   # terminal:
+  #   scroll_on_input: true
+  #   scroll_on_output: true
   #   cursor_shape: block
   #   cursor_blink: true
 

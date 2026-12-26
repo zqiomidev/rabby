@@ -381,6 +381,9 @@ pub struct TerminalConfig {
     /// Scroll the terminal to the bottom on user input (GUI; default true).
     #[serde(default = "default_true")]
     pub scroll_on_input: bool,
+    /// Scroll the terminal to the bottom when new output arrives (GUI; default true).
+    #[serde(default = "default_true")]
+    pub scroll_on_output: bool,
 }
 
 /// Terminal right-click behaviour (`docs/03-profile-spec.md` §5; GUI settings UI).
@@ -422,6 +425,7 @@ impl Default for TerminalConfig {
             right_click: TerminalRightClick::Menu,
             paste_on_middle_click: false,
             scroll_on_input: true,
+            scroll_on_output: true,
         }
     }
 }
@@ -1824,18 +1828,21 @@ mod tests {
         assert_eq!(default_terminal.right_click, TerminalRightClick::Menu);
         assert!(!default_terminal.paste_on_middle_click);
         assert!(default_terminal.scroll_on_input);
+        assert!(default_terminal.scroll_on_output);
 
         let terminal: TerminalConfig = serde_json::from_value(serde_json::json!({
             "copy_on_select": true,
             "right_click": "clipboard",
             "paste_on_middle_click": true,
-            "scroll_on_input": false
+            "scroll_on_input": false,
+            "scroll_on_output": false
         }))
         .unwrap();
         assert!(terminal.copy_on_select);
         assert_eq!(terminal.right_click, TerminalRightClick::Clipboard);
         assert!(terminal.paste_on_middle_click);
         assert!(!terminal.scroll_on_input);
+        assert!(!terminal.scroll_on_output);
         assert!(serde_json::from_value::<TerminalRightClick>(serde_json::json!("nope")).is_err());
 
         // `app.theme_mode` / `app.theme_light` are optional and typed.

@@ -201,6 +201,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     right_click: menu            # off | menu（默认）| paste | clipboard（设置 → 终端 / 鼠标）
     paste_on_middle_click: false # 中间键粘贴
     scroll_on_input: true        # 输入时滚动到底部
+    scroll_on_output: true       # 有输出时滚动到底部（关闭后查看历史保持位置）
     cursor_shape: block          # block | beam | underline（设置 → 外观 / 字体）
     cursor_blink: true           # 光标闪烁（设置 → 外观 / 字体）
 
@@ -333,7 +334,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.density`：界面密度 `compact`（默认）| `cozy` | `comfortable`；影响设置页间距、导航项高度与终端默认内边距（`compact` 保持历史 12px 默认）。`app.reduce_motion`：减少动效偏好（设置页“开启动画效果”为其反向）。
 
-`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`），缺省值与旧行为一致（`right_click: menu`、`scroll_on_input: true`）。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
+`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值与旧行为一致（`right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`）。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
 `app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。保留字段兼容；当前设置 → 配置文件页仅提供「保存并应用」与「显示配置文件所在文件夹」，不再提供选择器/齿轮右键外部编辑入口。
 
@@ -608,6 +609,7 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 | `right_click` | menu | 终端右键行为：`off` / `menu` / `paste` / `clipboard`（无选区粘贴，否则复制）；`kind: global` 段由 GUI 消费 |
 | `paste_on_middle_click` | false | 中间键点击粘贴；`kind: global` 段由 GUI 消费 |
 | `scroll_on_input` | true | 用户输入时自动滚动到底部；`kind: global` 段由 GUI 消费 |
+| `scroll_on_output` | true | 有新输出时自动滚动到底部；关闭后在查看历史日志时保持当前位置（`kind: global` 段由 GUI 消费） |
 
 ## 8. `appearance`
 

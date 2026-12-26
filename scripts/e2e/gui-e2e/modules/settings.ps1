@@ -269,6 +269,16 @@ function Invoke-GuiE2ESettings {
     if ($c -match "scroll_on_input:\s*true") { $c } else { $null }
   }
   Check ($null -ne $scrollOn) "terminal scroll-on-input toggle restored true"
+  $scrollOutputOff = Click-Until -Point $tm.ScrollOnOutput -Attempts 3 -TimeoutMs 3500 -What "scroll_on_output off" -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match "scroll_on_output:s*false") { $c } else { $null }
+  }
+  Check ($null -ne $scrollOutputOff) "terminal scroll-on-output toggle saved terminal.scroll_on_output: false"
+  $scrollOutputOn = Click-Until -Point $tm.ScrollOnOutput -Attempts 3 -TimeoutMs 3500 -What "scroll_on_output on" -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match "scroll_on_output:s*true") { $c } else { $null }
+  }
+  Check ($null -ne $scrollOutputOn) "terminal scroll-on-output toggle restored true"
   $midOn = Click-Until -Point $tm.PasteMiddle -Attempts 3 -TimeoutMs 3500 -What "middle paste on" -Cond {
     $c = Get-E2ESettingsGlobalContent
     if ($c -match "paste_on_middle_click:\s*true") { $c } else { $null }

@@ -1251,9 +1251,10 @@ function Get-UiLayout {
   }
   $settingsTerminal = @{
     ScrollOnInput = @{ X = $settingsToggleX; Y = 186 }
-    RightClick = @{ X = $settingsControlX; Y = 293 }
-    PasteMiddle = @{ X = $settingsToggleX; Y = 342 }
-    CopyOnSelect = @{ X = $settingsToggleX; Y = 444 }
+    ScrollOnOutput = @{ X = $settingsToggleX; Y = 242 }
+    RightClick = @{ X = $settingsControlX; Y = 349 }
+    PasteMiddle = @{ X = $settingsToggleX; Y = 399 }
+    CopyOnSelect = @{ X = $settingsToggleX; Y = 503 }
   }
   # Color scheme tab inside Appearance (no duplicate page title; shifted down
   # by the outer Appearance TabStrip).

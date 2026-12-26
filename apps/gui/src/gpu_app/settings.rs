@@ -31,7 +31,8 @@ use crate::settings_config::{
     patch_font_weight, patch_font_weight_bold, patch_keymap_bindings, patch_mcp_settings,
     patch_plugin_enabled, patch_terminal_copy_on_select, patch_terminal_cursor_blink,
     patch_terminal_cursor_shape, patch_terminal_paste_on_middle_click,
-    patch_terminal_right_click, patch_terminal_scroll_on_input, patch_wasm_default_max_fuel,
+    patch_terminal_right_click, patch_terminal_scroll_on_input, patch_terminal_scroll_on_output,
+    patch_wasm_default_max_fuel,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
     patch_workspace_restore_layout, remove_binding, strip_yaml_comments, text_to_list, CursorShapePref,
     ExtraSettings, McpForm, McpIssue, RightClickMode, ThemeModePref, UiDensity,
@@ -1714,6 +1715,12 @@ impl GuiApp {
     pub(super) fn set_terminal_scroll_on_input(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.settings_apply_patch(cx, true, move |yaml| {
             patch_terminal_scroll_on_input(yaml, enabled)
+        });
+    }
+
+    pub(super) fn set_terminal_scroll_on_output(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_scroll_on_output(yaml, enabled)
         });
     }
 

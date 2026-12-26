@@ -558,6 +558,19 @@ impl GuiApp {
             .control(scroll_toggle)
             .render(p);
 
+        let scroll_output = self.terminal_ui.scroll_on_output;
+        let scroll_output_toggle = toggle_switch(
+            "settings-terminal-scroll-on-output",
+            p,
+            scroll_output,
+            cx,
+            move |this, cx| this.set_terminal_scroll_on_output(!scroll_output, cx),
+        );
+        let scroll_output_row = FormRow::new(t("settings.terminal.scroll_on_output"))
+            .description(t("settings.terminal.scroll_on_output_desc"))
+            .control(scroll_output_toggle)
+            .render(p);
+
         let right_click = self.terminal_ui.right_click;
         let right_click_label = match right_click {
             RightClickMode::Off => t("settings.terminal.right_click.off"),
@@ -614,6 +627,7 @@ impl GuiApp {
             .child(page_title(&t("settings.nav.terminal"), p))
             .child(section_title(&t("settings.terminal.group.keyboard"), p))
             .child(scroll_row)
+            .child(scroll_output_row)
             .child(section_title(&t("settings.terminal.group.mouse"), p))
             .child(right_click_row)
             .child(middle_row)
