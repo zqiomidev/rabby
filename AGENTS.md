@@ -1,15 +1,15 @@
 # AGENTS.md — Dotterm 仓库协作规范
 
-本文件面向在此仓库工作的所有 AI Agent 与协作者。动手前先读本文件与 [docs/PROGRESS.md](docs/PROGRESS.md)（唯一进度与待办真相源；历史变更见 [CHANGELOG.md](CHANGELOG.md)）；设计细节以 `docs/00`–`docs/15` 为准。
+本文件面向在此仓库工作的所有 AI Agent 与协作者。动手前先读本文件与 [docs/PROGRESS.md](docs/PROGRESS.md)（唯一进度与待办真相源；历史变更见 [CHANGELOG.md](CHANGELOG.md)）；设计细节以 [docs/00-document-matrix.md](docs/00-document-matrix.md) 列出的现行文档为准。
 
 ## 1. 项目定位（必须遵守）
 
 - 产品名 **Dotterm**（`Cargo.toml`、crate、二进制、默认路径、keyring 服务名均已是 dotterm；不做旧名兼容/别名）。
-- 以配置文件为唯一控制面：**Profile 只支持 YAML 单格式，不支持 TOML**（`docs/04` §17）。
-- **Core daemon 是唯一事实来源**；GUI / CLI / MCP Server 是薄客户端；不直接读写终端模型/PTY/SSH 连接。
-- **MCP 身份是 MCP Server**（`docs/08-mcp-server.md`）：本产品对外暴露终端控制 Tools 供外部 Agent 调用；**不做 MCP Client**，不连接第三方 MCP Server，不做 MCP 管理面板。
-- 所有客户端输入统一走 Core 的 `session.input` / `command.run`；`source` 由适配器固定（`gui`/`cli`/`mcp`），不可由调用方伪造。
-- 秘密（keychain 值、SSH 密码/passphrase、MCP HTTP Token 等）永远不进入日志、错误、MCP 响应；MCP 密钥读取是硬禁止，不可被权限配置覆盖。
+- 以配置文件为唯一控制面：**YAML 单格式，不支持 TOML**（`docs/04-profile-spec.md`）；用户界面统一称「配置 / 配置和连接 / 配置文件」，协议/内部数据结构沿用 `Profile` 命名。
+- **Core daemon 是唯一事实来源**；GUI / CLI / MCP Server 是薄客户端；不直接读写终端模型/PTY/SSH 连接或用户配置文件（经 Core）。
+- **MCP 身份是 MCP Server**（`docs/08-mcp-server.md`）：本产品对外暴露终端控制 Tools 供外部 Agent 调用；**不做 MCP Client**，不连接第三方 MCP Server，不做 MCP 管理面板。可选的嵌入式 Streamable HTTP 安全配置见 docs/08 §4。
+- 所有客户端输入统一走 Core 的 `session.input` / `command.run`；`source` 由适配器固定（`gui`/`cli`/`mcp`/`sdk`/`plugin`），不可由调用方伪造。**插件身份（plugin_id + target）与 source 分离**：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，只有外部进程插件使用 `source=plugin`（详见 docs/15）。
+- 秘密（keychain 值、SSH 密码/passphrase、MCP HTTP Token 等）永远不进入日志、错误、MCP 响应、SDK/插件载荷；密钥/secret 读取是硬禁止，不可被权限配置覆盖。
 
 ## 2. 进程与通信边界
 
@@ -20,24 +20,22 @@
 
 ## 3. GUI 硬性原则（用户明确要求）
 
-详见 `docs/03-ui-design.md` §1.1，违反即验收不通过：
+详见 `docs/03-ui-design.md`，违反即验收不通过：
 
-- **简洁第一：能少一个控件就少一个**；默认只保留主流程必需控件，次要操作放右键/下拉/更多菜单、hover 或快捷键。
-- **去掉大量小字**：默认 UI 文本 ≥13px；12px 仅限确有必要；不得用 10–11px 装饰小字堆叠信息。
-- **图标 + 正常字号文字**交互；图标带 tooltip/可访问名称。
-- **禁止在界面文字中显示快捷键串**（按钮、占位符、状态栏、空状态、侧栏、速查条都不行）；只放 tooltip/菜单/帮助。例外：底部命令输入框允许静态提示“输入命令，回车发送，Shift+Enter 换行”。
-- **禁止重复信息/重复入口**：同一 Profile/状态/按钮只出现一次；删除装饰性微标签、计数、英文标语、类型双层徽标、`valid` 小字、底部快捷键速查、重复主题名/Core 状态等。
-- **非必要信息不显示**：完整路径/ID/技术字段默认隐藏或放 tooltip/展开面板；空状态只留图标 + 短标题 + 最多 1–2 个主操作。
-- 底部命令 dock 支持拖拽调整高度并持久化到 `global.yaml` `workspace.bottom_bar_height`；**默认隐藏，显隐状态跟随当前会话**（每个会话独立记住，`workspace.bottom_bar_hidden` 不再作为显隐来源）。
-- GUI 必须保留：顶部标签栏与 **Profile 选择器（唯一连接/管理入口，含打开 Profile 文件夹、外部编辑器打开、右键设为默认/编辑文件）**、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、外部编辑器配置（`global.yaml` `app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast。**侧边栏与内置 YAML 编辑器已按用户决定移除**；Profile 通过外部编辑器/CLI 模板/`profile validate` 维护，不再内置编辑器。**分屏暂缓**。
-- 界面只展示 YAML（不再有 TOML 徽标/模板/高亮分支）。
+- **直接参照 Tabby 实现**：设置 UI、配置和连接页、连接选择器/快速连接/密码与波特率浮层以 Tabby 截图与源码为准（参考资料在 `D:\Workplace\Codes\tabby-ui-preview\preview\`）；图标可沿用同款。
+- **简洁、可读**：默认 UI 文本 ≥13px（12px 仅确有必要）；不要装饰性小字堆叠；图标 + 正常字号文字交互，图标带 tooltip/可访问名称；无重复信息/重复入口；非必要信息（路径/ID/技术字段）默认隐藏或放 tooltip/展开。
+- **设置界面（Tabby 风格）**：顶栏齿轮打开内置设置页（标签栏出现「设置」标签；`Esc`/`Ctrl+W`/点击终端标签返回）；左侧分类：应用、外观、配置和连接、终端、配色方案、配置同步、快捷键、MCP、插件、Shell、SSH、保险库、窗口、配置文件。无侧边栏、无内置 YAML 编辑器；配置全部经 Core 读写 `global.yaml` 并保留 YAML 注释。
+- **连接交互**：候选 Profile 通过顶部居中的「选择配置或输入地址」选择器打开（Tabby 浮层风格：无全屏暗色遮罩、选中行高亮 + `BACKSPACE` / `ENTER →` 徽标；允许该徽标与设置→快捷键页展示键位）；连接选择器**不提供右键菜单**；支持 `ssh user@host[:port]` 等快速连接；SSH 缺密码时弹出顶部浮层密码框（可记住密码，写系统 keychain）；选择无波特率串口时弹出顶部浮层波特率选择（110–1500000，默认选中 115200）。「设为默认终端」入口在设置→配置和连接维护。
+- **状态栏与底部 dock**：右侧操作段从左到右为「插件更多（如有）→ 命令栏显隐 → 日志录制 → 重新连接（最右）」；底栏显隐按钮不再放顶栏。底部命令 dock 默认隐藏、显隐状态跟随当前会话（每会话独立记住），可拖拽高度并持久化 `global.yaml workspace.bottom_bar_height`。
+- **模块插件化**：日志录制（内置 logging 插件：Core 写盘 + GUI 状态段）与底部快速命令/输入栏（内置纯 GUI command-bar 插件，快捷命令数据归插件）必须通过插件 Target/SDK 体系实现，不在 GUI/Core 中硬编码这些 UI/数据逻辑；禁用插件时对应入口隐藏/给出提示。
+- **保留能力**：顶部标签栏、Profile/配置选择器（快捷键 `Ctrl+Shift+P`）、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、外部编辑器配置（`global.yaml app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认；设置→配置文件页保留「显示配置文件」）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast、MCP 安全配置表单。**不再支持右键编辑 Profile/外部编辑配置文件入口**；**分屏暂缓**。
 
 ## 4. 文档与进度
 
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 关键规范：`docs/02-architecture.md`（架构/通信）、`docs/03-ui-design.md`（UI 硬性规则）、`docs/04-profile-spec.md`（YAML Profile）、`docs/08-mcp-server.md`（MCP Server）、`docs/13-logging.md`（日志，低优先级）、`docs/14-naming-and-packaging.md`（Dotterm 命名/安装布局）、`docs/15-plugin-sdk.md`（SDK/插件/Hook）、`docs/17-mcp-plugin-sdk-research.md`、`docs/18-editor-options-research.md`、`docs/19-release-size-optimization.md`。
+- 关键规范：`docs/00-document-matrix.md`（文档入口）、`docs/02-architecture.md`（架构/通信）、`docs/03-ui-design.md`（UI 规范）、`docs/04-profile-spec.md`（YAML 配置）、`docs/05-config-system.md`、`docs/08-mcp-server.md`（MCP Server）、`docs/13-logging.md`（日志与内置 logging 插件）、`docs/14-naming-and-packaging.md`、`docs/15-plugin-sdk.md`（SDK/多目标插件/Hook）、`docs/16-i18n.md`、`docs/19-release-size-optimization.md`。
 - 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`、`dotterm-mcp-server.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/14-naming-and-packaging.md`。
 
 ## 5. 开发流程（并行 Agent）
@@ -67,9 +65,12 @@ cargo build -p dotterm-gui
 cargo build -p dotterm-core -p dotterm-cli -p dotterm-mcp-server
 bash scripts/e2e/run-core-e2e.sh
 bash scripts/e2e/run-mcp-server-e2e.sh
-# GUI 实机端到端（Windows：真实窗口/键盘鼠标/IPC/PTY，含焦点、编辑、输入输出、关闭）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1
-# 或一次跑完三者
+# GUI 实机端到端（Windows：真实窗口/键盘鼠标/IPC/PTY；按模块运行，不再每次全流程）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module settings
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -ListModules
+# 模块：smoke/terminal/command-bar/status-bar/plugins/workspace/settings/connections/quick-connect/reconnect/all（按脚本实际列表为准）
+# 或一次跑完非 GUI 全部 e2e
 bash scripts/e2e/run-all-e2e.sh
 
 # 运行时/真实验证脚本
@@ -97,4 +98,4 @@ bash scripts/perf/run-perf.sh
 
 ## 8. 当前已知约束 / 待办
 
-见 `docs/PROGRESS.md`。特别注意：Profile 的 YAML-only 清理、旧 MCP Client 删除、Dotterm 改名与安装布局、GUI 视觉整改、性能 P0、日志正则高亮（等 GUI 后做）等事项的状态以该文件为准。
+见 `docs/PROGRESS.md`（唯一进度与待办真相源）。核心约束：YAML-only 配置、Core 唯一事实来源、多目标内置插件/外部插件权限与密钥硬禁止、Tabby 风格设置/连接 UI、分模块 GUI e2e。

@@ -89,7 +89,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/13 §3）。
 - 默认状态目录：`<data-root>/state`（`runtime-state.json`；`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。
 - keyring 服务名：`dotterm`（**不做旧服务名回退**）。
-- GUI “打开 Profile 文件夹”应使用共享解析 `dotterm_paths::profiles_dir()`（GUI 的 `editor_logic::default_user_profiles_dir()` 已委托该函数），保证与 Core 监听目录一致。
+- GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`dotterm_paths::profiles_dir()` / `dotterm_paths::plugin_data_dir(id)`），保证与 Core 监听目录一致。
 
 ## 5. 迁移清单（已完成，零兼容）
 
