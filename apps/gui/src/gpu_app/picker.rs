@@ -1,9 +1,8 @@
 //! Tabby-style connection selector dropdown (reference screenshot
 //! `ScreenShot_2026-12-26_112252_654.png` + `selectorModal.component.*`):
 //! large search box on top, grouped list (最近 / PC / SSH / 远程 / 内置 / 其他), selected-row blue highlight with `BACKSPACE` / `ENTER →` badges,
-//! `清除最近使用的配置` row, open-folder footer action, right-click menu for
-//! external editing / default terminal, and quick-connect rows
-//! (`连接到 "<输入>"...`) appended while the query is non-empty.
+//! `清除最近使用的配置` row, open-folder footer action, and quick-connect rows
+//! (`连接到 "<输入>"...`) appended while the query is non-empty. No context menu.
 //!
 //! The panel floats below the top bar without a dark full-screen scrim (the
 //! page stays visible), matching Tabby; clicking outside or Esc closes it.
@@ -19,15 +18,13 @@ use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};
 use super::util::Palette;
-use super::{GuiApp, PickerMenu, TOP_BAR_HEIGHT};
+use super::{GuiApp, TOP_BAR_HEIGHT};
 use crate::i18n::t;
 
 const PICKER_WIDTH: f32 = 500.0;
 const PICKER_SEARCH_HEIGHT: f32 = 44.0;
 const PICKER_ROW_HEIGHT: f32 = 38.0;
 const PICKER_FOOTER_HEIGHT: f32 = 34.0;
-const PICKER_MENU_WIDTH: f32 = 190.0;
-const PICKER_MENU_ROW_HEIGHT: f32 = 30.0;
 
 enum RenderRow {
     Header(PickerGroup),
@@ -187,7 +184,6 @@ impl GuiApp {
                 } => {
                     let is_selected = index == selected;
                     let click_id = item.id.clone();
-                    let right_id = item.id.clone();
                     let name_color = if is_selected { p.text_inverse } else { p.text_primary };
                     let desc_color = if is_selected { p.text_inverse } else { p.text_muted };
                     let mut el = div()
@@ -211,18 +207,6 @@ impl GuiApp {
                             this.close_profile_picker(window, cx);
                             this.open_picked_profile(click_id.clone(), cx);
                         }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _window, cx| {
-                                cx.stop_propagation();
-                                this.picker_menu = Some(PickerMenu {
-                                    profile_id: right_id.clone(),
-                                    x: f32::from(ev.position.x),
-                                    y: f32::from(ev.position.y),
-                                });
-                                cx.notify();
-                            }),
-                        )
                         .child(
                             div()
                                 .flex()
@@ -492,7 +476,6 @@ impl GuiApp {
                     .shadow_md()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     // Large search input with the blue focus border like Tabby.
                     .child(
                         div()
@@ -528,102 +511,6 @@ impl GuiApp {
             .into_any_element()
     }
 
-    /// Right-click context menu for a Profile row in the selector.
-    pub(super) fn render_picker_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let menu = self.picker_menu.clone()?;
-        if !self.profile_picker_open {
-            return None;
-        }
-        let p = Palette::from_theme(&self.theme);
-        let (vw, vh) = self.viewport;
-        let edit_id = menu.profile_id.clone();
-        let default_id = menu.profile_id.clone();
-        let height = PICKER_MENU_ROW_HEIGHT * 2.0 + 10.0;
-        let left = menu.x.min(vw - PICKER_MENU_WIDTH - 4.0).max(4.0);
-        let top = menu.y.min(vh - height - 4.0).max(4.0);
-        let row = |id: &'static str, icon_name: &'static str, label: String, p: Palette| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(PICKER_MENU_ROW_HEIGHT))
-                .px(px(10.))
-                .rounded(px(5.))
-                .text_size(px(13.))
-                .text_color(p.text_primary)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_hover))
-                .child(icon(icon_name, 15.0, p.text_secondary))
-                .child(SharedString::from(label))
-        };
-        Some(
-            div()
-                .id("picker-menu-backdrop")
-                .absolute()
-                .left(px(0.))
-                .top(px(0.))
-                .w(px(vw))
-                .h(px(vh))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.picker_menu = None;
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.picker_menu = None;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(PICKER_MENU_WIDTH))
-                        .p(px(5.))
-                        .flex()
-                        .flex_col()
-                        .rounded(px(8.))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            row(
-                                "picker-menu-edit",
-                                "edit",
-                                t("picker.edit_file"),
-                                p,
-                            )
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.close_profile_picker(window, cx);
-                                this.open_profile_in_editor(&edit_id.clone(), cx);
-                            })),
-                        )
-                        .child(
-                            row(
-                                "picker-menu-set-default",
-                                "terminal",
-                                t("picker.set_default"),
-                                p,
-                            )
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.close_profile_picker(window, cx);
-                                this.set_default_profile(&default_id.clone(), cx);
-                                this.focus_terminal(window, cx);
-                            })),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
 }
 
 enum OwnedRow {

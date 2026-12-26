@@ -1766,7 +1766,6 @@ app:
     ligatures: true
 workspace:
   restore_layout: true
-  sidebar_width: 240
 keymap:
   preset: default
   bindings:

@@ -188,10 +188,10 @@ mod tests {
     fn arguments_are_interpolated_per_locale() {
         let _guard = locale_guard();
         apply_locale(Some("zh-CN"));
-        let zh = t_args("sidebar.errors_count", &[("count", "3".into())]);
+        let zh = t_args("connections.errors_count", &[("count", "3".into())]);
         assert_eq!(zh, "3 个错误");
         apply_locale(Some("en-US"));
-        let en = t_args("sidebar.errors_count", &[("count", "3".into())]);
+        let en = t_args("connections.errors_count", &[("count", "3".into())]);
         assert_eq!(en, "3 errors");
         apply_locale(Some("zh-CN"));
     }

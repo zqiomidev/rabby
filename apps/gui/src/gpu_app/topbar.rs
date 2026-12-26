@@ -1,7 +1,7 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
-//! overflow, Profile selector button, bottom-bar toggle, global config gear
-//! (opens global.yaml in the external editor) and custom Windows caption
-//! buttons. Acts as the window title bar.
+//! overflow, Profile selector button, bottom-bar toggle, settings gear (opens
+//! the built-in settings surface) and custom Windows caption buttons. Acts as
+//! the window title bar.
 //! Per-session actions (reconnect / log recording) live in the tmux-style
 //! segmented status bar at the bottom of the main column.
 
@@ -458,9 +458,8 @@ impl GuiApp {
                     this.toggle_bottom_bar(window, cx);
                 })),
             )
-            // Config gear sits next to the window controls: opens the built-in
-            // settings UI (right-click still opens global.yaml in the external
-            // editor for raw editing).
+            // Settings gear sits next to the window controls and opens the
+            // built-in settings UI.
             .child(
                 action_button(
                     "open-global",
@@ -472,13 +471,7 @@ impl GuiApp {
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     this.toggle_settings(window, cx);
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.open_global_in_editor(cx);
-                    }),
-                ),
+                })),
             );
 
         if cfg!(target_os = "windows") {

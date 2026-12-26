@@ -818,6 +818,39 @@ impl GuiApp {
                     ));
                 }
 
+                let is_default =
+                    self.resolve_default_profile().as_deref() == Some(item.id.as_str());
+                let default_id = item.id.clone();
+                let default_btn = tip(
+                    div()
+                        .id(SharedString::from(format!("conn-default-{}", item.id)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(26.))
+                        .h(px(26.))
+                        .rounded(px(4.))
+                        .opacity(if is_default { 1.0 } else { 0.0 })
+                        .group_hover("conn-row", |s| s.opacity(1.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.bg_active))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.set_default_profile(&default_id.clone(), cx);
+                        }))
+                        .child(icon(
+                            if is_default { "check" } else { "terminal" },
+                            14.0,
+                            if is_default { p.accent } else { p.text_secondary },
+                        )),
+                    if is_default {
+                        t("common.default_terminal")
+                    } else {
+                        t("common.set_default_terminal")
+                    },
+                    &p,
+                );
+
                 let play_id = item.id.clone();
                 let play = tip(
                     div()
@@ -884,6 +917,7 @@ impl GuiApp {
                     .items_center()
                     .gap(px(2.))
                     .flex_shrink_0()
+                    .child(default_btn)
                     .child(play);
                 if !read_only {
                     let edit_id = item.id.clone();
@@ -961,13 +995,13 @@ impl GuiApp {
                     let (color, label) = if item.diagnostic_errors > 0 {
                         (
                             p.danger,
-                            t_args("sidebar.errors_count", &[("count", item.diagnostic_errors.to_string())]),
+                            t_args("connections.errors_count", &[("count", item.diagnostic_errors.to_string())]),
                         )
                     } else {
                         (
                             p.warning,
                             t_args(
-                                "sidebar.warnings_count",
+                                "connections.warnings_count",
                                 &[("count", item.diagnostic_warnings.to_string())],
                             ),
                         )

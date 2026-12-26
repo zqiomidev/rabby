@@ -167,12 +167,6 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
     }
 
     if let Some(ws) = value.get("workspace") {
-        if let Some(w) = ws.get("sidebar_width").and_then(Value::as_u64) {
-            settings.layout.sidebar_width = WorkspaceLayout::clamp_sidebar(w as u32);
-        }
-        if let Some(c) = ws.get("sidebar_collapsed").and_then(Value::as_bool) {
-            settings.layout.sidebar_collapsed = c;
-        }
         if let Some(h) = ws.get("bottom_bar_height").and_then(Value::as_u64) {
             settings.layout.bottom_bar_height = WorkspaceLayout::clamp_bottom_bar(h as u32);
         }
@@ -200,7 +194,7 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             settings.restore_layout = r;
         }
         // `restore_layout: false` means: keep app settings but start from
-        // default sidebar/bottom-bar geometry instead of the last saved sizes.
+        // default bottom-bar geometry instead of the last saved size.
         // The default terminal and open-session list are not geometry, so they
         // are preserved.
         if !settings.restore_layout {
@@ -475,21 +469,13 @@ fn patch_block_value(yaml: &str, block: &str, child_key: &str, value: &str, defa
     out
 }
 
-/// Update `workspace.sidebar_width`, `workspace.sidebar_collapsed`,
-/// `workspace.bottom_bar_height` and `workspace.bottom_bar_hidden` in a
+/// Update `workspace.bottom_bar_height`, `workspace.bottom_bar_hidden`,
+/// `workspace.default_profile` and `workspace.open_profiles` in a
 /// `global.yaml` document while preserving all other lines and comments.
 pub fn patch_global_workspace(yaml: &str, layout: &WorkspaceLayout) -> String {
     let layout = layout.clone().normalized();
-    let mut out = patch_block_value(yaml, "workspace", "sidebar_width", &layout.sidebar_width.to_string(), 2);
-    out = patch_block_value(
-        &out,
-        "workspace",
-        "sidebar_collapsed",
-        if layout.sidebar_collapsed { "true" } else { "false" },
-        2,
-    );
-    out = patch_block_value(
-        &out,
+    let mut out = patch_block_value(
+        yaml,
         "workspace",
         "bottom_bar_height",
         &layout.bottom_bar_height.to_string(),
@@ -562,14 +548,11 @@ app:
   theme: {theme}
 
 # ---------------------------------------------------------------------------
-# workspace：GUI 布局持久化（侧栏 / 底部命令栏 / 默认终端 / 打开会话）
+# workspace：GUI 布局持久化（底部命令栏 / 默认终端 / 打开会话）
 # ---------------------------------------------------------------------------
 workspace:
-  # 启动时是否恢复上次侧栏/底栏尺寸；false 时保留默认终端与打开会话列表
+  # 启动时是否恢复上次底栏尺寸；false 时保留默认终端与打开会话列表
   restore_layout: true
-  # 左侧 Profile 栏宽度（180–480）与折叠状态（默认 true 收起）
-  sidebar_width: {sidebar}
-  sidebar_collapsed: true
   # 底部命令栏高度（96–320）与隐藏/折叠状态
   bottom_bar_height: {bottom}
   bottom_bar_hidden: false
@@ -632,7 +615,6 @@ workspace:
 #         events: [session.opened, session.state_changed]
 "#,
         theme = theme,
-        sidebar = layout::SIDEBAR_WIDTH,
         bottom = layout::BOTTOM_BAR_DEFAULT_HEIGHT
     )
 }
@@ -659,7 +641,6 @@ app:
     ligatures: true
 workspace:
   restore_layout: true
-  sidebar_width: 240
   bottom_bar_height: 96
 status_bar:
   fields:
@@ -685,9 +666,7 @@ keymap:
         assert_eq!(s.mono_size, 15.0);
         assert!((s.line_height - 1.4).abs() < 1e-6);
         assert!(s.ligatures);
-        assert_eq!(s.layout.sidebar_width, 240);
         assert_eq!(s.layout.bottom_bar_height, 96);
-        assert!(s.layout.sidebar_collapsed, "missing sidebar_collapsed defaults to collapsed");
         assert!(!s.layout.bottom_bar_hidden);
         assert!(s.restore_layout);
         assert_eq!(s.status_bar_fields, vec!["profile", "shell"]);
@@ -708,7 +687,7 @@ keymap:
         assert_eq!(empty.mono_font, DEFAULT_MONO_FONT);
 
         // `restore_layout: false` drops saved geometry but keeps other settings.
-        let no_restore = "app:\n  theme: paper-light\n  font:\n    mono: Consolas\nworkspace:\n  restore_layout: false\n  sidebar_width: 400\n  sidebar_collapsed: true\n  bottom_bar_height: 200\n  bottom_bar_hidden: true\n  default_profile: gui-local\n  open_profiles: [gui-local, gui-second]\n";
+        let no_restore = "app:\n  theme: paper-light\n  font:\n    mono: Consolas\nworkspace:\n  restore_layout: false\n  bottom_bar_height: 200\n  bottom_bar_hidden: true\n  default_profile: gui-local\n  open_profiles: [gui-local, gui-second]\n";
         let parsed = parse_global_settings(no_restore);
         assert!(!parsed.restore_layout);
         assert_eq!(parsed.theme.as_deref(), Some("paper-light"));
@@ -718,9 +697,8 @@ keymap:
             parsed.layout.open_profiles,
             vec!["gui-local".to_string(), "gui-second".to_string()]
         );
-        assert_eq!(parsed.layout.sidebar_width, 240);
         assert_eq!(parsed.layout.bottom_bar_height, 108);
-        assert!(parsed.layout.sidebar_collapsed, "restore_layout:false uses default collapsed sidebar");
+        assert!(!parsed.layout.bottom_bar_hidden);
         // Ligatures are opt-out via app.font.ligatures.
         let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
         assert!(!no_liga.ligatures);
@@ -793,8 +771,6 @@ keymap:
     #[test]
     fn patch_workspace_updates_existing_keys_and_preserves_rest() {
         let layout = WorkspaceLayout {
-            sidebar_width: 360,
-            sidebar_collapsed: true,
             bottom_bar_height: 180,
             bottom_bar_hidden: true,
             default_profile: Some("gui-local".into()),
@@ -802,13 +778,11 @@ keymap:
         };
         let patched = patch_global_workspace(GLOBAL, &layout);
         assert!(patched.contains("# keep this comment"));
-        assert!(patched.contains("  sidebar_width: 360"));
-        assert!(patched.contains("  sidebar_collapsed: true"));
         assert!(patched.contains("  bottom_bar_height: 180"));
         assert!(patched.contains("  bottom_bar_hidden: true"));
         assert!(patched.contains("  default_profile: gui-local"));
         assert!(patched.contains("  open_profiles: [\"gui-local\", \"gui-second\"]"));
-        assert!(!patched.contains("sidebar_width: 240"));
+        assert!(!patched.contains("bottom_bar_height: 96"));
         assert!(patched.contains("  restore_layout: true"));
         assert!(patched.contains("theme: graphite-dark"));
 
@@ -827,8 +801,6 @@ keymap:
     #[test]
     fn patch_workspace_inserts_missing_block_or_keys() {
         let layout = WorkspaceLayout {
-            sidebar_width: 999,
-            sidebar_collapsed: false,
             bottom_bar_height: 10,
             bottom_bar_hidden: true,
             default_profile: None,
@@ -836,23 +808,18 @@ keymap:
         };
         let patched = patch_global_workspace("id: global\napp:\n  theme: paper-light\n", &layout);
         assert!(patched.contains("workspace:"));
-        assert!(patched.contains("  sidebar_width: 480"));
-        assert!(patched.contains("  sidebar_collapsed: false"));
         assert!(patched.contains("  bottom_bar_height: 96"));
         assert!(patched.contains("  bottom_bar_hidden: true"));
         assert!(!patched.contains("default_profile"));
         assert!(patched.starts_with("id: global\napp:\n  theme: paper-light"));
 
-        // Existing block missing the collapsed/bottom keys gets them inserted.
-        let existing = "workspace:\n  sidebar_width: 200\nother:\n  x: 1\n";
-        let layout = WorkspaceLayout { sidebar_width: 200, ..Default::default() };
+        // Existing block missing the bottom keys gets them inserted.
+        let existing = "workspace:\n  restore_layout: true\nother:\n  x: 1\n";
+        let layout = WorkspaceLayout::default();
         let patched = patch_global_workspace(existing, &layout);
         let parsed = parse_global_settings(&patched);
-        assert_eq!(parsed.layout.sidebar_width, 200);
         assert_eq!(parsed.layout.bottom_bar_height, 108);
         assert!(!parsed.layout.bottom_bar_hidden);
-        assert!(parsed.layout.sidebar_collapsed);
-        assert!(patched.contains("sidebar_collapsed: true"));
         assert!(patched.contains("bottom_bar_hidden: false"));
         assert!(patched.contains("other:\n  x: 1"));
     }
@@ -880,7 +847,7 @@ kind: global
 app:
   theme: graphite-dark # keep trailing theme comment
 workspace:
-  sidebar_width: 240 # keep width comment
+  bottom_bar_height: 96 # keep height comment
   restore_layout: true # keep layout comment
 
 # status_bar section comment must stay right above status_bar
@@ -892,8 +859,6 @@ logging:
   level: info
 "#;
         let layout = WorkspaceLayout {
-            sidebar_width: 320,
-            sidebar_collapsed: false,
             bottom_bar_height: 140,
             bottom_bar_hidden: true,
             default_profile: Some("local-default".into()),
@@ -904,7 +869,7 @@ logging:
         for comment in [
             "# header doc",
             "# keep trailing theme comment",
-            "# keep width comment",
+            "# keep height comment",
             "# keep layout comment",
             "# status_bar section comment must stay right above status_bar",
             "# logging comment",
@@ -912,8 +877,7 @@ logging:
             assert!(patched.contains(comment), "missing comment {comment}:\n{patched}");
         }
         // Inline comments stay on the patched keys.
-        assert!(patched.contains("  sidebar_width: 320 # keep width comment"), "{patched}");
-        assert!(patched.contains("  bottom_bar_height: 140\n"), "{patched}");
+        assert!(patched.contains("  bottom_bar_height: 140 # keep height comment"), "{patched}");
         // Inserted keys stay inside `workspace:` before the blank line/comment
         // that precedes `status_bar:` (not after the section comment).
         let status_comment_idx = patched.find("# status_bar section comment").unwrap();
@@ -925,7 +889,6 @@ logging:
         assert!(status_comment_idx < status_bar_idx, "{patched}");
         // Output is still valid YAML and parses back to the requested layout.
         let parsed = parse_global_settings(&patched);
-        assert_eq!(parsed.layout.sidebar_width, 320);
         assert_eq!(parsed.layout.bottom_bar_height, 140);
         assert!(parsed.layout.bottom_bar_hidden);
         assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
@@ -957,8 +920,6 @@ logging:
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         // Patching the template keeps all documentation comments intact.
         let layout = WorkspaceLayout {
-            sidebar_width: 300,
-            sidebar_collapsed: false,
             bottom_bar_height: 160,
             bottom_bar_hidden: true,
             default_profile: Some("local-default".into()),

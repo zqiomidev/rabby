@@ -1,4 +1,4 @@
-//! GUI client library: real IPC client, auto-launch, pure view/editor logic
+//! GUI client library: real IPC client, auto-launch, pure view/config logic
 //! and optional GPUI app.
 
 // Embedded i18n resources (`apps/gui/locales/*.yaml`, docs/16-i18n.md).

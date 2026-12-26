@@ -11,6 +11,7 @@ use dotterm_protocol::SessionState;
 use dotterm_theme::TokenKey;
 
 use super::util::{tip, to_gpui_alpha, Palette};
+use super::settings::SettingsPage;
 use super::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
 use crate::terminal_element::TerminalElement;
@@ -380,7 +381,6 @@ impl GuiApp {
 
         if let Some((profile_id, message)) = self.failed_open.clone() {
             let retry_id = profile_id.clone();
-            let edit_id = profile_id.clone();
             let card = div()
                 .flex()
                 .flex_col()
@@ -410,8 +410,8 @@ impl GuiApp {
                         .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _, _, cx| {
                             this.open_session_for_profile(&retry_id.clone(), cx);
                         }))
-                        .child(self.action_button(&p, "failed-edit", &t("main.edit_profile"), "", false, cx, move |this, _, _, cx| {
-                            this.open_profile_in_editor(&edit_id.clone(), cx);
+                        .child(self.action_button(&p, "failed-open-connections", &t("settings.open_connections"), "", false, cx, move |this, _, window, cx| {
+                            this.open_section(SettingsPage::Connections, window, cx);
                         })),
                 );
             return center_card(p, card);
@@ -572,7 +572,6 @@ impl Render for GuiApp {
         } else {
             None
         };
-        let picker_menu = self.render_picker_menu(cx);
         let bottom_menu = self.render_bottom_menu(cx);
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
@@ -628,7 +627,6 @@ impl Render for GuiApp {
                 .capture_key_down(cx.listener(GuiApp::on_global_key_down));
         }
         root.children(picker)
-            .children(picker_menu)
             .children(bottom_menu)
             .children(term_menu)
             .children(notice)

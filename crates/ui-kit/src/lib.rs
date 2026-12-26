@@ -14,10 +14,6 @@ pub mod layout {
     pub const DEFAULT_WINDOW_WIDTH: u32 = 1440;
     pub const DEFAULT_WINDOW_HEIGHT: u32 = 900;
     pub const TAB_BAR_HEIGHT: u32 = 38;
-    pub const SIDEBAR_WIDTH: u32 = 240;
-    pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 48;
-    pub const SIDEBAR_MIN_WIDTH: u32 = 180;
-    pub const SIDEBAR_MAX_WIDTH: u32 = 480;
     /// Bottom command bar is a single panel with two stacked regions: the quick
     /// commands area on top and the borderless command input below.
     pub const QUICK_COMMANDS_ROW_HEIGHT: u32 = 32;
@@ -28,8 +24,6 @@ pub mod layout {
     pub const BOTTOM_BAR_MAX_HEIGHT: u32 = 320;
     pub const BOTTOM_BAR_DEFAULT_HEIGHT: u32 = 108;
     pub const STATUS_BAR_HEIGHT: u32 = 26;
-    pub const SIDEBAR_ITEM_HEIGHT: u32 = 32;
-    pub const SIDEBAR_GROUP_HEADER_HEIGHT: u32 = 24;
     pub const TERMINAL_PADDING: u32 = 12;
     /// Nominal width of one session tab used by overflow estimation.
     pub const TAB_WIDTH: u32 = 190;
@@ -37,20 +31,13 @@ pub mod layout {
 
 /// Draggable, persisted workspace layout (`global.yaml` `workspace` section).
 ///
-/// Sidebar width is clamped to 180–480 logical px and starts collapsed
-/// (hidden; 0 px) by default, expandable/legacy `sidebar_collapsed` persisted;
-/// bottom command bar height is clamped to 96–320 px and can be hidden via
+/// Bottom command bar height is clamped to 96–320 px and can be hidden via
 /// `bottom_bar_hidden` (persisted as `global.workspace.bottom_bar_hidden`).
 /// `default_profile` selects the terminal opened on startup and by the `+` /
 /// new-terminal action. All setters clamp so out-of-range values (from disk or
 /// drags) can never leak into layout math.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceLayout {
-    pub sidebar_width: u32,
-    /// Whether the sidebar is collapsed/hidden. Defaults to `true` (new users
-    /// start with a clean terminal surface; the top-bar toggle expands it).
-    #[serde(default = "default_sidebar_collapsed")]
-    pub sidebar_collapsed: bool,
     pub bottom_bar_height: u32,
     #[serde(default)]
     pub bottom_bar_hidden: bool,
@@ -63,15 +50,9 @@ pub struct WorkspaceLayout {
     pub open_profiles: Vec<String>,
 }
 
-fn default_sidebar_collapsed() -> bool {
-    true
-}
-
 impl Default for WorkspaceLayout {
     fn default() -> Self {
         Self {
-            sidebar_width: layout::SIDEBAR_WIDTH,
-            sidebar_collapsed: true,
             bottom_bar_height: layout::BOTTOM_BAR_DEFAULT_HEIGHT,
             bottom_bar_hidden: false,
             default_profile: None,
@@ -81,31 +62,18 @@ impl Default for WorkspaceLayout {
 }
 
 impl WorkspaceLayout {
-    pub fn clamp_sidebar(width: u32) -> u32 {
-        width.clamp(layout::SIDEBAR_MIN_WIDTH, layout::SIDEBAR_MAX_WIDTH)
-    }
-
     pub fn clamp_bottom_bar(height: u32) -> u32 {
         height.clamp(layout::BOTTOM_BAR_MIN_HEIGHT, layout::BOTTOM_BAR_MAX_HEIGHT)
     }
 
     /// Return a copy with every dimension inside its allowed range.
     pub fn normalized(mut self) -> Self {
-        self.sidebar_width = Self::clamp_sidebar(self.sidebar_width);
         self.bottom_bar_height = Self::clamp_bottom_bar(self.bottom_bar_height);
         self
     }
 
-    pub fn set_sidebar_width(&mut self, width: u32) {
-        self.sidebar_width = Self::clamp_sidebar(width);
-    }
-
     pub fn set_bottom_bar_height(&mut self, height: u32) {
         self.bottom_bar_height = Self::clamp_bottom_bar(height);
-    }
-
-    pub fn toggle_collapsed(&mut self) {
-        self.sidebar_collapsed = !self.sidebar_collapsed;
     }
 
     pub fn set_bottom_bar_hidden(&mut self, hidden: bool) {
@@ -122,15 +90,6 @@ impl WorkspaceLayout {
             0
         } else {
             Self::clamp_bottom_bar(self.bottom_bar_height)
-        }
-    }
-
-    /// Width actually occupied by the sidebar (0 when hidden).
-    pub fn effective_sidebar_width(&self) -> u32 {
-        if self.sidebar_collapsed {
-            0
-        } else {
-            Self::clamp_sidebar(self.sidebar_width)
         }
     }
 
@@ -786,36 +745,6 @@ impl ProfilePickerState {
     }
 }
 
-/// Profile sidebar context-menu actions (`docs/03` §5.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProfileMenuAction {
-    Connect,
-    Edit,
-    Duplicate,
-    ToggleFavorite,
-    SetDefault,
-}
-
-impl ProfileMenuAction {
-    pub const ALL: [Self; 5] = [
-        Self::Connect,
-        Self::Edit,
-        Self::Duplicate,
-        Self::ToggleFavorite,
-        Self::SetDefault,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Connect => "Connect",
-            Self::Edit => "Edit",
-            Self::Duplicate => "Duplicate",
-            Self::ToggleFavorite => "Add to Favorites",
-            Self::SetDefault => "Set as Default",
-        }
-    }
-}
-
 /// Configurable read-only status bar fields (`docs/03` §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1000,30 +929,16 @@ mod tests {
     #[test]
     fn workspace_layout_clamps_and_computes_effective_dimensions() {
         let mut layout = WorkspaceLayout::default();
-        assert_eq!(layout.sidebar_width, 240);
-        assert!(layout.sidebar_collapsed, "sidebar is collapsed by default");
-        assert_eq!(layout.effective_sidebar_width(), 0);
-        layout.toggle_collapsed();
-        assert!(!layout.sidebar_collapsed);
-        assert_eq!(layout.effective_sidebar_width(), 240);
         assert_eq!(layout.bottom_bar_height, 108);
         assert_eq!(layout.input_block_height(), 70);
         assert!(!layout.bottom_bar_hidden);
         assert_eq!(layout.effective_bottom_bar_height(), 108);
 
-        layout.set_sidebar_width(10);
-        assert_eq!(layout.sidebar_width, 180);
-        layout.set_sidebar_width(9999);
-        assert_eq!(layout.sidebar_width, 480);
         layout.set_bottom_bar_height(10);
         assert_eq!(layout.bottom_bar_height, 96);
         layout.set_bottom_bar_height(500);
         assert_eq!(layout.bottom_bar_height, 320);
         assert_eq!(layout.input_block_height(), 282);
-
-        layout.toggle_collapsed();
-        assert!(layout.sidebar_collapsed);
-        assert_eq!(layout.effective_sidebar_width(), 0);
 
         layout.toggle_bottom_bar_hidden();
         assert!(layout.bottom_bar_hidden);
@@ -1034,15 +949,12 @@ mod tests {
         assert_eq!(layout.effective_bottom_bar_height(), 108);
 
         let normalized = WorkspaceLayout {
-            sidebar_width: 5,
-            sidebar_collapsed: false,
             bottom_bar_height: u32::MAX,
             bottom_bar_hidden: true,
             default_profile: None,
             open_profiles: vec!["a".into()],
         }
         .normalized();
-        assert_eq!(normalized.sidebar_width, 180);
         assert_eq!(normalized.bottom_bar_height, 320);
         assert!(normalized.bottom_bar_hidden);
     }

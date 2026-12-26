@@ -15,10 +15,6 @@ gpu = [
     "dep:gpui",
     "dep:gpui_platform",
     "dep:gpui-kit",
-    "dep:lsp-types",
-    "dep:anyhow",
-    "dep:ropey",
-    "dep:regex",
     "dep:accesskit",
 ]
 
@@ -46,12 +42,6 @@ sys-locale = { workspace = true }
 gpui = { package = "gpui-pre", version = "=0.3.12", optional = true }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", optional = true }
 gpui-kit = { version = "=0.10.0", default-features = false, optional = true }
-# Editor providers (completion/hover) speak lsp-types; same versions as
-# gpui-base 0.10 already compiles, so no new transitive surprises.
-lsp-types = { version = "=0.97.0", features = ["proposed"], optional = true }
-anyhow = { version = "1", optional = true }
-ropey = { version = "=2.0.0-beta.1", optional = true }
-regex = { version = "1", optional = true }
 # Same major as gpui's AccessKit (0.24) for Element::write_a11y_info.
 accesskit = { version = "0.24", optional = true }
 

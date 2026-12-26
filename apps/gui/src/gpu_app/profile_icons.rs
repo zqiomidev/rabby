@@ -197,7 +197,7 @@ pub(super) fn colors_for(
 }
 
 /// Colored shell badge rendered at `size` logical pixels (square, ~19px for
-/// sidebar/picker rows and 15px for tabs).
+/// picker/connection rows and 15px for tabs).
 ///
 /// When `custom_svg` is present (Profile `icon: custom:<name>`, validated and
 /// loaded by Core), the custom SVG is drawn as a monochrome glyph tinted with

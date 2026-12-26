@@ -477,7 +477,6 @@ impl GuiApp {
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
         self.profile_picker_open = false;
-        self.picker_menu = None;
         self.term_menu = None;
         self.bottom_menu_open = false;
         self.overflow_open = false;

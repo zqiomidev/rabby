@@ -30,22 +30,12 @@ state:
   save_failed: "保存失败"
   save_conflict: "保存冲突"
 
-sidebar:
-  errors_count: "%{count} 个错误"
-  warnings_count: "%{count} 个警告"
-  normal: "正常"
-  no_profiles: "还没有配置"
-  no_matching_profiles: "没有匹配的配置"
-  favorites: "收藏"
-
 picker:
   placeholder: "选择配置或输入地址"
   clear_recent: "清除最近使用的配置"
   new_profile: "新建 %{label} 配置"
   no_matching: "没有匹配的配置"
   open_folder: "打开配置文件夹"
-  edit_file: "用外部编辑器打开配置文件"
-  set_default: "设为默认终端"
   group_recent: "最近"
   group_favorites: "收藏"
   group_pc: "PC"
@@ -84,8 +74,6 @@ topbar:
   select_profile: "选择配置"
   hide_command_bar: "隐藏命令栏"
   show_command_bar: "显示命令栏"
-  hide_sidebar: "隐藏侧栏"
-  show_sidebar: "显示侧栏"
   global_config: "设置"
 
 bottom:
@@ -124,7 +112,6 @@ main:
   rolled_back: "已回滚 %{lines} 行"
   back_to_bottom: "回到底部"
   cannot_open_profile: "无法打开配置"
-  edit_profile: "编辑配置文件"
   no_profiles: "还没有配置"
   new_profile: "新建配置"
   open_folder: "打开配置文件夹"
@@ -214,6 +201,8 @@ connections:
   edit: "编辑"
   duplicate: "复制为自定义配置"
   delete: "删除"
+  errors_count: "%{count} 个错误"
+  warnings_count: "%{count} 个警告"
   modal_new_title: "新建配置"
   modal_edit_title: "编辑配置"
   type_heading: "类型"

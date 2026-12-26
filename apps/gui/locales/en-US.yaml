@@ -30,22 +30,12 @@ state:
   save_failed: "Save failed"
   save_conflict: "Save conflict"
 
-sidebar:
-  errors_count: "%{count} errors"
-  warnings_count: "%{count} warnings"
-  normal: "OK"
-  no_profiles: "No configs yet"
-  no_matching_profiles: "No matching configs"
-  favorites: "Favorites"
-
 picker:
   placeholder: "Select a config or enter an address"
   clear_recent: "Clear recent configs"
   new_profile: "New %{label} config"
   no_matching: "No matching configs"
   open_folder: "Open config folder"
-  edit_file: "Open config file in external editor"
-  set_default: "Set as default terminal"
   group_recent: "Recent"
   group_favorites: "Favorites"
   group_pc: "PC"
@@ -84,8 +74,6 @@ topbar:
   select_profile: "Select config"
   hide_command_bar: "Hide command bar"
   show_command_bar: "Show command bar"
-  hide_sidebar: "Hide sidebar"
-  show_sidebar: "Show sidebar"
   global_config: "Settings"
 
 bottom:
@@ -124,7 +112,6 @@ main:
   rolled_back: "Scrolled back %{lines} lines"
   back_to_bottom: "Back to bottom"
   cannot_open_profile: "Cannot open config"
-  edit_profile: "Edit config file"
   no_profiles: "No configs yet"
   new_profile: "New config"
   open_folder: "Open config folder"
@@ -214,6 +201,8 @@ connections:
   edit: "Edit"
   duplicate: "Duplicate as custom config"
   delete: "Delete"
+  errors_count: "%{count} errors"
+  warnings_count: "%{count} warnings"
   modal_new_title: "New config"
   modal_edit_title: "Edit config"
   type_heading: "Type"

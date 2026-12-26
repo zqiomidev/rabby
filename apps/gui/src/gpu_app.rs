@@ -218,14 +218,6 @@ pub(super) enum FocusTarget {
     Password,
 }
 
-/// Right-click context menu for Profile rows in the selector.
-#[derive(Debug, Clone)]
-pub(super) struct PickerMenu {
-    pub profile_id: String,
-    pub x: f32,
-    pub y: f32,
-}
-
 enum PickerRowSelection {
     Profile(String),
     Quick { kind: String, query: String },
@@ -336,7 +328,6 @@ pub struct GuiApp {
     pub(super) recent_profiles: Vec<String>,
     pub(super) picker: dotterm_ui_kit::ProfilePickerState,
     pub(super) profile_picker_open: bool,
-    pub(super) picker_menu: Option<PickerMenu>,
     /// "配置和连接" page + new/edit connection modal state.
     connections: connections::ConnectionsState,
     /// Parsed connection metadata per Profile id (quick-connect reuse, quick
@@ -461,7 +452,6 @@ impl GuiApp {
             recent_profiles: Vec::new(),
             picker: dotterm_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
-            picker_menu: None,
             connections: connections::ConnectionsState::default(),
             connection_info: HashMap::new(),
             password_dialog: None,
@@ -1050,12 +1040,6 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        if key == "escape" && self.picker_menu.is_some() {
-            self.picker_menu = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         // Esc while the bottom command input is focused hides the bar (persisted);
         // Ctrl+L re-opens it and focuses the input.
         if key == "escape"
@@ -1237,7 +1221,6 @@ impl GuiApp {
         self.refresh_quick_picker_items();
         self.picker.open();
         self.profile_picker_open = true;
-        self.picker_menu = None;
         self.bottom_menu_open = false;
         if let Some(input) = &self.picker_input {
             input.update(cx, |state, cx| state.set_value("", window, cx));
@@ -1249,7 +1232,6 @@ impl GuiApp {
     pub(super) fn close_profile_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.close();
         self.profile_picker_open = false;
-        self.picker_menu = None;
         if self.terminal_focus.is_some() {
             self.focus_terminal(window, cx);
         }
@@ -1299,7 +1281,6 @@ impl GuiApp {
                     x: f32::from(event.position.x),
                     y: f32::from(event.position.y),
                 });
-                self.picker_menu = None;
                 self.bottom_menu_open = false;
                 cx.stop_propagation();
                 cx.notify();
@@ -1989,8 +1970,8 @@ impl GuiApp {
         }
     }
 
-    /// Top-bar gear: open global.yaml in the configured external editor
-    /// (or the platform default handler).
+    /// Settings → config file: open global.yaml in the configured external
+    /// editor (or the platform default handler).
     pub(super) fn open_global_in_editor(&mut self, cx: &mut Context<Self>) {
         let path = self
             .global_doc
@@ -2004,24 +1985,6 @@ impl GuiApp {
             self.notice_error(t("notices.no_home_dir"), cx);
             return;
         };
-        self.open_file_with_editor(&path, cx);
-    }
-
-    /// Open a Profile YAML file from the selector context menu.
-    pub(super) fn open_profile_in_editor(&mut self, profile_id: &str, cx: &mut Context<Self>) {
-        let path = self
-            .profile_meta
-            .get(profile_id)
-            .and_then(|meta| meta.path.as_deref())
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                Some(dotterm_paths::profiles_dir().join(format!("{profile_id}.yaml")))
-            });
-        let Some(path) = path else {
-            self.notice_error(t("notices.no_home_dir"), cx);
-            return;
-        };
-        self.picker_menu = None;
         self.open_file_with_editor(&path, cx);
     }
 
@@ -2221,7 +2184,6 @@ impl GuiApp {
         self.settings_ui.open = false;
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
-        self.picker_menu = None;
         self.overflow_open = false;
         self.term_menu = None;
         if self.tab_bar.activate(&session_id) {
@@ -2267,7 +2229,6 @@ impl GuiApp {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
                 self.settings_ui.open = false;
-                self.picker_menu = None;
                 if let Some(profile_id) = self.sessions.get(id).map(|s| s.info.profile_id.clone()) {
                     self.apply_meta_for_profile(&profile_id);
                 }
@@ -3413,7 +3374,6 @@ impl GuiApp {
                 self.settings_ui.open = false;
                 self.settings_ui.dropdown = None;
                 self.settings_ui.hotkey_capture = None;
-                self.picker_menu = None;
                 self.notice = None;
                 self.pending_focus = Some(FocusTarget::Terminal);
                 if !self.profile_meta.contains_key(&profile_id) {
@@ -4337,7 +4297,6 @@ impl GuiApp {
     fn sync_terminal_size(&mut self, _window: &mut Window, metrics: &TerminalMetrics) {
         let (vw, vh) = self.viewport;
         // No sidebar: the main column always spans the full window width.
-        // Legacy `workspace.sidebar_*` fields remain parsed for compatibility.
         let bottom = self.bottom_chrome_height();
         let main_w = vw.max(1.0);
         let main_h = (vh - TOP_BAR_HEIGHT - bottom).max(1.0);

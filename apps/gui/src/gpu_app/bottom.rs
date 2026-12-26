@@ -188,7 +188,6 @@ impl GuiApp {
                 MouseButton::Right,
                 cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
                     this.bottom_menu_open = true;
-                    this.picker_menu = None;
                     this.term_menu = None;
                     cx.notify();
                 }),

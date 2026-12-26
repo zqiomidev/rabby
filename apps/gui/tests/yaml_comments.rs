@@ -83,8 +83,6 @@ fn global_template_is_man_style_commented_and_valid() {
 fn workspace_and_theme_patches_preserve_man_comments() {
     let template = global_template_with_theme("graphite-dark");
     let layout = WorkspaceLayout {
-        sidebar_width: 300,
-        sidebar_collapsed: true,
         bottom_bar_height: 150,
         bottom_bar_hidden: true,
         default_profile: Some("local-default".into()),
@@ -104,7 +102,6 @@ fn workspace_and_theme_patches_preserve_man_comments() {
     validate(&patched, "global.yaml");
     let parsed = parse_global_settings(&patched);
     assert_eq!(parsed.theme.as_deref(), Some("paper-light"));
-    assert_eq!(parsed.layout.sidebar_width, 300);
     assert_eq!(parsed.layout.bottom_bar_height, 150);
     assert!(parsed.layout.bottom_bar_hidden);
     assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
@@ -124,7 +121,7 @@ app:
   theme: graphite-dark # theme inline comment
 # workspace header comment
 workspace:
-  sidebar_width: 240 # width inline comment
+  bottom_bar_height: 108 # height inline comment
   restore_layout: true
 # next section header comment
 logging:
@@ -132,8 +129,6 @@ logging:
 # eof comment
 "#;
     let layout = WorkspaceLayout {
-        sidebar_width: 320,
-        sidebar_collapsed: false,
         bottom_bar_height: 160,
         bottom_bar_hidden: true,
         default_profile: Some("local-default".into()),
@@ -146,7 +141,7 @@ logging:
         "# app header comment",
         "# theme inline comment",
         "# workspace header comment",
-        "# width inline comment",
+        "# height inline comment",
         "# next section header comment",
         "# logging inline comment",
         "# eof comment",
@@ -160,7 +155,7 @@ logging:
     validate(&patched, "global.yaml");
     let parsed = parse_global_settings(&patched);
     assert_eq!(parsed.theme.as_deref(), Some("paper-light"));
-    assert_eq!(parsed.layout.sidebar_width, 320);
+    assert_eq!(parsed.layout.bottom_bar_height, 160);
     assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
 }
 

@@ -1,8 +1,7 @@
 //! Profile data model derived from docs/04-profile-spec.md.
 //!
 //! All structs are `Serialize + Deserialize + JsonSchema` so that the single
-//! Rust definition drives both runtime parsing and the generated JSON Schema
-//! 2020-12 used by Core and the editor.
+//! Rust definition drives runtime parsing and the generated JSON Schema 2020-12.
 
 use std::collections::BTreeMap;
 

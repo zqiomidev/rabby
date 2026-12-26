@@ -89,7 +89,7 @@ impl ProfileMeta {
     }
 }
 
-/// Profile kinds surfaced as sessions in the sidebar/tab UI.
+/// Profile kinds surfaced as sessions in the picker/tab UI.
 pub fn is_terminal_kind(kind: &str) -> bool {
     matches!(kind, "terminal" | "local" | "ssh" | "wsl" | "serial" | "telnet" | "powershell" | "pwsh")
 }

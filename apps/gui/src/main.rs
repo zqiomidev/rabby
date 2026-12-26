@@ -48,7 +48,7 @@ mod tests {
         assert!(!main_panel.contains("render_editor"));
         assert!(!main_panel.contains("render_sidebar_menu"));
         // Top bar: tabs + new default terminal + selector + bottom toggle +
-        // gear (global.yaml external editor) + window controls.
+        // settings gear + window controls.
         let topbar = include_str!("gpu_app/topbar.rs");
         for id in [
             "new-default-tab",
@@ -62,7 +62,7 @@ mod tests {
         assert!(!topbar.contains("editor-tab"));
         assert!(topbar.contains("browsers"));
         assert!(topbar.contains("open_default_terminal"));
-        assert!(topbar.contains("open_global_in_editor"));
+        assert!(!topbar.contains("open_global_in_editor"));
         assert!(!topbar.contains("open_profile_editor"));
         assert!(!topbar.contains("open-picker"));
         assert!(!topbar.contains("theme-toggle"));
@@ -73,8 +73,8 @@ mod tests {
         assert!(topbar.contains("titlebar-drag"));
         assert!(topbar.contains("WindowControlArea::Close"));
         // Profile selector lists real connectable Profiles only (no Built-in
-        // templates), single click connects, has open-folder footer and a
-        // right-click menu for external editing / default terminal.
+        // templates), single click connects, has open-folder footer and no
+        // right-click context menu.
         let picker = include_str!("gpu_app/picker.rs");
         assert!(app.contains("picker.placeholder"));
         assert!(!picker.contains("Built-in"));
@@ -82,9 +82,10 @@ mod tests {
         assert!(!picker.contains("new-connection-"));
         assert!(picker.contains("picker-open-folder"));
         assert!(picker.contains("picker.open_folder"));
-        assert!(picker.contains("picker-menu-edit"));
-        assert!(picker.contains("picker-menu-set-default"));
-        assert!(picker.contains("open_profile_in_editor"));
+        assert!(!picker.contains("picker-menu"));
+        assert!(!picker.contains("render_picker_menu"));
+        assert!(!picker.contains("open_profile_in_editor"));
+        assert!(!picker.contains("MouseButton::Right"));
         assert!(picker.contains("open_profiles_folder"));
         assert!(picker.contains("BACKSPACE"));
         assert!(picker.contains("ENTER →"));
@@ -305,6 +306,7 @@ mod tests {
             "connections-new",
             "connections-list",
             "conn-row-",
+            "conn-default-",
             "conn-play-",
             "conn-edit-",
             "conn-dup-",
@@ -316,6 +318,7 @@ mod tests {
         ] {
             assert!(connections.contains(id), "missing connections UI id: {id}");
         }
+        assert!(connections.contains("set_default_profile"));
 
         // All Core profile operations go through IPC (never direct file writes).
         for op in [
@@ -400,15 +403,30 @@ mod tests {
                 );
             }
         }
-        assert!(zh.contains("用外部编辑器打开配置文件"));
-        assert!(en.contains("Open config file in external editor"));
+        assert!(zh.contains("显示配置文件"));
+        assert!(en.contains("Show config file"));
         assert!(!zh.contains("编辑 Profile"));
         assert!(!en.contains("Edit Profile"));
+        assert!(!zh.contains("\nsidebar:"));
+        assert!(!en.contains("\nsidebar:"));
+        assert!(!zh.contains("edit_file:"));
+        assert!(!en.contains("edit_file:"));
+        assert!(!zh.contains("hide_sidebar"));
+        assert!(!en.contains("hide_sidebar"));
+        assert!(!zh.contains("edit_profile:"));
+        assert!(!en.contains("edit_profile:"));
 
-        // Removed built-in editor UI stays removed.
+        // Removed built-in editor UI and selector/gear right-click editing stay removed.
         let main_panel = include_str!("gpu_app/main_panel.rs");
         assert!(!main_panel.contains("editor_window"));
         assert!(!main_panel.contains("editor_view"));
+        assert!(!main_panel.contains("open_profile_in_editor"));
+        assert!(!main_panel.contains("render_picker_menu"));
+        assert!(main_panel.contains("failed-open-connections"));
+        assert!(main_panel.contains("SettingsPage::Connections"));
+        assert!(!app.contains("picker_menu"));
+        assert!(!app.contains("PickerMenu"));
+        assert!(!app.contains("open_profile_in_editor"));
         assert!(!connections.contains("editor_view"));
         assert!(!connections.contains("editor_window"));
     }
@@ -436,7 +454,8 @@ mod tests {
         assert!(picker.contains(".rows()"));
         assert!(picker.contains("group.locale_key()"));
         assert!(picker.contains("picker.open_folder"));
-        assert!(picker.contains("picker-menu-edit"));
+        assert!(!picker.contains("picker-menu-edit"));
+        assert!(!picker.contains("PickerMenu"));
         assert!(picker.contains("BACKSPACE"));
         assert!(picker.contains("ENTER →"));
         assert!(picker.contains("picker.clear_recent"));
@@ -550,7 +569,7 @@ mod tests {
         assert!(zh.contains("串口"));
         assert!(zh.contains("密码错误"));
         assert!(en.contains("Wrong password"));
-        assert!(zh.contains("edit_file: \"用外部编辑器打开配置文件\""));
+        assert!(zh.contains("show_file: \"显示配置文件\""));
     }
 
     #[test]
@@ -605,10 +624,11 @@ mod tests {
         assert!(main_panel.contains("render_settings_overlay"));
         assert!(main_panel.contains("apply_pending_input_sync"));
         assert!(main_panel.contains("on_terminal_middle_click"));
-        // Top-bar gear toggles the built-in settings page; right-click still
-        // opens global.yaml in the external editor.
+        // Top-bar gear toggles the built-in settings page; external editing of
+        // global.yaml is offered only from Settings → config file.
         assert!(topbar.contains("toggle_settings"));
-        assert!(topbar.contains("open_global_in_editor"));
+        assert!(!topbar.contains("open_global_in_editor"));
+        assert!(settings_view.contains("open_global_in_editor"));
         assert!(topbar.contains("tab-settings"));
         assert!(topbar.contains("close_settings"));
 
