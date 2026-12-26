@@ -192,6 +192,8 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::ProfileRead { .. } => PluginDecision::Denied("profile.read"),
         Request::ProfileValidate { .. } => PluginDecision::Denied("profile.validate"),
         Request::ProfileSave { .. } => PluginDecision::Denied("profile.save"),
+        Request::ProfileCreate { .. } => PluginDecision::Denied("profile.create"),
+        Request::ProfileDelete { .. } => PluginDecision::Denied("profile.delete"),
         Request::ProfileWatch => PluginDecision::Denied("profile.watch"),
         Request::SessionOpen { .. } => PluginDecision::Denied("session.open"),
         Request::SessionClose { .. } => PluginDecision::Denied("session.close"),
@@ -226,6 +228,8 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::ProfileRead { .. } => "profile.read",
         Request::ProfileValidate { .. } => "profile.validate",
         Request::ProfileSave { .. } => "profile.save",
+        Request::ProfileCreate { .. } => "profile.create",
+        Request::ProfileDelete { .. } => "profile.delete",
         Request::ProfileWatch => "profile.watch",
         Request::SessionOpen { .. } => "session.open",
         Request::SessionList => "session.list",
@@ -920,6 +924,63 @@ impl CoreState {
                             });
                         }
                         Response::Saved { revision }
+                    }
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::ProfileCreate { id: pid, content } => {
+                match self.store.create(&pid, &content) {
+                    Ok(revision) => {
+                        self.hooks.publish(
+                            "profile.saved",
+                            None,
+                            Some(&pid),
+                            None,
+                            serde_json::json!({"revision": revision}),
+                        );
+                        let _ = self.events.send(Event::ProfileChanged {
+                            id: pid.clone(),
+                            revision,
+                        });
+                        let diagnostics = self.store.diagnostics(&pid).unwrap_or_default();
+                        let _ = self.events.send(Event::ProfileDiagnostics {
+                            id: pid.clone(),
+                            diagnostics,
+                        });
+                        if pid == "global" {
+                            let st = Arc::clone(self);
+                            tokio::spawn(async move {
+                                st.reload_mcp_http().await;
+                                st.reload_plugins().await;
+                            });
+                        }
+                        Response::Saved { revision }
+                    }
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::ProfileDelete { id: pid } => {
+                if pid == "global" {
+                    return error("invalid_argument", "the global configuration cannot be deleted");
+                }
+                match self.store.delete(&pid) {
+                    Ok(()) => {
+                        let _ = self.events.send(Event::ProfileChanged {
+                            id: pid.clone(),
+                            revision: 0,
+                        });
+                        let _ = self.events.send(Event::ProfileDiagnostics {
+                            id: pid.clone(),
+                            diagnostics: Vec::new(),
+                        });
+                        if pid == "global" {
+                            let st = Arc::clone(self);
+                            tokio::spawn(async move {
+                                st.reload_mcp_http().await;
+                                st.reload_plugins().await;
+                            });
+                        }
+                        Response::Ok
                     }
                     Err(e) => rpc_err(e),
                 }
@@ -1837,6 +1898,8 @@ fn rpc_err<E: std::fmt::Display>(e: E) -> Response {
     let text = e.to_string();
     let code = if text.contains("revision conflict") {
         "revision_conflict"
+    } else if text.contains("already exists") {
+        "already_exists"
     } else if text.contains("not found") {
         "not_found"
     } else if text.contains("not connected") {

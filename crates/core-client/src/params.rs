@@ -60,6 +60,35 @@ impl ProfileSaveParams {
     }
 }
 
+/// Parameters for `profile.create`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileCreateParams {
+    /// New Profile id (file stem, no extension).
+    pub id: String,
+    /// Full YAML content of the new Profile.
+    pub content: String,
+}
+
+impl ProfileCreateParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("id", &self.id)?;
+        if self.id.len() > 128
+            || !self.id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(ClientError::new(
+                "invalid_argument",
+                "id must contain only ASCII letters, digits, '-' or '_' and start with a letter or digit",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Parameters for `session_open`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

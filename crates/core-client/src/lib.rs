@@ -42,11 +42,11 @@ pub use launch::{
 };
 pub use params::{
     require_non_empty, CommandRunParams, HooksSubscribeParams, PluginActionParams, PluginHelloParams,
-    PluginStatusParams, PreparedSessionInput, ProfileIdParams, ProfileSaveParams,
-    ResolvedSessionRead, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
-    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
-    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
-    SessionWaitParams, SnapshotFormat, WaitOptions,
+    PluginStatusParams, PreparedSessionInput, ProfileCreateParams, ProfileIdParams,
+    ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
+    SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
+    SessionReadParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
+    SessionStatsParams, SessionWaitParams, SnapshotFormat, WaitOptions,
 };
 pub use permissions::{PermissionDenied, PermissionPolicy};
 pub use dotterm_profile::{

@@ -24,10 +24,11 @@ use crate::dto::{
 };
 use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
 use crate::params::{
-    CommandRunParams, PluginActionParams, PluginStatusParams, ProfileIdParams, ProfileSaveParams,
-    SessionCloseParams, SessionFocusParams, SessionHistoryParams, SessionInputParams,
-    SessionLoggingParams, SessionOpenParams, SessionReadParams, SessionReconnectParams,
-    SessionResizeParams, SessionSnapshotParams, SessionStatsParams, SessionWaitParams,
+    CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
+    ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
+    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
+    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
+    SessionWaitParams,
 };
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
@@ -471,6 +472,39 @@ impl AsyncClient {
                 revision,
             }),
             other => Err(unexpected_response("saved", &other)),
+        }
+    }
+
+    pub async fn profile_create(
+        &self,
+        params: ProfileCreateParams,
+    ) -> Result<ProfileSaveResult, ClientError> {
+        params.validate()?;
+        let id = params.id;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::ProfileCreate {
+                id: id.clone(),
+                content: params.content,
+            })
+            .await?
+        {
+            Response::Saved { revision } => Ok(ProfileSaveResult {
+                saved: true,
+                id,
+                revision,
+            }),
+            other => Err(unexpected_response("saved", &other)),
+        }
+    }
+
+    pub async fn profile_delete(&self, id: &str) -> Result<(), ClientError> {
+        let id = id.trim();
+        crate::params::require_non_empty("id", id)?;
+        let mut conn = self.connect().await?;
+        match conn.call(Request::ProfileDelete { id: id.to_string() }).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
         }
     }
 

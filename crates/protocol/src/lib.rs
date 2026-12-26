@@ -731,6 +731,10 @@ pub enum Request {
     ProfileRead { id: String },
     ProfileValidate { id: String },
     ProfileSave { id: String, expected_revision: u64, content: String },
+    /// Create a brand-new user configuration file (never overwrites).
+    ProfileCreate { id: String, content: String },
+    /// Delete a user configuration file (built-in/auto are read-only).
+    ProfileDelete { id: String },
     ProfileWatch,
 
     /// Open a session from a Profile (default: the new session becomes the

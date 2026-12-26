@@ -566,6 +566,8 @@ pub enum StoreError {
     Notify(#[from] notify::Error),
     #[error("Profile '{id}' not found")]
     NotFound { id: String },
+    #[error("Profile '{id}' already exists")]
+    AlreadyExists { id: String },
     #[error("Profile '{id}' is built-in or auto-detected and read-only")]
     BuiltinReadOnly { id: String },
     #[error("revision conflict for '{id}': expected {expected_revision}, current {current_revision}")]
@@ -1322,10 +1324,118 @@ impl ProfileStore {
         Ok(new_revision)
     }
 
+    /// Atomically create a brand-new user Profile file. Never overwrites an
+    /// existing user, built-in or auto-detected Profile id.
+    pub fn create(&self, id: &str, content: &str) -> Result<u64, StoreError> {
+        if !is_valid_new_profile_id(id) {
+            return Err(StoreError::Invalid(format!(
+                "invalid Profile id '{id}': expected ASCII letters/digits plus '-'/'_', starting with a letter or digit"
+            )));
+        }
+        if self.entries.read().unwrap().contains_key(id) || self.auto_entries().contains_key(id) {
+            return Err(StoreError::AlreadyExists { id: id.to_string() });
+        }
+        let user_dir = self
+            .directories()
+            .iter()
+            .find(|(_, scope)| *scope == ProfileScope::User)
+            .map(|(path, _)| path.clone())
+            .ok_or_else(|| StoreError::Invalid("no writable user Profile directory configured".into()))?;
+        fs::create_dir_all(&user_dir)?;
+        let path = user_dir.join(format!("{id}.yaml"));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        file.write_all(content.as_bytes())?;
+        file.flush()?;
+        let meta = fs::metadata(&path)?;
+        let format = format_from_path(&path);
+        let themes = self
+            .entries
+            .read()
+            .unwrap()
+            .values()
+            .filter(|e| {
+                e.value.as_ref().and_then(|v| dotterm_profile::kind_of(v))
+                    == Some(dotterm_profile::ProfileKind::Theme)
+            })
+            .map(|e| e.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let new_ctx = dotterm_profile::SemanticContext {
+            known_themes: Some(&themes),
+            ..Default::default()
+        };
+        let (value, diagnostics) = match dotterm_profile::parse::parse(content, format, &path.to_string_lossy()) {
+            Ok(parsed) => {
+                let (_, diags) = validate_value(
+                    &parsed.value,
+                    &parsed.spans,
+                    &path.to_string_lossy(),
+                    &new_ctx,
+                );
+                (Some(parsed.value), diags)
+            }
+            Err(diags) => (None, diags),
+        };
+        let hash = content_hash(content);
+        let entry = ProfileEntry {
+            id: id.to_string(),
+            path: path.clone(),
+            format,
+            scope: ProfileScope::User,
+            content: content.to_string(),
+            content_hash: hash,
+            mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            revision: 1,
+            diagnostics,
+            value,
+        };
+        self.entries.write().unwrap().insert(id.to_string(), entry);
+        tracing::info!(id = %id, revision = 1, "Profile created");
+        Ok(1)
+    }
+
+    /// Delete a user Profile file. Built-in and auto-detected Profiles are
+    /// read-only and can never be deleted.
+    pub fn delete(&self, id: &str) -> Result<(), StoreError> {
+        let found = {
+            let entries = self.entries.read().unwrap();
+            entries.get(id).cloned()
+        };
+        let Some(entry) = found else {
+            if self.auto_entries().contains_key(id) {
+                return Err(StoreError::BuiltinReadOnly { id: id.to_string() });
+            }
+            return Err(StoreError::NotFound { id: id.to_string() });
+        };
+        if entry.scope != ProfileScope::User {
+            return Err(StoreError::BuiltinReadOnly { id: id.to_string() });
+        }
+        match fs::remove_file(&entry.path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(StoreError::Io(err)),
+        }
+        self.entries.write().unwrap().remove(id);
+        tracing::info!(id = %id, "Profile deleted");
+        Ok(())
+    }
+
     /// Compute the SHA-256 hex content hash of a string.
     pub fn hash_content(content: &str) -> String {
         content_hash(content)
     }
+}
+
+fn is_valid_new_profile_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    id.len() <= 128
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 /// Write to a sibling temp file, fsync, then atomically rename into place.

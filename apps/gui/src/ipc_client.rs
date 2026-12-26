@@ -182,6 +182,17 @@ impl IpcClient {
         })
     }
 
+    pub fn profile_create(&self, id: &str, content: &str) -> u64 {
+        self.send_request(Request::ProfileCreate {
+            id: id.to_string(),
+            content: content.to_string(),
+        })
+    }
+
+    pub fn profile_delete(&self, id: &str) -> u64 {
+        self.send_request(Request::ProfileDelete { id: id.to_string() })
+    }
+
     pub fn profile_watch(&self) -> u64 {
         self.send_request(Request::ProfileWatch)
     }
