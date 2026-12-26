@@ -303,7 +303,11 @@ impl GuiApp {
         if self.baud_dialog.take().is_none() {
             return;
         }
-        self.focus_terminal(window, cx);
+        if self.settings_ui.open {
+            self.focus_root(window, cx);
+        } else {
+            self.focus_terminal(window, cx);
+        }
         cx.notify();
     }
 

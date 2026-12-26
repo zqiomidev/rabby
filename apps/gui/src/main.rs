@@ -831,6 +831,62 @@ mod tests {
     }
 
     #[test]
+    fn config_page_profile_picker_keeps_settings_page_open() {
+        let app = include_str!("gpu_app.rs");
+        let dialogs = include_str!("gpu_app/connection_dialogs.rs");
+        let topbar = include_str!("gpu_app/topbar.rs");
+        let picker = include_str!("gpu_app/picker.rs");
+
+        // Opening the top-bar selector keeps the current settings/config page
+        // mounted behind the overlay; closing without a choice returns to it.
+        let open_picker = app
+            .split("pub(super) fn open_profile_picker(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn close_profile_picker(").next())
+            .expect("open_profile_picker present");
+        assert!(!open_picker.contains("settings_ui.open = false"));
+        assert!(open_picker.contains("self.profile_picker_open = true"));
+
+        let close_picker = app
+            .split("pub(super) fn close_profile_picker(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn clear_recent_profiles(").next())
+            .expect("close_profile_picker present");
+        assert!(!close_picker.contains("settings_ui.open = false"));
+        assert!(close_picker.contains("if self.settings_ui.open"));
+        assert!(close_picker.contains("self.focus_root(window, cx)"));
+        assert!(close_picker.contains("self.focus_terminal(window, cx)"));
+
+        // Explicitly picking a profile still opens its session and leaves settings.
+        let open_session = app
+            .split("fn open_session_for_profile_inner(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn retry_pending_session(").next())
+            .expect("open_session_for_profile_inner present");
+        assert!(open_session.contains("self.settings_ui.open = false"));
+
+        // Picker keyboard shortcuts must take precedence while layered over settings.
+        assert!(app.contains("if self.settings_ui.open && !self.profile_picker_open {"));
+
+        // Cancelling the serial baud prompt opened from the picker keeps focus in settings.
+        let cancel_baud = dialogs
+            .split("fn cancel_baud_dialog(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) fn confirm_baud_dialog(").next())
+            .expect("cancel_baud_dialog present");
+        assert!(cancel_baud.contains("if self.settings_ui.open"));
+        assert!(cancel_baud.contains("self.focus_root(window, cx)"));
+
+        // The button next to `+` toggles the picker; row selection closes it first.
+        let topbar_picker = topbar
+            .split("\"open-profile-picker\"")
+            .nth(1)
+            .expect("open-profile-picker button present");
+        assert!(topbar_picker.contains("this.open_profile_picker(window, cx)"));
+        assert!(picker.contains("this.close_profile_picker(window, cx)"));
+    }
+
+    #[test]
     fn native_command_bar_and_logging_own_dock_and_status_segments() {
         let lib = include_str!("lib.rs");
         let qc = include_str!("quick_commands.rs");

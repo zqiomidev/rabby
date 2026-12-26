@@ -1090,10 +1090,10 @@ impl GuiApp {
             return;
         }
 
-        // Settings UI owns the keyboard while open: hotkey capture consumes
-        // raw keystrokes; Esc closes the dropdown / settings; Ctrl+W returns to
-        // the terminal; everything else is left to the focused settings input.
-        if self.settings_ui.open {
+        // Settings UI owns the keyboard while open unless the profile picker is
+        // layered above it; while the picker is open, picker shortcuts (Esc,
+        // Enter, Up/Down, Ctrl+Shift+P) must win over settings hotkeys.
+        if self.settings_ui.open && !self.profile_picker_open {
             if self.settings_ui.hotkey_capture.is_some() {
                 self.handle_hotkey_capture(event, cx);
                 cx.stop_propagation();
@@ -1370,7 +1370,8 @@ impl GuiApp {
     }
 
     pub(super) fn open_profile_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_ui.open = false;
+        // Keep any open settings page (e.g. Connections) mounted underneath the
+        // picker; closing the picker returns to the same page.
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.rebuild_picker_items();
@@ -1389,7 +1390,9 @@ impl GuiApp {
     pub(super) fn close_profile_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.close();
         self.profile_picker_open = false;
-        if self.terminal_focus.is_some() {
+        if self.settings_ui.open {
+            self.focus_root(window, cx);
+        } else if self.terminal_focus.is_some() {
             self.focus_terminal(window, cx);
         }
         cx.notify();
