@@ -1504,6 +1504,19 @@ mod tests {
         ] {
             assert!(widgets.contains(needle), "shared widget missing: {needle}");
         }
+        // Multi-line inputs must stretch the inner textarea across the framed
+        // box; a column wrapper with items_start otherwise collapses its width
+        // and clicks fall through without focusing the field.
+        assert!(
+            widgets.contains("pub(super) fn textarea_box")
+                && widgets.contains(
+                    "let content = div()
+        .flex()
+        .flex_1()
+        .w_full()"
+                ),
+            "textarea_box must give its inner textarea full width"
+        );
 
         // connections_ui must reuse the shared base widgets instead of
         // re-implementing its own button/input/toggle/select/row clones.

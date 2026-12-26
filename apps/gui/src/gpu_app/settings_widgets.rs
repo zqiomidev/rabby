@@ -506,6 +506,7 @@ pub(super) fn textarea_box(
     let content = div()
         .flex()
         .flex_1()
+        .w_full()
         .min_w(gpui::rems(0.0 / 13.0))
         .min_h(gpui::rems(0.0 / 13.0))
         .items_start()
