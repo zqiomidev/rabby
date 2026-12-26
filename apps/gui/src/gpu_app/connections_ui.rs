@@ -5907,7 +5907,7 @@ impl GuiApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .max_w(px(180.))
+                    .max_w(px(320.))
                     .truncate()
                     .text_size(px(14.))
                     .line_height(px(18.))

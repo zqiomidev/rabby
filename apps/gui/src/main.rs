@@ -171,6 +171,123 @@ mod tests {
         assert!(topbar.contains("fn help_button_rect("));
         assert!(zh.contains("empty: \"当前暂无已安装的插件\""));
         assert!(en.contains("empty: \"No plugins installed yet\""));
+        // Profile names in the connections list must not truncate at 180px.
+        assert!(connections.contains(".max_w(px(320.))"));
+        assert!(!connections.contains(".max_w(px(180.))"));
+    }
+
+    #[test]
+    fn all_static_locale_keys_exist_in_both_locales() {
+        fn flatten_keys(
+            value: &serde_yaml::Value,
+            prefix: &str,
+            out: &mut std::collections::BTreeSet<String>,
+        ) {
+            if let serde_yaml::Value::Mapping(map) = value {
+                for (k, v) in map {
+                    let Some(key) = k.as_str() else { continue };
+                    let full = if prefix.is_empty() {
+                        key.to_string()
+                    } else {
+                        format!("{prefix}.{key}")
+                    };
+                    flatten_keys(v, &full, out);
+                }
+            } else {
+                out.insert(prefix.to_string());
+            }
+        }
+        fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read src dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        fn check_source(
+            source: &str,
+            zh: &std::collections::BTreeSet<String>,
+            en: &std::collections::BTreeSet<String>,
+            missing: &mut Vec<String>,
+        ) {
+            let bytes = source.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] != b't' {
+                    i += 1;
+                    continue;
+                }
+                if i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_') {
+                    i += 1;
+                    continue;
+                }
+                let rest = &source[i..];
+                let open = if rest.starts_with("t_args(") {
+                    7
+                } else if rest.starts_with("t(") {
+                    2
+                } else {
+                    i += 1;
+                    continue;
+                };
+                let mut j = i + open;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'"' {
+                    let start = j + 1;
+                    if let Some(len) = source[start..].find('"') {
+                        let key = &source[start..start + len];
+                        if !key.is_empty()
+                            && key
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+                            && (!zh.contains(key) || !en.contains(key))
+                        {
+                            missing.push(key.to_string());
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+        let zh: std::collections::BTreeSet<String> = {
+            let value: serde_yaml::Value =
+                serde_yaml::from_str(include_str!("../locales/zh-CN.yaml")).expect("zh yaml");
+            let mut keys = std::collections::BTreeSet::new();
+            flatten_keys(&value, "", &mut keys);
+            keys
+        };
+        let en: std::collections::BTreeSet<String> = {
+            let value: serde_yaml::Value =
+                serde_yaml::from_str(include_str!("../locales/en-US.yaml")).expect("en yaml");
+            let mut keys = std::collections::BTreeSet::new();
+            flatten_keys(&value, "", &mut keys);
+            keys
+        };
+        let mut files = Vec::new();
+        collect_rs_files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut missing = Vec::new();
+        for file in files {
+            let source = std::fs::read_to_string(&file).expect("read rust source");
+            let before = missing.len();
+            check_source(&source, &zh, &en, &mut missing);
+            for key in &mut missing[before..] {
+                *key = format!("{key} ({})", file.display());
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "static locale keys missing from locales: {missing:#?}"
+        );
     }
 
     #[test]

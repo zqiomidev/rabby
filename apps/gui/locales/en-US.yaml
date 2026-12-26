@@ -376,6 +376,7 @@ settings:
   core_offline_read: "configuration has not loaded yet; try again"
   shell_integration: "Shell integration"
   shell_integration_desc: "Allows quickly opening a terminal in the selected folder"
+  open_connections: "Open Connections"
   status:
     unsaved: "Unsaved changes"
     saving: "Saving…"
@@ -588,6 +589,7 @@ settings:
     desc: "Configuration is stored on this device; sync support will come later."
   window:
     density: "Spaciness"
+    density_desc: "Adjust spacing between interface elements"
     density_option:
       compact: "Compact"
       cozy: "Cozy"

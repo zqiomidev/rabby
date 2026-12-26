@@ -376,6 +376,7 @@ settings:
   core_offline_read: "尚未读取配置，请稍后重试"
   shell_integration: "Shell 集成"
   shell_integration_desc: "允许从资源管理器文件夹快速打开终端"
+  open_connections: "打开配置和连接"
   status:
     unsaved: "有未保存的修改"
     saving: "保存中…"
@@ -588,6 +589,7 @@ settings:
     desc: "配置仅保存在本机；同步能力将在后续版本提供。"
   window:
     density: "间隔"
+    density_desc: "调整界面元素之间的间距"
     density_option:
       compact: "紧凑"
       cozy: "舒适"
