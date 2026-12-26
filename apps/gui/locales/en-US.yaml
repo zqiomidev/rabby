@@ -555,7 +555,7 @@ settings:
     ui_size: "UI font size"
     ui_size_desc: "Base UI font size (8–20)"
     ui_scale: "Zoom mode"
-    ui_scale_desc: "Scales the whole UI and bars for large displays (app.ui_scale)"
+    ui_scale_desc: "Scales the whole UI and bars for large displays"
     ui_scale_standard: "Standard (100%)"
     restore_layout: "Restore last layout"
     restore_layout_desc: "Restore the saved layout geometry on startup; disabled uses defaults"
