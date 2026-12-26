@@ -33,7 +33,7 @@ use super::settings_widgets::{
     anchored_select, dropdown_panel, input_box, page_title, primary_button, secondary_button,
     section_title, toggle_switch, DropdownItem, FormRow,
 };
-use super::util::{mono_font, to_gpui, Palette};
+use super::util::{mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
@@ -370,7 +370,7 @@ fn pill_button(
         .gap(px(6.))
         .h(px(30.))
         .px(px(12.))
-        .rounded(px(6.))
+        .rounded(px(RADIUS_MD))
         .bg(if selected { p.accent } else { p.bg_surface })
         .border_1()
         .border_color(if selected { p.accent } else { p.border_default })
@@ -400,7 +400,7 @@ fn icon_action_button(
         .justify_center()
         .w(px(28.))
         .h(px(28.))
-        .rounded(px(4.))
+        .rounded(px(RADIUS_SM))
         .text_color(p.text_secondary)
         .cursor_pointer()
         .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
@@ -461,7 +461,7 @@ fn swatch_box(p: &Palette, color: &str) -> AnyElement {
     div()
         .w(px(20.))
         .h(px(20.))
-        .rounded(px(4.))
+        .rounded(px(RADIUS_SM))
         .bg(bg)
         .border_1()
         .border_color(p.border_default)
@@ -1036,7 +1036,7 @@ impl GuiApp {
             .w_full()
             .h(gpui::rems(super::settings_widgets::CONTROL_HEIGHT / 13.0))
             .px(gpui::rems(10.0 / 13.0))
-            .rounded(gpui::rems(4.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_SM / 13.0))
             .bg(p.bg_surface)
             .border_1()
             .border_color(if open { p.accent } else { p.border_default })
@@ -1123,7 +1123,7 @@ pub(super) fn panel_card(p: &Palette) -> gpui::Div {
         .flex()
         .flex_col()
         .w_full()
-        .rounded(gpui::rems(8.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_LG / 13.0))
         .bg(p.bg_surface)
         .border_1()
         .border_color(p.border_subtle)
@@ -3268,7 +3268,7 @@ impl GuiApp {
                     .w(px(500.))
                     .max_h(px(680.))
                     .overflow_y_scroll()
-                    .rounded(px(10.))
+                    .rounded(px(RADIUS_LG))
                     .bg(p.bg_elevated)
                     .border_1()
                     .border_color(p.border_strong)

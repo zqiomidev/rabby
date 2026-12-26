@@ -948,7 +948,7 @@ mod tests {
         assert!(settings_widgets.contains("bg(p.bg_elevated)"));
         assert!(settings_widgets.contains("border_color(p.border_default)"));
         assert!(settings_widgets.contains("shadow_md()"));
-        assert!(settings_widgets.contains("rounded(gpui::rems(radius / 13.0))"));
+        assert!(settings_widgets.contains("rounded(gpui::rems(RADIUS_LG / 13.0))"));
         assert!(!picker.contains("rgba("));
         assert!(!dialogs.contains("rgba("));
         assert!(!dialogs.contains("0x00000059"));
@@ -1809,5 +1809,61 @@ mod tests {
         // Picker/dialog inputs no longer reach into raw input widgets directly.
         assert!(!picker.contains("input_widget("));
         assert!(!dialogs.contains("input_widget("));
+    }
+
+    #[test]
+    fn gui_corner_radius_uses_unified_tokens() {
+        let util = include_str!("gpu_app/util.rs");
+        assert!(util.contains("pub(super) const RADIUS_SM: f32 = 4.0;"));
+        assert!(util.contains("pub(super) const RADIUS_MD: f32 = 6.0;"));
+        assert!(util.contains("pub(super) const RADIUS_LG: f32 = 8.0;"));
+        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        assert!(widgets.contains("pub(super) fn elevated_panel(p: &Palette)"));
+        assert!(!widgets.contains("pub radius: f32"));
+        let sources = [
+            util,
+            widgets,
+            include_str!("gpu_app/bottom.rs"),
+            include_str!("gpu_app/config_panels.rs"),
+            include_str!("gpu_app/connections.rs"),
+            include_str!("gpu_app/connections_ui.rs"),
+            include_str!("gpu_app/connection_dialogs.rs"),
+            include_str!("gpu_app/about.rs"),
+            include_str!("gpu_app/main_panel.rs"),
+            include_str!("gpu_app/picker.rs"),
+            include_str!("gpu_app/plugin_actions.rs"),
+            include_str!("gpu_app/profile_icons.rs"),
+            include_str!("gpu_app/settings_view.rs"),
+            include_str!("gpu_app/term_menu.rs"),
+            include_str!("gpu_app/topbar.rs"),
+        ];
+        for source in sources {
+            for marker in [".rounded(px(", ".rounded(gpui::rems("] {
+                let mut rest = source;
+                while let Some(pos) = rest.find(marker) {
+                    let after = &rest[pos + marker.len()..];
+                    assert!(
+                        !after.chars().next().is_some_and(|c| c.is_ascii_digit()),
+                        "hard-coded corner radius literal found after {marker}"
+                    );
+                    rest = after;
+                }
+            }
+            for forbidden in [".rounded_md()", ".rounded_sm()", ".rounded_lg()", "pub radius: f32"] {
+                assert!(!source.contains(forbidden), "non-token radius usage: {forbidden}");
+            }
+        }
+        for source in [
+            widgets,
+            include_str!("gpu_app/picker.rs"),
+            include_str!("gpu_app/connection_dialogs.rs"),
+            include_str!("gpu_app/topbar.rs"),
+            include_str!("gpu_app/bottom.rs"),
+            include_str!("gpu_app/connections_ui.rs"),
+        ] {
+            assert!(source.contains("elevated_panel("));
+            assert!(!source.contains("elevated_panel(&p,"));
+            assert!(!source.contains("elevated_panel(p,"));
+        }
     }
 }

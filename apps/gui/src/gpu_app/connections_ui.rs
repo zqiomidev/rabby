@@ -31,7 +31,7 @@ use super::settings_widgets::{
     ButtonOptions, ButtonVariant, DropdownItem, FormRow, IconButtonOptions, InputBoxStyle,
     TabStripItem,
 };
-use super::util::{to_gpui, Palette};
+use super::util::{to_gpui, Palette, RADIUS_LG, RADIUS_MD};
 use super::{GuiApp, Pending};
 use crate::config_file_edit::{
     connection_kind_from_meta, describe_connection, patch_yaml_fields, profile_origin,
@@ -1126,7 +1126,7 @@ fn modal_icon_preview(
         .w(px(36.))
         .h(px(36.))
         .flex_shrink_0()
-        .rounded(px(4.))
+        .rounded(px(RADIUS_MD))
         .bg(p.bg_canvas)
         .border_1()
         .border_color(p.border_default)
@@ -1271,7 +1271,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let target = *self.connections_ui.new_button_bounds.borrow();
-        let panel = elevated_panel(p, 6.0)
+        let panel = elevated_panel(p)
             .id("connections-new-menu")
             .w(px(176.))
             .p(px(4.))
@@ -1286,7 +1286,7 @@ impl GuiApp {
                     .gap(px(8.))
                     .h(px(34.))
                     .px(px(10.))
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_MD))
                     .cursor_pointer()
                     .text_size(px(13.))
                     .text_color(p.text_primary)
@@ -1312,7 +1312,7 @@ impl GuiApp {
                     .gap(px(8.))
                     .h(px(34.))
                     .px(px(10.))
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_MD))
                     .cursor_pointer()
                     .text_size(px(13.))
                     .text_color(p.text_primary)
@@ -1390,7 +1390,7 @@ impl GuiApp {
         let left = ((vw - width) / 2.).max(8.);
         let top = ((vh - 190.) / 2.).max(12.);
         let title = t_args("connections_ui.remove.title", &[("name", confirm.name.clone())]);
-        let card = elevated_panel(p, 10.0)
+        let card = elevated_panel(p)
             .id("connection-delete-dialog")
             .absolute()
             .left(px(left))
@@ -1531,7 +1531,7 @@ impl GuiApp {
                     this.ui_confirm_delete_group(false, cx);
                 },
             ));
-        let card = elevated_panel(p, 10.0)
+        let card = elevated_panel(p)
             .id("group-delete-dialog")
             .absolute()
             .left(px(left))
@@ -2485,7 +2485,7 @@ impl GuiApp {
                 },
             ));
 
-        let card = elevated_panel(p, 8.0)
+        let card = elevated_panel(p)
             .id("connection-modal")
             .absolute()
             .left(px(left))
@@ -2604,7 +2604,7 @@ impl GuiApp {
                     .w(px(36.))
                     .h(px(36.))
                     .flex_shrink_0()
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_MD))
                     .bg(p.bg_canvas)
                     .border_1()
                     .border_color(p.border_default)
@@ -2622,7 +2622,7 @@ impl GuiApp {
                     .w(px(38.))
                     .h(px(36.))
                     .flex_shrink_0()
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_MD))
                     .bg(color_swatch)
                     .border_1()
                     .border_color(p.border_default),
@@ -2679,7 +2679,7 @@ impl GuiApp {
                     .w_full()
                     .h(px(40.))
                     .px(px(14.))
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -2780,7 +2780,7 @@ impl GuiApp {
                     .w_full()
                     .mt(px(12.))
                     .py(px(4.))
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_LG))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -2832,7 +2832,7 @@ impl GuiApp {
                 },
             ));
 
-        let card = elevated_panel(p, 8.0)
+        let card = elevated_panel(p)
             .id("group-edit-modal")
             .absolute()
             .left(px(left))
@@ -5702,7 +5702,7 @@ impl GuiApp {
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
-                .rounded(px(8.))
+                .rounded(px(RADIUS_LG))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
@@ -5726,7 +5726,7 @@ impl GuiApp {
                 .flex_1()
                 .min_h(px(0.))
                 .w_full()
-                .rounded(px(8.))
+                .rounded(px(RADIUS_LG))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
@@ -5770,7 +5770,7 @@ impl GuiApp {
             .h(px(LIST_GROUP_H))
             .pl(px(indent))
             .pr(px(10.))
-            .rounded(px(4.))
+            .rounded(px(RADIUS_MD))
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -5882,7 +5882,7 @@ impl GuiApp {
             .flex_shrink_0()
             .pl(px(30.0 + depth * 18.0))
             .pr(px(10.))
-            .rounded(px(4.))
+            .rounded(px(RADIUS_MD))
             .opacity(if profile.hidden { 0.55 } else { 1.0 })
             .hover(|s| s.bg(p.bg_hover));
         if !profile.read_only {
@@ -6180,7 +6180,7 @@ impl GuiApp {
                     .w_full()
                     .h(px(42.))
                     .px(px(14.))
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.bg_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -6202,7 +6202,7 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .py(px(4.))
-            .rounded(px(6.))
+            .rounded(px(RADIUS_LG))
             .bg(p.bg_surface)
             .border_1()
             .border_color(p.border_subtle)
@@ -6252,7 +6252,6 @@ impl GuiApp {
                 height: 46.0,
                 text_size: 15.0 / 13.0,
                 accent: true,
-                radius: 6.0,
                 ..Default::default()
             },
         );
@@ -6302,7 +6301,7 @@ impl GuiApp {
                 .w_full()
                 .h(px(34.))
                 .px(px(10.))
-                .rounded(px(5.))
+                .rounded(px(RADIUS_MD))
                 .cursor_pointer()
                 .bg(if is_selected { p.accent } else { p.bg_elevated })
                 .hover(move |s| {
@@ -6386,7 +6385,7 @@ impl GuiApp {
             );
         }
 
-        let card = elevated_panel(p, 6.0)
+        let card = elevated_panel(p)
             .id("connections-picker")
             .absolute()
             .left(px(left))
@@ -6545,7 +6544,7 @@ impl GuiApp {
             .items_center()
             .w_full()
             .h(px(50.))
-            .rounded(px(4.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(p.border_subtle)
             .overflow_hidden();
@@ -6924,7 +6923,7 @@ impl GuiApp {
                     .gap(px(6.))
                     .w_full()
                     .p(px(10.))
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_LG))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)

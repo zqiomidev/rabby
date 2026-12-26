@@ -15,7 +15,7 @@ use dotterm_ui_kit::layout;
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::settings_widgets::{elevated_panel, icon_button, IconButtonOptions};
-use super::util::{tip, type_label, DragGhost, Palette};
+use super::util::{tip, type_label, DragGhost, Palette, RADIUS_MD};
 use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
 use crate::i18n::{t, t_args};
 use dotterm_protocol::ConnectionType;
@@ -145,7 +145,7 @@ impl GuiApp {
                     .gap(gpui::rems(8.0 / 13.0))
                     .px(gpui::rems(10.0 / 13.0))
                     .h(gpui::rems(34.0 / 13.0))
-                    .rounded(gpui::rems(4.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_MD / 13.0))
                     .bg(if active { p.bg_active } else { p.bg_elevated })
                     .hover(|style| style.bg(p.bg_hover))
                     .cursor_pointer()
@@ -193,7 +193,7 @@ impl GuiApp {
                     .into_any_element(),
             );
         }
-        let panel = elevated_panel(&p, 4.0)
+        let panel = elevated_panel(&p)
             .id("overflow-popup")
             .absolute()
             .top(px(bar_h))
@@ -351,7 +351,7 @@ impl GuiApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .opacity(0.0)
                         .group_hover("tab", |style| style.opacity(1.0))
                         .text_size(gpui::rems(15.0 / 13.0))
@@ -418,7 +418,7 @@ impl GuiApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .opacity(0.0)
                         .group_hover("tab", |style| style.opacity(1.0))
                         .text_color(p.text_muted)

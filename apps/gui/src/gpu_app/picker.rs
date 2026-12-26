@@ -18,7 +18,7 @@ use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};
 use super::settings_widgets::{elevated_panel, input_box_styled, key_badge, InputBoxStyle};
-use super::util::Palette;
+use super::util::{Palette, RADIUS_MD};
 use super::GuiApp;
 use crate::i18n::t;
 
@@ -200,6 +200,7 @@ impl GuiApp {
                         .w_full()
                         .h(px(PICKER_ROW_HEIGHT))
                         .px(gpui::rems(16.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                         .hover(move |s| {
                             if is_selected {
@@ -276,6 +277,7 @@ impl GuiApp {
                         .w_full()
                         .h(px(PICKER_ROW_HEIGHT))
                         .px(gpui::rems(16.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                         .hover(move |s| {
                             if is_selected {
@@ -333,6 +335,7 @@ impl GuiApp {
                             .w_full()
                             .h(px(PICKER_ROW_HEIGHT))
                             .px(gpui::rems(16.0 / 13.0))
+                            .rounded(gpui::rems(RADIUS_MD / 13.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(p.bg_hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -384,6 +387,7 @@ impl GuiApp {
             .flex_1()
             .h_full()
             .px(gpui::rems(14.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_MD / 13.0))
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -401,6 +405,8 @@ impl GuiApp {
             .items_center()
             .h(px(PICKER_FOOTER_HEIGHT))
             .flex_shrink_0()
+            .px(gpui::rems(4.0 / 13.0))
+            .py(gpui::rems(3.0 / 13.0))
             .border_t_1()
             .border_color(p.border_subtle)
             .bg(p.bg_surface)
@@ -447,7 +453,7 @@ impl GuiApp {
                 }),
             )
             .child(
-                elevated_panel(&p, 4.0)
+                elevated_panel(&p)
                     .id("picker-panel")
                     .absolute()
                     .top(px(top_bar_h))
@@ -464,6 +470,7 @@ impl GuiApp {
                             .flex_1()
                             .min_h(gpui::rems(0.0 / 13.0))
                             .overflow_y_scroll()
+                            .px(gpui::rems(6.0 / 13.0))
                             .pb(gpui::rems(8.0 / 13.0))
                             .children(list),
                     )

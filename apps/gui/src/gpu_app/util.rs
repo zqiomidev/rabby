@@ -6,6 +6,13 @@ use gpui::{
 };
 use dotterm_theme::{Color, ResolvedTheme, TokenKey};
 
+/// Unified corner radius scale (`docs/12-ui-design.md` §2):
+/// small inputs/badges, medium buttons/list rows, large cards/dialogs/floating
+/// panels. Every corner radius in the GUI must come from these tokens.
+pub(super) const RADIUS_SM: f32 = 4.0;
+pub(super) const RADIUS_MD: f32 = 6.0;
+pub(super) const RADIUS_LG: f32 = 8.0;
+
 pub fn to_gpui(color: Color) -> Rgba {
     rgb((color.r as u32) << 16 | (color.g as u32) << 8 | color.b as u32)
 }
@@ -156,7 +163,7 @@ impl Render for DragGhost {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(gpui::rems(RADIUS_MD / 13.0))
             .bg(if self.accent { rgb(0x3b6fd4) } else { rgb(0x2a303a) })
             .text_color(rgb(0xffffff))
             .text_size(gpui::rems(1.0))
@@ -179,7 +186,7 @@ impl Render for TooltipView {
         div()
             .px(gpui::rems(8.0 / 13.0))
             .py(gpui::rems(4.0 / 13.0))
-            .rounded(gpui::rems(6.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_LG / 13.0))
             .bg(self.bg)
             .border_1()
             .border_color(self.border)

@@ -18,7 +18,7 @@ use super::settings_widgets::{
     elevated_panel, icon_button, input_box_styled, primary_button, secondary_button,
     textarea_box, IconButtonOptions, InputBoxStyle,
 };
-use super::util::{mono_font, status_dot, tip, DragGhost, Palette};
+use super::util::{mono_font, status_dot, tip, DragGhost, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
@@ -85,7 +85,7 @@ impl GuiApp {
                 .h(gpui::rems(24.0 / 13.0))
                 .px(gpui::rems(5.0 / 13.0))
                 .flex_shrink_0()
-                .rounded(gpui::rems(3.0 / 13.0))
+                .rounded(gpui::rems(RADIUS_SM / 13.0))
                 .cursor_pointer()
                 .font_family(mono_font())
                 .text_size(gpui::rems(1.0))
@@ -136,7 +136,7 @@ impl GuiApp {
                     .h(gpui::rems(24.0 / 13.0))
                     .px(gpui::rems(5.0 / 13.0))
                     .flex_shrink_0()
-                    .rounded(gpui::rems(3.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_SM / 13.0))
                     .cursor_pointer()
                     .font_family(mono_font())
                     .text_size(gpui::rems(1.0))
@@ -328,7 +328,7 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    elevated_panel(&p, 10.0)
+                    elevated_panel(&p)
                         .id("quick-dialog")
                         .absolute()
                         .left(px(left))
@@ -351,7 +351,6 @@ impl GuiApp {
                             InputBoxStyle {
                                 id: Some("quick-dialog-name".into()),
                                 height: 36.0,
-                                radius: 8.0,
                                 ..Default::default()
                             },
                         ))
@@ -361,7 +360,6 @@ impl GuiApp {
                             InputBoxStyle {
                                 id: Some("quick-dialog-command".into()),
                                 height: 104.0,
-                                radius: 8.0,
                                 ..Default::default()
                             },
                         ))
@@ -438,7 +436,7 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    elevated_panel(&p, 9.0)
+                    elevated_panel(&p)
                         .absolute()
                         .left(px(left))
                         .top(px(top))
@@ -452,7 +450,7 @@ impl GuiApp {
                                 .items_center()
                                 .px(gpui::rems(10.0 / 13.0))
                                 .py(gpui::rems(7.0 / 13.0))
-                                .rounded(gpui::rems(6.0 / 13.0))
+                                .rounded(gpui::rems(RADIUS_MD / 13.0))
                                 .text_size(gpui::rems(1.0))
                                 .text_color(if draft_empty { p.text_muted } else { p.text_primary })
                                 .cursor_pointer()
@@ -496,7 +494,7 @@ impl GuiApp {
             .gap(gpui::rems(8.0 / 13.0))
             .pl(gpui::rems(11.0 / 13.0))
             .pr(gpui::rems(7.0 / 13.0))
-            .rounded(gpui::rems(8.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_LG / 13.0))
             .bg(p.bg_elevated)
             .border_1()
             .border_color(p.border_default)

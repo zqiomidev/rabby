@@ -13,7 +13,7 @@
 //!
 //! Both dialogs use the same top-centered Tabby floating-card style as the
 //! connection picker (transparent backdrop without a dark scrim, `bg.elevated`,
-//! 4px radius, thin border and shadow).
+//! 8px radius, thin border and shadow).
 
 use gpui::{
     div, px, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _,
@@ -28,7 +28,7 @@ use super::settings_widgets::{
     checkbox, elevated_panel, input_box_styled, key_badge, primary_button, secondary_button,
     InputBoxStyle,
 };
-use super::util::Palette;
+use super::util::{Palette, RADIUS_MD};
 use super::{FocusTarget, GuiApp};
 use crate::i18n::{t, t_args};
 
@@ -377,7 +377,7 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    elevated_panel(&p, 4.0)
+                    elevated_panel(&p)
                         .id("password-dialog")
                         .absolute()
                         .left(px(left))
@@ -514,6 +514,7 @@ impl GuiApp {
                     .w_full()
                     .h(gpui::rems(BAUD_ROW_HEIGHT / 13.0))
                     .px(gpui::rems(14.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_MD / 13.0))
                     .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                     .hover(move |s| {
                         if is_selected {
@@ -557,7 +558,7 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    elevated_panel(&p, 4.0)
+                    elevated_panel(&p)
                         .id("baud-dialog")
                         .absolute()
                         .top(px(top_bar_h))
@@ -609,6 +610,7 @@ impl GuiApp {
                                 .flex_1()
                                 .min_h(gpui::rems(0.0 / 13.0))
                                 .overflow_y_scroll()
+                                .px(gpui::rems(6.0 / 13.0))
                                 .py(gpui::rems(6.0 / 13.0))
                                 .children(rows),
                         ),

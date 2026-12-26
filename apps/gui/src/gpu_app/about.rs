@@ -17,7 +17,7 @@ use super::settings_widgets::{
     icon_button, primary_button, secondary_button, segmented_control, toggle_switch,
     IconButtonOptions,
 };
-use super::util::{mono_font, Palette};
+use super::util::{mono_font, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::settings_config::PatchValue;
@@ -296,7 +296,7 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .rounded(gpui::rems(8.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_LG / 13.0))
             .bg(p.bg_surface)
             .border_1()
             .border_color(p.border_subtle)
@@ -316,7 +316,7 @@ impl GuiApp {
                             .justify_center()
                             .w(gpui::rems(52.0 / 13.0))
                             .h(gpui::rems(52.0 / 13.0))
-                            .rounded(gpui::rems(13.0 / 13.0))
+                            .rounded(gpui::rems(RADIUS_LG / 13.0))
                             .bg(p.accent)
                             .flex_shrink_0()
                             .child(icon("terminal", 26.0, p.text_inverse)),
@@ -499,7 +499,7 @@ impl GuiApp {
                                 .min_w(px(0.))
                                 .h(gpui::rems(34.0 / 13.0))
                                 .px(gpui::rems(10.0 / 13.0))
-                                .rounded(gpui::rems(4.0 / 13.0))
+                                .rounded(gpui::rems(RADIUS_SM / 13.0))
                                 .bg(p.bg_canvas)
                                 .border_1()
                                 .border_color(p.border_default)
@@ -549,7 +549,7 @@ impl GuiApp {
                         .justify_center()
                         .w(gpui::rems(30.0 / 13.0))
                         .h(gpui::rems(30.0 / 13.0))
-                        .rounded(gpui::rems(6.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .bg(p.bg_active)
                         .flex_shrink_0()
                         .child(icon(icon_name, 15.0, p.text_secondary)),

@@ -20,7 +20,7 @@ use gpui_kit::base::input::{InputState, TextareaState};
 
 use super::icons::icon;
 use super::settings::SettingsDropdownKind;
-use super::util::{mono_font, tip, Palette};
+use super::util::{mono_font, tip, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::t;
 
@@ -333,7 +333,7 @@ pub(super) fn tab_strip(
                     .right(gpui::rems(0.0 / 13.0))
                     .bottom(gpui::rems(0.0 / 13.0))
                     .h(gpui::rems(2.0 / 13.0))
-                    .rounded(gpui::rems(1.0 / 13.0))
+                    .rounded_full()
                     .bg(if item.active { p.accent } else { p.bg_canvas }),
             )
             .into_any_element()
@@ -367,7 +367,6 @@ pub(super) struct InputBoxStyle {
     pub mono: bool,
     /// `false` renders a borderless inline input embedded in a framed bar.
     pub framed: bool,
-    pub radius: f32,
 }
 
 impl Default for InputBoxStyle {
@@ -381,7 +380,6 @@ impl Default for InputBoxStyle {
             accent: false,
             mono: false,
             framed: true,
-            radius: 4.0,
         }
     }
 }
@@ -400,7 +398,6 @@ pub(super) fn input_box_styled(
         accent,
         mono,
         framed,
-        radius,
     } = style;
     let mut el = div().flex().items_center().min_w(gpui::rems(0.0 / 13.0));
     el = match width {
@@ -411,7 +408,7 @@ pub(super) fn input_box_styled(
     if framed {
         el = el
             .px(gpui::rems(10.0 / 13.0))
-            .rounded(gpui::rems(radius / 13.0))
+            .rounded(gpui::rems(RADIUS_SM / 13.0))
             .bg(p.bg_surface)
             .border_1()
             .border_color(if invalid {
@@ -471,7 +468,6 @@ pub(super) fn textarea_box(
         accent,
         mono,
         framed,
-        radius,
     } = style;
     let mut el = div()
         .flex()
@@ -487,7 +483,7 @@ pub(super) fn textarea_box(
         el = el
             .px(gpui::rems(10.0 / 13.0))
             .py(gpui::rems(8.0 / 13.0))
-            .rounded(gpui::rems(radius / 13.0))
+            .rounded(gpui::rems(RADIUS_SM / 13.0))
             .bg(p.bg_surface)
             .border_1()
             .border_color(if invalid {
@@ -543,7 +539,7 @@ pub(super) fn readonly_field(
     el = el
         .h(gpui::rems(height / 13.0))
         .px(gpui::rems(10.0 / 13.0))
-        .rounded(gpui::rems(4.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_SM / 13.0))
         .bg(p.bg_surface)
         .border_1()
         .border_color(if invalid { p.danger } else { p.border_default })
@@ -600,7 +596,7 @@ fn search_input_box_inner(
         .w_full()
         .h(gpui::rems(CONTROL_HEIGHT / 13.0))
         .px(gpui::rems(10.0 / 13.0))
-        .rounded(gpui::rems(4.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_SM / 13.0))
         .bg(p.bg_surface)
         .border_1()
         .border_color(p.border_default);
@@ -719,7 +715,7 @@ pub(super) fn checkbox(
                 .justify_center()
                 .w(gpui::rems(15.0 / 13.0))
                 .h(gpui::rems(15.0 / 13.0))
-                .rounded(gpui::rems(3.0 / 13.0))
+                .rounded(gpui::rems(RADIUS_SM / 13.0))
                 .bg(if checked { p.accent } else { p.bg_canvas })
                 .border_1()
                 .border_color(if checked { p.accent } else { p.border_strong })
@@ -762,6 +758,7 @@ pub(super) fn segmented_control(
                 .justify_center()
                 .h(gpui::rems(CONTROL_HEIGHT / 13.0))
                 .px(gpui::rems(10.0 / 13.0))
+                .rounded(gpui::rems(RADIUS_MD / 13.0))
                 .text_size(gpui::rems(1.0))
                 .text_color(if selected { p.text_inverse } else { p.text_secondary })
                 .bg(if selected { p.accent } else { p.bg_surface })
@@ -877,7 +874,7 @@ pub(super) fn button(
         .h(gpui::rems(CONTROL_HEIGHT / 13.0))
         .px(gpui::rems(padding_x / 13.0))
         .flex_shrink_0()
-        .rounded(gpui::rems(6.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_MD / 13.0))
         .bg(if enabled { bg } else { p.bg_active })
         .border_1()
         .border_color(if enabled { border } else { p.border_subtle })
@@ -1074,7 +1071,7 @@ pub(super) fn icon_button(
         .w(gpui::rems(width / 13.0))
         .h(gpui::rems(height / 13.0))
         .flex_shrink_0()
-        .rounded(gpui::rems(4.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_MD / 13.0))
         .cursor_pointer();
     if outlined {
         el = el
@@ -1119,7 +1116,7 @@ pub(super) fn badge(label: impl Into<String>, bg: Rgba, fg: Rgba) -> AnyElement 
         .justify_center()
         .h(gpui::rems(18.0 / 13.0))
         .px(gpui::rems(6.0 / 13.0))
-        .rounded(gpui::rems(4.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_SM / 13.0))
         .bg(bg)
         .text_size(gpui::rems(11.0 / 13.0))
         .line_height(gpui::rems(14.0 / 13.0))
@@ -1144,7 +1141,7 @@ pub(super) fn key_badge(
         .flex_shrink_0()
         .px(gpui::rems(6.0 / 13.0))
         .h(gpui::rems(22.0 / 13.0))
-        .rounded(gpui::rems(3.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_SM / 13.0))
         .bg(p.bg_canvas)
         .text_size(gpui::rems(12.0 / 13.0))
         .font_weight(FontWeight::SEMIBOLD)
@@ -1192,7 +1189,7 @@ where
         .w_full()
         .h(gpui::rems(CONTROL_HEIGHT / 13.0))
         .px(gpui::rems(10.0 / 13.0))
-        .rounded(gpui::rems(4.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_SM / 13.0))
         .bg(p.bg_surface)
         .border_1()
         .border_color(if open { p.accent } else { p.border_default })
@@ -1308,7 +1305,7 @@ pub(super) fn dropdown_panel(
             ))
             .px(gpui::rems(8.0 / 13.0))
             .py(gpui::rems(4.0 / 13.0))
-            .rounded(gpui::rems(4.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_MD / 13.0))
             .text_size(gpui::rems(1.0))
             .text_color(if is_selected || is_highlighted {
                 p.text_primary
@@ -1380,7 +1377,7 @@ pub(super) fn dropdown_panel(
         .p(gpui::rems(DROPDOWN_PADDING / 13.0))
         .flex()
         .flex_col()
-        .rounded(gpui::rems(6.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_LG / 13.0))
         .bg(p.bg_elevated)
         .border_1()
         .border_color(p.border_default)
@@ -1476,7 +1473,7 @@ pub(super) fn link_card(
         .w_full()
         .h(gpui::rems(52.0 / 13.0))
         .px(gpui::rems(10.0 / 13.0))
-        .rounded(gpui::rems(6.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_MD / 13.0))
         .cursor_pointer()
         .hover(|style| style.bg(p.bg_hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
@@ -1528,7 +1525,7 @@ pub(super) fn info_card(
         .w_full()
         .py(gpui::rems(36.0 / 13.0))
         .px(gpui::rems(24.0 / 13.0))
-        .rounded(gpui::rems(8.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_LG / 13.0))
         .bg(p.bg_surface)
         .border_1()
         .border_color(p.border_subtle)
@@ -1612,12 +1609,12 @@ pub(super) fn overlay_backdrop(vw: f32, vh: f32, dim: bool) -> Div {
 }
 
 /// Floating elevated card chrome (modals, anchored panels, top overlays).
-/// Compose with position + id at the call site.
-pub(super) fn elevated_panel(p: &Palette, radius: f32) -> Div {
+/// All floating surfaces share the same large corner radius.
+pub(super) fn elevated_panel(p: &Palette) -> Div {
     div()
         .flex()
         .flex_col()
-        .rounded(gpui::rems(radius / 13.0))
+        .rounded(gpui::rems(RADIUS_LG / 13.0))
         .bg(p.bg_elevated)
         .border_1()
         .border_color(p.border_default)

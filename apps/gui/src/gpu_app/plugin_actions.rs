@@ -13,7 +13,7 @@ use gpui::{
 use dotterm_protocol::PluginToolbarItem;
 
 use super::icons::icon;
-use super::util::{mono_font, tip, Palette};
+use super::util::{mono_font, tip, Palette, RADIUS_LG, RADIUS_MD};
 use super::{ConnectionStatus, GuiApp, Pending};
 use crate::i18n::t;
 
@@ -174,7 +174,7 @@ impl GuiApp {
                         .gap(gpui::rems(8.0 / 13.0))
                         .px(gpui::rems(10.0 / 13.0))
                         .h(px(MENU_ROW_HEIGHT))
-                        .rounded(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_MD / 13.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(p.bg_hover))
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _window, cx| {
@@ -205,7 +205,7 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .gap(gpui::rems(1.0 / 13.0))
-                .rounded(gpui::rems(6.0 / 13.0))
+                .rounded(gpui::rems(RADIUS_LG / 13.0))
                 .bg(p.bg_elevated)
                 .border_1()
                 .border_color(p.border_default)

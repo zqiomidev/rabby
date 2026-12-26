@@ -18,7 +18,7 @@ use gpui::{div, AnyElement, IntoElement, ParentElement, Styled as _};
 use dotterm_theme::{Color, IconKey, ResolvedTheme, TokenKey};
 
 use super::icons::{custom_svg as custom_svg_element, icon};
-use super::util::to_gpui;
+use super::util::{to_gpui, RADIUS_SM};
 use crate::profile_parse::ProfileMeta;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,7 +236,7 @@ pub(super) fn badge(
         .flex_shrink_0()
         .bg(to_gpui(bg))
         .child(icon(glyph, glyph_size, to_gpui(fg)));
-    el = if circular { el.rounded_full() } else { el.rounded(gpui::rems(4.0 / 13.0)) };
+    el = if circular { el.rounded_full() } else { el.rounded(gpui::rems(RADIUS_SM / 13.0)) };
     el.into_any_element()
 }
 

@@ -16,7 +16,7 @@ use super::settings::{
     SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::settings_widgets::*;
-use super::util::{mono_font, tip, to_gpui, Palette};
+use super::util::{mono_font, tip, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::keymap::parse_key_combo;
@@ -151,7 +151,7 @@ impl GuiApp {
                 .h(gpui::rems(density.nav_item_height() / 13.0))
                 .px(gpui::rems(12.0 / 13.0))
                 .flex_shrink_0()
-                .rounded(gpui::rems(6.0 / 13.0))
+                .rounded(gpui::rems(RADIUS_MD / 13.0))
                 .cursor_pointer()
                 .text_size(gpui::rems(14.0 / 13.0))
                 .font_weight(if active {
@@ -780,7 +780,7 @@ impl GuiApp {
                 .gap(gpui::rems(6.0 / 13.0))
                 .w_full()
                 .p(gpui::rems(12.0 / 13.0))
-                .rounded(gpui::rems(8.0 / 13.0))
+                .rounded(gpui::rems(RADIUS_LG / 13.0))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(if selected { p.accent } else { p.border_subtle })
@@ -877,7 +877,7 @@ impl GuiApp {
                         .h(gpui::rems(28.0 / 13.0))
                         .pl(gpui::rems(8.0 / 13.0))
                         .pr(gpui::rems(3.0 / 13.0))
-                        .rounded(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_SM / 13.0))
                         .bg(p.bg_surface)
                         .border_1()
                         .border_color(p.accent)
@@ -900,7 +900,7 @@ impl GuiApp {
                                 .justify_center()
                                 .w(gpui::rems(18.0 / 13.0))
                                 .h(gpui::rems(18.0 / 13.0))
-                                .rounded(gpui::rems(3.0 / 13.0))
+                                .rounded(gpui::rems(RADIUS_SM / 13.0))
                                 .cursor_pointer()
                                 .hover(|style| style.bg(p.bg_hover).text_color(p.danger))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -928,7 +928,7 @@ impl GuiApp {
                     .items_center()
                     .h(gpui::rems(28.0 / 13.0))
                     .px(gpui::rems(8.0 / 13.0))
-                    .rounded(gpui::rems(4.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_SM / 13.0))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -947,7 +947,7 @@ impl GuiApp {
                         .items_center()
                         .h(gpui::rems(28.0 / 13.0))
                         .px(gpui::rems(10.0 / 13.0))
-                        .rounded(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_SM / 13.0))
                         .bg(p.accent_tint)
                         .border_1()
                         .border_color(p.accent)
@@ -972,7 +972,7 @@ impl GuiApp {
                         .items_center()
                         .h(gpui::rems(28.0 / 13.0))
                         .px(gpui::rems(6.0 / 13.0))
-                        .rounded(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_SM / 13.0))
                         .text_size(gpui::rems(1.0))
                         .text_color(p.text_muted)
                         .cursor_pointer()
@@ -1732,7 +1732,7 @@ impl GuiApp {
                     .min_h(gpui::rems(92.0 / 13.0))
                     .px(gpui::rems(14.0 / 13.0))
                     .py(gpui::rems(12.0 / 13.0))
-                    .rounded(gpui::rems(8.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_LG / 13.0))
                     .bg(p.bg_surface)
                     .border_1()
                     .border_color(p.border_subtle)
@@ -1781,7 +1781,7 @@ impl GuiApp {
             .w_full()
             .min_h(gpui::rems(84.0 / 13.0))
             .p(gpui::rems(12.0 / 13.0))
-            .rounded(gpui::rems(8.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_LG / 13.0))
             .bg(p.bg_canvas)
             .border_1()
             .border_color(p.border_default)
@@ -1903,7 +1903,7 @@ impl GuiApp {
             .w_full()
             .min_w(gpui::rems(0.0 / 13.0))
             .min_h(gpui::rems(0.0 / 13.0))
-            .rounded(gpui::rems(4.0 / 13.0))
+            .rounded(gpui::rems(RADIUS_SM / 13.0))
             .bg(p.bg_surface)
             .border_1()
             .border_color(if valid { p.border_default } else { p.danger })
@@ -2241,7 +2241,7 @@ fn render_preview(style: &PreviewStyle) -> AnyElement {
         .flex()
         .flex_col()
         .w_full()
-        .rounded(gpui::rems(6.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_MD / 13.0))
         .p(gpui::rems(10.0 / 13.0))
         .bg(style.bg)
         .font_family(style.font_family.clone())

@@ -11,7 +11,7 @@ use gpui::{
 use dotterm_protocol::SessionState;
 
 use super::icons::icon;
-use super::util::{tip, Palette};
+use super::util::{tip, Palette, RADIUS_LG, RADIUS_MD};
 use super::GuiApp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +41,7 @@ fn action_row(
         .gap(gpui::rems(8.0 / 13.0))
         .h(gpui::rems(32.0 / 13.0))
         .px(gpui::rems(10.0 / 13.0))
-        .rounded(gpui::rems(6.0 / 13.0))
+        .rounded(gpui::rems(RADIUS_MD / 13.0))
         .text_size(gpui::rems(1.0))
         .text_color(p.text_primary)
         .cursor_pointer()
@@ -130,7 +130,7 @@ impl GuiApp {
                         .flex()
                         .flex_col()
                         .gap(gpui::rems(1.0 / 13.0))
-                        .rounded(gpui::rems(9.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_LG / 13.0))
                         .bg(p.bg_elevated)
                         .border_1()
                         .border_color(p.border_default)

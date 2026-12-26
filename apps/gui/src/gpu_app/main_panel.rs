@@ -15,7 +15,7 @@ use super::settings_widgets::{
     button, icon_button, input_box_styled, ButtonOptions, ButtonVariant, IconButtonOptions,
     InputBoxStyle,
 };
-use super::util::{to_gpui_alpha, Palette};
+use super::util::{to_gpui_alpha, Palette, RADIUS_LG, RADIUS_MD};
 use super::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
 use crate::terminal_element::TerminalElement;
@@ -205,7 +205,7 @@ impl GuiApp {
                     .gap(gpui::rems(6.0 / 13.0))
                     .px(gpui::rems(8.0 / 13.0))
                     .py(gpui::rems(5.0 / 13.0))
-                    .rounded(gpui::rems(9.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_LG / 13.0))
                     .bg(p.bg_elevated)
                     .border_1()
                     .border_color(p.border_strong)
@@ -307,7 +307,7 @@ impl GuiApp {
                             .id("scroll-to-bottom")
                             .px(gpui::rems(7.0 / 13.0))
                             .py(gpui::rems(2.0 / 13.0))
-                            .rounded(gpui::rems(5.0 / 13.0))
+                            .rounded(gpui::rems(RADIUS_MD / 13.0))
                             .bg(p.accent)
                             .text_color(p.text_inverse)
                             .text_size(gpui::rems(1.0))
@@ -365,7 +365,7 @@ impl GuiApp {
             .justify_center()
             .w(px(size))
             .h(px(size))
-            .rounded(px(size * 0.26))
+            .rounded(px(RADIUS_LG))
             .bg(tint)
             .border_1()
             .border_color(color)
