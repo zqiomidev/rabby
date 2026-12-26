@@ -311,6 +311,8 @@ mod tests {
         for id in [
             "connections-new",
             "connections-list",
+            "connections-filter-box",
+            "connections-title",
             "conn-row-",
             "conn-default-",
             "conn-play-",
@@ -320,9 +322,31 @@ mod tests {
             "connection-modal",
             "connection-modal-save",
             "connection-modal-cancel",
+            "connection-modal-close",
+            "connection-modal-tab-content",
+            "connection-kind-row",
+            "connection-tabs",
+            "connection-tab-",
+            "conn-kind-",
+            "conn-choice-",
+            "conn-field-",
+            "conn-left-",
+            "conn-icon-preset-",
             "connection-delete-confirm",
         ] {
             assert!(connections.contains(id), "missing connections UI id: {id}");
+        }
+        // Tab split + per-field validation location wiring.
+        assert!(connections.contains("tabs_for_kind"));
+        assert!(connections.contains("tab_for_field"));
+        assert!(connections.contains("error_field"));
+        assert!(connections.contains("active_tab"));
+        assert!(connections.contains("set_connection_tab"));
+        assert!(connections.contains("switch_new_connection_kind"));
+        // Retired monolithic form helpers are gone (replaced by tabbed form rows
+        // and 2-column choice grids).
+        for removed in ["fn pair_fields", "fn kind_choice_field(", "fn choice_field("] {
+            assert!(!connections.contains(removed), "retired helper still present: {removed}");
         }
         assert!(connections.contains("set_default_profile"));
 

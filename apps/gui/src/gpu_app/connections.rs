@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     div, px, AnyElement, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window,
+    IntoElement, MouseButton, ParentElement, Rgba, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState, TextareaState};
 use dotterm_protocol::ProfileDocument;
@@ -26,18 +26,42 @@ use super::util::{input_widget, textarea_widget, tip, to_gpui, Palette};
 use super::{GuiApp, Pending};
 use crate::config_file_edit::{
     build_connection_groups, duplicate_profile_id, is_valid_secret_ref, patch_yaml_fields,
-    replace_top_level_id, suggest_connection_id, validate_profile_id_full, ConnectionForm,
-    ConnectionGroupKind, ConnectionKind, FieldPatch, FormField, AUTH_METHODS, FLOW_CONTROLS,
-    KNOWN_HOSTS_POLICIES, LINE_ENDINGS, LOCAL_SHELL_PRESETS, PARITIES, STOP_BITS,
-    WSL_SHELL_PRESETS,
+    replace_top_level_id, suggest_connection_id, tab_for_field, tabs_for_kind,
+    validate_profile_id_full, ConnectionForm, ConnectionGroupKind, ConnectionKind, ConnectionTab,
+    FieldPatch, FormField, AUTH_METHODS, FLOW_CONTROLS, KNOWN_HOSTS_POLICIES, LINE_ENDINGS,
+    LOCAL_SHELL_PRESETS, PARITIES, STOP_BITS, WSL_SHELL_PRESETS,
 };
 use crate::i18n::{t, t_args};
 
-const MODAL_WIDTH: f32 = 780.0;
+const MODAL_WIDTH: f32 = 840.0;
 const MODAL_MIN_WIDTH: f32 = 340.0;
-const MODAL_HEIGHT_MAX: f32 = 680.0;
-const MODAL_HEIGHT_MIN: f32 = 400.0;
-const CONNECTIONS_CONTENT_MAX_WIDTH: f32 = 700.0;
+const MODAL_HEIGHT_MAX: f32 = 720.0;
+const MODAL_HEIGHT_MIN: f32 = 420.0;
+const MODAL_HEADER_H: f32 = 52.0;
+const MODAL_FOOTER_H: f32 = 56.0;
+const MODAL_PAD_X: f32 = 24.0;
+const MODAL_LEFT_WIDTH: f32 = 250.0;
+const MODAL_COL_GAP: f32 = 24.0;
+const MODAL_CONTROL_WIDTH: f32 = 320.0;
+const MODAL_TAB_WIDTH: f32 = 112.0;
+const MODAL_TAB_STRIP_H: f32 = 40.0;
+const MODAL_KIND_ROW_H: f32 = 30.0;
+const MODAL_KIND_CHIP_W: f32 = 88.0;
+const MODAL_KIND_CHIP_GAP: f32 = 6.0;
+const MODAL_KIND_LABEL_W: f32 = 30.0;
+const MODAL_LEFT_INPUT_H: f32 = 56.0;
+const MODAL_LEFT_ICON_H: f32 = 86.0;
+const MODAL_LEFT_GAP: f32 = 12.0;
+const MODAL_ROW_INPUT_H: f32 = 48.0;
+const MODAL_ROW_TEXTAREA_H: f32 = 88.0;
+const MODAL_ROW_GAP: f32 = 6.0;
+const MODAL_CHOICE_CHIP_W: f32 = 156.0;
+const MODAL_CHOICE_CHIP_H: f32 = 30.0;
+const MODAL_CHOICE_GAP: f32 = 8.0;
+const CONNECTIONS_CONTENT_MAX_WIDTH: f32 = 780.0;
+const CONNECTIONS_ICON_PRESETS: &[&str] = &[
+    "terminal", "local", "ssh", "serial", "telnet", "wsl", "ubuntu", "bash",
+];
 
 #[derive(Clone)]
 pub(super) enum ConnectionModalMode {
@@ -50,6 +74,10 @@ pub(super) struct ConnectionModal {
     pub mode: ConnectionModalMode,
     pub form: ConnectionForm,
     pub error: Option<String>,
+    /// Field that caused the last local validation error; drives both the
+    /// active tab and the inline red error under that control.
+    pub error_field: Option<FormField>,
+    pub active_tab: ConnectionTab,
     pub busy: bool,
     pub needs_sync: bool,
 }
@@ -115,6 +143,7 @@ impl GuiApp {
                         if let Some(modal) = this.connections.modal.as_mut() {
                             modal.form.set_field_text(field, value);
                             modal.error = None;
+                            modal.error_field = None;
                         }
                         cx.notify();
                     }
@@ -129,6 +158,7 @@ impl GuiApp {
                         if let Some(modal) = this.connections.modal.as_mut() {
                             modal.form.set_field_text(field, value);
                             modal.error = None;
+                            modal.error_field = None;
                         }
                         cx.notify();
                     }
@@ -204,12 +234,17 @@ impl GuiApp {
         if let Some(modal) = self.connections.modal.as_mut() {
             modal.form.set_field_text(field, value.clone());
             modal.error = None;
+            modal.error_field = None;
         }
         if let Some(entity) = self.connections.inputs.get(&field).cloned() {
             entity.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
         } else if let Some(entity) = self.connections.textareas.get(&field).cloned() {
             entity.update(cx, |state, cx| state.set_value(value, window, cx));
         }
+        // Choice chips / icon presets are not focusable; if clicking one hides
+        // the previously focused input (e.g. switching auth method), keep the
+        // root focused so global keys (Esc / Ctrl+Enter) still work.
+        self.focus_root(window, cx);
         cx.notify();
     }
 
@@ -224,13 +259,20 @@ impl GuiApp {
             mode: ConnectionModalMode::New { kind },
             form,
             error: None,
+            error_field: None,
+            active_tab: ConnectionTab::General,
             busy: false,
             needs_sync: true,
         });
         cx.notify();
     }
 
-    fn switch_new_connection_kind(&mut self, kind: ConnectionKind, cx: &mut Context<Self>) {
+    fn switch_new_connection_kind(
+        &mut self,
+        kind: ConnectionKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(modal) = self.connections.modal.as_mut() else {
             return;
         };
@@ -257,7 +299,27 @@ impl GuiApp {
         modal.mode = ConnectionModalMode::New { kind };
         modal.form = next;
         modal.error = None;
+        modal.error_field = None;
+        modal.active_tab = ConnectionTab::General;
         modal.needs_sync = true;
+        self.focus_root(window, cx);
+        cx.notify();
+    }
+
+    fn set_connection_tab(
+        &mut self,
+        tab: ConnectionTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(modal) = self.connections.modal.as_mut() {
+            if modal.active_tab != tab {
+                modal.active_tab = tab;
+            }
+        }
+        // Switching tabs unmounts the previous tab's inputs; focus the root so
+        // Escape / Ctrl+Enter keep working until the next field is clicked.
+        self.focus_root(window, cx);
         cx.notify();
     }
 
@@ -315,11 +377,12 @@ impl GuiApp {
         cx.notify();
     }
 
-    fn close_connection_modal(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn close_connection_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.connections.modal.as_ref().is_some_and(|m| m.busy) {
             return;
         }
         if self.connections.modal.take().is_some() {
+            self.focus_root(window, cx);
             cx.notify();
         }
     }
@@ -364,17 +427,25 @@ impl GuiApp {
         None
     }
 
-    fn submit_connection_modal(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_connection_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.connections.modal.as_ref().is_none_or(|m| m.busy) {
             return;
         }
         self.collect_connection_form_from_inputs(cx);
+        self.focus_root(window, cx);
         let Some(modal) = self.connections.modal.as_ref() else {
             return;
         };
         if let Err(err) = modal.form.validate() {
+            let kind = modal.form.kind;
+            let tabs = tabs_for_kind(kind);
+            let target = tab_for_field(kind, err.field)
+                .filter(|tab| tabs.contains(tab))
+                .unwrap_or(tabs[0]);
             if let Some(modal) = self.connections.modal.as_mut() {
                 modal.error = Some(t(err.key));
+                modal.error_field = Some(err.field);
+                modal.active_tab = target;
             }
             cx.notify();
             return;
@@ -391,6 +462,8 @@ impl GuiApp {
                     if !validate_profile_id_full(&id_input) {
                         if let Some(modal) = self.connections.modal.as_mut() {
                             modal.error = Some(t("connections.error.id_invalid"));
+                            modal.error_field = Some(FormField::Id);
+                            modal.active_tab = ConnectionTab::General;
                         }
                         cx.notify();
                         return;
@@ -404,6 +477,7 @@ impl GuiApp {
                 if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
                     if let Some(modal) = self.connections.modal.as_mut() {
                         modal.error = Some(t("connections.error.core_offline"));
+                        modal.error_field = None;
                     }
                     cx.notify();
                     return;
@@ -413,6 +487,7 @@ impl GuiApp {
                 if let Some(modal) = self.connections.modal.as_mut() {
                     modal.busy = true;
                     modal.error = None;
+                    modal.error_field = None;
                 }
                 cx.notify();
             }
@@ -426,6 +501,7 @@ impl GuiApp {
                 if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
                     if let Some(modal) = self.connections.modal.as_mut() {
                         modal.error = Some(t("connections.error.core_offline"));
+                        modal.error_field = None;
                     }
                     cx.notify();
                     return;
@@ -435,6 +511,7 @@ impl GuiApp {
                 if let Some(modal) = self.connections.modal.as_mut() {
                     modal.busy = true;
                     modal.error = None;
+                    modal.error_field = None;
                 }
                 cx.notify();
             }
@@ -467,6 +544,8 @@ impl GuiApp {
             },
             form,
             error: None,
+            error_field: None,
+            active_tab: ConnectionTab::General,
             busy: false,
             needs_sync: true,
         });
@@ -587,6 +666,7 @@ impl GuiApp {
         if let Some(modal) = self.connections.modal.as_mut() {
             modal.busy = false;
             modal.error = Some(text);
+            modal.error_field = None;
         } else {
             self.notice_error(text, cx);
         }
@@ -630,6 +710,7 @@ impl GuiApp {
                 if let Some(modal) = self.connections.modal.as_mut() {
                     modal.busy = false;
                     modal.error = Some(message);
+                    modal.error_field = None;
                 } else {
                     self.notice_error(message, cx);
                 }
@@ -639,6 +720,7 @@ impl GuiApp {
                 if let Some(modal) = self.connections.modal.as_mut() {
                     modal.busy = false;
                     modal.error = Some(message);
+                    modal.error_field = None;
                 } else {
                     self.notice_error(message, cx);
                 }
@@ -678,40 +760,28 @@ impl GuiApp {
             &self.profile_meta,
             &self.connections.filter,
         );
-        let input_map = self.connections.inputs.clone();
-        let textarea_map = self.connections.textareas.clone();
-        let _ = (&input_map, &textarea_map);
 
-        // Search box (icon group + input, Tabby style).
+        // Search box (Tabby input group: icon + input).
         let search_input = self.connections.search_input.clone();
         let search_box = div()
+            .id("connections-filter-box")
             .flex()
             .items_center()
+            .gap(px(8.))
             .flex_1()
             .min_w(px(0.))
-            .h(px(36.))
+            .h(px(34.))
+            .px(px(10.))
             .rounded(px(4.))
             .bg(p.bg_surface)
             .border_1()
-            .border_color(p.border_subtle)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(34.))
-                    .h_full()
-                    .flex_shrink_0()
-                    .bg(p.bg_elevated)
-                    .border_r_1()
-                    .border_color(p.border_subtle)
-                    .child(icon("search", 15.0, p.text_muted)),
-            )
+            .border_color(p.border_default)
+            .child(icon("search", 15.0, p.text_secondary))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .px(px(8.))
+                    .overflow_hidden()
                     .text_size(px(13.))
                     .text_color(p.text_primary)
                     .children(search_input.map(|input| input_widget(&input))),
@@ -719,14 +789,16 @@ impl GuiApp {
 
         let new_button = div()
             .id("connections-new")
+            .role(Role::Button)
+            .aria_label(t("connections.new"))
             .flex()
             .items_center()
             .gap(px(6.))
-            .h(px(36.))
+            .h(px(34.))
             .px(px(14.))
-            .ml(px(10.))
+            .ml(px(12.))
             .flex_shrink_0()
-            .rounded(px(4.))
+            .rounded(px(6.))
             .bg(p.accent)
             .cursor_pointer()
             .hover(|s| s.opacity(0.92))
@@ -742,12 +814,7 @@ impl GuiApp {
                     .child(SharedString::from(t("connections.new"))),
             );
 
-        let header = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .child(search_box)
-            .child(new_button);
+        let header = div().flex().items_center().w_full().mb(px(14.)).child(search_box).child(new_button);
 
         let mut list_children: Vec<AnyElement> = Vec::new();
         for group in groups {
@@ -770,7 +837,6 @@ impl GuiApp {
                     .gap(px(8.))
                     .h(px(34.))
                     .px(px(12.))
-                    .pt(px(2.))
                     .child(icon("folder", 15.0, p.text_muted))
                     .child(
                         div()
@@ -807,9 +873,14 @@ impl GuiApp {
                     .gap(px(10.))
                     .w_full()
                     .h(px(40.))
-                    .px(px(12.))
+                    .pl(px(22.))
+                    .pr(px(12.))
                     .hover(|s| s.bg(p.bg_hover));
-                if !read_only {
+                if read_only {
+                    row = row.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.notice_info(t("connections.read_only_hint"), cx);
+                    }));
+                } else {
                     let edit_id = item.id.clone();
                     row = row.cursor_pointer().on_click(cx.listener(
                         move |this, _: &ClickEvent, _window, cx| {
@@ -821,9 +892,16 @@ impl GuiApp {
                 let is_default =
                     self.resolve_default_profile().as_deref() == Some(item.id.as_str());
                 let default_id = item.id.clone();
+                let default_label = if is_default {
+                    t("common.default_terminal")
+                } else {
+                    t("common.set_default_terminal")
+                };
                 let default_btn = tip(
                     div()
                         .id(SharedString::from(format!("conn-default-{}", item.id)))
+                        .role(Role::Button)
+                        .aria_label(default_label.clone())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -843,11 +921,7 @@ impl GuiApp {
                             14.0,
                             if is_default { p.accent } else { p.text_secondary },
                         )),
-                    if is_default {
-                        t("common.default_terminal")
-                    } else {
-                        t("common.set_default_terminal")
-                    },
+                    default_label,
                     &p,
                 );
 
@@ -855,6 +929,8 @@ impl GuiApp {
                 let play = tip(
                     div()
                         .id(SharedString::from(format!("conn-play-{}", item.id)))
+                        .role(Role::Button)
+                        .aria_label(t("connections.launch"))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -911,7 +987,8 @@ impl GuiApp {
                             .child(SharedString::from(item.description.clone())),
                     );
 
-                // Row actions (hover reveal, Tabby style).
+                // Row actions (hover reveal, Tabby style). Right-to-left slot
+                // order: delete, duplicate, edit, play, default.
                 let mut actions = div()
                     .flex()
                     .items_center()
@@ -924,6 +1001,8 @@ impl GuiApp {
                     actions = actions.child(tip(
                         div()
                             .id(SharedString::from(format!("conn-edit-{}", item.id)))
+                            .role(Role::Button)
+                            .aria_label(t("connections.edit"))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -947,6 +1026,8 @@ impl GuiApp {
                 actions = actions.child(tip(
                     div()
                         .id(SharedString::from(format!("conn-dup-{}", item.id)))
+                        .role(Role::Button)
+                        .aria_label(t("connections.duplicate"))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -970,6 +1051,8 @@ impl GuiApp {
                     actions = actions.child(tip(
                         div()
                             .id(SharedString::from(format!("conn-del-{}", item.id)))
+                            .role(Role::Button)
+                            .aria_label(t("connections.delete"))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1033,12 +1116,12 @@ impl GuiApp {
                 .id("connections-list")
                 .flex()
                 .flex_1()
-                .min_h(px(120.))
+                .min_h(px(160.))
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
-                .rounded(px(6.))
+                .rounded(px(8.))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
@@ -1062,7 +1145,7 @@ impl GuiApp {
                 .min_h(px(0.))
                 .w_full()
                 .flex_col()
-                .rounded(px(6.))
+                .rounded(px(8.))
                 .bg(p.bg_surface)
                 .border_1()
                 .border_color(p.border_subtle)
@@ -1073,8 +1156,13 @@ impl GuiApp {
         };
 
         let page_title = div()
-            .pb(px(12.))
-            .text_size(px(16.))
+            .id("connections-title")
+            .flex()
+            .items_center()
+            .h(px(32.))
+            .w_full()
+            .mb(px(16.))
+            .text_size(px(24.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(p.text_primary)
             .child(SharedString::from(t("connections.title")));
@@ -1085,8 +1173,6 @@ impl GuiApp {
             .flex()
             .flex_col()
             .bg(p.bg_canvas)
-            .px(px(20.))
-            .py(px(16.))
             .child(
                 div()
                     .w_full()
@@ -1095,9 +1181,12 @@ impl GuiApp {
                     .flex_col()
                     .flex_1()
                     .min_h(px(0.))
+                    .px(px(30.))
+                    .pt(px(20.))
+                    .pb(px(40.))
                     .child(page_title)
                     .child(header)
-                    .child(div().mt(px(14.)).flex().flex_col().flex_1().min_h(px(0.)).child(list)),
+                    .child(list),
             )
             .into_any_element()
     }
@@ -1139,367 +1228,277 @@ impl GuiApp {
         } else {
             t("connections.modal_edit_title")
         };
-        let id_suffix = match &modal.mode {
-            ConnectionModalMode::Edit { id, .. } => id.clone(),
+        let header_meta = match &modal.mode {
+            ConnectionModalMode::Edit { id, .. } => {
+                format!("{id} · {}", kind_label(modal.form.kind))
+            }
             ConnectionModalMode::New { .. } => String::new(),
         };
 
         let form = &modal.form;
         let kind = form.kind;
-        let label = |field: FormField| t(field.label_key());
-        let hint = |field: FormField| -> String {
-            let key = field.hint_key();
-            if key.is_empty() {
-                String::new()
+        let error_field = modal.error_field;
+        let field_error = |field: FormField| -> Option<String> {
+            if error_field == Some(field) {
+                modal.error.clone()
             } else {
-                t(key)
+                None
             }
         };
 
-        // ----- left column: common fields -----
-        let mut left_col = div().w(px(230.)).flex_shrink_0().flex().flex_col().gap(px(12.));
+        // ----- left column: fixed base information -----
+        let mut left_col = div()
+            .id("connection-modal-base")
+            .w(px(MODAL_LEFT_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(MODAL_LEFT_GAP))
+            .overflow_y_scroll();
         if is_new {
-            left_col = left_col.child(input_field(
-                label(FormField::Id),
-                hint(FormField::Id),
+            left_col = left_col.child(modal_left_text_field(
+                FormField::Id,
                 inputs.get(&FormField::Id).cloned(),
+                field_error(FormField::Id),
                 &p,
             ));
         }
         left_col = left_col
-            .child(input_field(
-                label(FormField::Name),
-                hint(FormField::Name),
+            .child(modal_left_text_field(
+                FormField::Name,
                 inputs.get(&FormField::Name).cloned(),
+                field_error(FormField::Name),
                 &p,
             ))
-            .child(input_field(
-                label(FormField::Tags),
-                hint(FormField::Tags),
+            .child(modal_left_text_field(
+                FormField::Tags,
                 inputs.get(&FormField::Tags).cloned(),
+                field_error(FormField::Tags),
+                &p,
+            ))
+            .child(modal_left_icon_field(
+                form,
+                inputs.get(&FormField::Icon).cloned(),
+                field_error(FormField::Icon),
+                &theme,
+                &p,
+                cx,
+            ))
+            .child(modal_left_color_field(
+                form,
+                inputs.get(&FormField::IconColor).cloned(),
+                field_error(FormField::IconColor),
                 &p,
             ));
 
-        // Icon field with live preview + semantic icon suggestions.
-        let preview_kind = preview_icon_kind(form);
-        let preview_color = form.icon_color.trim().parse::<Color>().ok();
-        let mut icon_presets = div().flex().flex_wrap().gap(px(6.));
-        for preset in ["terminal", "ssh", "serial", "telnet", "wsl", "ubuntu"] {
-            let preset_kind = semantic_kind(preset).unwrap_or(ShellIconKind::Local);
-            let value = preset.to_string();
-            icon_presets = icon_presets.child(
-                div()
-                    .id(SharedString::from(format!("conn-icon-preset-{preset}")))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.))
-                    .h(px(24.))
-                    .rounded(px(5.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.set_connection_field(FormField::Icon, value.clone(), window, cx);
-                    }))
-                    .child(shell_badge(preset_kind, 20.0, Some(&theme), preview_color, None)),
-            );
-        }
-        let icon_field = div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(field_label(label(FormField::Icon), &p))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .items_center()
-                            .h(px(34.))
-                            .px(px(8.))
-                            .rounded(px(5.))
-                            .bg(p.bg_canvas)
-                            .border_1()
-                            .border_color(p.border_subtle)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .text_size(px(13.))
-                                    .text_color(p.text_primary)
-                                    .children(
-                                        inputs
-                                            .get(&FormField::Icon)
-                                            .cloned()
-                                            .map(|input| input_widget(&input)),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(30.))
-                            .h(px(30.))
-                            .rounded(px(5.))
-                            .bg(p.bg_canvas)
-                            .border_1()
-                            .border_color(p.border_subtle)
-                            .child(shell_badge(
-                                preview_kind,
-                                22.0,
-                                Some(&theme),
-                                preview_color,
-                                None,
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(hint(FormField::Icon))),
-            )
-            .child(icon_presets);
-        left_col = left_col.child(icon_field);
-
-        // Color field with swatch preview.
-        let swatch = div()
-            .w(px(30.))
-            .h(px(30.))
-            .flex_shrink_0()
-            .rounded(px(5.))
-            .border_1()
-            .border_color(p.border_subtle)
-            .bg(preview_color
-                .map(to_gpui)
-                .unwrap_or(p.bg_canvas));
-        let color_field = div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(field_label(label(FormField::IconColor), &p))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .items_center()
-                            .h(px(34.))
-                            .px(px(8.))
-                            .rounded(px(5.))
-                            .bg(p.bg_canvas)
-                            .border_1()
-                            .border_color(p.border_subtle)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .text_size(px(13.))
-                                    .text_color(p.text_primary)
-                                    .children(
-                                        inputs
-                                            .get(&FormField::IconColor)
-                                            .cloned()
-                                            .map(|input| input_widget(&input)),
-                                    ),
-                            ),
-                    )
-                    .child(swatch),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(hint(FormField::IconColor))),
-            );
-        left_col = left_col.child(color_field);
-
-        // ----- right column: type-specific fields -----
-        let mut right_fields: Vec<AnyElement> = Vec::new();
-
+        // ----- right column: type-specific TabStrip + fields -----
+        let mut right_col = div().flex().flex_1().min_w(px(0.)).flex_col();
         if is_new {
-            right_fields.push(kind_choice_field(kind, &p, cx));
+            right_col = right_col.child(modal_kind_selector_row(kind, &p, cx));
+        }
+        let tabs = tabs_for_kind(kind);
+        let active_tab = if tabs.contains(&modal.active_tab) {
+            modal.active_tab
         } else {
-            let kind_text = kind_label(kind);
-            right_fields.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(t("connections.type_heading"))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(kind_text)),
-                    )
-                    .into_any_element(),
-            );
+            tabs[0]
+        };
+        if tabs.len() > 1 {
+            right_col = right_col.child(modal_tab_strip(tabs, active_tab, &p, cx));
         }
 
-        let field_input = |field: FormField| -> AnyElement {
-            input_field(
-                label(field),
-                hint(field),
+        let text_row = |field: FormField| -> AnyElement {
+            modal_text_row(
+                field,
+                None,
+                field_error(field),
                 inputs.get(&field).cloned(),
                 &p,
             )
         };
-        let field_textarea = |field: FormField| -> AnyElement {
-            textarea_field(
-                label(field),
-                hint(field),
+        let textarea_row = |field: FormField| -> AnyElement {
+            modal_textarea_row(
+                field,
+                field_error(field),
                 textareas.get(&field).cloned(),
                 &p,
             )
         };
-        let mut choices = |field: FormField, options: Vec<(&'static str, String)>| -> AnyElement {
-            let current = form.field_text(field);
-            choice_field(label(field), options, &current, field, &p, cx)
+        let secret_row = |field: FormField, base: String, value: &str| -> AnyElement {
+            modal_text_row(
+                field,
+                Some(secret_hint_with_status(base, value)),
+                field_error(field),
+                inputs.get(&field).cloned(),
+                &p,
+            )
         };
 
-        match kind {
-            ConnectionKind::Ssh => {
-                right_fields.push(pair_fields(
-                    field_input(FormField::Host),
-                    field_input(FormField::Port),
+        let mut rows: Vec<AnyElement> = Vec::new();
+        match (kind, active_tab) {
+            (ConnectionKind::Ssh, ConnectionTab::General) => {
+                rows.push(text_row(FormField::Host));
+                rows.push(text_row(FormField::Port));
+                rows.push(text_row(FormField::Username));
+            }
+            (ConnectionKind::Ssh, ConnectionTab::Auth) => {
+                rows.push(modal_choice_row(
+                    FormField::AuthMethod,
+                    auth_method_options(),
+                    &form.auth_method,
+                    field_error(FormField::AuthMethod),
+                    &p,
+                    cx,
                 ));
-                right_fields.push(field_input(FormField::Username));
-                right_fields.push(choices(FormField::AuthMethod, auth_method_options()));
                 let method = form.auth_method.trim();
                 let method = if method.is_empty() { "agent" } else { method };
                 match method {
                     "private_key" => {
-                        right_fields.push(field_input(FormField::PrivateKey));
-                        right_fields.push(input_field(
-                            label(FormField::PassphraseSecret),
-                            secret_hint_with_status(
-                                t("connections.hint.secret"),
-                                &form.passphrase_secret,
-                            ),
-                            inputs.get(&FormField::PassphraseSecret).cloned(),
-                            &p,
+                        rows.push(text_row(FormField::PrivateKey));
+                        rows.push(secret_row(
+                            FormField::PassphraseSecret,
+                            t("connections.hint.secret"),
+                            &form.passphrase_secret,
                         ));
                     }
                     "password" => {
-                        right_fields.push(input_field(
-                            label(FormField::PasswordSecret),
-                            secret_hint_with_status(
-                                t("connections.hint.password_secret_required"),
-                                &form.password_secret,
-                            ),
-                            inputs.get(&FormField::PasswordSecret).cloned(),
-                            &p,
+                        rows.push(secret_row(
+                            FormField::PasswordSecret,
+                            t("connections.hint.password_secret_required"),
+                            &form.password_secret,
                         ));
                     }
                     "keyboard-interactive" => {
-                        right_fields.push(input_field(
-                            label(FormField::PasswordSecret),
-                            secret_hint_with_status(
-                                t("connections.hint.password_secret_optional"),
-                                &form.password_secret,
-                            ),
-                            inputs.get(&FormField::PasswordSecret).cloned(),
-                            &p,
+                        rows.push(secret_row(
+                            FormField::PasswordSecret,
+                            t("connections.hint.password_secret_optional"),
+                            &form.password_secret,
                         ));
                     }
                     _ => {}
                 }
-                right_fields.push(choices(
+            }
+            (ConnectionKind::Ssh, ConnectionTab::Security) => {
+                rows.push(modal_choice_row(
                     FormField::KnownHostsPolicy,
                     known_hosts_options(),
+                    &form.known_hosts_policy,
+                    field_error(FormField::KnownHostsPolicy),
+                    &p,
+                    cx,
                 ));
-                right_fields.push(field_input(FormField::KnownHostsPath));
+                rows.push(text_row(FormField::KnownHostsPath));
             }
-            ConnectionKind::Serial => {
-                right_fields.push(pair_fields(
-                    field_input(FormField::Device),
-                    field_input(FormField::BaudRate),
+            (ConnectionKind::Local, ConnectionTab::General)
+            | (ConnectionKind::Wsl, ConnectionTab::Environment) => {
+                let presets = shell_preset_options(kind);
+                rows.push(modal_choice_row(
+                    FormField::ShellPreset,
+                    presets,
+                    &form.shell_preset,
+                    field_error(FormField::ShellPreset),
+                    &p,
+                    cx,
                 ));
-                right_fields.push(pair_fields(
-                    field_input(FormField::DataBits),
-                    choices(FormField::Parity, parity_options()),
+                rows.push(text_row(FormField::ShellProgram));
+                rows.push(textarea_row(FormField::ShellArgs));
+                rows.push(text_row(FormField::Cwd));
+                rows.push(textarea_row(FormField::Env));
+            }
+            (ConnectionKind::Wsl, ConnectionTab::General) => {
+                rows.push(text_row(FormField::Distro));
+                rows.push(text_row(FormField::Username));
+            }
+            (ConnectionKind::Serial, ConnectionTab::General) => {
+                rows.push(text_row(FormField::Device));
+            }
+            (ConnectionKind::Serial, ConnectionTab::SerialParams) => {
+                rows.push(text_row(FormField::BaudRate));
+                rows.push(text_row(FormField::DataBits));
+                rows.push(modal_choice_row(
+                    FormField::Parity,
+                    parity_options(),
+                    &form.parity,
+                    field_error(FormField::Parity),
+                    &p,
+                    cx,
                 ));
-                right_fields.push(pair_fields(
-                    choices(FormField::StopBits, stop_bits_options()),
-                    choices(FormField::FlowControl, flow_control_options()),
+                rows.push(modal_choice_row(
+                    FormField::StopBits,
+                    stop_bits_options(),
+                    &form.stop_bits,
+                    field_error(FormField::StopBits),
+                    &p,
+                    cx,
                 ));
-                right_fields.push(pair_fields(
-                    field_input(FormField::Encoding),
-                    choices(FormField::LineEnding, line_ending_options()),
+                rows.push(modal_choice_row(
+                    FormField::FlowControl,
+                    flow_control_options(),
+                    &form.flow_control,
+                    field_error(FormField::FlowControl),
+                    &p,
+                    cx,
+                ));
+                rows.push(text_row(FormField::Encoding));
+                rows.push(modal_choice_row(
+                    FormField::LineEnding,
+                    line_ending_options(),
+                    &form.line_ending,
+                    field_error(FormField::LineEnding),
+                    &p,
+                    cx,
                 ));
             }
-            ConnectionKind::Local => {
-                right_fields.push(choices(FormField::ShellPreset, shell_preset_options(kind)));
-                right_fields.push(field_input(FormField::ShellProgram));
-                right_fields.push(field_textarea(FormField::ShellArgs));
-                right_fields.push(field_input(FormField::Cwd));
-                right_fields.push(field_textarea(FormField::Env));
+            (ConnectionKind::Telnet, ConnectionTab::General) => {
+                rows.push(text_row(FormField::Host));
+                rows.push(text_row(FormField::Port));
             }
-            ConnectionKind::Wsl => {
-                right_fields.push(pair_fields(
-                    field_input(FormField::Distro),
-                    field_input(FormField::Username),
-                ));
-                right_fields.push(choices(FormField::ShellPreset, shell_preset_options(kind)));
-                right_fields.push(pair_fields(
-                    field_input(FormField::ShellProgram),
-                    field_input(FormField::Cwd),
-                ));
-                right_fields.push(field_textarea(FormField::ShellArgs));
-                right_fields.push(field_textarea(FormField::Env));
+            (ConnectionKind::Telnet, ConnectionTab::Connection) => {
+                rows.push(text_row(FormField::Encoding));
             }
-            ConnectionKind::Telnet => {
-                right_fields.push(pair_fields(
-                    field_input(FormField::Host),
-                    field_input(FormField::Port),
-                ));
-                right_fields.push(field_input(FormField::Encoding));
-            }
+            _ => {}
         }
 
-        let mut right_col = div().flex_1().min_w(px(300.)).flex().flex_col().gap(px(12.));
-        right_col = right_col.children(right_fields);
-
-        let error_el = modal.error.clone().map(|message| {
+        right_col = right_col.child(
             div()
+                .id("connection-modal-tab-content")
                 .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(18.))
-                .pb(px(10.))
-                .text_size(px(13.))
-                .text_color(p.danger)
-                .child(icon("alert", 15.0, p.danger))
-                .child(SharedString::from(message))
-        });
+                .flex_col()
+                .gap(px(MODAL_ROW_GAP))
+                .flex_1()
+                .min_h(px(0.))
+                .pt(px(16.))
+                .overflow_y_scroll()
+                .children(rows),
+        );
+
+        let error_el = if modal.error_field.is_none() {
+            modal.error.clone().map(|message| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(MODAL_PAD_X))
+                    .pb(px(10.))
+                    .flex_shrink_0()
+                    .text_size(px(13.))
+                    .text_color(p.danger)
+                    .child(icon("alert", 15.0, p.danger))
+                    .child(SharedString::from(message))
+            })
+        } else {
+            None
+        };
 
         let close_btn = div()
             .id("connection-modal-close")
+            .role(Role::Button)
+            .aria_label(t("connections.cancel"))
             .flex()
             .items_center()
             .justify_center()
-            .w(px(26.))
-            .h(px(26.))
-            .rounded(px(5.))
+            .w(px(28.))
+            .h(px(28.))
+            .rounded(px(6.))
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1507,19 +1506,26 @@ impl GuiApp {
             }))
             .child(icon("close", 14.0, p.text_muted));
 
-        let mut header_title = div().flex().items_center().gap(px(8.)).child(
-            div()
-                .text_size(px(15.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child(SharedString::from(title)),
-        );
-        if !id_suffix.is_empty() {
+        let mut header_title = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_w(px(0.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(title)),
+            );
+        if !header_meta.is_empty() {
             header_title = header_title.child(
                 div()
+                    .min_w(px(0.))
+                    .truncate()
                     .text_size(px(13.))
                     .text_color(p.text_muted)
-                    .child(SharedString::from(id_suffix)),
+                    .child(SharedString::from(header_meta)),
             );
         }
 
@@ -1535,16 +1541,19 @@ impl GuiApp {
             .items_center()
             .justify_end()
             .gap(px(8.))
-            .px(px(18.))
-            .py(px(12.))
+            .h(px(MODAL_FOOTER_H))
+            .px(px(MODAL_PAD_X))
             .flex_shrink_0()
             .border_t_1()
             .border_color(p.border_subtle)
             .child(
                 div()
                     .id("connection-modal-cancel")
+                    .role(Role::Button)
+                    .aria_label(cancel_label.clone())
                     .flex()
                     .items_center()
+                    .justify_center()
                     .h(px(32.))
                     .px(px(14.))
                     .rounded(px(6.))
@@ -1560,8 +1569,11 @@ impl GuiApp {
             .child(
                 div()
                     .id("connection-modal-save")
+                    .role(Role::Button)
+                    .aria_label(save_label.clone())
                     .flex()
                     .items_center()
+                    .justify_center()
                     .h(px(32.))
                     .px(px(16.))
                     .rounded(px(6.))
@@ -1586,7 +1598,7 @@ impl GuiApp {
             .h(px(height))
             .flex()
             .flex_col()
-            .rounded(px(10.))
+            .rounded(px(8.))
             .bg(p.bg_elevated)
             .border_1()
             .border_color(p.border_default)
@@ -1599,8 +1611,9 @@ impl GuiApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(18.))
-                    .py(px(14.))
+                    .gap(px(12.))
+                    .h(px(MODAL_HEADER_H))
+                    .px(px(MODAL_PAD_X))
                     .flex_shrink_0()
                     .border_b_1()
                     .border_color(p.border_subtle)
@@ -1613,10 +1626,9 @@ impl GuiApp {
                     .flex()
                     .flex_1()
                     .min_h(px(0.))
-                    .gap(px(20.))
-                    .px(px(18.))
-                    .py(px(14.))
-                    .overflow_y_scroll()
+                    .gap(px(MODAL_COL_GAP))
+                    .px(px(MODAL_PAD_X))
+                    .py(px(16.))
                     .child(left_col)
                     .child(right_col),
             )
@@ -1648,7 +1660,6 @@ impl GuiApp {
                 .into_any_element(),
         )
     }
-
     fn render_delete_confirm(
         &mut self,
         confirm: &ConnectionDeleteConfirm,
@@ -1711,6 +1722,8 @@ impl GuiApp {
                     .child(
                         div()
                             .id("connection-delete-cancel")
+                            .role(Role::Button)
+                            .aria_label(t("connections.keep"))
                             .flex()
                             .items_center()
                             .h(px(32.))
@@ -1728,6 +1741,8 @@ impl GuiApp {
                     .child(
                         div()
                             .id("connection-delete-confirm")
+                            .role(Role::Button)
+                            .aria_label(t("connections.delete"))
                             .flex()
                             .items_center()
                             .h(px(32.))
@@ -1816,14 +1831,13 @@ fn kind_label(kind: ConnectionKind) -> String {
 
 fn connection_type_badge(kind: Option<ConnectionKind>, p: &Palette) -> Option<AnyElement> {
     let (label, bg) = match kind? {
-        ConnectionKind::Ssh => (t("connections.badge.ssh"), gpui::rgb(0x555F6B)),
-        ConnectionKind::Serial => (t("connections.badge.serial"), gpui::rgb(0x5FB34A)),
-        ConnectionKind::Telnet => (t("connections.badge.telnet"), gpui::rgb(0x3D9CD4)),
+        ConnectionKind::Ssh => (t("connections.badge.ssh"), p.info),
+        ConnectionKind::Serial => (t("connections.badge.serial"), p.success),
+        ConnectionKind::Telnet => (t("connections.badge.telnet"), p.accent_secondary),
         // Local terminal has no badge in Tabby's list; WSL is identified by
         // its icon + description.
         ConnectionKind::Local | ConnectionKind::Wsl => return None,
     };
-    let _ = p;
     Some(
         div()
             .flex()
@@ -1835,127 +1849,403 @@ fn connection_type_badge(kind: Option<ConnectionKind>, p: &Palette) -> Option<An
             .bg(bg)
             .text_size(px(12.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(gpui::rgb(0xFFFFFF))
+            .text_color(p.text_inverse)
             .flex_shrink_0()
             .child(SharedString::from(label))
             .into_any_element(),
     )
 }
 
-fn field_label(text: String, p: &Palette) -> AnyElement {
+// ---------------------------------------------------------------------------
+// Connection modal widgets
+// ---------------------------------------------------------------------------
+
+fn modal_error_text(message: String, p: &Palette) -> AnyElement {
     div()
+        .flex()
+        .items_start()
+        .gap(px(4.))
+        .w_full()
+        .min_w(px(0.))
         .text_size(px(13.))
-        .text_color(p.text_secondary)
-        .child(SharedString::from(text))
+        .text_color(p.danger)
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .h(px(18.))
+                .child(icon("alert", 14.0, p.danger)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .whitespace_normal()
+                .child(SharedString::from(message)),
+        )
         .into_any_element()
 }
 
-fn input_field(
-    label: String,
-    hint: String,
-    input: Option<Entity<InputState>>,
+fn modal_input_box(
     p: &Palette,
+    input: Option<Entity<InputState>>,
+    invalid: bool,
 ) -> AnyElement {
-    let col = div()
+    div()
+        .w_full()
+        .h(px(34.))
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .rounded(px(4.))
+        .bg(p.bg_canvas)
+        .border_1()
+        .border_color(if invalid { p.danger } else { p.border_default })
+        .text_size(px(13.))
+        .text_color(p.text_primary)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .children(input.map(|input| input_widget(&input))),
+        )
+        .into_any_element()
+}
+
+fn modal_textarea_box(
+    p: &Palette,
+    input: Option<Entity<TextareaState>>,
+    invalid: bool,
+) -> AnyElement {
+    div()
+        .w_full()
+        .h(px(76.))
         .flex()
         .flex_col()
-        .gap(px(5.))
-        .min_w(px(0.))
-        .child(field_label(label, p))
+        .px(px(8.))
+        .py(px(6.))
+        .rounded(px(4.))
+        .bg(p.bg_canvas)
+        .border_1()
+        .border_color(if invalid { p.danger } else { p.border_default })
+        .overflow_hidden()
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .items_start()
+                .text_size(px(13.))
+                .text_color(p.text_primary)
+                .children(input.map(|input| textarea_widget(&input))),
+        )
+        .into_any_element()
+}
+
+fn modal_left_text_field(
+    field: FormField,
+    input: Option<Entity<InputState>>,
+    error: Option<String>,
+    p: &Palette,
+) -> AnyElement {
+    let invalid = error.is_some();
+    div()
+        .id(SharedString::from(format!("conn-left-{:?}", field)))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .w_full()
+        .min_h(px(MODAL_LEFT_INPUT_H))
+        .child(
+            div()
+                .h(px(18.))
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.text_primary)
+                .child(SharedString::from(t(field.label_key()))),
+        )
+        .child(modal_input_box(p, input, invalid))
+        .children(error.map(|msg| modal_error_text(msg, p)))
+        .into_any_element()
+}
+
+fn modal_left_icon_field(
+    form: &ConnectionForm,
+    input: Option<Entity<InputState>>,
+    error: Option<String>,
+    theme: &dotterm_theme::ResolvedTheme,
+    p: &Palette,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let preview_kind = preview_icon_kind(form);
+    let preview_color = form.icon_color.trim().parse::<Color>().ok();
+    let current_icon = form.icon.trim().to_ascii_lowercase();
+    let mut presets = div().flex().items_center().gap(px(6.));
+    for preset in CONNECTIONS_ICON_PRESETS {
+        let preset_kind = semantic_kind(preset).unwrap_or(ShellIconKind::Local);
+        let value = (*preset).to_string();
+        let selected = current_icon == *preset;
+        let btn = div()
+            .id(SharedString::from(format!("conn-icon-preset-{preset}")))
+            .role(Role::Button)
+            .aria_label((*preset).to_string())
+            .aria_selected(selected)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(24.))
+            .h(px(24.))
+            .rounded(px(4.))
+            .bg(if selected { p.accent_tint } else { p.bg_canvas })
+            .border_1()
+            .border_color(if selected { p.accent } else { p.border_subtle })
+            .cursor_pointer()
+            .hover(|s| s.border_color(p.border_strong))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_connection_field(FormField::Icon, value.clone(), window, cx);
+            }))
+            .child(shell_badge(preset_kind, 19.0, Some(theme), preview_color, None));
+        presets = presets.child(tip(btn, (*preset).to_string(), p));
+    }
+    let invalid = error.is_some();
+    div()
+        .id(SharedString::from(format!("conn-left-{:?}", FormField::Icon)))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .w_full()
+        .min_h(px(MODAL_LEFT_ICON_H))
+        .child(
+            div()
+                .h(px(18.))
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.text_primary)
+                .child(SharedString::from(t(FormField::Icon.label_key()))),
+        )
         .child(
             div()
                 .flex()
                 .items_center()
-                .h(px(34.))
-                .px(px(8.))
-                .rounded(px(5.))
-                .bg(p.bg_canvas)
-                .border_1()
-                .border_color(p.border_subtle)
+                .gap(px(8.))
+                .w_full()
+                .child(div().flex_1().min_w(px(0.)).child(modal_input_box(p, input, invalid)))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(13.))
-                        .text_color(p.text_primary)
-                        .children(input.map(|input| input_widget(&input))),
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(30.))
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .bg(p.bg_canvas)
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .child(shell_badge(
+                            preview_kind,
+                            22.0,
+                            Some(theme),
+                            preview_color,
+                            None,
+                        )),
                 ),
-        );
-    let _ = hint;
-    col.into_any_element()
+        )
+        .child(div().mt(px(2.)).child(presets))
+        .children(error.map(|msg| modal_error_text(msg, p)))
+        .into_any_element()
 }
 
-fn textarea_field(
-    label: String,
-    hint: String,
-    input: Option<Entity<TextareaState>>,
+fn modal_left_color_field(
+    form: &ConnectionForm,
+    input: Option<Entity<InputState>>,
+    error: Option<String>,
     p: &Palette,
 ) -> AnyElement {
-    let col = div()
+    let preview_color = form.icon_color.trim().parse::<Color>().ok();
+    let invalid = error.is_some();
+    div()
+        .id(SharedString::from(format!(
+            "conn-left-{:?}",
+            FormField::IconColor
+        )))
         .flex()
         .flex_col()
-        .gap(px(5.))
-        .min_w(px(0.))
-        .child(field_label(label, p))
+        .gap(px(4.))
+        .w_full()
+        .min_h(px(MODAL_LEFT_INPUT_H))
+        .child(
+            div()
+                .h(px(18.))
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.text_primary)
+                .child(SharedString::from(t(FormField::IconColor.label_key()))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .w_full()
+                .child(div().flex_1().min_w(px(0.)).child(modal_input_box(p, input, invalid)))
+                .child(
+                    div()
+                        .w(px(30.))
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .bg(preview_color.map(to_gpui).unwrap_or(p.bg_canvas)),
+                ),
+        )
+        .children(error.map(|msg| modal_error_text(msg, p)))
+        .into_any_element()
+}
+
+fn modal_form_row(
+    field: FormField,
+    title: String,
+    control: AnyElement,
+    error: Option<String>,
+    p: &Palette,
+    min_h: f32,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("conn-field-{:?}", field)))
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .w_full()
+        .min_h(px(min_h))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .h(px(76.))
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(px(5.))
-                .bg(p.bg_canvas)
-                .border_1()
-                .border_color(p.border_subtle)
-                .overflow_hidden()
+                .gap(px(2.))
+                .flex_1()
+                .min_w(px(0.))
                 .child(
                     div()
-                        .flex()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .items_start()
-                        .text_size(px(13.))
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(p.text_primary)
-                        .children(input.map(|input| textarea_widget(&input))),
+                        .child(SharedString::from(title)),
                 ),
-        );
-    let _ = hint;
-    col.into_any_element()
-}
-
-fn pair_fields(left: AnyElement, right: AnyElement) -> AnyElement {
-    div()
-        .flex()
-        .items_start()
-        .gap(px(10.))
-        .child(div().flex_1().min_w(px(0.)).child(left))
-        .child(div().flex_1().min_w(px(0.)).child(right))
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(4.))
+                .w(px(MODAL_CONTROL_WIDTH))
+                .flex_shrink_0()
+                .child(control)
+                .children(error.map(|msg| modal_error_text(msg, p))),
+        )
         .into_any_element()
 }
 
-fn choice_field(
-    label: String,
+fn modal_text_row(
+    field: FormField,
+    note: Option<String>,
+    error: Option<String>,
+    input: Option<Entity<InputState>>,
+    p: &Palette,
+) -> AnyElement {
+    let invalid = error.is_some();
+    let has_note = note.is_some();
+    let control = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .w_full()
+        .child(modal_input_box(p, input, invalid))
+        .children(note.map(|text| {
+            div()
+                .w_full()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(p.text_muted)
+                .child(SharedString::from(text))
+        }))
+        .into_any_element();
+    modal_form_row(
+        field,
+        t(field.label_key()),
+        control,
+        error,
+        p,
+        if has_note { 60.0 } else { MODAL_ROW_INPUT_H },
+    )
+}
+
+fn modal_textarea_row(
+    field: FormField,
+    error: Option<String>,
+    input: Option<Entity<TextareaState>>,
+    p: &Palette,
+) -> AnyElement {
+    let invalid = error.is_some();
+    modal_form_row(
+        field,
+        t(field.label_key()),
+        modal_textarea_box(p, input, invalid),
+        error,
+        p,
+        MODAL_ROW_TEXTAREA_H,
+    )
+}
+
+fn modal_choice_height(option_count: usize) -> f32 {
+    let rows = option_count.max(1).div_ceil(2);
+    let chips = rows as f32 * MODAL_CHOICE_CHIP_H
+        + rows.saturating_sub(1) as f32 * MODAL_CHOICE_GAP;
+    (chips + 8.0).max(44.0)
+}
+
+/// Top offset of the chip grid inside a choice row (the control column is
+/// vertically centered against the row's minimum height).
+fn modal_choice_top(option_count: usize) -> f32 {
+    let rows = option_count.max(1).div_ceil(2);
+    let chips = rows as f32 * MODAL_CHOICE_CHIP_H
+        + rows.saturating_sub(1) as f32 * MODAL_CHOICE_GAP;
+    (modal_choice_height(option_count) - chips) / 2.0
+}
+
+fn modal_choice_grid(
+    field: FormField,
     options: Vec<(&'static str, String)>,
     current: &str,
-    field: FormField,
     p: &Palette,
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
-    let mut chips = div().flex().flex_wrap().gap(px(6.));
+    let mut grid = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(MODAL_CHOICE_GAP))
+        .w(px(MODAL_CONTROL_WIDTH));
     for (value, text) in options {
         let selected = value == current;
         let value_owned = value.to_string();
         let chip = div()
             .id(SharedString::from(format!("conn-choice-{:?}-{}", field, value)))
+            .role(Role::Button)
+            .aria_label(text.clone())
+            .aria_selected(selected)
             .flex()
             .items_center()
-            .h(px(28.))
-            .px(px(10.))
-            .rounded(px(5.))
+            .justify_center()
+            .w(px(MODAL_CHOICE_CHIP_W))
+            .h(px(MODAL_CHOICE_CHIP_H))
+            .px(px(8.))
+            .rounded(px(4.))
             .bg(if selected { p.accent } else { p.bg_canvas })
             .border_1()
-            .border_color(if selected { p.accent } else { p.border_subtle })
+            .border_color(if selected { p.accent } else { p.border_default })
             .text_size(px(13.))
             .text_color(if selected { p.text_inverse } else { p.text_secondary })
             .cursor_pointer()
@@ -1963,49 +2253,135 @@ fn choice_field(
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.set_connection_field(field, value_owned.clone(), window, cx);
             }))
-            .child(SharedString::from(text));
-        chips = chips.child(chip);
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .truncate()
+                    .child(SharedString::from(text)),
+            );
+        grid = grid.child(chip);
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(5.))
-        .child(field_label(label, p))
-        .child(chips)
-        .into_any_element()
+    grid.into_any_element()
 }
 
-fn kind_choice_field(current: ConnectionKind, p: &Palette, cx: &mut Context<GuiApp>) -> AnyElement {
-    let mut chips = div().flex().flex_wrap().gap(px(6.));
+fn modal_choice_row(
+    field: FormField,
+    options: Vec<(&'static str, String)>,
+    current: &str,
+    error: Option<String>,
+    p: &Palette,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let row_h = modal_choice_height(options.len());
+    let grid = modal_choice_grid(field, options, current, p, cx);
+    modal_form_row(field, t(field.label_key()), grid, error, p, row_h)
+}
+
+fn modal_kind_selector_row(
+    current: ConnectionKind,
+    p: &Palette,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let mut row = div()
+        .id("connection-kind-row")
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(MODAL_KIND_ROW_H))
+        .mb(px(10.))
+        .child(
+            div()
+                .w(px(MODAL_KIND_LABEL_W))
+                .flex_shrink_0()
+                .text_size(px(13.))
+                .text_color(p.text_muted)
+                .child(SharedString::from(t("connections.type_heading"))),
+        );
     for kind in ConnectionKind::ALL {
         let selected = kind == current;
+        let label = kind_label(kind);
         let chip = div()
             .id(SharedString::from(format!("conn-kind-{}", kind.as_str())))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_selected(selected)
             .flex()
             .items_center()
-            .h(px(28.))
-            .px(px(10.))
-            .rounded(px(5.))
+            .justify_center()
+            .w(px(MODAL_KIND_CHIP_W))
+            .h(px(MODAL_KIND_ROW_H - 2.0))
+            .rounded(px(4.))
             .bg(if selected { p.accent } else { p.bg_canvas })
             .border_1()
-            .border_color(if selected { p.accent } else { p.border_subtle })
+            .border_color(if selected { p.accent } else { p.border_default })
             .text_size(px(13.))
             .text_color(if selected { p.text_inverse } else { p.text_secondary })
             .cursor_pointer()
             .hover(|s| s.opacity(0.92))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.switch_new_connection_kind(kind, cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.switch_new_connection_kind(kind, window, cx);
             }))
-            .child(SharedString::from(kind_label(kind)));
-        chips = chips.child(chip);
+            .child(SharedString::from(label));
+        row = row.child(chip);
     }
-    div()
+    row.into_any_element()
+}
+
+fn modal_tab_strip(
+    tabs: &'static [ConnectionTab],
+    active: ConnectionTab,
+    p: &Palette,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let mut strip = div()
+        .id("connection-tabs")
         .flex()
-        .flex_col()
-        .gap(px(5.))
-        .child(field_label(t("connections.type_heading"), p))
-        .child(chips)
-        .into_any_element()
+        .items_center()
+        .h(px(MODAL_TAB_STRIP_H))
+        .border_b_1()
+        .border_color(p.border_subtle);
+    for tab in tabs {
+        let label = t(tab.label_key());
+        let is_active = *tab == active;
+        let button = div()
+            .id(SharedString::from(format!("connection-tab-{}", tab.id())))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_selected(is_active)
+            .flex()
+            .flex_col()
+            .items_center()
+            .w(px(MODAL_TAB_WIDTH))
+            .h(px(MODAL_TAB_STRIP_H))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .font_weight(if is_active {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::NORMAL
+            })
+            .text_color(if is_active { p.text_primary } else { p.text_secondary })
+            .hover(|s| s.text_color(p.text_primary))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_connection_tab(*tab, window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(SharedString::from(label)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(2.))
+                    .bg(if is_active { p.accent } else { p.bg_elevated }),
+            );
+        strip = strip.child(button);
+    }
+    strip.into_any_element()
 }
 
 fn auth_method_options() -> Vec<(&'static str, String)> {

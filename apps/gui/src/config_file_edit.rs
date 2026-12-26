@@ -1227,6 +1227,38 @@ pub enum FormField {
 }
 
 impl FormField {
+    /// Every form field rendered by the connection modal.
+    pub const ALL: &'static [FormField] = &[
+        FormField::Id,
+        FormField::Name,
+        FormField::Tags,
+        FormField::Icon,
+        FormField::IconColor,
+        FormField::Host,
+        FormField::Port,
+        FormField::Username,
+        FormField::AuthMethod,
+        FormField::PrivateKey,
+        FormField::PassphraseSecret,
+        FormField::PasswordSecret,
+        FormField::KnownHostsPolicy,
+        FormField::KnownHostsPath,
+        FormField::Device,
+        FormField::BaudRate,
+        FormField::DataBits,
+        FormField::Parity,
+        FormField::StopBits,
+        FormField::FlowControl,
+        FormField::Encoding,
+        FormField::LineEnding,
+        FormField::ShellPreset,
+        FormField::ShellProgram,
+        FormField::ShellArgs,
+        FormField::Cwd,
+        FormField::Env,
+        FormField::Distro,
+    ];
+
     /// Every field that has a text input or textarea (choice chips set the
     /// same form fields directly without an input entity).
     pub const INPUT_FIELDS: &'static [FormField] = &[
@@ -1329,6 +1361,142 @@ impl FormField {
     }
 }
 
+/// Tabs of the Tabby-style edit modal. Only tabs with real Dotterm fields
+/// exist; unsupported Tabby tabs (ports, login scripts, colors, input) are
+/// intentionally absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectionTab {
+    General,
+    Auth,
+    Security,
+    Environment,
+    SerialParams,
+    Connection,
+}
+
+impl ConnectionTab {
+    pub const ALL: [ConnectionTab; 6] = [
+        ConnectionTab::General,
+        ConnectionTab::Auth,
+        ConnectionTab::Security,
+        ConnectionTab::Environment,
+        ConnectionTab::SerialParams,
+        ConnectionTab::Connection,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Auth => "auth",
+            Self::Security => "security",
+            Self::Environment => "environment",
+            Self::SerialParams => "serial-params",
+            Self::Connection => "connection",
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::General => "connections.tab.general",
+            Self::Auth => "connections.tab.auth",
+            Self::Security => "connections.tab.security",
+            Self::Environment => "connections.tab.environment",
+            Self::SerialParams => "connections.tab.serial_params",
+            Self::Connection => "connections.tab.connection",
+        }
+    }
+}
+
+/// Fields pinned in the modal's left base-information column.
+pub const BASE_FIELDS: &[FormField] = &[
+    FormField::Id,
+    FormField::Name,
+    FormField::Tags,
+    FormField::Icon,
+    FormField::IconColor,
+];
+
+/// Ordered tabs shown for a connection type.
+pub fn tabs_for_kind(kind: ConnectionKind) -> &'static [ConnectionTab] {
+    match kind {
+        ConnectionKind::Local => &[ConnectionTab::General],
+        ConnectionKind::Ssh => &[
+            ConnectionTab::General,
+            ConnectionTab::Auth,
+            ConnectionTab::Security,
+        ],
+        ConnectionKind::Wsl => &[ConnectionTab::General, ConnectionTab::Environment],
+        ConnectionKind::Serial => &[ConnectionTab::General, ConnectionTab::SerialParams],
+        ConnectionKind::Telnet => &[ConnectionTab::General, ConnectionTab::Connection],
+    }
+}
+
+/// Right-panel fields rendered inside each tab for a connection type.
+pub fn fields_for_tab(kind: ConnectionKind, tab: ConnectionTab) -> &'static [FormField] {
+    use ConnectionTab::*;
+    match (kind, tab) {
+        (ConnectionKind::Ssh, General) => &[FormField::Host, FormField::Port, FormField::Username],
+        (ConnectionKind::Ssh, Auth) => &[
+            FormField::AuthMethod,
+            FormField::PrivateKey,
+            FormField::PassphraseSecret,
+            FormField::PasswordSecret,
+        ],
+        (ConnectionKind::Ssh, Security) => {
+            &[FormField::KnownHostsPolicy, FormField::KnownHostsPath]
+        }
+        (ConnectionKind::Local, General) => &[
+            FormField::ShellPreset,
+            FormField::ShellProgram,
+            FormField::ShellArgs,
+            FormField::Cwd,
+            FormField::Env,
+        ],
+        (ConnectionKind::Wsl, General) => &[FormField::Distro, FormField::Username],
+        (ConnectionKind::Wsl, Environment) => &[
+            FormField::ShellPreset,
+            FormField::ShellProgram,
+            FormField::ShellArgs,
+            FormField::Cwd,
+            FormField::Env,
+        ],
+        (ConnectionKind::Serial, General) => &[FormField::Device],
+        (ConnectionKind::Serial, SerialParams) => &[
+            FormField::BaudRate,
+            FormField::DataBits,
+            FormField::Parity,
+            FormField::StopBits,
+            FormField::FlowControl,
+            FormField::Encoding,
+            FormField::LineEnding,
+        ],
+        (ConnectionKind::Telnet, General) => &[FormField::Host, FormField::Port],
+        (ConnectionKind::Telnet, Connection) => &[FormField::Encoding],
+        _ => &[],
+    }
+}
+
+/// Every field valid for a connection type (base column + all right tabs).
+pub fn fields_for_kind(kind: ConnectionKind) -> Vec<FormField> {
+    let mut out = BASE_FIELDS.to_vec();
+    for tab in tabs_for_kind(kind) {
+        out.extend_from_slice(fields_for_tab(kind, *tab));
+    }
+    out
+}
+
+/// Tab that owns a field so validation can focus the right tab. Base-column
+/// fields belong to `General`; fields not valid for `kind` return `None`.
+pub fn tab_for_field(kind: ConnectionKind, field: FormField) -> Option<ConnectionTab> {
+    if BASE_FIELDS.contains(&field) {
+        return Some(ConnectionTab::General);
+    }
+    tabs_for_kind(kind)
+        .iter()
+        .copied()
+        .find(|tab| fields_for_tab(kind, *tab).contains(&field))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormError {
     pub field: FormField,
@@ -1405,6 +1573,7 @@ impl ConnectionForm {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
+        let shell_program = shell_str("program").unwrap_or_default();
         let shell_preset = shell_str("preset")
             .or_else(|| {
                 // Legacy template form: `connection.shell: bash`.
@@ -1412,8 +1581,15 @@ impl ConnectionForm {
                     .and_then(Value::as_str)
                     .map(str::to_string)
             })
-            .unwrap_or_else(|| "auto".to_string());
-        let shell_program = shell_str("program").unwrap_or_default();
+            .unwrap_or_else(|| {
+                // An explicit program overrides the preset; do not inject a
+                // default `preset: auto` into a program-based config on save.
+                if shell_program.trim().is_empty() {
+                    "auto".to_string()
+                } else {
+                    String::new()
+                }
+            });
         let shell_args = shell
             .and_then(|s| s.get("args"))
             .and_then(Value::as_sequence)
@@ -2613,41 +2789,15 @@ connection:
         let en = keys(include_str!("../locales/en-US.yaml"));
 
         let mut required: Vec<String> = Vec::new();
-        for field in [
-            FormField::Id,
-            FormField::Name,
-            FormField::Tags,
-            FormField::Icon,
-            FormField::IconColor,
-            FormField::Host,
-            FormField::Port,
-            FormField::Username,
-            FormField::AuthMethod,
-            FormField::PrivateKey,
-            FormField::PassphraseSecret,
-            FormField::PasswordSecret,
-            FormField::KnownHostsPolicy,
-            FormField::KnownHostsPath,
-            FormField::Device,
-            FormField::BaudRate,
-            FormField::DataBits,
-            FormField::Parity,
-            FormField::StopBits,
-            FormField::FlowControl,
-            FormField::Encoding,
-            FormField::LineEnding,
-            FormField::ShellPreset,
-            FormField::ShellProgram,
-            FormField::ShellArgs,
-            FormField::Cwd,
-            FormField::Env,
-            FormField::Distro,
-        ] {
+        for field in FormField::ALL {
             required.push(field.label_key().to_string());
             let hint = field.hint_key();
             if !hint.is_empty() {
                 required.push(hint.to_string());
             }
+        }
+        for tab in ConnectionTab::ALL {
+            required.push(tab.label_key().to_string());
         }
         for kind in ConnectionKind::ALL {
             required.push(format!("connections.kind.{}", kind.as_str()));
@@ -2754,6 +2904,377 @@ connection:
         for key in &required {
             assert!(zh.contains(key), "missing zh-CN locale key: {key}");
             assert!(en.contains(key), "missing en-US locale key: {key}");
+        }
+    }
+
+    fn populated_form(kind: ConnectionKind) -> ConnectionForm {
+        let mut form = ConnectionForm::from_template(kind);
+        form.name = "Roundtrip".into();
+        form.tags = "work, ops".into();
+        form.icon = "server".into();
+        form.icon_color = "#A1B2C3".into();
+        match kind {
+            ConnectionKind::Ssh => {
+                form.host = "rt.example.com".into();
+                form.port = "2200".into();
+                form.username = "deploy".into();
+                form.auth_method = "private_key".into();
+                form.private_key = "~/.ssh/id_rsa_rt".into();
+                form.passphrase_secret = "secret://ssh/rt/passphrase".into();
+                form.password_secret = "secret://ssh/rt/password".into();
+                form.known_hosts_policy = "strict".into();
+                form.known_hosts_path = "~/.ssh/known_hosts_rt".into();
+            }
+            ConnectionKind::Local => {
+                form.shell_preset = "pwsh".into();
+                form.shell_program = "pwsh.exe".into();
+                form.shell_args = "-NoLogo\n-NoProfile".into();
+                form.cwd = "~/projects".into();
+                form.env = "EDITOR=nvim\nLANG=zh_CN.UTF-8".into();
+            }
+            ConnectionKind::Wsl => {
+                form.distro = "Ubuntu-24.04".into();
+                form.username = "dev".into();
+                form.shell_preset = "bash".into();
+                form.shell_program = "/bin/bash".into();
+                form.shell_args = "-l".into();
+                form.cwd = "~/wsl-projects".into();
+                form.env = "EDITOR=vim".into();
+            }
+            ConnectionKind::Serial => {
+                form.device = "COM7".into();
+                form.baud_rate = "57600".into();
+                form.data_bits = "7".into();
+                form.parity = "even".into();
+                form.stop_bits = "two".into();
+                form.flow_control = "hardware".into();
+                form.encoding = "utf-8".into();
+                form.line_ending = "lf".into();
+            }
+            ConnectionKind::Telnet => {
+                form.host = "10.0.0.9".into();
+                form.port = "2323".into();
+                form.encoding = "utf-8".into();
+            }
+        }
+        form
+    }
+
+    fn assert_schema_valid(yaml: &str, name: &str) {
+        let report = dotterm_profile::validate_text(
+            yaml,
+            dotterm_profile::Format::Yaml,
+            name,
+            &dotterm_profile::SemanticContext::default(),
+        );
+        let errors: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| format!("{}: {}", d.code, d.message))
+            .collect();
+        assert!(errors.is_empty(), "{name} produced invalid YAML: {errors:#?}\n{yaml}");
+    }
+
+    #[test]
+    fn modal_tabs_only_expose_supported_fields() {
+        use ConnectionTab::*;
+        assert_eq!(tabs_for_kind(ConnectionKind::Local), &[General]);
+        assert_eq!(
+            tabs_for_kind(ConnectionKind::Ssh),
+            &[General, Auth, Security]
+        );
+        assert_eq!(
+            tabs_for_kind(ConnectionKind::Wsl),
+            &[General, Environment]
+        );
+        assert_eq!(
+            tabs_for_kind(ConnectionKind::Serial),
+            &[General, SerialParams]
+        );
+        assert_eq!(
+            tabs_for_kind(ConnectionKind::Telnet),
+            &[General, Connection]
+        );
+
+        for kind in ConnectionKind::ALL {
+            let tabs = tabs_for_kind(kind);
+            assert_eq!(tabs[0], General, "{kind:?} starts on General");
+            let mut seen: HashSet<FormField> = HashSet::new();
+            for tab in tabs {
+                let fields = fields_for_tab(kind, *tab);
+                assert!(!fields.is_empty(), "{kind:?}/{tab:?} must not be empty");
+                for field in fields {
+                    assert!(!BASE_FIELDS.contains(field), "{field:?} is left-column only");
+                    assert!(seen.insert(*field), "{kind:?} duplicates {field:?}");
+                    assert_eq!(tab_for_field(kind, *field), Some(*tab));
+                }
+            }
+            for base in BASE_FIELDS {
+                assert_eq!(tab_for_field(kind, *base), Some(General));
+                assert!(!seen.contains(base));
+            }
+            assert_eq!(fields_for_kind(kind).len(), BASE_FIELDS.len() + seen.len());
+        }
+
+        // Unsupported Tabby fields/tabs are never modelled for a kind.
+        assert_eq!(tab_for_field(ConnectionKind::Local, FormField::Host), None);
+        assert_eq!(tab_for_field(ConnectionKind::Local, FormField::Username), None);
+        assert_eq!(tab_for_field(ConnectionKind::Ssh, FormField::Distro), None);
+        assert_eq!(tab_for_field(ConnectionKind::Ssh, FormField::ShellPreset), None);
+        assert_eq!(tab_for_field(ConnectionKind::Wsl, FormField::Host), None);
+        assert_eq!(tab_for_field(ConnectionKind::Wsl, FormField::Device), None);
+        assert_eq!(tab_for_field(ConnectionKind::Serial, FormField::Host), None);
+        assert_eq!(tab_for_field(ConnectionKind::Telnet, FormField::Username), None);
+        assert_eq!(tab_for_field(ConnectionKind::Telnet, FormField::LineEnding), None);
+        assert_eq!(
+            tab_for_field(ConnectionKind::Telnet, FormField::KnownHostsPolicy),
+            None
+        );
+
+        for field in FormField::ALL {
+            assert!(
+                ConnectionKind::ALL
+                    .iter()
+                    .any(|kind| fields_for_kind(*kind).contains(field)),
+                "field {field:?} is not rendered by any connection type"
+            );
+            let has_input = FormField::INPUT_FIELDS.contains(field);
+            assert_eq!(has_input, !field.is_choice(), "{field:?}");
+        }
+        let choice_count = FormField::ALL
+            .iter()
+            .filter(|field| field.is_choice())
+            .count();
+        assert_eq!(FormField::INPUT_FIELDS.len(), FormField::ALL.len() - choice_count);
+    }
+
+    #[test]
+    fn validation_errors_locate_field_tab() {
+        use ConnectionTab::*;
+
+        let mut ssh = ConnectionForm::from_template(ConnectionKind::Ssh);
+        ssh.name.clear();
+        let err = ssh.validate().unwrap_err();
+        assert_eq!(err.field, FormField::Name);
+        assert_eq!(tab_for_field(ssh.kind, err.field), Some(General));
+
+        let mut ssh = populated_form(ConnectionKind::Ssh);
+        ssh.private_key.clear();
+        let err = ssh.validate().unwrap_err();
+        assert_eq!(err.field, FormField::PrivateKey);
+        assert_eq!(tab_for_field(ssh.kind, err.field), Some(Auth));
+
+        let mut ssh = populated_form(ConnectionKind::Ssh);
+        ssh.password_secret = "plaintext".into();
+        let err = ssh.validate().unwrap_err();
+        assert_eq!(err.field, FormField::PasswordSecret);
+        assert_eq!(tab_for_field(ssh.kind, err.field), Some(Auth));
+
+        let mut ssh = populated_form(ConnectionKind::Ssh);
+        ssh.known_hosts_policy = "insecure".into();
+        let err = ssh.validate().unwrap_err();
+        assert_eq!(err.field, FormField::KnownHostsPolicy);
+        assert_eq!(tab_for_field(ssh.kind, err.field), Some(Security));
+
+        let mut wsl = ConnectionForm::from_template(ConnectionKind::Wsl);
+        wsl.env = "NOT_A_PAIR".into();
+        let err = wsl.validate().unwrap_err();
+        assert_eq!(err.field, FormField::Env);
+        assert_eq!(tab_for_field(wsl.kind, err.field), Some(Environment));
+
+        let mut serial = ConnectionForm::from_template(ConnectionKind::Serial);
+        serial.baud_rate = "abc".into();
+        let err = serial.validate().unwrap_err();
+        assert_eq!(err.field, FormField::BaudRate);
+        assert_eq!(tab_for_field(serial.kind, err.field), Some(SerialParams));
+
+        let mut telnet = ConnectionForm::from_template(ConnectionKind::Telnet);
+        telnet.encoding = "gbk".into();
+        let err = telnet.validate().unwrap_err();
+        assert_eq!(err.field, FormField::Encoding);
+        assert_eq!(tab_for_field(telnet.kind, err.field), Some(Connection));
+    }
+
+    #[test]
+    fn every_form_field_round_trips_through_field_text() {
+        // Each retained FormField must map 1:1 to a ConnectionForm field, so
+        // hidden-tab drafts and validation focus can never write the wrong slot.
+        let mut form = ConnectionForm::from_template(ConnectionKind::Ssh);
+        for (idx, field) in FormField::ALL.iter().enumerate() {
+            let value = format!("v{idx}-{}", field.label_key());
+            form.set_field_text(*field, value.clone());
+            assert_eq!(form.field_text(*field), value, "{field:?} text mapping");
+        }
+    }
+
+    #[test]
+    fn retained_fields_roundtrip_per_kind_with_yaml_and_validation() {
+        for kind in ConnectionKind::ALL {
+            let form = populated_form(kind);
+            form.validate()
+                .unwrap_or_else(|e| panic!("{kind:?} form invalid: {e:?}"));
+            let id = format!("rt-{}", kind.as_str());
+            let yaml = form.to_yaml_new(&id);
+            assert_schema_valid(&yaml, &format!("{id}.yaml"));
+            let value: Value = serde_yaml::from_str(&yaml).unwrap();
+            assert_eq!(value["name"], "Roundtrip");
+            assert_eq!(value["icon"], "server");
+            assert_eq!(value["icon_color"], "#A1B2C3");
+            assert_eq!(value["tags"][0], "work");
+            assert_eq!(value["tags"][1], "ops");
+
+            let mut expected = form.clone();
+            expected.id = id.clone();
+            let parsed = ConnectionForm::from_yaml(kind, &yaml);
+            assert_eq!(parsed, expected, "{kind:?} new-config roundtrip");
+            assert_eq!(parsed.field_text(FormField::Id), id);
+
+            // Edit path: applying the form to the documented template preserves
+            // comments and round-trips every retained field through from_yaml.
+            let template = new_connection_template(&id, kind.as_str());
+            let edited = form.apply_to_existing(&template);
+            assert!(edited.contains("# ===="), "{kind:?} template header kept");
+            assert_schema_valid(&edited, &format!("{id}-edited.yaml"));
+            let parsed_edit = ConnectionForm::from_yaml(kind, &edited);
+            assert_eq!(parsed_edit, expected, "{kind:?} edit roundtrip");
+            let edit_value: Value = serde_yaml::from_str(&edited).unwrap();
+            let conn = &edit_value["connection"];
+
+            match kind {
+                ConnectionKind::Ssh => {
+                    assert_eq!(conn["host"], "rt.example.com");
+                    assert_eq!(conn["port"], 2200);
+                    assert_eq!(conn["username"], "deploy");
+                    assert_eq!(conn["auth"]["method"], "private_key");
+                    assert_eq!(conn["auth"]["private_key"], "~/.ssh/id_rsa_rt");
+                    assert_eq!(conn["auth"]["passphrase_secret"], "secret://ssh/rt/passphrase");
+                    assert_eq!(conn["auth"]["password_secret"], "secret://ssh/rt/password");
+                    assert_eq!(conn["known_hosts"]["policy"], "strict");
+                    assert_eq!(conn["known_hosts"]["path"], "~/.ssh/known_hosts_rt");
+                }
+                ConnectionKind::Local => {
+                    assert_eq!(conn["shell"]["preset"], "pwsh");
+                    assert_eq!(conn["shell"]["program"], "pwsh.exe");
+                    assert_eq!(conn["shell"]["args"][0], "-NoLogo");
+                    assert_eq!(conn["shell"]["args"][1], "-NoProfile");
+                    assert_eq!(conn["cwd"], "~/projects");
+                    assert_eq!(conn["env"]["EDITOR"], "nvim");
+                    assert_eq!(conn["env"]["LANG"], "zh_CN.UTF-8");
+                }
+                ConnectionKind::Wsl => {
+                    assert_eq!(conn["distro"], "Ubuntu-24.04");
+                    assert_eq!(conn["username"], "dev");
+                    assert_eq!(conn["shell"]["preset"], "bash");
+                    assert_eq!(conn["shell"]["program"], "/bin/bash");
+                    assert_eq!(conn["shell"]["args"][0], "-l");
+                    assert_eq!(conn["cwd"], "~/wsl-projects");
+                    assert_eq!(conn["env"]["EDITOR"], "vim");
+                }
+                ConnectionKind::Serial => {
+                    assert_eq!(conn["device"], "COM7");
+                    assert_eq!(conn["baud_rate"], 57600);
+                    assert_eq!(conn["data_bits"], 7);
+                    assert_eq!(conn["parity"], "even");
+                    assert_eq!(conn["stop_bits"], "two");
+                    assert_eq!(conn["flow_control"], "hardware");
+                    assert_eq!(conn["encoding"], "utf-8");
+                    assert_eq!(conn["line_ending"], "lf");
+                }
+                ConnectionKind::Telnet => {
+                    assert_eq!(conn["host"], "10.0.0.9");
+                    assert_eq!(conn["port"], 2323);
+                    assert_eq!(conn["encoding"], "utf-8");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_telnet_fields_are_never_written() {
+        let mut form = populated_form(ConnectionKind::Telnet);
+        form.username = "ignored".into();
+        form.line_ending = "crlf".into();
+        form.known_hosts_policy = "strict".into();
+        form.validate().unwrap();
+        let yaml = form.to_yaml_new("rt-telnet");
+        let value: Value = serde_yaml::from_str(&yaml).unwrap();
+        let conn = &value["connection"];
+        assert!(conn.get("username").is_none());
+        assert!(conn.get("line_ending").is_none());
+        assert!(conn.get("known_hosts").is_none());
+        let parsed = ConnectionForm::from_yaml(ConnectionKind::Telnet, &yaml);
+        assert!(parsed.username.is_empty());
+        assert_eq!(parsed.line_ending, "auto");
+        assert_eq!(parsed.known_hosts_policy, "accept-new");
+    }
+
+    #[test]
+    fn clearing_optional_fields_removes_keys_for_every_kind() {
+        // SSH: cleared optional fields are removed, required host stays.
+        let yaml = populated_form(ConnectionKind::Ssh).to_yaml_new("rt-ssh");
+        let mut form = ConnectionForm::from_yaml(ConnectionKind::Ssh, &yaml);
+        form.host = "other.example.com".into();
+        form.port.clear();
+        form.username.clear();
+        form.auth_method = "agent".into();
+        form.private_key.clear();
+        form.passphrase_secret.clear();
+        form.password_secret.clear();
+        form.known_hosts_path.clear();
+        form.tags.clear();
+        form.icon.clear();
+        form.icon_color.clear();
+        let out = form.apply_to_existing(&yaml);
+        assert_schema_valid(&out, "rt-ssh-cleared.yaml");
+        let value: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(value["connection"]["host"], "other.example.com");
+        assert!(value["connection"].get("port").is_none());
+        assert!(value["connection"].get("username").is_none());
+        assert!(value["connection"]["auth"].get("private_key").is_none());
+        assert!(value["connection"]["auth"].get("passphrase_secret").is_none());
+        assert!(value["connection"]["auth"].get("password_secret").is_none());
+        assert!(value["connection"]["known_hosts"].get("path").is_none());
+        assert!(value.get("tags").is_none());
+        assert!(value.get("icon").is_none());
+        assert!(value.get("icon_color").is_none());
+
+        // Serial: cleared framing keys are removed; empty baud falls back to 115200.
+        let yaml = populated_form(ConnectionKind::Serial).to_yaml_new("rt-serial");
+        let mut form = ConnectionForm::from_yaml(ConnectionKind::Serial, &yaml);
+        form.baud_rate.clear();
+        form.data_bits.clear();
+        form.parity.clear();
+        form.stop_bits.clear();
+        form.flow_control.clear();
+        form.encoding.clear();
+        form.line_ending.clear();
+        let out = form.apply_to_existing(&yaml);
+        assert_schema_valid(&out, "rt-serial-cleared.yaml");
+        let value: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(value["connection"]["baud_rate"], 115200);
+        for key in ["data_bits", "parity", "stop_bits", "flow_control", "encoding", "line_ending"] {
+            assert!(value["connection"].get(key).is_none(), "{key} removed");
+        }
+
+        // Local/WSL: clearing args/env/cwd/program removes keys, preset remains.
+        for kind in [ConnectionKind::Local, ConnectionKind::Wsl] {
+            let id = format!("rt-{}", kind.as_str());
+            let yaml = populated_form(kind).to_yaml_new(&id);
+            let mut form = ConnectionForm::from_yaml(kind, &yaml);
+            form.shell_args.clear();
+            form.cwd.clear();
+            form.env.clear();
+            form.shell_program.clear();
+            form.shell_preset = "auto".into();
+            let out = form.apply_to_existing(&yaml);
+            assert_schema_valid(&out, &format!("{id}-cleared.yaml"));
+            let value: Value = serde_yaml::from_str(&out).unwrap();
+            assert_eq!(value["connection"]["shell"]["preset"], "auto");
+            assert!(value["connection"]["shell"].get("program").is_none());
+            assert!(value["connection"]["shell"].get("args").is_none());
+            assert!(value["connection"].get("cwd").is_none());
+            assert!(value["connection"].get("env").is_none());
         }
     }
 
