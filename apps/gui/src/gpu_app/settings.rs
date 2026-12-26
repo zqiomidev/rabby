@@ -1964,6 +1964,24 @@ impl GuiApp {
         cx.notify();
     }
 
+    pub(super) fn set_mcp_session_profile(
+        &mut self,
+        profile_id: String,
+        allowed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui
+            .mcp_form
+            .session_profiles
+            .insert(profile_id, allowed);
+        self.settings_ui.mcp_dirty = true;
+        self.settings_ui.mcp_issues.clear();
+        self.clear_mcp_diagnostics();
+        self.settings_ui.save_status = SaveStatus::Dirty;
+        self.settings_ui.save_error = None;
+        cx.notify();
+    }
+
     pub(super) fn set_mcp_allow_temporary_sessions(
         &mut self,
         allowed: bool,

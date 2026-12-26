@@ -1786,7 +1786,7 @@ profiles:
         let defaults = McpServerSettings::default();
         assert!(defaults.allows_session_group(Some("prod")));
         assert!(!defaults.allows_session_group(None));
-        let text = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  session_access:\n    groups:\n      prod: false\n      dev: true\n    allow_temporary: true\n";
+        let text = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  session_access:\n    groups:\n      prod: false\n      dev: true\n    profiles:\n      prod-ssh: true\n      dev-ssh: false\n    allow_temporary: true\n";
         let report = validate_text(text, Format::Yaml, "global.yaml", &ctx());
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         let settings = mcp_server_from_value(report.value.as_ref().unwrap()).unwrap();
@@ -1794,6 +1794,11 @@ profiles:
         assert!(settings.allows_session_group(Some("dev")));
         assert!(settings.allows_session_group(Some("other")));
         assert!(settings.allows_session_group(None));
+        assert!(settings.allows_session("prod-ssh", Some("prod")));
+        assert!(!settings.allows_session("dev-ssh", Some("dev")));
+        assert!(!settings.allows_session("prod-other", Some("prod")));
+        assert!(settings.allows_session("other", Some("other")));
+        assert!(settings.allows_session("ungrouped", None));
     }
 
 }

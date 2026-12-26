@@ -760,16 +760,19 @@ pub const MAX_MCP_HTTP_REQUEST_TIMEOUT_MS: u64 = 600_000;
 pub const DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 0;
 pub const MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 60_000;
 
-/// `mcp_server.session_access`: which session Profile groups MCP tools may
-/// control. `groups` maps profile group ids to allowed (unlisted groups stay
-/// allowed for backwards compatibility); `allow_temporary` (default false)
-/// gates sessions whose Profile belongs to no group (built-in / quick-connect /
-/// temporary profiles).
+/// `mcp_server.session_access`: which sessions/profile groups MCP tools may
+/// control. `profiles` maps individual session Profile ids to allowed (explicit
+/// session override); `groups` maps profile group ids to allowed (unlisted
+/// groups stay allowed for backwards compatibility); `allow_temporary` (default
+/// false) gates sessions whose Profile belongs to no group (built-in /
+/// quick-connect / temporary profiles).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpSessionAccessConfig {
     #[serde(default)]
     pub groups: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub profiles: BTreeMap<String, bool>,
     #[serde(default)]
     pub allow_temporary: bool,
 }
@@ -820,6 +823,20 @@ impl McpServerSettings {
             Some(group) => access.groups.get(group).copied().unwrap_or(true),
             None => access.allow_temporary,
         }
+    }
+
+    /// Whether MCP tools may operate on a specific session Profile. Explicit
+    /// per-profile overrides win over the profile-group switch; ungrouped
+    /// profiles fall back to `allow_temporary`.
+    pub fn allows_session(&self, profile_id: &str, profile_group: Option<&str>) -> bool {
+        let access = self.session_access();
+        let profile_id = profile_id.trim();
+        if !profile_id.is_empty() {
+            if let Some(allowed) = access.profiles.get(profile_id) {
+                return *allowed;
+            }
+        }
+        self.allows_session_group(profile_group)
     }
     /// stdio is allowed when transports is empty (default) or lists `stdio`.
     pub fn stdio_enabled(&self) -> bool {

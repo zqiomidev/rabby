@@ -353,11 +353,16 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
       tools:
         allow: []             # 非空时仅允许列出的工具名
         deny: []              # 永远拒绝；优先级高于 allow
+    session_access:           # 会话控制权限（独立于工具权限）
+      groups: {}              # <profile_group_id>: bool；未列出分组默认允许
+      profiles: {}            # <profile_id>: bool；单会话显式覆盖
+      allow_temporary: false  # 未分组/内置/临时会话默认不允许
   ```
 
 - 完整字段默认值、校验规则与诊断码见 `03-profile-spec.md` §12 / §12.1。
 
 - 权限以 MCP Tool 名（见 §5.1）配置；也接受 canonical operation 名，二者等价。
+- 会话级访问控制独立于工具权限：`session_access.profiles` 覆盖单会话，其次 `session_access.groups`，未分组/内置/临时会话由 `allow_temporary` 决定；被拒绝时返回 `mcp_session_not_allowed`。
 - 每次调用在 MCP Server 侧和共享操作层做双重校验（defense in depth）；Core 仍保留自身权限与审计。
 - 权限配置来自 Core 返回的 `global` Profile；修改后通过 `profile.changed` 事件或重新读取刷新（无需重启 MCP Server，若实现缓存需 TTL/事件刷新）。
 

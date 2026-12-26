@@ -783,6 +783,12 @@ Profile 可以覆盖全局外观：
       tools:
         allow: [session_open, session_input, session_snapshot, session_wait, command_run]
         deny: [profile_save]
+    session_access:          # 会话/分组级 MCP 控制开关；未配置默认允许分组、拒绝临时会话
+      groups:
+        prod: false
+      profiles:
+        prod-ssh: true
+      allow_temporary: false
   ```
 
 规则：
@@ -790,6 +796,8 @@ Profile 可以覆盖全局外观：
 - 旧 `kind: mcp` 与 `mcp.servers` 字段仅为兼容保留，不产生新功能，后续版本移除；新配置不再使用。
 
 - MCP Server 默认允许全部读写工具；通过 `permissions.tools.allow`（非空白名单）/`deny` 与 `default` 进一步限制，`deny` 优先。
+
+- `session_access.profiles.<profile_id>` 显式覆盖单会话是否允许 MCP 控制（优先）；否则按 `session_access.groups.<group_id>`（未列出分组默认允许）；未分组/内置/临时会话由 `session_access.allow_temporary` 控制（默认拒绝）。
 
 - **密钥读取类能力永远硬禁止**：无论权限如何配置，MCP 都不能读取 keychain/`secret://` 明文、密码、passphrase、HTTP Token；`profile_show` 只返回含 `secret://` 引用的原文。
 

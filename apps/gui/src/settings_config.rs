@@ -59,6 +59,49 @@ impl Default for LoggingForm {
     }
 }
 
+/// Derive a stable, unique, user-invisible id from a display name.
+///
+/// Users only enter names; ids stay internal. ASCII letters/digits are kept
+/// (lowercased), separators collapse to `-`; empty/non-ASCII names fall back to
+/// `fallback_prefix`. A numeric suffix is appended until `exists` is false.
+pub fn unique_id_from_name(
+    name: &str,
+    fallback_prefix: &str,
+    exists: impl Fn(&str) -> bool,
+) -> String {
+    let mut base = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            base.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if (ch.is_whitespace() || ch == '-' || ch == '_') && !base.is_empty() && !last_dash {
+            base.push('-');
+            last_dash = true;
+        }
+    }
+    while base.ends_with('-') {
+        base.pop();
+    }
+    if base.is_empty() {
+        base = fallback_prefix.to_string();
+    }
+    if base.chars().count() > 96 {
+        base = base.chars().take(96).collect();
+    }
+    if !exists(&base) {
+        return base;
+    }
+    let mut suffix = 2u32;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if !exists(&candidate) {
+            return candidate;
+        }
+        suffix = suffix.saturating_add(1);
+    }
+}
+
 fn yaml_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -810,6 +853,8 @@ pub struct McpSettingsData {
     pub permissions: McpPermissionsData,
     /// Per-profile-group session permission overrides (`mcp_server.session_access.groups`).
     pub session_groups: std::collections::BTreeMap<String, bool>,
+    /// Per-profile session permission overrides (`mcp_server.session_access.profiles`).
+    pub session_profiles: std::collections::BTreeMap<String, bool>,
     /// Whether MCP tools may control ungrouped/temporary sessions.
     pub allow_temporary_sessions: bool,
 }
@@ -828,6 +873,7 @@ impl Default for McpSettingsData {
             limits: McpLimitsData::default(),
             permissions: McpPermissionsData::default(),
             session_groups: std::collections::BTreeMap::new(),
+            session_profiles: std::collections::BTreeMap::new(),
             allow_temporary_sessions: false,
         }
     }
@@ -948,6 +994,16 @@ pub fn parse_mcp_settings(yaml: &str) -> McpSettingsData {
                 }
             }
         }
+        if let Some(profiles) = access.get("profiles").and_then(Value::as_mapping) {
+            for (key, value) in profiles {
+                if let (Some(id), Some(allowed)) = (key.as_str(), value.as_bool()) {
+                    let id = id.trim();
+                    if !id.is_empty() {
+                        data.session_profiles.insert(id.to_string(), allowed);
+                    }
+                }
+            }
+        }
     }
     data
 }
@@ -975,6 +1031,8 @@ pub struct McpForm {
     pub tool_groups: Vec<bool>,
     /// Per-profile-group session permission overrides; missing = allowed.
     pub session_groups: std::collections::BTreeMap<String, bool>,
+    /// Per-profile session permission overrides; missing = follow group.
+    pub session_profiles: std::collections::BTreeMap<String, bool>,
     /// Whether ungrouped/temporary sessions are allowed (default false).
     pub allow_temporary_sessions: bool,
 }
@@ -1006,6 +1064,7 @@ impl McpForm {
             rate_limit_per_minute: data.limits.rate_limit_per_minute.to_string(),
             tool_groups: mcp_group_states(data),
             session_groups: data.session_groups.clone(),
+            session_profiles: data.session_profiles.clone(),
             allow_temporary_sessions: data.allow_temporary_sessions,
         }
     }
@@ -1100,6 +1159,7 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
             tools_deny: disabled_tools,
         },
         session_groups: form.session_groups.clone(),
+        session_profiles: form.session_profiles.clone(),
         allow_temporary_sessions: form.allow_temporary_sessions,
     };
     issues.extend(validate_mcp_data(&data));
@@ -1218,7 +1278,7 @@ pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
         | "limits.rate_limit_per_minute" => "limits",
         "permissions.default" | "permissions.tools_allow" | "permissions.tools_deny"
         | "permissions" | "session_access" | "session_access.groups"
-        | "session_access.allow_temporary" => "permissions",
+        | "session_access.profiles" | "session_access.allow_temporary" => "permissions",
         _ => "basic",
     }
 }
@@ -1263,6 +1323,7 @@ pub fn mcp_issue_field_for_pointer(pointer: &str) -> Option<&'static str> {
         ("/mcp_server/permissions/tools/allow", "permissions.tools_allow"),
         ("/mcp_server/permissions/tools/deny", "permissions.tools_deny"),
         ("/mcp_server/session_access/groups", "session_access.groups"),
+        ("/mcp_server/session_access/profiles", "session_access.profiles"),
         ("/mcp_server/session_access/allow_temporary", "session_access.allow_temporary"),
     ] {
         if matches_path(path) {
@@ -2200,6 +2261,16 @@ pub fn patch_mcp_settings(yaml: &str, data: &McpSettingsData) -> String {
         &out,
         &["mcp_server", "session_access", "groups"],
         PatchValue::Yaml(groups_yaml),
+    );
+    let profiles_yaml = if data.session_profiles.is_empty() {
+        "{}".to_string()
+    } else {
+        serde_yaml::to_string(&data.session_profiles).unwrap_or_else(|_| "{}".to_string())
+    };
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "session_access", "profiles"],
+        PatchValue::Yaml(profiles_yaml),
     );
     out = patch_yaml_path(
         &out,
@@ -3321,6 +3392,7 @@ logging:
                 tools_deny: vec!["profile_save".into()],
             },
             session_groups: std::collections::BTreeMap::from([("prod".to_string(), false)]),
+            session_profiles: std::collections::BTreeMap::from([("prod-ssh".to_string(), true)]),
             allow_temporary_sessions: true,
         };
         let patched = patch_mcp_settings(base, &data);
@@ -3399,6 +3471,7 @@ logging:
             ("permissions.tools_allow", "permissions"),
             ("permissions.tools_deny", "permissions"),
             ("session_access.groups", "permissions"),
+            ("session_access.profiles", "permissions"),
             ("session_access.allow_temporary", "permissions"),
         ] {
             assert_eq!(mcp_tab_for_issue_field(field), tab, "tab for {field}");
@@ -3435,6 +3508,7 @@ logging:
             ("/mcp_server/permissions/tools/allow/0", "permissions.tools_allow"),
             ("/mcp_server/permissions/tools/deny/0", "permissions.tools_deny"),
             ("/mcp_server/session_access/groups", "session_access.groups"),
+            ("/mcp_server/session_access/profiles", "session_access.profiles"),
             ("/mcp_server/session_access/allow_temporary", "session_access.allow_temporary"),
         ] {
             assert_eq!(mcp_issue_field_for_pointer(pointer), Some(field), "field for {pointer}");
@@ -3713,6 +3787,31 @@ logging:
             .as_mapping()
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn unique_id_from_name_slugs_and_deduplicates() {
+        let existing = std::collections::HashSet::from([
+            "view-logs".to_string(),
+            "view-logs-2".to_string(),
+        ]);
+        assert_eq!(
+            unique_id_from_name("View Logs", "cmd", |id| existing.contains(id)),
+            "view-logs-3"
+        );
+        assert_eq!(
+            unique_id_from_name("  Deploy_Prod! ", "cmd", |id| existing.contains(id)),
+            "deploy-prod"
+        );
+        // Non-ASCII names fall back to the prefix and still deduplicate.
+        assert_eq!(
+            unique_id_from_name("查看日志", "hl-group", |_| false),
+            "hl-group"
+        );
+        assert_eq!(
+            unique_id_from_name("查看日志", "hl-group", |id| id == "hl-group"),
+            "hl-group-2"
+        );
     }
 
 }

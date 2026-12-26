@@ -2107,4 +2107,62 @@ mod tests {
             assert!(!source.contains("elevated_panel(p,"));
         }
     }
+
+    #[test]
+    fn config_panels_use_dropdowns_switches_templates_and_scope_bindings() {
+        let panels = include_str!("gpu_app/config_panels.rs");
+        let settings_view = include_str!("gpu_app/settings_view.rs");
+        let config = include_str!("settings_config.rs");
+        let templates = include_str!("highlight_templates.rs");
+        let profile = include_str!("../../../crates/profile/src/model.rs");
+        let mcp_server = include_str!("../../../crates/mcp-server/src/server.rs");
+
+        // Logging: format/timezone are anchored dropdowns, path uses the native
+        // folder picker (read-only field), and session/group defaults are switches.
+        assert!(panels.contains("PanelDropdown::LogFormat"));
+        assert!(panels.contains("PanelDropdown::LogTimezone"));
+        assert!(panels.contains("choose_logging_dir"));
+        assert!(panels.contains("prompt_for_paths"));
+        assert!(panels.contains("directories: true"));
+        assert!(panels.contains("readonly_field("));
+        assert!(panels.contains("set_logging_group_default"));
+        assert!(panels.contains("set_logging_profile_default"));
+        assert!(panels.contains("log-group-enabled-"));
+        assert!(panels.contains("log-profile-enabled-"));
+        assert!(!panels.contains("PanelDropdown::LogGroup"));
+        assert!(!panels.contains("PanelDropdown::LogProfile"));
+
+        // Highlights: built-in templates plus per-group/session binding choices;
+        // no user-facing ID fields in rule/group dialogs.
+        assert!(templates.contains("builtin-common"));
+        assert!(templates.contains("builtin-timestamp"));
+        assert!(templates.contains("builtin-ip"));
+        assert!(templates.contains("builtin-mac"));
+        assert!(templates.contains("builtin-loglevels"));
+        assert!(panels.contains("builtin_templates"));
+        assert!(panels.contains("add_highlight_template"));
+        assert!(panels.contains("settings.common.highlight_off"));
+        assert!(config.contains("pub fn unique_id_from_name"));
+        for removed in ["hl-d-id", "hl-g-id", "cmd-d-id", "cmd-g-id"] {
+            assert!(!panels.contains(removed), "user-facing id field still present: {removed}");
+        }
+
+        // Quick commands: name + command only; group binding remains group-level.
+        assert!(panels.contains("settings.quick_commands.field.name"));
+        assert!(panels.contains("settings.quick_commands.field.command"));
+        assert!(!panels.contains("settings.quick_commands.field.id"));
+        assert!(panels.contains("PanelDropdown::CmdGroup"));
+        assert!(panels.contains("PanelDropdown::CmdSession"));
+
+        // MCP: session access has per-group and per-session switches enforced
+        // by the server; tool permissions stay separate.
+        assert!(settings_view.contains("set_mcp_session_group"));
+        assert!(settings_view.contains("set_mcp_session_profile"));
+        assert!(settings_view.contains("settings-mcp-session-profile-"));
+        assert!(config.contains("session_profiles"));
+        assert!(config.contains("session_access.profiles"));
+        assert!(profile.contains("pub fn allows_session("));
+        assert!(mcp_server.contains("allows_session(&info.profile_id"));
+        assert!(mcp_server.contains("allows_session(&params.profile_id"));
+    }
 }

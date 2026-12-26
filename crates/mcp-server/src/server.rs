@@ -447,7 +447,7 @@ impl McpServer {
         };
         let group =
             crate::config::fetch_profile_group(self.ctx.client(), &info.profile_id).await?;
-        if !settings.allows_session_group(group.as_deref()) {
+        if !settings.allows_session(&info.profile_id, group.as_deref()) {
             return Err(ToolError::new(
                 "mcp_session_not_allowed",
                 "session is not allowed by global.mcp_server.session_access",
@@ -654,7 +654,7 @@ impl McpServer {
         let mut params: SessionOpenParams = parse_args(args)?;
         let group =
             crate::config::fetch_profile_group(self.ctx.client(), &params.profile_id).await?;
-        if !settings.allows_session_group(group.as_deref()) {
+        if !settings.allows_session(&params.profile_id, group.as_deref()) {
             return Err(ToolError::new(
                 "mcp_session_not_allowed",
                 "session group is not allowed by global.mcp_server.session_access",

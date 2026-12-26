@@ -15,13 +15,14 @@
 //! and hot-reload immediately. All strings are localized through `t()`.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
     anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, Bounds, ClickEvent,
     Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    PathPromptOptions, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window,
 };
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
 
@@ -30,16 +31,17 @@ use dotterm_protocol::PluginQuickCommandItem;
 
 use super::icons::icon;
 use super::settings_widgets::{
-    anchored_select, dropdown_panel, input_box, page_title, primary_button, secondary_button,
-    section_title, toggle_switch, DropdownItem, FormRow,
+    dropdown_panel, icon_button, input_box, page_title, primary_button, readonly_field,
+    secondary_button, toggle_switch, DropdownItem, FormRow, IconButtonOptions,
 };
 use super::util::{rp, mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
+use crate::highlight_templates::{find_template, HIGHLIGHT_TEMPLATES};
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
 use crate::settings_config::{
     parse_logging_form, patch_logging_form, render_highlight_groups_yaml,
-    render_highlight_rules_yaml, validate_logging_form, LoggingForm,
+    render_highlight_rules_yaml, unique_id_from_name, validate_logging_form, LoggingForm,
 };
 
 const PANEL_CONTROL_WIDTH: f32 = 300.0;
@@ -121,11 +123,11 @@ impl CommandTab {
     }
 }
 
-/// Dropdown key for binding-table selects (group/session -> target config).
+/// Dropdown key for config-panel selects (binding tables / logging fields).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum PanelDropdown {
-    LogGroup(String),
-    LogProfile(String),
+    LogFormat,
+    LogTimezone,
     HlGroup(String),
     HlSession(String),
     CmdGroup(String),
@@ -172,7 +174,6 @@ pub(super) struct ConfigPanelsUi {
 #[derive(Default, Clone)]
 pub(super) struct HlRuleDialog {
     pub edit_id: Option<String>,
-    pub id: String,
     pub name: String,
     pub pattern: String,
     pub match_mode: HighlightMatchMode,
@@ -190,16 +191,13 @@ pub(super) struct HlRuleDialog {
 #[derive(Default, Clone)]
 pub(super) struct GroupDialog {
     pub edit_id: Option<String>,
-    pub id: String,
     pub name: String,
-    pub sessions: Vec<String>,
     pub error: Option<String>,
 }
 
 #[derive(Default, Clone)]
 pub(super) struct CmdDialog {
     pub edit_id: Option<String>,
-    pub id: String,
     pub name: String,
     pub command: String,
     pub error: Option<String>,
@@ -352,37 +350,6 @@ fn panel_line(
         .render(p)
 }
 
-fn pill_button(
-    p: &Palette,
-    id: impl Into<SharedString>,
-    label: String,
-    selected: bool,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    div()
-        .id(id.into())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(selected)
-        .flex()
-        .items_center()
-        .gap(rp(6.))
-        .h(rp(30.))
-        .px(rp(12.))
-        .rounded(rp(RADIUS_MD))
-        .bg(if selected { p.accent } else { p.bg_surface })
-        .border_1()
-        .border_color(if selected { p.accent } else { p.border_default })
-        .text_size(p.text(13.))
-        .text_color(if selected { p.text_inverse } else { p.text_primary })
-        .cursor_pointer()
-        .hover(|s| if selected { s.opacity(0.92) } else { s.bg(p.bg_hover) })
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
-        .child(SharedString::from(label))
-        .into_any_element()
-}
-
 fn icon_action_button(
     p: &Palette,
     id: impl Into<SharedString>,
@@ -406,49 +373,6 @@ fn icon_action_button(
         .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
         .child(icon(icon_name, 14.0, p.text_secondary))
-        .into_any_element()
-}
-
-fn session_binding_pills(
-    p: &Palette,
-    id_prefix: &str,
-    sessions: &[(String, String)],
-    bindings: &[String],
-    cx: &mut Context<GuiApp>,
-    on_toggle: impl Fn(&mut GuiApp, String, &mut Context<GuiApp>) + Clone + 'static,
-) -> AnyElement {
-    if sessions.is_empty() {
-        return div()
-            .text_size(p.text(12.))
-            .text_color(p.text_muted)
-            .child(SharedString::from(t("settings.highlights.no_sessions")))
-            .into_any_element();
-    }
-    let mut pills: Vec<AnyElement> = Vec::with_capacity(sessions.len());
-    for (sid, name) in sessions {
-        let selected = bindings.iter().any(|b| b == sid);
-        let label = if name == sid {
-            name.clone()
-        } else {
-            format!("{name} ({sid})")
-        };
-        let toggle_sid = sid.clone();
-        let toggle = on_toggle.clone();
-        pills.push(pill_button(
-            p,
-            SharedString::from(format!("{id_prefix}-{sid}")),
-            label,
-            selected,
-            cx,
-            move |this, cx| toggle(this, toggle_sid.clone(), cx),
-        ));
-    }
-    div()
-        .flex()
-        .flex_wrap()
-        .gap(rp(8.))
-        .w_full()
-        .children(pills)
         .into_any_element()
 }
 
@@ -672,38 +596,19 @@ impl GuiApp {
             header: false,
         };
         match kind {
-            PanelDropdown::LogGroup(group_id) => {
-                let current = self
-                    .settings_ui
-                    .config_panels
-                    .logging
-                    .sessions_group_defaults
-                    .get(group_id)
-                    .copied();
-                vec![
-                    item(t("settings.common.inherit_global"), current.is_none()),
-                    item(t("settings.common.default_on"), current == Some(true)),
-                    item(t("settings.common.default_off"), current == Some(false)),
-                ]
+            PanelDropdown::LogFormat => {
+                let current = self.settings_ui.config_panels.logging.sessions_format.as_str();
+                ["raw", "text", "jsonl"]
+                    .into_iter()
+                    .map(|value| item(t_o(value), value == current))
+                    .collect()
             }
-            PanelDropdown::LogProfile(profile_id) => {
-                let current = self
-                    .settings_ui
-                    .config_panels
-                    .logging
-                    .sessions_profile_defaults
-                    .get(profile_id)
-                    .copied();
-                let inherit = if self.panel_session_group(profile_id).is_some() {
-                    t("settings.common.inherit_group")
-                } else {
-                    t("settings.common.inherit_global")
-                };
-                vec![
-                    item(inherit, current.is_none()),
-                    item(t("settings.common.default_on"), current == Some(true)),
-                    item(t("settings.common.default_off"), current == Some(false)),
-                ]
+            PanelDropdown::LogTimezone => {
+                let current = self.settings_ui.config_panels.logging.timezone.as_str();
+                ["local", "utc"]
+                    .into_iter()
+                    .map(|value| item(t_o(value), value == current))
+                    .collect()
             }
             PanelDropdown::HlGroup(group_id) => {
                 let bound = self
@@ -729,6 +634,19 @@ impl GuiApp {
                     };
                     out.push(item(name, bound.as_deref() == Some(id.as_str())));
                 }
+                for template in HIGHLIGHT_TEMPLATES
+                    .iter()
+                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
+                {
+                    out.push(item(
+                        format!(
+                            "{} · {}",
+                            t("settings.common.builtin"),
+                            template.display_name()
+                        ),
+                        bound.as_deref() == Some(template.id),
+                    ));
+                }
                 out.push(item(t("settings.common.highlight_off"), off));
                 out
             }
@@ -744,10 +662,12 @@ impl GuiApp {
                     .highlight_disabled_sessions
                     .iter()
                     .any(|id| id == profile_id);
-                let mut out = vec![item(
-                    t("settings.common.follow_group"),
-                    bound.is_none() && !off,
-                )];
+                let fallback = if self.panel_session_group(profile_id).is_some() {
+                    t("settings.common.follow_group")
+                } else {
+                    t("settings.common.default_group")
+                };
+                let mut out = vec![item(fallback, bound.is_none() && !off)];
                 for (id, group) in &self.settings.highlight_groups {
                     let name = if group.name.trim().is_empty() {
                         id.clone()
@@ -755,6 +675,19 @@ impl GuiApp {
                         group.name.clone()
                     };
                     out.push(item(name, bound.as_deref() == Some(id.as_str())));
+                }
+                for template in HIGHLIGHT_TEMPLATES
+                    .iter()
+                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
+                {
+                    out.push(item(
+                        format!(
+                            "{} · {}",
+                            t("settings.common.builtin"),
+                            template.display_name()
+                        ),
+                        bound.as_deref() == Some(template.id),
+                    ));
                 }
                 out.push(item(t("settings.common.highlight_off"), off));
                 out
@@ -771,6 +704,9 @@ impl GuiApp {
                     bound.is_none() || bound.as_deref() == Some(file.default_group.as_str()),
                 )];
                 for group in &file.groups {
+                    if group.id == file.default_group {
+                        continue;
+                    }
                     out.push(item(
                         group.name.clone(),
                         bound.as_deref() == Some(group.id.as_str()),
@@ -785,7 +721,12 @@ impl GuiApp {
                     .iter()
                     .find(|group| group.sessions.iter().any(|id| id == profile_id))
                     .map(|group| group.id.clone());
-                let mut out = vec![item(t("settings.common.follow_group"), bound.is_none())];
+                let fallback = if self.panel_session_group(profile_id).is_some() {
+                    t("settings.common.follow_group")
+                } else {
+                    t("settings.common.default_group")
+                };
+                let mut out = vec![item(fallback, bound.is_none())];
                 for group in &file.groups {
                     out.push(item(
                         group.name.clone(),
@@ -805,57 +746,51 @@ impl GuiApp {
     ) {
         self.settings_ui.config_panels.dropdown = None;
         match kind {
-            PanelDropdown::LogGroup(group_id) => {
-                let map = &mut self
-                    .settings_ui
-                    .config_panels
-                    .logging
-                    .sessions_group_defaults;
-                match index {
-                    0 => {
-                        map.remove(group_id);
-                    }
-                    1 => {
-                        map.insert(group_id.clone(), true);
-                    }
-                    _ => {
-                        map.insert(group_id.clone(), false);
-                    }
+            PanelDropdown::LogFormat => {
+                const VALUES: [&str; 3] = ["raw", "text", "jsonl"];
+                if let Some(value) = VALUES.get(index) {
+                    self.settings_ui.config_panels.logging.sessions_format =
+                        (*value).to_string();
                 }
                 self.commit_logging(cx);
             }
-            PanelDropdown::LogProfile(profile_id) => {
-                let map = &mut self
-                    .settings_ui
-                    .config_panels
-                    .logging
-                    .sessions_profile_defaults;
-                match index {
-                    0 => {
-                        map.remove(profile_id);
-                    }
-                    1 => {
-                        map.insert(profile_id.clone(), true);
-                    }
-                    _ => {
-                        map.insert(profile_id.clone(), false);
-                    }
+            PanelDropdown::LogTimezone => {
+                const VALUES: [&str; 2] = ["local", "utc"];
+                if let Some(value) = VALUES.get(index) {
+                    self.settings_ui.config_panels.logging.timezone = (*value).to_string();
                 }
                 self.commit_logging(cx);
             }
             PanelDropdown::HlGroup(group_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
+                let template_ids: Vec<&'static str> = HIGHLIGHT_TEMPLATES
+                    .iter()
+                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
+                    .map(|template| template.id)
+                    .collect();
                 for group in self.settings.highlight_groups.values_mut() {
                     group.groups.retain(|id| id != group_id);
                 }
                 self.settings
                     .highlight_disabled_groups
                     .retain(|id| id != group_id);
+                let off_index = 1 + ids.len() + template_ids.len();
                 if index >= 1 && index <= ids.len() {
                     if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
                         group.groups.push(group_id.clone());
                     }
-                } else if index == ids.len() + 1 {
+                } else if index >= ids.len() + 1 && index < off_index {
+                    let template_id = template_ids[index - ids.len() - 1];
+                    if let Some(template) = find_template(template_id) {
+                        self.settings
+                            .highlight_groups
+                            .entry(template_id.to_string())
+                            .or_insert_with(|| template.materialize());
+                        if let Some(group) = self.settings.highlight_groups.get_mut(template_id) {
+                            group.groups.push(group_id.clone());
+                        }
+                    }
+                } else if index == off_index {
                     self.settings
                         .highlight_disabled_groups
                         .push(group_id.clone());
@@ -864,17 +799,34 @@ impl GuiApp {
             }
             PanelDropdown::HlSession(profile_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
+                let template_ids: Vec<&'static str> = HIGHLIGHT_TEMPLATES
+                    .iter()
+                    .filter(|template| !self.settings.highlight_groups.contains_key(template.id))
+                    .map(|template| template.id)
+                    .collect();
                 for group in self.settings.highlight_groups.values_mut() {
                     group.sessions.retain(|id| id != profile_id);
                 }
                 self.settings
                     .highlight_disabled_sessions
                     .retain(|id| id != profile_id);
+                let off_index = 1 + ids.len() + template_ids.len();
                 if index >= 1 && index <= ids.len() {
                     if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
                         group.sessions.push(profile_id.clone());
                     }
-                } else if index == ids.len() + 1 {
+                } else if index >= ids.len() + 1 && index < off_index {
+                    let template_id = template_ids[index - ids.len() - 1];
+                    if let Some(template) = find_template(template_id) {
+                        self.settings
+                            .highlight_groups
+                            .entry(template_id.to_string())
+                            .or_insert_with(|| template.materialize());
+                        if let Some(group) = self.settings.highlight_groups.get_mut(template_id) {
+                            group.sessions.push(profile_id.clone());
+                        }
+                    }
+                } else if index == off_index {
                     self.settings
                         .highlight_disabled_sessions
                         .push(profile_id.clone());
@@ -883,16 +835,18 @@ impl GuiApp {
             }
             PanelDropdown::CmdGroup(group_id) => {
                 let mut file = self.quick_commands_store.quick_commands_file();
-                let ids: Vec<String> = file.groups.iter().map(|group| group.id.clone()).collect();
+                let ids: Vec<String> = file
+                    .groups
+                    .iter()
+                    .filter(|group| group.id != file.default_group)
+                    .map(|group| group.id.clone())
+                    .collect();
                 for group in &mut file.groups {
                     group.groups.retain(|id| id != group_id);
                 }
                 if index >= 1 && index <= ids.len() {
-                    let target_id = ids[index - 1].clone();
-                    if target_id != file.default_group {
-                        if let Some(group) = file.groups.iter_mut().find(|g| g.id == target_id) {
-                            group.groups.push(group_id.clone());
-                        }
+                    if let Some(group) = file.groups.iter_mut().find(|g| g.id == ids[index - 1]) {
+                        group.groups.push(group_id.clone());
                     }
                 }
                 self.commit_command_groups(file, cx);
@@ -904,8 +858,7 @@ impl GuiApp {
                     group.sessions.retain(|id| id != profile_id);
                 }
                 if index >= 1 && index <= ids.len() {
-                    let target_id = ids[index - 1].clone();
-                    if let Some(group) = file.groups.iter_mut().find(|g| g.id == target_id) {
+                    if let Some(group) = file.groups.iter_mut().find(|g| g.id == ids[index - 1]) {
                         group.sessions.push(profile_id.clone());
                     }
                 }
@@ -1130,7 +1083,7 @@ pub(super) fn panel_card(p: &Palette) -> gpui::Div {
         .overflow_hidden()
 }
 
-fn panel_row_container(p: &Palette, first: bool) -> gpui::Div {
+pub(super) fn panel_row_container(p: &Palette, first: bool) -> gpui::Div {
     let mut row = div()
         .flex()
         .items_center()
@@ -1145,7 +1098,7 @@ fn panel_row_container(p: &Palette, first: bool) -> gpui::Div {
     row
 }
 
-fn panel_table_header(p: &Palette, left: String, right: String) -> AnyElement {
+pub(super) fn panel_table_header(p: &Palette, left: String, right: String) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -1163,7 +1116,7 @@ fn panel_table_header(p: &Palette, left: String, right: String) -> AnyElement {
         .into_any_element()
 }
 
-fn panel_table_row(
+pub(super) fn panel_table_row(
     p: &Palette,
     first: bool,
     indent: bool,
@@ -1224,7 +1177,7 @@ fn panel_table_row(
         .into_any_element()
 }
 
-fn panel_group_dot(p: &Palette, raw: &str) -> gpui::Rgba {
+pub(super) fn panel_group_dot(p: &Palette, raw: &str) -> gpui::Rgba {
     let raw = raw.trim();
     if raw.is_empty() {
         return p.text_muted;
@@ -1271,6 +1224,7 @@ impl GuiApp {
         let form = self.settings_ui.config_panels.logging.clone();
         let error = self.settings_ui.config_panels.logging_error.clone();
         let active_tab = self.settings_ui.config_panels.log_tab;
+        let open_kind = self.settings_ui.config_panels.dropdown.clone();
         let field_err = |key: &str| err_map.get(key).cloned();
         let field_input = |this: &mut Self,
                            key: &'static str,
@@ -1348,34 +1302,34 @@ impl GuiApp {
                         false,
                         t("settings.logging.format"),
                         None,
-                        segmented(
-                            "log-sess-format",
-                            &["raw", "text", "jsonl"],
-                            &form.sessions_format,
-                            cx,
-                            |this, idx, cx| {
-                                const V: [&str; 3] = ["raw", "text", "jsonl"];
-                                this.settings_ui.config_panels.logging.sessions_format = V[idx].into();
-                                this.commit_logging(cx);
-                            },
-                        ),
+                        {
+                            let kind = PanelDropdown::LogFormat;
+                            self.panel_select(
+                                p,
+                                "log-sess-format",
+                                t_o(&form.sessions_format),
+                                kind.clone(),
+                                open_kind.as_ref() == Some(&kind),
+                                cx,
+                            )
+                        },
                     ))
                     .child(panel_card_form_row(
                         p,
                         false,
                         t("settings.logging.timezone"),
                         None,
-                        segmented(
-                            "log-tz",
-                            &["local", "utc"],
-                            &form.timezone,
-                            cx,
-                            |this, idx, cx| {
-                                this.settings_ui.config_panels.logging.timezone =
-                                    if idx == 0 { "local" } else { "utc" }.into();
-                                this.commit_logging(cx);
-                            },
-                        ),
+                        {
+                            let kind = PanelDropdown::LogTimezone;
+                            self.panel_select(
+                                p,
+                                "log-tz",
+                                t_o(&form.timezone),
+                                kind.clone(),
+                                open_kind.as_ref() == Some(&kind),
+                                cx,
+                            )
+                        },
                     ));
                 body.push(card.into_any_element());
 
@@ -1416,14 +1370,69 @@ impl GuiApp {
                     None,
                     true,
                 ));
-                let dir_input = field_input(self, "log-sess-dir", &form.sessions_dir, PANEL_CONTROL_WIDTH, window, cx);
+                let default_dir = dotterm_logging::default_log_root()
+                    .join("sessions")
+                    .to_string_lossy()
+                    .to_string();
+                let dir_value = form.sessions_dir.trim().to_string();
+                let dir_invalid = field_err("dir").is_some();
+                let dir_box = readonly_field(
+                    p,
+                    &dir_value,
+                    &default_dir,
+                    Some(190.0),
+                    super::settings_widgets::CONTROL_HEIGHT,
+                    dir_invalid,
+                    true,
+                );
+                let choose_dir = icon_button(
+                    p,
+                    "log-sess-dir-choose",
+                    "folder",
+                    IconButtonOptions {
+                        width: 32.0,
+                        height: super::settings_widgets::CONTROL_HEIGHT,
+                        icon_size: 15.0,
+                        tooltip: Some(t("settings.logging.dir_choose")),
+                        aria_label: Some(t("settings.logging.dir_choose")),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, _window, cx| this.choose_logging_dir(cx),
+                );
+                let reset_dir = icon_button(
+                    p,
+                    "log-sess-dir-reset",
+                    "rotate",
+                    IconButtonOptions {
+                        width: 32.0,
+                        height: super::settings_widgets::CONTROL_HEIGHT,
+                        icon_size: 15.0,
+                        tooltip: Some(t("settings.logging.dir_reset")),
+                        aria_label: Some(t("settings.logging.dir_reset")),
+                        disabled: dir_value.is_empty(),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, _window, cx| this.reset_logging_dir(cx),
+                );
+                let dir_control = div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(gpui::rems(6.0 / 13.0))
+                    .w(gpui::rems(PANEL_CONTROL_WIDTH / 13.0))
+                    .child(dir_box)
+                    .child(choose_dir)
+                    .child(reset_dir)
+                    .into_any_element();
                 let mut storage = panel_card(p);
                 storage = storage.child(panel_card_form_row(
                     p,
                     true,
                     t("settings.logging.dir"),
                     Some(t("settings.logging.dir_desc")),
-                    dir_input,
+                    dir_control,
                 ));
                 body.push(storage.into_any_element());
 
@@ -1498,7 +1507,6 @@ impl GuiApp {
                     })
                     .collect();
                 let ungrouped = self.panel_group_sessions(None);
-                let open_kind = self.settings_ui.config_panels.dropdown.clone();
                 let mut table = panel_card(p);
                 table = table.child(panel_table_header(
                     p,
@@ -1507,19 +1515,20 @@ impl GuiApp {
                 ));
                 let mut first = true;
                 for (group, sessions) in group_sessions {
-                    let label = match form.sessions_group_defaults.get(&group.id) {
-                        Some(true) => t("settings.common.default_on"),
-                        Some(false) => t("settings.common.default_off"),
-                        None => t("settings.common.inherit_global"),
-                    };
-                    let kind = PanelDropdown::LogGroup(group.id.clone());
-                    let select = self.panel_select(
+                    let group_enabled = form
+                        .sessions_group_defaults
+                        .get(&group.id)
+                        .copied()
+                        .unwrap_or(form.sessions_enabled);
+                    let gid = group.id.clone();
+                    let group_toggle = toggle_switch(
+                        SharedString::from(format!("log-group-enabled-{}", group.id)),
                         p,
-                        format!("log-group-select-{}", group.id),
-                        label,
-                        kind.clone(),
-                        open_kind.as_ref() == Some(&kind),
+                        group_enabled,
                         cx,
+                        move |this, cx| {
+                            this.set_logging_group_default(&gid, !group_enabled, cx);
+                        },
                     );
                     table = table.child(panel_table_row(
                         p,
@@ -1528,23 +1537,29 @@ impl GuiApp {
                         Some(panel_group_dot(p, &group.color)),
                         group.name,
                         true,
-                        select,
+                        group_toggle,
                     ));
                     first = false;
                     for (id, name) in sessions {
-                        let label = match form.sessions_profile_defaults.get(&id) {
-                            Some(true) => t("settings.common.default_on"),
-                            Some(false) => t("settings.common.default_off"),
-                            None => t("settings.common.inherit_group"),
-                        };
-                        let kind = PanelDropdown::LogProfile(id.clone());
-                        let select = self.panel_select(
+                        let inherited = form
+                            .sessions_group_defaults
+                            .get(&group.id)
+                            .copied()
+                            .unwrap_or(form.sessions_enabled);
+                        let enabled = form
+                            .sessions_profile_defaults
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(inherited);
+                        let pid = id.clone();
+                        let toggle = toggle_switch(
+                            SharedString::from(format!("log-profile-enabled-{id}")),
                             p,
-                            format!("log-profile-select-{id}"),
-                            label,
-                            kind.clone(),
-                            open_kind.as_ref() == Some(&kind),
+                            enabled,
                             cx,
+                            move |this, cx| {
+                                this.set_logging_profile_default(&pid, !enabled, cx);
+                            },
                         );
                         table = table.child(panel_table_row(
                             p,
@@ -1553,24 +1568,25 @@ impl GuiApp {
                             None,
                             name,
                             false,
-                            select,
+                            toggle,
                         ));
                     }
                 }
                 for (id, name) in ungrouped {
-                    let label = match form.sessions_profile_defaults.get(&id) {
-                        Some(true) => t("settings.common.default_on"),
-                        Some(false) => t("settings.common.default_off"),
-                        None => t("settings.common.inherit_global"),
-                    };
-                    let kind = PanelDropdown::LogProfile(id.clone());
-                    let select = self.panel_select(
+                    let enabled = form
+                        .sessions_profile_defaults
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(form.sessions_enabled);
+                    let pid = id.clone();
+                    let toggle = toggle_switch(
+                        SharedString::from(format!("log-profile-enabled-{id}")),
                         p,
-                        format!("log-profile-select-{id}"),
-                        label,
-                        kind.clone(),
-                        open_kind.as_ref() == Some(&kind),
+                        enabled,
                         cx,
+                        move |this, cx| {
+                            this.set_logging_profile_default(&pid, !enabled, cx);
+                        },
                     );
                     table = table.child(panel_table_row(
                         p,
@@ -1579,7 +1595,7 @@ impl GuiApp {
                         None,
                         name,
                         false,
-                        select,
+                        toggle,
                     ));
                     first = false;
                 }
@@ -1653,6 +1669,63 @@ impl GuiApp {
         self.notice_success(t("settings.logging.saved"), cx);
     }
 
+    pub(super) fn set_logging_group_default(
+        &mut self,
+        group_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui
+            .config_panels
+            .logging
+            .sessions_group_defaults
+            .insert(group_id.to_string(), enabled);
+        self.commit_logging(cx);
+    }
+
+    pub(super) fn set_logging_profile_default(
+        &mut self,
+        profile_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui
+            .config_panels
+            .logging
+            .sessions_profile_defaults
+            .insert(profile_id.to_string(), enabled);
+        self.commit_logging(cx);
+    }
+
+    pub(super) fn choose_logging_dir(&mut self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from(t("settings.logging.dir_choose_prompt"))),
+        };
+        let receiver = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let dir = dir.to_string_lossy().to_string();
+            let _ = this.update(cx, |this, cx| {
+                this.settings_ui.config_panels.logging.sessions_dir = dir;
+                this.commit_logging(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn reset_logging_dir(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.config_panels.logging.sessions_dir.clear();
+        self.commit_logging(cx);
+    }
+
     fn sync_logging_form_from_inputs(&mut self) {
         let v = &self.settings_ui.config_panels.values;
         let get = |k: &str, fallback: &str| {
@@ -1661,7 +1734,6 @@ impl GuiApp {
                 .unwrap_or_else(|| fallback.to_string())
         };
         let f = &mut self.settings_ui.config_panels.logging;
-        f.sessions_dir = get("log-sess-dir", &f.sessions_dir);
         f.sessions_max_size_mb = get("log-sess-size", &f.sessions_max_size_mb);
         f.sessions_max_files = get("log-sess-files", &f.sessions_max_files);
         f.sessions_max_age_days = get("log-sess-age", &f.sessions_max_age_days);
@@ -1871,9 +1943,7 @@ impl GuiApp {
                                 if let Some(cfg) = existing {
                                     let dialog = GroupDialog {
                                         edit_id: Some(gid_edit.clone()),
-                                        id: gid_edit.clone(),
                                         name: cfg.name.clone(),
-                                        sessions: cfg.sessions.clone(),
                                         error: None,
                                     };
                                     this.set_group_dialog(
@@ -1897,6 +1967,62 @@ impl GuiApp {
                     group_card = group_card.child(row);
                 }
                 body.push(group_card.into_any_element());
+
+                body.push(panel_section_header(
+                    p,
+                    t("settings.highlights.builtin_templates"),
+                    None,
+                    false,
+                ));
+                let mut template_card = panel_card(p);
+                for (idx, template) in HIGHLIGHT_TEMPLATES.iter().enumerate() {
+                    let added = self.settings.highlight_groups.contains_key(template.id);
+                    let tid = template.id.to_string();
+                    let label = if added {
+                        t("settings.highlights.template_added")
+                    } else {
+                        t("settings.highlights.template_add")
+                    };
+                    let action = secondary_button(
+                        p,
+                        SharedString::from(format!("hl-template-{}", template.id)),
+                        label,
+                        if added { Some("check") } else { Some("plus") },
+                        cx,
+                        move |this, _window, cx| {
+                            this.add_highlight_template(&tid, cx);
+                        },
+                    );
+                    template_card = template_card.child(
+                        panel_row_container(p, idx == 0)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(gpui::rems(1.0 / 13.0))
+                                    .child(
+                                        div()
+                                            .text_size(gpui::rems(1.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text_primary)
+                                            .child(SharedString::from(template.display_name())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(gpui::rems(12.0 / 13.0))
+                                            .text_color(p.text_muted)
+                                            .child(SharedString::from(t_args(
+                                                "settings.highlights.template_rules",
+                                                &[("count", template.rules.len().to_string())],
+                                            ))),
+                                    ),
+                            )
+                            .child(action),
+                    );
+                }
+                body.push(template_card.into_any_element());
 
                 let group_label = if group.is_empty() {
                     t("settings.highlights.default_group")
@@ -1956,7 +2082,6 @@ impl GuiApp {
                             .as_ref()
                             .map(|c| c.as_raw().to_string())
                             .unwrap_or_default();
-                        let cur_group = group.clone();
                         let cur_group_toggle = group.clone();
                         let cur_group_edit = group.clone();
                         let cur_group_delete = group.clone();
@@ -2159,7 +2284,7 @@ impl GuiApp {
                     {
                         t("settings.common.highlight_off")
                     } else {
-                        t("settings.common.follow_group")
+                        t("settings.common.default_group")
                     };
                     let kind = PanelDropdown::HlSession(id.clone());
                     let select = self.panel_select(
@@ -2391,13 +2516,9 @@ impl GuiApp {
                                         .find(|g| g.id == gid_rename);
                                     let dialog = GroupDialog {
                                         edit_id: Some(gid_rename.clone()),
-                                        id: gid_rename.clone(),
                                         name: existing
                                             .as_ref()
                                             .map(|g| g.name.clone())
-                                            .unwrap_or_default(),
-                                        sessions: existing
-                                            .map(|g| g.sessions)
                                             .unwrap_or_default(),
                                         error: None,
                                     };
@@ -2607,7 +2728,7 @@ impl GuiApp {
                             bound_sessions.iter().any(|sid| sid == &id)
                         })
                         .map(|(_, name, _, _, _)| name.clone())
-                        .unwrap_or_else(|| t("settings.common.follow_group"));
+                        .unwrap_or_else(|| t("settings.common.default_group"));
                     let kind = PanelDropdown::CmdSession(id.clone());
                     let select = self.panel_select(
                         p,
@@ -2655,6 +2776,22 @@ impl GuiApp {
 // ---------------------------------------------------------------------------
 
 impl GuiApp {
+    fn add_highlight_template(&mut self, template_id: &str, cx: &mut Context<Self>) {
+        let Some(template) = find_template(template_id) else {
+            return;
+        };
+        if self.settings.highlight_groups.contains_key(template_id) {
+            self.settings_ui.config_panels.hl_group = template_id.to_string();
+            cx.notify();
+            return;
+        }
+        self.settings
+            .highlight_groups
+            .insert(template_id.to_string(), template.materialize());
+        self.settings_ui.config_panels.hl_group = template_id.to_string();
+        self.commit_highlights(cx);
+    }
+
     fn update_highlight_rule(
         &mut self,
         group: &str,
@@ -2704,7 +2841,6 @@ impl GuiApp {
         let dialog = match existing {
             Some(r) => HlRuleDialog {
                 edit_id: Some(r.id.clone()),
-                id: r.id.clone(),
                 name: r.name.clone().unwrap_or_default(),
                 pattern: r.pattern.clone(),
                 match_mode: r.match_mode,
@@ -2741,20 +2877,27 @@ impl GuiApp {
             }
         };
         let mut d = dialog;
-        fill("hl-d-id", &mut d.id);
         fill("hl-d-name", &mut d.name);
         fill("hl-d-pattern", &mut d.pattern);
         fill("hl-d-priority", &mut d.priority);
         fill("hl-d-fg", &mut d.fg);
         fill("hl-d-bg", &mut d.bg);
 
-        let id = d.id.trim().to_string();
-        if id.is_empty() || id.chars().count() > 128 {
-            d.error = Some(t("settings.highlights.invalid_id"));
-            self.settings_ui.config_panels.hl_rule_dialog = Some(d);
-            cx.notify();
-            return;
-        }
+        let group = self.settings_ui.config_panels.hl_group.clone();
+        let existing_ids: Vec<String> = if group.is_empty() {
+            self.settings.highlights.iter().map(|r| r.id.clone()).collect()
+        } else {
+            self.settings
+                .highlight_groups
+                .get(&group)
+                .map(|cfg| cfg.rules.iter().map(|r| r.id.clone()).collect())
+                .unwrap_or_default()
+        };
+        let id = d.edit_id.clone().unwrap_or_else(|| {
+            unique_id_from_name(&d.name, "rule", |candidate| {
+                existing_ids.iter().any(|id| id == candidate)
+            })
+        });
         let pattern = d.pattern.clone();
         if pattern.is_empty() || pattern.chars().count() > dotterm_logging::MAX_HIGHLIGHT_PATTERN_LEN {
             d.error = Some(t("settings.highlights.invalid_pattern"));
@@ -2811,7 +2954,6 @@ impl GuiApp {
             priority,
             action: dotterm_logging::HighlightAction::Highlight,
         };
-        let group = self.settings_ui.config_panels.hl_group.clone();
         if group.is_empty() {
             if let Some(existing) = self.settings.highlights.iter_mut().find(|r| r.id == id) {
                 *existing = rule;
@@ -2836,22 +2978,6 @@ impl GuiApp {
         self.commit_highlights(cx);
     }
 
-    fn toggle_highlight_group_session_binding(
-        &mut self,
-        group: &str,
-        session_id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(cfg) = self.settings.highlight_groups.get_mut(group) {
-            if let Some(pos) = cfg.sessions.iter().position(|s| s == session_id) {
-                cfg.sessions.remove(pos);
-            } else {
-                cfg.sessions.push(session_id.to_string());
-            }
-            self.commit_highlights(cx);
-        }
-    }
-
     fn submit_group_dialog(&mut self, kind: GroupDialogKind, cx: &mut Context<Self>) {
         let d = match kind {
             GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog.clone(),
@@ -2859,40 +2985,46 @@ impl GuiApp {
         };
         let Some(mut d) = d else { return };
         let panels = &mut self.settings_ui.config_panels;
-        let fill = |key: &str, dst: &mut String| {
-            if let Some(v) = panels.values.get(key) {
-                *dst = v.clone();
-            }
+        let name_key = match kind {
+            GroupDialogKind::Highlight => "hl-g-name",
+            GroupDialogKind::Command => "cmd-g-name",
         };
-        let (id_key, name_key) = match kind {
-            GroupDialogKind::Highlight => ("hl-g-id", "hl-g-name"),
-            GroupDialogKind::Command => ("cmd-g-id", "cmd-g-name"),
-        };
-        fill(id_key, &mut d.id);
-        fill(name_key, &mut d.name);
-        let id = d.id.trim().to_string();
+        if let Some(v) = panels.values.get(name_key) {
+            d.name = v.clone();
+        }
         let name = d.name.trim().to_string();
-        if id.is_empty() || id.chars().count() > 128 || id == DEFAULT_GROUP_ID {
-            d.error = Some(t("settings.highlights.invalid_group_id"));
+        if name.is_empty() {
+            d.error = Some(t("settings.highlights.group_name_required"));
             self.set_group_dialog(kind, Some(d), cx);
             return;
         }
-        let sessions = d.sessions.clone();
         match kind {
             GroupDialogKind::Highlight => {
-                if d.edit_id.is_none() && self.settings.highlight_groups.contains_key(&id) {
-                    d.error = Some(t("settings.highlights.duplicate_group_id"));
-                    self.set_group_dialog(kind, Some(d), cx);
-                    return;
-                }
-                let old_id = d.edit_id.clone().unwrap_or_else(|| id.clone());
-                let mut cfg = self
-                    .settings
-                    .highlight_groups
-                    .remove(&old_id)
-                    .unwrap_or_default();
-                cfg.name = if name.is_empty() { id.clone() } else { name };
-                cfg.sessions = sessions;
+                let (id, cfg) = match d.edit_id.clone() {
+                    Some(old_id) => {
+                        let mut cfg = self
+                            .settings
+                            .highlight_groups
+                            .remove(&old_id)
+                            .unwrap_or_default();
+                        cfg.name = name;
+                        (old_id, cfg)
+                    }
+                    None => {
+                        let id = unique_id_from_name(&name, "hl-group", |candidate| {
+                            self.settings.highlight_groups.contains_key(candidate)
+                                || HIGHLIGHT_TEMPLATES
+                                    .iter()
+                                    .any(|template| template.id == candidate)
+                        });
+                        let cfg = dotterm_logging::HighlightGroupConfig {
+                            name: name.clone(),
+                            enabled: true,
+                            ..Default::default()
+                        };
+                        (id, cfg)
+                    }
+                };
                 self.settings.highlight_groups.insert(id.clone(), cfg);
                 self.settings_ui.config_panels.hl_group = id;
                 self.settings_ui.config_panels.hl_group_dialog = None;
@@ -2900,25 +3032,27 @@ impl GuiApp {
             }
             GroupDialogKind::Command => {
                 let mut file = self.quick_commands_store.quick_commands_file();
-                if d.edit_id.is_none() && file.groups.iter().any(|g| g.id == id) {
-                    d.error = Some(t("settings.highlights.duplicate_group_id"));
-                    self.set_group_dialog(kind, Some(d), cx);
-                    return;
-                }
-                let old_id = d.edit_id.clone().unwrap_or_else(|| id.clone());
-                if let Some(g) = file.groups.iter_mut().find(|g| g.id == old_id) {
-                    g.id = id.clone();
-                    g.name = if name.is_empty() { id.clone() } else { name };
-                    g.sessions = sessions;
-                } else {
-                    file.groups.push(QuickCommandGroup {
-                        id: id.clone(),
-                        name: if name.is_empty() { id.clone() } else { name },
-                        sessions,
-                        groups: Vec::new(),
-                        commands: Vec::new(),
-                    });
-                }
+                let id = match d.edit_id.clone() {
+                    Some(old_id) => {
+                        if let Some(g) = file.groups.iter_mut().find(|g| g.id == old_id) {
+                            g.name = name;
+                        }
+                        old_id
+                    }
+                    None => {
+                        let id = unique_id_from_name(&name, "cmd-group", |candidate| {
+                            file.groups.iter().any(|g| g.id == candidate)
+                        });
+                        file.groups.push(QuickCommandGroup {
+                            id: id.clone(),
+                            name,
+                            sessions: Vec::new(),
+                            groups: Vec::new(),
+                            commands: Vec::new(),
+                        });
+                        id
+                    }
+                };
                 self.settings_ui.config_panels.cmd_group = id;
                 self.settings_ui.config_panels.cmd_group_dialog = None;
                 self.commit_command_groups(file, cx);
@@ -2932,15 +3066,13 @@ impl GuiApp {
         dialog: Option<GroupDialog>,
         cx: &mut Context<Self>,
     ) {
-        let (id_key, name_key) = match kind {
-            GroupDialogKind::Highlight => ("hl-g-id", "hl-g-name"),
-            GroupDialogKind::Command => ("cmd-g-id", "cmd-g-name"),
+        let name_key = match kind {
+            GroupDialogKind::Highlight => "hl-g-name",
+            GroupDialogKind::Command => "cmd-g-name",
         };
         {
             let panels = &mut self.settings_ui.config_panels;
-            panels.values.remove(id_key);
             panels.values.remove(name_key);
-            panels.inputs.remove(id_key);
             panels.inputs.remove(name_key);
         }
         match kind {
@@ -2979,7 +3111,6 @@ impl GuiApp {
         let dialog = match existing {
             Some(c) => CmdDialog {
                 edit_id: Some(c.id.clone()),
-                id: c.id.clone(),
                 name: c.name.clone().unwrap_or_default(),
                 command: c.command.clone(),
                 error: None,
@@ -3000,36 +3131,35 @@ impl GuiApp {
                 *dst = v.clone();
             }
         };
-        fill("cmd-d-id", &mut d.id);
         fill("cmd-d-name", &mut d.name);
         fill("cmd-d-command", &mut d.command);
-        d.id = d.id.trim().to_string();
         d.name = d.name.trim().to_string();
         d.command = d.command.trim().to_string();
-        if d.id.is_empty() || d.id.chars().count() > 128 || d.command.is_empty() {
+        if d.name.is_empty() || d.command.is_empty() {
             d.error = Some(t("settings.quick_commands.invalid_command"));
             self.settings_ui.config_panels.cmd_dialog = Some(d);
             cx.notify();
             return;
         }
         let mut file = self.quick_commands_store.quick_commands_file();
-        let group = self.settings_ui.config_panels.cmd_group.clone();
-        let item = PluginQuickCommandItem {
-            id: d.id.clone(),
-            name: if d.name.is_empty() { None } else { Some(d.name.clone()) },
-            command: d.command.clone(),
-            description: None,
-        };
-        if let Some(g) = file.groups.iter_mut().find(|g| g.id == group) {
-            if let Some(existing) = g.commands.iter_mut().find(|c| c.id == item.id) {
+        let group_id = self.settings_ui.config_panels.cmd_group.clone();
+        if let Some(group) = file.groups.iter_mut().find(|g| g.id == group_id) {
+            let existing_ids: Vec<String> = group.commands.iter().map(|c| c.id.clone()).collect();
+            let id = d.edit_id.clone().unwrap_or_else(|| {
+                unique_id_from_name(&d.name, "cmd", |candidate| {
+                    existing_ids.iter().any(|id| id == candidate)
+                })
+            });
+            let item = PluginQuickCommandItem {
+                id: id.clone(),
+                name: Some(d.name.clone()),
+                command: d.command.clone(),
+                description: None,
+            };
+            if let Some(existing) = group.commands.iter_mut().find(|c| c.id == id) {
                 *existing = item;
-            } else if g.commands.iter().any(|c| c.id == item.id) {
-                d.error = Some(t("settings.quick_commands.duplicate_command"));
-                self.settings_ui.config_panels.cmd_dialog = Some(d);
-                cx.notify();
-                return;
             } else {
-                g.commands.push(item);
+                group.commands.push(item);
             }
         }
         self.settings_ui.config_panels.cmd_dialog = None;
@@ -3061,23 +3191,6 @@ impl GuiApp {
         file.groups.retain(|g| g.id != group);
         self.settings_ui.config_panels.cmd_group = file.default_group.clone();
         self.commit_command_groups(file, cx);
-    }
-
-    fn toggle_command_group_session_binding(
-        &mut self,
-        group: &str,
-        session_id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let mut file = self.quick_commands_store.quick_commands_file();
-        if let Some(g) = file.groups.iter_mut().find(|g| g.id == group) {
-            if let Some(pos) = g.sessions.iter().position(|s| s == session_id) {
-                g.sessions.remove(pos);
-            } else {
-                g.sessions.push(session_id.to_string());
-            }
-            self.commit_command_groups(file, cx);
-        }
     }
 }
 
@@ -3112,7 +3225,6 @@ impl GuiApp {
             Box<dyn Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>)>,
         ) = if let Some(d) = hl_rule {
             let reset = d.edit_id.is_none();
-            let id = self.config_field_box("hl-d-id", &d.id, reset, PANEL_CONTROL_WIDTH, p, window, cx);
             let name = self.config_field_box("hl-d-name", &d.name, reset, PANEL_CONTROL_WIDTH, p, window, cx);
             let pat = self.config_field_box("hl-d-pattern", &d.pattern, reset, PANEL_CONTROL_WIDTH, p, window, cx);
             let pri = self.config_field_box("hl-d-priority", &d.priority, reset, PANEL_CONTROL_WIDTH, p, window, cx);
@@ -3150,7 +3262,6 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .gap(rp(4.))
-                .child(panel_line(p, t("settings.highlights.field.id"), None, id))
                 .child(panel_line(p, t("settings.highlights.field.name"), None, name))
                 .child(panel_line(p, t("settings.highlights.field.pattern"), None, pat))
                 .child(panel_line(
@@ -3227,7 +3338,6 @@ impl GuiApp {
                 Box::new(|this, _window, cx| this.submit_group_dialog(GroupDialogKind::Highlight, cx)))
         } else if let Some(d) = cmd {
             let reset = d.edit_id.is_none();
-            let id = self.config_field_box("cmd-d-id", &d.id, reset, PANEL_CONTROL_WIDTH, p, window, cx);
             let name = self.config_field_box("cmd-d-name", &d.name, reset, PANEL_CONTROL_WIDTH, p, window, cx);
             let command = self.config_field_box("cmd-d-command", &d.command, reset, PANEL_CONTROL_WIDTH, p, window, cx);
             let error = d.error.clone();
@@ -3235,7 +3345,6 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .gap(rp(4.))
-                .child(panel_line(p, t("settings.quick_commands.field.id"), None, id))
                 .child(panel_line(p, t("settings.quick_commands.field.name"), None, name))
                 .child(panel_line(p, t("settings.quick_commands.field.command"), None, command))
                 .children(error.map(|msg| {
@@ -3304,53 +3413,14 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id_key = format!("{prefix}-g-id");
         let name_key = format!("{prefix}-g-name");
-        let id = self.config_field_box(&id_key, &d.id, false, PANEL_CONTROL_WIDTH, p, window, cx);
         let name = self.config_field_box(&name_key, &d.name, false, PANEL_CONTROL_WIDTH, p, window, cx);
-        let sessions = self.bindable_sessions();
-        let bindings = d.sessions.clone();
-        let kind = if prefix == "hl" {
-            GroupDialogKind::Highlight
-        } else {
-            GroupDialogKind::Command
-        };
-        let binding_pills = session_binding_pills(
-            p,
-            &format!("{prefix}-g-bind"),
-            &sessions,
-            &bindings,
-            cx,
-            move |this, sid, cx| {
-                let dialog = match kind {
-                    GroupDialogKind::Highlight => {
-                        &mut this.settings_ui.config_panels.hl_group_dialog
-                    }
-                    GroupDialogKind::Command => &mut this.settings_ui.config_panels.cmd_group_dialog,
-                };
-                if let Some(d) = dialog {
-                    if let Some(pos) = d.sessions.iter().position(|s| s == &sid) {
-                        d.sessions.remove(pos);
-                    } else {
-                        d.sessions.push(sid);
-                    }
-                }
-                cx.notify();
-            },
-        );
         let error = d.error.clone();
         div()
             .flex()
             .flex_col()
             .gap(rp(4.))
-            .child(panel_line(p, t("settings.highlights.field.group_id"), None, id))
             .child(panel_line(p, t("settings.highlights.field.group_name"), None, name))
-            .child(panel_line(
-                p,
-                t("settings.highlights.bind_sessions"),
-                Some(t("settings.highlights.bind_sessions_desc")),
-                binding_pills,
-            ))
             .children(error.map(|msg| {
                 div().text_size(p.text(13.)).text_color(p.danger)
                     .child(SharedString::from(msg)).into_any_element()

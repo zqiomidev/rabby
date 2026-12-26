@@ -8,6 +8,7 @@ pub mod config_file_edit;
 pub mod core_launch;
 pub mod external_open;
 pub mod frame_pipeline;
+pub mod highlight_templates;
 pub mod i18n;
 pub mod ime_composition;
 pub mod ipc_client;

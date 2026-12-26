@@ -93,7 +93,8 @@ logging:
 
 - 默认 `enabled: true`、`scope: both`、`priority: 0`、`action: highlight`；`name` 可选；`id` 非空且唯一（重复后续禁用）。
 - `match_mode` 默认 `regex`（Rust `regex` 线性时间引擎）或 `literal`（按字面量子串匹配，特殊字符自动转义）；`pattern` ≤512 字符，空/无效/超长在 `profile.validate` 产生 `profile.semantic.logging_highlight_*` 诊断并禁用该规则，不影响其它规则；零宽匹配渲染忽略。
-- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`rules`）：按会话 Profile id 匹配组，组内规则覆盖默认规则；禁用的组可为绑定会话关闭高亮；未命中任何组及内置会话使用默认 `logging.highlights`；`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
+- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）：按会话 Profile id 或配置分组匹配组，组内规则覆盖默认规则；禁用的组可为绑定会话关闭高亮；未命中任何组及内置会话使用默认 `logging.highlights`；`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
+- GUI 提供内置高亮模板（常用日志、时间戳、IP 地址、MAC 地址、日志级别、URL、UUID）；选择模板时物化为普通 `highlight_groups.<id>` 条目，可在高亮组页继续查看/编辑，并可直接在会话绑定中选择。
 - 匹配按渲染逻辑行（去尾部空白）；子串按显示列宽映射回 cell span，正确处理 CJK/emoji/组合字符。多规则按 `priority` 降序、同级配置顺序，先匹配优先，不重复叠加；未指定样式属性保留原 ANSI/主题样式；三态属性 `true` 强制开启、`false` 强制关闭、省略保留。
 - `action` 仅 `highlight` 生效；`alert`/`badge` 产生 warning 并忽略；未知值为 error。规则数 >50 产生性能 warning。
 - 扩展预留：告警/计数徽标；规则只影响显示，不支持执行脚本/外发内容。
