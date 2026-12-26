@@ -147,6 +147,7 @@ impl GuiApp {
             }
         };
 
+        let (hx, hy, hw, hh) = self.help_button_rect();
         Some(
             div()
                 .id("help-backdrop")
@@ -157,10 +158,17 @@ impl GuiApp {
                 .h(px(vh))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.help_open = false;
-                        cx.stop_propagation();
-                        cx.notify();
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                        let pos = event.position;
+                        let on_trigger = pos.x >= px(hx)
+                            && pos.x <= px(hx + hw)
+                            && pos.y >= px(hy)
+                            && pos.y <= px(hy + hh);
+                        if !on_trigger {
+                            this.help_open = false;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
                     }),
                 )
                 .on_mouse_down(

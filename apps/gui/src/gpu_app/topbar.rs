@@ -54,6 +54,36 @@ impl GuiApp {
         (visible, hidden, tab_w, bar_h, overflow_x)
     }
 
+    /// Window-space x/y/width/height of the top-bar help button.
+    pub(super) fn help_button_rect(&self) -> (f32, f32, f32, f32) {
+        let vw = self.viewport.0;
+        let factor = self.ui_scale_factor();
+        let bar_h = TOP_BAR_HEIGHT * factor;
+        let windows_controls = if cfg!(target_os = "windows") {
+            WINDOW_CONTROL_WIDTH * factor * 3.0
+        } else {
+            0.0
+        };
+        let x = vw
+            - windows_controls
+            - (HELP_ACTION_WIDTH + GEAR_ACTION_WIDTH) * factor;
+        (x, 0.0, HELP_ACTION_WIDTH * factor, bar_h)
+    }
+
+    /// Window-space x/y/width/height of the top-bar profile-picker button.
+    pub(super) fn picker_button_rect(&self) -> (f32, f32, f32, f32) {
+        let factor = self.ui_scale_factor();
+        let (_visible, hidden, _tab_w, bar_h, overflow_x) = self.tab_overflow_metrics();
+        let overflow_button_width = TOP_ACTION_WIDTH * factor;
+        let overflow_width = if hidden.is_empty() {
+            0.0
+        } else {
+            overflow_button_width
+        };
+        let x = overflow_x + overflow_width + TOP_ACTION_WIDTH * factor;
+        (x, 0.0, TOP_ACTION_WIDTH * factor, bar_h)
+    }
+
     fn tab_display_rows(
         &self,
     ) -> Vec<(usize, String, String, String, bool, super::profile_icons::ShellIconKind)> {
@@ -203,9 +233,18 @@ impl GuiApp {
                 .h(px(vh))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.overflow_open = false;
-                        cx.notify();
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                        // Clicking the overflow trigger itself must let its
+                        // click handler toggle closed instead of reopening.
+                        let pos = event.position;
+                        let on_trigger = pos.x >= px(overflow_x)
+                            && pos.x <= px(overflow_x + overflow_button_width)
+                            && pos.y >= px(0.0)
+                            && pos.y <= px(bar_h);
+                        if !on_trigger {
+                            this.overflow_open = false;
+                            cx.notify();
+                        }
                     }),
                 )
                 .on_mouse_down(

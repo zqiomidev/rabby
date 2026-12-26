@@ -124,28 +124,40 @@ impl GuiApp {
             .unwrap_or_default();
         let args_hint = draft_args_hint(&draft, &params);
 
-        let add_button = tip(
-            div()
-                .id("quick-add")
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(gpui::rems(24.0 / 13.0))
-                .px(gpui::rems(5.0 / 13.0))
-                .flex_shrink_0()
-                .rounded(gpui::rems(3.0 / 13.0))
-                .cursor_pointer()
-                .font_family(mono_font())
-                .text_size(gpui::rems(1.0))
-                .text_color(p.text_muted)
-                .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.open_quick_add_dialog(window, cx);
-                }))
-                .child(SharedString::from("[+]")),
-            &t("bottom.add_quick"),
-            &p,
-        );
+        let quick_add_anchor = self.quick_add_anchor.clone();
+        let add_button = div()
+            .flex_shrink_0()
+            .child(tip(
+                div()
+                    .id("quick-add")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(gpui::rems(24.0 / 13.0))
+                    .px(gpui::rems(5.0 / 13.0))
+                    .flex_shrink_0()
+                    .rounded(gpui::rems(3.0 / 13.0))
+                    .cursor_pointer()
+                    .font_family(mono_font())
+                    .text_size(gpui::rems(1.0))
+                    .text_color(p.text_muted)
+                    .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        if this.quick_dialog.is_some() {
+                            this.close_quick_dialog(window, cx);
+                        } else {
+                            this.open_quick_add_dialog(window, cx);
+                        }
+                    }))
+                    .child(SharedString::from("[+]")),
+                &t("bottom.add_quick"),
+                &p,
+            ))
+            .on_children_prepainted(move |bounds, _window, _cx| {
+                if let Some(bounds) = bounds.first() {
+                    *quick_add_anchor.borrow_mut() = Some(*bounds);
+                }
+            });
 
         let quick_row = div()
             .h(gpui::rems(layout::QUICK_COMMANDS_ROW_HEIGHT as f32 / 13.0))
@@ -284,6 +296,22 @@ impl GuiApp {
         let name_input = self.quick_name_input.clone();
         let command_input = self.quick_command_input.clone();
 
+        let trigger_anchor = self.quick_add_anchor.clone();
+        let close_left = move |this: &mut GuiApp,
+                               event: &gpui::MouseDownEvent,
+                               window: &mut Window,
+                               cx: &mut Context<GuiApp>| {
+            let on_trigger = trigger_anchor.borrow().as_ref().is_some_and(|bounds| {
+                let pos = event.position;
+                pos.x >= bounds.origin.x
+                    && pos.x <= bounds.origin.x + bounds.size.width
+                    && pos.y >= bounds.origin.y
+                    && pos.y <= bounds.origin.y + bounds.size.height
+            });
+            if !on_trigger {
+                this.close_quick_dialog(window, cx);
+            }
+        };
         Some(
             div()
                 .id("quick-dialog-backdrop")
@@ -292,12 +320,7 @@ impl GuiApp {
                 .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                        this.close_quick_dialog(window, cx);
-                    }),
-                )
+                .on_mouse_down(MouseButton::Left, cx.listener(close_left))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {

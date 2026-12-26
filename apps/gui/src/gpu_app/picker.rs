@@ -423,6 +423,7 @@ impl GuiApp {
             },
         );
 
+        let (px0, py0, pw, ph) = self.picker_button_rect();
         div()
             .id("picker-backdrop")
             .absolute()
@@ -432,8 +433,17 @@ impl GuiApp {
             .h(px(vh))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                    this.close_profile_picker(window, cx);
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    // Clicking the picker trigger itself must let its click
+                    // handler close the picker, not close+reopen ("refresh").
+                    let pos = event.position;
+                    let on_trigger = pos.x >= px(px0)
+                        && pos.x <= px(px0 + pw)
+                        && pos.y >= px(py0)
+                        && pos.y <= px(py0 + ph);
+                    if !on_trigger {
+                        this.close_profile_picker(window, cx);
+                    }
                 }),
             )
             .child(

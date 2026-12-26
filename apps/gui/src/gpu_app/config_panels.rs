@@ -856,6 +856,17 @@ impl GuiApp {
                 }));
             rule_rows.push(row.into_any_element());
         }
+        if rule_rows.is_empty() {
+            rule_rows.push(
+                div()
+                    .w_full()
+                    .py(px(10.))
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.highlights.empty")))
+                    .into_any_element(),
+            );
+        }
 
         let add_rule = primary_button(
             p,
@@ -1104,6 +1115,17 @@ impl GuiApp {
                     move |this, cx| this.delete_quick_command(&sel, &cid, cx)
                 }));
             cmd_rows.push(row.into_any_element());
+        }
+        if cmd_rows.is_empty() {
+            cmd_rows.push(
+                div()
+                    .w_full()
+                    .py(px(10.))
+                    .text_size(px(13.))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.quick_commands.empty")))
+                    .into_any_element(),
+            );
         }
 
         let mut group_actions: Vec<AnyElement> = Vec::new();

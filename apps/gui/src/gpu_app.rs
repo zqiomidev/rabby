@@ -376,6 +376,7 @@ pub struct GuiApp {
     /// Top-bar help popover visibility and anchor (button bounds).
     pub(super) help_open: bool,
     pub(super) help_anchor: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    pub(super) quick_add_anchor: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Per-session I/O stats sampled for the status bar (active session only).
     pub(super) session_stats: HashMap<String, status_bar::StatsView>,
     pub(super) stats_session: Option<String>,
@@ -511,6 +512,7 @@ impl GuiApp {
             bottom_menu_open: false,
             help_open: false,
             help_anchor: Rc::new(RefCell::new(None)),
+            quick_add_anchor: Rc::new(RefCell::new(None)),
             session_stats: HashMap::new(),
             stats_session: None,
             stats_last_poll: None,

@@ -154,6 +154,18 @@ mod tests {
         assert_eq!(view.matches("render_save_status(").count(), 1);
         assert!(connections.contains("let on_trigger = anchors.borrow().get(&kind)"));
         assert!(connections.contains(".mt(px(12.))"));
+        // All other toggle-trigger overlays share the same trigger-aware
+        // backdrop behavior instead of closing on mouse-down and reopening.
+        let picker = include_str!("gpu_app/picker.rs");
+        let help = include_str!("gpu_app/help.rs");
+        let topbar = include_str!("gpu_app/topbar.rs");
+        for source in [connections, picker, help, topbar] {
+            assert!(source.contains("on_trigger"));
+        }
+        assert!(picker.contains("picker_button_rect"));
+        assert!(help.contains("help_button_rect"));
+        assert!(topbar.contains("fn picker_button_rect("));
+        assert!(topbar.contains("fn help_button_rect("));
         assert!(zh.contains("empty: \"当前暂无已安装的插件\""));
         assert!(en.contains("empty: \"No plugins installed yet\""));
     }

@@ -1347,17 +1347,35 @@ impl GuiApp {
             .into_any_element(),
         };
 
-        let backdrop = overlay_backdrop(vw, vh, false)
+        let trigger = target;
+        let close_left = move |this: &mut GuiApp,
+                               event: &gpui::MouseDownEvent,
+                               _window: &mut gpui::Window,
+                               cx: &mut Context<GuiApp>| {
+            let on_trigger = trigger.is_some_and(|bounds| {
+                let pos = event.position;
+                pos.x >= bounds.origin.x
+                    && pos.x <= bounds.origin.x + bounds.size.width
+                    && pos.y >= bounds.origin.y
+                    && pos.y <= bounds.origin.y + bounds.size.height
+            });
+            if !on_trigger {
+                this.connections_ui.new_menu_open = false;
+                cx.notify();
+            }
+        };
+        overlay_backdrop(vw, vh, false)
             .id("connections-new-menu-backdrop")
+            .on_mouse_down(MouseButton::Left, cx.listener(close_left))
             .on_mouse_down(
-                MouseButton::Left,
+                MouseButton::Right,
                 cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
                     this.connections_ui.new_menu_open = false;
                     cx.notify();
                 }),
             )
-            .child(menu);
-        backdrop.into_any_element()
+            .child(menu)
+            .into_any_element()
     }
 
     fn render_ui_delete_profile_layer(
@@ -5586,7 +5604,7 @@ impl GuiApp {
             p,
             "connections-default-profile",
             default_name,
-            195.,
+            MODAL_CONTROL_W,
             DropdownKind::DefaultProfile,
             false,
             cx,
@@ -6197,6 +6215,7 @@ impl GuiApp {
             .flex_1()
             .min_h(px(0.))
             .w_full()
+            .pt(px(4.))
             .overflow_y_scroll()
             .child(row_recent)
             .child(row_builtin)
