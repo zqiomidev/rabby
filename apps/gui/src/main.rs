@@ -664,6 +664,7 @@ mod tests {
         let topbar = include_str!("gpu_app/topbar.rs");
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
+        let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
         let config = include_str!("settings_config.rs");
         let dialogs = include_str!("gpu_app/connection_dialogs.rs");
         let picker = include_str!("gpu_app/picker.rs");
@@ -762,14 +763,16 @@ mod tests {
         assert!(config.contains("pub fn patch_wasm_default_timeout_ms"));
 
         // Picker, password and baud dialogs share the top-centered Tabby
-        // floating-card style (no dark scrim).
+        // floating-card chrome via the shared elevated panel (no dark scrim).
         for source in [picker, dialogs] {
             assert!(source.contains("top(px(top_bar_h))"));
-            assert!(source.contains("bg(p.bg_elevated)"));
-            assert!(source.contains("border_color(p.border_default)"));
-            assert!(source.contains("shadow_md()"));
-            assert!(source.contains("rounded(gpui::rems(4.0 / 13.0))"));
+            assert!(source.contains("elevated_panel("));
         }
+        assert!(settings_widgets.contains("pub(super) fn elevated_panel"));
+        assert!(settings_widgets.contains("bg(p.bg_elevated)"));
+        assert!(settings_widgets.contains("border_color(p.border_default)"));
+        assert!(settings_widgets.contains("shadow_md()"));
+        assert!(settings_widgets.contains("rounded(gpui::rems(radius / 13.0))"));
         assert!(!picker.contains("rgba("));
         assert!(!dialogs.contains("rgba("));
         assert!(!dialogs.contains("0x00000059"));
@@ -1395,5 +1398,220 @@ mod tests {
                 assert!(text.contains(key), "missing locale key {key}");
             }
         }
+    }
+
+    #[test]
+    fn connections_ui_overlays_keep_dialogs_visible_under_dropdowns() {
+        let ui = include_str!("gpu_app/connections_ui.rs");
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        let settings_view = include_str!("gpu_app/settings_view.rs");
+
+        let start = ui
+            .find("pub(super) fn render_connections_ui_overlays(")
+            .expect("connections overlay entry point");
+        let end = ui[start..]
+            .find("\n    fn render_ui_new_menu_layer(")
+            .map(|offset| start + offset)
+            .expect("overlay function end");
+        let body = &ui[start..end];
+
+        // The overlay entry returns stacked layers instead of one exclusive
+        // Option: a dropdown is painted above the modal/picker/menu underneath
+        // so opening a select inside a dialog never hides the dialog.
+        assert!(body.contains("-> Vec<AnyElement>"));
+        assert!(!body.contains("return Some(self.render_ui_dropdown_layer"));
+        for needle in [
+            "layers.push(self.render_ui_group_modal_layer(",
+            "layers.push(self.render_ui_edit_modal_layer(",
+            "layers.push(self.render_ui_delete_group_layer(",
+            "layers.push(self.render_ui_delete_profile_layer(",
+            "layers.push(self.render_ui_picker_layer_real(",
+            "layers.push(self.render_ui_new_menu_layer(",
+            "layers.push(self.render_ui_dropdown_layer(",
+        ] {
+            assert!(body.contains(needle), "overlay layer missing: {needle}");
+        }
+        let modal_at = body.find("render_ui_edit_modal_layer").unwrap();
+        let group_at = body.find("render_ui_group_modal_layer").unwrap();
+        let picker_at = body.find("render_ui_picker_layer_real").unwrap();
+        let dropdown_at = body.find("render_ui_dropdown_layer").unwrap();
+        assert!(modal_at < dropdown_at, "dropdown must paint above edit modal");
+        assert!(group_at < dropdown_at, "dropdown must paint above group modal");
+        assert!(picker_at < dropdown_at, "dropdown must paint above picker");
+        // Both modal layers stay rendered while a dropdown is open.
+        assert!(body.contains("if let Some(modal) = self.connections_ui.modal.clone()"));
+        assert!(body.contains("if let Some(group) = self.connections_ui.group_modal.clone()"));
+        assert!(body.contains("if self.connections_ui.dropdown.is_some()"));
+
+        // Root composes all connection-UI layers as root children in order.
+        assert!(main_panel.contains(".children(connections_ui_overlays)"));
+        assert!(main_panel.contains("let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);"));
+        // Settings anchored dropdown is a separate root overlay after the
+        // settings page, never replacing the page.
+        assert!(settings_view.contains("pub(super) fn render_settings_overlay"));
+        assert!(settings_view.contains("select_dropdown_panel("));
+        assert!(main_panel.contains(".children(settings_overlay)"));
+
+        // Dropdown triggers record prepaint bounds and panels have an
+        // explicit elevated surface (never click-coordinate menus).
+        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        assert!(widgets.contains("on_children_prepainted"));
+        assert!(widgets.contains("pub(super) fn dropdown_panel"));
+        assert!(widgets.contains("pub(super) fn anchored_select"));
+        assert!(!ui.contains("dd.x"));
+        assert!(!ui.contains("dd.y"));
+    }
+
+    #[test]
+    fn gui_controls_use_shared_widgets_without_duplicate_definitions() {
+        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        let conn = include_str!("gpu_app/connections_ui.rs");
+        let dialogs = include_str!("gpu_app/connection_dialogs.rs");
+        let picker = include_str!("gpu_app/picker.rs");
+        let topbar = include_str!("gpu_app/topbar.rs");
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        let settings_view = include_str!("gpu_app/settings_view.rs");
+        let bottom = include_str!("gpu_app/bottom.rs");
+
+        for needle in [
+            "pub(super) struct FormRow",
+            "pub(super) struct TabStripItem",
+            "pub(super) fn tab_strip",
+            "pub(super) fn input_box_styled",
+            "pub(super) fn textarea_box",
+            "pub(super) fn readonly_field",
+            "pub(super) fn toggle_switch",
+            "pub(super) fn checkbox",
+            "pub(super) fn segmented_control",
+            "pub(super) fn button(",
+            "pub(super) fn primary_button",
+            "pub(super) fn secondary_button",
+            "pub(super) fn danger_button",
+            "pub(super) fn icon_button",
+            "pub(super) struct DropdownItem",
+            "pub(super) fn dropdown_panel",
+            "pub(super) fn anchored_select",
+            "pub(super) fn badge(",
+            "pub(super) fn key_badge",
+            "pub(super) fn elevated_panel",
+            "pub(super) fn overlay_backdrop",
+        ] {
+            assert!(widgets.contains(needle), "shared widget missing: {needle}");
+        }
+
+        // connections_ui must reuse the shared base widgets instead of
+        // re-implementing its own button/input/toggle/select/row clones.
+        for duplicate in [
+            "fn static_input(",
+            "fn select_box(",
+            "fn toggle_switch_action(",
+            "fn toggle_switch_ui(",
+            "fn primary_button(",
+            "fn danger_button(",
+            "fn secondary_button(",
+            "fn badge_element(",
+            "fn form_row(",
+            "fn required_checkbox(",
+            "fn anchored_select_control(",
+            "fn anchored_input_control(",
+            "fn clickable_anchored(",
+            "fn anchor_wrap(",
+            "fn compact_select_control(",
+            "struct DropOption",
+        ] {
+            assert!(
+                !conn.contains(duplicate),
+                "duplicate local control definition left in connections_ui: {duplicate}"
+            );
+        }
+        for needle in [
+            "super::settings_widgets",
+            "input_box_styled(",
+            "toggle_switch(",
+            "FormRow::new(",
+            "tab_strip(",
+            "anchored_select(",
+            "dropdown_panel(",
+            "icon_button(",
+            "button(",
+            "primary_button(",
+            "secondary_button(",
+            "danger_button(",
+            "badge(",
+            "key_badge(",
+            "elevated_panel(",
+            "overlay_backdrop(",
+        ] {
+            assert!(conn.contains(needle), "connections_ui missing shared widget {needle}");
+        }
+
+        for (name, source, needles) in [
+            (
+                "connection_dialogs",
+                dialogs,
+                &[
+                    "super::settings_widgets",
+                    "checkbox(",
+                    "input_box_styled(",
+                    "key_badge(",
+                    "primary_button(",
+                    "secondary_button(",
+                    "elevated_panel(",
+                ] as &[&str],
+            ),
+            (
+                "picker",
+                picker,
+                &["input_box_styled(", "key_badge(", "elevated_panel("],
+            ),
+            ("topbar", topbar, &["icon_button(", "IconButtonOptions"]),
+            (
+                "main_panel",
+                main_panel,
+                &["icon_button(", "input_box_styled(", "button(", "ButtonOptions"],
+            ),
+            (
+                "bottom",
+                bottom,
+                &[
+                    "elevated_panel(",
+                    "input_box_styled(",
+                    "textarea_box(",
+                    "primary_button(",
+                    "secondary_button(",
+                ],
+            ),
+            (
+                "settings_view",
+                settings_view,
+                &[
+                    "FormRow::new",
+                    "tab_strip(",
+                    "select_dropdown(",
+                    "icon_button(",
+                    "readonly_field(",
+                    "text_input_control(",
+                ],
+            ),
+        ] {
+            for needle in needles {
+                assert!(
+                    source.contains(needle),
+                    "{name} missing shared widget usage: {needle}"
+                );
+            }
+        }
+        // No duplicated select-with-error wrapper or hand-rolled MCP row/tab
+        // markup remains in settings_view.
+        assert!(!settings_view.contains("select_with_error"));
+        assert!(settings_view.contains("mcp_tab_strip"));
+        assert!(settings_view.contains("mcp_form_row"));
+        // Local topbar button factories are gone.
+        assert!(!topbar.contains("fn action_button("));
+        assert!(!topbar.contains("fn tab_action_button("));
+        assert!(!topbar.contains("fn window_control_button("));
+        // Picker/dialog inputs no longer reach into raw input widgets directly.
+        assert!(!picker.contains("input_widget("));
+        assert!(!dialogs.contains("input_widget("));
     }
 }

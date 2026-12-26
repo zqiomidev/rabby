@@ -224,23 +224,6 @@ impl GuiApp {
 
         let ui_font_error = self.settings_field_error("ui_font");
         let ui_size_error = self.settings_field_error("ui_size");
-        let select_with_error = |control: AnyElement, error: Option<String>| -> AnyElement {
-            div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(gpui::rems(4.0 / 13.0))
-                .w_full()
-                .child(control)
-                .children(error.map(|msg| {
-                    div()
-                        .text_size(gpui::rems(1.0))
-                        .line_height(gpui::rems(18.0 / 13.0))
-                        .text_color(p.danger)
-                        .child(SharedString::from(msg))
-                }))
-                .into_any_element()
-        };
         let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
 
         let density_label = density_label(self.density);
@@ -272,7 +255,8 @@ impl GuiApp {
         let ui_font_row = FormRow::new(t("settings.window.ui_font"))
             .description(t("settings.window.ui_font_desc"))
             .width(CONTROL_WIDTH)
-            .control(select_with_error(ui_font_select, ui_font_error))
+            .control(ui_font_select)
+            .errors(ui_font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
         let ui_size_label = format_float(self.settings.ui_size);
@@ -288,7 +272,8 @@ impl GuiApp {
         let ui_size_row = FormRow::new(t("settings.window.ui_size"))
             .description(t("settings.window.ui_size_desc"))
             .width(NUMERIC_CONTROL_WIDTH)
-            .control(select_with_error(ui_size_select, ui_size_error))
+            .control(ui_size_select)
+            .errors(ui_size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
         let ui_scale = self.ui_scale.clamp(1.0, 1.5);
@@ -350,13 +335,13 @@ impl GuiApp {
             p,
             AppearanceTab::ALL
                 .into_iter()
-                .map(|tab| TabStripItem {
-                    id: format!("settings-appearance-tab-{}", tab.id()),
-                    label: t(tab.title_key()),
-                    active: active_tab == tab,
-                    on_click: Box::new(move |this, window, cx| {
-                        this.set_appearance_tab(tab, window, cx)
-                    }),
+                .map(|tab| {
+                    TabStripItem::new(
+                        format!("settings-appearance-tab-{}", tab.id()),
+                        t(tab.title_key()),
+                        active_tab == tab,
+                        move |this, window, cx| this.set_appearance_tab(tab, window, cx),
+                    )
                 })
                 .collect(),
             cx,
@@ -370,7 +355,7 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .child(page_title(&t("settings.nav.appearance"), p))
-            .child(tabs)
+            .child(div().mb(gpui::rems(16.0 / 13.0)).child(tabs))
             .child(body)
             .into_any_element()
     }
@@ -379,24 +364,6 @@ impl GuiApp {
         let font_error = self.settings_field_error("font_family");
         let size_error = self.settings_field_error("font_size");
         let line_error = self.settings_field_error("line_height");
-
-        let select_with_error = |control: AnyElement, error: Option<String>| -> AnyElement {
-            div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(gpui::rems(4.0 / 13.0))
-                .w_full()
-                .child(control)
-                .children(error.map(|msg| {
-                    div()
-                        .text_size(gpui::rems(1.0))
-                        .line_height(gpui::rems(18.0 / 13.0))
-                        .text_color(p.danger)
-                        .child(SharedString::from(msg))
-                }))
-                .into_any_element()
-        };
 
         let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
         let font_label = self.settings.mono_font.clone();
@@ -414,7 +381,8 @@ impl GuiApp {
         );
         let font_row = FormRow::new(t("settings.appearance.font"))
             .width(CONTROL_WIDTH)
-            .control(select_with_error(font_select, font_error))
+            .control(font_select)
+            .errors(font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
         let size_select = self.select_dropdown(
@@ -428,7 +396,8 @@ impl GuiApp {
         );
         let size_row = FormRow::new(t("settings.appearance.font_size"))
             .width(NUMERIC_CONTROL_WIDTH)
-            .control(select_with_error(size_select, size_error))
+            .control(size_select)
+            .errors(size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
         let ligatures = self.settings.ligatures;
@@ -485,7 +454,8 @@ impl GuiApp {
         let line_row = FormRow::new(t("settings.appearance.line_height"))
             .description(t("settings.appearance.line_height_desc"))
             .width(NUMERIC_CONTROL_WIDTH)
-            .control(select_with_error(line_select, line_error))
+            .control(line_select)
+            .errors(line_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
         let cursor_shape = self.terminal_ui.cursor_shape;
@@ -727,22 +697,18 @@ impl GuiApp {
         let tab_strip = tab_strip(
             p,
             vec![
-                TabStripItem {
-                    id: "settings-colors-tab-dark".to_string(),
-                    label: t("settings.colors.tab.dark"),
-                    active: tab == ColorSchemeTab::Dark,
-                    on_click: Box::new(|this, _window, cx| {
-                        this.toggle_color_tab(ColorSchemeTab::Dark, cx)
-                    }),
-                },
-                TabStripItem {
-                    id: "settings-colors-tab-light".to_string(),
-                    label: t("settings.colors.tab.light"),
-                    active: tab == ColorSchemeTab::Light,
-                    on_click: Box::new(|this, _window, cx| {
-                        this.toggle_color_tab(ColorSchemeTab::Light, cx)
-                    }),
-                },
+                TabStripItem::new(
+                    "settings-colors-tab-dark",
+                    t("settings.colors.tab.dark"),
+                    tab == ColorSchemeTab::Dark,
+                    |this, _window, cx| this.toggle_color_tab(ColorSchemeTab::Dark, cx),
+                ),
+                TabStripItem::new(
+                    "settings-colors-tab-light",
+                    t("settings.colors.tab.light"),
+                    tab == ColorSchemeTab::Light,
+                    |this, _window, cx| this.toggle_color_tab(ColorSchemeTab::Light, cx),
+                ),
             ],
             cx,
         );
@@ -834,7 +800,7 @@ impl GuiApp {
             .w_full()
             .child(mode_row)
             .child(current_card)
-            .child(tab_strip)
+            .child(div().mb(gpui::rems(16.0 / 13.0)).child(tab_strip))
             .child(
                 div()
                     .flex()
@@ -1236,58 +1202,40 @@ impl GuiApp {
                         .take(24)
                         .map(|_| '•')
                         .collect::<String>();
-                    div()
-                        .w(gpui::rems(token_field_width / 13.0))
-                        .h(gpui::rems(super::settings_widgets::CONTROL_HEIGHT / 13.0))
-                        .flex()
-                        .items_center()
-                        .px(gpui::rems(10.0 / 13.0))
-                        .rounded(gpui::rems(4.0 / 13.0))
-                        .bg(p.bg_surface)
-                        .border_1()
-                        .border_color(if token_invalid {
-                            p.danger
-                        } else {
-                            p.border_default
-                        })
-                        .text_size(gpui::rems(1.0))
-                        .text_color(p.text_primary)
-                        .whitespace_nowrap()
-                        .child(SharedString::from(if dots.is_empty() {
-                            "••••••••••••••••".to_string()
-                        } else {
-                            dots
-                        }))
-                        .into_any_element()
+                    let masked = if dots.is_empty() {
+                        "••••••••••••••••".to_string()
+                    } else {
+                        dots
+                    };
+                    readonly_field(
+                        p,
+                        &masked,
+                        "",
+                        Some(token_field_width),
+                        super::settings_widgets::CONTROL_HEIGHT,
+                        token_invalid,
+                        false,
+                    )
                 };
-                let token_eye = div()
-                    .id("settings-mcp-token-eye")
-                    .role(Role::Button)
-                    .aria_label(t("settings.mcp.token.eye"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(gpui::rems(30.0 / 13.0))
-                    .h(gpui::rems(super::settings_widgets::CONTROL_HEIGHT / 13.0))
-                    .flex_shrink_0()
-                    .rounded(gpui::rems(4.0 / 13.0))
-                    .text_color(p.text_secondary)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.toggle_mcp_token_reveal(cx);
-                    }))
-                    .child(icon(
-                        if token_revealed { "eye-off" } else { "eye" },
-                        15.0,
-                        p.text_secondary,
-                    ))
-                    .into_any_element();
+                let token_eye = icon_button(
+                    p,
+                    "settings-mcp-token-eye",
+                    if token_revealed { "eye-off" } else { "eye" },
+                    IconButtonOptions {
+                        width: 30.0,
+                        height: super::settings_widgets::CONTROL_HEIGHT,
+                        icon_size: 15.0,
+                        aria_label: Some(t("settings.mcp.token.eye")),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, _window, cx| this.toggle_mcp_token_reveal(cx),
+                );
                 let token_generate = secondary_button(
                     p,
                     "settings-mcp-token-generate",
                     t("settings.mcp.token.generate"),
-                    "refresh",
+                    Some("refresh"),
                     cx,
                     |this, window, cx| this.generate_mcp_token(window, cx),
                 );
@@ -1313,7 +1261,7 @@ impl GuiApp {
                     p,
                     "settings-mcp-install-prompt",
                     t("settings.mcp.install_prompt_button"),
-                    "copy",
+                    Some("copy"),
                     cx,
                     |this, _window, cx| this.copy_mcp_install_prompt(cx),
                 );
@@ -1452,7 +1400,7 @@ impl GuiApp {
             p,
             "settings-mcp-save",
             t("settings.mcp.save"),
-            "check",
+            Some("check"),
             self.settings_ui.save_status != SaveStatus::Saving,
             cx,
             |this, window, cx| this.save_mcp_form(window, cx),
@@ -1461,7 +1409,7 @@ impl GuiApp {
             p,
             "settings-mcp-reset",
             t("settings.reset"),
-            "rotate",
+            Some("rotate"),
             cx,
             |this, _window, cx| this.reset_mcp_form(cx),
         );
@@ -1562,7 +1510,7 @@ impl GuiApp {
             p,
             "settings-plugins-folder",
             t("settings.plugins.folder"),
-            "folder",
+            Some("folder"),
             cx,
             |this, _window, cx| this.open_plugins_folder(cx),
         );
@@ -1886,7 +1834,7 @@ impl GuiApp {
                 p,
                 "settings-config-save",
                 t("settings.config_file.save"),
-                "check",
+                Some("check"),
                 self.settings_ui.save_status != SaveStatus::Saving,
                 cx,
                 |this, _window, cx| this.save_config_text(cx),
@@ -1896,7 +1844,7 @@ impl GuiApp {
                 p,
                 "settings-config-save",
                 t("settings.config_file.invalid_syntax"),
-                "alert",
+                Some("alert"),
                 false,
                 cx,
                 |_, _, _| {},
@@ -1906,7 +1854,7 @@ impl GuiApp {
             p,
             "settings-config-open-folder",
             t("settings.config_file.show_folder"),
-            "folder",
+            Some("folder"),
             cx,
             |this, _window, cx| this.open_profiles_folder(cx),
         );
@@ -2125,77 +2073,30 @@ fn mcp_tab_strip(
     issue_tabs: [bool; 5],
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
-    let mut tabs: Vec<AnyElement> = Vec::new();
-    for (idx, tab) in McpTab::ALL.into_iter().enumerate() {
-        let selected = tab == active;
-        let title = t(tab.title_key());
-        let has_error = issue_tabs[idx];
-        tabs.push(
-            div()
-                .id(SharedString::from(format!("settings-mcp-tab-{}", tab.id())))
-                .role(Role::Button)
-                .aria_label(title.clone())
-                .aria_selected(selected)
-                .flex()
-                .flex_col()
-                .items_center()
-                .w(gpui::rems(MCP_TAB_WIDTH / 13.0))
-                .h_full()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+    let items = McpTab::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(idx, tab)| {
+            TabStripItem::new(
+                format!("settings-mcp-tab-{}", tab.id()),
+                t(tab.title_key()),
+                tab == active,
+                move |this, window, cx| {
                     this.set_mcp_tab(tab, window, cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .gap(gpui::rems(6.0 / 13.0))
-                        .child(
-                            div()
-                                .text_size(gpui::rems(1.0))
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(if selected {
-                                    p.text_primary
-                                } else {
-                                    p.text_secondary
-                                })
-                                .child(SharedString::from(title)),
-                        )
-                        .children(has_error.then(|| {
-                            div()
-                                .w(gpui::rems(6.0 / 13.0))
-                                .h(gpui::rems(6.0 / 13.0))
-                                .rounded_full()
-                                .bg(p.danger)
-                        })),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(gpui::rems(2.0 / 13.0))
-                        .bg(if selected { p.accent } else { p.bg_canvas }),
-                )
-                .into_any_element(),
-        );
-    }
+                },
+            )
+            .width(MCP_TAB_WIDTH)
+            .error(issue_tabs[idx])
+        })
+        .collect();
     div()
-        .flex()
-        .items_end()
+        .min_h(gpui::rems(MCP_TAB_HEIGHT / 13.0))
         .w_full()
-        .h(gpui::rems(MCP_TAB_HEIGHT / 13.0))
-        .border_b_1()
-        .border_color(p.border_subtle)
-        .children(tabs)
+        .child(tab_strip(p, items, cx))
         .into_any_element()
 }
 
-/// Tabby form row for the MCP form: fixed 320px control column aligned across
+/// Tabby form row for the MCP form: fixed 400px control column aligned across
 /// all five tabs, with inline 13px validation messages under the control.
 fn mcp_form_row(
     p: &Palette,
@@ -2204,59 +2105,14 @@ fn mcp_form_row(
     control: AnyElement,
     errors: Vec<(String, bool)>,
 ) -> AnyElement {
-    let mut row = div().flex().items_start().gap(gpui::rems(24.0 / 13.0)).w_full().py(gpui::rems(7.0 / 13.0));
-    row = if errors.is_empty() {
-        row.h(gpui::rems(MCP_ROW_HEIGHT / 13.0))
-    } else {
-        row.min_h(gpui::rems(MCP_ROW_HEIGHT / 13.0))
-    };
-    row.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(gpui::rems(2.0 / 13.0))
-            .flex_1()
-            .min_w(gpui::rems(0.0 / 13.0))
-            .pt(gpui::rems(6.0 / 13.0))
-            .child(
-                div()
-                    .text_size(gpui::rems(14.0 / 13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(title)),
-            )
-            .children(description.map(|desc| {
-                div()
-                    .text_size(gpui::rems(1.0))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(desc))
-            })),
-    )
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(gpui::rems(4.0 / 13.0))
-            .w(gpui::rems(WIDE_CONTROL_WIDTH / 13.0))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .w_full()
-                    .h(gpui::rems(34.0 / 13.0))
-                    .child(control),
-            )
-            .children(errors.into_iter().map(|(message, is_error)| {
-                div()
-                    .text_size(gpui::rems(1.0))
-                    .text_color(if is_error { p.danger } else { p.warning })
-                    .child(SharedString::from(message))
-            })),
-    )
-    .into_any_element()
+    FormRow::new(title)
+        .description(description.unwrap_or_default())
+        .width(WIDE_CONTROL_WIDTH)
+        .min_height(MCP_ROW_HEIGHT)
+        .align_start()
+        .control(control)
+        .errors(errors)
+        .render(p)
 }
 
 // ---------------------------------------------------------------------------

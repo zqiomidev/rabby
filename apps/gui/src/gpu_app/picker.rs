@@ -17,6 +17,7 @@ use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
 
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};
+use super::settings_widgets::{elevated_panel, input_box_styled, key_badge, InputBoxStyle};
 use super::util::Palette;
 use super::GuiApp;
 use crate::i18n::t;
@@ -248,38 +249,10 @@ impl GuiApp {
                                 .child(SharedString::from(item.description.clone())),
                         );
                     if is_selected && editable {
-                        el = el.child(
-                            div()
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .gap(gpui::rems(4.0 / 13.0))
-                                .px(gpui::rems(6.0 / 13.0))
-                                .h(gpui::rems(22.0 / 13.0))
-                                .rounded(gpui::rems(3.0 / 13.0))
-                                .bg(p.bg_canvas)
-                                .text_size(gpui::rems(12.0 / 13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from("BACKSPACE"))
-                                .child(icon("edit", 11.0, p.text_primary)),
-                        );
+                        el = el.child(key_badge(&p, "BACKSPACE", Some("edit")));
                     }
                     if is_selected {
-                        el = el.child(
-                            div()
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .px(gpui::rems(6.0 / 13.0))
-                                .h(gpui::rems(22.0 / 13.0))
-                                .rounded(gpui::rems(3.0 / 13.0))
-                                .bg(p.bg_canvas)
-                                .text_size(gpui::rems(12.0 / 13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from("ENTER →")),
-                        );
+                        el = el.child(key_badge(&p, "ENTER →", None));
                     }
                     list.push(el.into_any_element());
                 }
@@ -346,20 +319,7 @@ impl GuiApp {
                                 .child(SharedString::from(description)),
                         );
                     if is_selected {
-                        el = el.child(
-                            div()
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .px(gpui::rems(6.0 / 13.0))
-                                .h(gpui::rems(22.0 / 13.0))
-                                .rounded(gpui::rems(3.0 / 13.0))
-                                .bg(p.bg_canvas)
-                                .text_size(gpui::rems(12.0 / 13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from("ENTER →")),
-                        );
+                        el = el.child(key_badge(&p, "ENTER →", None));
                     }
                     list.push(el.into_any_element());
                 }
@@ -452,6 +412,16 @@ impl GuiApp {
         let left = ((vw - width) / 2.0).clamp(8.0, (vw - width - 8.0).max(8.0));
         let max_h = (vh - top_bar_h - 10.0).clamp(220.0, 700.0 * factor);
         let search_input = self.picker_input.clone();
+        let search_panel = input_box_styled(
+            &p,
+            search_input,
+            InputBoxStyle {
+                height: PICKER_SEARCH_HEIGHT,
+                text_size: 16.0 / 13.0,
+                accent: true,
+                ..Default::default()
+            },
+        );
 
         div()
             .id("picker-backdrop")
@@ -467,43 +437,17 @@ impl GuiApp {
                 }),
             )
             .child(
-                div()
+                elevated_panel(&p, 4.0)
                     .id("picker-panel")
                     .absolute()
                     .top(px(top_bar_h))
                     .left(px(left))
                     .w(px(width))
                     .max_h(px(max_h))
-                    .flex()
-                    .flex_col()
-                    .rounded(gpui::rems(4.0 / 13.0))
-                    .bg(p.bg_elevated)
-                    .border_1()
-                    .border_color(p.border_default)
-                    .shadow_md()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     // Large search input with the blue focus border like Tabby.
-                    .child(
-                        div()
-                            .h(px(PICKER_SEARCH_HEIGHT))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .px(gpui::rems(14.0 / 13.0))
-                            .flex_shrink_0()
-                            .bg(p.bg_surface)
-                            .border_1()
-                            .border_color(p.accent)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(gpui::rems(0.0 / 13.0))
-                                    .text_size(gpui::rems(16.0 / 13.0))
-                                    .text_color(p.text_primary)
-                                    .children(search_input.map(|input| super::util::input_widget(&input))),
-                            ),
-                    )
+                    .child(div().flex_shrink_0().child(search_panel))
                     .child(
                         div()
                             .id("picker-list")

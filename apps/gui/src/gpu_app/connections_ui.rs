@@ -23,8 +23,14 @@ use serde_yaml::Value as YamlValue;
 
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, ShellIconKind};
-use super::settings_widgets::{tab_strip, TabStripItem};
-use super::util::{input_widget, mono_font, tip, to_gpui, Palette};
+use super::settings_widgets::{
+    anchored_select, badge, button, danger_button, dropdown_panel, elevated_panel, field_label,
+    icon_button, input_box_styled, key_badge, overlay_backdrop, primary_button, readonly_field,
+    search_input_box_with_id, secondary_button, segmented_control, tab_strip, toggle_switch,
+    ButtonOptions, ButtonVariant, DropdownItem, FormRow, IconButtonOptions, InputBoxStyle,
+    TabStripItem,
+};
+use super::util::{to_gpui, Palette};
 use super::{GuiApp, Pending};
 use crate::config_file_edit::{
     connection_kind_from_meta, describe_connection, patch_yaml_fields, profile_origin,
@@ -1054,270 +1060,6 @@ fn newline_by_index(idx: usize) -> UiNewline {
 // Small shared widget helpers
 // ---------------------------------------------------------------------------
 
-fn label_div(text: impl Into<String>, p: &Palette) -> Div {
-    div()
-        .text_size(px(13.))
-        .line_height(px(18.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text_primary)
-        .child(SharedString::from(text.into()))
-}
-
-fn static_input(p: &Palette, value: &str, placeholder: &str, mono: bool) -> Div {
-    let (text, color) = if value.is_empty() {
-        (placeholder.to_string(), p.text_muted)
-    } else {
-        (value.to_string(), p.text_primary)
-    };
-    let mut el = div()
-        .flex()
-        .items_center()
-        .w_full()
-        .h(px(36.))
-        .px(px(10.))
-        .rounded(px(4.))
-        .bg(p.bg_canvas)
-        .border_1()
-        .border_color(p.border_default)
-        .overflow_hidden()
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .text_size(px(13.))
-                .text_color(color)
-                .child(SharedString::from(text)),
-        );
-    if mono {
-        el = el.font_family(mono_font());
-    }
-    el
-}
-
-fn select_box(p: &Palette, value: &str, width: f32, height: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .w(px(width))
-        .h(px(height))
-        .px(px(10.))
-        .rounded(px(4.))
-        .bg(p.bg_canvas)
-        .border_1()
-        .border_color(p.border_default)
-        .text_size(px(13.))
-        .text_color(p.text_primary)
-        .child(
-            div()
-                .min_w(px(0.))
-                .truncate()
-                .child(SharedString::from(value.to_string())),
-        )
-        .child(icon("chevron-down", 13.0, p.text_secondary))
-}
-
-fn toggle_switch_action(
-    p: &Palette,
-    id: String,
-    checked: bool,
-    cx: &mut Context<GuiApp>,
-    on_toggle: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    let knob = if checked {
-        div()
-            .absolute()
-            .right(px(3.))
-            .top(px(2.))
-            .w(px(14.))
-            .h(px(14.))
-            .rounded_full()
-            .bg(p.text_inverse)
-    } else {
-        div()
-            .absolute()
-            .left(px(3.))
-            .top(px(2.))
-            .w(px(14.))
-            .h(px(14.))
-            .rounded_full()
-            .bg(p.text_secondary)
-    };
-    div()
-        .id(SharedString::from(id))
-        .role(Role::Button)
-        .aria_selected(checked)
-        .relative()
-        .flex()
-        .items_center()
-        .w(px(38.))
-        .h(px(20.))
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(if checked { p.accent } else { p.bg_active })
-        .border_1()
-        .border_color(if checked { p.accent } else { p.border_default })
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            on_toggle(this, cx);
-            cx.notify();
-        }))
-        .child(knob)
-        .into_any_element()
-}
-
-fn toggle_switch_ui(
-    p: &Palette,
-    id: String,
-    checked: bool,
-    cx: &mut Context<GuiApp>,
-    on_toggle: impl Fn(&mut GuiApp) + 'static,
-) -> AnyElement {
-    let knob = if checked {
-        div()
-            .absolute()
-            .right(px(3.))
-            .top(px(2.))
-            .w(px(14.))
-            .h(px(14.))
-            .rounded_full()
-            .bg(p.text_inverse)
-    } else {
-        div()
-            .absolute()
-            .left(px(3.))
-            .top(px(2.))
-            .w(px(14.))
-            .h(px(14.))
-            .rounded_full()
-            .bg(p.text_secondary)
-    };
-    div()
-        .id(SharedString::from(id))
-        .role(Role::Button)
-        .aria_selected(checked)
-        .relative()
-        .flex()
-        .items_center()
-        .w(px(38.))
-        .h(px(20.))
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(if checked { p.accent } else { p.bg_active })
-        .border_1()
-        .border_color(if checked { p.accent } else { p.border_default })
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            on_toggle(this);
-            cx.notify();
-        }))
-        .child(knob)
-        .into_any_element()
-}
-
-fn primary_button(
-    p: &Palette,
-    id: impl Into<SharedString>,
-    label: String,
-    icon_name: Option<&'static str>,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    let mut el = div()
-        .id(id.into())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .h(px(36.))
-        .px(px(16.))
-        .rounded(px(6.))
-        .bg(p.accent)
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text_inverse)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.92))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            on_click(this, window, cx)
-        }));
-    if let Some(icon_name) = icon_name {
-        el = el.child(icon(icon_name, 13.0, p.text_inverse));
-    }
-    el.child(SharedString::from(label)).into_any_element()
-}
-
-fn danger_button(
-    p: &Palette,
-    id: impl Into<SharedString>,
-    label: String,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    div()
-        .id(id.into())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(36.))
-        .px(px(16.))
-        .rounded(px(6.))
-        .bg(p.danger)
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text_inverse)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.92))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            on_click(this, window, cx)
-        }))
-        .child(SharedString::from(label))
-        .into_any_element()
-}
-
-fn secondary_button(
-    p: &Palette,
-    id: impl Into<SharedString>,
-    label: String,
-    icon_name: Option<&'static str>,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    let mut el = div()
-        .id(id.into())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .h(px(34.))
-        .px(px(12.))
-        .rounded(px(5.))
-        .bg(p.bg_surface)
-        .border_1()
-        .border_color(p.border_default)
-        .text_size(px(13.))
-        .text_color(p.text_primary)
-        .cursor_pointer()
-        .hover(|s| s.bg(p.bg_hover).border_color(p.border_strong))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            on_click(this, window, cx)
-        }));
-    if let Some(icon_name) = icon_name {
-        el = el.child(icon(icon_name, 13.0, p.text_secondary));
-    }
-    el.child(SharedString::from(label)).into_any_element()
-}
-
 fn ui_tight_rows(rows: Vec<AnyElement>) -> Vec<AnyElement> {
     vec![div()
         .flex()
@@ -1339,50 +1081,17 @@ fn ui_toggle_modal(
         .flex()
         .justify_end()
         .w_full()
-        .child(toggle_switch_ui(p, id.to_string(), checked, cx, move |this| {
-            if let Some(m) = this.connections_ui.modal.as_mut() {
-                toggle(m);
-            }
-        }))
-        .into_any_element()
-}
-
-fn anchor_wrap(
-    child: AnyElement,
-    width: Option<f32>,
-    anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
-    kind: DropdownKind,
-) -> AnyElement {
-    let mut wrapper = div().flex_shrink_0();
-    wrapper = match width {
-        Some(w) => wrapper.w(px(w)),
-        None => wrapper.w_full(),
-    };
-    wrapper
-        .child(child)
-        .on_children_prepainted(move |bounds, _window, _cx| {
-            if let Some(b) = bounds.first() {
-                anchors.borrow_mut().insert(kind, *b);
-            }
-        })
-        .into_any_element()
-}
-
-fn badge_element(label: String, bg: Rgba, fg: Rgba) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(18.))
-        .px(px(6.))
-        .rounded(px(4.))
-        .bg(bg)
-        .text_size(px(11.))
-        .line_height(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(fg)
-        .flex_shrink_0()
-        .child(SharedString::from(label))
+        .child(toggle_switch(
+            id,
+            p,
+            checked,
+            cx,
+            move |this, _cx| {
+                if let Some(m) = this.connections_ui.modal.as_mut() {
+                    toggle(m);
+                }
+            },
+        ))
         .into_any_element()
 }
 
@@ -1427,100 +1136,6 @@ fn modal_icon_preview(
         .into_any_element()
 }
 
-fn form_row(
-    p: &Palette,
-    title: String,
-    desc: Option<String>,
-    control_width: f32,
-    control: AnyElement,
-) -> AnyElement {
-    let mut left = div().flex().flex_col().gap(px(2.)).flex_1().min_w(px(0.)).child(
-        div()
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.text_primary)
-            .child(SharedString::from(title)),
-    );
-    if let Some(desc) = desc {
-        if !desc.is_empty() {
-            left = left.child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(desc)),
-            );
-        }
-    }
-    div()
-        .flex()
-        .items_center()
-        .gap(px(20.))
-        .w_full()
-        .min_h(px(56.))
-        .py(px(8.))
-        .child(left)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .w(px(control_width))
-                .flex_shrink_0()
-                .child(control),
-        )
-        .into_any_element()
-}
-
-fn required_checkbox(
-    p: &Palette,
-    id: String,
-    label: &'static str,
-    checked: bool,
-    cx: &mut Context<GuiApp>,
-    on_toggle: impl Fn(&mut GuiApp) + 'static,
-) -> AnyElement {
-    div()
-        .id(SharedString::from(id))
-        .role(Role::Button)
-        .aria_label(label.to_string())
-        .aria_selected(checked)
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .h(px(26.))
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            on_toggle(this);
-            cx.notify();
-        }))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(15.))
-                .h(px(15.))
-                .rounded(px(3.))
-                .bg(if checked { p.accent } else { p.bg_canvas })
-                .border_1()
-                .border_color(if checked { p.accent } else { p.border_strong })
-                .child(if checked {
-                    icon("check", 10.0, p.text_inverse).into_any_element()
-                } else {
-                    div().into_any_element()
-                }),
-        )
-        .child(
-            div()
-                .text_size(px(13.))
-                .text_color(p.text_primary)
-                .child(SharedString::from(label)),
-        )
-        .into_any_element()
-}
-
 // ---------------------------------------------------------------------------
 // Page rendering
 // ---------------------------------------------------------------------------
@@ -1550,30 +1165,30 @@ impl GuiApp {
         let tabs = tab_strip(
             &p,
             vec![
-                TabStripItem {
-                    id: "connections-tab-configs".to_string(),
-                    label: t("connections_ui.tab_profiles"),
-                    active: page_tab == UiPageTab::Configs,
-                    on_click: Box::new(|this, _window, cx| {
+                TabStripItem::new(
+                    "connections-tab-configs",
+                    t("connections_ui.tab_profiles"),
+                    page_tab == UiPageTab::Configs,
+                    |this, _window, cx| {
                         this.connections_ui.page_tab = UiPageTab::Configs;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
                         this.connections_ui.sync_inputs = true;
                         cx.notify();
-                    }),
-                },
-                TabStripItem {
-                    id: "connections-tab-advanced".to_string(),
-                    label: t("connections_ui.tab_advanced"),
-                    active: page_tab == UiPageTab::Advanced,
-                    on_click: Box::new(|this, _window, cx| {
+                    },
+                ),
+                TabStripItem::new(
+                    "connections-tab-advanced",
+                    t("connections_ui.tab_advanced"),
+                    page_tab == UiPageTab::Advanced,
+                    |this, _window, cx| {
                         this.connections_ui.page_tab = UiPageTab::Advanced;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
                         this.connections_ui.sync_inputs = true;
                         cx.notify();
-                    }),
-                },
+                    },
+                ),
             ],
             cx,
         );
@@ -1609,65 +1224,45 @@ impl GuiApp {
             .into_any_element()
     }
 
+    /// Returns overlay layers in back-to-front paint order. A dropdown is a
+    /// sibling layer on top of the modal/picker/menu underneath instead of
+    /// replacing it, so opening a select inside a dialog keeps the dialog
+    /// visible (`docs/12-ui-design.md` §3.1).
     pub(super) fn render_connections_ui_overlays(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         self.ui_inputs_prepare(window, cx);
         let p = Palette::from_theme(&self.theme);
         let (vw, vh) = self.viewport;
+        let mut layers: Vec<AnyElement> = Vec::new();
 
-        // Render the topmost overlay directly as a root child (like the other
-        // window overlays). Lower modal layers stay in state and reappear when
-        // the topmost one closes.
-        if self.connections_ui.dropdown.is_some() {
-            return Some(self.render_ui_dropdown_layer(&p, vw, vh, cx));
-        }
-        if self.connections_ui.new_menu_open {
-            return Some(self.render_ui_new_menu_layer(&p, vw, vh, cx));
-        }
-        if self.connections_ui.picker_open {
-            return Some(self.render_ui_picker_layer_real(&p, vw, vh, cx));
-        }
-        if let Some(confirm) = self.connections_ui.delete_profile.clone() {
-            return Some(self.render_ui_delete_profile_layer(&confirm, &p, vw, vh, cx));
-        }
-        if let Some(confirm) = self.connections_ui.delete_group.clone() {
-            return Some(self.render_ui_delete_group_layer(&confirm, &p, vw, vh, cx));
+        // Bottom-to-top: group modal (kept alive under a defaults modal), edit
+        // modal, delete confirmations, picker, new menu, then the dropdown
+        // panel above everything.
+        if let Some(group) = self.connections_ui.group_modal.clone() {
+            layers.push(self.render_ui_group_modal_layer(&group, &p, vw, vh, cx));
         }
         if let Some(modal) = self.connections_ui.modal.clone() {
-            return Some(self.render_ui_edit_modal_layer(&modal, &p, vw, vh, cx));
+            layers.push(self.render_ui_edit_modal_layer(&modal, &p, vw, vh, cx));
         }
-        if let Some(group) = self.connections_ui.group_modal.clone() {
-            return Some(self.render_ui_group_modal_layer(&group, &p, vw, vh, cx));
+        if let Some(confirm) = self.connections_ui.delete_group.clone() {
+            layers.push(self.render_ui_delete_group_layer(&confirm, &p, vw, vh, cx));
         }
-        None
-    }
-
-    fn overlay_backdrop(vw: f32, vh: f32, dim: bool) -> Div {
-        let bg = if dim {
-            Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.48,
-            }
-        } else {
-            Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            }
-        };
-        div()
-            .absolute()
-            .left(px(0.))
-            .top(px(0.))
-            .w(px(vw))
-            .h(px(vh))
-            .bg(bg)
+        if let Some(confirm) = self.connections_ui.delete_profile.clone() {
+            layers.push(self.render_ui_delete_profile_layer(&confirm, &p, vw, vh, cx));
+        }
+        if self.connections_ui.picker_open {
+            layers.push(self.render_ui_picker_layer_real(&p, vw, vh, cx));
+        }
+        if self.connections_ui.new_menu_open {
+            layers.push(self.render_ui_new_menu_layer(&p, vw, vh, cx));
+        }
+        if self.connections_ui.dropdown.is_some() {
+            layers.push(self.render_ui_dropdown_layer(&p, vw, vh, cx));
+        }
+        layers
     }
 
     fn render_ui_new_menu_layer(
@@ -1678,17 +1273,10 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let target = *self.connections_ui.new_button_bounds.borrow();
-        let panel = div()
+        let panel = elevated_panel(p, 6.0)
             .id("connections-new-menu")
             .w(px(176.))
             .p(px(4.))
-            .flex()
-            .flex_col()
-            .rounded(px(6.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -1761,7 +1349,7 @@ impl GuiApp {
             .into_any_element(),
         };
 
-        let backdrop = Self::overlay_backdrop(vw, vh, false)
+        let backdrop = overlay_backdrop(vw, vh, false)
             .id("connections-new-menu-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -1786,21 +1374,14 @@ impl GuiApp {
         let left = ((vw - width) / 2.).max(8.);
         let top = ((vh - 190.) / 2.).max(12.);
         let title = t_args("connections_ui.remove.title", &[("name", confirm.name.clone())]);
-        let card = div()
+        let card = elevated_panel(p, 10.0)
             .id("connection-delete-dialog")
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(width))
-            .flex()
-            .flex_col()
             .gap(px(14.))
             .p(px(22.))
-            .rounded(px(10.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -1840,7 +1421,7 @@ impl GuiApp {
                         |this, _, cx| this.ui_confirm_delete_profile(cx),
                     )),
             );
-        Self::overlay_backdrop(vw, vh, true)
+        overlay_backdrop(vw, vh, true)
             .id("connection-delete-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -1906,6 +1487,7 @@ impl GuiApp {
                     "group-delete-move",
                     t("connections_ui.remove.move_ungrouped"),
                     None,
+                    true,
                     cx,
                     |this, _, cx| {
                         this.ui_confirm_delete_group(true, cx);
@@ -1933,25 +1515,18 @@ impl GuiApp {
                     this.ui_confirm_delete_group(false, cx);
                 },
             ));
-        let card = div()
+        let card = elevated_panel(p, 10.0)
             .id("group-delete-dialog")
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(width))
-            .flex()
-            .flex_col()
             .gap(px(14.))
             .p(px(22.))
-            .rounded(px(10.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(body)
             .child(actions);
-        Self::overlay_backdrop(vw, vh, true)
+        overlay_backdrop(vw, vh, true)
             .id("group-delete-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -1973,7 +1548,7 @@ fn newline_label(value: UiNewline) -> String {
     t(value.label_key())
 }
 
-fn newline_options() -> Vec<DropOption> {
+fn newline_options() -> Vec<DropdownItem> {
     [
         UiNewline::Keep,
         UiNewline::Strip,
@@ -1984,24 +1559,17 @@ fn newline_options() -> Vec<DropOption> {
         UiNewline::ImplicitLf,
     ]
     .into_iter()
-    .map(|n| DropOption {
+    .map(|n| DropdownItem {
         label: t(n.label_key()),
-        desc: None,
+        description: None,
         selected: false,
         header: false,
     })
     .collect()
 }
 
-struct DropOption {
-    label: String,
-    desc: Option<String>,
-    selected: bool,
-    header: bool,
-}
-
 impl GuiApp {
-    fn dropdown_options(&self, kind: DropdownKind) -> Vec<DropOption> {
+    fn dropdown_options(&self, kind: DropdownKind) -> Vec<DropdownItem> {
         match kind {
             DropdownKind::ConnectionMode => {
                 let current = self
@@ -2012,9 +1580,9 @@ impl GuiApp {
                     .unwrap_or(UiConnMode::Direct);
                 [UiConnMode::Direct, UiConnMode::JumpHost]
                 .into_iter()
-                .map(|mode| DropOption {
+                .map(|mode| DropdownItem {
                     label: t(mode.label_key()),
-                    desc: if mode.desc_key().is_empty() {
+                    description: if mode.desc_key().is_empty() {
                         None
                     } else {
                         Some(t(mode.desc_key()))
@@ -2035,9 +1603,9 @@ impl GuiApp {
                 values.push(UiSessionEnd::Close);
                 values
                     .into_iter()
-                    .map(|v| DropOption {
+                    .map(|v| DropdownItem {
                         label: t(v.label_key()),
-                        desc: None,
+                        description: None,
                         selected: v == current,
                         header: false,
                     })
@@ -2057,9 +1625,9 @@ impl GuiApp {
                     UiInputMode::Hex,
                 ]
                 .into_iter()
-                .map(|mode| DropOption {
+                .map(|mode| DropdownItem {
                     label: t(mode.label_key()),
-                    desc: Some(t(mode.desc_key())),
+                    description: Some(t(mode.desc_key())),
                     selected: mode == current,
                     header: false,
                 })
@@ -2074,9 +1642,9 @@ impl GuiApp {
                     .unwrap_or(UiOutputMode::Normal);
                 [UiOutputMode::Normal, UiOutputMode::Hex]
                     .into_iter()
-                    .map(|mode| DropOption {
+                    .map(|mode| DropdownItem {
                         label: t(mode.label_key()),
-                        desc: Some(t(mode.desc_key())),
+                        description: Some(t(mode.desc_key())),
                         selected: mode == current,
                         header: false,
                     })
@@ -2123,9 +1691,9 @@ impl GuiApp {
                     .unwrap_or(UiParity::None);
                 [UiParity::None, UiParity::Even, UiParity::Odd]
                     .into_iter()
-                    .map(|v| DropOption {
+                    .map(|v| DropdownItem {
                         label: t(v.label_key()),
-                        desc: None,
+                        description: None,
                         selected: v == current,
                         header: false,
                     })
@@ -2145,9 +1713,9 @@ impl GuiApp {
                     UiBackspace::Delete,
                 ]
                 .into_iter()
-                .map(|v| DropOption {
+                .map(|v| DropdownItem {
                     label: t(v.label_key()),
-                    desc: None,
+                    description: None,
                     selected: v == current,
                     header: false,
                 })
@@ -2160,16 +1728,16 @@ impl GuiApp {
                     .as_ref()
                     .map(|m| m.group.clone())
                     .unwrap_or_default();
-                let mut options = vec![DropOption {
+                let mut options = vec![DropdownItem {
                     label: t("connections.group_ungrouped"),
-                    desc: None,
+                    description: None,
                     selected: current.is_empty(),
                     header: false,
                 }];
                 for group in self.ui_groups_map().values() {
-                    options.push(DropOption {
+                    options.push(DropdownItem {
                         label: group.name.clone(),
-                        desc: None,
+                        description: None,
                         selected: current == group.id,
                         header: false,
                     });
@@ -2181,9 +1749,9 @@ impl GuiApp {
                 let current = modal.map(|g| g.parent.clone()).unwrap_or_default();
                 let editing = modal.and_then(|g| g.editing_id.clone()).unwrap_or_default();
                 let groups = self.ui_groups_map();
-                let mut options = vec![DropOption {
+                let mut options = vec![DropdownItem {
                     label: t("connections.group_ungrouped"),
-                    desc: None,
+                    description: None,
                     selected: current.is_empty(),
                     header: false,
                 }];
@@ -2191,9 +1759,9 @@ impl GuiApp {
                     if self.ui_group_has_cycle(&groups, &editing, &group.id) {
                         continue;
                     }
-                    options.push(DropOption {
+                    options.push(DropdownItem {
                         label: group.name.clone(),
-                        desc: None,
+                        description: None,
                         selected: current == group.id,
                         header: false,
                     });
@@ -2213,9 +1781,9 @@ impl GuiApp {
                     .as_ref()
                     .map(|m| m.profile_id.clone())
                     .unwrap_or_default();
-                let mut options = vec![DropOption {
+                let mut options = vec![DropdownItem {
                     label: t("connections_ui.ssh_options.select"),
-                    desc: None,
+                    description: None,
                     selected: current.is_empty(),
                     header: false,
                 }];
@@ -2229,9 +1797,9 @@ impl GuiApp {
                     if meta.connection_type.as_deref() != Some("ssh") {
                         continue;
                     }
-                    options.push(DropOption {
+                    options.push(DropdownItem {
                         label: summary.name.clone(),
-                        desc: Some(summary.id.clone()),
+                        description: Some(summary.id.clone()),
                         selected: current == summary.id,
                         header: false,
                     });
@@ -2246,30 +1814,30 @@ impl GuiApp {
                     .clone()
                     .or_else(|| self.resolve_default_profile())
                     .unwrap_or_default();
-                let mut options = vec![DropOption {
+                let mut options = vec![DropdownItem {
                     label: t("connections_ui.custom_configs"),
-                    desc: None,
+                    description: None,
                     selected: false,
                     header: true,
                 }];
                 for summary in self.profile_summaries.iter().filter(|s| !s.auto) {
-                    options.push(DropOption {
+                    options.push(DropdownItem {
                         label: summary.name.clone(),
-                        desc: None,
+                        description: None,
                         selected: summary.id == current,
                         header: false,
                     });
                 }
-                options.push(DropOption {
+                options.push(DropdownItem {
                     label: t("connections_ui.builtin_configs"),
-                    desc: None,
+                    description: None,
                     selected: false,
                     header: true,
                 });
                 for summary in self.profile_summaries.iter().filter(|s| s.auto) {
-                    options.push(DropOption {
+                    options.push(DropdownItem {
                         label: summary.name.clone(),
-                        desc: None,
+                        description: None,
                         selected: summary.id == current,
                         header: false,
                     });
@@ -2283,9 +1851,9 @@ impl GuiApp {
                     .unwrap_or_else(|| "wt".to_string());
                 [("wt", "connections_ui.ident_wt"), ("cygwin", "connections_ui.ident_cygwin")]
                     .into_iter()
-                    .map(|(value, key)| DropOption {
+                    .map(|(value, key)| DropdownItem {
                         label: t(key),
-                        desc: None,
+                        description: None,
                         selected: current == value,
                         header: false,
                     })
@@ -2298,9 +1866,9 @@ impl GuiApp {
                     .unwrap_or_else(|| "ssh".to_string());
                 [("ssh", "connections.badge.ssh"), ("telnet", "connections.badge.telnet"), ("serial", "connections.badge.serial")]
                     .into_iter()
-                    .map(|(value, key)| DropOption {
+                    .map(|(value, key)| DropdownItem {
                         label: t(key),
-                        desc: None,
+                        description: None,
                         selected: current == value,
                         header: false,
                     })
@@ -2315,12 +1883,12 @@ impl GuiApp {
                     .unwrap_or_else(|| "auto".to_string());
                 [("auto", "connections_ui.wsl.shell_auto"), ("bash", "connections.badge.ssh"), ("zsh", "connections.badge.ssh"), ("fish", "connections.badge.ssh")]
                     .into_iter()
-                    .map(|(value, _key)| DropOption {
+                    .map(|(value, _key)| DropdownItem {
                         label: match value {
                             "auto" => t("connections_ui.wsl.shell_auto"),
                             other => other.to_string(),
                         },
-                        desc: None,
+                        description: None,
                         selected: current == value,
                         header: false,
                     })
@@ -2333,21 +1901,21 @@ impl GuiApp {
                     .as_ref()
                     .and_then(|m| m.scripts.get(idx));
                 vec![
-                    DropOption {
+                    DropdownItem {
                         label: t("connections_ui.scripts.exact"),
-                        desc: None,
+                        description: None,
                         selected: script.is_some_and(|s| !s.is_regex),
                         header: false,
                     },
-                    DropOption {
+                    DropdownItem {
                         label: t("connections_ui.scripts.regex"),
-                        desc: None,
+                        description: None,
                         selected: script.is_some_and(|s| s.is_regex),
                         header: false,
                     },
-                    DropOption {
+                    DropdownItem {
                         label: t("connections_ui.scripts.optional"),
-                        desc: None,
+                        description: None,
                         selected: script.is_some_and(|s| s.optional),
                         header: false,
                     },
@@ -2380,100 +1948,19 @@ impl GuiApp {
             .unwrap_or(180.)
             .clamp(min_width, 320.);
 
-        let rows: Vec<AnyElement> = options
-            .into_iter()
-            .enumerate()
-            .map(|(idx, option)| {
-                if option.header {
-                    return div()
-                        .px(px(10.))
-                        .pt(px(8.))
-                        .pb(px(4.))
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(option.label))
-                        .into_any_element();
-                }
-                let label = option.label.clone();
-                let mut row = div()
-                    .id(SharedString::from(format!("ui-dropdown-row-{idx}")))
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .aria_selected(option.selected)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .w_full()
-                    .min_h(px(if option.desc.is_some() { 44. } else { 32. }))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.ui_dropdown_select(kind, idx, &label.clone(), cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(14.))
-                            .flex_shrink_0()
-                            .child(if option.selected {
-                                icon("check", 12.0, p.accent).into_any_element()
-                            } else {
-                                div().into_any_element()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(if option.selected {
-                                        p.text_primary
-                                    } else {
-                                        p.text_secondary
-                                    })
-                                    .child(SharedString::from(option.label)),
-                            ),
-                    );
-                if let Some(desc) = option.desc {
-                    row = row.child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(desc)),
-                    );
-                }
-                row.into_any_element()
-            })
-            .collect();
-
-        let panel = div()
-            .id("connections-ui-dropdown")
-            .w(px(width))
-            .max_h(px(300.))
-            .overflow_y_scroll()
-            .p(px(4.))
-            .flex()
-            .flex_col()
-            .rounded(px(6.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(rows)
-            .into_any_element();
+        let panel = dropdown_panel(
+            p,
+            "connections-ui-dropdown",
+            "ui-dropdown-row",
+            width,
+            300.0,
+            options,
+            None,
+            cx,
+            move |this, idx, label, _window, cx| {
+                this.ui_dropdown_select(kind, idx, label, cx);
+            },
+        );
 
         let menu = match anchor {
             Some(target) => deferred(
@@ -2496,7 +1983,7 @@ impl GuiApp {
             .into_any_element(),
         };
 
-        Self::overlay_backdrop(vw, vh, false)
+        overlay_backdrop(vw, vh, false)
             .id("connections-ui-dropdown-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -2520,175 +2007,79 @@ fn modal_field(p: &Palette, label: impl Into<String>, control: impl IntoElement)
         .flex_col()
         .gap(px(4.))
         .w_full()
-        .child(label_div(label, p))
+        .child(field_label(label, p))
         .child(control)
 }
 
-fn compact_select_control(
-    p: &Palette,
-    value: String,
-    width: f32,
-    kind: DropdownKind,
-    anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
-    cx: &mut Context<GuiApp>,
-) -> AnyElement {
-    let trigger = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .w(px(width))
-        .h(px(32.))
-        .px(px(10.))
-        .rounded(px(4.))
-        .bg(p.bg_active)
-        .border_1()
-        .border_color(p.border_subtle)
-        .text_size(px(13.))
-        .text_color(p.text_primary)
-        .child(
-            div()
-                .min_w(px(0.))
-                .truncate()
-                .child(SharedString::from(value)),
-        )
-        .child(icon("chevron-down", 12.0, p.text_secondary));
-    clickable_anchored(
-        p,
-        trigger.into_any_element(),
-        width,
-        kind,
-        anchors,
-        cx,
-    )
-}
-
-fn clickable_anchored(
-    _p: &Palette,
-    trigger: AnyElement,
-    width: f32,
-    kind: DropdownKind,
-    anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
-    cx: &mut Context<GuiApp>,
-) -> AnyElement {
-    div()
-        .id(SharedString::from(format!("ui-select-{:?}", kind)))
-        .role(Role::Button)
-        .w(px(width))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            this.connections_ui.dropdown = if this.connections_ui.dropdown == Some(kind) {
-                None
-            } else {
-                Some(kind)
-            };
-            cx.notify();
-        }))
-        .child(anchor_wrap(
-            trigger,
-            Some(width),
-            anchors,
-            kind,
-        ))
-        .into_any_element()
-}
-
-fn anchored_select_control(
-    p: &Palette,
-    value: String,
-    width: f32,
-    height: f32,
-    kind: DropdownKind,
-    anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
-    cx: &mut Context<GuiApp>,
-) -> AnyElement {
-    let trigger = select_box(p, &value, width, height).into_any_element();
-    clickable_anchored(p, trigger, width, kind, anchors, cx)
-}
-
-fn anchored_input_control(
-    p: &Palette,
-    value: &str,
-    placeholder: &str,
-    width: f32,
-    kind: DropdownKind,
-    anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
-    cx: &mut Context<GuiApp>,
-) -> AnyElement {
-    let trigger = static_input(p, value, placeholder, false).into_any_element();
-    clickable_anchored(p, trigger, width, kind, anchors, cx)
-}
-
 impl GuiApp {
+    /// Shared anchored select trigger bound to the connections-UI dropdown
+    /// state (`DropdownKind`). Renders the trigger with bounds capture so the
+    /// dropdown layer can attach below it.
+    fn ui_select_control(
+        &self,
+        p: &Palette,
+        id: impl Into<SharedString>,
+        label: impl Into<String>,
+        width: f32,
+        kind: DropdownKind,
+        muted: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.connections_ui.dropdown == Some(kind);
+        let anchors = self.connections_ui.anchors.clone();
+        anchored_select(
+            p,
+            id,
+            label,
+            Some(width),
+            open,
+            false,
+            muted,
+            kind,
+            anchors,
+            cx,
+            move |this, cx| {
+                this.connections_ui.new_menu_open = false;
+                this.connections_ui.dropdown = if this.connections_ui.dropdown == Some(kind) {
+                    None
+                } else {
+                    Some(kind)
+                };
+                cx.notify();
+            },
+        )
+    }
+
     fn ui_modal_tabs(
         &mut self,
         modal: &UiModal,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tabs = tabs_for_kind(modal.kind);
         let active = modal.current_tab();
-        let mut strip = div()
-            .id("connection-tabs")
-            .flex()
-            .items_center()
-            .gap(px(20.))
-            .w_full()
-            .h(px(38.))
-            .border_b_1()
-            .border_color(p.border_subtle)
+        let items = tabs_for_kind(modal.kind)
+            .iter()
+            .map(|tab| {
+                let tab = *tab;
+                TabStripItem::new(
+                    format!("connection-tab-{}", tab.id()),
+                    t(tab.label_key()),
+                    tab == active,
+                    move |this, _window, cx| {
+                        if let Some(modal) = this.connections_ui.modal.as_mut() {
+                            modal.active_tab = tab;
+                        }
+                        this.connections_ui.dropdown = None;
+                        this.connections_ui.sync_inputs = true;
+                        cx.notify();
+                    },
+                )
+            })
+            .collect();
+        div()
             .mb(px(14.))
-            .flex_shrink_0();
-        for tab in tabs {
-            let is_active = *tab == active;
-            let label = t(tab.label_key());
-            let button = div()
-                .id(SharedString::from(format!("connection-tab-{}", tab.id())))
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_selected(is_active)
-                .relative()
-                .flex()
-                .items_center()
-                .h(px(36.))
-                .px(px(2.))
-                .cursor_pointer()
-                .text_size(px(14.))
-                .line_height(px(20.))
-                .font_weight(if is_active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if is_active {
-                    p.text_primary
-                } else {
-                    p.text_secondary
-                })
-                .hover(|s| s.text_color(p.text_primary))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    if let Some(modal) = this.connections_ui.modal.as_mut() {
-                        modal.active_tab = *tab;
-                    }
-                    this.connections_ui.dropdown = None;
-                    this.connections_ui.sync_inputs = true;
-                    cx.notify();
-                }))
-                .child(SharedString::from(label))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .bottom(px(0.))
-                        .h(px(2.))
-                        .rounded(px(1.))
-                        .bg(if is_active { p.accent } else { p.bg_elevated }),
-                );
-            strip = strip.child(button);
-        }
-        strip.into_any_element()
+            .child(tab_strip(p, items, cx))
+            .into_any_element()
     }
 
     fn ui_modal_left_column(
@@ -2698,8 +2089,6 @@ impl GuiApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let anchors = self.connections_ui.anchors.clone();
-
         let name_field = modal_field(
             p,
             t("connections_ui.modal.name"),
@@ -2711,13 +2100,19 @@ impl GuiApp {
             .get(&modal.group)
             .map(|g| g.name.clone())
             .unwrap_or_default();
-        let group_control = anchored_input_control(
+        let group_empty = group_display.is_empty();
+        let group_label = if group_empty {
+            t("connections.group_ungrouped")
+        } else {
+            group_display
+        };
+        let group_control = self.ui_select_control(
             p,
-            &group_display,
-            &t("connections.group_ungrouped"),
-            250.,
+            "ui-select-ProfileGroup",
+            group_label,
+            MODAL_LEFT_W,
             DropdownKind::ProfileGroup,
-            anchors.clone(),
+            group_empty,
             cx,
         );
         let group_field = modal_field(p, t("connections_ui.modal.group"), group_control);
@@ -2741,7 +2136,7 @@ impl GuiApp {
             .items_center()
             .gap(px(8.))
             .w_full()
-            .child(label_div(t("connections_ui.modal.color"), p))
+            .child(field_label(t("connections_ui.modal.color"), p))
             .child(div().flex_1())
             .child(
                 div()
@@ -2788,12 +2183,12 @@ impl GuiApp {
                             ))),
                     ),
             )
-            .child(toggle_switch_ui(
+            .child(toggle_switch(
+                "ui-modal-disable-dynamic",
                 p,
-                "ui-modal-disable-dynamic".into(),
                 modal.disable_dynamic_title,
                 cx,
-                |this| {
+                |this, _cx| {
                     if let Some(modal) = this.connections_ui.modal.as_mut() {
                         modal.disable_dynamic_title = !modal.disable_dynamic_title;
                     }
@@ -2805,13 +2200,14 @@ impl GuiApp {
         } else {
             None
         };
-        let session_select = anchored_select_control(
+        let session_label = t(modal.session_end.label_key());
+        let session_select = self.ui_select_control(
             p,
-            t(modal.session_end.label_key()),
+            "ui-select-SessionEnd",
+            session_label.clone(),
             78.,
-            34.,
             DropdownKind::SessionEnd,
-            anchors.clone(),
+            false,
             cx,
         );
         let mut session_row = div()
@@ -2867,13 +2263,13 @@ impl GuiApp {
                                 .child(SharedString::from(desc)),
                         ),
                 )
-                .child(anchored_select_control(
+                .child(self.ui_select_control(
                     p,
-                    t(modal.session_end.label_key()),
+                    "ui-select-SessionEnd",
+                    session_label,
                     78.,
-                    34.,
                     DropdownKind::SessionEnd,
-                    anchors.clone(),
+                    false,
                     cx,
                 ));
         }
@@ -2893,12 +2289,12 @@ impl GuiApp {
                         .text_color(p.text_primary)
                         .child(SharedString::from(t("connections_ui.modal.clear_terminal"))),
                 )
-                .child(toggle_switch_ui(
+                .child(toggle_switch(
+                    "ui-modal-clear-terminal",
                     p,
-                    "ui-modal-clear-terminal".into(),
                     modal.clear_terminal,
                     cx,
-                    |this| {
+                    |this, _cx| {
                         if let Some(modal) = this.connections_ui.modal.as_mut() {
                             modal.clear_terminal = !modal.clear_terminal;
                         }
@@ -3025,35 +2421,30 @@ impl GuiApp {
                 "connection-modal-save",
                 save_label,
                 None,
+                true,
                 cx,
                 |this, _window, cx| {
                     this.ui_save_modal(cx);
                 },
             ))
-            .child(danger_button(
+            .child(secondary_button(
                 p,
                 "connection-modal-cancel",
                 cancel_label,
+                None,
                 cx,
                 |this, _window, cx| {
                     this.ui_close_modal(cx);
                 },
             ));
 
-        let card = div()
+        let card = elevated_panel(p, 8.0)
             .id("connection-modal")
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(width))
             .h(px(height))
-            .flex()
-            .flex_col()
-            .rounded(px(8.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -3062,7 +2453,7 @@ impl GuiApp {
             .children(error_el)
             .child(footer);
 
-        Self::overlay_backdrop(vw, vh, true)
+        overlay_backdrop(vw, vh, true)
             .id("connection-modal-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -3088,7 +2479,6 @@ impl GuiApp {
         vh: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let anchors = self.connections_ui.anchors.clone();
         let width = MODAL_W.min((vw - 32.).max(340.));
         let height = (vh - 48.).clamp(420., 620.);
         let left = ((vw - width) / 2.).max(8.);
@@ -3125,13 +2515,19 @@ impl GuiApp {
             .get(&group.parent)
             .map(|g| g.name.clone())
             .unwrap_or_default();
-        let parent_control = anchored_input_control(
+        let parent_empty = parent_display.is_empty();
+        let parent_label = if parent_empty {
+            t("connections.group_ungrouped")
+        } else {
+            parent_display
+        };
+        let parent_control = self.ui_select_control(
             p,
-            &parent_display,
-            &t("connections.group_ungrouped"),
+            "ui-select-ParentGroup",
+            parent_label,
             MODAL_LEFT_W,
             DropdownKind::ParentGroup,
-            anchors.clone(),
+            parent_empty,
             cx,
         );
         let parent_field = modal_field(
@@ -3258,47 +2654,43 @@ impl GuiApp {
                             .text_color(p.text_primary)
                             .child(SharedString::from(label)),
                     )
-                    .child(tip(
-                        div()
-                            .id(SharedString::from(format!(
-                                "ui-group-default-restore-{}",
-                                kind.id()
-                            )))
-                            .role(Role::Button)
-                            .aria_label(t("connections_ui.restore_defaults"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded(px(4.))
-                            .opacity(0.)
-                            .group_hover(group_name, |s| s.opacity(1.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_active))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                cx.stop_propagation();
-                                let (gid, is_new) = this
-                                    .connections_ui
-                                    .group_modal
-                                    .as_ref()
-                                    .map(|g| (g.editing_id.clone().unwrap_or_default(), g.is_new))
-                                    .unwrap_or_default();
-                                if is_new || gid.trim().is_empty() {
-                                    return;
-                                }
-                                this.ui_patch_global(
-                                    cx,
-                                    vec![FieldPatch::remove(format!(
-                                        "profiles.groups.{gid}.defaults.{}",
-                                        kind.id()
-                                    ))],
-                                    true,
-                                );
-                            }))
-                            .child(icon("trash", 13.0, p.text_secondary)),
-                        t("connections_ui.restore_defaults"),
+                    .child(icon_button(
                         p,
+                        SharedString::from(format!(
+                            "ui-group-default-restore-{}",
+                            kind.id()
+                        )),
+                        "trash",
+                        IconButtonOptions {
+                            width: 24.0,
+                            height: 24.0,
+                            icon_size: 13.0,
+                            tooltip: Some(t("connections_ui.restore_defaults")),
+                            aria_label: Some(t("connections_ui.restore_defaults")),
+                            group_hover: Some(group_name),
+                            ..Default::default()
+                        },
+                        cx,
+                        move |this, _window, cx| {
+                            cx.stop_propagation();
+                            let (gid, is_new) = this
+                                .connections_ui
+                                .group_modal
+                                .as_ref()
+                                .map(|g| (g.editing_id.clone().unwrap_or_default(), g.is_new))
+                                .unwrap_or_default();
+                            if is_new || gid.trim().is_empty() {
+                                return;
+                            }
+                            this.ui_patch_global(
+                                cx,
+                                vec![FieldPatch::remove(format!(
+                                    "profiles.groups.{gid}.defaults.{}",
+                                    kind.id()
+                                ))],
+                                true,
+                            );
+                        },
                     ))
                     .into_any_element(),
             );
@@ -3375,36 +2767,31 @@ impl GuiApp {
                 "group-modal-save",
                 t("connections_ui.group.save"),
                 None,
+                true,
                 cx,
                 |this, _window, cx| {
                     this.ui_collect_inputs_into_modal(cx);
                     this.ui_save_group_modal(cx);
                 },
             ))
-            .child(danger_button(
+            .child(secondary_button(
                 p,
                 "group-modal-cancel",
                 t("connections_ui.group.cancel"),
+                None,
                 cx,
                 |this, _window, cx| {
                     this.ui_cancel_group_modal(cx);
                 },
             ));
 
-        let card = div()
+        let card = elevated_panel(p, 8.0)
             .id("group-edit-modal")
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(width))
             .h(px(height))
-            .flex()
-            .flex_col()
-            .rounded(px(8.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -3412,7 +2799,7 @@ impl GuiApp {
             .child(body)
             .child(footer);
 
-        Self::overlay_backdrop(vw, vh, true)
+        overlay_backdrop(vw, vh, true)
             .id("group-modal-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -4855,33 +4242,15 @@ impl GuiApp {
         height: f32,
         mono: bool,
     ) -> AnyElement {
-        let Some(entity) = self.ui_input(key) else {
-            return static_input(p, "", "", mono).into_any_element();
-        };
-        let mut box_el = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(height))
-            .px(px(10.))
-            .rounded(px(4.))
-            .bg(p.bg_canvas)
-            .border_1()
-            .border_color(p.border_default)
-            .overflow_hidden()
-            .text_size(px(13.))
-            .text_color(p.text_primary)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .child(input_widget(&entity)),
-            );
-        if mono {
-            box_el = box_el.font_family(mono_font());
-        }
-        box_el.into_any_element()
+        input_box_styled(
+            p,
+            self.ui_input(key),
+            InputBoxStyle {
+                height,
+                mono,
+                ..Default::default()
+            },
+        )
     }
 
     fn ui_collect_inputs_into_modal(&mut self, cx: &Context<Self>) {
@@ -6178,19 +5547,21 @@ impl GuiApp {
                     .map(|s| s.name.clone())
             })
             .unwrap_or_else(|| t("connections_ui.default_profile_unset"));
-        let default_trigger = select_box(p, &default_name, 195., 36.);
-        let default_anchor = anchor_wrap(
-            default_trigger.into_any_element(),
-            Some(195.),
-            self.connections_ui.anchors.clone(),
+        let default_select = self.ui_select_control(
+            p,
+            "connections-default-profile",
+            default_name,
+            195.,
             DropdownKind::DefaultProfile,
+            false,
+            cx,
         );
         let default_row = div()
             .flex()
             .items_center()
             .gap(px(20.))
             .w_full()
-            .h(px(36.))
+            .h(px(34.))
             .mb(px(12.))
             .child(
                 div()
@@ -6201,81 +5572,38 @@ impl GuiApp {
                     .text_color(p.text_primary)
                     .child(SharedString::from(t("connections_ui.default_profile"))),
             )
-            .child(
-                div()
-                    .id("connections-default-profile")
-                    .w(px(195.))
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.connections_ui.new_menu_open = false;
-                        this.connections_ui.dropdown =
-                            if this.connections_ui.dropdown == Some(DropdownKind::DefaultProfile) {
-                                None
-                            } else {
-                                Some(DropdownKind::DefaultProfile)
-                            };
-                        cx.notify();
-                    }))
-                    .child(default_anchor),
-            );
+            .child(default_select);
 
         let filter_entity = self.ui_input("page.filter");
         let search = div()
-            .id("connections-filter-box")
-            .flex()
-            .items_center()
-            .gap(px(8.))
             .flex_1()
             .min_w(px(0.))
-            .h(px(36.))
-            .px(px(10.))
-            .rounded(px(4.))
-            .bg(p.bg_canvas)
-            .border_1()
-            .border_color(p.border_default)
-            .child(icon("search", 15.0, p.text_secondary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .text_size(px(14.))
-                    .text_color(p.text_primary)
-                    .children(filter_entity.map(|e| input_widget(&e))),
-            );
+            .child(search_input_box_with_id(
+                p,
+                "connections-filter-box",
+                filter_entity,
+            ));
 
         let new_bounds = self.connections_ui.new_button_bounds.clone();
         let open_new_menu = self.connections_ui.new_menu_open;
-        let new_button = div()
-            .id("connections-new")
-            .role(Role::Button)
-            .aria_label(t("connections_ui.new"))
-            .aria_expanded(open_new_menu)
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .h(px(36.))
-            .px(px(12.))
-            .rounded(px(6.))
-            .bg(p.accent)
-            .cursor_pointer()
-            .hover(|s| s.opacity(0.92))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+        let new_button = button(
+            p,
+            "connections-new",
+            t("connections_ui.new"),
+            ButtonOptions {
+                variant: ButtonVariant::Primary,
+                icon: Some("plus"),
+                trailing_icon: Some("caret-down"),
+                expanded: Some(open_new_menu),
+                ..Default::default()
+            },
+            cx,
+            |this, _window, cx| {
                 this.connections_ui.dropdown = None;
                 this.connections_ui.new_menu_open = !this.connections_ui.new_menu_open;
                 cx.notify();
-            }))
-            .child(icon("plus", 13.0, p.text_inverse))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_inverse)
-                    .child(SharedString::from(t("connections_ui.new"))),
-            )
-            .child(icon("caret-down", 10.0, p.text_inverse));
+            },
+        );
         let new_wrap = div()
             .flex_shrink_0()
             .child(new_button)
@@ -6413,79 +5741,65 @@ impl GuiApp {
             .child(div().flex_1());
         if group.editable {
             let edit_id = group.id.clone();
-            row = row.child(tip(
-                div()
-                    .id(SharedString::from(format!("conn-edit-group-{}", group.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections.edit"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(28.))
-                    .h(px(28.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover("conn-group-hover", |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.ui_open_group_modal(Some(edit_id.clone()), cx);
-                    }))
-                    .child(icon("pencil", 14.0, p.text_secondary)),
-                t("connections.edit"),
+            row = row.child(icon_button(
                 p,
+                SharedString::from(format!("conn-edit-group-{}", group.id)),
+                "pencil",
+                IconButtonOptions {
+                    tooltip: Some(t("connections.edit")),
+                    aria_label: Some(t("connections.edit")),
+                    group_hover: Some("conn-group-hover"),
+                    ..Default::default()
+                },
+                cx,
+                move |this, _window, cx| {
+                    cx.stop_propagation();
+                    this.ui_open_group_modal(Some(edit_id.clone()), cx);
+                },
             ));
             let del_id = group.id.clone();
             let del_name = group_name.clone();
-            row = row.child(tip(
-                div()
-                    .id(SharedString::from(format!("conn-del-group-{}", group.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.delete"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(28.))
-                    .h(px(28.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover("conn-group-hover", |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        let groups = this.ui_groups_map();
-                        let mut target_ids: HashSet<String> = HashSet::new();
-                        target_ids.insert(del_id.clone());
-                        loop {
-                            let before = target_ids.len();
-                            for g in groups.values() {
-                                if target_ids.contains(g.parent.trim()) {
-                                    target_ids.insert(g.id.clone());
-                                }
-                            }
-                            if target_ids.len() == before {
-                                break;
+            row = row.child(icon_button(
+                p,
+                SharedString::from(format!("conn-del-group-{}", group.id)),
+                "trash",
+                IconButtonOptions {
+                    tooltip: Some(t("connections_ui.delete")),
+                    aria_label: Some(t("connections_ui.delete")),
+                    group_hover: Some("conn-group-hover"),
+                    ..Default::default()
+                },
+                cx,
+                move |this, _window, cx| {
+                    cx.stop_propagation();
+                    let groups = this.ui_groups_map();
+                    let mut target_ids: HashSet<String> = HashSet::new();
+                    target_ids.insert(del_id.clone());
+                    loop {
+                        let before = target_ids.len();
+                        for g in groups.values() {
+                            if target_ids.contains(g.parent.trim()) {
+                                target_ids.insert(g.id.clone());
                             }
                         }
-                        let profile_ids: Vec<String> = this
-                            .ui_build_group_renders()
-                            .into_iter()
-                            .filter(|g| target_ids.contains(&g.id))
-                            .flat_map(|g| g.profiles.into_iter().map(|p| p.id))
-                            .collect();
-                        this.connections_ui.delete_group = Some(UiDeleteGroup {
-                            id: del_id.clone(),
-                            name: del_name.clone(),
-                            has_profiles: !profile_ids.is_empty(),
-                            profile_ids,
-                        });
-                        cx.notify();
-                    }))
-                    .child(icon("trash", 14.0, p.text_secondary)),
-                t("connections_ui.delete"),
-                p,
+                        if target_ids.len() == before {
+                            break;
+                        }
+                    }
+                    let profile_ids: Vec<String> = this
+                        .ui_build_group_renders()
+                        .into_iter()
+                        .filter(|g| target_ids.contains(&g.id))
+                        .flat_map(|g| g.profiles.into_iter().map(|p| p.id))
+                        .collect();
+                    this.connections_ui.delete_group = Some(UiDeleteGroup {
+                        id: del_id.clone(),
+                        name: del_name.clone(),
+                        has_profiles: !profile_ids.is_empty(),
+                        profile_ids,
+                    });
+                    cx.notify();
+                },
             ));
         }
         row.into_any_element()
@@ -6558,52 +5872,42 @@ impl GuiApp {
             );
         let mut actions = div().flex().items_center().gap(px(2.)).flex_shrink_0();
         let play_id = id.clone();
-        actions = actions.child(tip(
-            div()
-                .id(SharedString::from(format!("conn-play-{}", profile.id)))
-                .role(Role::Button)
-                .aria_label(t("connections_ui.launch"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(28.))
-                .h(px(28.))
-                .rounded(px(4.))
-                .opacity(0.)
-                .group_hover("conn-row", |s| s.opacity(1.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_active))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    this.open_session_for_profile(&play_id.clone(), cx);
-                }))
-                .child(icon("play", 13.0, p.text_secondary)),
-            t("connections_ui.launch"),
+        let launch_label = t("connections_ui.launch");
+        actions = actions.child(icon_button(
             p,
+            SharedString::from(format!("conn-play-{}", profile.id)),
+            "play",
+            IconButtonOptions {
+                icon_size: 13.0,
+                tooltip: Some(launch_label.clone()),
+                aria_label: Some(launch_label),
+                group_hover: Some("conn-row"),
+                ..Default::default()
+            },
+            cx,
+            move |this, _window, cx| {
+                cx.stop_propagation();
+                this.open_session_for_profile(&play_id.clone(), cx);
+            },
         ));
         let dup_id = id.clone();
-        actions = actions.child(tip(
-            div()
-                .id(SharedString::from(format!("conn-dup-{}", profile.id)))
-                .role(Role::Button)
-                .aria_label(t("connections_ui.duplicate"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(28.))
-                .h(px(28.))
-                .rounded(px(4.))
-                .opacity(0.)
-                .group_hover("conn-row", |s| s.opacity(1.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_active))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    this.ui_open_duplicate_profile(&dup_id.clone(), cx);
-                }))
-                .child(icon("copy", 13.0, p.text_secondary)),
-            t("connections_ui.duplicate"),
+        let dup_label = t("connections_ui.duplicate");
+        actions = actions.child(icon_button(
             p,
+            SharedString::from(format!("conn-dup-{}", profile.id)),
+            "copy",
+            IconButtonOptions {
+                icon_size: 13.0,
+                tooltip: Some(dup_label.clone()),
+                aria_label: Some(dup_label),
+                group_hover: Some("conn-row"),
+                ..Default::default()
+            },
+            cx,
+            move |this, _window, cx| {
+                cx.stop_propagation();
+                this.ui_open_duplicate_profile(&dup_id.clone(), cx);
+            },
         ));
         let eye_id = id.clone();
         let eye_label = if profile.hidden {
@@ -6611,60 +5915,42 @@ impl GuiApp {
         } else {
             t("connections_ui.hide")
         };
-        actions = actions.child(tip(
-            div()
-                .id(SharedString::from(format!("conn-eye-{}", profile.id)))
-                .role(Role::Button)
-                .aria_label(eye_label.clone())
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(28.))
-                .h(px(28.))
-                .rounded(px(4.))
-                .opacity(0.)
-                .group_hover("conn-row", |s| s.opacity(1.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_active))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    this.ui_toggle_blacklist(&eye_id.clone(), cx);
-                }))
-                .child(icon(
-                    if profile.hidden { "eye" } else { "eye-slash" },
-                    14.0,
-                    p.text_secondary,
-                )),
-            eye_label,
+        actions = actions.child(icon_button(
             p,
+            SharedString::from(format!("conn-eye-{}", profile.id)),
+            if profile.hidden { "eye" } else { "eye-slash" },
+            IconButtonOptions {
+                tooltip: Some(eye_label.clone()),
+                aria_label: Some(eye_label),
+                group_hover: Some("conn-row"),
+                ..Default::default()
+            },
+            cx,
+            move |this, _window, cx| {
+                cx.stop_propagation();
+                this.ui_toggle_blacklist(&eye_id.clone(), cx);
+            },
         ));
         if !profile.read_only {
             let del_id = id.clone();
             let del_name = name.clone();
-            actions = actions.child(tip(
-                div()
-                    .id(SharedString::from(format!("conn-del-{}", profile.id)))
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.delete"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(28.))
-                    .h(px(28.))
-                    .rounded(px(4.))
-                    .opacity(0.)
-                    .group_hover("conn-row", |s| s.opacity(1.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_active))
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _window, cx| {
-                            cx.stop_propagation();
-                            this.ui_ask_delete_profile(&del_id.clone(), del_name.clone(), cx);
-                        },
-                    ))
-                    .child(icon("trash", 13.0, p.text_secondary)),
-                t("connections_ui.delete"),
+            let del_label = t("connections_ui.delete");
+            actions = actions.child(icon_button(
                 p,
+                SharedString::from(format!("conn-del-{}", profile.id)),
+                "trash",
+                IconButtonOptions {
+                    icon_size: 13.0,
+                    tooltip: Some(del_label.clone()),
+                    aria_label: Some(del_label),
+                    group_hover: Some("conn-row"),
+                    ..Default::default()
+                },
+                cx,
+                move |this, _window, cx| {
+                    cx.stop_propagation();
+                    this.ui_ask_delete_profile(&del_id.clone(), del_name.clone(), cx);
+                },
             ));
         }
         row = row.child(actions);
@@ -6676,16 +5962,16 @@ impl GuiApp {
             };
             row = row.child(icon("alert", 14.0, color));
         }
-        if let Some(badge) = profile.badge {
-            row = row.child(match badge {
+        if let Some(profile_badge) = profile.badge {
+            row = row.child(match profile_badge {
                 UiBadge::Ssh => {
-                    badge_element(t("connections_ui.badge_ssh"), p.bg_active, p.text_primary)
+                    badge(t("connections_ui.badge_ssh"), p.bg_active, p.text_primary)
                 }
                 UiBadge::Serial => {
-                    badge_element(t("connections_ui.badge_serial"), p.success, p.text_inverse)
+                    badge(t("connections_ui.badge_serial"), p.success, p.text_inverse)
                 }
                 UiBadge::Telnet => {
-                    badge_element(t("connections_ui.badge_telnet"), p.info, p.text_inverse)
+                    badge(t("connections_ui.badge_telnet"), p.info, p.text_inverse)
                 }
             });
         }
@@ -6695,63 +5981,53 @@ impl GuiApp {
     fn render_ui_advanced_tab_real(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let global = self.ui_global_profiles_ui();
         let recent_input = self.ui_text_input(p, "advanced.show_recent", 36., false);
-        let row_recent = form_row(
-            p,
-            t("connections_ui.advanced_recent"),
-            Some(t("connections_ui.advanced_recent_desc")),
-            MODAL_CONTROL_W,
-            div().w(px(MODAL_CONTROL_W)).child(recent_input).into_any_element(),
-        );
+        let row_recent = FormRow::new(t("connections_ui.advanced_recent"))
+            .description(t("connections_ui.advanced_recent_desc"))
+            .width(MODAL_CONTROL_W)
+            .control(div().w(px(MODAL_CONTROL_W)).child(recent_input))
+            .render(p);
 
         let show_builtin = global.show_builtin;
-        let row_builtin = form_row(
+        let builtin_toggle = toggle_switch(
+            "ui-advanced-builtin",
             p,
-            t("connections_ui.advanced_builtin"),
-            Some(t("connections_ui.advanced_builtin_desc")),
-            MODAL_CONTROL_W,
-            div()
-                .flex()
-                .justify_end()
-                .w_full()
-                .child(toggle_switch_action(
-                    p,
-                    "ui-advanced-builtin".into(),
-                    show_builtin,
+            show_builtin,
+            cx,
+            |this, cx| {
+                let next = !this.ui_global_profiles_ui().show_builtin;
+                this.ui_patch_global(
                     cx,
-                    |this, cx| {
-                        let next = !this.ui_global_profiles_ui().show_builtin;
-                        this.ui_patch_global(
-                            cx,
-                            vec![FieldPatch::bool("profiles.show_builtin", next)],
-                            true,
-                        );
-                        this.rebuild_picker_items();
-                    },
-                ))
-                .into_any_element(),
+                    vec![FieldPatch::bool("profiles.show_builtin", next)],
+                    true,
+                );
+                this.rebuild_picker_items();
+            },
         );
+        let row_builtin = FormRow::new(t("connections_ui.advanced_builtin"))
+            .description(t("connections_ui.advanced_builtin_desc"))
+            .width(MODAL_CONTROL_W)
+            .control(builtin_toggle)
+            .render(p);
 
         let ident_value = match global.terminal_identification.as_deref() {
             Some("cygwin") => t("connections_ui.ident_cygwin"),
             _ => t("connections_ui.ident_wt"),
         };
-        let ident = anchored_select_control(
+        let ident = self.ui_select_control(
             p,
+            "ui-select-TerminalId",
             ident_value,
             MODAL_CONTROL_W,
-            36.,
             DropdownKind::TerminalId,
-            self.connections_ui.anchors.clone(),
+            false,
             cx,
         );
         let row_ident = if cfg!(target_os = "windows") {
-            form_row(
-                p,
-                t("connections_ui.advanced_ident"),
-                Some(t("connections_ui.advanced_ident_desc")),
-                MODAL_CONTROL_W,
-                ident,
-            )
+            FormRow::new(t("connections_ui.advanced_ident"))
+                .description(t("connections_ui.advanced_ident_desc"))
+                .width(MODAL_CONTROL_W)
+                .control(ident)
+                .render(p)
         } else {
             div().into_any_element()
         };
@@ -6761,22 +6037,20 @@ impl GuiApp {
             Some("serial") => t("connections.badge.serial"),
             _ => t("connections.badge.ssh"),
         };
-        let quick = anchored_select_control(
+        let quick = self.ui_select_control(
             p,
+            "ui-select-QuickConnect",
             quick_value,
             MODAL_CONTROL_W,
-            36.,
             DropdownKind::QuickConnect,
-            self.connections_ui.anchors.clone(),
+            false,
             cx,
         );
-        let row_quick = form_row(
-            p,
-            t("connections_ui.advanced_quick"),
-            Some(t("connections_ui.advanced_quick_desc")),
-            MODAL_CONTROL_W,
-            quick,
-        );
+        let row_quick = FormRow::new(t("connections_ui.advanced_quick"))
+            .description(t("connections_ui.advanced_quick_desc"))
+            .width(MODAL_CONTROL_W)
+            .control(quick)
+            .render(p);
 
         let defaults_header = div()
             .flex()
@@ -6817,6 +6091,29 @@ impl GuiApp {
         for (kind, group_name, key) in providers {
             let label = t(key);
             let kind_id = kind.id();
+            let restore_label = t("connections_ui.restore_defaults");
+            let restore = icon_button(
+                p,
+                SharedString::from(format!("ui-default-restore-{}", kind_id)),
+                "trash",
+                IconButtonOptions {
+                    width: 26.0,
+                    height: 26.0,
+                    tooltip: Some(restore_label.clone()),
+                    aria_label: Some(restore_label),
+                    group_hover: Some(group_name),
+                    ..Default::default()
+                },
+                cx,
+                move |this, _window, cx| {
+                    cx.stop_propagation();
+                    this.ui_patch_global(
+                        cx,
+                        vec![FieldPatch::remove(format!("profiles.defaults.{kind_id}"))],
+                        true,
+                    );
+                },
+            );
             rows.push(
                 div()
                     .id(SharedString::from(format!("ui-default-row-{}", kind_id)))
@@ -6842,38 +6139,7 @@ impl GuiApp {
                             .text_color(p.text_primary)
                             .child(SharedString::from(label)),
                     )
-                    .child(tip(
-                        div()
-                            .id(SharedString::from(format!(
-                                "ui-default-restore-{}",
-                                kind_id
-                            )))
-                            .role(Role::Button)
-                            .aria_label(t("connections_ui.restore_defaults"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(26.))
-                            .h(px(26.))
-                            .rounded(px(4.))
-                            .opacity(0.)
-                            .group_hover(group_name, |s| s.opacity(1.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_active))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                cx.stop_propagation();
-                                this.ui_patch_global(
-                                    cx,
-                                    vec![FieldPatch::remove(format!(
-                                        "profiles.defaults.{kind_id}"
-                                    ))],
-                                    true,
-                                );
-                            }))
-                            .child(icon("trash", 14.0, p.text_secondary)),
-                        t("connections_ui.restore_defaults"),
-                        p,
-                    ))
+                    .child(restore)
                     .into_any_element(),
             );
         }
@@ -6924,24 +6190,17 @@ impl GuiApp {
         let top = ((vh - height) / 2.).max(12.);
         let theme = self.theme.clone();
         let search_input = self.ui_input("picker.search");
-        let search = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(46.))
-            .px(px(16.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.accent)
-            .rounded(px(6.))
-            .text_size(px(15.))
-            .text_color(p.text_primary)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .children(search_input.map(|e| input_widget(&e))),
-            );
+        let search = input_box_styled(
+            p,
+            search_input,
+            InputBoxStyle {
+                height: 46.0,
+                text_size: 15.0 / 13.0,
+                accent: true,
+                radius: 6.0,
+                ..Default::default()
+            },
+        );
 
         let mut list_children: Vec<AnyElement> = Vec::new();
         let mut last_section: Option<PickerSection> = None;
@@ -7032,20 +6291,20 @@ impl GuiApp {
             } else {
                 row = row.child(div().flex_1());
             }
-            if let Some(badge) = entry.badge {
+            if let Some(entry_badge) = entry.badge {
                 if !is_selected {
-                    row = row.child(match badge {
-                        UiBadge::Ssh => badge_element(
+                    row = row.child(match entry_badge {
+                        UiBadge::Ssh => badge(
                             t("connections_ui.badge_ssh"),
                             p.bg_active,
                             p.text_primary,
                         ),
-                        UiBadge::Serial => badge_element(
+                        UiBadge::Serial => badge(
                             t("connections_ui.badge_serial"),
                             p.success,
                             p.text_inverse,
                         ),
-                        UiBadge::Telnet => badge_element(
+                        UiBadge::Telnet => badge(
                             t("connections_ui.badge_telnet"),
                             p.info,
                             p.text_inverse,
@@ -7054,21 +6313,7 @@ impl GuiApp {
                 }
             }
             if is_selected {
-                row = row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .h(px(19.))
-                        .px(px(8.))
-                        .rounded(px(10.))
-                        .bg(p.bg_canvas)
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(SharedString::from("ENTER"))
-                        .child(icon("arrow-right", 10.0, p.text_primary)),
-                );
+                row = row.child(key_badge(p, "ENTER", Some("arrow-right")));
             }
             list_children.push(row.into_any_element());
         }
@@ -7086,20 +6331,13 @@ impl GuiApp {
             );
         }
 
-        let card = div()
+        let card = elevated_panel(p, 6.0)
             .id("connections-picker")
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(width))
             .h(px(height))
-            .flex()
-            .flex_col()
-            .rounded(px(6.))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -7117,7 +6355,7 @@ impl GuiApp {
                     .children(list_children),
             );
 
-        Self::overlay_backdrop(vw, vh, false)
+        overlay_backdrop(vw, vh, false)
             .id("connections-picker-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
@@ -7137,19 +6375,19 @@ impl GuiApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let anchors = self.connections_ui.anchors.clone();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mode = modal.connection_mode;
+        let mode_label = t(mode.label_key());
         let connection_field = modal_field(
             p,
             t("connections_ui.ssh_options.connection"),
-            anchored_select_control(
+            self.ui_select_control(
                 p,
-                t(mode.label_key()),
+                "ui-select-ConnectionMode",
+                mode_label,
                 104.,
-                36.,
                 DropdownKind::ConnectionMode,
-                anchors.clone(),
+                false,
                 cx,
             ),
         );
@@ -7188,13 +6426,13 @@ impl GuiApp {
                 .find(|s| s.id == modal.jump_host_id)
                 .map(|s| s.name.clone())
                 .unwrap_or_else(|| t("connections_ui.ssh_options.select"));
-            let jump_control = anchored_select_control(
+            let jump_control = self.ui_select_control(
                 p,
+                "ui-select-JumpHost",
                 jump_name,
                 MODAL_W - 2. * MODAL_PAD_X - MODAL_LEFT_W - MODAL_GAP,
-                36.,
                 DropdownKind::JumpHost,
-                anchors.clone(),
+                false,
                 cx,
             );
             rows.push(
@@ -7310,7 +6548,7 @@ impl GuiApp {
                 .flex_col()
                 .gap(px(6.))
                 .w_full()
-                .child(label_div(t("connections_ui.ssh_options.auth_method"), p))
+                .child(field_label(t("connections_ui.ssh_options.auth_method"), p))
                 .child(auth_group)
                 .into_any_element(),
         );
@@ -7327,26 +6565,21 @@ impl GuiApp {
             } else {
                 t("connections_ui.ssh_options.password_save_hint")
             };
-            let (bg, icon_name) = if saved {
-                (p.danger, "trash")
-            } else {
-                (p.success, "key")
-            };
-            let btn = div()
-                .id("ui-ssh-password-button")
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(36.))
-                .px(px(14.))
-                .rounded(px(6.))
-                .bg(bg)
-                .flex_shrink_0()
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.92))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            let btn = button(
+                p,
+                "ui-ssh-password-button",
+                label,
+                ButtonOptions {
+                    variant: if saved {
+                        ButtonVariant::Danger
+                    } else {
+                        ButtonVariant::Primary
+                    },
+                    icon: Some(if saved { "trash" } else { "key" }),
+                    ..Default::default()
+                },
+                cx,
+                move |this, _window, cx| {
                     if saved {
                         this.ui_forget_password(cx);
                     } else {
@@ -7354,15 +6587,8 @@ impl GuiApp {
                         this.connections_ui.sync_inputs = true;
                         cx.notify();
                     }
-                }))
-                .child(icon(icon_name, 13.0, p.text_inverse))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_inverse)
-                        .child(SharedString::from(label)),
-                );
+                },
+            );
             rows.push(
                 div()
                     .flex()
@@ -7414,6 +6640,7 @@ impl GuiApp {
                             "ui-ssh-password-save",
                             t("connection.ok"),
                             None,
+                            true,
                             cx,
                             |this, window, cx| {
                                 this.ui_set_password(window, cx);
@@ -7450,7 +6677,7 @@ impl GuiApp {
                 .flex_col()
                 .gap(px(8.))
                 .w_full()
-                .child(label_div(t("connections_ui.ssh_options.private_keys"), p));
+                .child(field_label(t("connections_ui.ssh_options.private_keys"), p));
             for (idx, _) in modal.private_keys.iter().enumerate() {
                 let key = format!("modal.privkey.{idx}");
                 col = col.child(
@@ -7474,31 +6701,28 @@ impl GuiApp {
                                 .min_w(px(0.))
                                 .child(self.ui_text_input(p, &key, 34., true)),
                         )
-                        .child(tip(
-                            div()
-                                .id(SharedString::from(format!("ui-private-key-del-{idx}")))
-                                .role(Role::Button)
-                                .aria_label(t("connections_ui.delete"))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(32.))
-                                .h(px(34.))
-                                .rounded(px(4.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.bg_active))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    if let Some(m) = this.connections_ui.modal.as_mut() {
-                                        if idx < m.private_keys.len() {
-                                            m.private_keys.remove(idx);
-                                        }
-                                    }
-                                    this.connections_ui.sync_inputs = true;
-                                    cx.notify();
-                                }))
-                                .child(icon("trash", 13.0, p.text_secondary)),
-                            t("connections_ui.delete"),
+                        .child(icon_button(
                             p,
+                            SharedString::from(format!("ui-private-key-del-{idx}")),
+                            "trash",
+                            IconButtonOptions {
+                                width: 32.0,
+                                height: 34.0,
+                                icon_size: 13.0,
+                                tooltip: Some(t("connections_ui.delete")),
+                                aria_label: Some(t("connections_ui.delete")),
+                                ..Default::default()
+                            },
+                            cx,
+                            move |this, _window, cx| {
+                                if let Some(m) = this.connections_ui.modal.as_mut() {
+                                    if idx < m.private_keys.len() {
+                                        m.private_keys.remove(idx);
+                                    }
+                                }
+                                this.connections_ui.sync_inputs = true;
+                                cx.notify();
+                            },
                         )),
                 );
             }
@@ -7611,31 +6835,28 @@ impl GuiApp {
                                 .child(self.ui_text_input(p, &target_port_key, 32., false)),
                         );
                 }
-                line = line.child(tip(
-                    div()
-                        .id(SharedString::from(format!("ui-forward-del-{idx}")))
-                        .role(Role::Button)
-                        .aria_label(t("connections_ui.delete"))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(30.))
-                        .h(px(32.))
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.bg_active))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            if let Some(m) = this.connections_ui.modal.as_mut() {
-                                if idx < m.forwards.len() {
-                                    m.forwards.remove(idx);
-                                }
-                            }
-                            this.connections_ui.sync_inputs = true;
-                            cx.notify();
-                        }))
-                        .child(icon("trash", 13.0, p.text_secondary)),
-                    t("connections_ui.delete"),
+                line = line.child(icon_button(
                     p,
+                    SharedString::from(format!("ui-forward-del-{idx}")),
+                    "trash",
+                    IconButtonOptions {
+                        width: 30.0,
+                        height: 32.0,
+                        icon_size: 13.0,
+                        tooltip: Some(t("connections_ui.delete")),
+                        aria_label: Some(t("connections_ui.delete")),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |this, _window, cx| {
+                        if let Some(m) = this.connections_ui.modal.as_mut() {
+                            if idx < m.forwards.len() {
+                                m.forwards.remove(idx);
+                            }
+                        }
+                        this.connections_ui.sync_inputs = true;
+                        cx.notify();
+                    },
                 ));
                 list = list
                     .child(line)
@@ -7698,19 +6919,15 @@ impl GuiApp {
                         .child(SharedString::from("→")),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .h(px(34.))
-                        .px(px(10.))
-                        .rounded(px(4.))
-                        .bg(p.bg_surface)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .text_size(px(13.))
-                        .text_color(p.text_secondary)
-                        .child(SharedString::from(t("connections_ui.ports.socks_proxy"))),
+                    div().flex_1().min_w(px(0.)).child(readonly_field(
+                        p,
+                        &t("connections_ui.ports.socks_proxy"),
+                        "",
+                        None,
+                        34.0,
+                        false,
+                        false,
+                    )),
                 );
         } else {
             add_row = add_row
@@ -7746,54 +6963,30 @@ impl GuiApp {
                 .child(self.ui_text_input(p, "modal.new_forward.description", 34., false))
                 .into_any_element(),
         );
-        let mut seg = div()
-            .flex()
-            .items_center()
-            .h(px(34.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(p.border_default)
-            .overflow_hidden();
-        for (idx, kind) in [
-            UiForwardType::Local,
-            UiForwardType::Remote,
-            UiForwardType::Dynamic,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let selected = modal.new_forward_type == kind;
-            let mut btn = div()
-                .id(SharedString::from(format!("ui-forward-type-{idx}")))
-                .role(Role::Button)
-                .aria_label(t(kind.label_key()))
-                .aria_selected(selected)
-                .flex()
-                .items_center()
-                .justify_center()
-                .h_full()
-                .px(px(14.))
-                .bg(if selected { p.bg_active } else { p.bg_surface })
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_active))
-                .text_size(px(13.))
-                .text_color(if selected {
-                    p.text_primary
-                } else {
-                    p.text_secondary
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    if let Some(m) = this.connections_ui.modal.as_mut() {
-                        m.new_forward_type = kind;
-                    }
-                    cx.notify();
-                }))
-                .child(SharedString::from(t(kind.label_key())));
-            if idx < 2 {
-                btn = btn.border_r_1().border_color(p.border_default);
-            }
-            seg = seg.child(btn);
-        }
+        let seg = segmented_control(
+            p,
+            "ui-forward-type",
+            [
+                UiForwardType::Local,
+                UiForwardType::Remote,
+                UiForwardType::Dynamic,
+            ]
+            .into_iter()
+            .map(|kind| (t(kind.label_key()), modal.new_forward_type == kind))
+            .collect(),
+            cx,
+            |this, idx, cx| {
+                let kind = match idx {
+                    0 => UiForwardType::Local,
+                    1 => UiForwardType::Remote,
+                    _ => UiForwardType::Dynamic,
+                };
+                if let Some(m) = this.connections_ui.modal.as_mut() {
+                    m.new_forward_type = kind;
+                }
+                cx.notify();
+            },
+        );
         rows.push(
             div()
                 .flex()
@@ -7801,12 +6994,13 @@ impl GuiApp {
                 .justify_between()
                 .w_full()
                 .mt(px(2.))
-                .child(seg)
+                .child(div().w(px(240.)).child(seg))
                 .child(primary_button(
                     p,
                     "ui-forward-add",
                     t("connections_ui.ports.forward"),
                     Some("check"),
+                    true,
                     cx,
                     |this, _, cx| this.ui_add_forward(cx),
                 ))
@@ -7821,42 +7015,24 @@ impl GuiApp {
         p: &Palette,
         _cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let input_right = |child: AnyElement| -> AnyElement {
-            div()
-                .w(px(MODAL_CONTROL_W))
-                .flex_shrink_0()
-                .child(child)
-                .into_any_element()
-        };
         vec![
-            form_row(
-                p,
-                t("connections_ui.advanced.terminal_type"),
-                Some(t("connections_ui.advanced.terminal_type_desc")),
-                MODAL_CONTROL_W,
-                input_right(self.ui_text_input(p, "modal.term", 36., false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.keepalive_interval"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(self.ui_text_input(p, "modal.keepalive_interval", 36., false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.keepalive_count"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(self.ui_text_input(p, "modal.keepalive_count", 36., false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.advanced.ready_timeout"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(self.ui_text_input(p, "modal.ready_timeout", 36., false)),
-            ),
+            FormRow::new(t("connections_ui.advanced.terminal_type"))
+                .description(t("connections_ui.advanced.terminal_type_desc"))
+                .width(MODAL_CONTROL_W)
+                .control(self.ui_text_input(p, "modal.term", 36., false))
+                .render(p),
+            FormRow::new(t("connections_ui.advanced.keepalive_interval"))
+                .width(MODAL_CONTROL_W)
+                .control(self.ui_text_input(p, "modal.keepalive_interval", 36., false))
+                .render(p),
+            FormRow::new(t("connections_ui.advanced.keepalive_count"))
+                .width(MODAL_CONTROL_W)
+                .control(self.ui_text_input(p, "modal.keepalive_count", 36., false))
+                .render(p),
+            FormRow::new(t("connections_ui.advanced.ready_timeout"))
+                .width(MODAL_CONTROL_W)
+                .control(self.ui_text_input(p, "modal.ready_timeout", 36., false))
+                .render(p),
         ]
     }
 
@@ -7894,78 +7070,72 @@ impl GuiApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let anchors = self.connections_ui.anchors.clone();
-        let input_right = |child: AnyElement| -> AnyElement {
-            div()
-                .w(px(MODAL_CONTROL_W))
-                .flex_shrink_0()
-                .child(child)
-                .into_any_element()
-        };
-        let parity_select = anchored_select_control(
+        let parity_label = t(modal.parity.label_key());
+        let parity_select = self.ui_select_control(
             p,
-            t(modal.parity.label_key()),
+            "ui-select-Parity",
+            parity_label,
             MODAL_CONTROL_W,
-            36.,
             DropdownKind::Parity,
-            anchors,
+            false,
             cx,
         );
         vec![
-            form_row(
-                p,
-                t("connections_ui.serial_options.data_bits"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(self.ui_text_input(p, "modal.data_bits", 36., false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.stop_bits"),
-                None,
-                MODAL_CONTROL_W,
-                input_right(self.ui_text_input(p, "modal.stop_bits", 36., false)),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.parity"),
-                None,
-                MODAL_CONTROL_W,
-                parity_select,
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.rtscts"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-rtscts", modal.rtscts, |m| {
-                    m.rtscts = !m.rtscts;
-                    if m.rtscts {
-                        m.xon = false;
-                    }
-                }, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.xon"),
-                None,
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-xon", modal.xon, |m| {
-                    m.xon = !m.xon;
-                    if m.xon {
-                        m.rtscts = false;
-                    }
-                }, cx),
-            ),
-            form_row(
-                p,
-                t("connections_ui.serial_options.slow_feed"),
-                Some(t("connections_ui.serial_options.slow_feed_desc")),
-                MODAL_CONTROL_W,
-                ui_toggle_modal(p, "ui-serial-slow-feed", modal.slow_feed, |m| {
-                    m.slow_feed = !m.slow_feed
-                }, cx),
-            ),
+            FormRow::new(t("connections_ui.serial_options.data_bits"))
+                .width(MODAL_CONTROL_W)
+                .control(self.ui_text_input(p, "modal.data_bits", 36., false))
+                .render(p),
+            FormRow::new(t("connections_ui.serial_options.stop_bits"))
+                .width(MODAL_CONTROL_W)
+                .control(self.ui_text_input(p, "modal.stop_bits", 36., false))
+                .render(p),
+            FormRow::new(t("connections_ui.serial_options.parity"))
+                .width(MODAL_CONTROL_W)
+                .control(parity_select)
+                .render(p),
+            FormRow::new(t("connections_ui.serial_options.rtscts"))
+                .width(MODAL_CONTROL_W)
+                .control(ui_toggle_modal(
+                    p,
+                    "ui-serial-rtscts",
+                    modal.rtscts,
+                    |m| {
+                        m.rtscts = !m.rtscts;
+                        if m.rtscts {
+                            m.xon = false;
+                        }
+                    },
+                    cx,
+                ))
+                .render(p),
+            FormRow::new(t("connections_ui.serial_options.xon"))
+                .width(MODAL_CONTROL_W)
+                .control(ui_toggle_modal(
+                    p,
+                    "ui-serial-xon",
+                    modal.xon,
+                    |m| {
+                        m.xon = !m.xon;
+                        if m.xon {
+                            m.rtscts = false;
+                        }
+                    },
+                    cx,
+                ))
+                .render(p),
+            FormRow::new(t("connections_ui.serial_options.slow_feed"))
+                .description(t("connections_ui.serial_options.slow_feed_desc"))
+                .width(MODAL_CONTROL_W)
+                .control(ui_toggle_modal(
+                    p,
+                    "ui-serial-slow-feed",
+                    modal.slow_feed,
+                    |m| {
+                        m.slow_feed = !m.slow_feed;
+                    },
+                    cx,
+                ))
+                .render(p),
         ]
     }
 
@@ -8026,35 +7196,29 @@ impl GuiApp {
                             .min_w(px(0.))
                             .child(self.ui_text_input(p, &value_field, 36., true)),
                     )
-                    .child(tip(
-                        div()
-                            .id(SharedString::from(format!("ui-env-del-{idx}")))
-                            .role(Role::Button)
-                            .aria_label(t("connections_ui.delete"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(34.))
-                            .h(px(36.))
-                            .flex_shrink_0()
-                            .rounded(px(4.))
-                            .bg(p.bg_surface)
-                            .border_1()
-                            .border_color(p.border_default)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                if let Some(m) = this.connections_ui.modal.as_mut() {
-                                    if idx < m.env.len() {
-                                        m.env.remove(idx);
-                                    }
-                                }
-                                this.connections_ui.sync_inputs = true;
-                                cx.notify();
-                            }))
-                            .child(icon("trash", 13.0, p.text_secondary)),
-                        t("connections_ui.delete"),
+                    .child(icon_button(
                         p,
+                        SharedString::from(format!("ui-env-del-{idx}")),
+                        "trash",
+                        IconButtonOptions {
+                            width: 34.0,
+                            height: 36.0,
+                            icon_size: 13.0,
+                            outlined: true,
+                            tooltip: Some(t("connections_ui.delete")),
+                            aria_label: Some(t("connections_ui.delete")),
+                            ..Default::default()
+                        },
+                        cx,
+                        move |this, _window, cx| {
+                            if let Some(m) = this.connections_ui.modal.as_mut() {
+                                if idx < m.env.len() {
+                                    m.env.remove(idx);
+                                }
+                            }
+                            this.connections_ui.sync_inputs = true;
+                            cx.notify();
+                        },
                     )),
             );
         }
@@ -8104,23 +7268,20 @@ impl GuiApp {
     ) -> Vec<AnyElement> {
         let mut rows: Vec<AnyElement> = Vec::new();
         if !modal.local_argv_mode {
-            let prefix = div()
-                .id("ui-local-switch-argv")
-                .role(Role::Button)
-                .aria_label("argv")
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(36.))
-                .h(px(36.))
-                .flex_shrink_0()
-                .rounded(px(4.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_default)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_hover))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            let prefix = icon_button(
+                p,
+                "ui-local-switch-argv",
+                "caret-right",
+                IconButtonOptions {
+                    width: 36.0,
+                    height: 36.0,
+                    icon_size: 12.0,
+                    outlined: true,
+                    aria_label: Some("argv".to_string()),
+                    ..Default::default()
+                },
+                cx,
+                |this, _window, cx| {
                     if let Some(m) = this.connections_ui.modal.as_mut() {
                         if m.local_program.trim().is_empty() {
                             let tokens = split_command_line(m.local_command.trim());
@@ -8133,8 +7294,8 @@ impl GuiApp {
                     }
                     this.connections_ui.sync_inputs = true;
                     cx.notify();
-                }))
-                .child(icon("caret-right", 12.0, p.text_secondary));
+                },
+            );
             rows.push(
                 modal_field(
                     p,
@@ -8155,23 +7316,20 @@ impl GuiApp {
                 .into_any_element(),
             );
         } else {
-            let prefix = div()
-                .id("ui-local-switch-command")
-                .role(Role::Button)
-                .aria_label("command")
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(36.))
-                .h(px(36.))
-                .flex_shrink_0()
-                .rounded(px(4.))
-                .bg(p.bg_surface)
-                .border_1()
-                .border_color(p.border_default)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_hover))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            let prefix = icon_button(
+                p,
+                "ui-local-switch-command",
+                "caret-down",
+                IconButtonOptions {
+                    width: 36.0,
+                    height: 36.0,
+                    icon_size: 12.0,
+                    outlined: true,
+                    aria_label: Some("command".to_string()),
+                    ..Default::default()
+                },
+                cx,
+                |this, _window, cx| {
                     this.ui_collect_inputs_into_modal(cx);
                     if let Some(m) = this.connections_ui.modal.as_mut() {
                         m.local_command = join_command_line(&m.local_program, &m.local_args);
@@ -8179,8 +7337,8 @@ impl GuiApp {
                     }
                     this.connections_ui.sync_inputs = true;
                     cx.notify();
-                }))
-                .child(icon("caret-down", 12.0, p.text_secondary));
+                },
+            );
             rows.push(
                 modal_field(
                     p,
@@ -8205,7 +7363,7 @@ impl GuiApp {
                 .flex_col()
                 .gap(px(6.))
                 .w_full()
-                .child(label_div(t("connections_ui.local.arguments"), p));
+                .child(field_label(t("connections_ui.local.arguments"), p));
             for (idx, _) in modal.local_args.iter().enumerate() {
                 let key = format!("modal.local_arg.{idx}");
                 args_col = args_col.child(
@@ -8221,34 +7379,29 @@ impl GuiApp {
                                 .min_w(px(0.))
                                 .child(self.ui_text_input(p, &key, 36., true)),
                         )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("ui-local-arg-del-{idx}")))
-                                .role(Role::Button)
-                                .aria_label(t("connections_ui.delete"))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(34.))
-                                .h(px(36.))
-                                .flex_shrink_0()
-                                .rounded(px(4.))
-                                .bg(p.bg_surface)
-                                .border_1()
-                                .border_color(p.border_default)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.bg_hover))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    if let Some(m) = this.connections_ui.modal.as_mut() {
-                                        if idx < m.local_args.len() {
-                                            m.local_args.remove(idx);
-                                        }
+                        .child(icon_button(
+                            p,
+                            SharedString::from(format!("ui-local-arg-del-{idx}")),
+                            "trash",
+                            IconButtonOptions {
+                                width: 34.0,
+                                height: 36.0,
+                                icon_size: 13.0,
+                                outlined: true,
+                                aria_label: Some(t("connections_ui.delete")),
+                                ..Default::default()
+                            },
+                            cx,
+                            move |this, _window, cx| {
+                                if let Some(m) = this.connections_ui.modal.as_mut() {
+                                    if idx < m.local_args.len() {
+                                        m.local_args.remove(idx);
                                     }
-                                    this.connections_ui.sync_inputs = true;
-                                    cx.notify();
-                                }))
-                                .child(icon("trash", 13.0, p.text_secondary)),
-                        ),
+                                }
+                                this.connections_ui.sync_inputs = true;
+                                cx.notify();
+                            },
+                        )),
                 );
             }
             args_col = args_col.child(div().flex().child(secondary_button(
@@ -8286,7 +7439,6 @@ impl GuiApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let anchors = self.connections_ui.anchors.clone();
         let shell_label = if modal.wsl_shell.trim().is_empty() {
             t("connections_ui.wsl.shell_auto")
         } else if modal.wsl_shell == "auto" {
@@ -8294,13 +7446,13 @@ impl GuiApp {
         } else {
             modal.wsl_shell.clone()
         };
-        let shell_control = anchored_select_control(
+        let shell_control = self.ui_select_control(
             p,
+            "ui-select-WslShell",
             shell_label,
             MODAL_CONTROL_W,
-            36.,
             DropdownKind::WslShell,
-            anchors,
+            false,
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();

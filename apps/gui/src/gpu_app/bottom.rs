@@ -14,6 +14,10 @@ use gpui::{
 use dotterm_ui_kit::layout;
 
 use super::icons::icon;
+use super::settings_widgets::{
+    elevated_panel, icon_button, input_box_styled, primary_button, secondary_button,
+    textarea_box, IconButtonOptions, InputBoxStyle,
+};
 use super::util::{mono_font, status_dot, tip, DragGhost, Palette};
 use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
@@ -301,21 +305,14 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    div()
+                    elevated_panel(&p, 10.0)
                         .id("quick-dialog")
                         .absolute()
                         .left(px(left))
                         .top(px(top))
                         .w(px(width))
-                        .flex()
-                        .flex_col()
                         .gap(gpui::rems(10.0 / 13.0))
                         .p(gpui::rems(16.0 / 13.0))
-                        .rounded(gpui::rems(10.0 / 13.0))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
@@ -325,54 +322,26 @@ impl GuiApp {
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(title)),
                         )
-                        .child(
-                            div()
-                                .id("quick-dialog-name")
-                                .flex()
-                                .items_center()
-                                .h(gpui::rems(36.0 / 13.0))
-                                .px(gpui::rems(10.0 / 13.0))
-                                .rounded(gpui::rems(8.0 / 13.0))
-                                .bg(p.bg_canvas)
-                                .border_1()
-                                .border_color(p.border_subtle)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(gpui::rems(0.0 / 13.0))
-                                        .text_size(gpui::rems(1.0))
-                                        .text_color(p.text_primary)
-                                        .children(name_input.map(|input| {
-                                            super::util::input_widget(&input)
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("quick-dialog-command")
-                                .flex()
-                                .flex_col()
-                                .h(gpui::rems(104.0 / 13.0))
-                                .px(gpui::rems(10.0 / 13.0))
-                                .py(gpui::rems(8.0 / 13.0))
-                                .rounded(gpui::rems(8.0 / 13.0))
-                                .bg(p.bg_canvas)
-                                .border_1()
-                                .border_color(p.border_subtle)
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_1()
-                                        .min_h(gpui::rems(0.0 / 13.0))
-                                        .items_start()
-                                        .text_size(gpui::rems(1.0))
-                                        .text_color(p.text_primary)
-                                        .children(command_input.map(|input| {
-                                            super::util::textarea_widget(&input)
-                                        })),
-                                ),
-                        )
+                        .child(input_box_styled(
+                            &p,
+                            name_input,
+                            InputBoxStyle {
+                                id: Some("quick-dialog-name".into()),
+                                height: 36.0,
+                                radius: 8.0,
+                                ..Default::default()
+                            },
+                        ))
+                        .child(textarea_box(
+                            &p,
+                            command_input,
+                            InputBoxStyle {
+                                id: Some("quick-dialog-command".into()),
+                                height: 104.0,
+                                radius: 8.0,
+                                ..Default::default()
+                            },
+                        ))
                         .children(error.map(|message| {
                             div()
                                 .text_size(gpui::rems(1.0))
@@ -384,49 +353,23 @@ impl GuiApp {
                                 .flex()
                                 .justify_end()
                                 .gap(gpui::rems(8.0 / 13.0))
-                                .child(
-                                    div()
-                                        .id("quick-dialog-cancel")
-                                        .flex()
-                                        .items_center()
-                                        .h(gpui::rems(30.0 / 13.0))
-                                        .px(gpui::rems(12.0 / 13.0))
-                                        .rounded(gpui::rems(6.0 / 13.0))
-                                        .cursor_pointer()
-                                        .text_size(gpui::rems(1.0))
-                                        .text_color(p.text_secondary)
-                                        .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
-                                        .on_click(cx.listener(
-                                            |this, _: &ClickEvent, window, cx| {
-                                                this.close_quick_dialog(window, cx);
-                                            },
-                                        ))
-                                        .child(SharedString::from(t("bottom.cancel"))),
-                                )
-                                .child(
-                                    div()
-                                        .id("quick-dialog-save")
-                                        .flex()
-                                        .items_center()
-                                        .h(gpui::rems(30.0 / 13.0))
-                                        .px(gpui::rems(14.0 / 13.0))
-                                        .rounded(gpui::rems(6.0 / 13.0))
-                                        .bg(if can_save { p.accent } else { p.bg_active })
-                                        .text_size(gpui::rems(1.0))
-                                        .text_color(if can_save {
-                                            p.text_inverse
-                                        } else {
-                                            p.text_muted
-                                        })
-                                        .cursor_pointer()
-                                        .hover(|s| s.opacity(0.9))
-                                        .on_click(cx.listener(
-                                            |this, _: &ClickEvent, window, cx| {
-                                                this.submit_quick_dialog(window, cx);
-                                            },
-                                        ))
-                                        .child(SharedString::from(t("bottom.save"))),
-                                ),
+                                .child(secondary_button(
+                                    &p,
+                                    "quick-dialog-cancel",
+                                    t("bottom.cancel"),
+                                    None,
+                                    cx,
+                                    |this, window, cx| this.close_quick_dialog(window, cx),
+                                ))
+                                .child(primary_button(
+                                    &p,
+                                    "quick-dialog-save",
+                                    t("bottom.save"),
+                                    None,
+                                    can_save,
+                                    cx,
+                                    |this, window, cx| this.submit_quick_dialog(window, cx),
+                                )),
                         ),
                 )
                 .into_any_element(),
@@ -472,17 +415,12 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    div()
+                    elevated_panel(&p, 9.0)
                         .absolute()
                         .left(px(left))
                         .top(px(top))
                         .w(gpui::rems(184.0 / 13.0))
                         .p(gpui::rems(5.0 / 13.0))
-                        .rounded(gpui::rems(9.0 / 13.0))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
@@ -550,23 +488,19 @@ impl GuiApp {
                     .text_color(p.text_primary)
                     .child(SharedString::from(text.clone())),
             )
-            .child(
-                div()
-                    .id("notice-close")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(gpui::rems(22.0 / 13.0))
-                    .h(gpui::rems(22.0 / 13.0))
-                    .rounded(gpui::rems(5.0 / 13.0))
-                    .text_color(p.text_muted)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.clear_notice(cx);
-                    }))
-                    .child(icon("close", 13.0, p.text_muted)),
-            );
+            .child(icon_button(
+                &p,
+                "notice-close",
+                "close",
+                IconButtonOptions {
+                    width: 22.0,
+                    height: 22.0,
+                    icon_size: 13.0,
+                    ..Default::default()
+                },
+                cx,
+                |this, _window, cx| this.clear_notice(cx),
+            ));
         Some(tip(toast, text, &p).into_any_element())
     }
 }

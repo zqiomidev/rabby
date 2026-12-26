@@ -10,8 +10,12 @@ use std::rc::Rc;
 use dotterm_protocol::SessionState;
 use dotterm_theme::TokenKey;
 
-use super::util::{tip, to_gpui_alpha, Palette};
 use super::settings::SettingsPage;
+use super::settings_widgets::{
+    button, icon_button, input_box_styled, ButtonOptions, ButtonVariant, IconButtonOptions,
+    InputBoxStyle,
+};
+use super::util::{to_gpui_alpha, Palette};
 use super::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
 use crate::terminal_element::TerminalElement;
@@ -193,79 +197,63 @@ impl GuiApp {
                     .shadow_md()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(super::icons::icon("search", 16.0, p.text_muted))
-                    .child(
-                        div()
-                            .w(gpui::rems(180.0 / 13.0))
-                            .text_size(gpui::rems(1.0))
-                            .text_color(p.text_primary)
-                            .children(search_input.map(|input| super::util::input_widget(&input))),
-                    )
+                    .child(input_box_styled(
+                        &p,
+                        search_input,
+                        InputBoxStyle {
+                            width: Some(180.0),
+                            height: 26.0,
+                            framed: false,
+                            ..Default::default()
+                        },
+                    ))
                     .child(
                         div()
                             .text_size(gpui::rems(1.0))
                             .text_color(if total == 0 && !query_empty { p.danger } else { p.text_muted })
                             .child(SharedString::from(matches_label)),
                     )
-                    .child(
-                        div()
-                            .id("term-search-prev")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(gpui::rems(24.0 / 13.0))
-                            .h(gpui::rems(24.0 / 13.0))
-                            .rounded(gpui::rems(5.0 / 13.0))
-                            .bg(p.bg_surface)
-                            .border_1()
-                            .border_color(p.border_subtle)
-                            .text_size(gpui::rems(1.0))
-                            .text_color(p.text_secondary)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.term_search_prev(cx);
-                            }))
-                            .child(super::icons::icon("chevron-up", 15.0, p.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .id("term-search-next")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(gpui::rems(24.0 / 13.0))
-                            .h(gpui::rems(24.0 / 13.0))
-                            .rounded(gpui::rems(5.0 / 13.0))
-                            .bg(p.bg_surface)
-                            .border_1()
-                            .border_color(p.border_subtle)
-                            .text_size(gpui::rems(1.0))
-                            .text_color(p.text_secondary)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.term_search_next(cx);
-                            }))
-                            .child(super::icons::icon("chevron-down", 15.0, p.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .id("term-search-close")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(gpui::rems(24.0 / 13.0))
-                            .h(gpui::rems(24.0 / 13.0))
-                            .rounded(gpui::rems(5.0 / 13.0))
-                            .text_size(gpui::rems(15.0 / 13.0))
-                            .text_color(p.text_muted)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.close_terminal_search(window, cx);
-                            }))
-                            .child(super::icons::icon("close", 13.0, p.text_muted)),
-                    )
+                    .child(icon_button(
+                        &p,
+                        "term-search-prev",
+                        "chevron-up",
+                        IconButtonOptions {
+                            width: 24.0,
+                            height: 24.0,
+                            icon_size: 15.0,
+                            outlined: true,
+                            ..Default::default()
+                        },
+                        cx,
+                        |this, _window, cx| this.term_search_prev(cx),
+                    ))
+                    .child(icon_button(
+                        &p,
+                        "term-search-next",
+                        "chevron-down",
+                        IconButtonOptions {
+                            width: 24.0,
+                            height: 24.0,
+                            icon_size: 15.0,
+                            outlined: true,
+                            ..Default::default()
+                        },
+                        cx,
+                        |this, _window, cx| this.term_search_next(cx),
+                    ))
+                    .child(icon_button(
+                        &p,
+                        "term-search-close",
+                        "close",
+                        IconButtonOptions {
+                            width: 24.0,
+                            height: 24.0,
+                            icon_size: 13.0,
+                            ..Default::default()
+                        },
+                        cx,
+                        |this, window, cx| this.close_terminal_search(window, cx),
+                    ))
                     .into_any_element(),
             );
         }
@@ -335,31 +323,24 @@ impl GuiApp {
         tooltip: &str,
         primary: bool,
         cx: &mut Context<Self>,
-        handler: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        let button = div()
-            .id(id)
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(gpui::rems(34.0 / 13.0))
-            .px(gpui::rems(16.0 / 13.0))
-            .rounded(gpui::rems(8.0 / 13.0))
-            .bg(if primary { p.accent } else { p.bg_elevated })
-            .border_1()
-            .border_color(if primary { p.accent } else { p.border_default })
-            .text_size(gpui::rems(1.0))
-            .font_weight(if primary { gpui::FontWeight::MEDIUM } else { gpui::FontWeight::NORMAL })
-            .text_color(if primary { p.text_inverse } else { p.text_primary })
-            .cursor_pointer()
-            .hover(|s| s.opacity(0.92))
-            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| handler(this, ev, window, cx)))
-            .child(SharedString::from(label.to_string()));
-        if tooltip.is_empty() {
-            button.into_any_element()
-        } else {
-            tip(button, tooltip.to_string(), p).into_any_element()
-        }
+        button(
+            p,
+            id,
+            label.to_string(),
+            ButtonOptions {
+                variant: if primary {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                tooltip: (!tooltip.is_empty()).then(|| tooltip.to_string()),
+                ..Default::default()
+            },
+            cx,
+            move |this, window, cx| handler(this, window, cx),
+        )
     }
 
     fn empty_icon(&self, name: &str, color: gpui::Rgba, tint: gpui::Rgba, size: f32) -> AnyElement {
@@ -408,10 +389,10 @@ impl GuiApp {
                         .items_center()
                         .gap(gpui::rems(8.0 / 13.0))
                         .mt(gpui::rems(6.0 / 13.0))
-                        .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _, _, cx| {
+                        .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _window, cx| {
                             this.open_session_for_profile(&retry_id.clone(), cx);
                         }))
-                        .child(self.action_button(&p, "failed-open-connections", &t("settings.open_connections"), "", false, cx, move |this, _, window, cx| {
+                        .child(self.action_button(&p, "failed-open-connections", &t("settings.open_connections"), "", false, cx, move |this, window, cx| {
                             this.open_section(SettingsPage::Connections, window, cx);
                         })),
                 );
@@ -440,7 +421,7 @@ impl GuiApp {
                                 .items_center()
                                 .gap(gpui::rems(8.0 / 13.0))
                                 .mt(gpui::rems(6.0 / 13.0))
-                                .child(self.action_button(&p, "first-folder", &t("main.open_folder"), "", true, cx, |this, _, _, cx| {
+                                .child(self.action_button(&p, "first-folder", &t("main.open_folder"), "", true, cx, |this, _window, cx| {
                                     this.open_profiles_folder(cx);
                                 })),
                         );
@@ -473,7 +454,7 @@ impl GuiApp {
                                 &t("main.connect_or_new"),
                                 true,
                                 cx,
-                                |this, _, window, cx| {
+                                |this, window, cx| {
                                     this.open_profile_picker(window, cx);
                                 },
                             ))
@@ -484,7 +465,7 @@ impl GuiApp {
                                 &t("main.new_local_terminal"),
                                 false,
                                 cx,
-                                |this, _, window, cx| {
+                                |this, window, cx| {
                                     this.open_default_terminal(window, cx);
                                 },
                             )),
@@ -567,7 +548,7 @@ impl GuiApp {
                             "",
                             true,
                             cx,
-                            move |this, _, _, cx| {
+                            move |this, _window, cx| {
                                 this.retry_pending_session(&retry_id, cx);
                             },
                         ))
@@ -578,7 +559,7 @@ impl GuiApp {
                             "",
                             false,
                             cx,
-                            move |this, _, window, cx| {
+                            move |this, window, cx| {
                                 this.open_section(SettingsPage::Connections, window, cx);
                             },
                         )),

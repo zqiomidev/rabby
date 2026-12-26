@@ -6,14 +6,15 @@
 //! in the tmux-style segmented status bar at the bottom of the main column.
 
 use gpui::{
-    div, px, AnyElement, AppContext as _, Context, Div, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Role, SharedString, Stateful,
+    div, px, AnyElement, AppContext as _, Context, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, WindowControlArea,
 };
 use dotterm_ui_kit::{layout, TabBarState};
 
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
+use super::settings_widgets::{elevated_panel, icon_button, IconButtonOptions};
 use super::util::{tip, type_label, DragGhost, Palette};
 use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
 use crate::i18n::{t, t_args};
@@ -27,65 +28,6 @@ const HELP_ACTION_WIDTH: f32 = 42.0;
 const HELP_ICON_SIZE: f32 = 20.0;
 const WINDOW_CONTROL_WIDTH: f32 = 46.0;
 const WINDOW_CONTROL_ICON_SIZE: f32 = 14.0;
-
-fn action_button(
-    id: &'static str,
-    icon_name: &'static str,
-    p: &Palette,
-    tooltip: impl Into<gpui::SharedString>,
-    width: f32,
-    icon_size: f32,
-) -> Stateful<Div> {
-    tip(
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(gpui::rems(width / 13.0))
-            .h(gpui::rems(TOP_BAR_HEIGHT / 13.0))
-            .flex_shrink_0()
-            .cursor_pointer()
-            .hover(|s| s.bg(p.bg_hover))
-            .child(icon(icon_name, icon_size, p.text_secondary)),
-        tooltip,
-        p,
-    )
-}
-
-fn tab_action_button(
-    id: &'static str,
-    icon_name: &'static str,
-    p: &Palette,
-    tooltip: impl Into<gpui::SharedString>,
-) -> Stateful<Div> {
-    action_button(id, icon_name, p, tooltip, TOP_ACTION_WIDTH, TOP_ICON_SIZE)
-}
-
-fn window_control_button(
-    id: &'static str,
-    icon_name: &'static str,
-    p: &Palette,
-    area: WindowControlArea,
-    close: bool,
-) -> Stateful<Div> {
-    let base = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(gpui::rems(WINDOW_CONTROL_WIDTH / 13.0))
-        .h(gpui::rems(TOP_BAR_HEIGHT / 13.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .window_control_area(area)
-        .child(icon(icon_name, WINDOW_CONTROL_ICON_SIZE, p.text_secondary));
-    if close {
-        base.hover(|s| s.bg(p.danger))
-    } else {
-        base.hover(|s| s.bg(p.bg_hover))
-    }
-}
 
 impl GuiApp {
     pub(super) fn render_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -311,19 +253,25 @@ impl GuiApp {
 
         // Overflow dropdown button + popup.
         let hidden_count = hidden_idx.len();
-        let overflow_button = if hidden_count > 0 {
-            Some(
-                tab_action_button(
-                    "tab-overflow",
-                    "chevron-down",
-                    &p,
-                    t("topbar.more_tabs"),
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
+        let overflow_button: Option<AnyElement> = if hidden_count > 0 {
+            Some(icon_button(
+                &p,
+                "tab-overflow",
+                "chevron-down",
+                IconButtonOptions {
+                    width: TOP_ACTION_WIDTH,
+                    height: TOP_BAR_HEIGHT,
+                    icon_size: TOP_ICON_SIZE,
+                    tooltip: Some(t("topbar.more_tabs")),
+                    aria_label: Some(t("topbar.more_tabs")),
+                    ..Default::default()
+                },
+                cx,
+                |this, _window, cx| {
                     this.overflow_open = !this.overflow_open;
                     cx.notify();
-                })),
-            )
+                },
+            ))
         } else {
             None
         };
@@ -382,21 +330,14 @@ impl GuiApp {
                 );
             }
             Some(
-                div()
+                elevated_panel(&p, 4.0)
                     .id("overflow-popup")
                     .absolute()
                     .top(px(bar_h))
                     .left(gpui::rems(4.0 / 13.0))
                     .w(gpui::rems(260.0 / 13.0))
                     .p(gpui::rems(4.0 / 13.0))
-                    .flex()
-                    .flex_col()
                     .gap(gpui::rems(1.0 / 13.0))
-                    .rounded(gpui::rems(4.0 / 13.0))
-                    .bg(p.bg_elevated)
-                    .border_1()
-                    .border_color(p.border_default)
-                    .shadow_md()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(rows),
             )
@@ -425,27 +366,44 @@ impl GuiApp {
             .children(overflow_button)
             // `+` creates a new default terminal; the adjacent browsers button
             // opens the quick Profile selector (Tabby-style split).
-            .child(
-                tab_action_button("new-default-tab", "plus", &p, new_terminal_tip)
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                        this.open_default_terminal(window, cx);
-                    })),
-            )
-            .child(
-                tab_action_button(
-                    "open-profile-picker",
-                    "browsers",
-                    &p,
-                    t("topbar.select_profile"),
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+            .child(icon_button(
+                &p,
+                "new-default-tab",
+                "plus",
+                IconButtonOptions {
+                    width: TOP_ACTION_WIDTH,
+                    height: TOP_BAR_HEIGHT,
+                    icon_size: TOP_ICON_SIZE,
+                    tooltip: Some(new_terminal_tip),
+                    aria_label: Some(t("topbar.new_default_terminal")),
+                    ..Default::default()
+                },
+                cx,
+                |this, window, cx| {
+                    this.open_default_terminal(window, cx);
+                },
+            ))
+            .child(icon_button(
+                &p,
+                "open-profile-picker",
+                "browsers",
+                IconButtonOptions {
+                    width: TOP_ACTION_WIDTH,
+                    height: TOP_BAR_HEIGHT,
+                    icon_size: TOP_ICON_SIZE,
+                    tooltip: Some(t("topbar.select_profile")),
+                    aria_label: Some(t("topbar.select_profile")),
+                    ..Default::default()
+                },
+                cx,
+                |this, window, cx| {
                     if this.profile_picker_open {
                         this.close_profile_picker(window, cx);
                     } else {
                         this.open_profile_picker(window, cx);
                     }
-                })),
-            )
+                },
+            ))
             // Empty title-bar area drags the window; double-click maximizes (OS).
             .child(
                 div()
@@ -463,22 +421,24 @@ impl GuiApp {
                 div()
                     .flex()
                     .flex_shrink_0()
-                    .child(
-                        action_button(
-                            "open-help",
-                            "help",
-                            &p,
-                            t("topbar.help"),
-                            HELP_ACTION_WIDTH,
-                            HELP_ICON_SIZE,
-                        )
-                        .role(Role::Button)
-                        .aria_label(t("topbar.help"))
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
+                    .child(icon_button(
+                        &p,
+                        "open-help",
+                        "help",
+                        IconButtonOptions {
+                            width: HELP_ACTION_WIDTH,
+                            height: TOP_BAR_HEIGHT,
+                            icon_size: HELP_ICON_SIZE,
+                            tooltip: Some(t("topbar.help")),
+                            aria_label: Some(t("topbar.help")),
+                            ..Default::default()
+                        },
+                        cx,
+                        |this, _window, cx| {
                             this.help_open = !this.help_open;
                             cx.notify();
-                        })),
-                    )
+                        },
+                    ))
                     .on_children_prepainted(move |bounds, _window, _cx| {
                         if let Some(bounds) = bounds.first() {
                             *help_anchor.borrow_mut() = Some(*bounds);
@@ -488,43 +448,46 @@ impl GuiApp {
             // Settings gear sits next to the window controls and opens the
             // built-in settings UI. The command-bar toggle lives in the
             // bottom status-bar action segment instead of the top bar.
-            .child(
-                action_button(
-                    "open-global",
-                    "gear",
-                    &p,
-                    t("topbar.global_config"),
-                    GEAR_ACTION_WIDTH,
-                    GEAR_ICON_SIZE,
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+            .child(icon_button(
+                &p,
+                "open-global",
+                "gear",
+                IconButtonOptions {
+                    width: GEAR_ACTION_WIDTH,
+                    height: TOP_BAR_HEIGHT,
+                    icon_size: GEAR_ICON_SIZE,
+                    tooltip: Some(t("topbar.global_config")),
+                    aria_label: Some(t("topbar.global_config")),
+                    ..Default::default()
+                },
+                cx,
+                |this, window, cx| {
                     this.toggle_settings(window, cx);
-                })),
-            );
+                },
+            ));
 
         if cfg!(target_os = "windows") {
-            bar = bar
-                .child(window_control_button(
-                    "win-min",
-                    "min",
+            for (id, icon_name, area, close) in [
+                ("win-min", "min", WindowControlArea::Min, false),
+                ("win-max", "max", WindowControlArea::Max, false),
+                ("win-close", "close", WindowControlArea::Close, true),
+            ] {
+                bar = bar.child(icon_button(
                     &p,
-                    WindowControlArea::Min,
-                    false,
-                ))
-                .child(window_control_button(
-                    "win-max",
-                    "max",
-                    &p,
-                    WindowControlArea::Max,
-                    false,
-                ))
-                .child(window_control_button(
-                    "win-close",
-                    "close",
-                    &p,
-                    WindowControlArea::Close,
-                    true,
+                    id,
+                    icon_name,
+                    IconButtonOptions {
+                        width: WINDOW_CONTROL_WIDTH,
+                        height: TOP_BAR_HEIGHT,
+                        icon_size: WINDOW_CONTROL_ICON_SIZE,
+                        close_hover: close,
+                        window_control_area: Some(area),
+                        ..Default::default()
+                    },
+                    cx,
+                    |_this, _window, _cx| {},
                 ));
+            }
         }
 
         bar.children(overflow_popup).into_any_element()

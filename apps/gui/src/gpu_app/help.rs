@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use super::icons::icon;
-use super::settings_widgets::link_card;
+use super::settings_widgets::{elevated_panel, link_card};
 use super::util::Palette;
 use super::GuiApp;
 use crate::i18n::t;
@@ -71,17 +71,10 @@ impl GuiApp {
                     ),
             );
 
-        let panel = div()
+        let panel = elevated_panel(&p, 8.0)
             .id("help-overlay")
             .w(gpui::rems(HELP_PANEL_WIDTH / 13.0))
             .p(gpui::rems(8.0 / 13.0))
-            .flex()
-            .flex_col()
-            .rounded(gpui::rems(8.0 / 13.0))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
-            .shadow_md()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(header)

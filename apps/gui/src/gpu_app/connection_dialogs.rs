@@ -21,11 +21,14 @@ use gpui::{
     Styled as _, Window,
 };
 
-use super::icons::icon;
 use super::quick_connect::{
     default_baud_index, ProfileDraft, QuickConnect, BAUD_RATES,
 };
-use super::util::{input_widget, Palette};
+use super::settings_widgets::{
+    checkbox, elevated_panel, input_box_styled, key_badge, primary_button, secondary_button,
+    InputBoxStyle,
+};
+use super::util::Palette;
 use super::{FocusTarget, GuiApp};
 use crate::i18n::{t, t_args};
 
@@ -374,19 +377,12 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    div()
+                    elevated_panel(&p, 4.0)
                         .id("password-dialog")
                         .absolute()
                         .left(px(left))
                         .top(px(top_bar_h))
                         .w(px(width))
-                        .flex()
-                        .flex_col()
-                        .rounded(gpui::rems(4.0 / 13.0))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
                         .overflow_hidden()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -416,30 +412,19 @@ impl GuiApp {
                                 .gap(gpui::rems(10.0 / 13.0))
                                 .p(gpui::rems(14.0 / 13.0))
                                 .child(
-                                    div()
-                                        .id("password-dialog-input")
-                                        .flex()
-                                        .items_center()
-                                        .h(gpui::rems(40.0 / 13.0))
-                                        .px(gpui::rems(12.0 / 13.0))
-                                        .rounded(gpui::rems(4.0 / 13.0))
-                                        .bg(p.bg_surface)
-                                        .border_1()
-                                        .border_color(if error.is_some() {
-                                            p.danger
-                                        } else {
-                                            p.accent
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(gpui::rems(0.0 / 13.0))
-                                                .text_size(gpui::rems(14.0 / 13.0))
-                                                .text_color(p.text_primary)
-                                                .children(password_input.map(|input| {
-                                                    input_widget(&input)
-                                                })),
+                                    div().id("password-dialog-input").w_full().child(
+                                        input_box_styled(
+                                            &p,
+                                            password_input,
+                                            InputBoxStyle {
+                                                height: 40.0,
+                                                text_size: 14.0 / 13.0,
+                                                invalid: error.is_some(),
+                                                accent: error.is_none(),
+                                                ..Default::default()
+                                            },
                                         ),
+                                    ),
                                 )
                                 .children(error.map(|message| {
                                     div()
@@ -453,125 +438,47 @@ impl GuiApp {
                                         .items_center()
                                         .justify_between()
                                         .gap(gpui::rems(8.0 / 13.0))
+                                        .child(checkbox(
+                                            &p,
+                                            "password-dialog-remember",
+                                            t("connection.password_remember"),
+                                            remember,
+                                            cx,
+                                            |this, window, cx| {
+                                                if let Some(dialog) =
+                                                    this.password_dialog.as_mut()
+                                                {
+                                                    dialog.remember = !dialog.remember;
+                                                }
+                                                this.focus_password_input(window, cx);
+                                            },
+                                        ))
                                         .child(
                                             div()
-                                                .id("password-dialog-remember")
                                                 .flex()
                                                 .items_center()
                                                 .gap(gpui::rems(8.0 / 13.0))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(
-                                                    |this, _: &ClickEvent, window, cx| {
-                                                        if let Some(dialog) =
-                                                            this.password_dialog.as_mut()
-                                                        {
-                                                            dialog.remember = !dialog.remember;
-                                                        }
-                                                        this.focus_password_input(window, cx);
-                                                        cx.notify();
+                                                .child(secondary_button(
+                                                    &p,
+                                                    "password-dialog-cancel",
+                                                    t("connection.cancel"),
+                                                    None,
+                                                    cx,
+                                                    |this, window, cx| {
+                                                        this.cancel_password_dialog(window, cx);
                                                     },
                                                 ))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .w(gpui::rems(16.0 / 13.0))
-                                                        .h(gpui::rems(16.0 / 13.0))
-                                                        .rounded(gpui::rems(3.0 / 13.0))
-                                                        .bg(if remember {
-                                                            p.accent
-                                                        } else {
-                                                            p.bg_canvas
-                                                        })
-                                                        .border_1()
-                                                        .border_color(if remember {
-                                                            p.accent
-                                                        } else {
-                                                            p.border_strong
-                                                        })
-                                                        .children(remember.then(|| {
-                                                            icon("check", 12.0, p.text_inverse)
-                                                        })),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(gpui::rems(1.0))
-                                                        .text_color(p.text_primary)
-                                                        .child(SharedString::from(t(
-                                                            "connection.password_remember",
-                                                        ))),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(gpui::rems(8.0 / 13.0))
-                                                .child(
-                                                    div()
-                                                        .id("password-dialog-cancel")
-                                                        .flex()
-                                                        .items_center()
-                                                        .h(gpui::rems(32.0 / 13.0))
-                                                        .px(gpui::rems(12.0 / 13.0))
-                                                        .rounded(gpui::rems(4.0 / 13.0))
-                                                        .cursor_pointer()
-                                                        .text_size(gpui::rems(1.0))
-                                                        .text_color(p.text_secondary)
-                                                        .hover(|s| {
-                                                            s.bg(p.bg_hover)
-                                                                .text_color(p.text_primary)
-                                                        })
-                                                        .on_click(cx.listener(
-                                                            |this,
-                                                             _: &ClickEvent,
-                                                             window,
-                                                             cx| {
-                                                                this.cancel_password_dialog(
-                                                                    window, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(SharedString::from(t(
-                                                            "connection.cancel",
-                                                        ))),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id("password-dialog-ok")
-                                                        .flex()
-                                                        .items_center()
-                                                        .h(gpui::rems(32.0 / 13.0))
-                                                        .px(gpui::rems(14.0 / 13.0))
-                                                        .rounded(gpui::rems(4.0 / 13.0))
-                                                        .bg(if busy {
-                                                            p.bg_active
-                                                        } else {
-                                                            p.accent
-                                                        })
-                                                        .text_size(gpui::rems(1.0))
-                                                        .text_color(if busy {
-                                                            p.text_muted
-                                                        } else {
-                                                            p.text_inverse
-                                                        })
-                                                        .cursor_pointer()
-                                                        .hover(|s| s.opacity(0.92))
-                                                        .on_click(cx.listener(
-                                                            |this,
-                                                             _: &ClickEvent,
-                                                             window,
-                                                             cx| {
-                                                                this.submit_password_dialog(
-                                                                    window, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(SharedString::from(t(
-                                                            "connection.ok",
-                                                        ))),
-                                                ),
+                                                .child(primary_button(
+                                                    &p,
+                                                    "password-dialog-ok",
+                                                    t("connection.ok"),
+                                                    None,
+                                                    !busy,
+                                                    cx,
+                                                    |this, window, cx| {
+                                                        this.submit_password_dialog(window, cx);
+                                                    },
+                                                )),
                                         ),
                                 ),
                         ),
@@ -631,20 +538,7 @@ impl GuiApp {
                             .text_color(p.text_primary)
                             .child(SharedString::from(rate.to_string())),
                     )
-                    .children(is_selected.then(|| {
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .px(gpui::rems(6.0 / 13.0))
-                            .h(gpui::rems(22.0 / 13.0))
-                            .rounded(gpui::rems(3.0 / 13.0))
-                            .bg(p.bg_canvas)
-                            .text_size(gpui::rems(12.0 / 13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from("ENTER →"))
-                    }))
+                    .children(is_selected.then(|| key_badge(&p, "ENTER →", None)))
             })
             .collect::<Vec<_>>();
 
@@ -663,20 +557,13 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    div()
+                    elevated_panel(&p, 4.0)
                         .id("baud-dialog")
                         .absolute()
                         .top(px(top_bar_h))
                         .left(px(left))
                         .w(px(width))
                         .max_h(px(max_h))
-                        .flex()
-                        .flex_col()
-                        .rounded(gpui::rems(4.0 / 13.0))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
                         .overflow_hidden()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
