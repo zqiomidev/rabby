@@ -87,7 +87,7 @@ GUI 直连会导致：
 
 - 可选嵌入式 MCP Streamable HTTP 监听（docs/08 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `dotterm-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `dotterm core status`）与优雅退出释放端口；不在 GUI 显示/管理。
 
-- 插件 Host 与 Hook 分发（docs/15）：发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部插件进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制；插件代码永不进入 Core/GUI 进程，密钥解析能力对插件/ Hook 硬禁止。
+- 内置 Core 插件（静态编译，如内置 logging 插件接管会话日志写盘/轮转/保留）、外部插件 Host 与 Hook 分发（docs/15）：内置插件经 `CorePlugin`/`CoreExtensions` 注册（如 `SessionLogProvider`/`LogSink`）；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/ Hook 硬禁止。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 
@@ -114,10 +114,8 @@ GPUI 进程，负责：
 - 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、单实例锁、等 socket 就绪），已运行则直连；GUI 关闭不停止 Core/Session。
 - **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。
 
-- 会话标签、侧栏、底部命令栏（悬浮卡片）与会话状态栏（侧栏与底部命令栏支持拖拽调整大小；状态栏显示活动会话连接状态/重新连接/录制开关/IO 统计）；水平/垂直分屏暂缓。
-
-- Profile 编辑器。
-
+- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段由内置纯 GUI command-bar 插件驱动，录制段由内置 logging 插件驱动；状态栏右下操作段顺序 `[插件更多?] → [命令栏显隐] → [日志录制] → [重新连接(最右)]`）；水平/垂直分屏暂缓。
+- 内置 GUI 插件注册表（`GuiPluginRegistry`）与外部插件声明式贡献的渲染（「更多」菜单等）；不加载插件 UI/DOM 代码。
 - 终端网格渲染与输入编码。
 
 - 主题 Token 到 GPUI 颜色的映射。
@@ -204,33 +202,35 @@ GUI **不持有**：
 
   ```text
   apps/
-    core/              # daemon 入口
+    core/              # daemon 入口（组合根）
     gui/               # GPUI 入口
-    cli/               # clap 入口（共享操作层适配器）
-    mcp-server/        # MCP Server 入口（rmcp Server，共享操作层适配器）
+    cli/               # clap 入口（共享操作层适配器；内嵌 dotterm mcp stdio）
 
   crates/
     protocol/          # IPC DTO、RPC、事件、版本、能力协商
     ipc/               # interprocess 封装、帧编解码、连接管理
     core-client/       # 共享操作层：CLI/MCP/SDK 共用的参数校验、操作、错误、结果
-    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅（docs/15）
+    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅、Target API 重导出、plugin_runtime（docs/15）
+    plugin/            # 插件 Manifest/发现/权限/外部进程 Host + Core/GUI/CLI Target API
+    builtin-plugins/   # 内置插件注册表：logging（Core 写盘 + GUI 录制段 + CLI logs）、command-bar（GUI）
+    logging/           # 日志配置、会话日志 sink/轮转/保留、正则高亮规则
+    paths/             # 统一数据根/插件数据目录解析
     profile/           # Profile 模型、Schema、解析、继承、校验
     profile-detect/    # 动态自动检测（本机 Shell / ssh config / WSL / 串口，只读 auto Profile）
     profile-store/     # 文件发现、watch、原子保存、revision、自动检测合并与 TTL 缓存
-    session/           # Session Supervisor、状态机、重连
+    session/           # Session Supervisor、状态机、重连、日志 sink 扩展点
     terminal-model/    # alacritty_terminal / vte 封装
-    terminal-render/   # GPUI 自定义 Element：网格、字形、背景、选区
+    terminal-render/   # GPUI 自定义 Element：网格、字形、背景、选区与高亮叠加
     terminal-input/    # 键盘、鼠标、粘贴到 ANSI 字节序列
     adapter-pty/       # portable-pty
     adapter-ssh/       # russh
     adapter-wsl/       # wsl.exe + ConPTY
     adapter-serial/    # tokio-serial
     adapter-telnet/    # 受控 Tokio TCP / telnet 协议子集
-    mcp-server/        # rmcp Server 封装（工具/传输/认证，不含业务语义）
+    mcp-server/        # rmcp Server 库（工具/传输/认证/内嵌 HTTP，不含业务语义）
     secrets/           # keyring + secret://
     theme/             # 语义 Token、主题解析、ANSI 调色板
-    ui-kit/            # 应用组件：TabBar、ProfileList、QuickBar 等
-    observability/     # tracing、指标、审计
+    ui-kit/            # 纯状态模型：TabBar、ProfileList、QuickBar、Picker 等
   ```
 
 > 注：历史 MCP Client 产物（旧 `crates/mcp` / `apps/mcp-client`）已移除；当前 MCP 能力通过 `crates/mcp-server` 共享库 + `crates/core-client` 实现。
@@ -248,8 +248,8 @@ GUI **不持有**：
 - `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块；`core` 作为组合根可依赖 `mcp-server` 库以启动嵌入式 Streamable HTTP（`source=mcp` 经自连 IPC，无反向依赖/环）。
 
 - `sdk`（`dotterm-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
-
-- `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`（可选复用 core-client），但不能依赖 `adapter-*`。
+- `plugin`、`builtin-plugins` 是 UI 无关的插件/Target 层，不依赖 GPUI/适配器；`builtin-plugins` 的 logging Core 插件依赖 `logging`/`session` trait 扩展点与 `protocol`，不直接访问会话状态存储。
+- `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`plugin`、`builtin-plugins`（GUI target 注册/内置插件宿主），但不能依赖 `adapter-*`。
 
 - `core` 是组合根，负责装配所有适配器。
 
@@ -469,7 +469,7 @@ GUI **不持有**：
 
 ##### P0 落地状态（2026-12-24）
 
-- **可见会话过滤**：`session.setVisible` 请求（`Request::SessionSetVisible`）由 GUI 在活动标签/编辑器切换时发送；Core 每客户端 outbox 只推可见会话的 `terminalDelta`，后台标签不排队；切回时 GUI 自动 `session.snapshot` 补齐。未声明可见性的旧客户端（CLI/MCP）保持兼容，仍接收全部 delta。隐藏会话 100 个 delta 入队数为 0。
+- **可见会话过滤**：`session.setVisible` 请求（`Request::SessionSetVisible`）由 GUI 在活动标签/终端切换时发送；Core 每客户端 outbox 只推可见会话的 `terminalDelta`，后台标签不排队；切回时 GUI 自动 `session.snapshot` 补齐。未声明可见性的旧客户端（CLI/MCP）保持兼容，仍接收全部 delta。隐藏会话 100 个 delta 入队数为 0。
 - **只发脏行/可见视口 + 分块 snapshot**：`terminal-model` 只发送 damaged 行/列、snapshot 仅可见视口；新增 `session.snapshotSlice`（`start_row`/`max_rows`）分页响应与 `TerminalSnapshotSlice`/`SnapshotAssembler`（所有分片共享 seq，尺寸/行序校验，变更时重启）；80×24 整屏 snapshot 3092 B，8 行分片单帧最大 1155 B。
 - **有界最新态队列与背压**：`ClientOutbox` 默认容量 32；溢出丢弃中间 delta 并按会话折叠为单个 `terminal.resync` 标记（附 `latestSeq`），写循环永不阻塞 Session Actor/事件广播；客户端收到 `terminal.resync` 后请求 snapshot 恢复。压测 100 个 delta 拥堵 → 100 dropped/coalesced、1 个 resync 标记。
 - **GUI 后台解码 + 按帧合并**：IPC 读帧/JSON 解码已在独立 Tokio worker 线程；UI 线程新增 `FrameCoalescer`（8 ms 刷新周期前缘节流：距离上次 flush ≥8ms 立即 apply/notify，否则合并到周期结束，避免固定 8ms 延迟），`TerminalGrid` 按 `row_versions` 只重建脏行（`frame_build_stats`），`TerminalElement` 按行版本+样式 epoch 缓存 shaped 行并记录 prepaint+paint 耗时 p95。100k 行滚动模拟（4 delta/帧）：25k 帧、p95 0.97 ms（进程内模型帧构建，非真实 GPU 光栅化）、有效 1312 fps、合并率 0.75；真实 GUI 实测 `TerminalElement` prepaint+paint p50 由 9.20ms 降至 0.92ms。
@@ -517,16 +517,16 @@ GUI **不持有**：
 
 ## 7. Workspace 归谁管
 
-- **统一数据布局（docs/14 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。旧 `~/.config/dotterm/{profiles,plugins}` 首次启动复制迁移且不覆盖/不删除。GUI 打开 Profile 文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，不得各自硬编码路径。
+- **统一数据布局（docs/14 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。旧 `~/.config/dotterm/{profiles,plugins}` 首次启动复制迁移且不覆盖/不删除。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
 
 - Core 只关心 Session，不关心 GUI 标签排列。
 
-- Workspace 布局（标签顺序、分屏、侧栏宽度、面板宽度、恢复策略）属于 GUI 的本地运行状态，其**持久化配置统一落在 `global.yaml` 的 `workspace` 段**（遵循 P1：一切配置皆 Profile），由 GUI 读写、Core 不解释其语义。不引入独立的 `workspace profile` 或 `kind: workspace`；`global.yaml` 即唯一布局配置来源。
+- Workspace 布局（标签顺序、底部 dock 高度/显隐、恢复策略）属于 GUI 的本地运行状态，其**持久化配置统一落在 `global.yaml` 的 `workspace` 段**（遵循 P1：一切配置皆 Profile），由 GUI 读写、Core 不解释其语义。不引入独立的 `workspace profile` 或 `kind: workspace`；`global.yaml` 即唯一布局配置来源。旧 `sidebar_*` 字段仅在 Profile schema 保留解析兼容，GUI 不读写。
 
 - GUI 将当前打开的 Profile 列表按标签顺序记录在 `global.yaml` 的 `workspace.open_profiles`；重启 GUI 时：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；
   - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则 `local-default`/首个终端 Profile）。
-  - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认侧栏/底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
+  - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
 - 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`DOTTERM_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
   - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
   - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
@@ -546,11 +546,11 @@ GUI **不持有**：
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。
 
-- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `13-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
+- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `13-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留由内置 `com.dotterm.builtin.logging` Core 插件实现，Core 仅保留配置解析、输出采集/缓冲、安全边界与 `LogSink` 扩展点；会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
 
-- 插件（docs/15 §6.4）：始终是独立外部进程，只通过 IPC（`plugin.hello` 绑定身份 + 权限校验）或 Host 的 stdio 动作协议与 Core 交互；Manifest/`global.yaml` 授权默认拒绝，`secret`/`keychain` 等能力在协议 allowlist 中不存在且硬拒绝；声明式贡献仅下发数据，GUI 只渲染图标+文字并调用 `plugin.action`，不加载插件 UI/DOM 代码；插件崩溃/超时/恶意输出只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 为新增审计来源（由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`）。
+- 插件（docs/15 §6）：分 `core`/`gui`/`cli` target；官方内置插件（logging、command-bar）静态编译进对应目标，不加载第三方动态库/脚本；第三方插件保持独立外部进程，只通过 IPC（`plugin.hello` 绑定身份 + 权限校验）或 Host 的 stdio 动作协议与 Core 交互。插件身份（`plugin_id + target`）与审计 `source` 分离：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件内部执行，外部插件固定 `source=plugin` 且由 Core 强制；Manifest/`global.yaml` 授权默认拒绝（内置插件默认启用、权限固定），`secret`/`keychain` 等能力在协议 allowlist 中不存在且硬拒绝；声明式贡献仅下发数据，GUI 不加载插件 UI/DOM 代码；外部插件崩溃/超时/恶意输出只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`。
 
 ## 9. 可参考架构
 

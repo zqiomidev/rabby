@@ -13,7 +13,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | Token | 用途 |
 | --- | --- |
 | `bg.canvas` | 应用最底层背景 |
-| `bg.surface` | 侧栏、TabBar、QuickBar |
+| `bg.surface` | TabBar、底部 dock、设置页表面 |
 | `bg.elevated` | 弹出层、菜单、悬浮层 |
 | `bg.terminal` | 终端默认背景 |
 | `bg.selection` | 文本选区 |
@@ -289,7 +289,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     density: compact
   ```
 
-| 密度 | 侧栏项高 | 控件高度 | 字号 |
+| 密度 | 列表行高 | 控件高度 | 字号 |
 | --- | --- | --- | --- |
 | compact | 28px | 28px | 12–13px |
 | cozy | 34px | 32px | 13–14px |

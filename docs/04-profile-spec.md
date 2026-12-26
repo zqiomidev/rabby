@@ -149,7 +149,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 ## 5. `kind: global`
 
-全局 Profile 控制 GUI、应用默认值以及对外 MCP Server 的传输/认证/工具权限（`mcp_server` 段）；`workspace` 持久化侧栏与底部命令栏等可拖拽尺寸：
+全局 Profile 控制 GUI、应用默认值以及对外 MCP Server 的传输/认证/工具权限（`mcp_server` 段）；`workspace` 持久化底部命令栏、默认终端与打开会话等运行布局：
 
   ```yaml
   schema_version: 1
@@ -185,9 +185,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
   workspace:
     restore_layout: true
-    sidebar_width: 240
-    sidebar_collapsed: true    # 默认 true（收起/宽度 0）；用户展开/收起后持久化为 false/true
-    bottom_bar_height: 152     # 默认 152，范围 96–320（GUI 可拖拽并持久化）
+    bottom_bar_height: 152     # 默认 108，范围 96–320（GUI 可拖拽并持久化）
     bottom_bar_hidden: false
     default_profile: local-default        # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
     open_profiles: [local-default]        # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
@@ -220,12 +218,16 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
 
-  plugins:                    # 插件启用与显式授权（docs/15 §6.4；默认关闭/默认拒绝）
+  plugins:                    # 外部插件启用与显式授权（默认关闭/默认拒绝；内置插件默认启用）
     entries:
-      com.example.notifier:
+      com.example.notifier:   # 外部插件
         enabled: true
         operations: [session.list, session.read, hooks.subscribe]
         events: [session.opened, session.state_changed]
+      # com.dotterm.builtin.logging:       # 内置插件可显式禁用（默认启用；权限固定）
+      #   enabled: false
+      # com.dotterm.builtin.command-bar:
+      #   enabled: false
 
   status_bar:                 # 旧状态栏字段：保留解析但不再渲染（新会话状态栏见 docs/03 §9）
     fields:
@@ -244,10 +246,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         keys: Ctrl+Shift+P
       - action: session.new_local
         keys: Ctrl+Shift+T
-      - action: profile.edit
-        keys: Ctrl+E
-      - action: profile.save
-        keys: Ctrl+S
+      - action: terminal.copy
+        keys: Alt+C
 
   logging:
     level: info
@@ -290,23 +290,24 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`），缺省值与旧行为一致（`right_click: menu`、`scroll_on_input: true`）。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
-`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。GUI 用它打开 `global.yaml`（顶栏齿轮）与选择器右键菜单中的 Profile 文件；缺省/留空回退默认方式。旧字段/未知字段兼容：缺省不做任何覆盖。
+`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。仅用于设置 → 配置文件页的「显示配置文件」按钮打开 `global.yaml`（不再提供选择器/齿轮右键的外部编辑入口）；缺省/留空回退默认方式。
 
 `workspace` 字段说明：
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
-- `sidebar_width` / `sidebar_collapsed` / `bottom_bar_hidden`：为旧配置兼容保留解析与原样持久化；GUI 已移除侧栏，`sidebar_*` 不再影响布局，命令栏显隐按当前会话独立保存（见 docs/03 §8）。
-- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。
-- `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置侧栏/底栏等几何尺寸，不丢弃 `default_profile`/`open_profiles`。
-- Profile 选择器右键菜单中的“设为默认终端”会更新 `default_profile` 并持久化；选择器底部“打开文件夹”打开用户 Profile 目录；右键“编辑 Profile 文件”与顶栏齿轮（`global.yaml`）使用外部编辑器（`app.editor` / `DOTTERM_EDITOR` / `EDITOR` / 系统默认打开方式）。
+- `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。`sidebar_width` / `sidebar_collapsed` 仅作为旧配置字段在 Profile schema 中保留解析兼容，GUI 已无侧栏，不读取也不写入（默认模板不再生成）。
+- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
+- `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
+- 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 
-`plugins` 段（Profile-first，仅 `kind: global` 有效；docs/15 §6.4）：
+`plugins` 段（Profile-first，仅 `kind: global` 有效；docs/15 §6）：
 
-- `entries.<plugin-id>`：`enabled`（默认 `false`）、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。有效权限 = 插件 Manifest 声明 ∩ 此处显式授权。
-- 仅允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
+- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部插件有效权限 = Manifest 声明 ∩ 此处显式授权；内置插件权限固定为 Manifest 声明值，不受 grants 影响，仅 `enabled: false` 可禁用。
+- 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停插件进程并重新计算权限。
-- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/14 §4、docs/15 §6.4.1）。
+- 内置插件 `com.dotterm.builtin.logging`（core/gui/cli）与 `com.dotterm.builtin.command-bar`（gui）默认启用；禁用时在 `plugins.entries.<id>.enabled: false`（或 `dotterm plugin disable <id>`）。禁用 logging 后 `session.logging` 与相关动作返回 `plugin_disabled`；禁用 command-bar 后底部 dock 与状态栏显隐段隐藏。
+- 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停插件并重新计算权限。
+- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/14 §4、docs/15 §6.4.1）。插件私有数据目录为 `<data-root>/plugins/<plugin_id>`（`dotterm_paths::plugin_data_dir`）。
 
 `keymap` 规则（docs/03 §11）：
 

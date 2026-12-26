@@ -103,13 +103,13 @@
 
 1. 记录每个字段的来源，供诊断与 Hover 使用。
 
-Map 递归合并；List 默认替换；`quick_commands` 与 `mcp.servers` 按 `id` 合并。
+Map 递归合并；List 默认替换；`quick_commands` 按 `id` 合并；`plugins.entries` 按插件 id 合并。
 
 ## 6. Schema 生成与校验
 
 ### 6.1 单一事实来源
 
-Rust 类型 + Serde + Schemars 生成 JSON Schema 2020-12。编辑器与 Core 使用同一份生成产物，避免两套规则漂移。
+Rust 类型 + Serde + Schemars 生成 JSON Schema 2020-12。Core、GUI 表单与诊断使用同一份生成产物，避免规则漂移。
 
 ### 6.2 校验库
 
@@ -144,7 +144,7 @@ Rust 类型 + Serde + Schemars 生成 JSON Schema 2020-12。编辑器与 Core �
 1. **保留 CST/字节偏移**：解析阶段使用保留源码位置的解析器（YAML 用 `serde_yaml` 的标记或 `yaml-rust` 的 `MarkedYaml`），为每个映射键与标量记录 `(文件, 起始字节, 结束字节)`，构建 `pointer → Span` 表。
 2. **按来源文件归属诊断**：5. 中记录的字段来源（来源文件 + 原始 pointer）让诊断能落回**定义该字段的原始文件**，而非合并后的虚拟文档；继承覆盖产生的冲突标注到子文件，父文件只读展示。
 3. **字节偏移 → 行列**：按文件换行表把字节区间换算成 1-based `(line, column)`，作为 `range` 返回；无对应 Span（如跨文件缺失必填字段）时回退到该对象/文件根范围，并标注 `code = profile.schema.missing_*`。
-4. **编辑器与 Core 共用**：该映射表由 `profile` crate 统一提供，GUI 编辑器直接消费，避免两套定位逻辑漂移。
+4. **Core 与客户端共用**：该映射表由 `profile` crate 统一提供，GUI/CLI 诊断直接消费，避免两套定位逻辑漂移。
 
 ## 7. 变量展开
 
@@ -210,7 +210,7 @@ Core 保存：
   profile rollback <id> --to <revision>
   ```
 
-GUI 编辑器显示差异，由用户确认后保存。
+GUI 显示保存状态/冲突诊断，由用户确认后重新加载或保存（无内置差异/合并编辑器）。
 
 ## 9. 并发写
 

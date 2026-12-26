@@ -50,7 +50,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
   profiles/     # 用户配置 YAML（GUI “打开配置文件夹”打开此目录）
   logs/         # 调试日志与会话日志（sessions/）
   state/        # runtime-state.json（Core 运行状态快照）
-  plugins/      # 用户插件（一级子目录为插件，含 plugin.yaml）
+  plugins/      # 用户外部插件（一级子目录为插件，含 plugin.yaml）与内置插件私有数据（plugins/<plugin_id>/）
 ```
 
 `<data-root>` 解析顺序（优先级从高到低）：
@@ -89,7 +89,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/13 §3）。
 - 默认状态目录：`<data-root>/state`（`runtime-state.json`；`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。
 - keyring 服务名：`dotterm`（**不做旧服务名回退**）。
-- GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`dotterm_paths::profiles_dir()` / `dotterm_paths::plugin_data_dir(id)`），保证与 Core 监听目录一致。
+- GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`dotterm_paths::profiles_dir()` / `dotterm_paths::plugin_data_dir(id)` → `<data-root>/plugins/<plugin_id>`），保证与 Core 监听目录一致。
 
 ## 5. 迁移清单（已完成，零兼容）
 
