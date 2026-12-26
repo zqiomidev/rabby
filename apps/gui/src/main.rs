@@ -112,6 +112,20 @@ mod tests {
     }
 
     #[test]
+    fn tab_overflow_popup_uses_root_overlay_and_terminal_padding_is_centered() {
+        let topbar = include_str!("gpu_app/topbar.rs");
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        let app = include_str!("gpu_app.rs");
+        assert!(topbar.contains("fn render_tab_overflow_overlay("));
+        assert!(topbar.contains("overflow_layout("));
+        assert!(main_panel.contains("self.render_tab_overflow_overlay(cx)"));
+        assert!(main_panel.contains(".children(tab_overflow_overlay)"));
+        assert!(!topbar.contains("bar.children(overflow_popup)"));
+        assert!(app.contains("vertical_slack * 0.5"));
+        assert!(main_panel.contains("self.term_geometry.origin_y - self.top_bar_height()"));
+    }
+
+    #[test]
     fn gui_chrome_is_de_noised_and_yaml_only() {
         let app = include_str!("gpu_app.rs");
         let topbar = include_str!("gpu_app/topbar.rs");

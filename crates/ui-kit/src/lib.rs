@@ -262,6 +262,34 @@ impl TabBarState {
         ((0..visible_count).collect(), (visible_count..total).collect())
     }
 
+    /// Split tabs into visible and overflow-hidden using the real geometry:
+    /// when everything fits no overflow button is shown; otherwise only the
+    /// overflow button width is reserved (not a whole tab slot), so as many
+    /// tabs as possible stay visible.
+    pub fn overflow_layout(
+        &self,
+        available_width: f32,
+        tab_width: f32,
+        overflow_button_width: f32,
+    ) -> (Vec<usize>, Vec<usize>) {
+        let tab_width = tab_width.max(1.0);
+        let total = self.tabs.len();
+        if total == 0 {
+            return (Vec::new(), Vec::new());
+        }
+        if total as f32 * tab_width <= available_width + 0.01 {
+            return ((0..total).collect(), Vec::new());
+        }
+        if total == 1 {
+            return (vec![0], Vec::new());
+        }
+        let usable = (available_width - overflow_button_width.max(0.0)).max(tab_width);
+        let visible_count = ((usable / tab_width).floor() as usize)
+            .max(1)
+            .min(total.saturating_sub(1));
+        ((0..visible_count).collect(), (visible_count..total).collect())
+    }
+
     /// How many tabs fit into `available_width` (reserving room for fixed controls).
     pub fn max_visible_tabs(available_width: f32, tab_width: f32) -> usize {
         let tab_width = tab_width.max(1.0);
@@ -990,6 +1018,13 @@ mod tests {
         assert!(hidden.is_empty());
         assert_eq!(TabBarState::max_visible_tabs(700.0, 176.0), 3);
         assert_eq!(TabBarState::max_visible_tabs(10.0, 176.0), 1);
+        // Reserving only the overflow button width keeps more tabs visible.
+        let (visible, hidden) = tabs.overflow_layout(945.0, 193.0, 38.0);
+        assert_eq!(visible.len(), 4);
+        assert_eq!(hidden.len(), 2);
+        let (visible, hidden) = tabs.overflow_layout(2000.0, 193.0, 38.0);
+        assert_eq!(visible.len(), 6);
+        assert!(hidden.is_empty());
 
         // reorder_before moves a tab in front of the target while preserving active tab.
         tabs.activate("s2");

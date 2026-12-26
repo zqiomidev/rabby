@@ -166,12 +166,18 @@ impl GuiApp {
             container = container.track_focus(&handle);
         }
 
+        // Match the vertical grid centering computed by sync_terminal_size so
+        // top and bottom whitespace around the terminal are consistent.
+        let pad_y = (self.term_geometry.origin_y - self.top_bar_height()).max(0.0);
         let content = div()
             .flex_1()
             .min_h(gpui::rems(0.0 / 13.0))
             .min_w(gpui::rems(0.0 / 13.0))
             .flex()
-            .p(px(padding))
+            .pt(px(pad_y))
+            .pb(px(pad_y))
+            .pl(px(padding))
+            .pr(px(padding))
             .child(element);
 
         let mut overlays: Vec<AnyElement> = Vec::new();
@@ -653,6 +659,7 @@ impl Render for GuiApp {
         };
         let settings_overlay = self.render_settings_overlay(cx);
         let help_overlay = self.render_help_overlay(cx);
+        let tab_overflow_overlay = self.render_tab_overflow_overlay(cx);
         let config_dialog = if self.has_config_panel_dialog() {
             let p = Palette::from_theme(&self.theme);
             Some(self.render_config_panel_dialog(&p, window, cx))
@@ -726,6 +733,7 @@ impl Render for GuiApp {
             .children(quick_dialog)
             .children(settings_overlay)
             .children(help_overlay)
+            .children(tab_overflow_overlay)
             .children(config_dialog)
             .children(connection_dialogs)
             .children(connections_modals)

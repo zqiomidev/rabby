@@ -10,7 +10,7 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, WindowControlArea,
 };
-use dotterm_ui_kit::{layout, TabBarState};
+use dotterm_ui_kit::layout;
 
 use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
@@ -30,8 +30,9 @@ const WINDOW_CONTROL_WIDTH: f32 = 46.0;
 const WINDOW_CONTROL_ICON_SIZE: f32 = 14.0;
 
 impl GuiApp {
-    pub(super) fn render_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::from_theme(&self.theme);
+    /// Visible/hidden tab split plus the computed x offset (in logical px) of
+    /// the overflow button. Shared by the top bar and the root overlay popup.
+    fn tab_overflow_metrics(&self) -> (Vec<usize>, Vec<usize>, f32, f32, f32) {
         let vw = self.viewport.0;
         let factor = self.ui_scale_factor();
         let bar_h = TOP_BAR_HEIGHT * factor;
@@ -45,13 +46,18 @@ impl GuiApp {
         let right_actions = (HELP_ACTION_WIDTH + GEAR_ACTION_WIDTH) * factor + windows_controls;
         let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
         let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
-        let max_visible = TabBarState::max_visible_tabs(avail, tab_w);
-        let (visible_idx, hidden_idx) = self.tab_bar.overflow_split(max_visible);
+        let overflow_button_width = TOP_ACTION_WIDTH * factor;
+        let (visible, hidden) =
+            self.tab_bar
+                .overflow_layout(avail, tab_w, overflow_button_width);
+        let overflow_x = visible.len() as f32 * tab_w + settings_tab_width;
+        (visible, hidden, tab_w, bar_h, overflow_x)
+    }
 
-        // Tabs show only the colored shell badge + session/profile name
-        // (no numeric index/count prefix).
-        let tabs_data: Vec<(usize, String, String, String, bool, super::profile_icons::ShellIconKind)> = self
-            .tab_bar
+    fn tab_display_rows(
+        &self,
+    ) -> Vec<(usize, String, String, String, bool, super::profile_icons::ShellIconKind)> {
+        self.tab_bar
             .tabs
             .iter()
             .enumerate()
@@ -84,7 +90,162 @@ impl GuiApp {
                     icon_kind,
                 )
             })
-            .collect();
+            .collect()
+    }
+
+    /// Root-level overflow dropdown layer (sibling above the terminal so it
+    /// is never covered by the main surface). Clicking outside or Esc closes.
+    pub(super) fn render_tab_overflow_overlay(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.overflow_open {
+            return None;
+        }
+        let (_visible, hidden_idx, tab_w, bar_h, overflow_x) = self.tab_overflow_metrics();
+        if hidden_idx.is_empty() {
+            return None;
+        }
+        let _ = tab_w;
+        let p = Palette::from_theme(&self.theme);
+        let (vw, vh) = self.viewport;
+        let factor = self.ui_scale_factor();
+        let overflow_button_width = TOP_ACTION_WIDTH * factor;
+        let panel_w = 260.0f32.min((vw - 16.0).max(120.0));
+        let left = ((overflow_x + overflow_button_width - panel_w).max(8.0))
+            .min((vw - panel_w - 8.0).max(8.0));
+        let tabs_data = self.tab_display_rows();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for idx in hidden_idx.iter().copied() {
+            let Some((_idx, session_id, name, badge, active, icon_kind)) = tabs_data.get(idx).cloned()
+            else {
+                continue;
+            };
+            let click_id = session_id.clone();
+            let close_id = session_id.clone();
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("overflow-tab-{session_id}")))
+                    .role(Role::Button)
+                    .aria_label(name.clone())
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(8.0 / 13.0))
+                    .px(gpui::rems(10.0 / 13.0))
+                    .h(gpui::rems(34.0 / 13.0))
+                    .rounded(gpui::rems(4.0 / 13.0))
+                    .bg(if active { p.bg_active } else { p.bg_elevated })
+                    .hover(|style| style.bg(p.bg_hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.overflow_open = false;
+                        this.on_tab_click(click_id.clone(), window, cx);
+                    }))
+                    .child(shell_badge(icon_kind, 15.0, Some(&self.theme), None, None))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(gpui::rems(0.0 / 13.0))
+                            .truncate()
+                            .text_size(gpui::rems(1.0))
+                            .text_color(p.text_primary)
+                            .child(SharedString::from(name)),
+                    )
+                    .child(
+                        div()
+                            .text_size(gpui::rems(11.0 / 13.0))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(type_label(&badge))),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("overflow-close-{session_id}")))
+                            .role(Role::Button)
+                            .aria_label(t("topbar.close_tab"))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(gpui::rems(22.0 / 13.0))
+                            .h(gpui::rems(22.0 / 13.0))
+                            .text_size(gpui::rems(15.0 / 13.0))
+                            .text_color(p.text_muted)
+                            .hover(|style| style.text_color(p.danger))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.overflow_open = false;
+                                this.close_session(&close_id.clone(), window, cx);
+                            }))
+                            .child(icon("close", 13.0, p.text_muted)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let panel = elevated_panel(&p, 4.0)
+            .id("overflow-popup")
+            .absolute()
+            .top(px(bar_h))
+            .left(px(left))
+            .w(px(panel_w))
+            .p(gpui::rems(4.0 / 13.0))
+            .gap(gpui::rems(1.0 / 13.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(rows)
+            .into_any_element();
+        Some(
+            div()
+                .id("tab-overflow-backdrop")
+                .role(Role::Menu)
+                .absolute()
+                .left(gpui::rems(0.0 / 13.0))
+                .top(gpui::rems(0.0 / 13.0))
+                .w(px(vw))
+                .h(px(vh))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                        this.overflow_open = false;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                        this.overflow_open = false;
+                        cx.notify();
+                    }),
+                )
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn render_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::from_theme(&self.theme);
+        let vw = self.viewport.0;
+        let factor = self.ui_scale_factor();
+        let bar_h = TOP_BAR_HEIGHT * factor;
+        let tab_w = layout::TAB_WIDTH as f32 * factor;
+        let windows_controls = if cfg!(target_os = "windows") {
+            WINDOW_CONTROL_WIDTH * factor * 3.0
+        } else {
+            0.0
+        };
+        let left_actions = TOP_ACTION_WIDTH * factor * 2.0;
+        let right_actions = (HELP_ACTION_WIDTH + GEAR_ACTION_WIDTH) * factor + windows_controls;
+        let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
+        let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
+        let overflow_button_width = TOP_ACTION_WIDTH * factor;
+        let (visible_idx, hidden_idx) =
+            self.tab_bar
+                .overflow_layout(avail, tab_w, overflow_button_width);
+        if self.overflow_open && hidden_idx.is_empty() {
+            self.overflow_open = false;
+        }
+
+        // Tabs show only the colored shell badge + session/profile name
+        // (no numeric index/count prefix).
+        let tabs_data = self.tab_display_rows();
 
         let mut tab_elements: Vec<AnyElement> = Vec::new();
         for idx in visible_idx {
@@ -264,6 +425,7 @@ impl GuiApp {
                     icon_size: TOP_ICON_SIZE,
                     tooltip: Some(t("topbar.more_tabs")),
                     aria_label: Some(t("topbar.more_tabs")),
+                    active: self.overflow_open,
                     ..Default::default()
                 },
                 cx,
@@ -275,76 +437,6 @@ impl GuiApp {
         } else {
             None
         };
-        let overflow_popup = if self.overflow_open && hidden_count > 0 {
-            let mut rows: Vec<AnyElement> = Vec::new();
-            for idx in hidden_idx.iter().copied() {
-                let Some((_idx, session_id, name, _badge, active, _icon_kind)) = tabs_data.get(idx).cloned()
-                else {
-                    continue;
-                };
-                let click_id = session_id.clone();
-                let close_id = session_id.clone();
-                rows.push(
-                    div()
-                        .id(SharedString::from(format!("overflow-tab-{session_id}")))
-                        .flex()
-                        .items_center()
-                        .gap(gpui::rems(8.0 / 13.0))
-                        .px(gpui::rems(10.0 / 13.0))
-                        .h(gpui::rems(34.0 / 13.0))
-                        .bg(if active { p.bg_active } else { p.bg_elevated })
-                        .hover(|style| style.bg(p.bg_hover))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                            this.overflow_open = false;
-                            this.on_tab_click(click_id.clone(), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(gpui::rems(0.0 / 13.0))
-                                .truncate()
-                                .text_size(gpui::rems(1.0))
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(name)),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("overflow-close-{session_id}")))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(gpui::rems(22.0 / 13.0))
-                                .h(gpui::rems(22.0 / 13.0))
-                                .text_size(gpui::rems(15.0 / 13.0))
-                                .text_color(p.text_muted)
-                                .hover(|style| style.text_color(p.danger))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.close_session(&close_id.clone(), window, cx);
-                                }))
-                                .child(icon("close", 13.0, p.text_muted)),
-                        )
-                        .into_any_element(),
-                );
-            }
-            Some(
-                elevated_panel(&p, 4.0)
-                    .id("overflow-popup")
-                    .absolute()
-                    .top(px(bar_h))
-                    .left(gpui::rems(4.0 / 13.0))
-                    .w(gpui::rems(260.0 / 13.0))
-                    .p(gpui::rems(4.0 / 13.0))
-                    .gap(gpui::rems(1.0 / 13.0))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(rows),
-            )
-        } else {
-            None
-        };
-
         let new_terminal_tip = self
             .resolve_default_profile()
             .map(|id| {
@@ -490,6 +582,6 @@ impl GuiApp {
             }
         }
 
-        bar.children(overflow_popup).into_any_element()
+        bar.into_any_element()
     }
 }

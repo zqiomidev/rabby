@@ -1076,6 +1076,12 @@ impl GuiApp {
 
         // The top-bar help popover closes on Esc before any settings / menu
         // Esc handling below (including closing the settings surface itself).
+        if key == "escape" && self.overflow_open {
+            self.overflow_open = false;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if key == "escape" && self.help_open {
             self.help_open = false;
             cx.stop_propagation();
@@ -5072,9 +5078,13 @@ impl GuiApp {
         let content_w = (main_w - pad * 2.0).max(1.0);
         let content_h = (main_h - pad * 2.0).max(1.0);
         let (cols, rows) = metrics.grid_size_for(px(content_w), px(content_h));
+        let rendered_h = rows as f32 * f32::from(metrics.line_height);
+        let vertical_slack = (content_h - rendered_h).max(0.0);
         self.term_geometry = TermGeometry {
             origin_x: pad,
-            origin_y: top_bar_h + pad,
+            // Center the rounded grid vertically so the top and bottom margins
+            // around the terminal content stay equal.
+            origin_y: top_bar_h + pad + vertical_slack * 0.5,
             cols,
             rows,
             cell_width: f32::from(metrics.cell_width),
