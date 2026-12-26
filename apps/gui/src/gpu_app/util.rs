@@ -19,6 +19,34 @@ pub fn to_gpui_alpha(color: Color, alpha: f32) -> Rgba {
     }
 }
 
+/// Project the Dotterm theme into gpui-base's global theme tokens.
+///
+/// `gpui-base` resolves unstyled input text/selection/caret colours from its
+/// own `Theme` global (which defaults to a light palette). Without this the
+/// caret resolves to near-black and becomes invisible on dark themes.
+pub(super) fn sync_gpui_base_theme(theme: &ResolvedTheme, cx: &mut gpui::App) {
+    let convert = |key: TokenKey| -> gpui::Hsla { to_gpui(theme.token(key)).into() };
+    let base = gpui_kit::base::Theme::global_mut(cx);
+    base.appearance = match theme.mode {
+        dotterm_theme::ThemeMode::Dark => gpui_kit::base::ThemeAppearance::Dark,
+        dotterm_theme::ThemeMode::Light => gpui_kit::base::ThemeAppearance::Light,
+    };
+    let colors = &mut base.tokens.colors;
+    colors.background = convert(TokenKey::BgCanvas);
+    colors.foreground = convert(TokenKey::TextPrimary);
+    colors.surface = convert(TokenKey::BgSurface);
+    colors.surface_foreground = convert(TokenKey::TextPrimary);
+    colors.muted = convert(TokenKey::BgHover);
+    colors.muted_foreground = convert(TokenKey::TextMuted);
+    colors.primary = convert(TokenKey::AccentPrimary);
+    colors.primary_foreground = convert(TokenKey::TextInverse);
+    colors.accent = convert(TokenKey::AccentPrimary);
+    colors.accent_foreground = convert(TokenKey::TextInverse);
+    colors.border = convert(TokenKey::BorderDefault);
+    colors.input = convert(TokenKey::BorderDefault);
+    colors.ring = convert(TokenKey::FocusRing);
+}
+
 /// Theme tokens converted to GPUI colors once per render.
 #[derive(Clone, Copy)]
 #[allow(dead_code)]

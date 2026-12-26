@@ -215,6 +215,66 @@ pub(super) enum SaveStatus {
 pub(super) enum SettingsDropdownKind {
     Language,
     RightClick,
+    FontFamily,
+    FontSize,
+    LineHeight,
+}
+
+/// Curated monospace families offered by the Appearance font dropdown.
+const FONT_FAMILY_CHOICES: &[&str] = &[
+    "Cascadia Code",
+    "Cascadia Mono",
+    "Consolas",
+    "Courier New",
+    "DejaVu Sans Mono",
+    "Fira Code",
+    "Hack",
+    "IBM Plex Mono",
+    "Iosevka",
+    "JetBrains Mono",
+    "Lucida Console",
+    "Menlo",
+    "MesloLGS NF",
+    "Monaco",
+    "Noto Sans Mono",
+    "Source Code Pro",
+    "Ubuntu Mono",
+];
+
+const FONT_SIZE_CHOICES: &[f32] = &[
+    6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0,
+    28.0, 30.0, 32.0, 36.0, 40.0, 44.0, 48.0,
+];
+
+const LINE_HEIGHT_CHOICES: &[f32] = &[
+    0.8, 0.9, 1.0, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 1.8, 2.0, 2.2, 2.5,
+];
+
+/// Current value first (so the selected row is visible in the anchored
+/// panel), followed by the preset choices in order.
+fn font_family_choices(current: &str) -> Vec<String> {
+    let current = current.trim();
+    let mut out: Vec<String> = Vec::with_capacity(FONT_FAMILY_CHOICES.len() + 1);
+    if !current.is_empty() {
+        out.push(current.to_string());
+    }
+    for choice in FONT_FAMILY_CHOICES {
+        if *choice != current {
+            out.push((*choice).to_string());
+        }
+    }
+    out
+}
+
+fn numeric_choices(presets: &[f32], current: f32) -> Vec<String> {
+    let mut out = vec![format_float(current)];
+    for value in presets {
+        let label = format_float(*value);
+        if label != out[0] {
+            out.push(label);
+        }
+    }
+    out
 }
 
 /// Open anchored dropdown state. Positioning comes from the trigger bounds
@@ -1133,6 +1193,36 @@ impl GuiApp {
                 .map(|(mode, label)| (label, current == mode))
                 .collect()
             }
+            SettingsDropdownKind::FontFamily => {
+                let current = self.settings.mono_font.clone();
+                font_family_choices(&current)
+                    .into_iter()
+                    .map(|label| {
+                        let selected = label == current;
+                        (label, selected)
+                    })
+                    .collect()
+            }
+            SettingsDropdownKind::FontSize => {
+                let current = format_float(self.settings.mono_size);
+                numeric_choices(FONT_SIZE_CHOICES, self.settings.mono_size)
+                    .into_iter()
+                    .map(|label| {
+                        let selected = label == current;
+                        (label, selected)
+                    })
+                    .collect()
+            }
+            SettingsDropdownKind::LineHeight => {
+                let current = format_float(self.settings.line_height);
+                numeric_choices(LINE_HEIGHT_CHOICES, self.settings.line_height)
+                    .into_iter()
+                    .map(|label| {
+                        let selected = label == current;
+                        (label, selected)
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -1206,6 +1296,28 @@ impl GuiApp {
                     _ => RightClickMode::Clipboard,
                 };
                 self.set_terminal_right_click(mode, cx);
+            }
+            SettingsDropdownKind::FontFamily => {
+                if let Some(family) = font_family_choices(&self.settings.mono_font).get(index).cloned() {
+                    self.handle_settings_field_change(SettingsField::FontFamily, family, cx);
+                }
+            }
+            SettingsDropdownKind::FontSize => {
+                if let Some(size) = numeric_choices(FONT_SIZE_CHOICES, self.settings.mono_size)
+                    .get(index)
+                    .cloned()
+                {
+                    self.handle_settings_field_change(SettingsField::FontSize, size, cx);
+                }
+            }
+            SettingsDropdownKind::LineHeight => {
+                if let Some(line_height) =
+                    numeric_choices(LINE_HEIGHT_CHOICES, self.settings.line_height)
+                        .get(index)
+                        .cloned()
+                {
+                    self.handle_settings_field_change(SettingsField::LineHeight, line_height, cx);
+                }
             }
         }
         cx.notify();

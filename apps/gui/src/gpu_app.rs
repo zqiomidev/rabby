@@ -618,6 +618,7 @@ impl GuiApp {
             })
             .detach();
         }
+        util::sync_gpui_base_theme(&app.theme, cx);
         app
     }
 
@@ -3136,6 +3137,7 @@ impl GuiApp {
             self.theme = resolved;
             self.theme_id = target;
             self.cached_metrics = None;
+            util::sync_gpui_base_theme(&self.theme, cx);
             cx.notify();
         }
     }

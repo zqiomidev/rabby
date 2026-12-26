@@ -21,7 +21,8 @@ use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::keymap::parse_key_combo;
 use crate::settings_config::{
-    hotkey_action_label, McpIssue, RightClickMode, ThemeModePref, UiDensity, HOTKEY_ACTIONS,
+    format_float, hotkey_action_label, McpIssue, RightClickMode, ThemeModePref, UiDensity,
+    HOTKEY_ACTIONS,
 };
 use crate::workspace_config::GuiSettings;
 
@@ -316,32 +317,61 @@ impl GuiApp {
     }
 
     fn render_appearance_font_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let font_input = self.settings_input(SettingsField::FontFamily);
-        let size_input = self.settings_input(SettingsField::FontSize);
         let fallback_input = self.settings_input(SettingsField::FontFallback);
-        let line_height_input = self.settings_input(SettingsField::LineHeight);
         let font_error = self.settings_field_error("font_family");
         let size_error = self.settings_field_error("font_size");
         let fallback_error = self.settings_field_error("font_fallback");
         let line_error = self.settings_field_error("line_height");
 
+        let select_with_error = |control: AnyElement, error: Option<String>| -> AnyElement {
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(4.))
+                .w_full()
+                .child(control)
+                .children(error.map(|msg| {
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(p.danger)
+                        .child(SharedString::from(msg))
+                }))
+                .into_any_element()
+        };
+
+        let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
+        let font_label = self.settings.mono_font.clone();
+        let size_label = format_float(self.settings.mono_size);
+        let line_label = format_float(self.settings.line_height);
+
+        let font_select = self.select_dropdown(
+            p,
+            "settings-appearance-font",
+            font_label,
+            SettingsDropdownKind::FontFamily,
+            open_kind == Some(SettingsDropdownKind::FontFamily),
+            false,
+            cx,
+        );
         let font_row = FormRow::new(t("settings.appearance.font"))
             .width(WIDE_CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                font_input,
-                WIDE_CONTROL_WIDTH,
-                font_error,
-            ))
+            .control(select_with_error(font_select, font_error))
             .render(p);
+
+        let size_select = self.select_dropdown(
+            p,
+            "settings-appearance-font-size",
+            size_label,
+            SettingsDropdownKind::FontSize,
+            open_kind == Some(SettingsDropdownKind::FontSize),
+            false,
+            cx,
+        );
         let size_row = FormRow::new(t("settings.appearance.font_size"))
             .width(WIDE_CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                size_input,
-                WIDE_CONTROL_WIDTH,
-                size_error,
-            ))
+            .control(select_with_error(size_select, size_error))
             .render(p);
 
         let ligatures = self.settings.ligatures;
@@ -366,15 +396,20 @@ impl GuiApp {
                 fallback_error,
             ))
             .render(p);
+
+        let line_select = self.select_dropdown(
+            p,
+            "settings-appearance-line-height",
+            line_label,
+            SettingsDropdownKind::LineHeight,
+            open_kind == Some(SettingsDropdownKind::LineHeight),
+            false,
+            cx,
+        );
         let line_row = FormRow::new(t("settings.appearance.line_height"))
             .description(t("settings.appearance.line_height_desc"))
             .width(CONTROL_WIDTH)
-            .control(text_input_control(
-                p,
-                line_height_input,
-                CONTROL_WIDTH,
-                line_error,
-            ))
+            .control(select_with_error(line_select, line_error))
             .render(p);
 
         let preview = render_font_preview(self.settings.clone(), &self.theme, p);
@@ -389,12 +424,7 @@ impl GuiApp {
             .child(fallback_row)
             .child(line_row)
             .child(section_title(&t("settings.appearance.preview"), p))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(560.))
-                    .child(preview),
-            )
+            .child(preview)
             .into_any_element()
     }
 
@@ -547,7 +577,6 @@ impl GuiApp {
             .flex_col()
             .gap(px(8.))
             .w_full()
-            .max_w(px(600.))
             .mb(px(16.))
             .child(
                 div()
@@ -646,7 +675,6 @@ impl GuiApp {
                 .flex_col()
                 .gap(px(6.))
                 .w_full()
-                .max_w(px(600.))
                 .p(px(12.))
                 .rounded(px(8.))
                 .bg(p.bg_surface)
@@ -693,7 +721,7 @@ impl GuiApp {
             .child(mode_row)
             .child(current_card)
             .child(tab_strip)
-            .child(div().w_full().max_w(px(600.)).mb(px(12.)).child(search_box))
+            .child(div().w_full().mb(px(12.)).child(search_box))
             .child(
                 div()
                     .flex()
