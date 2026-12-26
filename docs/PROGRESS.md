@@ -40,11 +40,10 @@ updated: 2026-12-26
 
 ### 后续需求（用户 2026-12-26 拍板，晚点再做，先记录）
 
-5. **配置和连接管理增强（参考 Tabby 截图）**：
-   - **新建配置先选基础配置模板**：点击「新建」先弹出顶部/居中模板选择器「选择一个基本配置作为模板」，包含 `Template`（SSH 连接、Telnet 会话、串口连接、原始套接字连接等 Dotterm 支持类型）与 `Duplicate an existing profile`（按组列出已有配置/内置配置/自动检测项，选择后复制内容预填）；内置/自动检测配置只读，作为模板创建用户可编辑副本；不再直接打开空白新建表单。
-   - **高级配置页/高级设置 Tab**：在「配置和连接」页提供 `配置 | 高级设置` 两个 Tab；高级设置包含：在选择器中显示最近的配置（数量，0 禁用最近配置）、在选择器中显示内置配置（开关，禁用时选择器只显示自定义配置）、终端标识（通过环境变量标识自身，如 Windows Terminal 选项）、默认「连接到」类型（SSH/Telnet 等，用于快速连接默认类型）、默认配置设置（按类型：本地终端/已保存的布局/串口/SSH/Telnet 的默认配置设置入口）；需设计并实现对应 `global.yaml` 字段、Core schema/校验、GUI 与持久化/热更新。
-   - **新建分组**：`+ 新建` 下拉提供「新配置」「新建分组（New profile group）」，支持配置分组（组名/图标/排序等，参考 Tabby profileTree/group；配置可归组/移动/展示），需补数据模型、Core 校验、GUI 弹窗与测试。
-   - 配置列表页补齐：默认新标签页配置选择、筛选、新建下拉等与 Tabby 对齐的布局与控件，逐控件验证生效。
+5. **配置和连接 1:1 复刻（核心功能，用户 2026-12-26 明确要求，不得删减）**：
+   - 用户提供的全部截图保存在 `D:\Workplace\Codes\tabby-ui-preview\preview\user-screenshots\`（01-09），完整逐项核对清单见 `D:\Workplace\Codes\tabby-ui-preview\preview\connections-1to1-checklist.md`；**截图里的功能与控件必须全部复刻**，不能以“暂不支持”删掉控件；Dotterm 缺少的 Profile schema/Core/适配器能力需补齐并写校验/测试（确属平台不可用的按平台条件隐藏并在核对表注明）。
+   - 范围包括但不限于：顶栏 `配置 | 高级设置` Tabs；配置列表（默认新标签页配置下拉、筛选、`+ 新建` 下拉含新配置/新建分组、分组树折叠/编辑/删除/嵌套、分组默认配置设置、行图标/颜色/名称/描述/类型徽标/启动/更多菜单 Duplicate/Hide/Show/Delete、内置只读、默认终端）；高级设置（在选择器中显示最近配置数量、在选择器中显示内置配置开关、终端标识下拉、默认“连接到”类型下拉、默认配置设置按类型编辑/删除）；新建模板选择器（`选择一个基本配置作为模板` + Template（SSH 连接/Telnet 会话/串口连接/原始套接字连接）/ Duplicate an existing profile 列表）；编辑配置弹窗左列（名称/分组/图标/颜色/禁用动态标签页标题/在会话结束时关闭 自动/保留/重连/关闭/连接后清空终端）与按类型 Tabs（SSH：通用（连接模式 Direct/Proxy command/Jump host/SOCKS proxy/HTTP proxy、Host/Port、用户名、身份验证方法 自动/密码/密钥/代理/交互式、保存/忘记密码 keychain、私钥列表增删）/端口（端口转发）/高级设置（X11、Agent forwarding、Skip MoTd/banner、Reuse session、Remember current directory、Terminal type、Keep Alive Interval、Max Keep Alive Count、Ready Timeout）/加密方法（Ciphers/Key exchange/HMAC/Host key/Compression）/色彩（配色方案选择器）/登录脚本/输入；串口：通用（Device/Baud rate/Stream processing settings）/高级设置（Data bits/Stop bits/Parity/RTS-CTS/XON/XOFF/Xany/Slow feed）/色彩/登录脚本/输入；Local：通用（命令行编辑器、Run as administrator、Working directory+文件夹选择、Environment 编辑器）/色彩；Telnet：通用（Host/Port/Stream processing settings）/登录脚本/输入；WSL 与原始套接字模板对应控件）；分组编辑弹窗（名称/父分组选择/图标/颜色/分组默认配置设置/删除）；以及这些控件的真实 Core 持久化/热更新/校验与真机 e2e。
+   - 验收必须逐项对照上述清单截图/源码检查功能缺失与控件缺失，并提交核对表；不得以“窗口存活”代替。
 6. **三个功能需要 GUI 配置界面（逐项真实生效并写回 Core 配置）**：
    - **日志配置界面**：支持配置日志时间戳（是否启用/格式/时区等）、轮转大小（`max_size_mb`）、轮转计划（`hourly/daily/weekly/none`）、保留文件数（`max_files`）、保留天数（`max_age_days`）、压缩、app/session 日志开关与格式/目录等；保存/热更新到 `global.yaml logging`，按 UI 规范分页/对齐。
    - **快速命令栏配置界面**：支持配置快速命令（查看/添加/编辑/删除/排序/默认命令等）与命令栏相关选项（含高亮/显示相关设置，具体范围设计时与用户确认）；真实持久化并热更新生效（数据归属按最终原生/WASM 插件架构确定）。
