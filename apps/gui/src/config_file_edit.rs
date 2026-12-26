@@ -30,7 +30,7 @@ pub const SERIAL_BAUD_RATES: &[u32] = &[
     1500000,
 ];
 
-/// Built-in semantic icon names accepted by Core (`docs/04` §4, `docs/09`).
+/// Built-in semantic icon names accepted by Core (`docs/04` §4, `docs/08`).
 pub const SEMANTIC_ICONS: &[&str] = &[
     "terminal", "local", "ssh", "serial", "telnet", "wsl", "ubuntu", "debian", "git-bash",
     "bash", "cmd", "powershell", "pwsh", "server",

@@ -1,5 +1,5 @@
 //! Plugin-side SDK example: bind a plugin identity, observe Hooks, read a
-//! session and invoke plugin management APIs (docs/15 §6.4, §7).
+//! session and invoke plugin management APIs (docs/11 §6.4, §7).
 //!
 //! Usage (the plugin must be discovered by Core, enabled and granted
 //! `session.list`, `session.read`, `hooks.subscribe` in `global.yaml`):

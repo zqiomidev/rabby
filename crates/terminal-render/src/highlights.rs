@@ -1,4 +1,4 @@
-//! Pure display-layer log highlight rendering (docs/13 §5).
+//! Pure display-layer log highlight rendering (docs/09 §5).
 //!
 //! Rules come from `dotterm_logging` (typed config + compiled `regex` matchers).
 //! This module maps text match spans to terminal cell columns (handling wide

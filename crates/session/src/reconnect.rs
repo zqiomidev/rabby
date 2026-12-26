@@ -1,5 +1,5 @@
 //! Transport reconnect policy and factory (docs/02 §4.1, docs/04 §10,
-//! docs/07 §10.1).
+//! docs/06 §10.1).
 //!
 //! Only adapters with an independent transport layer (SSH, Serial, Telnet) use
 //! this path. Local PTY / WSL process exit goes straight to `Closed`.

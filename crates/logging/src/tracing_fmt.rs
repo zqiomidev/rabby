@@ -1,4 +1,4 @@
-//! `tracing` integration for the debug / application log (docs/13 §1-§2).
+//! `tracing` integration for the debug / application log (docs/09 §1-§2).
 //!
 //! Installs a global subscriber with:
 //! - an optional stderr layer (preserving interactive/debug output), and

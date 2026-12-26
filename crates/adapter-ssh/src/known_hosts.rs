@@ -1,6 +1,6 @@
 //! Pure `known_hosts` parsing, host matching and host key policy evaluation.
 //!
-//! Implements the OpenSSH `known_hosts` format subset required by docs/07 §6.4:
+//! Implements the OpenSSH `known_hosts` format subset required by docs/06 §6.4:
 //! plain entries, `[host]:port` entries, comma-separated patterns with `*` / `?`
 //! wildcards and `!` negation, hashed entries (`|1|salt|hash`, HMAC-SHA1),
 //! `@revoked` and `@cert-authority` markers, comments and blank lines.

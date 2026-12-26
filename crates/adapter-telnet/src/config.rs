@@ -15,7 +15,7 @@ pub const DEFAULT_CONNECT_TIMEOUT_SECONDS: u32 = 10;
 pub const DEFAULT_TERMINAL_TYPE: &str = "xterm-256color";
 pub const DEFAULT_ENCODING: &str = "utf-8";
 
-/// Text-mode encoding; docs/07 §7.3 / phase-2 convention: non-UTF-8 bytes use
+/// Text-mode encoding; docs/06 §7.3 / phase-2 convention: non-UTF-8 bytes use
 /// the `lossy` replacement strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelnetEncoding {

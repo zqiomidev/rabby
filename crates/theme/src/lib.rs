@@ -1,4 +1,4 @@
-//! Semantic tokens, ANSI palette and theme inheritance (`docs/09-theme-design.md`).
+//! Semantic tokens, ANSI palette and theme inheritance (`docs/08-theme-design.md`).
 //!
 //! A theme is a `kind: theme` Profile. GUI and terminal renderer consume the
 //! same resolved token map; neither hardcodes colors.

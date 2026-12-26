@@ -621,7 +621,7 @@ fn validate_secret_uri(raw: &str) -> Result<String, AdapterError> {
 }
 
 fn parse_known_hosts(config: Option<&dotterm_profile::KnownHostsConfig>) -> Result<KnownHostsSpec, AdapterError> {
-    // Default: record first-seen keys, reject any change (docs/02 §8, docs/07 §6.4).
+    // Default: record first-seen keys, reject any change (docs/02 §8, docs/06 §6.4).
     let policy = config.map(|c| c.policy).unwrap_or(KnownHostsPolicy::AcceptNew);
     let path = match config.and_then(|c| c.path.as_deref()).map(str::trim) {
         Some(raw) if !raw.is_empty() => expand_local_path(raw).ok_or_else(|| {

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 pub const CORE_UNAVAILABLE: &str = "core_unavailable";
 /// Code for invalid arguments / parameter validation failures.
 pub const INVALID_ARGUMENT: &str = "invalid_argument";
-/// Structured MCP permission denial code (docs/08 §6.1).
+/// Structured MCP permission denial code (docs/07 §6.1).
 pub const MCP_TOOL_NOT_ALLOWED: &str = "mcp_tool_not_allowed";
 /// A single Core IPC request exceeded the client call timeout.
 pub const IPC_TIMEOUT: &str = "ipc_timeout";

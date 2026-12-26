@@ -1,5 +1,5 @@
 //! Logging configuration model shared by Profile (`global.logging`,
-//! `runtime.logging`) and the runtime log writers (docs/13 §4).
+//! `runtime.logging`) and the runtime log writers (docs/09 §4).
 //!
 //! All types are plain serde + JsonSchema so `crates/profile` can re-export
 //! them directly in `Profile` without duplicating definitions. Rotation fields
@@ -144,7 +144,7 @@ pub struct ResolvedRotation {
 }
 
 impl ResolvedRotation {
-    /// Defaults for `global.logging.app.rotation` (docs/13 §4.1).
+    /// Defaults for `global.logging.app.rotation` (docs/09 §4.1).
     pub const fn app_default() -> Self {
         Self {
             schedule: RotationSchedule::Daily,
@@ -155,7 +155,7 @@ impl ResolvedRotation {
         }
     }
 
-    /// Defaults for `global.logging.sessions.rotation` (docs/13 §4.1).
+    /// Defaults for `global.logging.sessions.rotation` (docs/09 §4.1).
     pub const fn session_default() -> Self {
         Self {
             schedule: RotationSchedule::Daily,
@@ -272,12 +272,12 @@ impl SessionLogConfig {
     }
 }
 
-/// Terminal Profile override (`runtime.logging`, docs/13 §4.2). Every field is
+/// Terminal Profile override (`runtime.logging`, docs/09 §4.2). Every field is
 /// optional so unset fields fall back to `global.logging` / `global.logging.sessions`.
 ///
 /// `output: true` (or `input: true`) also enables session logging for that
 /// Profile even when `global.logging.sessions.enabled` is false, matching
-/// "也可由 terminal.runtime.logging 开启" (docs/13 §4.1).
+/// "也可由 terminal.runtime.logging 开启" (docs/09 §4.1).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalLoggingConfig {
@@ -293,7 +293,7 @@ pub struct TerminalLoggingConfig {
     pub rotation: Option<RotationConfig>,
 }
 
-/// Global logging section (`global.logging`, docs/13 §4.1).
+/// Global logging section (`global.logging`, docs/09 §4.1).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoggingConfig {
@@ -312,7 +312,7 @@ pub struct LoggingConfig {
     pub app: AppLogConfig,
     #[serde(default)]
     pub sessions: SessionLogConfig,
-    /// Log / terminal highlight rules (docs/13 §5). Strongly typed; validation
+    /// Log / terminal highlight rules (docs/09 §5). Strongly typed; validation
     /// findings are emitted by `crates/profile` and the renderer compiles the
     /// valid rules (`crate::highlights`).
     #[serde(default)]
@@ -352,7 +352,7 @@ impl LoggingConfig {
     }
 
     /// Resolve the effective session log settings by layering a terminal
-    /// Profile's `runtime.logging` over `global.logging` (docs/13 §4.2).
+    /// Profile's `runtime.logging` over `global.logging` (docs/09 §4.2).
     pub fn resolve_session_log(
         &self,
         terminal_override: Option<&TerminalLoggingConfig>,
@@ -428,7 +428,7 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Default log directory: `<data-root>/logs` (docs/13 §3, docs/14 §4).
+/// Default log directory: `<data-root>/logs` (docs/09 §3, docs/10 §4).
 ///
 /// The shared [`dotterm_paths`] resolver chooses the data root: explicit
 /// `DOTTERM_DATA_DIR`, portable `<install-root>/data` for writable installs,

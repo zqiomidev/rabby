@@ -1,5 +1,5 @@
 //! Observable writer counters shared between the background writer loop and
-//! callers (docs/13 §1: dropped/error counts must be observable).
+//! callers (docs/09 §1: dropped/error counts must be observable).
 
 use std::sync::{
     atomic::{AtomicU64, Ordering},

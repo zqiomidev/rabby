@@ -85,13 +85,13 @@ GUI 直连会导致：
 
 - `global.mcp_server` 配置的校验与读取下发（认证 Token 引用、工具权限配置）；MCP Tool 调用统一经 `session.input` / `command.run` 路由并记录来源 `mcp` 审计。
 
-- 可选嵌入式 MCP Streamable HTTP 监听（docs/08 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `dotterm-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `dotterm core status`）与优雅退出释放端口；不在 GUI 显示/管理。
+- 可选嵌入式 MCP Streamable HTTP 监听（docs/07 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `dotterm-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `dotterm core status`）与优雅退出释放端口；不在 GUI 显示/管理。
 
-- 内置 Core 插件（静态编译，如内置 logging 插件接管会话日志写盘/轮转/保留）、外部插件 Host 与 Hook 分发（docs/15）：内置插件经 `CorePlugin`/`CoreExtensions` 注册（如 `SessionLogProvider`/`LogSink`）；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/ Hook 硬禁止。
+- 内置 Core 插件（静态编译，如内置 logging 插件接管会话日志写盘/轮转/保留）、外部插件 Host 与 Hook 分发（docs/11）：内置插件经 `CorePlugin`/`CoreExtensions` 注册（如 `SessionLogProvider`/`LogSink`）；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/ Hook 硬禁止。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 
-- 结构化日志、指标与审计（时间戳与轮转、日志分类与脱敏规则见 [13-logging.md](13-logging.md)）。
+- 结构化日志、指标与审计（时间戳与轮转、日志分类与脱敏规则见 [09-logging.md](09-logging.md)）。
 
 - 单实例锁、IPC 权限、优雅退出。
 
@@ -103,7 +103,7 @@ Core **不做**：
 
 - 持有 GUI 的本地布局。
 
-- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 由 `dotterm mcp`（CLI 内嵌库）提供；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `08-mcp-server.md` §4.5）。不再提供独立 MCP 可执行程序。
+- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 由 `dotterm mcp`（CLI 内嵌库）提供；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `07-mcp-server.md` §4.5）。不再提供独立 MCP 可执行程序。
 
 - 不做 MCP Client，不连接第三方 MCP Server。
 
@@ -160,7 +160,7 @@ GUI **不持有**：
 
 - 以 **MCP Server** 身份向外部 Agent 提供 Tools：stdio（默认，含 `terminal mcp --profile <id>` CLI 集成入口）与 Streamable HTTP。
 
-- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 由 `dotterm mcp` 复用同一库。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `08-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
+- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 由 `dotterm mcp` 复用同一库。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `07-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
 
 - **不启动 Core**：Core 未运行时返回 `core_unavailable` 并提示通过 GUI/CLI 启动；Core 自动拉起只由 GUI 与普通 CLI 命令负责（共享操作层提供启动能力，但 MCP 模式禁用）。
 
@@ -176,7 +176,7 @@ GUI **不持有**：
 
 - 进程崩溃/退出不影响 Core 与 Session；不是 MCP Client，不连接外部 MCP Server，也不提供 MCP 管理面板。
 
-详细契约见 [08-mcp-server.md](08-mcp-server.md)。
+详细契约见 [07-mcp-server.md](07-mcp-server.md)。
 
 ### 2.5 共享操作层（`crates/core-client`）
 
@@ -189,7 +189,7 @@ GUI **不持有**：
 - 持有/管理 IPC 连接；适配器只负责协议转换：
   - CLI：argv → operation；
   - MCP Server：tool call → operation；
-  - 外部 SDK（`dotterm-sdk`，docs/15）：稳定 DTO/选项 → operation，常规 `Client` 固定 `source=sdk`，插件侧 `PluginClient` 固定 `source=plugin`（`plugin.hello` 绑定 + 受限操作 + Hooks）；支持异步与阻塞门面、`Cancellation` 协作取消与可选共享内存数据面 `DataPlaneSession`；
+  - 外部 SDK（`dotterm-sdk`，docs/11）：稳定 DTO/选项 → operation，常规 `Client` 固定 `source=sdk`，插件侧 `PluginClient` 固定 `source=plugin`（`plugin.hello` 绑定 + 受限操作 + Hooks）；支持异步与阻塞门面、`Cancellation` 协作取消与可选共享内存数据面 `DataPlaneSession`；
   - 各适配器固定各自的 `source`（`cli` / `mcp` / `sdk` / `plugin`），不接受调用方伪造。
 
 - 版本/能力协商：`system.hello` 保持 v1 线格式；SDK 在 Core 声明 `sdk.handshake` 能力后发送 `system.negotiate` 报告客户端版本与目标协议版本，不匹配返回 `unsupported_protocol_version`。新增操作/事件必须登记 capability 并在客户端发送前门控。未知事件名由 IPC 宽松解码保留（`LenientFrame`），旧严格路径不受影响。
@@ -210,7 +210,7 @@ GUI **不持有**：
     protocol/          # IPC DTO、RPC、事件、版本、能力协商
     ipc/               # interprocess 封装、帧编解码、连接管理
     core-client/       # 共享操作层：CLI/MCP/SDK 共用的参数校验、操作、错误、结果
-    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅、Target API 重导出、plugin_runtime（docs/15）
+    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅、Target API 重导出、plugin_runtime（docs/11）
     plugin/            # 插件 Manifest/发现/权限/外部进程 Host + Core/GUI/CLI Target API
     builtin-plugins/   # 内置插件注册表：logging（Core 写盘 + GUI 录制段 + CLI logs）、command-bar（GUI）
     logging/           # 日志配置、会话日志 sink/轮转/保留、正则高亮规则
@@ -415,7 +415,7 @@ GUI **不持有**：
 
 - **后台/非聚焦模式（`background`）**：CLI 全局 `--background`、MCP Server `--background`（服务端默认）与各工具 `background` 参数（`session_open` / `session_input` / `command_run` / `session_snapshot` / `session_wait` / `session_resize` / `session_close`）、`core-client` 参数结构、SDK `background(true)` 选项共用同一语义，默认 `false` 保持兼容（SDK 调用前要求 `session.background` capability）。`background=true` 时：`session.open` 创建会话但不修改 Core focused session、不切换 GUI 活动标签/输入焦点（GUI 收到 `sessionCreated` 仅后台加标签，不激活）；`session.input`/`command.run`/只读查询/输出工具按设计本就不修改焦点，并保证不触发 GUI 切页或系统焦点变化；显式 `session_focus` 始终按用户调用生效（不受 background 影响）。`source` 仍由适配器固定，不可伪造。CLI/MCP 参数解析、结果与错误码完全一致；MCP `session_open background=true` 也不覆盖本 MCP Server 本地默认会话。
 
-- MCP Tool 权限（allow/deny/default、密钥硬禁止）与 HTTP Token 认证见 `08-mcp-server.md`。
+- MCP Tool 权限（allow/deny/default、密钥硬禁止）与 HTTP Token 认证见 `07-mcp-server.md`。
 
 ### 5.4 事件
 
@@ -434,7 +434,7 @@ GUI **不持有**：
 | `mcp.requested` / `mcp.result` | 历史兼容事件（Core 已不产生；SDK 保留映射以便旧线格式解析） |
 | `core.shutdown` | Core 即将退出 |
 
-事件/错误码沿革遵循 `docs/15` 兼容性契约：只增不删、未知字段忽略；未知事件名由 IPC 宽松解码保留（`LenientFrame::UnknownEvent`），SDK 映射为 `Event::Unknown { name, raw }`（GUI 仍使用严格解码，后续可迁移）；未知错误码原样保留为字符串。SDK 完整操作/事件覆盖与不暴露理由见 `docs/15 §4.4`。
+事件/错误码沿革遵循 `docs/11` 兼容性契约：只增不删、未知字段忽略；未知事件名由 IPC 宽松解码保留（`LenientFrame::UnknownEvent`），SDK 映射为 `Event::Unknown { name, raw }`（GUI 仍使用严格解码，后续可迁移）；未知错误码原样保留为字符串。SDK 完整操作/事件覆盖与不暴露理由见 `docs/11 §4.4`。
 
 ### 5.5 并发与背压
 
@@ -517,7 +517,7 @@ GUI **不持有**：
 
 ## 7. Workspace 归谁管
 
-- **统一数据布局（docs/14 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。旧 `~/.config/dotterm/{profiles,plugins}` 首次启动复制迁移且不覆盖/不删除。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
+- **统一数据布局（docs/10 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。旧 `~/.config/dotterm/{profiles,plugins}` 首次启动复制迁移且不覆盖/不删除。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
 
 - Core 只关心 Session，不关心 GUI 标签排列。
 
@@ -540,17 +540,17 @@ GUI **不持有**：
 
 - Profile 中禁止明文密码/token；只允许 `secret://`。密钥只存系统原生密钥库（Windows Credential Manager / macOS Keychain / Linux Secret Service），由 `crates/secrets` 的 `SecretStore` 经单一专用阻塞线程串行访问；mock/非持久化后端被自检拒绝（`BackendUnavailable`），禁止明文文件回退（见 `docs/04` §14）。
 
-- 自定义 SVG 图标（`icon: custom:<name>`）只能由 Core 从该 Profile 所在目录的 `icons/<name>.svg` 读取并做路径/大小/内容安全校验后，经 `ProfileDocument.icon_svg` 下发；GUI 不直接读取任意文件，缺失/非法时回退默认图标（见 `docs/04` §4、`docs/09` §2.6）。主题外观与图标颜色只来自 `kind: theme` 的 `tokens`/`icons` 调色板与 Profile 显式 `icon_color`。
+- 自定义 SVG 图标（`icon: custom:<name>`）只能由 Core 从该 Profile 所在目录的 `icons/<name>.svg` 读取并做路径/大小/内容安全校验后，经 `ProfileDocument.icon_svg` 下发；GUI 不直接读取任意文件，缺失/非法时回退默认图标（见 `docs/04` §4、`docs/08` §2.6）。主题外观与图标颜色只来自 `kind: theme` 的 `tokens`/`icons` 调色板与 Profile 显式 `icon_color`。
 
 - SSH known_hosts 默认 `strict` 或 `accept-new`，不允许静默接受变更。
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。
 
-- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `13-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留由内置 `com.dotterm.builtin.logging` Core 插件实现，Core 仅保留配置解析、输出采集/缓冲、安全边界与 `LogSink` 扩展点；会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
+- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `09-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留由内置 `com.dotterm.builtin.logging` Core 插件实现，Core 仅保留配置解析、输出采集/缓冲、安全边界与 `LogSink` 扩展点；会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
 
-- 插件（docs/15 §6）：分 `core`/`gui`/`cli` target；官方内置插件（logging、command-bar）静态编译进对应目标，不加载第三方动态库/脚本；第三方插件保持独立外部进程，只通过 IPC（`plugin.hello` 绑定身份 + 权限校验）或 Host 的 stdio 动作协议与 Core 交互。插件身份（`plugin_id + target`）与审计 `source` 分离：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件内部执行，外部插件固定 `source=plugin` 且由 Core 强制；Manifest/`global.yaml` 授权默认拒绝（内置插件默认启用、权限固定），`secret`/`keychain` 等能力在协议 allowlist 中不存在且硬拒绝；声明式贡献仅下发数据，GUI 不加载插件 UI/DOM 代码；外部插件崩溃/超时/恶意输出只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`。
+- 插件（docs/11 §6）：分 `core`/`gui`/`cli` target；官方内置插件（logging、command-bar）静态编译进对应目标，不加载第三方动态库/脚本；第三方插件保持独立外部进程，只通过 IPC（`plugin.hello` 绑定身份 + 权限校验）或 Host 的 stdio 动作协议与 Core 交互。插件身份（`plugin_id + target`）与审计 `source` 分离：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件内部执行，外部插件固定 `source=plugin` 且由 Core 强制；Manifest/`global.yaml` 授权默认拒绝（内置插件默认启用、权限固定），`secret`/`keychain` 等能力在协议 allowlist 中不存在且硬拒绝；声明式贡献仅下发数据，GUI 不加载插件 UI/DOM 代码；外部插件崩溃/超时/恶意输出只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`。
 
 ## 9. 可参考架构
 

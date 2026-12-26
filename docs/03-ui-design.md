@@ -29,7 +29,7 @@ UI 只做三件事：
 - **按需展开**：详情、诊断长文本、命令帮助说明等放在可展开/浮层/面板中，默认收起；空状态用大图标 + 一句正常文字 + 主操作即可。
 - **验收检查**：100% 缩放下截图应能一眼看到当前焦点和主要操作；任何“需要眯眼才能读”的小字堆叠都视为不合格，需要删除或移入次级界面。
 - **提示系统（Toast）**：只使用紧凑自动消失 toast（§10.4）：单行约 34px 高、最大宽度约 340px、超长省略 + 完整文本 tooltip；中性背景 + 细边 + 小状态图标/点（kind 只给小面积颜色，不整圈粗彩边/大阴影）；右下角状态栏上方约 10px；自动消失（成功/信息约 2s、警告约 4s、错误保留到手动关闭/下一条），保留手动关闭；同类重复触发重置计时，旧定时器不得误清新提示。不要用大块多行提示或居中弹窗。
-- **文案国际化**：所有用户可见文案来自嵌入的 `zh-CN`/`en-US` 资源（`global.app.locale` > 系统 locale > `zh-CN`，热切换）；禁止在界面代码散落硬编码文案，见 [16-i18n.md](16-i18n.md)。
+- **文案国际化**：所有用户可见文案来自嵌入的 `zh-CN`/`en-US` 资源（`global.app.locale` > 系统 locale > `zh-CN`，热切换）；禁止在界面代码散落硬编码文案，见 [12-i18n.md](12-i18n.md)。
 
 #### 禁止项（基于第一版截图反馈）
 
@@ -263,7 +263,7 @@ UI 只做三件事：
 大模型 Agent 不经过 GUI 命令输入框，而是通过 CLI 或 MCP 调用统一 Core 接口把命令送入终端：
 
 - **CLI**：`terminal session input <session_id> --data ...` 或 `terminal command run <profile> --id <quick_command> --arg k=v`，直接调用 Core RPC。
-- **MCP**：本产品作为 **MCP Server** 对外暴露受控 Tools（`session_input`、`command_run`、`session_snapshot`、`session_wait` 等），外部 Agent 经 stdio / Streamable HTTP 连接调用；与 CLI 共用 `core-client` 共享操作层，参数名、行为、结果与错误码一致（详见 `08-mcp-server.md`）。
+- **MCP**：本产品作为 **MCP Server** 对外暴露受控 Tools（`session_input`、`command_run`、`session_snapshot`、`session_wait` 等），外部 Agent 经 stdio / Streamable HTTP 连接调用；与 CLI 共用 `core-client` 共享操作层，参数名、行为、结果与错误码一致（详见 `07-mcp-server.md`）。
 - **Core 统一入口**：`session.input`（原始字节）与 `command.run`（模板展开 + Shell 转义），带 `session_id`、`target`、审计日志与权限校验；GUI、CLI、MCP 共用同一套 RPC，保证行为一致。
 
 这样 GUI 保持极简，Agent 能自动化驱动终端，且所有输入都经 Core 单一入口，可校验、可审计、可回放。

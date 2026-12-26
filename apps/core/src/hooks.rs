@@ -1,4 +1,4 @@
-//! Observe-only Hook dispatcher and Core event → hook mapper (docs/15 §7).
+//! Observe-only Hook dispatcher and Core event → hook mapper (docs/11 §7).
 //!
 //! - Subscriptions belong to plugin connections bound via `plugin.hello`.
 //! - Delivery is asynchronous and bounded: per-connection hook queue (Core

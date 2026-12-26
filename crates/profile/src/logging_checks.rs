@@ -1,4 +1,4 @@
-//! L3 semantic checks for `global.logging` and `runtime.logging` (docs/13 §4).
+//! L3 semantic checks for `global.logging` and `runtime.logging` (docs/09 §4).
 
 use dotterm_logging::{
     HighlightField, HighlightFindingKind, HighlightSeverity, MAX_HIGHLIGHT_RULES,
@@ -250,7 +250,7 @@ pub(crate) fn validate_logging(
 }
 
 /// Validate `logging.highlights[].priority` on the raw JSON value: the field
-/// must be an integer (docs/13 §5.1). Reported per rule so the pointer and
+/// must be an integer (docs/09 §5.1). Reported per rule so the pointer and
 /// message carry the rule id even if the typed Profile fails to deserialize.
 fn validate_highlights_priority(
     value: &serde_json::Value,
@@ -286,7 +286,7 @@ fn validate_highlights_priority(
     }
 }
 
-/// Validate `global.logging.highlights` (docs/13 §5.1).
+/// Validate `global.logging.highlights` (docs/09 §5.1).
 ///
 /// Invalid rules produce diagnostics carrying the rule id and an exact pointer
 /// (`/logging/highlights/<i>/<field>`); the rule is disabled for rendering but

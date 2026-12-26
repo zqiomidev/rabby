@@ -115,7 +115,7 @@ impl FromStr for FlowControl {
     }
 }
 
-/// Text-mode encoding. docs/07 §7.3: the phase-2 serial MVP only supports
+/// Text-mode encoding. docs/06 §7.3: the phase-2 serial MVP only supports
 /// printable text; non-UTF-8 bytes are replaced lossily.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SerialEncoding {

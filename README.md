@@ -56,7 +56,7 @@ target/release/dotterm.exe mcp --profile local-default
 bash scripts/packaging/package-windows.sh
 ```
 
-安装布局：`dotterm-gui.exe`（根目录，桌面快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。安装目录可写时运行数据放在 `<安装根>/data/{profiles,logs,state,plugins}`（便携布局，安装包带 `.portable` 标记）；只读安装目录（如 Program Files）自动回退用户数据目录（Windows `%LOCALAPPDATA%\dotterm`）。详见 [docs/14-naming-and-packaging.md](docs/14-naming-and-packaging.md)。
+安装布局：`dotterm-gui.exe`（根目录，桌面快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。安装目录可写时运行数据放在 `<安装根>/data/{profiles,logs,state,plugins}`（便携布局，安装包带 `.portable` 标记）；只读安装目录（如 Program Files）自动回退用户数据目录（Windows `%LOCALAPPDATA%\dotterm`）。详见 [docs/10-naming-and-packaging.md](docs/10-naming-and-packaging.md)。
 
 ## 配置与文档
 
@@ -66,10 +66,10 @@ bash scripts/packaging/package-windows.sh
 - [docs/02-architecture.md](docs/02-architecture.md)：架构、进程边界、IPC 与性能
 - [docs/03-ui-design.md](docs/03-ui-design.md)：GUI 交互与视觉规范
 - [docs/04-profile-spec.md](docs/04-profile-spec.md)：YAML Profile 规范与 `secret://` 引用
-- [docs/08-mcp-server.md](docs/08-mcp-server.md)：MCP Server 工具接口、权限与认证
-- [docs/09-theme-design.md](docs/09-theme-design.md)：主题 Token 与 ANSI 调色板
-- [docs/13-logging.md](docs/13-logging.md)：日志记录与正则高亮
-- [docs/15-plugin-sdk.md](docs/15-plugin-sdk.md)：SDK、多目标插件（Core/GUI/CLI）与 Hook
+- [docs/07-mcp-server.md](docs/07-mcp-server.md)：MCP Server 工具接口、权限与认证
+- [docs/08-theme-design.md](docs/08-theme-design.md)：主题 Token 与 ANSI 调色板
+- [docs/09-logging.md](docs/09-logging.md)：日志记录与正则高亮
+- [docs/11-plugin-sdk.md](docs/11-plugin-sdk.md)：SDK、多目标插件（Core/GUI/CLI）与 Hook
 - [docs/PROGRESS.md](docs/PROGRESS.md)：当前开发进度、待办与优先级
 - [CHANGELOG.md](CHANGELOG.md)：历史变更记录
 

@@ -1,7 +1,7 @@
 # ADR-0006：Windows 子进程生命周期
 
 - 状态：已接受
-- 相关：`docs/02-architecture.md` §8、`docs/07-terminal-adapters.md` §4.3/§10、`crates/adapter-pty`、`crates/adapter-wsl`
+- 相关：`docs/02-architecture.md` §8、`docs/06-terminal-adapters.md` §4.3/§10、`crates/adapter-pty`、`crates/adapter-wsl`
 
 ## 背景
 

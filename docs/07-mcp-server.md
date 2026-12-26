@@ -130,7 +130,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 - **参数一致**：参数名（canonical 为 snake_case）、类型、枚举值、默认值、校验规则完全一致；CLI flag 只是 kebab-case 映射，不新增语义。
 - **行为一致**：`target` 解析、`session.wait` 轮询、snapshot 文本化、超时、重试、错误码均复用共享操作层实现。
 - **结果一致**：返回结构使用同一 DTO/字段；错误统一为 `{ "code": "...", "message": "..." }`（CLI JSON 与 MCP tool error 同码）。
-- **来源固定**：`source` 由适配器自动填写（CLI → `cli`，MCP → `mcp`，SDK → `sdk`，插件 → `plugin`），调用方不可伪造；所有输入统一经 Core `session.input` / `command.run` 并记录审计。SDK（`dotterm-sdk`）与 MCP/CLI 共用 `core-client` 操作层语义，错误码一致（docs/15）。
+- **来源固定**：`source` 由适配器自动填写（CLI → `cli`，MCP → `mcp`，SDK → `sdk`，插件 → `plugin`），调用方不可伪造；所有输入统一经 Core `session.input` / `command.run` 并记录审计。SDK（`dotterm-sdk`）与 MCP/CLI 共用 `core-client` 操作层语义，错误码一致（docs/11）。
 - **流式差异**：CLI 的 `session stream` 可持续输出；MCP 以 `session_snapshot` + `session_wait` 为主，流式事件后续可作为 MCP 通知/Resources 扩展，但不得改变核心操作语义。
 
 ### 5.1 Canonical Operations 与 MCP/CLI 对照

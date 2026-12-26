@@ -1,6 +1,6 @@
 name: CI
 
-# 三平台编译与测试矩阵（docs/11 §2 阶段 0 / §8）：
+# 三平台编译与测试矩阵：
 #   - 强制：cargo check / cargo test --workspace --exclude dotterm-gui（Windows / macOS / Linux）
 #   - GUI 构建策略：
 #       * Windows：`cargo check -p dotterm-gui` 为强制项（当前主要开发/验证平台）

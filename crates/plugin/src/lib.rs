@@ -1,6 +1,6 @@
 //! Dotterm plugin model: `plugin.yaml` manifest parsing/validation, curated
 //! permission allowlist, plugin directory discovery and the external-process
-//! Plugin Host (docs/15 §6, §6.4).
+//! Plugin Host (docs/11 §6, §6.4).
 //!
 //! Layering: this crate does not depend on Core, GPUI or transport adapters.
 //! Core owns the plugin registry/state and passes explicit directories; plugins

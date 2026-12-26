@@ -126,14 +126,14 @@ async fn main() -> Result<()> {
     let socket_name = resolve_socket_name(args.socket.as_deref());
     let _lock_file = acquire_single_instance_lock(&socket_name)?;
 
-    // Resolve the shared data layout (docs/14 §4), create the standard
+    // Resolve the shared data layout (docs/10 §4), create the standard
     // subdirectories and copy legacy `~/.config/dotterm/{profiles,plugins}`
     // once before Profile discovery so existing users keep their data.
     let ensured_layout = dotterm_paths::ensure_data_dirs();
     let migration = dotterm_paths::migrate_legacy_data();
 
     // Profile store must exist before logging init so `global.logging` can
-    // configure the app (debug) log (docs/13 §4.1). Defaults apply when the
+    // configure the app (debug) log (docs/09 §4.1). Defaults apply when the
     // global Profile has no logging section.
     let store = Arc::new(dotterm_profile_store::ProfileStore::new(args.profile_dirs));
     let global_logging = store

@@ -1,4 +1,4 @@
-//! Custom GPUI terminal Element (`docs/07` §3, `docs/11` §2).
+//! Custom GPUI terminal Element.
 //!
 //! Consumes `dotterm_terminal_render::Frame` (pure draw data) and paints background,
 //! selection/search highlights, glyph runs and cursor using cell metrics

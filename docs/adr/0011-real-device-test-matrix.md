@@ -1,7 +1,7 @@
 # ADR-0011：真实设备与真实服务器测试矩阵（限制说明）
 
 - 状态：已接受（持续更新）
-- 相关：`docs/07-terminal-adapters.md` §11、`scripts/perf/README.md`
+- 相关：`docs/06-terminal-adapters.md` §11、`scripts/perf/README.md`
 
 ## 背景
 

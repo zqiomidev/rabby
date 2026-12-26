@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::{AnsiColor, Color, IconKey, TokenKey};
 
-/// Built-in Graphite Dark theme, exact values from `docs/09-theme-design.md` §3.
+/// Built-in Graphite Dark theme, exact values from `docs/08-theme-design.md` §3.
 pub const GRAPHITE_DARK_YAML: &str = r##"
 schema_version: 1
 id: graphite-dark
@@ -16,7 +16,7 @@ name: Graphite Dark
 mode: dark
 
 tokens:
-  # Tabby-style neutral dark chrome (docs/09 §3).
+  # Tabby-style neutral dark chrome (docs/08 §3).
   bg.canvas: "#0D0D0D"
   bg.surface: "#121212"
   bg.elevated: "#1F1F1F"
@@ -70,7 +70,7 @@ ansi:
   bright_white: "#C0CAF5"
 "##;
 
-/// Built-in Paper Light theme, exact values from `docs/09-theme-design.md` §4.
+/// Built-in Paper Light theme, exact values from `docs/08-theme-design.md` §4.
 pub const PAPER_LIGHT_YAML: &str = r##"
 schema_version: 1
 id: paper-light

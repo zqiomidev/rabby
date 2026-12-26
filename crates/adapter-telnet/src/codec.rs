@@ -1,5 +1,5 @@
 //! Controlled Telnet codec covering the subset required by the adapter
-//! (docs/07 §8.3): IAC command parsing, WILL/WONT/DO/DONT negotiation,
+//! (docs/06 §8.3): IAC command parsing, WILL/WONT/DO/DONT negotiation,
 //! NAWS window size subnegotiation, TTYPE terminal type reply, NVT line
 //! endings (CRLF / CR NUL) and 0xFF escaping.
 //!

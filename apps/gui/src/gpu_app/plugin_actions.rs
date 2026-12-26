@@ -1,4 +1,4 @@
-//! Declarative plugin toolbar actions (docs/15 §6.4).
+//! Declarative plugin toolbar actions (docs/11 §6.4).
 //!
 //! Plugins only contribute data (`PluginToolbarItem`): Core exposes the list
 //! via `plugin.list` and dispatches clicks via `plugin.action` to the plugin

@@ -16,7 +16,7 @@ use crate::metrics::MetricsStore;
 
 /// Default per-client bounded delta queue capacity.
 pub const DEFAULT_DELTA_QUEUE_CAPACITY: usize = 32;
-/// Bounded per-client hook event queue capacity (docs/15 §7.2): overflow drops
+/// Bounded per-client hook event queue capacity (docs/11 §7.2): overflow drops
 /// events and the hook dispatcher emits `hook.dropped` via the control queue.
 pub const DEFAULT_HOOK_QUEUE_CAPACITY: usize = 64;
 

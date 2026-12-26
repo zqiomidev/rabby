@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the Windows Dotterm installation layout (docs/14-naming-and-packaging.md):
+# Assemble the Windows Dotterm installation layout (docs/10-naming-and-packaging.md):
 #   dist/Dotterm/
 #     dotterm-gui.exe
 #     dotterm-core.exe
@@ -39,7 +39,7 @@ if [ "$PROFILE" = "release" ]; then
   # Build non-GUI binaries separately from the GPUI app so Cargo feature
   # unification does not pull GUI-only features (gpui-pre enables
   # serde_json `preserve_order`/`raw_value`) into core/CLI. Measured ~0.6 MB
-  # smaller shipped core+CLI; see docs/19-release-size-optimization.md.
+  # smaller shipped core+CLI; see docs/13-release-size-optimization.md.
   cargo build --release -p dotterm-cli -p dotterm-core
   cargo build --release -p dotterm-gui
 else

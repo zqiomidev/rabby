@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test for the external `dotterm-sdk` examples against a real
-# isolated Core instance (docs/15 §4, §9).
+# isolated Core instance (docs/11 §4, §9).
 #
 #   scripts/e2e/run-sdk-e2e.sh
 #

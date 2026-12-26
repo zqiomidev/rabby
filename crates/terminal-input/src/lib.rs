@@ -1,9 +1,9 @@
-//! Keyboard, mouse and paste events -> ANSI/VT byte sequences (`docs/07-terminal-adapters.md` §9).
+//! Keyboard, mouse and paste events -> ANSI/VT byte sequences (`docs/06-terminal-adapters.md` §9).
 //!
 //! Pure application glue: no VT parsing, no GUI types. GUI converts its key codes
 //! into [`KeyEvent`] and sends the resulting bytes through `session.input`.
 
-/// Host platform, kept separate for modifier semantics (`docs/07` §9).
+/// Host platform, kept separate for modifier semantics (`docs/06` §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Platform {
     #[default]

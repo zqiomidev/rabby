@@ -1,7 +1,7 @@
 # ADR-0002：Terminal Model 与线程所有权
 
 - 状态：已接受
-- 相关：`docs/02-architecture.md` §4、`docs/07-terminal-adapters.md` §2
+- 相关：`docs/02-architecture.md` §4、`docs/06-terminal-adapters.md` §2
 
 ## 背景
 

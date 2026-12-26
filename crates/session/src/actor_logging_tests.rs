@@ -1,4 +1,4 @@
-//! Terminal Actor + session log sink integration tests (docs/13 §1-§4).
+//! Terminal Actor + session log sink integration tests (docs/09 §1-§4).
 
 use std::{
     fs,

@@ -4,9 +4,9 @@
 
 ### 2026-12-26（SDK 全量接口、内置独立窗口编辑器、MCP HTTP 内嵌 Core）
 
-- **SDK 对外接口全量补全**（`c003f72`，`feat/sdk-full-coverage`）：`dotterm-sdk` 补齐 `system.*`、`profile.watch`、`session.logging/stats/history/read/snapshotSlice`、数据面（`terminalDeltaShm`/resync）、`plugin.list/status/action`、`PluginClient`（固定 `source=plugin` 的 `plugin.hello`/`hooks.subscribe`/受限操作）、`hooks`/`HookEvent`、全部协议事件强类型及阻塞客户端门面（`BlockingClient`/`BlockingPluginClient` 等）；新增 `plugin_hooks` 示例；幂等读/重连可选重试、写操作不重试、`Cancellation` 取消等待；继续硬禁止 secret/keychain/MCP Token 读取；SDK e2e 扩至 40 checks，docs/15 §4.4 覆盖矩阵与 docs/02、docs/17 同步。
+- **SDK 对外接口全量补全**（`c003f72`，`feat/sdk-full-coverage`）：`dotterm-sdk` 补齐 `system.*`、`profile.watch`、`session.logging/stats/history/read/snapshotSlice`、数据面（`terminalDeltaShm`/resync）、`plugin.list/status/action`、`PluginClient`（固定 `source=plugin` 的 `plugin.hello`/`hooks.subscribe`/受限操作）、`hooks`/`HookEvent`、全部协议事件强类型及阻塞客户端门面（`BlockingClient`/`BlockingPluginClient` 等）；新增 `plugin_hooks` 示例；幂等读/重连可选重试、写操作不重试、`Cancellation` 取消等待；继续硬禁止 secret/keychain/MCP Token 读取；SDK e2e 扩至 40 checks，docs/11 §4.4 覆盖矩阵与 docs/02、docs/17 同步。
 - **同进程独立窗口内置 Profile 编辑器**（`a419997`、`d62f4b6`、`a4af623`，`feat/builtin-editor`）：复用 gpui-pre 多窗口能力在 `dotterm-gui` 单进程内打开独立顶层编辑窗口（每文件一窗、重复打开聚焦、窗口内切换 `<data-root>/profiles` YAML）；复用 `editor_logic`/`editor_support` 保留 YAML 高亮、行号、折叠、大纲、诊断（本地+Core）、补全、Hover、格式化、保存冲突/三路合并/覆盖确认、`secret://` 仅引用；每窗口独立 `IpcClient`（`source=gui`）经 Core `profile.read/save(expected_revision)/validate/watch`，保存保留注释；顶栏齿轮打开 `global.yaml`，选择器右键编辑 Profile；`builtin://` Profile 物化为用户副本不写只读文件；脏关闭/切换与主窗口退出提供取消/不保存/保存确认；外部编辑器与打开文件夹入口保留并去重；未引入 WebView/新编辑器框架/新 exe；GUI 实机 e2e 扩至 109 checks，docs/01/02/03/04/06/18 同步。
-- **MCP Streamable HTTP 可选内嵌 Core + 安全配置**（`5bac72f`、`54ccb4f`，`feat/embed-mcp-http`）：Core 复用 `dotterm-mcp-server` 库在进程内提供 `/mcp`（工具调用经本机 IPC 自连，固定 `source=mcp`，与 CLI/外部 MCP 语义一致；stdio 与外部 HTTP 保持）；`global.yaml` `mcp_server.http` 新增 `auto_start`（默认 false）、`allow_non_loopback`、`access.allow/deny`（IP/CIDR，默认仅 loopback、deny 优先）、`allowed_hosts`/`allowed_origins`（防 DNS rebinding/跨源）、`trusted_proxies`（默认不信任 XFF）、`limits.max_body_bytes`/`max_concurrent_requests`/`request_timeout_ms`/`rate_limit_per_minute`，全部可选且经 Profile 诊断校验；Token 仍取 keychain `secret://`、常量时间校验、401 统一且不落日志/错误/状态；支持 global.yaml 热启停/重绑与 `--no-mcp-autostart`/`DOTTERM_NO_MCP_AUTOSTART`；`core status` 输出只读 `mcp_http` 状态；`dotterm-core.exe` release 14,277,632 → **19,473,920** 字节（+5,196,288 / +36.4%，引入 rmcp/axum/hyper/tower/schemars 栈）；core e2e 252 断言、MCP e2e 25，docs/02/04/08/17/19 与 ADR-0007 同步。
+- **MCP Streamable HTTP 可选内嵌 Core + 安全配置**（`5bac72f`、`54ccb4f`，`feat/embed-mcp-http`）：Core 复用 `dotterm-mcp-server` 库在进程内提供 `/mcp`（工具调用经本机 IPC 自连，固定 `source=mcp`，与 CLI/外部 MCP 语义一致；stdio 与外部 HTTP 保持）；`global.yaml` `mcp_server.http` 新增 `auto_start`（默认 false）、`allow_non_loopback`、`access.allow/deny`（IP/CIDR，默认仅 loopback、deny 优先）、`allowed_hosts`/`allowed_origins`（防 DNS rebinding/跨源）、`trusted_proxies`（默认不信任 XFF）、`limits.max_body_bytes`/`max_concurrent_requests`/`request_timeout_ms`/`rate_limit_per_minute`，全部可选且经 Profile 诊断校验；Token 仍取 keychain `secret://`、常量时间校验、401 统一且不落日志/错误/状态；支持 global.yaml 热启停/重绑与 `--no-mcp-autostart`/`DOTTERM_NO_MCP_AUTOSTART`；`core status` 输出只读 `mcp_http` 状态；`dotterm-core.exe` release 14,277,632 → **19,473,920** 字节（+5,196,288 / +36.4%，引入 rmcp/axum/hyper/tower/schemars 栈）；core e2e 252 断言、MCP e2e 25，docs/02/04/07/17/13 与 ADR-0007 同步。
 - **测试稳定**（`9f4cb2d`）：修复 `session_history_and_scrollback_restore_roundtrip` 既有竞态——恢复会话的新 banner 可能早于 scrollback 注入到达并被旧行挤出视口；改为等待连接就绪/scrollback 注入后由测试触发服务端新输出，连续 3 次 core 测试通过。
 - **验证**：非 GUI workspace check/test 全部通过（core 51 passed/7 ignored、core-client 46、mcp-server 35+25、profile 58、plugin 27、SDK 10+23+1 等）；GUI 76+3+5（非 GPU）/85+4+5（GPU）；core e2e 252 断言、MCP e2e 25、SDK e2e 40、插件 e2e 20、compat matrix、GUI 实机 e2e 109 checks 通过；GUI release 17,640,960 字节（+111,616 / +0.64%），同一进程打开编辑器窗口内存增量约 +1.1~4.1 MiB（进程数保持 1）；本地合并未推送（按用户要求仅本地保留）。
 
@@ -16,7 +16,7 @@
 - **全部用户可见 YAML 加 man 风格注释**：local/ssh/wsl/telnet/serial 连接模板、`global.yaml`、内置主题、示例插件均加入中文头部说明/最小必填/字段注释/安全提醒；修复 `profile import --id`、`profile migrate`、`plugin enable/disable`、GUI global workspace/theme patch 以保留已有注释；补 `save`/patch/模板校验/防漂移测试（`apps/gui/tests/yaml_comments.rs` 等）。
 - **GUI 精简与提示改造**（`5189a5d`）：按用户决定删除侧边栏与内置 YAML 编辑器（保留纯模板/解析逻辑）；顶部 Profile 选择器成为唯一入口，移除 Built-in 模板分组、仅显示可连接 Profile、单击即连接；底部新增“打开文件夹”，右键可外部编辑 Profile；顶栏齿轮用外部编辑器打开 `global.yaml`；外部编辑器配置优先级 `global.yaml app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认打开方式（支持 `{path}` 占位/引号参数/`.cmd/.bat`）；toast 改为紧凑单行（34px、最大宽 340、省略+tooltip、信息/成功 2s、警告 4s、错误保留手动关闭，generation 防旧定时器误清）；删除“已回到终端底部”、复制/粘贴成功、专注模式等冗余提示；GUI 实机 e2e 扩至 75 checks（含 toast 自动消失、无模板选择器、外部编辑器/热加载、打开文件夹）。
 - **Tabby 式内置自动检测**（`8d82be2`、`91ff1a1`）：新增 `crates/profile-detect`，动态发现本机 Shell（Windows PowerShell/cmd 等）、`~/.ssh/config` 主机（多别名/HostName/User/Port/IdentityFile/ProxyJump/Include，跳过通配 Host，不读取私钥内容）、WSL 发行版（UTF-16LE 解析，过滤 docker-desktop）、串口（Windows SERIALCOMM+SetupAPI 友好名、Linux ttyUSB/ttyACM、macOS cu.*）；自动 Profile 只读不写盘（`ProfileSummary.auto: true`、`profile.read` 合成 YAML、`profile.save` 返回 `builtin_read_only`、用户同 id 覆盖自动项）、5 秒 TTL 缓存、检测失败静默降级；实测检测到 WSL Ubuntu-24.04、COM1、cmd/powershell 及临时 `.ssh/config` 主机；新增 22 项检测单测与 core auto list/read/open/save 测试。
-- **Release 体积优化**（`a7a21f6`、`9fb22a2`）：`[profile.release]` 启用 `codegen-units = 1` + `lto = "fat"`（实测 `strip` 在 MSVC 无 exe 收益、`opt-level=s/z` 体积大但未做性能基准、`panic=abort` 破坏 secrets `catch_unwind` 不采纳）；打包脚本拆分为 core/cli 与 gui 两次 release 构建避免 GUI feature 统一污染；合并后 master 实测 `cargo build --release --workspace`：core **14,726,656**、cli **11,082,752**、mcp-server **10,192,384**、gui **15,784,960** 字节（拆分打包可进一步消除 core/cli/mcp 的 feature 统一开销）；详表见 `docs/19-release-size-optimization.md`。
+- **Release 体积优化**（`a7a21f6`、`9fb22a2`）：`[profile.release]` 启用 `codegen-units = 1` + `lto = "fat"`（实测 `strip` 在 MSVC 无 exe 收益、`opt-level=s/z` 体积大但未做性能基准、`panic=abort` 破坏 secrets `catch_unwind` 不采纳）；打包脚本拆分为 core/cli 与 gui 两次 release 构建避免 GUI feature 统一污染；合并后 master 实测 `cargo build --release --workspace`：core **14,726,656**、cli **11,082,752**、mcp-server **10,192,384**、gui **15,784,960** 字节（拆分打包可进一步消除 core/cli/mcp 的 feature 统一开销）；详表见 `docs/13-release-size-optimization.md`。
 - **调研文档**：`docs/17-mcp-plugin-sdk-research.md`（结论：MCP Server 不应/不能做成 Core 插件、也不应基于 SDK 重写，二者统一复用 `core-client`；CLI/GUI 不适合插件化；建议固化 MCP 来源与权限，后续补 SDK plugin/hooks API）；`docs/18-editor-options-research.md`（短期采用配置化外部编辑器；不引入 WebView/CodeMirror 等新编辑器栈；中期可选复用 GPUI 做 `dotterm-gui --editor <profile>`）。
 - **验证**：非 GUI workspace 测试全部通过（core 47 passed/7 ignored、plugin 27、profile-detect 22、paths 12、profile-store 19、SDK 17 等）；GUI 76+3+5（非 GPU）/85+4+5（GPU）；core e2e 248 断言、MCP e2e 21、SDK e2e 14、插件 e2e 20、GUI 实机 e2e 75 checks 通过；本地提交未推送（按用户要求仅本地保留）。
 
@@ -25,7 +25,7 @@
 - **底部命令栏重构**（`464408b`）：单个悬浮卡片内分上下两个区域——上方轻量快速命令 chip 区（无逐个边框；Profile 未定义时显示内置 `ipconfig`/`ip addr` 与 `hostname`），下方 `❯` + 无框多行输入区；移除发送按钮、输入框独立边框与常驻键位提示条；`Enter` 发送、`Shift+Enter` 换行。新增“添加/编辑快速命令”共用双字段对话框（名称 + 命令内容），`+` 打开添加、右键 chip 打开编辑，保存经 Core `profile.read`→修改 YAML→`profile.save` 写回当前 Profile；修复 `profile_meta` 刷新时误用侧栏选中 Profile 导致快速命令 chips 丢失/回退内置项的问题；新增 `update_quick_command_yaml` 与单测；GUI 实机 e2e 增加增改弹窗与内置/编辑发送检查（67 checks 通过）。
 - **线性合入 scrollback 恢复与资源基线**（`feat/p2-remaining`，cherry-pick 到 master `153974b..a0ba4b1`）：新增 `session.history` / `TerminalHistory`、滚动内容持久化与恢复注入（硬上限 16 MiB、控制字符剥离、CRLF 归一化、UTF-8 边界截断、IPC 帧 8 MiB 截断、GUI 历史前置合并）；修复 secrets 并发测试对线程调度的依赖；新增完整 debug/release 资源与 Release 体积基线报告 `scripts/perf/RESOURCE-BASELINE.md`（Release 安装目录约 46.79 MiB、zip 16.66 MiB；1M 行内存增量约 +15 MiB；多会话 20 约 23–31 MiB）。
 - **线性合入外部 SDK Phase 0/1**（`feat/p2-sdk`，cherry-pick 到 master `a79add1..0286f65`）：协议新增 `ClientSource::Sdk/Plugin`、能力常量、`system.negotiate` 能力门控协商、未知字段/事件/错误码容错与兼容性夹具；IPC 宽松解码；`crates/core-client` 握手/事件流；新增 `crates/sdk`（`dotterm-sdk`：Client/ops/events/error、默认不自动启动 Core、写操作不重试、敏感 DTO Debug 脱敏、示例与集成测试）及 `run-sdk-e2e.sh`（14 checks）/`run-compat-matrix.sh`。
-- **插件精选能力面拍板**（`docs/15-plugin-sdk.md` §6.4）：确定 v1 开放声明式工具栏/动作注册、终端数据只读、批量 `terminal.output` 订阅、观察型 Hook、声明式数据贡献与权限门控，不开放任意 GUI/DOM、密钥读取、连接适配器扩展与拦截型 Hook；`docs/03-ui-design.md` 同步底部命令栏新设计语言。
+- **插件精选能力面拍板**（`docs/11-plugin-sdk.md` §6.4）：确定 v1 开放声明式工具栏/动作注册、终端数据只读、批量 `terminal.output` 订阅、观察型 Hook、声明式数据贡献与权限门控，不开放任意 GUI/DOM、密钥读取、连接适配器扩展与拦截型 Hook；`docs/03-ui-design.md` 同步底部命令栏新设计语言。
 - **tmux 风格界面重构**（`c034d5f`）：移除独立的终端顶部会话工具栏，终端直接贴着顶部标签栏；会话身份/状态、连接目标、速率以及「重连」「录制」统一收进底部 26px 等宽分段状态栏（活动会话块使用状态色 tint，重连/录制操作段为唯一操作入口）。底部命令栏改为贴边平铺 dock（无圆角/阴影/侧边留白，默认高度从 152 收到 108px，可拖拽 96–320px），快速命令改为等宽 `[chip]` 方括号形式、`[+]` 添加入口、等宽输入提示；同步 docs/03、GUI 单测与 GUI 实机 e2e。
 - **界面细节优化**：状态栏「重连/录制」操作段收紧为 64px（保留图标+文字）；底部输入框移除 `❯` 角标，空态改为静态提示“输入命令，回车发送，Shift+Enter 换行”，聚焦时使用终端式闪烁光标；底部 dock 改为**默认隐藏且显隐状态跟随当前会话**（切换标签按各自状态显示/隐藏，不再依赖 `workspace.bottom_bar_hidden`）；顶栏右上图标（底栏/侧栏/齿轮/窗口控制）统一颜色、线宽、垂直居中与间距；简化右下角 toast 文案（如只读 global 提示改为“设置未保存：缺少 global.yaml”）；新增 `Alt+1..9`（顶部数字键）切换标签（保留 `Ctrl+1..9`）；GUI 实机 e2e 扩展至 71 checks。
 - **线性合入插件与 Hook v1**（`feat/p2-plugin`，cherry-pick `a593988..277ba17` + 合并修复 `6da5107`）：新增 `crates/plugin`（`plugin.yaml` Manifest/诊断、权限模型、目录发现、外部进程 Host 与崩溃/超时隔离）、`global.yaml` `plugins` 授权规范；新增 `plugin.hello/list/status/action`、`session.read`（默认 50 行/8 KiB、硬上限 200 行/64 KiB）、`hooks.subscribe/unsubscribe` + `hookEvent` 观察型 Hook（有界队列、`hook.dropped`、`terminal.output` 50ms 合并、防循环、指标）；Core 对 `ClientSource::Plugin` 按授权逐请求校验并审计、密钥能力硬禁止；CLI `plugin list/validate/enable/disable`；GUI 在存在贡献时于底部状态栏显示单个「更多」分段并弹出插件动作（适配 tmux 风格，无独立工具栏），无贡献不新增控件；`scripts/e2e/run-plugin-e2e.sh` 19 checks 通过。
@@ -35,8 +35,8 @@
 
 - 合入性能/后台模式分支（`1373192`，源自 `cae1bb1`）：Session Actor 空闲首块立即 flush + 突发自适应合并、GUI shaped-row 缓存与 dev 热路径 opt-level=2、帧前缘合并、去除输入多余重绘；真实输入延迟大幅下降（GUI input→首字绘制 p50 约 3.4ms、全部绘制 p50 约 23ms，具体基准见 scripts/perf/README）。实现可选 Windows 共享内存数据面（默认 JSON IPC，`--data-plane shm` / `DOTTERM_DATA_PLANE=shm` 启用，ring 满/异常自动回退 snapshot+JSON）。CLI 全局 `--background` 与 MCP `background`/`--background` 后台非聚焦模式实现，不改变 Core 焦点/GUI 标签/系统焦点。
 - 合入跨平台密钥存储修复（`38f9271`）：启用 keyring 原生持久后端（Windows Credential Manager / macOS Keychain / Linux Secret Service），抽取 `SecretStore`/串行 blocking worker，自检拒绝 mock 内存后端并返回 `BackendUnavailable`，禁止明文回退；补充密钥脱敏与串行化测试。
-- 合入主题/图标个性化（`f221e59`）：Profile `icon`/`icon_color` 覆盖、主题 `icons` 调色板与 `extends` 合并、内置语义图标/自定义 SVG 资源校验；`appearance.opacity`/`padding` 接入终端背景与内边距；同步 docs/09、docs/04。
-- 合入国际化（`a3f764d`）：接入 `rust-i18n`，嵌入 `zh-CN`/`en-US` 资源，按 `global.app.locale` > 系统 locale > zh-CN 解析并支持 Profile 热切换；GUI/菜单/通知/编辑器文档迁移，错误码保持稳定；新增 docs/16-i18n.md；GUI e2e 增加焦点重试/诊断加固。
+- 合入主题/图标个性化（`f221e59`）：Profile `icon`/`icon_color` 覆盖、主题 `icons` 调色板与 `extends` 合并、内置语义图标/自定义 SVG 资源校验；`appearance.opacity`/`padding` 接入终端背景与内边距；同步 docs/08、docs/04。
+- 合入国际化（`a3f764d`）：接入 `rust-i18n`，嵌入 `zh-CN`/`en-US` 资源，按 `global.app.locale` > 系统 locale > zh-CN 解析并支持 Profile 热切换；GUI/菜单/通知/编辑器文档迁移，错误码保持稳定；新增 docs/12-i18n.md；GUI e2e 增加焦点重试/诊断加固。
 - 新增资源占用基准脚本初版 `scripts/perf/run-resources.ps1`（CPU/内存/多会话/Release 体积），已通过精简 smoke（Core 基线与输入/10 万行/开关会话采样），完整 release 基线与报告待补。
 
 ### 2026-12-24（合并 GUI 状态栏/重连分支并调整操作区布局）
@@ -83,7 +83,7 @@
 ### 2026-12-24（第 15 轮：会话焦点接口 + MCP 完整接口文档 + 全链路集成 e2e（含 GUI 实机））
 
 - **会话焦点（`session.focus`）全链路**：`protocol` 新增 `SessionFocus` 请求/响应；`session` Supervisor 维护运行时聚焦会话（打开自动聚焦、`Target::Active` 优先聚焦、关闭回退/清空）；Core 暴露 `session.focus` 能力；`core-client` 新增 `SessionFocusParams/Result`、`session_list.focused_session_id` 与 `session.focus` canonical operation（14 个）；CLI 新增 `session focus`；MCP 新增 `session_focus` 工具，`session_open` 自动聚焦，省略 `session_id` 按“显式 > 本地默认 > Core 焦点”解析；GUI 在活动标签切换/关闭时发送焦点，CLI/MCP 的 `active` 跟随当前标签。
-- **MCP 接口文档补全**：`docs/08 §5.4` 完整记录 14 工具参数/结果、焦点规则、Profile 编辑流程（`profile_show`→`profile_save` 乐观锁→`profile_validate`）、打开/输入/输出/关闭回退调用串与错误码；`docs/02`、`docs/03` 同步焦点语义；`AGENTS.md` 增加 GUI e2e 命令。
+- **MCP 接口文档补全**：`docs/07 §5.4` 完整记录 14 工具参数/结果、焦点规则、Profile 编辑流程（`profile_show`→`profile_save` 乐观锁→`profile_validate`）、打开/输入/输出/关闭回退调用串与错误码；`docs/02`、`docs/03` 同步焦点语义；`AGENTS.md` 增加 GUI e2e 命令。
 - **集成 e2e 扩展**：core e2e 增加 CLI 焦点查询/切换/`target=active` 路由/关闭回退/清空断言（192 assertions）；MCP e2e 新增 `stdio_e2e_focus_sessions_edit_profile_and_io_chain`（20/20 通过）；新增 `scripts/e2e/run-gui-e2e.ps1`（Windows 真实窗口 + 键盘鼠标注入 + Core/PTY 验证 + 截图，第 15 轮 33 检查，第 16 轮扩展为 50 检查）与 `scripts/e2e/run-all-e2e.sh` 一键执行三套 e2e。
 - **GUI 实机测试发现并修复的真实 bug**：
   1. 连接选择器 Enter 被输入框回调与全局 `Confirm` 各处理一次，导致同一 Profile 打开两个会话 → 移除重复处理并补源码回归断言。
@@ -109,7 +109,7 @@
 
 - **无边框自定义标题栏**（`0c12b09`）：Windows 下 `TitlebarOptions.appears_transparent = true` 隐藏原生白色标题栏/边框；顶栏本身作为窗口标题栏（38px），Tabby 风格编号标签 `序号 | 名称`（激活标签与终端同背景、关闭按钮 hover 出现、无状态点/类型徽标），标签后依次为连接选择器 `+`、侧栏显隐、底栏显隐，右侧 `WindowControlArea::Drag` 拖拽区（OS 拖动/双击最大化）、全局配置齿轮、自定义最小化/最大化/关闭按钮（`WindowControlArea` 命中区由 OS 处理）。
 - **连接选择器下拉**（`apps/gui/src/gpu_app/picker.rs`）：居中 500px 下拉 + 顶部搜索框“选择配置或输入地址”（蓝色焦点边框、实时过滤），分组 最近/收藏/PC/SSH/远程/Built-in；选中行整行 `bg.selection` 蓝色高亮 + 右侧 `BACKSPACE`/`ENTER →` 提示徽标；空查询时 Backspace 移除最近项；“清除最近使用的配置”；Built-in 展示本地/SSH/WSL/Telnet/串口模板；`↑/↓/Enter/Esc` 键盘操作。
-- **Tabby 中性暗色主题**：`graphite-dark` 调整为中性灰（`bg.canvas #0D0D0D`、`bg.surface #121212`、`bg.elevated #1F1F1F`、`bg.terminal #171717`、`bg.selection #0954A0`、`bg.hover #242424`、`bg.active #2D2D2D`、`text.primary #D6D6D6`、`accent #3794FF` 等），同步 `docs/09-theme-design.md`、`docs/04` 示例与 `profile-store` 内置主题及 theme 测试；ANSI 调色板保持不变。
+- **Tabby 中性暗色主题**：`graphite-dark` 调整为中性灰（`bg.canvas #0D0D0D`、`bg.surface #121212`、`bg.elevated #1F1F1F`、`bg.terminal #171717`、`bg.selection #0954A0`、`bg.hover #242424`、`bg.active #2D2D2D`、`text.primary #D6D6D6`、`accent #3794FF` 等），同步 `docs/08-theme-design.md`、`docs/04` 示例与 `profile-store` 内置主题及 theme 测试；ANSI 调色板保持不变。
 - 同步 `docs/03-ui-design.md`（顶栏 38px/编号标签/无边框窗口/连接选择器规范）。
 - 验证：`cargo test -p dotterm-theme`、`cargo test -p dotterm-ui-kit`、`cargo test -p dotterm-profile-store`、`cargo test -p dotterm-gui`（49+3）、`cargo check/build -p dotterm-gui` 通过；实机启动并截图核对：无白色标题栏/原生边框、编号标签、自定义窗口按钮、搜索分组下拉与高亮样式均与 Tabby 参考图一致（截图含本地会话 + 打开连接选择器）。
 
@@ -138,7 +138,7 @@
 - 全仓统一为 Dotterm：workspace `name = "dotterm"`；所有 crate/app 包名加 `dotterm-` 前缀；全部 Rust import 改为 `dotterm_*`（无依赖别名）；二进制改为 `dotterm`（CLI）、`dotterm-core`、`dotterm-gui`、`dotterm-mcp-server`；脚本/测试/CI/文档同步。
 - 默认名称/路径/keyring 服务名/环境变量全部改为 dotterm（`DOTTERM_*`、`.config/dotterm/profiles`、`.dotterm/profiles`、`%LOCALAPPDATA%\dotterm\logs`、socket 基名 `dotterm`、keyring `dotterm`），**不做任何旧名兼容或回退**。
 - CLI 新增 `dotterm gui`（按 current_exe 定位 `dotterm-gui`，不依赖 CWD，`DOTTERM_GUI` 覆盖，纯逻辑单测）；新增打包脚本 `scripts/packaging/package-windows.sh` 生成 `dist/Dotterm/{dotterm-gui.exe,dotterm-dotterm-core.exe,bin/dotterm.exe}`。
-- 已更新 `docs/14`（已完成、零兼容说明）、`AGENTS.md`、`docs/13`、`docs/adr`、`docs/04/05`、`docs/ui-prototype.html`；更新 `Cargo.lock`。
+- 已更新 `docs/10`（已完成、零兼容说明）、`AGENTS.md`、`docs/09`、`docs/adr`、`docs/04/05`、`docs/ui-prototype.html`；更新 `Cargo.lock`。
 - 验证：非 GUI 全量测试、GUI 47+2 测试、`cargo build --workspace`（除 GUI 单独 build）、core e2e 157 断言、MCP e2e 19 项通过；打包脚本 debug 验证 `dist/Dotterm/` 布局。
 
 ### 2026-12-23（第 9 轮：YAML 单格式清理与旧 MCP Client 删除合并）
@@ -183,12 +183,12 @@
 ### 2026-12-23（GUI 第一版反馈 + 统一 YAML 单格式）
 
 - 用户截图反馈 GUI 第一版问题：小字过多/信息重复/快捷键遍屏/TOML 双格式冗余/底部栏不能隐藏/空状态与状态栏啰嗦。已记录禁止项到 `docs/03-ui-design.md` §1.1，并更新 `docs/PROGRESS.md` GUI 待办。
-- 格式决策：**Profile 统一 YAML 单格式，移除 TOML**；已同步 `docs/00/01/03/04/05/06/11/13`。待当前 CLI/MCP 分支合并后统一清理代码与测试中的 TOML 支持。
+- 格式决策：**Profile 统一 YAML 单格式，移除 TOML**；已同步 `docs/00/01/03/04/05/09`（及旧 06/11）。待当前 CLI/MCP 分支合并后统一清理代码与测试中的 TOML 支持。
 - 待办：按反馈对 GUI 做专门整改（去小字/去重复/去快捷键提示/图标化/底部栏可隐藏/精简空状态与状态栏/YAML 单格式）。
 
 ### 2026-12-23（GUI 视觉减噪原则记录）
 
-- 用户反馈第一版 GUI 大量小字堆叠、重点不清：明确原则写入 `docs/03-ui-design.md` §1.1 与 `docs/09-theme-design.md` §7——去掉大量小字，用图标 + 正常字号文字交互，非必要信息不显示；GUI 分支合并后按此原则统一整改。
+- 用户反馈第一版 GUI 大量小字堆叠、重点不清：明确原则写入 `docs/03-ui-design.md` §1.1 与 `docs/08-theme-design.md` §7——去掉大量小字，用图标 + 正常字号文字交互，非必要信息不显示；GUI 分支合并后按此原则统一整改。
 
 ### 2026-12-23（真实串口 COM3 / ESP8266EX 验证）
 
@@ -216,7 +216,7 @@
 
 ### 2026-12-23（命名与安装布局拍板）
 
-- 产品定名 **Dotterm**；新增 `docs/14-naming-and-packaging.md`：workspace/crate 前缀 `dotterm-*`；Windows 安装布局 `dotterm-gui.exe`（根目录）、`dotterm-dotterm-core.exe`（根目录）、`bin\dotterm.exe`（唯一入 PATH，完整 CLI；普通命令自动拉起 Core，`dotterm mcp` 不拉 Core；`dotterm gui` 启动 GUI）；keyring 服务名需兼容迁移；待当前并行分支合并后统一执行改名。
+- 产品定名 **Dotterm**；新增 `docs/10-naming-and-packaging.md`：workspace/crate 前缀 `dotterm-*`；Windows 安装布局 `dotterm-gui.exe`（根目录）、`dotterm-dotterm-core.exe`（根目录）、`bin\dotterm.exe`（唯一入 PATH，完整 CLI；普通命令自动拉起 Core，`dotterm mcp` 不拉 Core；`dotterm gui` 启动 GUI）；keyring 服务名需兼容迁移；待当前并行分支合并后统一执行改名。
 
 ### 2026-12-23（第 5 轮：SSH 收尾 + Core 运行时加固 + MCP Server 基础）
 
@@ -235,7 +235,7 @@
   - `72f0856` session：修复空闲 cursor-only delta；
   - `ff66cf9` runtime 脚本：真实 WSL SSH 重连验收（12 项）与 10 会话并发压测（590k–613k 行/s，内存稳定）。
 - 合并后 `master` 复跑 `cargo check/test --workspace --exclude gui` 全部通过，`run-core-e2e.sh` 124 断言、`run-mcp-server-e2e.sh` 通过。
-- 新增待办（用户创意）：`terminal mcp --profile <id>` 单命令 stdio MCP 入口、CLI/MCP 共用 Core 自动拉起、`terminal attach` 流式无 GUI 交互（已写入 docs/08 与 docs/02）。
+- 新增待办（用户创意）：`terminal mcp --profile <id>` 单命令 stdio MCP 入口、CLI/MCP 共用 Core 自动拉起、`terminal attach` 流式无 GUI 交互（已写入 docs/07 与 docs/02）。
 
 ### 2026-12-23（第 5 轮进行中：MCP Server 基础落地并合并）
 
@@ -247,9 +247,9 @@
 
 ### 2026-12-23（需求对齐：MCP Server / CLI-MCP 共享操作层 / GUI 与 WSL 范围）
 
-- 文档纠偏：`docs/08-mcp-client.md` → `docs/08-mcp-server.md`，重写为 MCP Server 规范（stdio/Streamable HTTP、Bearer Token 认证、工具级 allow/deny/default 权限、密钥读取硬禁止、与 CLI 共享 canonical operations）。
+- 文档纠偏：`docs/07-mcp-client.md` → `docs/07-mcp-server.md`，重写为 MCP Server 规范（stdio/Streamable HTTP、Bearer Token 认证、工具级 allow/deny/default 权限、密钥读取硬禁止、与 CLI 共享 canonical operations）。
 - `docs/02-architecture.md`：引入 `crates/core-client` 共享操作层；MCP Server 独立进程；移除旧 MCP Client/RPC/事件设计。
-- `docs/01` / `docs/03` / `docs/04` / `docs/07` / `docs/00` / `docs/10` / `docs/11`：同步新范围——GUI 必做（Profile 栏、Profile 编辑器/诊断、侧栏与底部栏可拖拽调整；分屏暂缓）；WSL 连接适配器必做（Windows-only，复用 `wsl.exe`，WSL 同时作测试环境）；TOML/SSH/Telnet 等按当前实现对齐；MCP 配置移至 `global.mcp_server`，旧 `kind: mcp` 废弃。
+- `docs/01` / `docs/03` / `docs/04` / `docs/06` / `docs/00` / `docs/10` / `docs/11`：同步新范围——GUI 必做（Profile 栏、Profile 编辑器/诊断、侧栏与底部栏可拖拽调整；分屏暂缓）；WSL 连接适配器必做（Windows-only，复用 `wsl.exe`，WSL 同时作测试环境）；TOML/SSH/Telnet 等按当前实现对齐；MCP 配置移至 `global.mcp_server`，旧 `kind: mcp` 废弃。
 - 并行进行中：SSH 收尾（`feat/ssh-complete-wt`）、Core 运行时加固（`feat/core-runtime-wt`）、MCP Server（`feat/mcp-server-wt`）。
 
 ### 2026-12-23（真实 WSL sshd 与 telnetd 联调验证）

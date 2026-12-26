@@ -1,4 +1,4 @@
-//! Streamable HTTP access control and abuse protection (docs/08 §4.1).
+//! Streamable HTTP access control and abuse protection (docs/07 §4.1).
 //!
 //! All checks run before authentication so disallowed peers never reach bearer
 //! verification. Nothing in this module logs or returns policy details or

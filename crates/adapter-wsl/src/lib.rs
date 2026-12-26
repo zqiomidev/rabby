@@ -1,5 +1,5 @@
 //! WSL terminal adapter via `wsl.exe` + `portable-pty` (ConPTY) on Windows
-//! (docs/07 §5).
+//! (docs/06 §5).
 //!
 //! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor owns all ANSI
 //! parsing. Arguments are passed to `wsl.exe` as an argv array built from its
@@ -56,7 +56,7 @@ impl AdapterError {
 }
 
 /// List installed WSL distributions using `wsl.exe --list --quiet`
-/// (docs/07 §5.2). On non-Windows this reports `Unavailable`.
+/// (docs/06 §5.2). On non-Windows this reports `Unavailable`.
 pub fn list_distros() -> Result<Vec<String>, AdapterError> {
     #[cfg(windows)]
     {
@@ -108,7 +108,7 @@ pub fn list_distros() -> Result<Vec<String>, AdapterError> {
 }
 
 /// Verify that `distro` exists by enumerating distributions with `wsl.exe`
-/// (docs/07 §5.2). Blocks; call from `spawn_blocking` in async code.
+/// (docs/06 §5.2). Blocks; call from `spawn_blocking` in async code.
 pub fn ensure_distro_exists(distro: &str) -> Result<(), AdapterError> {
     let distros = list_distros()?;
     if distros.iter().any(|d| d.eq_ignore_ascii_case(distro)) {

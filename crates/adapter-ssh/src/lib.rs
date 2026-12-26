@@ -1,4 +1,4 @@
-//! SSH terminal adapter via `russh` (docs/07 §6).
+//! SSH terminal adapter via `russh` (docs/06 §6).
 //!
 //! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor stays transport
 //! agnostic: raw remote bytes are handed to the actor, which owns all ANSI/VT

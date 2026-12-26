@@ -1,4 +1,4 @@
-//! Non-blocking, bounded-queue log writer (docs/13 §1: a full queue or slow
+//! Non-blocking, bounded-queue log writer (docs/09 §1: a full queue or slow
 //! disk must never block the terminal Actor / UI).
 //!
 //! Callers use [`AsyncLogWriter::enqueue`], which only does a `try_send` into a

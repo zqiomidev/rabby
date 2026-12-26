@@ -1,7 +1,7 @@
 //! # dotterm-sdk
 //!
 //! Stable Rust SDK for external programs, scripts and plugin processes to
-//! control Dotterm Core (docs/15-plugin-sdk.md).
+//! control Dotterm Core (docs/11-plugin-sdk.md).
 //!
 //! The SDK is a thin facade over `dotterm-core-client`: parameter validation,
 //! routing targets, snapshot rendering, wait polling and error codes are shared
@@ -51,7 +51,7 @@
 //!
 //! ## Scope
 //!
-//! See docs/15-plugin-sdk.md §4 for the full Core operation/event coverage
+//! See docs/11-plugin-sdk.md §4 for the full Core operation/event coverage
 //! matrix, error codes and plugin/hook boundaries. Secret/keychain resolution
 //! and MCP token access are intentionally absent and cannot be enabled.
 

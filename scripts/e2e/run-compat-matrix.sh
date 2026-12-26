@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lightweight, offline compatibility matrix (docs/15 §3.2 rule 8).
+# Lightweight, offline compatibility matrix (docs/11 §3.2 rule 8).
 #
 # Runs the golden wire fixtures and SDK fake-Core compatibility tests:
 #   - previous-minor Core x current SDK (legacy fixture capabilities)

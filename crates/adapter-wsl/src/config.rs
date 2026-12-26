@@ -1,4 +1,4 @@
-//! WSL spawn parameter derivation and validation (docs/07 §5.2).
+//! WSL spawn parameter derivation and validation (docs/06 §5.2).
 //!
 //! `WslSpawnSpec` is derived from `ConnectionConfig::Wsl { distro, username,
 //! shell, cwd, env }`. Arguments are always passed to `wsl.exe` as an argv

@@ -19,7 +19,7 @@ pub const CONNECTION_TEMPLATES: &[(&str, &str, &str)] = &[
     ("serial", "Serial", "⌁"),
 ];
 
-/// Localized connection templates for rendering (docs/16-i18n.md).
+/// Localized connection templates for rendering (docs/12-i18n.md).
 pub fn connection_templates_localized() -> Vec<(&'static str, String, &'static str)> {
     vec![
         ("local", crate::i18n::t("common.local_terminal"), "›_"),
@@ -121,7 +121,7 @@ pub fn new_connection_template(id: &str, kind: &str) -> String {
 #   - 密码、私钥口令只能写 secret://<namespace>/<id>/<field>，不要写明文；
 #   - 私钥 passphrase 不保存在 Profile 中（仅用 passphrase_secret 引用）；
 #   - known_hosts.policy 不允许 insecure；主机密钥变更必须确认。
-# 文档：docs/04-profile-spec.md §6.3、docs/07-terminal-adapters.md
+# 文档：docs/04-profile-spec.md §6.3、docs/06-terminal-adapters.md
 # ============================================================================
 schema_version: 1
 id: {id}
@@ -180,7 +180,7 @@ connection:
 #   - 指定用户与 Shell：username: dev + shell.preset: zsh
 # 注意：WSL 连接仅 Windows 可用；不参与自动传输重连（可手动重连）。
 # 安全提醒：env 会传入 WSL 进程，不要在 Profile 中写密码或 Token 明文。
-# 文档：docs/04-profile-spec.md §6.2、docs/07-terminal-adapters.md
+# 文档：docs/04-profile-spec.md §6.2、docs/06-terminal-adapters.md
 # ============================================================================
 schema_version: 1
 id: {id}
@@ -215,7 +215,7 @@ connection:
 #   - 本地测试服务：host: 127.0.0.1、port: 2323
 #   - 缩短连接等待：connect_timeout_seconds: 5
 # 安全提醒：Telnet 为明文协议，仅用于受信本地网络；不要在 Profile 中保存登录密码。
-# 文档：docs/04-profile-spec.md §6.5、docs/07-terminal-adapters.md
+# 文档：docs/04-profile-spec.md §6.5、docs/06-terminal-adapters.md
 # ============================================================================
 schema_version: 1
 id: {id}
@@ -248,7 +248,7 @@ connection:
 #   - 常见参数：115200 8N1、无流控；按设备手册调整
 # 注意：串口默认 local_echo: false；如设备不回显可在 terminal.local_echo 开启。
 # 安全提醒：不要在此写设备口令；串口日志可能包含敏感输出，录制前确认。
-# 文档：docs/04-profile-spec.md §6.4、docs/07-terminal-adapters.md
+# 文档：docs/04-profile-spec.md §6.4、docs/06-terminal-adapters.md
 # ============================================================================
 schema_version: 1
 id: {id}

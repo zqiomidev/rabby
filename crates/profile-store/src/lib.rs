@@ -3,7 +3,7 @@
 //! Discovery order (docs/05 §3): built-in < user `<data-root>/profiles/`
 //! < project `.dotterm/profiles` < explicit extra directories. Later scopes
 //! override earlier ones on id collision. The data root is resolved by the
-//! shared [`dotterm_paths`] crate (docs/14 §4).
+//! shared [`dotterm_paths`] crate (docs/10 §4).
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -84,11 +84,11 @@ pub const BUILTIN_PROFILES: &[(&str, &str)] = &[
 # 常用示例：
 #   - 切换主题：app.theme（引用 kind: theme 的 Profile id，内置 graphite-dark / paper-light）
 #   - 新终端默认 Profile：workspace.default_profile
-#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/13-logging.md）
+#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/09-logging.md）
 # 安全提醒：
 #   密码、Token、passphrase 只能写 secret://<namespace>/<id>/<field>，不要写明文；
 #   MCP HTTP Token 通过 mcp_server.http.auth.token_secret 引用，密钥值不写入日志。
-# 文档：docs/04-profile-spec.md §5、docs/13-logging.md、docs/08-mcp-server.md
+# 文档：docs/04-profile-spec.md §5、docs/09-logging.md、docs/07-mcp-server.md
 # ============================================================================
 schema_version: 1
 id: global
@@ -135,7 +135,7 @@ status_bar:
   fields: [profile, session_state, transport, shell, cwd]
 
 # ---------------------------------------------------------------------------
-# logging：调试日志、会话录制与正则高亮（详见 docs/13-logging.md）
+# logging：调试日志、会话录制与正则高亮（详见 docs/09-logging.md）
 # ---------------------------------------------------------------------------
 logging:
   # 调试日志级别：trace | debug | info | warn | error
@@ -191,7 +191,7 @@ logging:
 #       keys: Alt+C
 
 # ---------------------------------------------------------------------------
-# 对外 MCP Server（可选；详情见 docs/08-mcp-server.md）
+# 对外 MCP Server（可选；详情见 docs/07-mcp-server.md）
 # ---------------------------------------------------------------------------
 # mcp_server:
 #   enabled: true
@@ -220,7 +220,7 @@ logging:
 #       deny: []                        # 永远拒绝，优先级高于 allow；密钥读取硬禁止
 
 # ---------------------------------------------------------------------------
-# 插件启用与显式授权（可选；默认关闭、默认拒绝；详情见 docs/15-plugin-sdk.md）
+# 插件启用与显式授权（可选；默认关闭、默认拒绝；详情见 docs/11-plugin-sdk.md）
 # ---------------------------------------------------------------------------
 # plugins:
 #   entries:
@@ -397,7 +397,7 @@ terminal:
 #   - tokens 为 29 个语义 UI/语法 Token；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
 #   - ansi 为终端 16 色板（black..bright_white）
 #   - 可选 icons 图标调色板：shell.git_bash / shell.ssh / icon.foreground 等
-# 文档：docs/09-theme-design.md §2、docs/04-profile-spec.md §11
+# 文档：docs/08-theme-design.md §2、docs/04-profile-spec.md §11
 # ============================================================================
 schema_version: 1
 id: graphite-dark
@@ -453,7 +453,7 @@ ansi:
 #   - tokens 为 29 个语义 UI/语法 Token；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
 #   - ansi 为终端 16 色板（black..bright_white）
 #   - 可选 icons 图标调色板：shell.git_bash / shell.ssh / icon.foreground 等
-# 文档：docs/09-theme-design.md §2、docs/04-profile-spec.md §11
+# 文档：docs/08-theme-design.md §2、docs/04-profile-spec.md §11
 # ============================================================================
 schema_version: 1
 id: paper-light
@@ -502,7 +502,7 @@ ansi:
 # ============================================================================
 # 用途：仅用于兼容历史 `kind: mcp` / `mcp.servers` 配置；不再提供新功能。
 # 最小必填：schema_version、id、kind: mcp
-# 常用示例：新配置请改用 kind: global 的 mcp_server 段（见 docs/08-mcp-server.md）。
+# 常用示例：新配置请改用 kind: global 的 mcp_server 段（见 docs/07-mcp-server.md）。
 # 说明：旧设计用于声明外部 MCP Client 服务器；现产品为 MCP Server，配置统一在
 #       kind: global 的 mcp_server 段。新配置不要使用本文件。
 # 文档：docs/04-profile-spec.md §12
@@ -1477,7 +1477,7 @@ impl Drop for WatcherHandle {
 }
 
 /// User Profile directory (`<data-root>/profiles`), used by imports and the
-/// GUI "open profiles folder" action (docs/14 §4).
+/// GUI "open profiles folder" action (docs/10 §4).
 pub fn user_profiles_dir() -> Option<PathBuf> {
     Some(dotterm_paths::profiles_dir())
 }

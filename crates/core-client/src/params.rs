@@ -213,7 +213,7 @@ impl SessionHistoryParams {
     }
 }
 
-/// Parameters for `session_read` (bounded read-only tail read, docs/15 §6.4).
+/// Parameters for `session_read` (bounded read-only tail read, docs/11 §6.4).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionReadParams {

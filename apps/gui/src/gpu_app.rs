@@ -297,7 +297,7 @@ pub struct GuiApp {
     pub(super) settings_save_at: Option<Instant>,
     pub(super) settings_save_in_flight: bool,
     /// Compiled `terminal_output` highlight rules, invalidated when the global
-    /// Profile's `logging.highlights` changes (docs/13 §5 hot update).
+    /// Profile's `logging.highlights` changes (docs/09 §5 hot update).
     pub(super) highlight_cache: HighlightRuleCache,
 
     // IPC
@@ -3886,7 +3886,7 @@ impl GuiApp {
             && (self.settings_ui.desired_content.is_some() || self.settings_save_in_flight);
         if doc_id == "global" && !preserve_local {
             let parsed = parse_global_settings(&doc.content);
-            // Hot-switch UI language without restart (docs/16-i18n.md).
+            // Hot-switch UI language without restart (docs/12-i18n.md).
             apply_locale(parsed.locale.as_deref());
             self.settings.editor = parsed.editor.clone();
             self.settings.highlights = parse_global_highlights(&doc.content);

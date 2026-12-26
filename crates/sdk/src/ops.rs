@@ -269,7 +269,7 @@ impl SessionWaitOptions {
     }
 }
 
-/// Options for `session.read` (bounded read-only tail read, docs/15 §6.4).
+/// Options for `session.read` (bounded read-only tail read, docs/11 §6.4).
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct SessionReadOptions {
@@ -802,7 +802,7 @@ impl<'a> SessionOps<'a> {
         Ok(result.into())
     }
 
-    /// `session.read`: bounded read-only terminal tail read (docs/15 §6.4).
+    /// `session.read`: bounded read-only terminal tail read (docs/11 §6.4).
     pub async fn read(&self, session_id: impl AsRef<str>) -> Result<SessionReadResult, SdkError> {
         self.read_with(session_id, SessionReadOptions::default())
             .await

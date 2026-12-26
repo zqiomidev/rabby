@@ -1,4 +1,4 @@
-//! Embedded MCP Streamable HTTP listener lifecycle (docs/08 §4).
+//! Embedded MCP Streamable HTTP listener lifecycle (docs/07 §4).
 //!
 //! Core owns the listener inside its own process, reusing `dotterm-mcp-server`
 //! (the same rmcp tools, `core-client` operation layer, permission policy and

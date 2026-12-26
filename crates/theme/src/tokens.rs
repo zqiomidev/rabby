@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Semantic UI tokens from `docs/09-theme-design.md` §2.
+/// Semantic UI tokens from `docs/08-theme-design.md` §2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TokenKey {
     #[serde(rename = "bg.canvas")]
@@ -150,7 +150,7 @@ impl fmt::Display for TokenKey {
     }
 }
 
-/// The 16 ANSI palette entries defined by `docs/09-theme-design.md`.
+/// The 16 ANSI palette entries defined by `docs/08-theme-design.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnsiColor {

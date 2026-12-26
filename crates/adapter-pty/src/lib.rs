@@ -36,7 +36,7 @@ pub enum AdapterError {
     NotLocal,
 }
 
-/// Environment keys forwarded by default (whitelist, docs/07 §4.2).
+/// Environment keys forwarded by default (whitelist, docs/06 §4.2).
 const ENV_WHITELIST: &[&str] = &[
     "PATH",
     "HOME",

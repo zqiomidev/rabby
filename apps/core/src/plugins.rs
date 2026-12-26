@@ -1,5 +1,5 @@
 //! Core plugin manager: discovery, global.yaml grants, process lifecycle,
-//! declarative contributions and audit summaries (docs/15 §6, §6.4, §8).
+//! declarative contributions and audit summaries (docs/11 §6, §6.4, §8).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -582,7 +582,7 @@ impl PluginManager {
     }
 
     /// Invoke a declared declarative action on a plugin process with bounded
-    /// timeout isolation (docs/15 §6.4). Audit records plugin id, action id and
+    /// timeout isolation (docs/11 §6.4). Audit records plugin id, action id and
     /// outcome (never arguments).
     pub async fn invoke_action(
         &self,

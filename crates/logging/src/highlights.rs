@@ -1,4 +1,4 @@
-//! Typed log-highlight rule model, validation and compiled matching (docs/13 §5).
+//! Typed log-highlight rule model, validation and compiled matching (docs/09 §5).
 //!
 //! Highlighting is a display-layer overlay: this module only turns rule
 //! configuration into compiled linear-time (`regex`) matchers and maps a line
@@ -17,7 +17,7 @@ use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Maximum pattern length in Unicode scalar values (docs/13 §5.1).
+/// Maximum pattern length in Unicode scalar values (docs/09 §5.1).
 pub const MAX_HIGHLIGHT_PATTERN_LEN: usize = 512;
 
 /// Rule count above which Profile validation emits a performance warning.
@@ -250,7 +250,7 @@ pub enum ResolvedHighlightColor {
 pub enum HighlightColorError {
     #[error("invalid hex color `{0}` (expected #RGB or #RRGGBB)")]
     InvalidHex(String),
-    #[error("unknown theme token `{0}` (see docs/09-theme-design.md)")]
+    #[error("unknown theme token `{0}` (see docs/08-theme-design.md)")]
     UnknownToken(String),
     #[error("invalid color `{0}` (expected #RGB, #RRGGBB or token:<name>)")]
     InvalidFormat(String),
@@ -335,7 +335,7 @@ impl HighlightStyle {
     }
 }
 
-/// One `logging.highlights` entry (docs/13 §5.1).
+/// One `logging.highlights` entry (docs/09 §5.1).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HighlightRule {
@@ -690,7 +690,7 @@ impl HighlightRuleSet {
 
     /// Resolve a line of text to highlight spans.
     ///
-    /// Semantics (docs/13 §5.1): candidates are tried in rule precedence order
+    /// Semantics (docs/09 §5.1): candidates are tried in rule precedence order
     /// (priority desc, then configuration order); earlier rules claim
     /// characters first and later rules only fill still-unclaimed characters.
     /// Zero-length matches are ignored. Adjacent characters claimed by the

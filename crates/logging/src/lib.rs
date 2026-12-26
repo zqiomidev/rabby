@@ -1,4 +1,4 @@
-//! Logging infrastructure for dotterm (docs/13 §1-§4, §6).
+//! Logging infrastructure for dotterm (docs/09 §1-§4, §6).
 //!
 //! - [`config`]: serde/JsonSchema configuration model shared with
 //!   `crates/profile` (`global.logging`, `runtime.logging`) plus path resolution.
@@ -11,7 +11,7 @@
 //! - [`session`]: [`SessionLogSink`] for raw/text/jsonl session logs.
 //! - [`tracing_fmt`]: tracing subscriber integration for the app/debug log.
 //! - [`highlights`]: typed regex highlight rule model, validation and compiled
-//!   line matching (docs/13 §5). Rendering overlays live in
+//!   line matching (docs/09 §5). Rendering overlays live in
 //!   `dotterm-terminal-render`.
 
 pub mod async_writer;

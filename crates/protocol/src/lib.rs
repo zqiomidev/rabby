@@ -12,7 +12,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Maximum single frame payload size (bytes).
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
-/// Capability names advertised by `system.hello` (docs/15 §3, §5). Existing
+/// Capability names advertised by `system.hello` (docs/11 §3, §5). Existing
 /// names are stable; new capabilities are only appended.
 pub const CAP_SDK_HANDSHAKE: &str = "sdk.handshake";
 pub const CAP_SDK_SOURCE: &str = "sdk.source";
@@ -35,12 +35,12 @@ pub enum ClientSource {
     Plugin,
 }
 
-/// Plugin manifest schema version supported by this Core (docs/15 §3.1).
+/// Plugin manifest schema version supported by this Core (docs/11 §3.1).
 pub const PLUGIN_SCHEMA_VERSION: u32 = 1;
 /// Plugin manifest `api_version` major version supported by this Core.
 pub const PLUGIN_API_MAJOR: &str = "1";
 
-/// Curated v1 plugin operation allowlist (docs/15 §6.4). A plugin manifest may
+/// Curated v1 plugin operation allowlist (docs/11 §6.4). A plugin manifest may
 /// only request operations from this list; anything else (including all
 /// secret/keychain/profile-file capabilities) is denied / diagnosed.
 pub const PLUGIN_OPERATIONS: &[&str] = &[
@@ -52,7 +52,7 @@ pub const PLUGIN_OPERATIONS: &[&str] = &[
     "hooks.subscribe",
 ];
 
-/// Plugin build kinds (docs/15 §6): builtin plugins are statically compiled
+/// Plugin build kinds (docs/11 §6): builtin plugins are statically compiled
 /// into a Dotterm target binary; external plugins run as isolated processes
 /// managed by the Core Plugin Host.
 pub const PLUGIN_KIND_BUILTIN: &str = "builtin";
@@ -70,7 +70,7 @@ pub const STATUS_BAR_KIND_STATUS: &str = "status";
 pub const STATUS_BAR_KIND_TOGGLE: &str = "toggle";
 pub const STATUS_BAR_KIND_BUTTON: &str = "button";
 
-/// Curated v1 hook event names (docs/15 §7.1). High-frequency events
+/// Curated v1 hook event names (docs/11 §7.1). High-frequency events
 /// (`terminal.output`, `session.input`) require explicit manifest declaration
 /// and user grant. Events not listed here are unknown and never delivered.
 pub const PLUGIN_EVENTS: &[&str] = &[
@@ -191,7 +191,7 @@ pub fn is_valid_contribution_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Hard limits for the bounded read-only `session.read` request (docs/15 §6.4).
+/// Hard limits for the bounded read-only `session.read` request (docs/11 §6.4).
 pub const SESSION_READ_DEFAULT_LINES: u32 = 50;
 pub const SESSION_READ_MAX_LINES: u32 = 200;
 pub const SESSION_READ_DEFAULT_BYTES: u32 = 8 * 1024;
@@ -507,7 +507,7 @@ pub struct CoreMetrics {
     pub hook_events_failed: u64,
 }
 
-/// MCP server lifecycle state (docs/08 §9). `Degraded` is reserved for the
+/// MCP server lifecycle state (docs/07 §9). `Degraded` is reserved for the
 /// aggregate view; individual servers use the other states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -550,7 +550,7 @@ pub struct McpServerStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_profile: Option<String>,
     /// Active or configured bind address for Core's embedded Streamable HTTP
-    /// listener (`mcp.httpStatus`; docs/08 §4). Absent for legacy entries.
+    /// listener (`mcp.httpStatus`; docs/07 §4). Absent for legacy entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bind: Option<String>,
     /// Whether Core auto-starts this listener from `mcp_server.http.auto_start`.
@@ -586,7 +586,7 @@ pub struct PluginDiagnostic {
     pub path: String,
 }
 
-/// Declarative toolbar button declared by a plugin (docs/15 §6.4). Only data:
+/// Declarative toolbar button declared by a plugin (docs/11 §6.4). Only data:
 /// the GUI renders it and asks Core to invoke `action`; no plugin UI code runs
 /// in-process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -808,7 +808,7 @@ pub struct PluginActionResult {
     pub data: Option<serde_json::Value>,
 }
 
-/// Result of the bounded read-only `session.read` request (docs/15 §6.4).
+/// Result of the bounded read-only `session.read` request (docs/11 §6.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionReadResult {
     pub session_id: String,
@@ -825,7 +825,7 @@ pub struct SessionReadResult {
     pub truncated: bool,
 }
 
-/// Hook event envelope pushed to plugin/SDK subscriptions (docs/15 §5, §7).
+/// Hook event envelope pushed to plugin/SDK subscriptions (docs/11 §5, §7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookEvent {
     pub id: String,
@@ -969,11 +969,11 @@ pub enum Request {
     McpInvoke { server_id: String, tool: String, args_json: String },
     McpStatus,
     /// Read-only status of Core's embedded Streamable HTTP MCP listener
-    /// (docs/08 §4.4). Returns `Response::McpStatus` with one entry.
+    /// (docs/07 §4.4). Returns `Response::McpStatus` with one entry.
     McpHttpStatus,
 
     /// Plugin identity handshake on a `ClientSource::Plugin` connection
-    /// (docs/15 §6.2): validates the discovered manifest digest / api_version
+    /// (docs/11 §6.2): validates the discovered manifest digest / api_version
     /// and binds this connection to the plugin for permission checks + audit.
     PluginHello {
         plugin_id: String,
@@ -997,7 +997,7 @@ pub enum Request {
         #[serde(default)]
         args: std::collections::BTreeMap<String, String>,
     },
-    /// Bounded read-only terminal tail read (docs/15 §6.4). Hard caps:
+    /// Bounded read-only terminal tail read (docs/11 §6.4). Hard caps:
     /// `SESSION_READ_MAX_LINES` / `SESSION_READ_MAX_BYTES`.
     SessionRead {
         session_id: String,
@@ -1065,7 +1065,7 @@ pub enum Response {
     /// Result of `Request::SessionHistory`.
     History(TerminalHistory),
     Metrics(CoreMetrics),
-    /// Per-server MCP status (docs/08 §9); replaces the former
+    /// Per-server MCP status (docs/07 §9); replaces the former
     /// `unsupported_capability` error for `Request::McpStatus`.
     McpStatus { servers: Vec<McpServerStatus> },
     /// Result of `Request::McpInvoke`.
@@ -1112,7 +1112,7 @@ pub enum Event {
     TerminalDeltaShm { session_id: String, seq: u64 },
     McpRequested { request_id: String },
     McpResult { request_id: String, data_json: String },
-    /// Observe-only hook event delivered to a subscribed connection (docs/15 §7).
+    /// Observe-only hook event delivered to a subscribed connection (docs/11 §7).
     HookEvent(HookEvent),
     CoreShutdown,
 }

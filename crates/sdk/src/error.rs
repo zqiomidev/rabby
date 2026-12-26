@@ -1,7 +1,7 @@
 //! Stable SDK error model (`SdkError { code, message, details?, retryable? }`).
 //!
-//! Codes match CLI/MCP semantics (docs/08 §5.4.5); unknown future codes are
-//! preserved as [`ErrorCode::Other`] instead of panicking (docs/15 §3.2).
+//! Codes match CLI/MCP semantics (docs/07 §5.4.5); unknown future codes are
+//! preserved as [`ErrorCode::Other`] instead of panicking (docs/11 §3.2).
 
 use std::fmt;
 

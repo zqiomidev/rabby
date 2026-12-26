@@ -1,8 +1,8 @@
 # ADR-0007：MCP Server 认证、工具权限与审计
 
 - 状态：已接受（Token/权限部分实现中，见 `docs/PROGRESS.md`）
-- 相关：`docs/08-mcp-server.md`、`crates/mcp-server`、`crates/core-client`
-- 修订（2026-12-25，用户新决策）：允许 Core 在 `global.mcp_server.http.auto_start: true`（默认 false）时**进程内嵌**运行 Streamable HTTP 监听，复用 `crates/mcp-server` 共享库并通过本地 IPC 自连保持 `source=mcp` 与单一操作层；新增 IP/CIDR allow/deny、可信代理、Host/Origin、请求体/并发/超时/限速等 `global.yaml` 可配置安全项，鉴权/权限/审计与脱敏原则不变；stdio 由 `dotterm mcp` 提供（2026-12-26 起独立 MCP 可执行程序已移除，HTTP 仅由 Core 内嵌提供）。当前契约以 `08-mcp-server.md` §4 与 `04-profile-spec.md` §12.1 为准。
+- 相关：`docs/07-mcp-server.md`、`crates/mcp-server`、`crates/core-client`
+- 修订（2026-12-25，用户新决策）：允许 Core 在 `global.mcp_server.http.auto_start: true`（默认 false）时**进程内嵌**运行 Streamable HTTP 监听，复用 `crates/mcp-server` 共享库并通过本地 IPC 自连保持 `source=mcp` 与单一操作层；新增 IP/CIDR allow/deny、可信代理、Host/Origin、请求体/并发/超时/限速等 `global.yaml` 可配置安全项，鉴权/权限/审计与脱敏原则不变；stdio 由 `dotterm mcp` 提供（2026-12-26 起独立 MCP 可执行程序已移除，HTTP 仅由 Core 内嵌提供）。当前契约以 `07-mcp-server.md` §4 与 `04-profile-spec.md` §12.1 为准。
 
 ## 背景
 

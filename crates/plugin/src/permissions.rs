@@ -1,4 +1,4 @@
-//! Curated plugin permission model (docs/15 §6.4, §8).
+//! Curated plugin permission model (docs/11 §6.4, §8).
 //!
 //! Default deny: a plugin only receives operations/events that are both
 //! declared in its manifest **and** explicitly granted in `global.yaml`

@@ -16,26 +16,26 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 | 03 | [UI 设计规范](03-ui-design.md) | Tabby 风格设置/连接/选择器/状态栏与交互规范 | 当前 |
 | 04 | [Profile / 配置规范](04-profile-spec.md) | YAML 配置、字段、继承、秘密引用、MCP HTTP 安全配置 | 当前 |
 | 05 | [配置系统](05-config-system.md) | 加载、合并、校验、热更新与保存 | 当前 |
-| 07 | [终端适配层](07-terminal-adapters.md) | PTY、VT、SSH、WSL、串口、Telnet | 当前 |
-| 08 | [MCP Server](08-mcp-server.md) | 工具目录、stdio/HTTP、内嵌 Streamable HTTP、安全配置、权限与审计 | 当前 |
-| 09 | [主题与设计令牌](09-theme-design.md) | 颜色、字体、间距、ANSI 与可访问性 | 当前 |
-| 13 | [日志记录与高亮](13-logging.md) | 日志格式/轮转/保留、高亮规则、内置 logging 插件边界 | 当前 |
-| 14 | [命名与安装布局](14-naming-and-packaging.md) | Dotterm 命名、安装目录、数据目录与分发 | 当前 |
-| 15 | [SDK、插件与 Hook](15-plugin-sdk.md) | 外部 SDK、多目标内置/外部插件、权限、Hook 与兼容性 | 当前 |
-| 16 | [国际化（i18n）](16-i18n.md) | 语言资源、解析优先级、热切换与测试 | 当前 |
-| 19 | [Release 体积优化](19-release-size-optimization.md) | release profile、体积基线与裁剪实测 | 当前 |
+| 06 | [终端适配层](06-terminal-adapters.md) | PTY、VT、SSH、WSL、串口、Telnet | 当前 |
+| 07 | [MCP Server](07-mcp-server.md) | 工具目录、stdio/HTTP、内嵌 Streamable HTTP、安全配置、权限与审计 | 当前 |
+| 08 | [主题与设计令牌](08-theme-design.md) | 颜色、字体、间距、ANSI 与可访问性 | 当前 |
+| 09 | [日志记录与高亮](09-logging.md) | 日志格式/轮转/保留、高亮规则、内置 logging 插件边界 | 当前 |
+| 10 | [命名与安装布局](10-naming-and-packaging.md) | Dotterm 命名、安装目录、数据目录与分发 | 当前 |
+| 11 | [SDK、插件与 Hook](11-plugin-sdk.md) | 外部 SDK、多目标内置/外部插件、权限、Hook 与兼容性 | 当前 |
+| 12 | [国际化（i18n）](12-i18n.md) | 语言资源、解析优先级、热切换与测试 | 当前 |
+| 13 | [Release 体积优化](13-release-size-optimization.md) | release profile、体积基线与裁剪实测 | 当前 |
 | — | [PROGRESS.md](PROGRESS.md) | 开发进度、待办与验证记录 | 唯一真相源 |
 | — | [CHANGELOG.md](../CHANGELOG.md) | 历史变更记录 | 唯一历史入口 |
 | — | [adr/](adr/0000-README.md) | 架构决策记录 | 历史决策 |
 
-> 已删除的旧文档：`06-profile-editor`（内置编辑器已移除，配置管理改为设置 UI）、`10-library-selection`（关键选型见 02）、`11-roadmap-risks`（风险/阶段见 02 与 PROGRESS）、`12-research-sources`、`17-mcp-plugin-sdk-research`（结论已并入 02/08/15）、`18-editor-options-research`（编辑器方案已废弃）。
+> 文档编号已按连续序号重排（`06–13` 由旧的 07/08/09/13/14/15/16/19 顺延）。已删除的旧调研/编辑器文档（历史编号，不再占用序号）：`06-profile-editor`、`10-library-selection`、`11-roadmap-risks`、`12-research-sources`、`17-mcp-plugin-sdk-research`（结论已并入 02/07/11）、`18-editor-options-research`。
 
 ## 3. 推荐阅读顺序
 
 1. [01 产品原则](01-product-principles.md) → [03 UI 设计规范](03-ui-design.md)
 2. [02 架构与核心契约](02-architecture.md) → [04 配置规范](04-profile-spec.md) → [05 配置系统](05-config-system.md)
-3. [07 终端适配层](07-terminal-adapters.md) → [08 MCP Server](08-mcp-server.md) → [13 日志](13-logging.md)
-4. [15 SDK、插件与 Hook](15-plugin-sdk.md) → [14 命名与安装布局](14-naming-and-packaging.md)
+3. [06 终端适配层](06-terminal-adapters.md) → [07 MCP Server](07-mcp-server.md) → [09 日志](09-logging.md)
+4. [11 SDK、插件与 Hook](11-plugin-sdk.md) → [10 命名与安装布局](10-naming-and-packaging.md) → [12 i18n](12-i18n.md) → [13 Release 体积优化](13-release-size-optimization.md)
 
 ## 4. 关键决策摘要
 

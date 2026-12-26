@@ -1,4 +1,4 @@
-//! Rotating log file writer (docs/13 §3).
+//! Rotating log file writer (docs/09 §3).
 //!
 //! Layout: active file `<dir>/<prefix>.log`; archives
 //! `<dir>/<prefix>.<timestamp>[.<seq>].log` (`.log.gz` when `compress` is on).

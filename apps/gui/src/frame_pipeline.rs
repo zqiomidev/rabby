@@ -294,7 +294,7 @@ mod tests {
     }
 
     /// 100k lines of scrolling output must render at >= 60 fps with p95 frame
-    /// time <= 16 ms (docs/11 §8). Measures apply + frame build per coalesced
+    /// time <= 16 ms. Measures apply + frame build per coalesced
     /// UI frame (4 deltas/frame, matching 120 Hz batching of full-speed output).
     #[test]
     #[ignore = "perf acceptance; run scripts/perf/run-ipc-p0.sh"]

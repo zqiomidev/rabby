@@ -7,7 +7,7 @@
 #   - 复制到 <数据根>/profiles/ 后按需修改 id / name / connection
 # 说明：插件模板只提供数据；用户导入后成为普通 Profile，由 Core 统一校验/加载。
 # 安全提醒：不要在模板中写密码/Token 明文；敏感值使用 secret:// 引用。
-# 文档：docs/15-plugin-sdk.md §6.4、docs/04-profile-spec.md §6.1
+# 文档：docs/11-plugin-sdk.md §6.4、docs/04-profile-spec.md §6.1
 # ============================================================================
 schema_version: 1
 id: hello-from-plugin

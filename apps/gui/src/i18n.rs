@@ -3,7 +3,7 @@
 //! Resources live in `apps/gui/locales/{zh-CN,en-US}.yaml` and are embedded
 //! into the binary at compile time by `rust-i18n` (no runtime files to ship).
 //!
-//! Locale resolution (docs/16-i18n.md):
+//! Locale resolution (docs/12-i18n.md):
 //!   1. `global.app.locale`
 //!   2. system locale (`sys-locale`)
 //!   3. `zh-CN` fallback

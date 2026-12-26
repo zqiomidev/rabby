@@ -1,7 +1,7 @@
 # ADR-0008：主题 Token 与字体分发
 
 - 状态：已接受
-- 相关：`docs/09-theme-design.md`、`crates/theme`
+- 相关：`docs/08-theme-design.md`、`crates/theme`
 
 ## 背景
 

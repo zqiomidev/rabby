@@ -1,5 +1,5 @@
 //! Windows Job Object helper for WSL child process lifecycle (docs/02 §8,
-//! docs/07 §5.2 / §10.2).
+//! docs/06 §5.2 / §10.2).
 //!
 //! Mirrors `adapter-pty::job`: the spawned `wsl.exe` (and every descendant it
 //! creates on the Windows side) is assigned to a job configured with

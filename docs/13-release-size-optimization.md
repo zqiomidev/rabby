@@ -2,7 +2,7 @@
 
 > 日期：2026-12-25（2026-12-26 注：独立 `dotterm-mcp-server.exe` 已移除，MCP 改成 `crates/mcp-server` 共享库由 Core 内嵌 HTTP 与 `dotterm mcp` 复用；下方含 `dotterm-mcp-server.exe` 的旧实测矩阵仅作历史参考）。
 >
-> 关联文档：[14-naming-and-packaging.md](14-naming-and-packaging.md)；既有资源基线见 `scripts/perf/RESOURCE-BASELINE.md`（§2/§7 当时未测 LTO/cgu/strip 组合）。
+> 关联文档：[10-naming-and-packaging.md](10-naming-and-packaging.md)；既有资源基线见 `scripts/perf/RESOURCE-BASELINE.md`（§2/§7 当时未测 LTO/cgu/strip 组合）。
 
 ## 1. 结论摘要
 
@@ -91,7 +91,7 @@ PDB（不随安装包分发）随 cgu1/fat 明显缩小：baseline core PDB 7,76
   - `-p core -p cli -p mcp`（不含 GUI）构建：14,277,632 / 10,514,944 / 9,746,432；
   - `--workspace`（含 GUI）构建：14,420,480 / 10,974,208 / 10,191,872（core +143 KB、cli +459 KB、mcp +445 KB）。
   - 处理：`scripts/packaging/package-windows.sh` 的 release 分支改为先构建 `dotterm-cli + dotterm-core`，再单独构建 `dotterm-gui`；GUI 单独构建体积 17,529,344（与合建 17,529,856 基本一致），且不影响 core/cli 的 `profile.changed`/IPC 行为。代价是少数共享依赖（serde_json/indexmap 等）需编两套 feature，但发布包体积更小。
-  - 说明：`dotterm-mcp-server.exe` 当前不进入安装包（docs/14 仅三二进制；`dotterm mcp` 由 CLI 内嵌 mcp-server 库提供）；若未来随包分发，也应按非 GUI 集合构建以免被 feature 统一放大。
+  - 说明：`dotterm-mcp-server.exe` 当前不进入安装包（docs/10 仅三二进制；`dotterm mcp` 由 CLI 内嵌 mcp-server 库提供）；若未来随包分发，也应按非 GUI 集合构建以免被 feature 统一放大。
 - **`tokio` `full`**：tokio 1.55 的 `full = fs, io-util, io-std, macros, net, process, rt, rt-multi-thread, signal, sync, time`（不含 parking_lot）。全仓检索 `tokio::fs` 无使用；`fs` 是唯一未被业务代码及其他依赖请求的 feature（其余 `net/process/signal/io-util/macros/rt-multi-thread/sync/time` 均被实际使用或被 rmcp 等请求）。移除 `fs` 预期只减少少量 tokio 适配代码（远小于 cgu/LTO 量级），且 workspace 依赖被所有 crate 共享、单独拆需调整多个 Cargo.toml；本轮未改，记录为可忽略的小项。
 - **`rmcp`**：normal 依赖已使用最小 feature（`base64`、`macros`、`server`、`transport-io`、`transport-streamable-http-server`）；`client`/`reqwest`/`tower` 等仅在 dev-dependencies（不进入发布二进制）。
 - **`axum`**：已 `default-features = false` + `http1` + `tokio`，无额外收窄空间。

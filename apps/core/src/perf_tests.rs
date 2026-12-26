@@ -17,7 +17,7 @@ fn write_terminal_profile(dir: &std::path::Path, index: usize) {
     std::fs::write(dir.join(format!("perf-{index:03}.yaml")), yaml).unwrap();
 }
 
-/// 100 Profiles full Registry load <= 500 ms (docs/11 §8).
+/// 100 Profiles full Registry load <= 500 ms.
 #[test]
 #[ignore = "perf acceptance; run scripts/perf/run-perf.sh"]
 fn perf_profile_load_100_profiles() {
@@ -42,7 +42,7 @@ fn perf_profile_load_100_profiles() {
     );
 }
 
-/// Hot update (external file change -> Registry update) <= 300 ms (docs/11 §8).
+/// Hot update (external file change -> Registry update) <= 300 ms.
 #[test]
 #[ignore = "perf acceptance; run scripts/perf/run-perf.sh"]
 fn perf_profile_hot_update() {

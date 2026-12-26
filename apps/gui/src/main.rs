@@ -191,7 +191,7 @@ mod tests {
         assert!(!app.contains("sidebar_search"));
         // Frameless Tabby title bar + searchable Profile selector dropdown.
         assert!(app.contains("appears_transparent"));
-        // UI copy now comes from embedded locale resources (docs/16-i18n.md).
+        // UI copy now comes from embedded locale resources (docs/12-i18n.md).
         assert!(app.contains("picker.placeholder"));
         assert!(picker.contains("picker.no_matching"));
         // Brand block / old top-bar controls are gone; bottom has no target selector.
