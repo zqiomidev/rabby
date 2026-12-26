@@ -135,6 +135,7 @@ mod tests {
         assert!(main_panel.contains("self.render_tab_overflow_overlay(cx)"));
         assert!(main_panel.contains(".children(tab_overflow_overlay)"));
         assert!(!topbar.contains("bar.children(overflow_popup)"));
+        assert!(app.contains("let vpad = pad * 0.5;"));
         assert!(app.contains("vertical_slack * 0.5"));
         assert!(main_panel.contains("self.term_geometry.origin_y - self.top_bar_height()"));
     }
@@ -993,6 +994,10 @@ mod tests {
         assert!(settings_widgets.contains("select_dropdown_panel"));
         assert!(settings_widgets.contains("on_children_prepainted"));
         assert!(settings_widgets.contains("CONTENT_MAX_WIDTH: f32 = 820.0"));
+        let connections_ui = include_str!("gpu_app/connections_ui.rs");
+        assert!(connections_ui.contains("CONTENT_MAX_WIDTH / 13.0"));
+        assert!(connections_ui.contains("CONTENT_PADDING_X / 13.0"));
+        assert!(!connections_ui.contains("CONTENT_MAX_W: f32"));
         assert!(settings_widgets.contains("CONTROL_WIDTH: f32 = 320.0"));
         assert!(settings_widgets.contains("WIDE_CONTROL_WIDTH: f32 = 400.0"));
         assert!(settings_widgets.contains("DROPDOWN_ROW_HEIGHT"));

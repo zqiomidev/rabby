@@ -25,6 +25,7 @@ use super::icons::icon;
 use super::profile_icons::{badge as shell_badge, kind_for, ShellIconKind};
 use super::settings_widgets::{
     anchored_select, badge, button, danger_button, dropdown_panel, elevated_panel, field_label,
+    CONTENT_MAX_WIDTH, CONTENT_PADDING_X,
     icon_button, input_box_styled, key_badge, overlay_backdrop, primary_button, readonly_field,
     search_input_box_with_id, secondary_button, segmented_control, tab_strip, toggle_switch,
     ButtonOptions, ButtonVariant, DropdownItem, FormRow, IconButtonOptions, InputBoxStyle,
@@ -40,9 +41,6 @@ use crate::config_file_edit::{
 use crate::i18n::{t, t_args};
 use crate::profile_parse::parse_global_profiles_ui;
 
-const CONTENT_MAX_W: f32 = 660.0;
-const CONTENT_PAD_X: f32 = 30.0;
-const PAGE_TOP: f32 = 18.0;
 const LIST_ROW_H: f32 = 38.0;
 const LIST_GROUP_H: f32 = 40.0;
 const MODAL_W: f32 = 840.0;
@@ -1209,14 +1207,14 @@ impl GuiApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(CONTENT_MAX_W))
+                    .max_w(gpui::rems(CONTENT_MAX_WIDTH / 13.0))
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h(px(0.))
-                    .px(px(CONTENT_PAD_X))
-                    .pt(px(PAGE_TOP))
-                    .pb(px(16.))
+                    .px(gpui::rems(CONTENT_PADDING_X / 13.0))
+                    .pt(gpui::rems(20.0 / 13.0))
+                    .pb(gpui::rems(40.0 / 13.0))
                     .child(title)
                     .child(tabs)
                     .child(body),
