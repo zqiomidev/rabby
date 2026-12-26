@@ -730,18 +730,9 @@ pub fn ssh_profiles_from_hosts(hosts: &[SshHost]) -> Vec<AutoProfile> {
     let mut profiles = Vec::with_capacity(hosts.len());
     for (idx, host) in hosts.iter().enumerate() {
         let id = ids[idx].clone();
-        let mut detail = String::new();
-        if let Some(user) = &host.user {
-            detail.push_str(user);
-            detail.push('@');
-        }
-        detail.push_str(&host.hostname);
-        let name = if detail.eq_ignore_ascii_case(&host.alias) {
-            host.alias.clone()
-        } else {
-            format!("{} ({})", host.alias, detail)
-        };
-        let name = clean_name(&name, 120);
+        // Keep the Host alias as the display name; the GUI shows
+        // user@host:port as the secondary description (no duplicated target).
+        let name = clean_name(&host.alias, 120);
         let mut yaml = String::new();
         yaml.push_str("schema_version: 1\n");
         yaml.push_str(&format!("id: {}\n", yaml_str(&id)));
@@ -844,7 +835,7 @@ Host *
             assert!(!p.content.contains("OTHER-SECRET"));
         }
         assert_eq!(profiles[0].id, "auto-ssh-dev");
-        assert_eq!(profiles[0].name, "dev (deploy@Dev.Example.COM)");
+        assert_eq!(profiles[0].name, "dev");
         assert!(profiles[0].content.contains("method: private_key"));
         assert!(profiles[0].content.contains("id_dev"));
         assert!(profiles[0].content.contains("policy: accept-new"));
@@ -997,7 +988,7 @@ Host selfloop
             validate(p);
         }
         let by_id = |id: &str| profiles.iter().find(|p| p.id == id).unwrap();
-        assert_eq!(by_id("auto-ssh-bastion").name, "bastion (jump@jump.example)");
+        assert_eq!(by_id("auto-ssh-bastion").name, "bastion");
         let target = by_id("auto-ssh-target");
         assert!(target.content.contains("jump_hosts:\n    - id: \"auto-ssh-bastion\""));
         assert!(!target.content.contains("unknown-host"));

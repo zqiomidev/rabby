@@ -27,7 +27,7 @@ const PICKER_ROW_HEIGHT: f32 = 38.0;
 const PICKER_FOOTER_HEIGHT: f32 = 34.0;
 
 enum RenderRow {
-    Header(PickerGroup),
+    Header { label: String },
     Profile {
         index: usize,
         item: PickerItem,
@@ -105,13 +105,18 @@ impl GuiApp {
             .collect();
 
         let mut render_rows: Vec<RenderRow> = Vec::new();
-        let mut last_group: Option<PickerGroup> = None;
+        let mut last_group: Option<(PickerGroup, String)> = None;
         for raw in &raw_rows {
             match raw {
                 OwnedRow::Profile(index, item) => {
-                    if last_group != Some(item.group) {
-                        last_group = Some(item.group);
-                        render_rows.push(RenderRow::Header(item.group));
+                    let group_label = if item.group_label.trim().is_empty() {
+                        t(item.group.locale_key()).to_string()
+                    } else {
+                        item.group_label.clone()
+                    };
+                    if last_group.as_ref() != Some(&(item.group, group_label.clone())) {
+                        last_group = Some((item.group, group_label.clone()));
+                        render_rows.push(RenderRow::Header { label: group_label });
                     }
                     let meta = self.profile_meta.get(&item.id);
                     let icon_kind = kind_for(&item.id, &item.name, &item.badge, meta, None);
@@ -161,7 +166,7 @@ impl GuiApp {
         let mut list: Vec<AnyElement> = Vec::new();
         for row in render_rows {
             match row {
-                RenderRow::Header(group) => {
+                RenderRow::Header { label } => {
                     list.push(
                         div()
                             .px(gpui::rems(18.0 / 13.0))
@@ -170,7 +175,7 @@ impl GuiApp {
                             .text_size(gpui::rems(1.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text_secondary)
-                            .child(SharedString::from(t(group.locale_key())))
+                            .child(SharedString::from(label))
                             .into_any_element(),
                     );
                 }

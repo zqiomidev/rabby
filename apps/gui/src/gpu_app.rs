@@ -192,6 +192,9 @@ pub(super) enum NoticeKind {
     Success,
     Warning,
     Error,
+    /// Persistent progress notice (e.g. connecting to a profile until the
+    /// response arrives or fails).
+    Progress,
 }
 
 impl NoticeKind {
@@ -201,7 +204,7 @@ impl NoticeKind {
         match self {
             NoticeKind::Info | NoticeKind::Success => Some(Duration::from_millis(2000)),
             NoticeKind::Warning => Some(Duration::from_millis(4000)),
-            NoticeKind::Error => None,
+            NoticeKind::Error | NoticeKind::Progress => None,
         }
     }
 }
@@ -2065,15 +2068,48 @@ impl GuiApp {
     }
 
     pub(super) fn open_session_for_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+        self.open_session_for_profile_inner(profile_id, true, cx);
+    }
+
+    fn open_session_for_profile_inner(
+        &mut self,
+        profile_id: &str,
+        announce: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.failed_open = Some((profile_id.to_string(), t("notices.core_offline_open")));
+            self.notice_error(t("notices.core_offline_open"), cx);
             cx.notify();
+            return;
+        }
+        // Ignore repeated clicks while the same connection attempt is in
+        // flight instead of queueing overlapping 15s timeouts.
+        if self.pending.values().any(|pending| {
+            matches!(pending, Pending::SessionOpen { profile_id: id } if id == profile_id)
+        }) {
+            if announce {
+                let name = self.profile_display_name(profile_id);
+                self.show_notice(
+                    NoticeKind::Progress,
+                    t_args("notices.connecting_profile", &[("name", name)]),
+                    cx,
+                );
+            }
             return;
         }
         self.failed_open = None;
         self.pending_focus = Some(FocusTarget::Terminal);
         let rid = self.ipc.session_open(profile_id);
         self.track(rid, Pending::SessionOpen { profile_id: profile_id.to_string() });
+        if announce {
+            let name = self.profile_display_name(profile_id);
+            self.show_notice(
+                NoticeKind::Progress,
+                t_args("notices.connecting_profile", &[("name", name)]),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -2823,6 +2859,7 @@ impl GuiApp {
                 continue;
             };
             item.group = PickerGroup::Recent;
+            item.group_label.clear();
             item.weight = weight as i32;
             items.push(item);
         }
@@ -2861,11 +2898,13 @@ impl GuiApp {
             .and_then(|m| m.badge())
             .map(str::to_string)
             .unwrap_or_else(|| entry_badge_for_kind(&summary.kind).to_string());
+        let (group, group_label) = self.picker_group_for(summary, meta);
         PickerItem {
             id: summary.id.clone(),
             name: summary.name.clone(),
             badge,
-            group: self.picker_group_for(summary, meta),
+            group,
+            group_label,
             favorite: summary.favorite || self.profiles.favorites.contains(&summary.id),
             status: if summary.diagnostic_error_count > 0 {
                 "error".into()
@@ -2880,42 +2919,37 @@ impl GuiApp {
         }
     }
 
-    fn picker_group_for(&self, summary: &ProfileSummary, meta: Option<&ProfileMeta>) -> PickerGroup {
-        // Read-only built-in / auto-detected Profiles follow Tabby's Built-in group.
-        let builtin = summary.auto
-            || meta.and_then(|m| m.path.as_deref()).is_some_and(|path| {
-                path.starts_with("builtin://") || path.starts_with("auto://")
-            });
-        if builtin {
-            return PickerGroup::Builtin;
-        }
-        if summary.favorite || self.profiles.favorites.contains(&summary.id) {
-            return PickerGroup::Favorites;
-        }
-        let conn_kind = self
-            .connection_info
-            .get(&summary.id)
-            .and_then(|c| c.kind)
-            .map(quick_connect::QuickKind::as_str);
-        let kind = meta
-            .and_then(|m| m.connection_type.as_deref())
-            .or(conn_kind);
-        match kind {
-            Some("ssh") => PickerGroup::Ssh,
-            Some("serial") | Some("telnet") => PickerGroup::Remote,
-            Some("wsl") | Some("local") => PickerGroup::Local,
-            None => {
-                if matches!(summary.kind.as_str(), "local" | "wsl" | "ssh" | "serial" | "telnet") {
-                    match summary.kind.as_str() {
-                        "ssh" => PickerGroup::Ssh,
-                        "serial" | "telnet" => PickerGroup::Remote,
-                        _ => PickerGroup::Local,
-                    }
-                } else {
-                    PickerGroup::Local
+    fn picker_group_for(
+        &self,
+        summary: &ProfileSummary,
+        meta: Option<&ProfileMeta>,
+    ) -> (PickerGroup, String) {
+        let origin = crate::config_file_edit::profile_origin(
+            &summary.id,
+            summary.auto,
+            meta.and_then(|m| m.path.as_deref()),
+        );
+        match origin {
+            crate::config_file_edit::ConnectionOrigin::AutoSsh => (
+                PickerGroup::Ssh,
+                t("connections.group_ssh_config"),
+            ),
+            crate::config_file_edit::ConnectionOrigin::User => {
+                if summary.favorite || self.profiles.favorites.contains(&summary.id) {
+                    return (PickerGroup::Favorites, String::new());
                 }
+                if let Some(group_id) = meta
+                    .and_then(|m| m.group.as_deref())
+                    .map(str::trim)
+                    .filter(|g| !g.is_empty())
+                {
+                    if let Some(path) = self.profile_group_path(group_id) {
+                        return (PickerGroup::Local, path);
+                    }
+                }
+                (PickerGroup::Ungrouped, String::new())
             }
-            _ => PickerGroup::Other,
+            _ => (PickerGroup::Builtin, String::new()),
         }
     }
 
@@ -3508,6 +3542,9 @@ impl GuiApp {
                 self.data_plane_attached.clear();
                 self.connection = status;
                 self.pending.clear();
+                if matches!(self.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Progress)) {
+                    self.notice = None;
+                }
                 self.settings_save_in_flight = false;
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
@@ -3797,13 +3834,24 @@ impl GuiApp {
                 if close_dialog {
                     self.password_dialog = None;
                     self.password_clear_pending = true;
-                    self.failed_open = Some((profile_id, message.to_string()));
+                    self.failed_open = Some((profile_id.clone(), message.to_string()));
+                    let name = self.profile_display_name(&profile_id);
+                    self.notice_error(
+                        t_args(
+                            "notices.open_profile_failed",
+                            &[("name", name), ("message", message.to_string())],
+                        ),
+                        cx,
+                    );
                     cx.notify();
                     return;
                 }
                 if auth_retry {
                     self.password_clear_pending = true;
                     self.pending_focus = Some(FocusTarget::Password);
+                    if matches!(self.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Progress)) {
+                        self.notice = None;
+                    }
                     cx.notify();
                     return;
                 }
@@ -3822,12 +3870,24 @@ impl GuiApp {
                                 message: message.to_string(),
                             },
                         );
+                        if matches!(self.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Progress)) {
+                            self.notice = None;
+                        }
                         cx.notify();
                         return;
                     }
                 }
-                // The centered failure card shows profile id + reason; no toast needed.
+                // Show a persistent error toast even when another session is
+                // active (the centered failure card only replaces an empty view).
                 let _ = code;
+                let name = self.profile_display_name(&profile_id);
+                self.notice_error(
+                    t_args(
+                        "notices.open_profile_failed",
+                        &[("name", name), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
                 self.failed_open = Some((profile_id.clone(), message.to_string()));
             }
             Pending::ProfileCreate {
@@ -4125,7 +4185,7 @@ impl GuiApp {
             }
         }
         for profile_id in desired {
-            self.open_session_for_profile(&profile_id, cx);
+            self.open_session_for_profile_inner(&profile_id, false, cx);
         }
     }
 

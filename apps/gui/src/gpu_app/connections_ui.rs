@@ -3967,6 +3967,28 @@ impl GuiApp {
         out
     }
 
+    /// Resolve a user group id to its full display path ("Parent / Child").
+    pub(super) fn profile_group_path(&self, group_id: &str) -> Option<String> {
+        let groups = self.ui_groups_map();
+        let mut parts: Vec<String> = Vec::new();
+        let mut current = group_id.trim().to_string();
+        let mut seen: HashSet<String> = HashSet::new();
+        while !current.is_empty() && seen.insert(current.clone()) {
+            let group = groups.get(&current)?;
+            let name = group.name.trim();
+            if !name.is_empty() {
+                parts.push(name.to_string());
+            }
+            current = group.parent.trim().to_string();
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            parts.reverse();
+            Some(parts.join(" / "))
+        }
+    }
+
     fn ui_group_has_cycle(&self, groups: &BTreeMap<String, UiGroupDef>, id: &str, parent: &str) -> bool {
         let mut current = parent.to_string();
         let mut seen = HashSet::new();

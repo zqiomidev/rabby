@@ -515,6 +515,7 @@ impl GuiApp {
             NoticeKind::Success => (p.success, Some("check")),
             NoticeKind::Warning => (p.warning, Some("alert")),
             NoticeKind::Error => (p.danger, Some("alert")),
+            NoticeKind::Progress => (p.info, None),
         };
         let text = notice.text.clone();
         // Sits just above the tmux-style status bar in the bottom-right corner.

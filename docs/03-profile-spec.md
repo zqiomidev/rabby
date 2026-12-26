@@ -335,7 +335,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`），缺省值与旧行为一致（`right_click: menu`、`scroll_on_input: true`）。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
-`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。仅用于设置 → 配置文件页的「显示配置文件」按钮打开 `global.yaml`（不再提供选择器/齿轮右键的外部编辑入口）；缺省/留空回退默认方式。
+`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。保留字段兼容；当前设置 → 配置文件页仅提供「保存并应用」与「显示配置文件所在文件夹」，不再提供选择器/齿轮右键外部编辑入口。
 
 `workspace` 字段说明：
 
@@ -344,6 +344,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退 `local-default`，再回退首个终端 Profile）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
+- 顶部栏选择器分组与「配置和连接」页一致：`最近`（按 `show_recent`）、`收藏`（如有）、`未分组`、用户自定义分组（显示完整父子路径，如 `父 / 子`，按名称排序）、`从 ~/.ssh/config 导入`、`内置`（静态内置与其余自动检测项）；`~/.ssh/config` 自动 Profile 名称为 Host 别名，目标 `user@host:port` 作为次级描述显示，不重复。
+- 打开配置（行内启动或顶部栏选择器）后显示「正在连接 <名称>…」进度提示；同一 Profile 已有连接尝试时不会重复并发发起；成功打开会话后提示消失，失败显示持久错误 toast（不再仅写入空态卡片）并在无会话时保留失败卡片/重试/打开配置入口。
 
 `profiles` 段（配置和连接，见 docs/12-ui-design.md）：
 
@@ -560,7 +562,7 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 | 来源 | Profile id | 名称 / 关键字段 | 说明 |
 | --- | --- | --- | --- |
 | 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `Windows PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash` 已覆盖）；静态内置项保持不变 |
-| `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 别名为 `host` 时取别名，否则 `<alias> (<user>@<host>)`；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
+| `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 名称固定取 Host 别名（目标 `user@host:port` 由 GUI 作为次级描述显示，不重复）；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
 | WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
 | 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: crlf` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
 

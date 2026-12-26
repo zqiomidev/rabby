@@ -484,6 +484,8 @@ impl QuickBarState {
 pub enum PickerGroup {
     Recent,
     Favorites,
+    /// Ungrouped user configs (not in any `profiles.groups` entry).
+    Ungrouped,
     Local,
     Ssh,
     Remote,
@@ -492,9 +494,10 @@ pub enum PickerGroup {
 }
 
 impl PickerGroup {
-    pub const ORDER: [Self; 7] = [
+    pub const ORDER: [Self; 8] = [
         Self::Recent,
         Self::Favorites,
+        Self::Ungrouped,
         Self::Local,
         Self::Ssh,
         Self::Remote,
@@ -506,6 +509,7 @@ impl PickerGroup {
         match self {
             Self::Recent => "最近",
             Self::Favorites => "收藏",
+            Self::Ungrouped => "未分组",
             Self::Local => "PC",
             Self::Ssh => "SSH",
             Self::Remote => "远程",
@@ -519,6 +523,7 @@ impl PickerGroup {
         match self {
             Self::Recent => "picker.group_recent",
             Self::Favorites => "picker.group_favorites",
+            Self::Ungrouped => "picker.group_ungrouped",
             Self::Local => "picker.group_pc",
             Self::Ssh => "picker.group_ssh",
             Self::Remote => "picker.group_remote",
@@ -533,6 +538,7 @@ impl PickerGroup {
         match self {
             Self::Recent => "Recent",
             Self::Favorites => "Favorites",
+            Self::Ungrouped => "Ungrouped",
             Self::Local => "PC",
             Self::Ssh => "SSH",
             Self::Remote => "Remote",
@@ -549,6 +555,10 @@ pub struct PickerItem {
     pub name: String,
     pub badge: String,
     pub group: PickerGroup,
+    /// Optional custom group label (e.g. user-configured config group name);
+    /// empty means use the localized default label for the group.
+    #[serde(default)]
+    pub group_label: String,
     pub favorite: bool,
     pub status: String,
     /// Secondary description shown next to the name (host / device / shell).
@@ -606,6 +616,7 @@ impl ProfilePickerState {
     pub fn set_items(&mut self, mut items: Vec<PickerItem>) {
         items.sort_by_key(|item| (
             item.group,
+            item.group_label.to_lowercase(),
             item.weight,
             item.name.to_lowercase(),
         ));
@@ -646,11 +657,12 @@ impl ProfilePickerState {
                     return true;
                 }
                 let content = format!(
-                    "{} {} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {} {}",
                     item.name,
                     item.id,
                     item.badge,
                     item.description,
+                    item.group_label,
                     item.group.label(),
                     item.group.label_en(),
                     item.group.locale_key(),
@@ -997,6 +1009,7 @@ mod tests {
                 name: "Local Shell".into(),
                 badge: "LOCAL".into(),
                 group: PickerGroup::Local,
+                group_label: String::new(),
                 favorite: false,
                 status: "ok".into(),
                 description: String::new(),
@@ -1008,6 +1021,7 @@ mod tests {
                 name: "Dev Server".into(),
                 badge: "SSH".into(),
                 group: PickerGroup::Ssh,
+                group_label: String::new(),
                 favorite: true,
                 status: "ok".into(),
                 description: "example.com".into(),
@@ -1019,6 +1033,7 @@ mod tests {
                 name: "Recent".into(),
                 badge: "WSL".into(),
                 group: PickerGroup::Recent,
+                group_label: String::new(),
                 favorite: false,
                 status: "warning".into(),
                 description: String::new(),
@@ -1055,6 +1070,7 @@ mod tests {
             name: "ubuntu".into(),
             badge: "SSH".into(),
             group: PickerGroup::Local,
+                group_label: String::new(),
             favorite: false,
             status: "ok".into(),
             description: "115.159.92.210".into(),

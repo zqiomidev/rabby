@@ -485,6 +485,13 @@ mod tests {
         assert!(app.contains("\"pageup\"") && app.contains("\"pagedown\""));
         assert!(picker.contains(".rows()"));
         assert!(picker.contains("group.locale_key()"));
+        // Picker groups follow user-configured groups (ungrouped / group path),
+        // ~/.ssh/config imports and built-ins; connection failures show toast.
+        assert!(picker.contains("item.group_label"));
+        assert!(app.contains("profile_group_path"));
+        assert!(app.contains("PickerGroup::Ungrouped"));
+        assert!(app.contains("notices.connecting_profile"));
+        assert!(app.contains("notices.open_profile_failed"));
         assert!(picker.contains("picker.open_folder"));
         assert!(!picker.contains("picker-menu-edit"));
         assert!(!picker.contains("PickerMenu"));
