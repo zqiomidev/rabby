@@ -1,0 +1,56 @@
+# ============================================================================
+# Dotterm Builtin Plugin Manifest — Command Bar（内置命令栏）
+# ============================================================================
+# GUI 目标内置插件：本仓库只提供纯数据契约、默认快速命令与数据目录约定；
+# 渲染、输入提交与动作处理由 GUI 进程内实现（不加载第三方代码）。
+# 数据文件：<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json
+# 默认启用；可在 global.yaml 的 plugins.entries.com.dotterm.builtin.command-bar.enabled: false 禁用。
+# 命令栏提交经 GUI Core 客户端发送（source=gui），不走外部插件 source=plugin。
+# ============================================================================
+schema_version: 1
+api_version: "1"
+id: com.dotterm.builtin.command-bar
+name: 命令栏
+version: 1.0.0
+kind: builtin
+targets: [gui]
+description: 内置命令栏插件：命令输入、快速命令与显隐状态的数据贡献与契约（GUI 进程内实现）
+
+permissions:
+  operations: []
+  events: []
+
+contributes:
+  actions:
+    - id: submit
+      label: 提交命令输入
+      description: 将底部命令输入发送到当前会话
+    - id: run-quick-command
+      label: 执行快速命令
+      description: 执行指定快速命令
+    - id: toggle
+      label: 切换命令栏显隐
+      description: 显示或隐藏底部命令栏
+    - id: save-quick-commands
+      label: 保存快速命令
+      description: 将快速命令列表写入插件数据目录
+  gui.command_bar:
+    id: command-bar
+    placeholder: "输入命令，回车发送，Shift+Enter 换行"
+    show_input: true
+    data_file: quick_commands.json
+    quick_commands:
+      - id: clear
+        name: 清屏
+        command: clear
+      - id: help
+        name: 帮助
+        command: help
+  gui.status_bar:
+    - id: command-bar-toggle
+      icon: terminal
+      action: toggle
+      slot: right
+      order: 30
+      kind: toggle
+      toggle: visible

@@ -20,7 +20,7 @@ use dotterm_protocol::{
 use dotterm_terminal_model::Terminal;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use dotterm_logging::{ResolvedSessionLog, SessionLogSink, SESSION_CLOSE_TIMEOUT};
+use dotterm_logging::{SessionLogTarget, SESSION_CLOSE_TIMEOUT};
 
 use crate::{
     io::TerminalIo,
@@ -75,11 +75,12 @@ pub enum ActorCommand {
     Stats {
         reply: oneshot::Sender<SessionStats>,
     },
-    /// Query or toggle the live session-log recorder.
+    /// Query or toggle the live session-log recorder. The sink is opened by
+    /// the registered session-log extension provider (builtin logging plugin),
+    /// not constructed by the Actor itself.
     Logging {
         enabled: bool,
-        profile_id: String,
-        config: ResolvedSessionLog,
+        sink: Option<Box<dyn SessionLogTarget>>,
         reply: oneshot::Sender<Result<bool, String>>,
     },
     LoggingStatus {
@@ -270,16 +271,16 @@ impl ActorHandle {
             .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
     }
 
-    /// Toggle the live session-log recorder for this session.
+    /// Toggle the live session-log recorder for this session. When `enabled`
+    /// is true the caller supplies a sink opened through the logging plugin.
     pub async fn set_logging(
         &self,
         enabled: bool,
-        profile_id: String,
-        config: ResolvedSessionLog,
+        sink: Option<Box<dyn SessionLogTarget>>,
     ) -> Result<bool, SessionError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(ActorCommand::Logging { enabled, profile_id, config, reply: tx })
+            .send(ActorCommand::Logging { enabled, sink, reply: tx })
             .await
             .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
         rx.await
@@ -410,7 +411,7 @@ impl ActorState {
         &mut self,
         io: &mut dyn TerminalIo,
         bytes: &[u8],
-        logger: &mut Option<SessionLogSink>,
+        logger: &mut Option<Box<dyn SessionLogTarget>>,
     ) {
         self.dirty = true;
         self.snapshot_cache = None;
@@ -464,7 +465,7 @@ enum Drained {
 async fn drain_ready(
     state: &mut ActorState,
     io: &mut dyn TerminalIo,
-    logger: &mut Option<SessionLogSink>,
+    logger: &mut Option<Box<dyn SessionLogTarget>>,
 ) -> Drained {
     let mut drained = Drained::Idle;
     loop {
@@ -582,7 +583,7 @@ struct TerminalActor {
     state_callback: Option<StateCallback>,
     /// Optional session log sink (docs/13). Writes are enqueued into a bounded
     /// queue; a full queue or disk error is counted and never blocks/panics.
-    logger: Option<SessionLogSink>,
+    logger: Option<Box<dyn SessionLogTarget>>,
     last_resize: Option<(u16, u16, u16, u16)>,
     cmd_rx: mpsc::Receiver<ActorCommand>,
     coalesce: Duration,
@@ -603,7 +604,7 @@ impl TerminalActor {
         broadcast_capacity: usize,
         reconnect: Option<ReconnectSetup>,
         state_callback: Option<StateCallback>,
-        logger: Option<SessionLogSink>,
+        logger: Option<Box<dyn SessionLogTarget>>,
     ) -> ActorHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel(cmd_buffer);
         let (delta_tx, _) = broadcast::channel(broadcast_capacity);
@@ -1107,26 +1108,23 @@ impl TerminalActor {
             Some(ActorCommand::Stats { reply }) => {
                 let _ = reply.send(self.state.stats);
             }
-            Some(ActorCommand::Logging { enabled, profile_id, config, reply }) => {
+            Some(ActorCommand::Logging { enabled, sink, reply }) => {
                 if enabled {
                     if let Some(log) = self.logger.as_mut() {
                         let _ = log.flush(std::time::Duration::from_millis(200));
                         let _ = reply.send(Ok(true));
+                    } else if let Some(sink) = sink {
+                        self.logger = Some(sink);
+                        let _ = reply.send(Ok(true));
                     } else {
-                        match SessionLogSink::new(&self.state.session_id, &profile_id, config) {
-                            Ok(sink) => {
-                                self.logger = Some(sink);
-                                let _ = reply.send(Ok(true));
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    session = %self.state.session_id,
-                                    error = %e,
-                                    "failed to open session log; recording not started"
-                                );
-                                let _ = reply.send(Err(e.to_string()));
-                            }
-                        }
+                        tracing::warn!(
+                            session = %self.state.session_id,
+                            "session log sink is unavailable (logging plugin disabled or open failed)"
+                        );
+                        let _ = reply.send(Err(
+                            "session log sink is unavailable (logging plugin disabled or open failed)"
+                                .to_string(),
+                        ));
                     }
                 } else {
                     self.close_log();
@@ -1290,7 +1288,7 @@ pub fn spawn_actor_with_hooks_and_log(
     rows: u16,
     reconnect: Option<ReconnectSetup>,
     state_callback: Option<StateCallback>,
-    logger: Option<SessionLogSink>,
+    logger: Option<Box<dyn SessionLogTarget>>,
 ) -> ActorHandle {
     TerminalActor::spawn(
         session_id,
@@ -1347,7 +1345,7 @@ pub fn spawn_actor_with_options_and_log(
     rows: u16,
     ring_capacity: usize,
     coalesce_ms: u64,
-    logger: Option<SessionLogSink>,
+    logger: Option<Box<dyn SessionLogTarget>>,
 ) -> ActorHandle {
     TerminalActor::spawn(
         session_id,

@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 
 use dotterm_protocol::{
     is_known_plugin_event, is_known_plugin_operation, is_plugin_forbidden_permission,
-    is_valid_contribution_id, is_valid_plugin_id, PluginDiagnostic, PLUGIN_API_MAJOR,
-    PLUGIN_SCHEMA_VERSION,
+    is_valid_contribution_id, is_valid_plugin_id, PluginDiagnostic, PluginKind, PluginTarget,
+    PLUGIN_API_MAJOR, PLUGIN_SCHEMA_VERSION,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -29,6 +29,17 @@ pub const DEFAULT_TOOLBAR_LOCATION: &str = "session_toolbar_more";
 pub const TOOLBAR_LOCATIONS: &[&str] = &["session_toolbar_more", "top_bar_menu", "command_palette"];
 pub const MAX_CONTRIBUTION_ITEMS: usize = 64;
 pub const MAX_ASSET_PATH_LEN: usize = 240;
+pub const MAX_PLACEHOLDER_CHARS: usize = 200;
+pub const MAX_QUICK_COMMAND_CHARS: usize = 2048;
+pub const STATUS_BAR_SLOTS: &[&str] = &[
+    dotterm_protocol::STATUS_BAR_SLOT_LEFT,
+    dotterm_protocol::STATUS_BAR_SLOT_RIGHT,
+];
+pub const STATUS_BAR_KINDS: &[&str] = &[
+    dotterm_protocol::STATUS_BAR_KIND_STATUS,
+    dotterm_protocol::STATUS_BAR_KIND_TOGGLE,
+    dotterm_protocol::STATUS_BAR_KIND_BUTTON,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeKind {
@@ -77,6 +88,40 @@ pub struct PluginStatusBarDecl {
     pub text: Option<String>,
     pub icon: Option<String>,
     pub action: Option<String>,
+    /// `left` or `right` (default `right`).
+    pub slot: String,
+    /// Ascending order inside the slot (default `0`).
+    pub order: i32,
+    /// Optional semantic kind: `status`, `toggle` or `button`.
+    pub kind: Option<String>,
+    /// Action-result `data` key carrying the toggled bool (`kind: toggle`).
+    pub toggle: Option<String>,
+}
+
+/// Command-bar contribution declared by a plugin (pure data for GUI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommandBarDecl {
+    pub id: String,
+    pub placeholder: Option<String>,
+    pub show_input: bool,
+    pub quick_commands: Vec<PluginQuickCommandDecl>,
+    /// Optional user-data file name inside the plugin data directory.
+    pub data_file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginQuickCommandDecl {
+    pub id: String,
+    pub name: Option<String>,
+    pub command: String,
+    pub description: Option<String>,
+}
+
+/// CLI command metadata declared by a builtin CLI-target plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCliCommandDecl {
+    pub id: String,
+    pub about: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -90,17 +135,29 @@ pub struct PluginContributions {
     pub profiles: Vec<String>,
     pub themes: Vec<String>,
     pub icons: Vec<String>,
+    /// Optional command-bar contribution (`contributes.command_bar` /
+    /// `gui.command_bar`).
+    pub command_bar: Option<PluginCommandBarDecl>,
+    /// CLI command metadata (`contributes.cli_commands`).
+    pub cli_commands: Vec<PluginCliCommandDecl>,
     /// Unknown contribution type names (ignored with a warning diagnostic).
     pub unknown: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PluginManifest {    pub schema_version: u32,
+pub struct PluginManifest {
+    pub schema_version: u32,
     pub api_version: String,
     pub id: String,
     pub name: String,
     pub version: String,
     pub description: Option<String>,
+    /// `builtin` (statically compiled into a target) or `external` (default).
+    pub kind: PluginKind,
+    /// Target registries hosting this plugin. Legacy external manifests without
+    /// `targets` default to `[core, gui]`.
+    pub targets: Vec<PluginTarget>,
+    /// Only meaningful for external plugins; builtin plugins may omit it.
     pub runtime: PluginRuntimeSpec,
     pub permissions: PluginPermissions,
     pub contributes: PluginContributions,
@@ -122,6 +179,14 @@ impl PluginManifest {
 
     pub fn quick_command_ids(&self) -> Vec<String> {
         self.contributes.quick_command_ids()
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        self.kind == PluginKind::Builtin
+    }
+
+    pub fn supports_target(&self, target: PluginTarget) -> bool {
+        self.targets.contains(&target)
     }
 
     /// Protocol contributions projection for `plugin.list` / `plugin.status`.
@@ -159,12 +224,45 @@ impl PluginManifest {
                     text: s.text.clone(),
                     icon: s.icon.clone(),
                     action: s.action.clone(),
+                    slot: s.slot.clone(),
+                    order: s.order,
+                    kind: s.kind.clone(),
+                    toggle: s.toggle.clone(),
                 })
                 .collect(),
             quick_commands: self.quick_command_ids(),
             profiles: self.contributes.profiles.clone(),
             themes: self.contributes.themes.clone(),
             icons: self.contributes.icons.clone(),
+            command_bar: self
+                .contributes
+                .command_bar
+                .as_ref()
+                .map(|c| dotterm_protocol::PluginCommandBarContribution {
+                    id: c.id.clone(),
+                    placeholder: c.placeholder.clone(),
+                    show_input: c.show_input,
+                    quick_commands: c
+                        .quick_commands
+                        .iter()
+                        .map(|q| dotterm_protocol::PluginQuickCommandItem {
+                            id: q.id.clone(),
+                            name: q.name.clone(),
+                            command: q.command.clone(),
+                            description: q.description.clone(),
+                        })
+                        .collect(),
+                    data_file: c.data_file.clone(),
+                }),
+            cli_commands: self
+                .contributes
+                .cli_commands
+                .iter()
+                .map(|c| dotterm_protocol::PluginCliCommandItem {
+                    id: c.id.clone(),
+                    about: c.about.clone(),
+                })
+                .collect(),
         }
     }
 }
@@ -358,8 +456,31 @@ pub fn parse_manifest(content: &str) -> ManifestReport {
         }
     };
 
-    // runtime (required; v1 only external executable processes).
-    let runtime = parse_runtime(obj.get("runtime"), &mut diags);
+    // kind (optional; default external) and targets (optional for external;
+    // required for builtin).
+    let kind = parse_kind(obj.get("kind"), &mut diags);
+    let targets = parse_targets(obj.get("targets"), kind, &mut diags);
+
+    // runtime (required for external executable processes; optional/ignored
+    // for builtin statically compiled plugins).
+    let runtime = match obj.get("runtime") {
+        None | Some(Value::Null) if kind == PluginKind::Builtin => PluginRuntimeSpec {
+            kind: RuntimeKind::Executable,
+            command: Vec::new(),
+            args: Vec::new(),
+            timeout_ms: DEFAULT_RUNTIME_TIMEOUT_MS,
+        },
+        raw => {
+            if kind == PluginKind::Builtin && raw.is_some() {
+                diags.push(warn_diag(
+                    "plugin.manifest.builtin_runtime",
+                    "builtin plugins are statically compiled; runtime section is ignored",
+                    "/runtime",
+                ));
+            }
+            parse_runtime(raw, &mut diags)
+        }
+    };
 
     // permissions (optional, default deny).
     let permissions = parse_permissions(obj.get("permissions"), &mut diags);
@@ -374,6 +495,8 @@ pub fn parse_manifest(content: &str) -> ManifestReport {
         name,
         version,
         description,
+        kind,
+        targets,
         runtime,
         permissions,
         contributes,
@@ -400,10 +523,115 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "name",
     "version",
     "description",
+    "kind",
+    "targets",
     "runtime",
     "permissions",
     "contributes",
 ];
+
+fn parse_kind(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginKind {
+    match raw {
+        None | Some(Value::Null) => PluginKind::External,
+        Some(Value::String(s)) => match s.trim() {
+            dotterm_protocol::PLUGIN_KIND_BUILTIN => PluginKind::Builtin,
+            dotterm_protocol::PLUGIN_KIND_EXTERNAL => PluginKind::External,
+            other => {
+                diags.push(err_diag(
+                    "plugin.manifest.kind",
+                    format!("unsupported plugin kind '{other}' (expected 'external' or 'builtin')"),
+                    "/kind",
+                ));
+                PluginKind::External
+            }
+        },
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.kind",
+                "kind must be the string 'external' or 'builtin'",
+                "/kind",
+            ));
+            PluginKind::External
+        }
+    }
+}
+
+fn parse_targets(
+    raw: Option<&Value>,
+    kind: PluginKind,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> Vec<PluginTarget> {
+    match raw {
+        None | Some(Value::Null) => {
+            if kind == PluginKind::Builtin {
+                diags.push(err_diag(
+                    "plugin.manifest.targets",
+                    "builtin plugins must declare targets ([core], [gui], [cli] or a combination)",
+                    "/targets",
+                ));
+                Vec::new()
+            } else {
+                // Legacy external manifests without targets keep working as
+                // Core-hosted declarative contributions for GUI clients.
+                vec![PluginTarget::Core, PluginTarget::Gui]
+            }
+        }
+        Some(Value::Array(items)) => {
+            let mut out: Vec<PluginTarget> = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/targets/{i}");
+                match item {
+                    Value::String(s) => match PluginTarget::parse(s) {
+                        Some(target) => {
+                            if !out.contains(&target) {
+                                out.push(target);
+                            }
+                        }
+                        None => diags.push(warn_diag(
+                            "plugin.manifest.unknown_target",
+                            format!(
+                                "unknown plugin target '{}' ignored (supported: core, gui, cli)",
+                                s.trim()
+                            ),
+                            &path,
+                        )),
+                    },
+                    _ => diags.push(err_diag(
+                        "plugin.manifest.targets",
+                        "targets entries must be strings (core, gui, cli)",
+                        &path,
+                    )),
+                }
+            }
+            if out.is_empty() && kind == PluginKind::Builtin {
+                diags.push(err_diag(
+                    "plugin.manifest.targets",
+                    "builtin plugins must declare at least one known target (core, gui, cli)",
+                    "/targets",
+                ));
+            } else if out.is_empty() {
+                diags.push(err_diag(
+                    "plugin.manifest.targets",
+                    "targets must list at least one known target (core, gui, cli)",
+                    "/targets",
+                ));
+            }
+            out
+        }
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.targets",
+                "targets must be a list such as [core, gui]",
+                "/targets",
+            ));
+            if kind == PluginKind::Builtin {
+                Vec::new()
+            } else {
+                vec![PluginTarget::Core, PluginTarget::Gui]
+            }
+        }
+    }
+}
 
 fn parse_runtime(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginRuntimeSpec {
     let Some(Value::Object(obj)) = raw else {
@@ -830,7 +1058,7 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
         }
     }
 
-    if let Some(value) = obj.get("status_bar") {
+    if let Some(value) = effective_contribution(obj, "status_bar", "gui.status_bar", diags) {
         if let Some(items) = value.as_array() {
             for (i, item) in items.iter().enumerate() {
                 let path = format!("/contributes/status_bar/{i}");
@@ -851,7 +1079,10 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
                     continue;
                 }
                 for k in s.keys() {
-                    if !matches!(k.as_str(), "id" | "text" | "icon" | "action") {
+                    if !matches!(
+                        k.as_str(),
+                        "id" | "text" | "icon" | "action" | "slot" | "order" | "kind" | "toggle"
+                    ) {
                         diags.push(warn_diag(
                             "plugin.manifest.unknown_field",
                             format!("unknown status_bar field '{k}' ignored"),
@@ -883,6 +1114,87 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
                     ));
                     continue;
                 }
+                let slot = match s.get("slot") {
+                    None | Some(Value::Null) => dotterm_protocol::STATUS_BAR_SLOT_RIGHT.to_string(),
+                    Some(Value::String(v)) if STATUS_BAR_SLOTS.contains(&v.as_str()) => v.clone(),
+                    Some(Value::String(v)) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.status_bar_slot",
+                            format!(
+                                "unsupported status_bar slot '{v}' (supported: {})",
+                                STATUS_BAR_SLOTS.join(", ")
+                            ),
+                            &format!("{path}/slot"),
+                        ));
+                        continue;
+                    }
+                    Some(_) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.status_bar_slot",
+                            "status_bar slot must be a string (left or right)",
+                            &format!("{path}/slot"),
+                        ));
+                        continue;
+                    }
+                };
+                let order = match s.get("order") {
+                    None | Some(Value::Null) => 0,
+                    Some(Value::Number(n)) => match n.as_i64() {
+                        Some(v) if i32::MIN as i64 <= v && v <= i32::MAX as i64 => v as i32,
+                        _ => {
+                            diags.push(err_diag(
+                                "plugin.manifest.status_bar_order",
+                                "status_bar order must be a 32-bit integer",
+                                &format!("{path}/order"),
+                            ));
+                            continue;
+                        }
+                    },
+                    Some(_) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.status_bar_order",
+                            "status_bar order must be an integer",
+                            &format!("{path}/order"),
+                        ));
+                        continue;
+                    }
+                };
+                let kind = match s.get("kind") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(v)) if STATUS_BAR_KINDS.contains(&v.as_str()) => {
+                        Some(v.clone())
+                    }
+                    Some(Value::String(v)) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.status_bar_kind",
+                            format!(
+                                "unsupported status_bar kind '{v}' (supported: {})",
+                                STATUS_BAR_KINDS.join(", ")
+                            ),
+                            &format!("{path}/kind"),
+                        ));
+                        continue;
+                    }
+                    Some(_) => {
+                        diags.push(err_diag(
+                            "plugin.manifest.status_bar_kind",
+                            "status_bar kind must be a string (status, toggle or button)",
+                            &format!("{path}/kind"),
+                        ));
+                        continue;
+                    }
+                };
+                let toggle = optional_string(s.get("toggle"), "toggle", &path, diags);
+                if let Some(key) = &toggle {
+                    if !is_valid_contribution_id(key) {
+                        diags.push(err_diag(
+                            "plugin.manifest.status_bar_toggle",
+                            format!("invalid status_bar toggle data key '{key}'"),
+                            &format!("{path}/toggle"),
+                        ));
+                        continue;
+                    }
+                }
                 let text = optional_string(s.get("text"), "text", &path, diags);
                 let icon = optional_string(s.get("icon"), "icon", &path, diags);
                 let action = optional_string(s.get("action"), "action", &path, diags);
@@ -901,6 +1213,10 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
                     text,
                     icon,
                     action,
+                    slot,
+                    order,
+                    kind,
+                    toggle,
                 });
             }
         } else {
@@ -908,6 +1224,80 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
                 "plugin.manifest.status_bar",
                 "contributes.status_bar must be a list",
                 "/contributes/status_bar",
+            ));
+        }
+    }
+
+    if let Some(value) = effective_contribution(obj, "command_bar", "gui.command_bar", diags) {
+        if let Some(decl) = parse_command_bar(value, &out.actions, diags) {
+            out.command_bar = Some(decl);
+        }
+    }
+
+    if let Some(value) = obj.get("cli_commands") {
+        if let Some(items) = value.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/contributes/cli_commands/{i}");
+                let Some(map) = item.as_object() else {
+                    diags.push(err_diag(
+                        "plugin.manifest.cli_command",
+                        "cli_commands entries must be mappings with an id",
+                        &path,
+                    ));
+                    continue;
+                };
+                if out.cli_commands.len() >= MAX_CONTRIBUTION_ITEMS {
+                    diags.push(warn_diag(
+                        "plugin.manifest.too_many",
+                        format!("more than {MAX_CONTRIBUTION_ITEMS} cli_commands; extra entries ignored"),
+                        &path,
+                    ));
+                    continue;
+                }
+                for k in map.keys() {
+                    if !matches!(k.as_str(), "id" | "about") {
+                        diags.push(warn_diag(
+                            "plugin.manifest.unknown_field",
+                            format!("unknown cli_commands field '{k}' ignored"),
+                            &format!("{path}/{k}"),
+                        ));
+                    }
+                }
+                let Some(id) = map.get("id").and_then(Value::as_str).map(str::trim) else {
+                    diags.push(err_diag(
+                        "plugin.manifest.cli_command",
+                        "cli_commands entry id is required",
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                };
+                if !is_valid_contribution_id(id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.cli_command",
+                        format!("invalid cli command id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if out.cli_commands.iter().any(|x| x.id == id) {
+                    diags.push(err_diag(
+                        "plugin.manifest.duplicate_cli_command",
+                        format!("duplicate cli command id '{id}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                let about = optional_string(map.get("about"), "about", &path, diags);
+                out.cli_commands.push(PluginCliCommandDecl {
+                    id: id.to_string(),
+                    about,
+                });
+            }
+        } else {
+            diags.push(err_diag(
+                "plugin.manifest.cli_command",
+                "contributes.cli_commands must be a list",
+                "/contributes/cli_commands",
             ));
         }
     }
@@ -975,6 +1365,239 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
     parse_asset_list(obj.get("themes"), "themes", false, &mut out.themes, diags);
     parse_asset_list(obj.get("icons"), "icons", true, &mut out.icons, diags);
     out
+}
+
+/// Resolve a contribution key with an optional target-qualified alias
+/// (`gui.status_bar` / `gui.command_bar`). Declaring both is an error
+/// diagnostic and the canonical key wins.
+fn effective_contribution<'a>(
+    obj: &'a Map<String, Value>,
+    canonical: &str,
+    alias: &str,
+    diags: &mut Vec<PluginDiagnostic>,
+) -> Option<&'a Value> {
+    match (obj.get(canonical), obj.get(alias)) {
+        (Some(v), Some(_)) => {
+            diags.push(err_diag(
+                "plugin.manifest.duplicate_contribution",
+                format!(
+                    "contributes.{canonical} and contributes.{alias} are aliases; declare only one"
+                ),
+                &format!("/contributes/{alias}"),
+            ));
+            Some(v)
+        }
+        (Some(v), None) => Some(v),
+        (None, Some(v)) => Some(v),
+        (None, None) => None,
+    }
+}
+
+fn parse_command_bar(
+    raw: &Value,
+    actions: &[PluginActionDecl],
+    diags: &mut Vec<PluginDiagnostic>,
+) -> Option<PluginCommandBarDecl> {
+    let Some(c) = raw.as_object() else {
+        diags.push(err_diag(
+            "plugin.manifest.command_bar",
+            "contributes.command_bar must be a mapping",
+            "/contributes/command_bar",
+        ));
+        return None;
+    };
+    for k in c.keys() {
+        if !matches!(
+            k.as_str(),
+            "id" | "placeholder" | "show_input" | "quick_commands" | "data_file"
+        ) {
+            diags.push(warn_diag(
+                "plugin.manifest.unknown_field",
+                format!("unknown command_bar field '{k}' ignored"),
+                &format!("/contributes/command_bar/{k}"),
+            ));
+        }
+    }
+    let id = match c.get("id") {
+        Some(Value::String(s)) if is_valid_contribution_id(s.trim()) => s.trim().to_string(),
+        Some(Value::String(s)) => {
+            diags.push(err_diag(
+                "plugin.manifest.command_bar",
+                format!("invalid command_bar id '{s}': expected 1–64 of [A-Za-z0-9._-]"),
+                "/contributes/command_bar/id",
+            ));
+            return None;
+        }
+        _ => {
+            diags.push(err_diag(
+                "plugin.manifest.command_bar",
+                "command_bar.id is required (1–64 of [A-Za-z0-9._-])",
+                "/contributes/command_bar/id",
+            ));
+            return None;
+        }
+    };
+    let placeholder = optional_string(
+        c.get("placeholder"),
+        "placeholder",
+        "/contributes/command_bar",
+        diags,
+    );
+    if let Some(p) = &placeholder {
+        if p.chars().count() > MAX_PLACEHOLDER_CHARS {
+            diags.push(err_diag(
+                "plugin.manifest.command_bar",
+                format!("command_bar.placeholder exceeds {MAX_PLACEHOLDER_CHARS} characters"),
+                "/contributes/command_bar/placeholder",
+            ));
+            return None;
+        }
+    }
+    let show_input = match c.get("show_input") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.command_bar",
+                "command_bar.show_input must be a boolean",
+                "/contributes/command_bar/show_input",
+            ));
+            return None;
+        }
+    };
+    let data_file = match c.get("data_file") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || !is_safe_relative_path(trimmed) || trimmed.contains('/') {
+                diags.push(err_diag(
+                    "plugin.manifest.command_bar",
+                    "command_bar.data_file must be a plain relative file name inside the plugin data directory",
+                    "/contributes/command_bar/data_file",
+                ));
+                return None;
+            }
+            Some(trimmed.to_string())
+        }
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.command_bar",
+                "command_bar.data_file must be a string",
+                "/contributes/command_bar/data_file",
+            ));
+            return None;
+        }
+    };
+    let mut quick_commands: Vec<PluginQuickCommandDecl> = Vec::new();
+    match c.get("quick_commands") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("/contributes/command_bar/quick_commands/{i}");
+                if quick_commands.len() >= MAX_CONTRIBUTION_ITEMS {
+                    diags.push(warn_diag(
+                        "plugin.manifest.too_many",
+                        format!("more than {MAX_CONTRIBUTION_ITEMS} command_bar.quick_commands; extra entries ignored"),
+                        &path,
+                    ));
+                    continue;
+                }
+                let Some(map) = item.as_object() else {
+                    diags.push(err_diag(
+                        "plugin.manifest.command_bar",
+                        "command_bar.quick_commands entries must be mappings",
+                        &path,
+                    ));
+                    continue;
+                };
+                for k in map.keys() {
+                    if !matches!(k.as_str(), "id" | "name" | "command" | "description" | "action") {
+                        diags.push(warn_diag(
+                            "plugin.manifest.unknown_field",
+                            format!("unknown quick command field '{k}' ignored"),
+                            &format!("{path}/{k}"),
+                        ));
+                    }
+                }
+                let Some(qid) = map.get("id").and_then(Value::as_str).map(str::trim) else {
+                    diags.push(err_diag(
+                        "plugin.manifest.command_bar",
+                        "command_bar quick command id is required",
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                };
+                if !is_valid_contribution_id(qid) {
+                    diags.push(err_diag(
+                        "plugin.manifest.command_bar",
+                        format!("invalid quick command id '{qid}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                if quick_commands.iter().any(|q| q.id == qid) {
+                    diags.push(err_diag(
+                        "plugin.manifest.duplicate_quick_command",
+                        format!("duplicate quick command id '{qid}'"),
+                        &format!("{path}/id"),
+                    ));
+                    continue;
+                }
+                let command = match map.get("command").and_then(Value::as_str) {
+                    Some(s) if !s.trim().is_empty() => s.to_string(),
+                    _ => {
+                        diags.push(err_diag(
+                            "plugin.manifest.command_bar",
+                            "command_bar quick command must have a non-empty command string",
+                            &format!("{path}/command"),
+                        ));
+                        continue;
+                    }
+                };
+                if command.chars().count() > MAX_QUICK_COMMAND_CHARS {
+                    diags.push(err_diag(
+                        "plugin.manifest.command_bar",
+                        format!("quick command exceeds {MAX_QUICK_COMMAND_CHARS} characters"),
+                        &format!("{path}/command"),
+                    ));
+                    continue;
+                }
+                if let Some(action) = map.get("action").and_then(Value::as_str).map(str::trim) {
+                    if !actions.iter().any(|a| a.id == action) {
+                        diags.push(err_diag(
+                            "plugin.manifest.unknown_action",
+                            format!("quick command '{qid}' references undeclared action '{action}'"),
+                            &format!("{path}/action"),
+                        ));
+                        continue;
+                    }
+                }
+                let name = optional_string(map.get("name"), "name", &path, diags);
+                let description = optional_string(map.get("description"), "description", &path, diags);
+                quick_commands.push(PluginQuickCommandDecl {
+                    id: qid.to_string(),
+                    name,
+                    command,
+                    description,
+                });
+            }
+        }
+        Some(_) => {
+            diags.push(err_diag(
+                "plugin.manifest.command_bar",
+                "command_bar.quick_commands must be a list",
+                "/contributes/command_bar/quick_commands",
+            ));
+            return None;
+        }
+    }
+    Some(PluginCommandBarDecl {
+        id,
+        placeholder,
+        show_input,
+        quick_commands,
+        data_file,
+    })
 }
 
 fn parse_asset_list(
@@ -1055,10 +1678,14 @@ const CONTRIBUTION_KEYS: &[&str] = &[
     "toolbar",
     "actions",
     "status_bar",
+    "gui.status_bar",
+    "command_bar",
+    "gui.command_bar",
     "quick_commands",
     "profiles",
     "themes",
     "icons",
+    "cli_commands",
 ];
 
 fn required_string(obj: &Map<String, Value>, key: &str, diags: &mut Vec<PluginDiagnostic>) -> Option<String> {

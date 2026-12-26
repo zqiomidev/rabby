@@ -42,6 +42,10 @@ pub fn new_capabilities() -> Vec<String> {
         "system.metrics",
         "plugins.manifest-v1",
         "plugins.actions",
+        "plugins.targets",
+        "plugins.builtin",
+        "plugins.command-bar",
+        "plugins.action-data",
         "session.read",
         "hooks.subscribe",
         "hooks.observe-only",
@@ -526,6 +530,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                         ok: true,
                         message: Some("done".into()),
                         elapsed_ms: 7,
+                        data: None,
                     })
                 }
             }
@@ -554,6 +559,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                             "session.snapshot".into(),
                             "session.read".into(),
                             "session.input".into(),
+                            "session.logging".into(),
                             "hooks.subscribe".into(),
                         ],
                         granted_events: vec![
@@ -649,6 +655,8 @@ fn sample_plugin_status(plugin_id: &str) -> PluginStatus {
         version: "1.2.3".into(),
         description: Some("fake plugin".into()),
         manifest_digest: "digest-abc".into(),
+        kind: dotterm_protocol::PluginKind::External,
+        targets: vec![dotterm_protocol::PluginTarget::Core, dotterm_protocol::PluginTarget::Gui],
         enabled: true,
         valid: true,
         state: PluginRuntimeState::Running,

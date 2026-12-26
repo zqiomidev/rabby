@@ -47,6 +47,11 @@ pub struct InputAudit {
     pub byte_len: usize,
 }
 
+/// Deferred session-log sink opener. Called once the supervisor has assigned
+/// the session id; the builtin logging plugin opens the concrete sink.
+pub type SessionLogOpener =
+    Box<dyn FnOnce(&str, &str) -> Result<Box<dyn dotterm_logging::SessionLogTarget>, String> + Send>;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     #[error("session '{0}' not found")]
@@ -141,10 +146,12 @@ impl SessionSupervisor {
         )
     }
 
-    /// Create a session with an optional session log configuration (docs/13).
-    /// Logging is opt-in: `None` or a disabled config means no session log.
-    /// Failure to open the log file is logged as a warning and never prevents
-    /// the session from opening.
+    /// Create a session with an optional session log sink opener (docs/13).
+    /// Logging is opt-in: `None` means no session log. The opener is supplied
+    /// by the registered session-log extension provider (builtin logging Core
+    /// plugin); Core never constructs concrete log writers itself. Failure to
+    /// open the log file is logged as a warning and never prevents the session
+    /// from opening.
     #[allow(clippy::too_many_arguments)]
     pub fn create_with_logging(
         &self,
@@ -155,7 +162,7 @@ impl SessionSupervisor {
         cols: u16,
         rows: u16,
         reconnect: Option<ReconnectSetup>,
-        session_log: Option<dotterm_logging::ResolvedSessionLog>,
+        session_log: Option<SessionLogOpener>,
     ) -> Result<SessionInfo, SessionError> {
         let id = format!("s-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let io = io_factory()?;
@@ -169,11 +176,8 @@ impl SessionSupervisor {
             sm.transition(initial_state)?;
         }
         let state_callback = self.actor_state_callback(&id);
-        let logger = session_log.and_then(|cfg| {
-            if !cfg.enabled {
-                return None;
-            }
-            match dotterm_logging::SessionLogSink::new(&id, profile_id, cfg) {
+        let logger: Option<Box<dyn dotterm_logging::SessionLogTarget>> =
+            session_log.and_then(|open| match open(&id, profile_id) {
                 Ok(sink) => Some(sink),
                 Err(e) => {
                     tracing::warn!(
@@ -184,8 +188,7 @@ impl SessionSupervisor {
                     );
                     None
                 }
-            }
-        });
+            });
         let recording = logger.is_some();
         let actor = spawn_actor_with_hooks_and_log(
             id.clone(),
@@ -481,17 +484,16 @@ impl SessionSupervisor {
     }
 
     /// Query or toggle live session-log recording; updates `SessionInfo::recording`.
+    /// When `enabled`, the caller supplies a sink opened through the logging
+    /// extension provider; when disabled the active sink is flushed/archived.
     pub async fn set_logging(
         &self,
         session_id: &str,
         enabled: bool,
-        profile_id: &str,
-        config: dotterm_logging::ResolvedSessionLog,
+        sink: Option<Box<dyn dotterm_logging::SessionLogTarget>>,
     ) -> Result<bool, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
-        let recording = actor
-            .set_logging(enabled, profile_id.to_string(), config)
-            .await?;
+        let recording = actor.set_logging(enabled, sink).await?;
         if let Some(record) = self.sessions.write().unwrap().get_mut(session_id) {
             record.info.recording = recording;
         }

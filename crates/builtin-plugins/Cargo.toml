@@ -1,0 +1,24 @@
+[package]
+name = "dotterm-builtin-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Builtin Dotterm plugins statically compiled into Core/GUI/CLI targets (logging, command-bar)"
+
+[dependencies]
+dotterm-plugin.workspace = true
+dotterm-protocol.workspace = true
+dotterm-paths.workspace = true
+dotterm-logging.workspace = true
+dotterm-profile.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

@@ -45,6 +45,8 @@ pub enum ErrorCode {
     PluginTimeout,
     PluginCrashed,
     PluginProtocolError,
+    /// Builtin plugin action is handled in another target process (e.g. GUI).
+    PluginTargetUnavailable,
     /// Any code this SDK build does not know yet (original string preserved).
     Other(String),
 }
@@ -86,6 +88,7 @@ impl ErrorCode {
             "plugin_timeout" => Self::PluginTimeout,
             "plugin_crashed" => Self::PluginCrashed,
             "plugin_protocol_error" => Self::PluginProtocolError,
+            "plugin_target_unavailable" => Self::PluginTargetUnavailable,
             other => Self::Other(other.to_string()),
         }
     }
@@ -126,6 +129,7 @@ impl ErrorCode {
             Self::PluginTimeout => "plugin_timeout",
             Self::PluginCrashed => "plugin_crashed",
             Self::PluginProtocolError => "plugin_protocol_error",
+            Self::PluginTargetUnavailable => "plugin_target_unavailable",
             Self::Other(code) => code,
         }
     }

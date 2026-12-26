@@ -29,6 +29,16 @@ pub struct GlobalPluginEntryUpdate {
     pub events: Option<Vec<String>>,
 }
 
+/// Builtin plugins are enabled by default; only an explicit
+/// `plugins.entries.<id>.enabled: false` disables them (grants are ignored for
+/// builtin plugins, whose permissions are fixed by their embedded manifest).
+pub fn is_builtin_enabled(config: Option<&GlobalPluginsConfig>, plugin_id: &str) -> bool {
+    config
+        .and_then(|cfg| cfg.entries.get(plugin_id))
+        .map(|entry| entry.enabled)
+        .unwrap_or(true)
+}
+
 /// Extract and strictly parse the `plugins` section from global YAML text.
 pub fn parse_plugins_yaml(content: &str) -> Result<Option<GlobalPluginsConfig>, String> {
     let value: serde_json::Value =

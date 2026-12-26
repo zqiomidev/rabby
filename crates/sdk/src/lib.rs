@@ -63,7 +63,13 @@ pub mod events;
 pub mod hooks;
 pub mod ops;
 pub mod plugin;
+pub mod plugin_runtime;
 pub mod types;
+
+/// Public multi-target plugin API (target enums, builtin Core/GUI/CLI plugin
+/// traits, contribution contracts, action routing and data-directory helpers),
+/// re-exported from `dotterm-plugin` for plugin authors and GUI/CLI targets.
+pub use dotterm_plugin as plugin_api;
 
 pub use blocking::{
     BlockingClient, BlockingCommandOps, BlockingDataPlaneSession, BlockingEvents,
@@ -85,9 +91,14 @@ pub use ops::{
     SessionWaitOptions, SnapshotSliceOptions, SystemOps,
 };
 pub use plugin::{
-    PluginActionItem, PluginActionOptions, PluginActionResult, PluginAuditEntry, PluginClient,
-    PluginContributions, PluginDiagnostic, PluginHelloResult, PluginIdentity, PluginListResult,
-    PluginOps, PluginRuntimeState, PluginStatus, PluginStatusBarItem, PluginToolbarItem,
+    PluginActionItem, PluginActionOptions, PluginActionResult, PluginAuditEntry, PluginCliCommandItem,
+    PluginClient, PluginCommandBarContribution, PluginContributions, PluginDiagnostic,
+    PluginHelloResult, PluginIdentity, PluginKind, PluginListResult, PluginOps,
+    PluginQuickCommandItem, PluginRuntimeState, PluginStatus, PluginStatusBarItem, PluginTarget,
+    PluginToolbarItem,
+};
+pub use plugin_runtime::{
+    run_stdio, serve, ActionReply, RuntimeAction, RuntimeHello,
 };
 pub use types::{
     CellStyle, CommandRunResult, ConnectionType, CoreMetrics, CursorPosition, DataPlaneInfo,

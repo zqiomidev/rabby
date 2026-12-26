@@ -52,6 +52,7 @@ dotterm-adapter-pty = { path = "crates/adapter-pty" }
 dotterm-adapter-ssh = { path = "crates/adapter-ssh" }
 dotterm-plugin = { path = "crates/plugin" }
 dotterm-mcp-server = { path = "crates/mcp-server" }
+dotterm-builtin-plugins = { path = "crates/builtin-plugins" }
 
 # 序列化与配置
 serde = { version = "1", features = ["derive"] }

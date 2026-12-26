@@ -27,5 +27,5 @@ pub use reconnect::{
 };
 pub use state::{SessionState, StateMachine, StateTransitionError};
 pub use supervisor::{
-    InputAudit, SessionError, SessionRecord, SessionSupervisor, SupervisorEvent,
+    InputAudit, SessionError, SessionLogOpener, SessionRecord, SessionSupervisor, SupervisorEvent,
 };

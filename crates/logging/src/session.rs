@@ -81,6 +81,36 @@ pub struct SessionLogSink {
     input_state: StreamState,
 }
 
+/// Object-safe session log sink contract handed to the Terminal Actor.
+///
+/// The actor only buffers output/input and calls these non-blocking methods;
+/// the concrete writer is supplied by the active session-log extension point
+/// (the builtin logging Core plugin wraps [`SessionLogSink`]).
+pub trait SessionLogTarget: Send {
+    fn log_output(&mut self, bytes: &[u8]);
+    fn log_input(&mut self, bytes: &[u8]);
+    fn flush(&self, timeout: Duration) -> bool;
+    fn shutdown(&mut self, timeout: Duration) -> bool;
+}
+
+impl SessionLogTarget for SessionLogSink {
+    fn log_output(&mut self, bytes: &[u8]) {
+        SessionLogSink::log_output(self, bytes);
+    }
+
+    fn log_input(&mut self, bytes: &[u8]) {
+        SessionLogSink::log_input(self, bytes);
+    }
+
+    fn flush(&self, timeout: Duration) -> bool {
+        SessionLogSink::flush(self, timeout)
+    }
+
+    fn shutdown(&mut self, timeout: Duration) -> bool {
+        SessionLogSink::shutdown(self, timeout)
+    }
+}
+
 impl SessionLogSink {
     /// Open the session log using the system clock and default queue capacity.
     pub fn new(

@@ -770,6 +770,32 @@ impl BlockingPluginClient {
         Self::block_on(&self.runtime, self.inner.session_read(session_id, options))
     }
 
+    pub fn session_logging(
+        &mut self,
+        session_id: impl AsRef<str>,
+    ) -> Result<SessionLoggingResult, SdkError> {
+        Self::block_on(&self.runtime, self.inner.session_logging(session_id))
+    }
+
+    pub fn set_session_logging(
+        &mut self,
+        session_id: impl AsRef<str>,
+        enabled: bool,
+    ) -> Result<SessionLoggingResult, SdkError> {
+        Self::block_on(&self.runtime, self.inner.set_session_logging(session_id, enabled))
+    }
+
+    pub fn session_logging_with(
+        &mut self,
+        session_id: impl AsRef<str>,
+        enabled: Option<bool>,
+    ) -> Result<SessionLoggingResult, SdkError> {
+        Self::block_on(
+            &self.runtime,
+            self.inner.session_logging_with(session_id, enabled),
+        )
+    }
+
     pub fn session_input(
         &mut self,
         session_id: impl AsRef<str>,

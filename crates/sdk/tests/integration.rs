@@ -856,6 +856,31 @@ async fn data_plane_attach_requires_capability_and_maps_unavailable_error() {
 }
 
 #[tokio::test]
+async fn plugin_runtime_hello_connects_client_to_host_socket() {
+    let core = spawn_fake_core(FakeConfig::default()).await;
+    let hello = dotterm_sdk::RuntimeHello {
+        plugin_id: "com.example.demo".into(),
+        manifest_digest: "digest-abc".into(),
+        api_version: "1".into(),
+        protocol_version: 1,
+        socket: Some(core.socket.clone()),
+    };
+    let mut client = hello
+        .connect_client(socket_options(&core))
+        .await
+        .unwrap();
+    assert_eq!(client.plugin_id(), "com.example.demo");
+    assert_eq!(client.source(), "plugin");
+    assert!(client.can_operate("session.logging"));
+    let logging = client.session_logging("s-1").await.unwrap();
+    assert!(!logging.recording);
+    let requests = core.request_log();
+    assert!(requests.iter().any(|r| matches!(r, Request::PluginHello { .. })));
+    assert!(requests.iter().any(|r| matches!(r, Request::SessionLogging { .. })));
+    core.shutdown();
+}
+
+#[tokio::test]
 async fn plugin_management_operations_map_results_and_errors() {
     let core = spawn_fake_core(FakeConfig::default()).await;
     let client = Client::connect(socket_options(&core)).await.unwrap();
@@ -864,6 +889,11 @@ async fn plugin_management_operations_map_results_and_errors() {
     assert_eq!(list.plugins.len(), 1);
     assert_eq!(list.plugins[0].id, "com.example.demo");
     assert_eq!(list.plugins[0].state, dotterm_sdk::PluginRuntimeState::Running);
+    assert_eq!(list.plugins[0].kind, dotterm_sdk::PluginKind::External);
+    assert_eq!(
+        list.plugins[0].targets,
+        vec![dotterm_sdk::PluginTarget::Core, dotterm_sdk::PluginTarget::Gui]
+    );
     assert_eq!(list.plugins[0].contributions.toolbar[0].action, "greet");
     assert_eq!(list.plugins[0].audit.len(), 1);
 
@@ -1006,6 +1036,16 @@ async fn plugin_client_binds_identity_and_receives_typed_hooks() {
         .await
         .unwrap();
     assert_eq!(read.text, "READY");
+
+    // Plugin-side session.logging (query + toggle) with granted operation.
+    assert!(plugin.can_operate("session.logging"));
+    let logging = plugin.session_logging(&sid).await.unwrap();
+    assert_eq!(logging.session_id.as_str(), sid);
+    assert!(!logging.recording);
+    let started = plugin.set_session_logging(&sid, true).await.unwrap();
+    assert!(started.recording);
+    let stopped = plugin.set_session_logging(&sid, false).await.unwrap();
+    assert!(!stopped.recording);
 
     let snapshot = plugin
         .session_snapshot(&sid, SessionSnapshotOptions::default().json())

@@ -8,7 +8,10 @@
 # so it never touches the default Core or other parallel agent runs.
 # Covers: CLI plugin validate (local), CLI plugin enable/disable editing user
 # global.yaml, Core plugin discovery/status/contributions, watcher-driven
-# reload starting/stopping the external plugin process, and forbidden grants.
+# reload starting/stopping the external plugin process, builtin Core/GUI/CLI
+# plugins (list/default-on/disable hot-stop/re-enable), session logging going
+# through the builtin logging plugin, the read-only `logs` CLI command and
+# forbidden grants.
 
 set -u
 
@@ -68,6 +71,26 @@ CORE_NATIVE="$(to_native "$CORE")"
 HOME_NATIVE="$(to_native "$HOME_DIR")"
 PLUGINS_NATIVE="$(to_native "$PLUGINS")"
 DATA_NATIVE="$(to_native "$DATA_DIR")"
+# Terminal Profile used by the builtin-logging session recording checks.
+PROFILES_DIR="$DATA_DIR/profiles"
+mkdir -p "$PROFILES_DIR"
+if [ "$IS_WINDOWS" = "1" ]; then
+  LOCAL_SHELL_YAML='  shell:
+    program: cmd.exe
+    args: ["/Q"]'
+else
+  LOCAL_SHELL_YAML='  shell:
+    program: /bin/sh'
+fi
+cat > "$PROFILES_DIR/builtin-e2e.yaml" <<EOF
+schema_version: 1
+id: builtin-e2e
+kind: terminal
+name: Builtin Plugin E2E
+connection:
+  type: local
+${LOCAL_SHELL_YAML}
+EOF
 # Isolate the shared data layout (profiles/logs/state/plugins) for the CLI and
 # Core processes launched by this script.
 export DOTTERM_DATA_DIR="$DATA_NATIVE"
@@ -113,6 +136,16 @@ fail() {
 expect_rc() { if [ "$CLI_RC" = "$1" ]; then pass "$2"; else fail "$2 (expected exit $1, got $CLI_RC)"; fi; }
 expect_out() { case "$CLI_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1')" ;; esac; }
 expect_out_not() { case "$CLI_OUT" in *"$1"*) fail "$2 (unexpected '$1' in output)" ;; *) pass "$2" ;; esac; }
+json_str() { printf '%s' "$CLI_OUT" | tr -d '\r' | grep -m1 "\"$1\"" | sed -E "s/.*\"$1\": *\"?([^\",]*)\"?,?.*/\1/"; }
+wait_for_log_marker() {
+  local marker="$1" dir="$2" tries=0
+  while [ "$tries" -lt 100 ]; do
+    if grep -rq "$marker" "$dir" 2>/dev/null; then return 0; fi
+    tries=$((tries + 1))
+    sleep 0.1
+  done
+  return 1
+}
 
 run_cli() {
   CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" "$@" 2>"$TMP/cli.err")"
@@ -198,5 +231,106 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [ "$disabled" = "1" ] && pass "disabled plugin stops and reports disabled state" || fail "plugin did not become disabled"
+
+# 7. Builtin plugins are listed with kind/targets/contributions.
+run_cli plugin list
+expect_out '"id": "com.dotterm.builtin.logging"' "plugin list exposes builtin logging plugin"
+expect_out '"id": "com.dotterm.builtin.command-bar"' "plugin list exposes builtin command-bar plugin"
+expect_out '"kind": "builtin"' "plugin list exposes builtin kind"
+expect_out '"data_file": "quick_commands.json"' "command-bar contribution/data contract exposed"
+expect_out '"toggle": "recording"' "logging status-bar toggle metadata exposed"
+expect_out '"slot": "right"' "status-bar slot metadata exposed"
+
+# 8. Builtin logging works by default: live recording writes real session output.
+run_cli session open builtin-e2e
+expect_rc 0 "session open with builtin logging exits 0"
+SID="$(json_str id)"
+if [ -n "$SID" ]; then pass "captured builtin-e2e session id $SID"; else fail "could not parse session id"; fi
+run_cli session logging "$SID"
+expect_rc 0 "session logging query works with builtin plugin enabled"
+expect_out '"recording": false' "session logging defaults to off"
+run_cli session logging "$SID" --on
+expect_rc 0 "session logging --on works with builtin plugin"
+expect_out '"recording": true' "session logging --on starts recording"
+BUILTIN_LOG_MARKER="BUILTIN_LOG_MARKER_7c1e"
+run_cli session input "$SID" --data "echo $BUILTIN_LOG_MARKER"
+run_cli session wait "$SID" --text "$BUILTIN_LOG_MARKER" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "logged marker rendered"
+run_cli session logging "$SID" --off
+expect_rc 0 "session logging --off works with builtin plugin"
+expect_out '"recording": false' "session logging --off stops recording"
+LOG_DIR="$DATA_DIR/logs/sessions"
+if wait_for_log_marker "$BUILTIN_LOG_MARKER" "$LOG_DIR"; then
+  pass "builtin logging plugin wrote session output to the safe log dir"
+else
+  fail "builtin logging plugin did not write output to $LOG_DIR"
+fi
+
+# 9. Disable the builtin logging plugin hot -> plugin_disabled and recovery.
+run_cli plugin disable com.dotterm.builtin.logging
+expect_rc 0 "plugin disable builtin logging exits 0"
+logged_disabled=0
+for _ in $(seq 1 100); do
+  run_cli session logging "$SID"
+  if [ "$CLI_RC" != "0" ]; then
+    case "$CLI_OUT" in
+      *'"code": "plugin_disabled"'*) logged_disabled=1; break ;;
+    esac
+  fi
+  sleep 0.1
+done
+[ "$logged_disabled" = "1" ] && pass "builtin logging hot-disable takes effect (plugin_disabled)" || fail "session logging must return plugin_disabled after builtin logging disabled"
+expect_out '"code": "plugin_disabled"' "session logging query returns plugin_disabled"
+run_cli plugin list
+expect_out '"id": "com.dotterm.builtin.logging"' "plugin list still lists disabled builtin logging"
+disabled_states="$(printf '%s' "$CLI_OUT" | tr -d '\r' | grep -c '"state": "disabled"' || true)"
+[ "$disabled_states" -ge 2 ] && pass "plugin list reports disabled state for builtin logging" || fail "plugin list did not report disabled state (count=$disabled_states)"
+run_cli session logging "$SID" --on
+[ "$CLI_RC" != "0" ] && pass "session logging --on fails while builtin logging disabled" || fail "session logging --on must fail while disabled"
+expect_out '"code": "plugin_disabled"' "session logging --on returns plugin_disabled"
+# Core stays healthy and can still open new sessions (without recording).
+run_cli session open builtin-e2e
+expect_rc 0 "session open still works while logging plugin disabled"
+SID2="$(json_str id)"
+run_cli session close "$SID2"
+expect_rc 0 "closing second session exits 0"
+# CLI builtin `logs` command follows global.yaml enablement.
+run_cli logs --dir "$(to_native "$LOG_DIR")"
+[ "$CLI_RC" != "0" ] && pass "builtin CLI logs command fails while plugin disabled" || fail "logs command must fail while disabled"
+expect_out '"code": "plugin_disabled"' "logs command returns plugin_disabled"
+
+# 10. Re-enable -> logging works again and `logs` lists metadata read-only.
+run_cli plugin enable com.dotterm.builtin.logging
+expect_rc 0 "plugin enable builtin logging exits 0"
+logged_enabled=0
+for _ in $(seq 1 100); do
+  run_cli session logging "$SID"
+  if [ "$CLI_RC" = "0" ]; then logged_enabled=1; break; fi
+  sleep 0.1
+done
+[ "$logged_enabled" = "1" ] && pass "builtin logging recovers after re-enable" || fail "builtin logging did not recover"
+expect_rc 0 "session logging query works after re-enable"
+expect_out '"recording": false' "re-enabled logging starts from off state"
+run_cli session logging "$SID" --on
+expect_rc 0 "session logging --on works after re-enable"
+expect_out '"recording": true' "session logging --on resumes recording"
+BUILTIN_LOG_MARKER2="BUILTIN_LOG_MARKER2_9b3d"
+run_cli session input "$SID" --data "echo $BUILTIN_LOG_MARKER2"
+run_cli session wait "$SID" --text "$BUILTIN_LOG_MARKER2" --timeout-ms 15000 --interval-ms 150
+expect_rc 0 "logged marker 2 rendered"
+run_cli session logging "$SID" --off
+expect_rc 0 "session logging --off after re-enable exits 0"
+if wait_for_log_marker "$BUILTIN_LOG_MARKER2" "$LOG_DIR"; then
+  pass "logging resumed writing after re-enable"
+else
+  fail "logging did not resume writing to $LOG_DIR"
+fi
+run_cli logs --dir "$(to_native "$LOG_DIR")"
+expect_rc 0 "builtin CLI logs command exits 0 when enabled"
+expect_out '"result": "logs"' "logs command returns structured result"
+expect_out '"files": [' "logs command lists log file metadata"
+expect_out_not "$BUILTIN_LOG_MARKER" "logs command never returns log file contents"
+run_cli session close "$SID"
+expect_rc 0 "closing builtin-e2e session exits 0"
 
 echo "plugin e2e: $CHECKS checks passed"

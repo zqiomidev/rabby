@@ -139,7 +139,50 @@ impl From<dotterm_protocol::PluginActionItem> for PluginActionItem {
     }
 }
 
+/// Plugin build kind (`external` default, or `builtin` statically compiled
+/// into a target binary).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum PluginKind {
+    #[default]
+    External,
+    Builtin,
+}
+
+impl From<dotterm_protocol::PluginKind> for PluginKind {
+    fn from(value: dotterm_protocol::PluginKind) -> Self {
+        match value {
+            dotterm_protocol::PluginKind::External => Self::External,
+            dotterm_protocol::PluginKind::Builtin => Self::Builtin,
+        }
+    }
+}
+
+/// Plugin target registry (`core` / `gui` / `cli`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum PluginTarget {
+    Core,
+    Gui,
+    Cli,
+}
+
+impl From<dotterm_protocol::PluginTarget> for PluginTarget {
+    fn from(value: dotterm_protocol::PluginTarget) -> Self {
+        match value {
+            dotterm_protocol::PluginTarget::Core => Self::Core,
+            dotterm_protocol::PluginTarget::Gui => Self::Gui,
+            dotterm_protocol::PluginTarget::Cli => Self::Cli,
+        }
+    }
+}
+
 /// Declarative status-bar contribution.
+///
+/// Additive `slot`/`order`/`kind`/`toggle` fields support target-aware status
+/// segments; older payloads default to `slot: "right"`, `order: 0`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -148,6 +191,18 @@ pub struct PluginStatusBarItem {
     pub text: Option<String>,
     pub icon: Option<String>,
     pub action: Option<String>,
+    #[serde(default = "default_status_bar_slot_sdk")]
+    pub slot: String,
+    #[serde(default)]
+    pub order: i32,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub toggle: Option<String>,
+}
+
+fn default_status_bar_slot_sdk() -> String {
+    dotterm_protocol::STATUS_BAR_SLOT_RIGHT.to_string()
 }
 
 impl From<dotterm_protocol::PluginStatusBarItem> for PluginStatusBarItem {
@@ -157,6 +212,74 @@ impl From<dotterm_protocol::PluginStatusBarItem> for PluginStatusBarItem {
             text: value.text,
             icon: value.icon,
             action: value.action,
+            slot: value.slot,
+            order: value.order,
+            kind: value.kind,
+            toggle: value.toggle,
+        }
+    }
+}
+
+/// One quick command contributed by a plugin command bar.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct PluginQuickCommandItem {
+    pub id: String,
+    pub name: Option<String>,
+    pub command: String,
+    pub description: Option<String>,
+}
+
+impl From<dotterm_protocol::PluginQuickCommandItem> for PluginQuickCommandItem {
+    fn from(value: dotterm_protocol::PluginQuickCommandItem) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            command: value.command,
+            description: value.description,
+        }
+    }
+}
+
+/// Declarative command-bar contribution (pure data).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct PluginCommandBarContribution {
+    pub id: String,
+    pub placeholder: Option<String>,
+    pub show_input: bool,
+    pub quick_commands: Vec<PluginQuickCommandItem>,
+    pub data_file: Option<String>,
+}
+
+impl From<dotterm_protocol::PluginCommandBarContribution> for PluginCommandBarContribution {
+    fn from(value: dotterm_protocol::PluginCommandBarContribution) -> Self {
+        Self {
+            id: value.id,
+            placeholder: value.placeholder,
+            show_input: value.show_input,
+            quick_commands: value.quick_commands.into_iter().map(Into::into).collect(),
+            data_file: value.data_file,
+        }
+    }
+}
+
+/// Declarative CLI command metadata.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct PluginCliCommandItem {
+    pub id: String,
+    pub about: Option<String>,
+}
+
+impl From<dotterm_protocol::PluginCliCommandItem> for PluginCliCommandItem {
+    fn from(value: dotterm_protocol::PluginCliCommandItem) -> Self {
+        Self {
+            id: value.id,
+            about: value.about,
         }
     }
 }
@@ -173,6 +296,10 @@ pub struct PluginContributions {
     pub profiles: Vec<String>,
     pub themes: Vec<String>,
     pub icons: Vec<String>,
+    #[serde(default)]
+    pub command_bar: Option<PluginCommandBarContribution>,
+    #[serde(default)]
+    pub cli_commands: Vec<PluginCliCommandItem>,
 }
 
 impl From<dotterm_protocol::PluginContributions> for PluginContributions {
@@ -185,6 +312,8 @@ impl From<dotterm_protocol::PluginContributions> for PluginContributions {
             profiles: value.profiles,
             themes: value.themes,
             icons: value.icons,
+            command_bar: value.command_bar.map(Into::into),
+            cli_commands: value.cli_commands.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -223,6 +352,10 @@ pub struct PluginStatus {
     pub version: String,
     pub description: Option<String>,
     pub manifest_digest: String,
+    #[serde(default)]
+    pub kind: PluginKind,
+    #[serde(default)]
+    pub targets: Vec<PluginTarget>,
     pub enabled: bool,
     pub valid: bool,
     pub state: PluginRuntimeState,
@@ -247,6 +380,8 @@ impl From<dotterm_protocol::PluginStatus> for PluginStatus {
             version: value.version,
             description: value.description,
             manifest_digest: value.manifest_digest,
+            kind: value.kind.into(),
+            targets: value.targets.into_iter().map(Into::into).collect(),
             enabled: value.enabled,
             valid: value.valid,
             state: value.state.into(),
@@ -292,6 +427,9 @@ pub struct PluginActionResult {
     pub ok: bool,
     pub message: Option<String>,
     pub elapsed_ms: u64,
+    /// Optional structured action result data (additive; e.g. `{"recording": true}`).
+    #[serde(default)]
+    pub data: Option<serde_json::Value>,
 }
 
 impl From<dotterm_protocol::PluginActionResult> for PluginActionResult {
@@ -303,6 +441,7 @@ impl From<dotterm_protocol::PluginActionResult> for PluginActionResult {
             ok: value.ok,
             message: value.message,
             elapsed_ms: value.elapsed_ms,
+            data: value.data,
         }
     }
 }
@@ -716,6 +855,61 @@ impl PluginClient {
             .await
             .map_err(SdkError::from)?;
         Ok(result.into())
+    }
+
+    /// `session.logging` query on the plugin connection: whether `session_id`
+    /// currently has a live session-log sink.
+    pub async fn session_logging(
+        &mut self,
+        session_id: impl AsRef<str>,
+    ) -> Result<crate::types::SessionLoggingResult, SdkError> {
+        self.session_logging_with(session_id, None).await
+    }
+
+    /// `session.logging` toggle on the plugin connection (`enabled = true/false`).
+    pub async fn set_session_logging(
+        &mut self,
+        session_id: impl AsRef<str>,
+        enabled: bool,
+    ) -> Result<crate::types::SessionLoggingResult, SdkError> {
+        self.session_logging_with(session_id, Some(enabled)).await
+    }
+
+    /// `session.logging` with explicit query (`None`) or toggle (`Some`).
+    /// Requires the plugin operation `session.logging` (Core enforces manifest
+    /// declaration + user grant on every request) and the `session.logging`
+    /// capability advertised by `system.hello`.
+    pub async fn session_logging_with(
+        &mut self,
+        session_id: impl AsRef<str>,
+        enabled: Option<bool>,
+    ) -> Result<crate::types::SessionLoggingResult, SdkError> {
+        self.require_capability("session.logging")?;
+        let session_id = session_id.as_ref().trim();
+        if session_id.is_empty() {
+            return Err(SdkError::invalid_argument("session_id must not be empty"));
+        }
+        match self
+            .conn
+            .call(dotterm_protocol::Request::SessionLogging {
+                session_id: session_id.to_string(),
+                enabled,
+            })
+            .await
+            .map_err(SdkError::from)?
+        {
+            dotterm_protocol::Response::SessionLogging {
+                session_id,
+                recording,
+            } => Ok(crate::types::SessionLoggingResult {
+                session_id: crate::types::SessionId::new(session_id),
+                recording,
+            }),
+            _ => Err(SdkError::new(
+                ErrorCode::UnexpectedResponse,
+                "unexpected response to session.logging".to_string(),
+            )),
+        }
     }
 
     /// `session.input` on the plugin connection (Core forces

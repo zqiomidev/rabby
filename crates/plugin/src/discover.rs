@@ -265,7 +265,21 @@ fn load_plugin_root(root: &Path, opts: &DiscoveryOptions) -> DiscoveredPlugin {
     };
     report = parse_manifest(&content);
     if let Some(manifest) = &report.manifest {
-        validate_assets(root, manifest, opts, &mut report.diagnostics);
+        if manifest.kind == dotterm_protocol::PluginKind::Builtin {
+            // Builtin plugins are statically compiled into target binaries and
+            // embedded/registered in code; a directory on disk can never claim
+            // builtin status.
+            report.diagnostics.push(error_diag(
+                "plugin.discovery.builtin_not_allowed",
+                format!(
+                    "plugin '{}' declares kind: builtin on disk; builtin plugins are compiled into the product and cannot be loaded from plugin directories",
+                    manifest.id
+                ),
+                "/kind",
+            ));
+        } else {
+            validate_assets(root, manifest, opts, &mut report.diagnostics);
+        }
     }
     let id = report
         .manifest

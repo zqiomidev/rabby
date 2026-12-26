@@ -87,8 +87,20 @@ enum Commands {
         #[command(subcommand)]
         command: PluginCommands,
     },
+    /// List session log files (read-only, provided by the builtin logging plugin)
+    Logs(LogsArgs),
     /// Launch the Dotterm GUI (dotterm-gui) without changing the current directory
     Gui,
+}
+
+#[derive(Debug, Args)]
+struct LogsArgs {
+    /// Session log directory (defaults to the standard sessions log directory)
+    #[arg(long, value_name = "DIR")]
+    dir: Option<PathBuf>,
+    /// Maximum number of log files to list (clamped to 500)
+    #[arg(long, default_value_t = 100)]
+    limit: usize,
 }
 
 #[derive(Debug, Subcommand)]
@@ -441,6 +453,12 @@ fn run(cli: Cli) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
+        // Builtin CLI-target plugin commands (e.g. `logs` from the logging plugin)
+        // run locally in the CLI process and honor global.yaml enablement.
+        Commands::Logs(args) => match run_builtin_cli_command("logs", logs_args_to_tokens(&args)) {
+            Ok(()) => 0,
+            Err(error) => fail(&error),
+        },
         other => match run_core_command(&socket, other, background) {
             Ok(()) => 0,
             Err(error) => fail(&error),
@@ -618,6 +636,9 @@ fn execute(
         Commands::Attach(args) => run_attach(client, socket, args, background),
         Commands::Mcp(_) => unreachable!("mcp is handled before connecting to Core"),
         Commands::Gui => unreachable!("gui is handled before connecting to Core"),
+        Commands::Logs(_) => {
+            unreachable!("builtin CLI plugin commands are handled before connecting to Core")
+        }
         Commands::Secret { .. } => unreachable!("secret is handled before connecting to Core"),
         Commands::Plugin { command } => match command {
             PluginCommands::List => {
@@ -631,6 +652,76 @@ fn execute(
             }
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// builtin CLI-target plugin registry (statically compiled; config-gated)
+// ---------------------------------------------------------------------------
+
+fn logs_args_to_tokens(args: &LogsArgs) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(dir) = &args.dir {
+        out.push("--dir".to_string());
+        out.push(dir.to_string_lossy().into_owned());
+    }
+    out.push("--limit".to_string());
+    out.push(args.limit.to_string());
+    out
+}
+
+fn load_user_plugins_config() -> Option<dotterm_profile::GlobalPluginsConfig> {
+    let path = user_global_profile_path().ok()?;
+    let content = read_global_profile_text(&path).ok()?;
+    dotterm_plugin::parse_plugins_yaml(&content).ok().flatten()
+}
+
+/// Register builtin CLI-target plugins at startup and apply their
+/// `global.yaml plugins.entries.<id>.enabled` state (default enabled).
+fn builtin_cli_plugin_registry() -> dotterm_plugin::CliPluginRegistry {
+    let mut registry = dotterm_plugin::CliPluginRegistry::new();
+    for plugin in dotterm_builtin_plugins::builtin_cli_plugins() {
+        if let Err(e) = registry.register(plugin) {
+            eprintln!("warning: failed to register builtin CLI plugin: {}", e.message);
+        }
+    }
+    let config = load_user_plugins_config();
+    for spec in dotterm_builtin_plugins::builtin_plugins() {
+        if spec
+            .manifest
+            .targets
+            .contains(&dotterm_protocol::PluginTarget::Cli)
+        {
+            registry.set_enabled(
+                spec.id(),
+                dotterm_builtin_plugins::builtin_plugin_enabled(config.as_ref(), spec.id()),
+            );
+        }
+    }
+    registry
+}
+
+fn run_builtin_cli_command(command: &str, args: Vec<String>) -> Result<(), ClientError> {
+    // Local commands must not miss data migrated from the legacy `~/.config/dotterm`.
+    let _ = dotterm_paths::migrate_legacy_data();
+    let registry = builtin_cli_plugin_registry();
+    let Some(plugin) = registry.plugin_for_command(command) else {
+        if let Some(manifest) = registry.manifest_for_command(command) {
+            return Err(ClientError::new(
+                "plugin_disabled",
+                format!(
+                    "plugin '{}' is disabled (enable it in global.yaml plugins.entries)",
+                    manifest.id
+                ),
+            ));
+        }
+        return Err(ClientError::invalid_argument(format!(
+            "unknown builtin CLI command '{command}'"
+        )));
+    };
+    let output = plugin
+        .run(command, &args)
+        .map_err(|e| ClientError::new(e.code, e.message))?;
+    print_json(&json!({"result": output.result, "data": output.data}))
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +774,8 @@ fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
             "id": discovered.id,
             "name": discovered.name,
             "version": discovered.version,
+            "kind": report.manifest.as_ref().map(|m| m.kind),
+            "targets": report.manifest.as_ref().map(|m| m.targets.clone()),
             "valid": discovered.is_valid(),
             "digest": report.digest,
             "error_count": report.error_count(),
@@ -1860,6 +1953,7 @@ mod tests {
         let help = cmd.render_help().to_string();
         for needle in [
             "profile", "session", "command", "core", "mcp", "secret", "input", "attach", "plugin",
+            "logs",
         ] {
             assert!(help.contains(needle), "help missing {needle}: {help}");
         }
@@ -2451,6 +2545,58 @@ mod tests {
                 style: 1,
             }],
         };
+    }
+
+    #[test]
+    fn logs_command_parses_and_maps_to_builtin_plugin_tokens() {
+        let cli = Cli::try_parse_from(["dotterm", "logs"]).unwrap();
+        match cli.command {
+            Commands::Logs(args) => {
+                let tokens = logs_args_to_tokens(&args);
+                assert_eq!(tokens, vec!["--limit".to_string(), "100".to_string()]);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["dotterm", "logs", "--dir", "logs/sessions", "--limit", "5"])
+            .unwrap();
+        match cli.command {
+            Commands::Logs(args) => {
+                assert_eq!(args.dir.as_deref(), Some(Path::new("logs/sessions")));
+                assert_eq!(args.limit, 5);
+                let tokens = logs_args_to_tokens(&args);
+                assert_eq!(
+                    tokens,
+                    vec![
+                        "--dir".to_string(),
+                        "logs/sessions".to_string(),
+                        "--limit".to_string(),
+                        "5".to_string()
+                    ]
+                );
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn builtin_cli_registry_registers_embedded_plugins() {
+        // Startup registration path for CLI-target builtin plugins (cwd/global
+        // config not required for pure registry inspection).
+        let registry = {
+            let mut registry = dotterm_plugin::CliPluginRegistry::new();
+            for plugin in dotterm_builtin_plugins::builtin_cli_plugins() {
+                registry.register(plugin).unwrap();
+            }
+            registry
+        };
+        assert!(registry
+            .plugin_for_command("logs")
+            .map(|p| p.manifest().id == dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
+            .unwrap_or(false));
+        assert!(registry.command_names().contains(&"logs".to_string()));
+        let manifest = registry.manifest_for_command("logs").unwrap();
+        assert!(manifest.targets.contains(&dotterm_protocol::PluginTarget::Cli));
+        assert_eq!(manifest.kind, dotterm_protocol::PluginKind::Builtin);
     }
 
     #[test]

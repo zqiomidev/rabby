@@ -48,8 +48,27 @@ pub const PLUGIN_OPERATIONS: &[&str] = &[
     "session.snapshot",
     "session.read",
     "session.input",
+    "session.logging",
     "hooks.subscribe",
 ];
+
+/// Plugin build kinds (docs/15 §6): builtin plugins are statically compiled
+/// into a Dotterm target binary; external plugins run as isolated processes
+/// managed by the Core Plugin Host.
+pub const PLUGIN_KIND_BUILTIN: &str = "builtin";
+pub const PLUGIN_KIND_EXTERNAL: &str = "external";
+
+/// Plugin target registries (`core` / `gui` / `cli`).
+pub const PLUGIN_TARGET_CORE: &str = "core";
+pub const PLUGIN_TARGET_GUI: &str = "gui";
+pub const PLUGIN_TARGET_CLI: &str = "cli";
+
+/// Curated status-bar placement values for plugin contributions.
+pub const STATUS_BAR_SLOT_LEFT: &str = "left";
+pub const STATUS_BAR_SLOT_RIGHT: &str = "right";
+pub const STATUS_BAR_KIND_STATUS: &str = "status";
+pub const STATUS_BAR_KIND_TOGGLE: &str = "toggle";
+pub const STATUS_BAR_KIND_BUTTON: &str = "button";
 
 /// Curated v1 hook event names (docs/15 §7.1). High-frequency events
 /// (`terminal.output`, `session.input`) require explicit manifest declaration
@@ -93,6 +112,53 @@ pub fn is_known_plugin_operation(name: &str) -> bool {
 
 pub fn is_known_plugin_event(name: &str) -> bool {
     PLUGIN_EVENTS.contains(&name.trim())
+}
+
+/// Plugin build kind (`builtin` or `external`). Older manifests/statuses
+/// without `kind` default to `external`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PluginKind {
+    #[default]
+    External,
+    Builtin,
+}
+
+impl PluginKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::External => PLUGIN_KIND_EXTERNAL,
+            Self::Builtin => PLUGIN_KIND_BUILTIN,
+        }
+    }
+}
+
+/// Plugin target registry (`core` / `gui` / `cli`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PluginTarget {
+    Core,
+    Gui,
+    Cli,
+}
+
+impl PluginTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Core => PLUGIN_TARGET_CORE,
+            Self::Gui => PLUGIN_TARGET_GUI,
+            Self::Cli => PLUGIN_TARGET_CLI,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            PLUGIN_TARGET_CORE => Some(Self::Core),
+            PLUGIN_TARGET_GUI => Some(Self::Gui),
+            PLUGIN_TARGET_CLI => Some(Self::Cli),
+            _ => None,
+        }
+    }
 }
 
 /// Safe plugin id / namespace identifier: 1–128 chars of `[a-z0-9._-]`,
@@ -552,7 +618,15 @@ pub struct PluginActionItem {
     pub description: Option<String>,
 }
 
+fn default_status_bar_slot() -> String {
+    STATUS_BAR_SLOT_RIGHT.to_string()
+}
+
 /// Declarative status-bar item (text/icon + optional action trigger).
+///
+/// Target-aware additive fields (`slot`, `order`, `kind`, `toggle`) let GUI
+/// render builtin/plugin status segments beyond the legacy toolbar "more"
+/// entry. Older payloads without them default to `slot: "right"`, `order: 0`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginStatusBarItem {
     pub id: String,
@@ -562,6 +636,61 @@ pub struct PluginStatusBarItem {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// `left` or `right` (default `right`).
+    #[serde(default = "default_status_bar_slot")]
+    pub slot: String,
+    /// Ascending render order inside the slot (default `0`; ties break by id).
+    #[serde(default)]
+    pub order: i32,
+    /// Optional semantic kind: `status`, `toggle` or `button`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// For `kind: toggle`: action-result `data` key carrying the toggled bool
+    /// state (e.g. `recording` / `visible`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toggle: Option<String>,
+}
+
+/// One quick command contributed by a plugin command bar / manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginQuickCommandItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Declarative command-bar contribution (pure data; GUI renders it and routes
+/// in-process actions to its registered GUI plugin handler).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginCommandBarContribution {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// Whether the command input area is shown by default.
+    #[serde(default = "default_true")]
+    pub show_input: bool,
+    /// Default quick commands (used when the plugin has no user data yet).
+    #[serde(default)]
+    pub quick_commands: Vec<PluginQuickCommandItem>,
+    /// Optional data file name inside the plugin data directory
+    /// (`dotterm_paths::plugin_data_dir(plugin_id)`), e.g. `quick_commands.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_file: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Declarative CLI command metadata exposed via `plugin.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginCliCommandItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 /// Declarative data contributions exposed to clients (no UI code execution).
@@ -581,6 +710,12 @@ pub struct PluginContributions {
     pub themes: Vec<String>,
     #[serde(default)]
     pub icons: Vec<String>,
+    /// Command-bar contribution (`contributes.command_bar` / `gui.command_bar`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_bar: Option<PluginCommandBarContribution>,
+    /// CLI command metadata (`contributes.cli_commands`).
+    #[serde(default)]
+    pub cli_commands: Vec<PluginCliCommandItem>,
 }
 
 /// Plugin lifecycle state shown by `plugin.list` / `plugin.status`.
@@ -619,6 +754,12 @@ pub struct PluginStatus {
     pub description: Option<String>,
     #[serde(default)]
     pub manifest_digest: String,
+    /// `external` (default for old payloads) or `builtin`.
+    #[serde(default)]
+    pub kind: PluginKind,
+    /// Target registries that host this plugin (`core`/`gui`/`cli`).
+    #[serde(default)]
+    pub targets: Vec<PluginTarget>,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
@@ -661,6 +802,10 @@ pub struct PluginActionResult {
     pub message: Option<String>,
     #[serde(default)]
     pub elapsed_ms: u64,
+    /// Optional structured action result data (e.g. `{"recording": true}` or
+    /// `{"visible": false}`). Additive; older Core/plugins omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 /// Result of the bounded read-only `session.read` request (docs/15 §6.4).
@@ -1695,6 +1840,8 @@ mod tests {
             version: "1.2.0".into(),
             description: Some("demo".into()),
             manifest_digest: "digest".into(),
+            kind: PluginKind::Builtin,
+            targets: vec![PluginTarget::Core, PluginTarget::Gui],
             enabled: true,
             valid: true,
             state: PluginRuntimeState::Running,
@@ -1755,7 +1902,45 @@ mod tests {
         assert_eq!(parsed.state, PluginRuntimeState::Disabled);
         assert!(parsed.diagnostics.is_empty());
         assert!(parsed.contributions.toolbar.is_empty());
+        assert!(parsed.contributions.command_bar.is_none());
+        assert!(parsed.contributions.cli_commands.is_empty());
         assert!(parsed.audit.is_empty());
+        assert_eq!(parsed.kind, PluginKind::External);
+        assert!(parsed.targets.is_empty());
+
+        // New additive contribution fields round-trip; legacy status_bar items
+        // default slot/order/kind/toggle.
+        let extended: Response = serde_json::from_str(
+            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"builtin","targets":["core","gui","cli"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"quick_commands.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
+        )
+        .unwrap();
+        match extended {
+            Response::PluginList { plugins } => {
+                let p = &plugins[0];
+                assert_eq!(p.kind, PluginKind::Builtin);
+                assert_eq!(
+                    p.targets,
+                    vec![PluginTarget::Core, PluginTarget::Gui, PluginTarget::Cli]
+                );
+                assert_eq!(p.contributions.status_bar[0].slot, "right");
+                assert_eq!(p.contributions.status_bar[0].order, 40);
+                assert_eq!(p.contributions.status_bar[0].kind.as_deref(), Some("toggle"));
+                assert_eq!(p.contributions.status_bar[0].toggle.as_deref(), Some("recording"));
+                let cb = p.contributions.command_bar.as_ref().unwrap();
+                assert!(cb.show_input);
+                assert_eq!(cb.data_file.as_deref(), Some("quick_commands.json"));
+                assert_eq!(cb.quick_commands[0].command, "clear");
+                assert_eq!(p.contributions.cli_commands[0].id, "logs");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let legacy_bar: PluginStatusBarItem = serde_json::from_str(
+            r#"{"id":"legacy","text":"Hi","icon":"terminal","action":"greet"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_bar.slot, "right");
+        assert_eq!(legacy_bar.order, 0);
+        assert!(legacy_bar.kind.is_none() && legacy_bar.toggle.is_none());
 
         let action = Response::PluginAction(PluginActionResult {
             plugin_id: "com.example.notifier".into(),
@@ -1764,10 +1949,17 @@ mod tests {
             ok: true,
             message: Some("done".into()),
             elapsed_ms: 12,
+            data: Some(serde_json::json!({"recording": true})),
         });
         let json = serde_json::to_string(&action).unwrap();
         assert!(json.contains(r#""result":"pluginAction""#), "{json}");
+        assert!(json.contains(r#""data":{"recording":true}"#), "{json}");
         let _: Response = serde_json::from_str(&json).unwrap();
+        let legacy_action: PluginActionResult = serde_json::from_str(
+            r#"{"plugin_id":"p","action_id":"a","request_id":"r","ok":true,"elapsed_ms":1}"#,
+        )
+        .unwrap();
+        assert!(legacy_action.data.is_none());
 
         let read = Response::SessionRead(SessionReadResult {
             session_id: "s1".into(),

@@ -11,8 +11,9 @@ use std::time::Duration;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use dotterm_plugin::PluginHostOptions;
 use dotterm_protocol::{
-    ClientSource, ConnectionType, Event, HookEvent, LineDelta, GlyphRun, Message,
-    PluginRuntimeState, Request, Response, SessionInfo, SessionState, Target, TerminalDelta,
+    ClientSource, ConnectionType, Event, HookEvent, LineDelta, GlyphRun, Message, PluginKind,
+    PluginRuntimeState, PluginTarget, Request, Response, SessionInfo, SessionState, Target,
+    TerminalDelta,
 };
 
 use super::*;
@@ -41,6 +42,8 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
   if ($m.type -eq 'action') {
     if ($m.action_id -eq 'echo') {
       [Console]::Out.WriteLine('{"type":"action_result","request_id":"' + $m.request_id + '","ok":true,"message":"echo:' + $m.session_id + '"}')
+    } elseif ($m.action_id -eq 'data') {
+      [Console]::Out.WriteLine('{"type":"action_result","request_id":"' + $m.request_id + '","ok":true,"data":{"visible":false,"count":2}}')
     } elseif ($m.action_id -eq 'crash') {
       exit 7
     } elseif ($m.action_id -eq 'sleep') {
@@ -59,6 +62,7 @@ while IFS= read -r line; do
   rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
   case "$line" in
     *'"action_id":"echo"'*) printf '{"type":"action_result","request_id":"%s","ok":true,"message":"echo-done"}\n' "$rid";;
+    *'"action_id":"data"'*) printf '{"type":"action_result","request_id":"%s","ok":true,"data":{"visible":false,"count":2}}\n' "$rid";;
     *'"action_id":"crash"'*) exit 7;;
     *'"action_id":"sleep"'*) sleep 30;;
   esac
@@ -395,8 +399,35 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
     };
     let main = plugins.iter().find(|p| p.id == "com.example.main").unwrap();
     assert!(main.valid && main.enabled);
+    // Legacy external manifest without kind/targets stays compatible and
+    // defaults to kind=external, targets=[core, gui].
+    assert_eq!(main.kind, PluginKind::External);
+    assert_eq!(main.targets, vec![PluginTarget::Core, PluginTarget::Gui]);
     assert_eq!(main.effective_operations.len(), 4);
     assert_eq!(main.contributions.toolbar[0].action, "echo");
+    // Builtin plugins are listed with kind/targets/contributions even though
+    // they are statically compiled (command-bar targets GUI only).
+    let builtin_logging = plugins
+        .iter()
+        .find(|p| p.id == dotterm_builtin_plugins::LOGGING_PLUGIN_ID)
+        .expect("builtin logging listed");
+    assert_eq!(builtin_logging.kind, PluginKind::Builtin);
+    assert_eq!(
+        builtin_logging.targets,
+        vec![PluginTarget::Core, PluginTarget::Gui, PluginTarget::Cli]
+    );
+    assert!(builtin_logging.enabled && builtin_logging.valid);
+    assert_eq!(builtin_logging.state, PluginRuntimeState::Running);
+    assert_eq!(builtin_logging.declared_operations, vec!["session.logging"]);
+    assert_eq!(builtin_logging.effective_operations, vec!["session.logging"]);
+    assert_eq!(builtin_logging.contributions.status_bar[0].slot, "right");
+    let builtin_bar = plugins
+        .iter()
+        .find(|p| p.id == dotterm_builtin_plugins::COMMAND_BAR_PLUGIN_ID)
+        .expect("builtin command-bar listed");
+    assert_eq!(builtin_bar.kind, PluginKind::Builtin);
+    assert_eq!(builtin_bar.targets, vec![PluginTarget::Gui]);
+    assert!(builtin_bar.contributions.command_bar.is_some());
     let limited = plugins.iter().find(|p| p.id == "com.example.limited").unwrap();
     assert_eq!(limited.effective_operations, vec!["session.list"]);
     assert_eq!(limited.effective_events.len(), 0);
@@ -565,7 +596,7 @@ async fn plugin_actions_are_bounded_isolated_and_audited() {
         700,
         &["session.list"],
         &[],
-        &["echo", "crash", "sleep"],
+        &["echo", "data", "crash", "sleep"],
     );
     let global = global_with_plugins(&[("com.example.act", true, &["session.list"], &[])]);
     let (_profiles, state) = core_with_plugins(
@@ -593,6 +624,28 @@ async fn plugin_actions_are_bounded_isolated_and_audited() {
             assert!(r.ok, "action failed: {r:?}");
             assert!(r.message.unwrap().contains("s-1"));
             assert!(!r.request_id.is_empty());
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+
+    // Additive structured action result data passes through.
+    let data_resp = call(
+        &state,
+        Request::PluginAction {
+            plugin_id: "com.example.act".into(),
+            action_id: "data".into(),
+            session_id: None,
+            args: Default::default(),
+        },
+    )
+    .await;
+    match data_resp {
+        Response::PluginAction(r) => {
+            assert!(r.ok, "data action failed: {r:?}");
+            assert_eq!(
+                r.data,
+                Some(serde_json::json!({"visible": false, "count": 2}))
+            );
         }
         other => panic!("unexpected: {other:?}"),
     }
@@ -994,6 +1047,135 @@ async fn plugin_session_read_is_bounded_filtered_and_permission_checked() {
     assert!(!audit_json.contains("OBSERVED"));
     assert!(!audit_json.contains("PLUGIN_READ_MARKER"));
 
+    state.supervisor.close_all().await;
+}
+
+#[tokio::test]
+async fn external_plugin_session_logging_is_permission_gated_and_audited() {
+    let plugin_dir = tempfile::tempdir().unwrap();
+    write_plugin(
+        plugin_dir.path(),
+        "com.example.logger",
+        3_000,
+        &["session.logging", "session.list"],
+        &[],
+        &[],
+    );
+    write_plugin(
+        plugin_dir.path(),
+        "com.example.nolog",
+        3_000,
+        &["session.list"],
+        &[],
+        &[],
+    );
+    let logs = tempfile::tempdir().unwrap();
+    let log_dir = logs.path().display().to_string().replace('\\', "/");
+    let global = format!(
+        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.example.logger:\n      enabled: true\n      operations: [session.logging, session.list]\n      events: []\n    com.example.nolog:\n      enabled: true\n      operations: [session.list]\n      events: []\n"
+    );
+    #[cfg(windows)]
+    let local = "schema_version: 1\nid: local-plugin-log\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n    args: [\"/Q\"]\n";
+    #[cfg(not(windows))]
+    let local = "schema_version: 1\nid: local-plugin-log\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: /bin/sh\n";
+    let (_profiles, state) = core_with_plugins(
+        &[("global.yaml", global.as_str()), ("local-plugin-log.yaml", local)],
+        vec![plugin_dir.path().to_path_buf()],
+        fast_plugin_options(),
+        false,
+    )
+    .await;
+    let session = match call(
+        &state,
+        Request::SessionOpen {
+            profile_id: "local-plugin-log".into(),
+            background: true,
+        },
+    )
+    .await
+    {
+        Response::Session(info) => info,
+        other => panic!("open failed: {other:?}"),
+    };
+    let (mut logger, _outbox, resp) = hello_plugin_conn(&state, "com.example.logger", None).await;
+    match resp {
+        Response::PluginHello { granted_operations, .. } => {
+            assert!(granted_operations.contains(&"session.logging".to_string()));
+        }
+        other => panic!("unexpected hello: {other:?}"),
+    }
+    // Query -> toggle on -> toggle off through the plugin connection.
+    match call_conn(
+        &state,
+        &mut logger,
+        Request::SessionLogging {
+            session_id: session.id.clone(),
+            enabled: None,
+        },
+    )
+    .await
+    {
+        Response::SessionLogging { recording: false, .. } => {}
+        other => panic!("unexpected plugin logging query: {other:?}"),
+    }
+    match call_conn(
+        &state,
+        &mut logger,
+        Request::SessionLogging {
+            session_id: session.id.clone(),
+            enabled: Some(true),
+        },
+    )
+    .await
+    {
+        Response::SessionLogging { recording: true, .. } => {}
+        other => panic!("unexpected plugin logging enable: {other:?}"),
+    }
+    assert!(state.supervisor.get_info(&session.id).unwrap().recording);
+    match call_conn(
+        &state,
+        &mut logger,
+        Request::SessionLogging {
+            session_id: session.id.clone(),
+            enabled: Some(false),
+        },
+    )
+    .await
+    {
+        Response::SessionLogging { recording: false, .. } => {}
+        other => panic!("unexpected plugin logging disable: {other:?}"),
+    }
+    // Plugin without the declared/granted operation is denied.
+    let (mut nolog, _outbox2, resp) = hello_plugin_conn(&state, "com.example.nolog", None).await;
+    assert!(matches!(resp, Response::PluginHello { .. }), "{resp:?}");
+    let (code, _) = expect_error(
+        call_conn(
+            &state,
+            &mut nolog,
+            Request::SessionLogging {
+                session_id: session.id.clone(),
+                enabled: None,
+            },
+        )
+        .await,
+    );
+    assert_eq!(code, "permission_denied");
+    // Audit records the operation without payloads.
+    let status = match call(
+        &state,
+        Request::PluginStatus {
+            plugin_id: "com.example.logger".into(),
+        },
+    )
+    .await
+    {
+        Response::PluginStatus(s) => s,
+        other => panic!("unexpected: {other:?}"),
+    };
+    assert!(status
+        .audit
+        .iter()
+        .any(|a| a.operation == "session.logging" && a.outcome == "ok"));
     state.supervisor.close_all().await;
 }
 

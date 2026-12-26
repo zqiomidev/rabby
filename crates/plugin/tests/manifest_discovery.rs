@@ -375,3 +375,210 @@ fn checked_in_example_plugin_is_valid() {
     assert_eq!(manifest.contributes.profiles, vec!["templates/hello-terminal.yaml"]);
     assert!(manifest.permissions.operations.contains(&"hooks.subscribe".to_string()));
 }
+
+#[test]
+fn legacy_external_defaults_and_builtin_manifest_validation() {
+    // Legacy external manifest: kind defaults to external, targets to [core, gui].
+    let report = parse_manifest(&valid_manifest("com.example.legacy"));
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    let m = report.manifest.unwrap();
+    assert_eq!(m.kind, dotterm_protocol::PluginKind::External);
+    assert_eq!(
+        m.targets,
+        vec![
+            dotterm_protocol::PluginTarget::Core,
+            dotterm_protocol::PluginTarget::Gui
+        ]
+    );
+    assert!(m.supports_target(dotterm_protocol::PluginTarget::Gui));
+
+    // Builtin manifest: no runtime required, targets multi-value, session.logging allowed.
+    let builtin = r#"schema_version: 1
+api_version: "1"
+id: com.dotterm.builtin.sample
+name: Builtin Sample
+version: 1.0.0
+kind: builtin
+targets: [core, gui, cli]
+permissions:
+  operations: [session.logging]
+  events: []
+contributes:
+  actions:
+    - id: toggle
+      label: Toggle
+  gui.command_bar:
+    id: command-bar
+    placeholder: "输入命令，回车发送，Shift+Enter 换行"
+    show_input: true
+    data_file: quick_commands.json
+    quick_commands:
+      - { id: clear, name: 清屏, command: clear }
+  gui.status_bar:
+    - id: rec
+      icon: record
+      action: toggle
+      slot: right
+      order: 40
+      kind: toggle
+      toggle: recording
+  cli_commands:
+    - { id: logs, about: 列出日志 }
+"#;
+    let report = parse_manifest(builtin);
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    let m = report.manifest.unwrap();
+    assert_eq!(m.kind, dotterm_protocol::PluginKind::Builtin);
+    assert_eq!(
+        m.targets,
+        vec![
+            dotterm_protocol::PluginTarget::Core,
+            dotterm_protocol::PluginTarget::Gui,
+            dotterm_protocol::PluginTarget::Cli
+        ]
+    );
+    assert!(m.runtime.command.is_empty());
+    assert!(m.is_builtin());
+    let wire = m.wire_contributions();
+    let cb = wire.command_bar.as_ref().unwrap();
+    assert_eq!(cb.id, "command-bar");
+    assert!(cb.show_input);
+    assert_eq!(cb.data_file.as_deref(), Some("quick_commands.json"));
+    assert_eq!(cb.quick_commands[0].command, "clear");
+    let bar = &wire.status_bar[0];
+    assert_eq!(bar.slot, "right");
+    assert_eq!(bar.order, 40);
+    assert_eq!(bar.kind.as_deref(), Some("toggle"));
+    assert_eq!(bar.toggle.as_deref(), Some("recording"));
+    assert_eq!(wire.cli_commands[0].id, "logs");
+
+    // Builtin without targets is an error.
+    let no_targets = builtin.replace("targets: [core, gui, cli]\n", "");
+    let report = parse_manifest(&no_targets);
+    assert!(!report.is_valid());
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "plugin.manifest.targets" && d.severity == "error"));
+
+    // Builtin with runtime gets a warning and ignores it.
+    let with_runtime = builtin.replace(
+        "kind: builtin\n",
+        "kind: builtin\nruntime:\n  type: executable\n  command: [\"bin/x\"]\n",
+    );
+    let report = parse_manifest(&with_runtime);
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "plugin.manifest.builtin_runtime" && d.severity == "warning"));
+
+    // Unknown kind is an error; unknown target is a warning and ignored.
+    let bad_kind = valid_manifest("com.example.badkind").replace("runtime:", "kind: native\nruntime:");
+    let report = parse_manifest(&bad_kind);
+    assert!(!report.is_valid());
+    assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.kind"));
+    let with_unknown_target = valid_manifest("com.example.targets")
+        .replace("runtime:", "targets: [gui, wasm]\nruntime:");
+    let report = parse_manifest(&with_unknown_target);
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    assert_eq!(
+        report.manifest.unwrap().targets,
+        vec![dotterm_protocol::PluginTarget::Gui]
+    );
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "plugin.manifest.unknown_target" && d.severity == "warning"));
+}
+
+#[test]
+fn status_bar_slots_and_command_bar_fields_are_validated() {
+    let base = |extra_contributes: &str, extra_top: &str| {
+        format!(
+            r#"schema_version: 1
+api_version: "1"
+id: com.example.gui
+name: GUI Plugin
+version: 1.0.0
+{extra_top}runtime:
+  type: executable
+  command: ["bin/x.cmd"]
+contributes:
+  actions:
+    - id: toggle
+      label: Toggle
+{extra_contributes}"#
+        )
+    };
+    let report = parse_manifest(&base(
+        "  status_bar:\n    - id: seg\n      icon: terminal\n      action: toggle\n      slot: left\n      order: -5\n      kind: button\n",
+        "targets: [gui]\n",
+    ));
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    let m = report.manifest.unwrap();
+    assert_eq!(m.contributes.status_bar[0].slot, "left");
+    assert_eq!(m.contributes.status_bar[0].order, -5);
+    assert_eq!(m.contributes.status_bar[0].kind.as_deref(), Some("button"));
+    assert!(m.contributes.command_bar.is_none());
+
+    // Invalid slot / kind / order produce error diagnostics for that item.
+    for (extra, expected) in [
+        ("  status_bar:\n    - id: seg\n      slot: middle\n", "plugin.manifest.status_bar_slot"),
+        ("  status_bar:\n    - id: seg\n      kind: magic\n", "plugin.manifest.status_bar_kind"),
+        ("  status_bar:\n    - id: seg\n      order: nope\n", "plugin.manifest.status_bar_order"),
+        (
+            "  command_bar:\n    id: bad id\n",
+            "plugin.manifest.command_bar",
+        ),
+        (
+            "  command_bar:\n    id: bar\n    data_file: ../escape.json\n",
+            "plugin.manifest.command_bar",
+        ),
+        (
+            "  command_bar:\n    id: bar\n    quick_commands:\n      - { id: q, command: \"\" }\n",
+            "plugin.manifest.command_bar",
+        ),
+    ] {
+        let report = parse_manifest(&base(extra, "targets: [gui]\n"));
+        assert!(
+            report.diagnostics.iter().any(|d| d.code == expected && d.severity == "error"),
+            "expected {expected} for {extra}: {:?}",
+            report.diagnostics
+        );
+    }
+
+    // Declaring both canonical key and gui.* alias is an error.
+    let dup = base(
+        "  status_bar:\n    - { id: a, action: toggle }\n  gui.status_bar:\n    - { id: b, action: toggle }\n",
+        "targets: [gui]\n",
+    );
+    let report = parse_manifest(&dup);
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "plugin.manifest.duplicate_contribution"));
+}
+
+#[test]
+fn disk_plugin_cannot_claim_builtin_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("com.example.spoof");
+    fs::create_dir_all(&root).unwrap();
+    let yaml = r#"schema_version: 1
+api_version: "1"
+id: com.example.spoof
+name: Spoof
+version: 1.0.0
+kind: builtin
+targets: [core]
+"#;
+    fs::write(root.join("plugin.yaml"), yaml).unwrap();
+    let plugins = discover_plugins(&[dir.path().to_path_buf()], &DiscoveryOptions::default());
+    assert_eq!(plugins.len(), 1);
+    assert!(!plugins[0].is_valid());
+    assert!(plugins[0]
+        .diagnostics()
+        .iter()
+        .any(|d| d.code == "plugin.discovery.builtin_not_allowed" && d.severity == "error"));
+}

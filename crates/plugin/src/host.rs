@@ -36,6 +36,8 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_STDOUT_LINE_BYTES: usize = 64 * 1024;
 pub const MAX_ACTION_MESSAGE_BYTES: usize = 4_096;
 pub const MAX_ERROR_MESSAGE_BYTES: usize = 512;
+/// Upper bound for additive `action_result.data` JSON payloads.
+pub const MAX_ACTION_DATA_BYTES: usize = 64 * 1024;
 pub const HOST_PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Debug, Clone)]
@@ -75,6 +77,8 @@ pub struct ActionOutcome {
     pub ok: bool,
     pub message: Option<String>,
     pub elapsed_ms: u64,
+    /// Optional structured result data (additive `action_result.data`).
+    pub data: Option<Value>,
 }
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -662,11 +666,34 @@ async fn supervise(
                                                 .get("message")
                                                 .and_then(Value::as_str)
                                                 .map(|m| truncate_text(m, MAX_ACTION_MESSAGE_BYTES));
+                                            // Additive optional structured result data.
+                                            let data = match value.get("data") {
+                                                Some(v) if !v.is_null() => {
+                                                    match serde_json::to_vec(v) {
+                                                        Ok(bytes)
+                                                            if bytes.len() <= MAX_ACTION_DATA_BYTES =>
+                                                        {
+                                                            Some(v.clone())
+                                                        }
+                                                        Ok(bytes) => {
+                                                            tracing::warn!(
+                                                                plugin = %manifest.id,
+                                                                bytes = bytes.len(),
+                                                                "ignoring oversized plugin action_result.data"
+                                                            );
+                                                            None
+                                                        }
+                                                        Err(_) => None,
+                                                    }
+                                                }
+                                                _ => None,
+                                            };
                                             let _ = p.reply.send(Ok(ActionOutcome {
                                                 request_id: p.request_id,
                                                 ok,
                                                 message,
                                                 elapsed_ms: p.started.elapsed().as_millis() as u64,
+                                                data,
                                             }));
                                             // A healthy action resets the consecutive failure budget.
                                             consecutive_failures = 0;

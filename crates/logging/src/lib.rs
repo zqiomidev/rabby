@@ -39,7 +39,7 @@ pub use highlights::{
     TextHighlightSpan, MAX_HIGHLIGHT_PATTERN_LEN, MAX_HIGHLIGHT_RULES,
 };
 pub use rotation::RollingWriter;
-pub use session::{LogError, SessionLogSink, SESSION_CLOSE_TIMEOUT};
+pub use session::{LogError, SessionLogSink, SessionLogTarget, SESSION_CLOSE_TIMEOUT};
 pub use stats::{WriterStats, WriterStatsSnapshot};
 pub use time::{
     format_file_stamp, format_timestamp, Clock, ManualClock, SystemClock, TimestampFormatter,

@@ -9,7 +9,7 @@ use std::{
 
 use dotterm_logging::{
     ManualClock, ResolvedRotation, ResolvedSessionLog, RotationSchedule, SessionLogFormat,
-    SessionLogSink, Timezone,
+    SessionLogSink, SessionLogTarget, Timezone,
 };
 use dotterm_protocol::ConnectionType;
 
@@ -93,7 +93,7 @@ async fn actor_logs_raw_output_and_archives_on_close() {
         24,
         16,
         5,
-        Some(sink),
+        Some(Box::new(sink) as Box<dyn SessionLogTarget>),
     );
     let snap = handle.snapshot().await.unwrap();
     let text = snapshot_text(&snap);
@@ -131,7 +131,7 @@ async fn actor_text_log_has_timestamps_and_respects_input_toggle() {
         24,
         16,
         5,
-        Some(sink),
+        Some(Box::new(sink) as Box<dyn SessionLogTarget>),
     );
     // Ensure output is fully ingested before sending input (deterministic order).
     let _ = handle.snapshot().await.unwrap();
@@ -165,7 +165,7 @@ async fn actor_text_log_has_timestamps_and_respects_input_toggle() {
         24,
         16,
         5,
-        Some(sink2),
+        Some(Box::new(sink2) as Box<dyn SessionLogTarget>),
     );
     let _ = handle2.snapshot().await.unwrap();
     handle2.input(b"TOPSECRET\r".to_vec()).await.unwrap();
@@ -196,7 +196,7 @@ async fn actor_jsonl_log_has_required_fields() {
         24,
         16,
         5,
-        Some(sink),
+        Some(Box::new(sink) as Box<dyn SessionLogTarget>),
     );
     let _ = handle.snapshot().await.unwrap();
     handle.close().await.unwrap();
@@ -231,7 +231,7 @@ async fn actor_raw_log_rotates_on_size_and_finalizes_on_close() {
         24,
         16,
         5,
-        Some(sink),
+        Some(Box::new(sink) as Box<dyn SessionLogTarget>),
     );
     let _ = handle.snapshot().await.unwrap();
     handle.close().await.unwrap();
@@ -276,7 +276,7 @@ async fn actor_flushes_and_archives_on_eof() {
         24,
         16,
         5,
-        Some(sink),
+        Some(Box::new(sink) as Box<dyn SessionLogTarget>),
     );
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
@@ -330,7 +330,11 @@ async fn logging_failure_does_not_prevent_session_or_affect_seq_snapshot() {
             80,
             24,
             None,
-            Some(bad_cfg),
+            Some(Box::new(move |sid: &str, profile_id: &str| {
+                SessionLogSink::new(sid, profile_id, bad_cfg.clone())
+                    .map(|sink| Box::new(sink) as Box<dyn SessionLogTarget>)
+                    .map_err(|e| e.to_string())
+            })),
         )
         .expect("session must open even when the log cannot be opened");
     let id = info.id.clone();
@@ -347,10 +351,9 @@ async fn logging_failure_does_not_prevent_session_or_affect_seq_snapshot() {
     sup.close(&id).await.unwrap();
     assert_eq!(sup.session_count(), 0);
 
-    // Disabled config creates no log files at all.
+    // Disabled/no-opener creates no log files at all (Core only supplies an
+    // opener when the resolved config is enabled and the logging plugin is on).
     let dir = tempfile::tempdir().unwrap();
-    let mut disabled = cfg(dir.path(), SessionLogFormat::Raw, false, true, rot(20, 10));
-    disabled.enabled = false;
     let info = sup
         .create_with_logging(
             "prof",
@@ -360,7 +363,7 @@ async fn logging_failure_does_not_prevent_session_or_affect_seq_snapshot() {
             80,
             24,
             None,
-            Some(disabled),
+            None,
         )
         .unwrap();
     let _ = sup.snapshot(&info.id).await.unwrap();

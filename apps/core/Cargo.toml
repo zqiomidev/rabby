@@ -16,6 +16,8 @@ dotterm-profile-store.workspace = true
 dotterm-secrets.workspace = true
 dotterm-session.workspace = true
 dotterm-plugin.workspace = true
+dotterm-builtin-plugins.workspace = true
+async-trait.workspace = true
 dotterm-adapter-pty.workspace = true
 dotterm-adapter-ssh.workspace = true
 dotterm-adapter-serial = { path = "../../crates/adapter-serial" }

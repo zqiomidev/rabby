@@ -55,6 +55,22 @@ pub const LOGS_SUBDIR: &str = "logs";
 pub const STATE_SUBDIR: &str = "state";
 pub const PLUGINS_SUBDIR: &str = "plugins";
 
+/// Safe plugin id for plugin data directories: 1–128 chars of `[a-z0-9._-]`
+/// starting with a lowercase alphanumeric (same rule as protocol plugin ids;
+/// kept local so `paths` stays dependency-free).
+pub fn is_valid_plugin_data_id(plugin_id: &str) -> bool {
+    let id = plugin_id.trim();
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit() => {}
+        _ => return false,
+    }
+    id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
 /// Relative legacy config directory under the user home (`~/.config/dotterm`).
 pub const LEGACY_CONFIG_RELATIVE: &str = ".config/dotterm";
 /// Marker written into the data root once legacy migration has been attempted.
@@ -95,6 +111,15 @@ impl DataLayout {
 
     pub fn plugins_dir(&self) -> PathBuf {
         self.root.join(PLUGINS_SUBDIR)
+    }
+
+    /// Per-plugin private data directory (`<data-root>/plugins/<plugin_id>`).
+    /// Returns `None` for unsafe/invalid plugin ids (path traversal guard).
+    pub fn plugin_data_dir(&self, plugin_id: &str) -> Option<PathBuf> {
+        if !is_valid_plugin_data_id(plugin_id) {
+            return None;
+        }
+        Some(self.plugins_dir().join(plugin_id.trim()))
     }
 }
 
@@ -384,6 +409,27 @@ pub fn user_profiles_dir() -> Option<PathBuf> {
 /// User plugin directory.
 pub fn user_plugin_dir() -> Option<PathBuf> {
     Some(plugins_dir())
+}
+
+/// Private data directory for a plugin: `<data-root>/plugins/<plugin_id>`
+/// (builtin GUI/Core plugin state such as command-bar quick commands).
+/// Returns `None` when `plugin_id` is not a safe plugin id.
+pub fn plugin_data_dir(plugin_id: &str) -> Option<PathBuf> {
+    data_layout().plugin_data_dir(plugin_id)
+}
+
+/// Same as [`plugin_data_dir`] but resolves against an explicit layout.
+pub fn plugin_data_dir_in_layout(layout: &DataLayout, plugin_id: &str) -> Option<PathBuf> {
+    layout.plugin_data_dir(plugin_id)
+}
+
+/// Create (if needed) and return the private data directory for a plugin.
+pub fn ensure_plugin_data_dir(plugin_id: &str) -> io::Result<Option<PathBuf>> {
+    let Some(dir) = plugin_data_dir(plugin_id) else {
+        return Ok(None);
+    };
+    fs::create_dir_all(&dir)?;
+    Ok(Some(dir))
 }
 
 /// Install/system plugin directory (`<install-root>/plugins`), if resolvable.
@@ -827,6 +873,24 @@ mod tests {
         assert!(second.skipped);
         assert_eq!(second.profiles_copied, 0);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn plugin_data_dir_uses_plugins_subdir_and_rejects_unsafe_ids() {
+        let layout = DataLayout {
+            root: PathBuf::from("/data/dotterm"),
+            kind: DataRootKind::Explicit,
+            install_root: None,
+        };
+        assert_eq!(
+            layout.plugin_data_dir("com.dotterm.builtin.command-bar"),
+            Some(PathBuf::from("/data/dotterm").join("plugins").join("com.dotterm.builtin.command-bar"))
+        );
+        for bad in ["", "../escape", "Bad ID", "com/example", "..", "a\0b", "-leading"] {
+            assert_eq!(layout.plugin_data_dir(bad), None, "id {bad:?} must be rejected");
+        }
+        assert!(is_valid_plugin_data_id("com.dotterm.builtin.logging"));
+        assert!(!is_valid_plugin_data_id("UPPER"));
     }
 
     #[test]
