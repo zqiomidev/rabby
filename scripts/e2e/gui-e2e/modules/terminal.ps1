@@ -1,7 +1,7 @@
 # Module: terminal
 # Terminal right-click context menu (select all / copy / clear), status-bar
-# recording toggle (parameterized point; currently the status-bar record
-# segment, later driven by the built-in logging plugin), and basic terminal I/O.
+# recording toggle (status-recording segment contributed by the builtin logging
+# plugin; clicks run Core plugin.action with source=gui), and basic terminal I/O.
 
 function Invoke-GuiE2ETerminal {
   $L = Get-UiLayout
@@ -68,8 +68,5 @@ function Invoke-GuiE2ETerminal {
   Check ($snapStill.data.text -match "TERMOK_7c1d") "context-menu clear is local-only and keeps the Core session/output"
 
   Write-Host "[gui-e2e][terminal] status-bar recording toggle"
-  # TODO(GUI/plugin merge): the record segment currently lives in the status bar
-  # and will be owned by the built-in logging plugin. The point is passed in
-  # from Get-UiLayout ($L.StatusBar.Record) so it can be re-tuned in one place.
   Test-StatusRecordingToggle -SessionId $sid1 -Marker "GUI_REC_MARKER_4c2a" -Point $L.StatusBar.Record -ShotPrefix "terminal-"
 }

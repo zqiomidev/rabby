@@ -110,9 +110,8 @@ $Modules = @(
     Name = "plugins"
     File = "plugins.ps1"
     Function = "Invoke-GuiE2EPlugins"
-    Enabled = $false
-    Pending = "pending backend/GUI plugin integration; see TODO in modules/plugins.ps1"
-    Desc = "built-in logging/command-bar plugins, disable + degraded notice, source=gui"
+    Enabled = $true
+    Desc = "builtin logging/command-bar plugins, settings toggles, disable + degraded notice, audit/source=gui"
   }
 )
 

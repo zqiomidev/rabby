@@ -18,10 +18,9 @@ function Invoke-GuiE2EConnections {
   $sid1 = $startup.data[0].id
 
   Write-Host "[gui-e2e][connections] open settings -> connections"
-  Click-Rel $L.TopBar.Gear.X $L.TopBar.Gear.Y
-  Start-Sleep -Milliseconds 700
-  Click-Rel $L.Settings.NavX $L.Settings.Nav["connections"]
-  Start-Sleep -Milliseconds 450
+  Open-Settings
+  Open-SettingsPage "connections"
+  Start-Sleep -Milliseconds 120
   Shot "connections-groups"
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "settings -> connections page renders"
@@ -60,11 +59,11 @@ function Invoke-GuiE2EConnections {
   Check ($modalProbe -ne $modalBaseline) "new connection modal backdrop is visible"
   # Ctrl+Enter submits the modal (same action as the Save button).
   Combo @($VK.Ctrl) $VK.Enter
-  $createdProfiles = Wait-Until {
+  $createdProfiles = @(Wait-Until {
     $now = Get-Profiles
     $new = @($now | Where-Object { $_.id -notin $beforeIds })
     if ($new.Count -ge 1) { $new } else { $null }
-  } 8000 "connections modal Save created profile"
+  } 8000 "connections modal Save created profile")
   Check ($createdProfiles.Count -ge 1) "connections modal save created a config via Core ($($createdProfiles.Count))"
   $createdId = $createdProfiles[0].id
   Start-Sleep -Milliseconds 600
@@ -97,21 +96,30 @@ function Invoke-GuiE2EConnections {
   $beforeDup = Get-Profiles
   $beforeDupIds = @($beforeDup | ForEach-Object { $_.id })
   Click-Rel $dupPoint.X $dupPoint.Y
-  $duplicated = Wait-Until {
+  $duplicated = @(Wait-Until {
     $now = Get-Profiles
     $new = @($now | Where-Object { $_.id -notin $beforeDupIds })
     if ($new.Count -ge 1) { $new } else { $null }
-  } 8000 "duplicate connection created profile"
+  } 8000 "duplicate connection created profile")
   Check ($duplicated.Count -ge 1) "duplicate action created a copied config via Core"
   Shot "connections-duplicated"
+  Start-Sleep -Milliseconds 600
+  # The copied config sorts right after the created row in the same group; the
+  # CLI has no profile.delete subcommand, so remove it through the GUI delete
+  # confirmation flow (also covers real Core profile deletion).
+  $dupRowIndex = $createdRowIndex + 1
+  $dupDelPoint = Get-ConnectionRowPoint -RowIndex $dupRowIndex -Action "del"
+  Click-Rel $dupDelPoint.X $dupDelPoint.Y
   Start-Sleep -Milliseconds 400
-  foreach ($dup in $duplicated) {
-    try { $null = Invoke-Cli @("profile", "delete", $dup.id) } catch { }
-  }
+  $dupDeleteProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
+  Check ($dupDeleteProbe -ne $modalBaseline) "delete confirmation dialog for the duplicate is visible"
+  Click-Rel $C.DeleteConfirm.X $C.DeleteConfirm.Y
   $null = Wait-Until {
     $now = Get-Profiles
     if ($now.Count -eq $beforeDup.Count) { $now } else { $null }
-  } 6000 "duplicated profile cleanup"
+  } 8000 "duplicated profile removed through confirmation"
+  Pass "duplicate config removed through the delete confirmation dialog"
+  Shot "connections-duplicate-deleted"
   Start-Sleep -Milliseconds 500
 
   Write-Host "[gui-e2e][connections] delete confirm cancel + confirm"
@@ -156,14 +164,45 @@ function Invoke-GuiE2EConnections {
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "clicking a read-only config keeps GUI alive"
   Check ($roProbeAfter -eq $roProbeBefore) "read-only builtin config does not open the edit modal"
+  Click-Rel $C.Filter.X $C.Filter.Y
+  Start-Sleep -Milliseconds 150
   Combo @($VK.Ctrl) ([byte][char]'A')
   Start-Sleep -Milliseconds 100
   Key $VK.Backspace
   Start-Sleep -Milliseconds 350
   Pass "read-only connection item is not editable"
 
-  # TODO(GUI merge): the old selector right-click "set as default terminal" is
-  # gone; add coverage for the new entry in Settings -> Connections (default
-  # terminal action) once its control/coordinates are defined.
-  Write-Host "[gui-e2e][connections] TODO: default-terminal setting entry moved to settings -> connections (not asserted yet)"
+  # The default-terminal button (conn-default-<id>) is the leftmost row action
+  # (before play), hover-revealed and always shown for the current default.
+  Write-Host "[gui-e2e][connections] default terminal action updates global.yaml"
+  Click-Rel $C.Filter.X $C.Filter.Y
+  Start-Sleep -Milliseconds 150
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 100
+  Send-Text "gui-second"
+  Start-Sleep -Milliseconds 350
+  Shot "connections-default-filter"
+  $defaultPoint = Get-ConnectionRowPoint -RowIndex 0 -Action "default"
+  $defaultSaved = Click-Until -Point $defaultPoint -Attempts 3 -TimeoutMs 4000 -What "default terminal gui-second" -Cond {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "default_profile:\s*gui-second") { $p } else { $null }
+  }
+  Check ($null -ne $defaultSaved -and $defaultSaved.data.content -match "default_profile:\s*gui-second") "default action set workspace.default_profile to gui-second"
+  Check ($null -ne $defaultSaved -and $defaultSaved.data.content -match "# e2e-global-comment") "setting the default terminal preserved YAML comments"
+  Shot "connections-default-set"
+  # Restore the original default (gui-local) through the same row action.
+  Click-Rel $C.Filter.X $C.Filter.Y
+  Start-Sleep -Milliseconds 150
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 100
+  Send-Text "gui-local"
+  Start-Sleep -Milliseconds 350
+  $restorePoint = Get-ConnectionRowPoint -RowIndex 0 -Action "default"
+  $defaultRestored = Click-Until -Point $restorePoint -Attempts 3 -TimeoutMs 4000 -What "default terminal gui-local" -Cond {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "default_profile:\s*gui-local") { $p } else { $null }
+  }
+  Check ($null -ne $defaultRestored -and $defaultRestored.data.content -match "default_profile:\s*gui-local") "default action restored workspace.default_profile to gui-local"
+  Shot "connections-default-restored"
+  Pass "settings -> connections default-terminal action persists workspace.default_profile"
 }

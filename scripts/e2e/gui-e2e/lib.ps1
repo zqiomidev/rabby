@@ -4,8 +4,9 @@
 #   - Win32 input/focus/screenshot helpers (real foreground window + real keys/mouse)
 #   - isolated Core + GUI lifecycle (per module temp HOME/profiles/logs/socket/processes)
 #   - fixture writers, check/pass/fail helpers, CLI wrappers
-#   - centralized UI geometry (Get-UiLayout) so coordinates can be tuned in one place
-#     after GUI layout changes (see TODO markers below).
+#   - centralized UI geometry (Get-UiLayout) so coordinates stay in one place
+#     and match the current GUI layout (status bar, dock, picker, settings,
+#     connections, dialogs).
 #
 # This file is dot-sourced by scripts/e2e/run-gui-e2e.ps1; module files live in
 # scripts/e2e/gui-e2e/modules/<module>.ps1 and define Invoke-GuiE2E<Module>.
@@ -14,6 +15,13 @@
 # the system ANSI code page, so non-ASCII literals can be corrupted.
 
 $ErrorActionPreference = "Stop"
+
+# CLI/Core JSON is UTF-8. Windows PowerShell 5.1 decodes native stdout with the
+# console output code page (GBK on this host), which corrupts non-ASCII JSON
+# (e.g. plugin names/descriptions) and breaks ConvertFrom-Json. Force UTF-8.
+try {
+  [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+} catch { }
 
 # ---------------------------------------------------------------------------
 # Win32 helpers
@@ -223,6 +231,8 @@ function New-E2EContext {
     HomeDir = $null
     WorkDir = $null
     LogsDir = $null
+    DataDir = $null
+    QuickCommandsFile = $null
     WorkNative = $null
     LogsNative = $null
     Socket = $null
@@ -260,7 +270,11 @@ function Initialize-E2EEnvironment {
   $e.HomeDir = Join-Path $e.Tmp "home"
   $e.WorkDir = Join-Path $e.Tmp "work"
   $e.LogsDir = Join-Path $e.Tmp "logs"
-  New-Item -ItemType Directory -Force -Path $e.Profiles, $e.HomeDir, $e.WorkDir, $e.LogsDir | Out-Null
+  # Explicit isolated data root for plugin private data (command-bar
+  # quick_commands.json) and default data-layout probing.
+  $e.DataDir = Join-Path $e.Tmp "data"
+  $e.QuickCommandsFile = Join-Path $e.DataDir "plugins\com.dotterm.builtin.command-bar\quick_commands.json"
+  New-Item -ItemType Directory -Force -Path $e.Profiles, $e.HomeDir, $e.WorkDir, $e.LogsDir, $e.DataDir | Out-Null
   $e.WorkNative = $e.WorkDir -replace '\\', '/'
   $e.LogsNative = $e.LogsDir -replace '\\', '/'
   $e.Socket = "dotterm-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random)
@@ -272,11 +286,13 @@ function Initialize-E2EEnvironment {
     HOME = $env:HOME
     USERPROFILE = $env:USERPROFILE
     DOTTERM_CORE = $env:DOTTERM_CORE
+    DOTTERM_DATA_DIR = $env:DOTTERM_DATA_DIR
   }
   $env:DOTTERM_SOCKET = $e.Socket
   $env:HOME = $e.HomeDir
   $env:USERPROFILE = $e.HomeDir
   $env:DOTTERM_CORE = $e.Core
+  $env:DOTTERM_DATA_DIR = $e.DataDir
 
   Write-GuiFixtures
   Start-CoreProcess
@@ -307,6 +323,7 @@ function Cleanup-E2EEnvironment {
     $env:HOME = $e.PrevEnv.HOME
     $env:USERPROFILE = $e.PrevEnv.USERPROFILE
     $env:DOTTERM_CORE = $e.PrevEnv.DOTTERM_CORE
+    $env:DOTTERM_DATA_DIR = $e.PrevEnv.DOTTERM_DATA_DIR
     $e.PrevEnv = $null
   }
   $e.Initialized = $false
@@ -369,10 +386,6 @@ connection:
     program: cmd.exe
     args: ["/Q"]
   cwd: '$($e.WorkNative)'
-quick_commands:
-  - id: chip
-    command: echo CHIP_RESULT_%Q%
-    name: Chip
 "@
   $secondYaml = @"
 schema_version: 1
@@ -388,6 +401,16 @@ connection:
 "@
   Write-Utf8NoBom (Join-Path $e.Profiles "gui-local.yaml") $localYaml
   Write-Utf8NoBom (Join-Path $e.Profiles "gui-second.yaml") $secondYaml
+  # Builtin command-bar plugin owns quick commands in its private data dir
+  # (<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json).
+  $quickDir = Split-Path -Parent $e.QuickCommandsFile
+  New-Item -ItemType Directory -Force -Path $quickDir | Out-Null
+  $quickJson = @"
+[
+  { "id": "chip", "name": "Chip", "command": "echo CHIP_RESULT_%Q%" }
+]
+"@
+  Write-Utf8NoBom $e.QuickCommandsFile $quickJson
   $helperBody = "@echo off`r`necho %*>> `"$($e.EditorMarker)`"`r`n"
   Write-Utf8NoBom $e.EditorHelper $helperBody
   $globalYaml = @"
@@ -493,6 +516,25 @@ function Get-Profiles {
   return @($r.data)
 }
 
+function Get-PluginStatuses {
+  $r = Invoke-Cli @("plugin", "list")
+  if ($null -eq $r -or $null -eq $r.data) { return @() }
+  return @($r.data)
+}
+
+function Get-PluginStatus([string]$Id) {
+  $all = Get-PluginStatuses
+  return ($all | Where-Object { $_.id -eq $Id } | Select-Object -First 1)
+}
+
+function Get-CoreLogText {
+  $e = $script:E2E
+  if ($e.CoreErrPath -and (Test-Path -LiteralPath $e.CoreErrPath)) {
+    return (Get-Content -LiteralPath $e.CoreErrPath -Raw -ErrorAction SilentlyContinue)
+  }
+  return ""
+}
+
 function Wait-Until([scriptblock]$Cond, [int]$TimeoutMs = 12000, [string]$What = "condition") {
   $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
   while ([DateTime]::UtcNow -lt $deadline) {
@@ -503,6 +545,56 @@ function Wait-Until([scriptblock]$Cond, [int]$TimeoutMs = 12000, [string]$What =
     Start-Sleep -Milliseconds 100
   }
   Fail "timed out waiting for $What"
+}
+
+# Non-fatal condition poll: returns the truthy value or $null on timeout.
+# Used with Click-Until when an occasional external overlay can swallow a click.
+function Wait-For([scriptblock]$Cond, [int]$TimeoutMs = 3000) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $value = & $Cond
+      if ($value) { return $value }
+    } catch { }
+    Start-Sleep -Milliseconds 120
+  }
+  return $null
+}
+
+# Click a control and poll for its observable effect; retry the click (with a
+# diagnostic + FocusRetries increment) when no effect appears, re-checking the
+# condition before each retry so an eventually-applied first click is never
+# toggled twice.
+function Click-Until {
+  param(
+    [hashtable]$Point,
+    [scriptblock]$Cond,
+    [int]$Attempts = 3,
+    [int]$TimeoutMs = 4000,
+    [string]$What = "click effect",
+    [switch]$Right
+  )
+  $e = $script:E2E
+  $value = $null
+  for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+    if ($attempt -gt 1) {
+      $value = Wait-For $Cond 400
+      if ($value) { return $value }
+      $e.FocusRetries++
+      Write-Diag "click at $($Point.X),$($Point.Y) had no effect for $What (attempt $($attempt - 1)); retrying"
+      Ensure-Foreground
+      Start-Sleep -Milliseconds 220
+    }
+    if ($Right) {
+      Click-Rel $Point.X $Point.Y 1
+    } else {
+      Click-Rel $Point.X $Point.Y
+    }
+    Start-Sleep -Milliseconds 350
+    $value = Wait-For $Cond $TimeoutMs
+    if ($value) { return $value }
+  }
+  return $null
 }
 
 # ---------------------------------------------------------------------------
@@ -848,6 +940,53 @@ function Open-ProfilePicker {
   Start-Sleep -Milliseconds 350
 }
 
+# Click the top-bar gear and confirm the settings surface replaced the terminal
+# view (left panel region hash changes). Retries a lost click when an external
+# window briefly stole focus and records the retry in diagnostics.
+function Open-Settings {
+  $e = $script:E2E
+  $L = Get-UiLayout
+  $probeX = 20
+  $probeY = 55
+  $probeW = 300
+  $probeH = 200
+  $before = Get-RegionHash $probeX $probeY $probeW $probeH
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Click-Rel $L.TopBar.Gear.X $L.TopBar.Gear.Y
+    Start-Sleep -Milliseconds 700
+    $after = Get-RegionHash $probeX $probeY $probeW $probeH
+    if ($after -ne $before) { return }
+    $e.FocusRetries++
+    Write-Diag "Open-Settings gear click did not open settings (attempt $attempt); retrying"
+  }
+  Fail "settings did not open after gear clicks"
+}
+
+# Switch to a settings category and confirm the content area changed (retries
+# a click lost to transient desktop overlays, recording the retry).
+function Open-SettingsPage {
+  param([string]$PageKey, [int]$Attempts = 3)
+  $e = $script:E2E
+  $L = Get-UiLayout
+  $pt = @{ X = $L.Settings.NavX; Y = $L.Settings.Nav[$PageKey] }
+  $probeX = 240
+  $probeY = 50
+  $probeW = 520
+  $probeH = 280
+  $before = Get-RegionHash $probeX $probeY $probeW $probeH
+  for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+    Click-Rel $pt.X $pt.Y
+    Start-Sleep -Milliseconds 380
+    $after = Get-RegionHash $probeX $probeY $probeW $probeH
+    if ($after -ne $before) { return }
+    $e.FocusRetries++
+    Write-Diag "settings page click '$PageKey' did not change content (attempt $attempt); retrying"
+    Ensure-Foreground
+    Start-Sleep -Milliseconds 220
+  }
+  Fail "settings page '$PageKey' did not open after clicks"
+}
+
 # Kept for optional external-editor coverage (e.g. settings -> config file page
 # "Show config file" button). The old right-click gear / picker right-click
 # edit entry points are intentionally gone and are no longer tested.
@@ -861,8 +1000,8 @@ function Wait-EditorMarker([string]$needle, [int]$TimeoutMs = 6000) {
   } $TimeoutMs "external editor marker containing $needle"
 }
 
-# Shared status-bar recording toggle check. The record segment currently lives
-# in the status bar; a built-in logging plugin is expected to own this later.
+# Shared status-bar recording toggle check (status-recording segment owned by
+# the builtin logging plugin; clicks run Core plugin.action with source=gui).
 # Pass the segment point explicitly so coordinates stay centralized.
 function Test-StatusRecordingToggle {
   param(
@@ -875,12 +1014,11 @@ function Test-StatusRecordingToggle {
   if ($null -eq $Point) { $Point = $L.StatusBar.Record }
   $recBefore = Invoke-Cli @("session", "logging", $SessionId)
   Check (-not $recBefore.data.recording) "recording is off before clicking status-bar toggle"
-  Click-Rel $Point.X $Point.Y
-  $null = Wait-Until {
+  $recOn = Click-Until -Point $Point -Attempts 3 -TimeoutMs 3500 -What "status-bar recording on" -Cond {
     $r = Invoke-Cli @("session", "logging", $SessionId)
     if ($r.data.recording -eq $true) { $r } else { $null }
-  } 5000 "status-bar recording on"
-  Pass "status-bar recording toggle starts live recording"
+  }
+  Check ($null -ne $recOn) "status-bar recording toggle starts live recording"
   Shot ($ShotPrefix + "recording-on")
   Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
   Start-Sleep -Milliseconds 150
@@ -889,12 +1027,11 @@ function Test-StatusRecordingToggle {
   Wait-Until {
     try { $null = Invoke-Cli @("session", "wait", $SessionId, "--text", $Marker, "--timeout-ms", "1200", "--interval-ms", "80"); $true } catch { $false }
   } 10000 "recorded marker rendered" | Out-Null
-  Click-Rel $Point.X $Point.Y
-  $null = Wait-Until {
+  $recOff = Click-Until -Point $Point -Attempts 3 -TimeoutMs 3500 -What "status-bar recording off" -Cond {
     $r = Invoke-Cli @("session", "logging", $SessionId)
     if ($r.data.recording -eq $false) { $r } else { $null }
-  } 5000 "status-bar recording off"
-  Pass "status-bar recording toggle stops live recording"
+  }
+  Check ($null -ne $recOff) "status-bar recording toggle stops live recording"
   $null = Wait-Until {
     $hit = $false
     if (Test-Path -LiteralPath $script:E2E.LogsDir) {
@@ -915,22 +1052,20 @@ function Test-StatusRecordingToggle {
 # window. Keep GUI chrome constants in sync with:
 #   apps/gui/src/gpu_app/topbar.rs, status_bar.rs, bottom.rs, picker.rs,
 #   settings_view.rs, connections.rs, connection_dialogs.rs, term_menu.rs
-# TODO(GUI merge): the main agent should re-tune the coordinates marked TODO
-# after the pending UI merges (status-bar layout, bottom dock toggle move,
-# settings/connections tweaks). Keep changes in this section only.
+# The top bar no longer carries a command-bar toggle; the bottom dock toggle
+# lives in the bottom-right status bar as a plugin-contributed segment.
 function Get-TopPlusX([int]$TabCount) {
-  return $TabCount * 190 + 18
+  # New default tab button (38px wide) sits right after the tabs.
+  return $TabCount * 190 + 19
 }
 
 function Get-TopPickerX([int]$TabCount) {
-  return $TabCount * 190 + 54
+  # Profile picker button (38px wide) sits right after the + button.
+  return $TabCount * 190 + 38 + 19
 }
 
 function Get-BottomDockTogglePoint {
   $L = Get-UiLayout
-  # TODO(GUI merge): the dock toggle is moving from the top bar to the
-  # bottom-right status bar. When StatusBar.Segments gains "dock-toggle" this
-  # helper switches to it automatically.
   if ($L.StatusBar.Segments.ContainsKey("dock-toggle")) {
     return $L.StatusBar.Segments["dock-toggle"]
   }
@@ -941,23 +1076,23 @@ function Get-UiLayout {
   $w = [int]$script:E2E.Width
   $h = [int]$script:E2E.Height
 
-  # --- top bar: [tabs...] [+] [picker] ... [dock toggle] [gear] [win controls] ---
+  # --- top bar: [tabs...] [+] [picker] ... [gear] [win controls] ---
+  # Gear (42px) sits left of 3x46px Windows caption buttons; no dock toggle.
   $topWinControlsW = 138
   $topGearW = 42
-  $topActionW = 38
   $topRowY = 19
   $topGearX = [int]($w - $topWinControlsW - ($topGearW / 2))
-  $topDockToggleX = [int]($w - $topWinControlsW - $topGearW - ($topActionW / 2))
 
   # --- status bar: right-aligned action segments; last entry is rightmost ---
+  # Strict left -> right order (status_bar.rs):
+  #   [plugin more (when present)] -> [dock toggle 72] -> [record 64] -> [reconnect 64]
+  # The optional plugin-more segment is not rendered for builtin-only setups.
   $statusH = 26
   $statusY = [int]($h - ($statusH / 2))
-  # TODO(GUI merge): future order (left -> right) is command-bar toggle,
-  # recording, reconnect (rightmost reconnect). Update this list when the new
-  # status-bar layout lands; segment centers are derived automatically.
   $statusSegments = @(
-    @{ Name = "reconnect"; Width = 64 },
-    @{ Name = "record"; Width = 64 }
+    @{ Name = "dock-toggle"; Width = 72 },
+    @{ Name = "record"; Width = 64 },
+    @{ Name = "reconnect"; Width = 64 }
   )
   $segmentPositions = @{}
   $cursorX = $w
@@ -969,6 +1104,7 @@ function Get-UiLayout {
   $statusOrder = @($statusSegments | ForEach-Object { $_.Name })
 
   # --- bottom command dock (default height 108; status bar 26 at the bottom) ---
+  # 108 = 5px resizer + 32px quick row + 1px divider + 70px input area.
   $defaultBottomH = 108
   $cardTop = $h - $statusH - $defaultBottomH
   $quickChipY = $cardTop + 5 + 16
@@ -985,34 +1121,49 @@ function Get-UiLayout {
   }
 
   # --- connection selector (picker) ---
-  # Panel top = 38, search = 44, group header ~34, row = 38, footer = 34.
-  # TODO(GUI merge): verify row/folder offsets after picker layout changes.
+  # Panel top = 38, search = 44, group header = 40 (measured), row = 38,
+  # list bottom padding = 8, footer = 34. The empty-query list overflows the
+  # 700px max panel height in the fixture, so the footer sits at the panel
+  # bottom: 38 + 700 - 17 = 721.
   $pickerW = 500
   $pickerLeft = [int](($w - $pickerW) / 2)
-  $pickerRow = @{ X = $pickerLeft + 200; Y = 38 + 44 + 34 + 19 }
-  $pickerFolder = @{ X = $pickerLeft + 60; Y = 38 + 44 + 34 + 38 + 8 + 34 - 17 }
+  $pickerMaxH = [Math]::Min(700, $h - 38 - 10)
+  $pickerHeaderH = 40
+  $pickerRow = @{ X = $pickerLeft + 200; Y = 38 + 44 + $pickerHeaderH + 19 }
+  $pickerFolder = @{ X = $pickerLeft + 60; Y = 38 + $pickerMaxH - 17 }
 
   # --- settings navigation (y centers for the 1440x900 compact density) ---
-  # TODO(GUI merge): update these y positions if the settings nav changes.
+  # Nav rows: 34px high + 1px gap, top padding 20 below the 38px top bar.
   $settingsNav = @{
     X = 100
     application = 75
     appearance = 110
     connections = 145
-    terminal = 179
-    "color-scheme" = 214
-    "config-sync" = 249
-    hotkeys = 283
-    mcp = 318
-    plugins = 353
-    shell = 387
-    ssh = 422
-    vault = 457
-    window = 491
-    "config-file" = 526
+    terminal = 180
+    "color-scheme" = 215
+    "config-sync" = 250
+    hotkeys = 285
+    mcp = 320
+    plugins = 355
+    shell = 390
+    ssh = 425
+    vault = 460
+    window = 495
+    "config-file" = 530
   }
   # Application page "enable animations" row toggle (reduce_motion=false baseline).
   $settingsAppToggle = @{ X = 1153; Y = 443 }
+
+  # --- settings -> plugins page (measured on 1440x900 compact layout) ---
+  # Row 1 (command-bar) top = 113, height 116, gap 8; toggle center = row top
+  # + 20, right-aligned at content right - 30 - 14 - 19.
+  $settingsContentRight = 222 + 980 - 30
+  $pluginsToggleX = $settingsContentRight - 14 - 19
+  $settingsPlugins = @{
+    ToggleX = $pluginsToggleX
+    CommandBarToggle = @{ X = $pluginsToggleX; Y = 134 }
+    LoggingToggle = @{ X = $pluginsToggleX; Y = 259 }
+  }
 
   # --- settings -> connections page ---
   $connNavW = 222
@@ -1036,7 +1187,7 @@ function Get-UiLayout {
     ListRight = $connListRight
   }
 
-  # --- quick command add/edit dialog (centered 460x268) ---
+  # --- quick command add/edit dialog (centered 460px wide) ---
   $dlgLeft = [int](($w - 460) / 2)
   $dlgTop = [int](($h - 268) / 2)
   $quickDialog = @{
@@ -1044,9 +1195,9 @@ function Get-UiLayout {
     CommandField = @{ X = $dlgLeft + 200; Y = $dlgTop + 142 }
   }
 
-  # --- quick-connect dialogs (reference geometry for tuning) ---
+  # --- quick-connect dialogs (top-centered Tabby floating cards) ---
   $quickConnect = @{
-    PasswordDialog = @{ X = [int](($w - 420) / 2); Y = [int](($h - 220) / 2); W = 420 }
+    PasswordDialog = @{ X = [int](($w - 420) / 2); Y = 38; W = 420 }
     BaudDialog = @{ X = [int](($w - 340) / 2); Y = 38; W = 340 }
   }
 
@@ -1056,13 +1207,13 @@ function Get-UiLayout {
     TopBar = @{
       RowY = $topRowY
       Gear = @{ X = $topGearX; Y = $topRowY }
-      BottomDockToggle = @{ X = $topDockToggleX; Y = $topRowY }
     }
     StatusBar = @{
       Height = $statusH
       Y = $statusY
       Order = $statusOrder
       Segments = $segmentPositions
+      DockToggle = $segmentPositions["dock-toggle"]
       Reconnect = $segmentPositions["reconnect"]
       Record = $segmentPositions["record"]
     }
@@ -1083,6 +1234,8 @@ function Get-UiLayout {
     Picker = @{
       Width = $pickerW
       Left = $pickerLeft
+      MaxHeight = $pickerMaxH
+      HeaderHeight = $pickerHeaderH
       Row = $pickerRow
       Folder = $pickerFolder
     }
@@ -1090,13 +1243,18 @@ function Get-UiLayout {
       NavX = $settingsNav.X
       Nav = $settingsNav
       AppAnimationsToggle = $settingsAppToggle
+      Plugins = $settingsPlugins
     }
     Connections = $connections
     QuickDialog = $quickDialog
     QuickConnect = $quickConnect
     Toast = @{ X = $w - 380; Y = $h - 82; W = 370; H = 46 }
-    # Static background region (away from the terminal prompt and chrome) used
-    # to detect full-screen modal backdrops appearing/disappearing.
+    # Top-center region over the transparent top-floating dialogs (password /
+    # baud), away from the terminal prompt text, used to detect open/close.
+    TopDialogProbe = @{ X = [int]($w / 2 - 190); Y = 58; W = 220; H = 90 }
+    # Center-screen region used to prove the SSH password dialog is the top
+    # floating card (not a centered modal with scrim).
+    CenterProbe = @{ X = [int]($w / 2 - 100); Y = [int]($h / 2 - 60); W = 200; H = 100 }
     Probe = @{ X = $w - 220; Y = 60; W = 120; H = 80 }
   }
 }
@@ -1115,6 +1273,7 @@ function Get-ConnectionRowPoint {
       "dup" { $slot = 1 }
       "edit" { $slot = 2 }
       "play" { $slot = 3 }
+      "default" { $slot = 4 }
       default { $slot = 0 }
     }
     $centerOffset = ($C.ActionWidth / 2) + ($slot * ($C.ActionWidth + $C.ActionGap))

@@ -4,9 +4,9 @@
 # Ctrl+Shift+T using the configured default terminal.
 #
 # Note: the old selector right-click "set as default terminal" entry is gone.
-# Setting the default terminal moves to Settings -> Connections (see the TODO
-# note in modules/connections.ps1); here we only verify that the configured
-# default_profile from global.yaml is honored.
+# Setting the default terminal lives in Settings -> Connections (covered by the
+# connections module); here we verify that the configured default_profile from
+# global.yaml is honored by + / Ctrl+Shift+T.
 
 function Invoke-GuiE2EWorkspace {
   $L = Get-UiLayout

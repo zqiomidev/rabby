@@ -1,7 +1,22 @@
 # Module: command-bar
-# Bottom command dock show/hide (Esc / Ctrl+L / layout-defined toggle point),
-# command send, history recall, quick command chip direct send, quick command
-# add/edit dialog, and drag-resize persistence.
+# Builtin command-bar plugin dock (owned by com.dotterm.builtin.command-bar):
+# show/hide (Esc / Ctrl+L / status-bar dock-toggle), command send via Core
+# session.input (source=gui), history recall, fixture quick chip direct send,
+# quick command add/edit persisted to the plugin data file
+# (<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json),
+# and drag-resize persistence.
+
+function Get-E2EQuickCommands {
+  $path = $script:E2E.QuickCommandsFile
+  if (-not (Test-Path -LiteralPath $path)) { return @() }
+  try {
+    $parsed = (Get-Content -LiteralPath $path -Raw -ErrorAction Stop) | ConvertFrom-Json
+    if ($null -eq $parsed) { return @() }
+    return @($parsed)
+  } catch {
+    return @()
+  }
+}
 
 function Invoke-GuiE2ECommandBar {
   $L = Get-UiLayout
@@ -14,10 +29,12 @@ function Invoke-GuiE2ECommandBar {
   } 12000 "startup default session"
   $sid1 = $startup.data[0].id
   Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened gui-local ($sid1)"
+  Check (Test-Path -LiteralPath $script:E2E.QuickCommandsFile) "command-bar plugin quick_commands.json fixture exists in the isolated data root"
 
-  Write-Host "[gui-e2e][command-bar] command send"
+  Write-Host "[gui-e2e][command-bar] command send via Core session.input (source=gui)"
   Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
   Start-Sleep -Milliseconds 150
+  $logBeforeSend = Get-CoreLogText
   Combo @($VK.Ctrl) ([byte][char]'L')
   Start-Sleep -Milliseconds 300
   Send-Text "set C=CMDBAR"
@@ -32,6 +49,12 @@ function Invoke-GuiE2ECommandBar {
     } catch { $false }
   } 10000 "command bar output CMDBAR_77ab" | Out-Null
   Pass "command bar sends command to focused session"
+  $logAfterSend = Get-CoreLogText
+  $newLog = ""
+  if ($logAfterSend.Length -gt $logBeforeSend.Length) {
+    $newLog = $logAfterSend.Substring($logBeforeSend.Length)
+  }
+  Check ([regex]::IsMatch($newLog, "session\.input audit source=Gui target=\S+ session_id=$([regex]::Escape($sid1)) byte_len=(?:[2-9]|[1-9]\d+)")) "command bar submission reached Core through session.input with source=gui (multi-byte input)"
   Shot "command-bar"
 
   Write-Host "[gui-e2e][command-bar] history recall + Enter resend"
@@ -85,21 +108,29 @@ function Invoke-GuiE2ECommandBar {
   Shot "quick-chip"
 
   Write-Host "[gui-e2e][command-bar] toggle hides/restores the dock"
-  # TODO(GUI merge): the explicit dock toggle moves from the top bar to the
-  # bottom-right status bar. Get-BottomDockTogglePoint() follows the layout
-  # config, so only Get-UiLayout needs updating after that merge.
+  # The dock toggle is the builtin command-bar plugin's status-bar segment
+  # (status-dock-toggle). Get-BottomDockTogglePoint reads it from Get-UiLayout.
   $togglePoint = Get-BottomDockTogglePoint
   $chipCountBefore = ([regex]::Matches((Invoke-Cli @("session", "snapshot", $sid1)).data.text, "CHIP_RESULT_CHIP")).Count
-  Click-Rel $togglePoint.X $togglePoint.Y
-  Start-Sleep -Milliseconds 500
+  $dockProbe = @{ X = 20; Y = $D.CardTop + 8; W = 300; H = 60 }
+  $dockVisibleHash = Get-RegionHash $dockProbe.X $dockProbe.Y $dockProbe.W $dockProbe.H
+  $dockHidden = Click-Until -Point $togglePoint -Attempts 3 -TimeoutMs 2500 -What "status-dock-toggle hide dock" -Cond {
+    $h = Get-RegionHash $dockProbe.X $dockProbe.Y $dockProbe.W $dockProbe.H
+    if ($h -ne $dockVisibleHash) { $h } else { $null }
+  }
+  if ($null -eq $dockHidden) { Fail "dock toggle did not hide the command dock" }
   Click-Rel $D.FirstChip.X $D.FirstChip.Y
   Start-Sleep -Milliseconds 400
   $chipCountHidden = ([regex]::Matches((Invoke-Cli @("session", "snapshot", $sid1)).data.text, "CHIP_RESULT_CHIP")).Count
   Check ($chipCountHidden -eq $chipCountBefore) "dock toggle hides the dock (chip click ignored)"
   Pass "dock toggle hides the bottom dock for the current session"
   Shot "bottom-hidden"
-  Click-Rel $togglePoint.X $togglePoint.Y
-  Start-Sleep -Milliseconds 450
+  $dockHiddenHash = Get-RegionHash $dockProbe.X $dockProbe.Y $dockProbe.W $dockProbe.H
+  $dockShown = Click-Until -Point $togglePoint -Attempts 3 -TimeoutMs 2500 -What "status-dock-toggle show dock" -Cond {
+    $h = Get-RegionHash $dockProbe.X $dockProbe.Y $dockProbe.W $dockProbe.H
+    if ($h -ne $dockHiddenHash) { $h } else { $null }
+  }
+  if ($null -eq $dockShown) { Fail "dock toggle did not restore the command dock" }
   Click-Rel $D.FirstChip.X $D.FirstChip.Y
   Wait-Until {
     $snap = Invoke-Cli @("session", "snapshot", $sid1)
@@ -126,7 +157,7 @@ function Invoke-GuiE2ECommandBar {
   } 5000 "bottom_bar_height reset"
   Pass "bottom bar double-click resizer restored default height (108)"
 
-  Write-Host "[gui-e2e][command-bar] quick command add/edit dialog"
+  Write-Host "[gui-e2e][command-bar] quick command add/edit dialog (plugin data file)"
   Click-Rel $D.AddButton.X $D.AddButton.Y
   Start-Sleep -Milliseconds 350
   Shot "quick-dialog-add"
@@ -140,10 +171,13 @@ function Invoke-GuiE2ECommandBar {
   Shot "quick-dialog-filled"
   Combo @($VK.Ctrl) $VK.Enter
   $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "gui-local")
-    if ($p.data.content -match "name: ipcheck" -and $p.data.content -match "command: echo QUICKADD_OK") { $p } else { $null }
-  } 8000 "quick command added to profile"
-  Pass "quick command add dialog appends name + command to Profile YAML"
+    $commands = Get-E2EQuickCommands
+    $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKADD_OK" }
+    if ($hit) { $hit } else { $null }
+  } 8000 "quick command added to plugin quick_commands.json"
+  Pass "quick command add dialog writes name + command to plugin quick_commands.json"
+  $profileAfterAdd = Invoke-Cli @("profile", "show", "gui-local")
+  Check (-not ($profileAfterAdd.data.content -match "QUICKADD_OK")) "quick command add does not write to the Profile YAML"
   Start-Sleep -Milliseconds 400
   Shot "quick-dialog-saved"
 
@@ -159,10 +193,14 @@ function Invoke-GuiE2ECommandBar {
   Start-Sleep -Milliseconds 200
   Combo @($VK.Ctrl) $VK.Enter
   $null = Wait-Until {
-    $p = Invoke-Cli @("profile", "show", "gui-local")
-    if ($p.data.content -match "command: echo QUICKEDIT_OK" -and $p.data.content -match "name: ipcheck" -and $p.data.content -notmatch "QUICKADD_OK") { $p } else { $null }
-  } 8000 "quick command edited in profile"
-  Pass "quick command edit dialog updates name + command in Profile YAML"
+    $commands = Get-E2EQuickCommands
+    $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKEDIT_OK" }
+    $old = $commands | Where-Object { $_.command -eq "echo QUICKADD_OK" }
+    if ($hit -and -not $old) { $hit } else { $null }
+  } 8000 "quick command edited in plugin quick_commands.json"
+  Pass "quick command edit dialog updates name + command in plugin quick_commands.json"
+  $profileAfterEdit = Invoke-Cli @("profile", "show", "gui-local")
+  Check (-not ($profileAfterEdit.data.content -match "QUICKEDIT_OK")) "quick command edit does not write to the Profile YAML"
   Start-Sleep -Milliseconds 400
   Shot "quick-dialog-edited"
   Click-Rel $D.SecondChip.X $D.SecondChip.Y

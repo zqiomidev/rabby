@@ -38,8 +38,8 @@ echo "== [2/3] MCP Server e2e =="
 SKIP_BUILD=1 bash scripts/e2e/run-mcp-server-e2e.sh || exit 1
 
 if [ "$IS_WINDOWS" = "1" ] && [ "${SKIP_GUI:-0}" != "1" ]; then
-  echo "== [3/3] GUI real end-to-end =="
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -BinDir "$BIN_DIR" -ArtifactDir "$GUI_ARTIFACT_DIR" || exit 1
+  echo "== [3/3] GUI real end-to-end (all modules) =="
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module all -BinDir "$BIN_DIR" -ArtifactDir "$GUI_ARTIFACT_DIR" || exit 1
 else
   echo "== [3/3] GUI real end-to-end skipped (Windows-only / SKIP_GUI=1) =="
 fi

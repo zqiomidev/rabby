@@ -9,7 +9,8 @@
 function Invoke-GuiE2EQuickConnect {
   $L = Get-UiLayout
   $P = $L.Picker
-  $probe = $L.Probe
+  $topProbe = $L.TopDialogProbe
+  $centerProbe = $L.CenterProbe
 
   $startup = Wait-Until {
     $s = Get-Sessions
@@ -19,10 +20,31 @@ function Invoke-GuiE2EQuickConnect {
   $baseCount = $startup.data.Count
   Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened gui-local ($sid1)"
 
-  Write-Host "[gui-e2e][quick-connect] selector groups, filter, Esc"
+  Write-Host "[gui-e2e][quick-connect] selector groups + open config folder footer"
   Open-ProfilePicker
-  Start-Sleep -Milliseconds 300
+  Start-Sleep -Milliseconds 350
   Shot "picker-groups"
+  # With the empty query the picker list overflows and the panel is capped at
+  # its max height, so the footer sits at a deterministic panel-bottom point.
+  $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
+  $sessionsBeforeFolder = (Get-Sessions).data.Count
+  Click-Rel $P.Folder.X $P.Folder.Y
+  Start-Sleep -Milliseconds 900
+  Shot "folder-opened"
+  $script:E2E.GuiProc.Refresh()
+  Check (-not $script:E2E.GuiProc.HasExited) "open-folder footer action keeps GUI alive"
+  Check (Test-Path -LiteralPath $dataProfilesDir) "data-root profiles directory exists for open-folder ($dataProfilesDir)"
+  Check ((Get-Sessions).data.Count -eq $sessionsBeforeFolder) "open-folder footer does not open a session"
+  Pass "picker open-folder footer launches the platform file manager"
+  Ensure-Foreground
+  Start-Sleep -Milliseconds 300
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 350
+  Check ((Get-Sessions).data.Count -eq $baseCount) "picker closes with Esc after folder action"
+
+  Write-Host "[gui-e2e][quick-connect] selector filter groups, Esc"
+  Open-ProfilePicker
+  Start-Sleep -Milliseconds 250
   Send-Text "gui-local"
   Start-Sleep -Milliseconds 300
   Shot "picker-filter-gui-local"
@@ -31,22 +53,6 @@ function Invoke-GuiE2EQuickConnect {
   $afterPickerEsc = Get-Sessions
   Check ($afterPickerEsc.data.Count -eq $baseCount) "connection selector Esc closed without opening a session"
   Pass "connection selector opens with grouped rows and closes on Esc"
-
-  Write-Host "[gui-e2e][quick-connect] open config folder footer"
-  Open-ProfilePicker
-  Send-Text "gui-local"
-  Start-Sleep -Milliseconds 300
-  Click-Rel $P.Folder.X $P.Folder.Y
-  Start-Sleep -Milliseconds 700
-  $script:E2E.GuiProc.Refresh()
-  Check (-not $script:E2E.GuiProc.HasExited) "open-folder footer action keeps GUI alive"
-  Check (Test-Path -LiteralPath $script:E2E.Profiles) "user profile directory exists for open-folder"
-  Pass "picker open-folder footer launches the platform file manager"
-  Shot "folder-opened"
-  Ensure-Foreground
-  Start-Sleep -Milliseconds 250
-  Key $VK.Esc
-  Start-Sleep -Milliseconds 350
 
   Write-Host "[gui-e2e][quick-connect] single-click connects existing profile"
   Open-ProfilePicker
@@ -73,7 +79,8 @@ function Invoke-GuiE2EQuickConnect {
   Pass "picker-opened session closed with Ctrl+W"
 
   Write-Host "[gui-e2e][quick-connect] SSH quick connect password dialog"
-  $sshBaselineProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
+  $sshBaselineProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
+  $centerBaselineProbe = Get-RegionHash $centerProbe.X $centerProbe.Y $centerProbe.W $centerProbe.H
   $profilesBeforeSsh = Get-Profiles
   $beforeSshIds = @($profilesBeforeSsh | ForEach-Object { $_.id })
   $sessionsBeforeSsh = (Get-Sessions).data.Count
@@ -86,28 +93,29 @@ function Invoke-GuiE2EQuickConnect {
   Shot "ssh-password-dialog"
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "SSH quick connect shows the password dialog"
-  $sshDialogProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
-  Check ($sshDialogProbe -ne $sshBaselineProbe) "SSH password dialog overlay is visible"
+  $sshDialogProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
+  $sshDialogCenter = Get-RegionHash $centerProbe.X $centerProbe.Y $centerProbe.W $centerProbe.H
+  Check ($sshDialogProbe -ne $sshBaselineProbe) "SSH password top floating card is visible"
+  Check ($sshDialogCenter -eq $centerBaselineProbe) "SSH password dialog is a top card (center of window stays clear)"
   Check ((Get-Sessions).data.Count -eq $sessionsBeforeSsh) "SSH quick connect waits for password before opening a session"
-  $sshProfiles = Wait-Until {
+  $sshProfiles = @(Wait-Until {
     $now = Get-Profiles
     $new = @($now | Where-Object { $_.id -notin $beforeSshIds })
     if ($new.Count -ge 1) { $new } else { $null }
-  } 6000 "SSH quick connect created profile via Core"
+  } 6000 "SSH quick connect created profile via Core")
   Check ($sshProfiles.Count -ge 1) "SSH quick connect created a user config via Core"
   Key $VK.Esc
   Start-Sleep -Milliseconds 500
   Shot "ssh-password-dialog-cancelled"
   Check ((Get-Sessions).data.Count -eq $sessionsBeforeSsh) "cancelling SSH password leaves no session"
-  $sshAfterCancelProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
+  $sshAfterCancelProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
   Check ($sshAfterCancelProbe -eq $sshBaselineProbe) "SSH password dialog closes on Esc"
-  foreach ($qp in $sshProfiles) {
-    try { $null = Invoke-Cli @("profile", "delete", $qp.id) } catch { }
-  }
-  Start-Sleep -Milliseconds 500
+  # The SSH quick-connect config stays in this module's isolated profile dir
+  # (CLI has no profile delete subcommand; later checks snapshot the baseline).
+  Start-Sleep -Milliseconds 300
 
   Write-Host "[gui-e2e][quick-connect] serial COM3 baud dialog (cancel)"
-  $baudBaselineProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
+  $baudBaselineProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
   $profilesBeforeSerial = Get-Profiles
   $beforeSerialIds = @($profilesBeforeSerial | ForEach-Object { $_.id })
   $sessionsBeforeSerial = (Get-Sessions).data.Count
@@ -120,8 +128,8 @@ function Invoke-GuiE2EQuickConnect {
   Shot "serial-baud-dialog"
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "serial profile selection opens the baud dialog"
-  $baudDialogProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
-  Check ($baudDialogProbe -ne $baudBaselineProbe) "serial baud selector overlay is visible"
+  $baudDialogProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
+  Check ($baudDialogProbe -ne $baudBaselineProbe) "serial baud selector top floating card is visible"
   Check ((Get-Sessions).data.Count -eq $sessionsBeforeSerial) "serial baud dialog waits before opening a session"
   Key $VK.Esc
   Start-Sleep -Milliseconds 400
@@ -130,7 +138,7 @@ function Invoke-GuiE2EQuickConnect {
   $afterCancelProfiles = Get-Profiles
   $unexpectedSerial = @($afterCancelProfiles | Where-Object { $_.id -notin $beforeSerialIds })
   Check ($unexpectedSerial.Count -eq 0) "cancelling serial baud dialog does not create a config"
-  $baudAfterCancelProbe = Get-RegionHash $probe.X $probe.Y $probe.W $probe.H
+  $baudAfterCancelProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
   Check ($baudAfterCancelProbe -eq $baudBaselineProbe) "serial baud dialog closes on Esc"
   Pass "quick connect serial baud dialog is wired"
 
@@ -144,7 +152,7 @@ function Invoke-GuiE2EQuickConnect {
   Shot "serial-baud-default"
   # Enter confirms the pre-selected row; the persisted config must record 115200.
   Key $VK.Enter
-  $serialDefaultProfiles = Wait-Until {
+  $serialDefaultProfiles = @(Wait-Until {
     $now = Get-Profiles
     $new = @($now | Where-Object { $_.id -notin $beforeDefaultIds })
     $matched = @()
@@ -155,7 +163,7 @@ function Invoke-GuiE2EQuickConnect {
       }
     }
     if ($matched.Count -ge 1) { $matched } else { $null }
-  } 8000 "serial baud default 115200 profile"
+  } 8000 "serial baud default 115200 profile")
   Check ($serialDefaultProfiles.Count -ge 1) "serial baud dialog defaults to 115200 (persisted baud_rate)"
   Shot "serial-baud-confirmed"
   Start-Sleep -Milliseconds 1200
@@ -167,9 +175,6 @@ function Invoke-GuiE2EQuickConnect {
       if ($s.data.Count -le $sessionsBeforeSerial) { $s } else { $null }
     } 8000 "serial session closed"
   }
-  foreach ($sp in $serialDefaultProfiles) {
-    try { $null = Invoke-Cli @("profile", "delete", $sp.id) } catch { }
-  }
   Start-Sleep -Milliseconds 300
-  Pass "serial baud default 115200 verified and cleaned up"
+  Pass "serial baud default 115200 verified (isolated profile and session closed)"
 }

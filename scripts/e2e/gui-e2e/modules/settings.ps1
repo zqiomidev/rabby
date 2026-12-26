@@ -15,8 +15,7 @@ function Invoke-GuiE2ESettings {
   $sessionCount = $startup.data.Count
 
   Write-Host "[gui-e2e][settings] gear opens the settings UI"
-  Click-Rel $L.TopBar.Gear.X $L.TopBar.Gear.Y
-  Start-Sleep -Milliseconds 700
+  Open-Settings
   Shot "settings-application"
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "gear opens the in-window settings UI"
@@ -40,9 +39,7 @@ function Invoke-GuiE2ESettings {
     @{ key = "application"; name = "settings-application-return" }
   )
   foreach ($page in $pages) {
-    $navY = $S.Nav[$page.key]
-    Click-Rel $S.NavX $navY
-    Start-Sleep -Milliseconds 260
+    Open-SettingsPage $page.key
     Shot $page.name
     $script:E2E.GuiProc.Refresh()
     Check (-not $script:E2E.GuiProc.HasExited) "settings page $($page.name) rendered"
@@ -54,27 +51,28 @@ function Invoke-GuiE2ESettings {
   $beforeToggle = Invoke-Cli @("profile", "show", "global")
   $revToggle = [int]$beforeToggle.data.revision
   $toggle = $S.AppAnimationsToggle
-  Click-Rel $toggle.X $toggle.Y
-  Start-Sleep -Milliseconds 900
-  $afterToggle = Wait-Until {
+  $afterToggle = Click-Until -Point $toggle -Attempts 3 -TimeoutMs 3500 -What "application animations toggle on" -Cond {
     $p = Invoke-Cli @("profile", "show", "global")
     if ($p.data.content -match "reduce_motion: true") { $p } else { $null }
-  } 5000 "settings toggle persisted to global.yaml"
-  Check ($afterToggle.data.content -match "reduce_motion: true") "application settings toggle saved app.reduce_motion to global.yaml"
-  Check ($afterToggle.data.content -match "# e2e-global-comment") "settings save preserved YAML comments"
-  Check ([int]$afterToggle.data.revision -gt $revToggle) "global.yaml revision advanced after settings save"
+  }
+  Check ($null -ne $afterToggle) "application settings toggle click took effect"
+  if ($null -ne $afterToggle) {
+    Check ($afterToggle.data.content -match "reduce_motion: true") "application settings toggle saved app.reduce_motion to global.yaml"
+    Check ($afterToggle.data.content -match "# e2e-global-comment") "settings save preserved YAML comments"
+    Check ([int]$afterToggle.data.revision -gt $revToggle) "global.yaml revision advanced after settings save"
+  }
   Shot "settings-application-saved"
-  Click-Rel $toggle.X $toggle.Y
-  $null = Wait-Until {
+  $restoredToggle = Click-Until -Point $toggle -Attempts 3 -TimeoutMs 3500 -What "application animations toggle off" -Cond {
     $p = Invoke-Cli @("profile", "show", "global")
     if ($p.data.content -match "reduce_motion:\s*false") { $p } else { $null }
-  } 5000 "settings toggle restored to default"
-  Pass "application animation toggle restored to default"
+  }
+  Check ($null -ne $restoredToggle) "application animation toggle restored to default"
+  Pass "application animation toggle persisted and restored"
   Start-Sleep -Milliseconds 400
 
   Write-Host "[gui-e2e][settings] config file page basic"
-  Click-Rel $S.NavX $S.Nav["config-file"]
-  Start-Sleep -Milliseconds 350
+  Open-SettingsPage "config-file"
+  Start-Sleep -Milliseconds 120
   Shot "settings-config-file-open"
   $script:E2E.GuiProc.Refresh()
   Check (-not $script:E2E.GuiProc.HasExited) "config file page renders and keeps GUI alive"

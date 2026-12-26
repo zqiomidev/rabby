@@ -63,12 +63,12 @@ function Invoke-GuiE2EReconnect {
   Shot "status-disconnected"
 
   $reconnectPoint = $L.StatusBar.Reconnect
-  Click-Rel $reconnectPoint.X $reconnectPoint.Y
-  $reconnected = Wait-Until {
+  $reconnected = Click-Until -Point $reconnectPoint -Attempts 3 -TimeoutMs 5000 -What "status-bar reconnect" -Cond {
     $s = Get-Sessions
     $hit = $s.data | Where-Object { $_.id -eq $sid2 -and $_.state -eq "Connected" }
     if ($hit) { $s } else { $null }
-  } 12000 "session reconnected in place"
+  }
+  if ($null -eq $reconnected) { Fail "timed out waiting for session reconnected in place" }
   Check ($reconnected.data.Count -eq 2) "reconnect did not create a new session/tab"
   Check ([bool]($reconnected.data | Where-Object { $_.id -eq $sid2 })) "reconnect kept the same session id $sid2"
   Start-Sleep -Milliseconds 500
