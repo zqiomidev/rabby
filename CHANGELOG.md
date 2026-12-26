@@ -2,6 +2,13 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-26（MCP Token 与配置页改造；配置和连接真实逻辑）
+
+- **MCP 64 位明文 Bearer Token 后端**（`960e294`）：`mcp_server.http.auth.token_secret` 支持 `secret://<ns>/<id>/<field>` 引用或随机生成的 64 位高熵 base64 明文 Token（≥43 字符、base64 字符集、≥12 种不同字符）；Profile Schema/语义校验、嵌入式 HTTP 与 MCP 认证/安全校验统一使用 `is_valid_mcp_token`；新增嵌入式 HTTP 生成 Token e2e；校验错误不回显 Token 内容。
+- **MCP 设置页改造**（`c2515a2`，适配当前 9 项设置导航与 5 Tab 页面）：监听与认证页新增监听 IP 下拉（本机回环/IPv6 回环/检测到的局域网 IPv4/0.0.0.0/自定义；保留当前端口且仍可手输 IP:PORT）、Token 掩码显示 + 眼睛显隐 + 一键生成 64 位 CSPRNG Token +「复制安装提示词」（地址与 Token 仅写入剪贴板，不落日志）；工具权限页改为 4 组工具开关（会话与终端/输入与命令/配置读取/配置写入）替代工具 allow/deny 文本列表，未启用组保存为 deny；保留保存/重置底栏并新增保存成功 toast；补全 eye/eye-off/refresh 图标与本地化文案。
+- **配置和连接 UI 与真实逻辑**（线性合入 wt-3 `604a767` + `dd60f2f`）：按 Tabby 复刻配置和连接页（顶栏配置/高级设置 Tabs、配置列表、父子分组、筛选、新建/克隆/隐藏/删除、模板选择器、编辑弹窗基础信息、SSH 通用/端口转发/高级、Local、WSL、Serial、Telnet 字段），并全部接入 Core/Profile/global.yaml 真实持久化与热更新；Profile 根字段 `color/group/disable_dynamic_title/behavior_on_session_end/clear_service_messages_on_connect`、全局 `profiles`（分组、按类型默认值、黑名单、最近数量、显示内置、终端标识、默认快速连接类型）、继承默认值深度合并、SSH `auth.method: auto`/多私钥/`term`、Serial `slow_send`、Core 终端标识环境变量、会话结束 close/reconnect 与动态标题/连接后清屏均生效。按用户批准降级并移除 UI 的项：SSH 代理模式、X11/Agent 转发、Skip MotD/Banner、复用会话/记住目录、加密算法/登录脚本/输入流 Tab、串口/Telnet 流处理行、管理员运行/目录浏览、passphrase UI、多跳板机、校验位 Mark/Space/停止位 1.5/Xany、色彩 Tab；原始套接字模板复用 Telnet。
+- **验证**：`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui`（含 MCP 生成 Token e2e）、`cargo check -p dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`（110 lib + 9 bin 通过，1 ignored）、`cargo run -p dotterm-docs -- --check` 均通过；wt-3 真机 GUI 验证截图见 `target/ui-connections-real2/`、`ui-connections-verify2/`、`ui-connections-verify4/`、`ui-connections-group/`。
+
 ### 2026-12-26（Shell 集成、字体粗细、光标形状与闪烁）
 
 - **Shell 集成（Windows 资源管理器）**：设置→常规新增「Shell 集成」开关（仅 Windows 显示），通过 HKCU 注册表安装/移除 `Directory` 与 `Directory\Background` 右键「Open Dotterm here」菜单项，命令为 `<gui> --open-dir "%V"`；GUI 启动参数支持 `--open-dir <dir>`，已有 GUI 时经本地 handoff socket 转发到现有窗口并置前，未运行时启动 GUI 后打开目录。Core 新增 `session.openDirectory`：默认终端为本地终端（如 Git Bash/PowerShell/CMD）时直接使用，若为 SSH/WSL/串口/Telnet 等非本地连接则回退到检测到的本地 PowerShell/CMD（再回退 `local-default`），并通过 `PtySpawnSpec::from_profile_with_cwd` 仅对本次会话覆盖 `cwd`。

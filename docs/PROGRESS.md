@@ -14,9 +14,9 @@ updated: 2026-12-26
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
 
-- **分支/状态**：`master`（已线性合入 WASM 插件原生化 `fd44fa7`/`f387463` 与 wt-1 设置页合并/外观/放大模式分支；wt-3 配置和连接逻辑开发 agent 仍进行中；未推送）。已完成：WASM 插件原生化；插件页清理 + `plugins.wasm` 默认资源限制；设置导航收敛为 9 项、顶部帮助浮层、字体/字号/间隔下拉、UI 缩放与放大模式、持久设置标签；Shell 集成（资源管理器右键从目录打开终端、GUI 单实例转发、Core 本地 Shell 回退与 cwd 覆盖）；终端字体粗细、光标形状与光标闪烁配置。
+- **分支/状态**：`master`（已线性合入 WASM 插件原生化 `fd44fa7`/`f387463`、wt-1 设置页合并/外观/放大模式分支、MCP Token 与配置页改造 `960e294`/`c2515a2`、wt-3 配置和连接 UI 与真实逻辑 `604a767`/`dd60f2f`；未推送）。已完成：WASM 插件原生化；插件页清理 + `plugins.wasm` 默认资源限制；设置导航收敛为 9 项、顶部帮助浮层、字体/字号/间隔下拉、UI 缩放与放大模式、持久设置标签；Shell 集成（资源管理器右键从目录打开终端、GUI 单实例转发、Core 本地 Shell 回退与 cwd 覆盖）；终端字体粗细、光标形状与光标闪烁配置；MCP 64 位明文 Token 生成/显隐/安装提示词、监听 IP 下拉与工具分组开关；配置和连接页/弹窗接入真实 Profile 持久化、分组、默认值、模板、密钥串密码与会话行为。
 - **进行中**：主 Agent 实机调试与 GUI e2e 分模块适配（并行 UI Agent 持有 GUI e2e 独占锁时本分支未跑真机 GUI e2e）。
-- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo test --workspace --exclude dotterm-gui` 通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest WASM 校验）；plugin e2e 42 checks、wasm plugin e2e 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
+- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui` 通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest WASM 校验、MCP 生成 Token 嵌入式 HTTP e2e）；`cargo check -p dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`（110 lib + 9 bin 通过，1 ignored）通过；plugin e2e 42 checks、wasm plugin e2e 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；wt-3 真机 GUI 验证（配置列表/编辑保存回写/黑名单/分组/高级设置）通过并保留截图；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
 
 ## 2. 已完成功能
 
@@ -27,20 +27,20 @@ updated: 2026-12-26
 | 外部 SDK | ✅ | `dotterm-sdk` 全量覆盖安全操作/事件、阻塞门面、`PluginClient`、`plugin_runtime`、Target API 重导出 |
 | 插件后端（external + WASM） | ✅ | `kind: external` 独立进程 Host + `dotterm-sdk`；`kind: wasm` 单个 `.wasm` 在 Core 内嵌 Wasmtime 32.0.1 沙箱执行（`global.plugins.wasm` 可配默认内存 1–64 MiB/CPU fuel/超时，manifest 显式值优先；trap 隔离、无 UI 贡献、零 host 导入）；`dotterm-wasm-plugin-sdk` + `examples/plugins/wasm-hello`；`kind: builtin` 已移除 |
 | 原生日志与命令栏 | ✅ | logging 为 Core 原生（`dotterm_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生）；command-bar 为 GUI 原生（`<data-root>/state/quick_commands.json`，旧插件数据只读迁移）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略 |
-| GUI 基础界面 | ✅ | Tabby 风格设置页（9 项导航、持久设置标签、帮助浮层、字体/字号/间隔下拉、放大模式）、配置和连接管理、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏、Shell 集成（Windows 资源管理器目录右键打开终端） |
+| GUI 基础界面 | ✅ | Tabby 风格设置页（9 项导航、持久设置标签、帮助浮层、字体/字号/间隔下拉、放大模式）、配置和连接页与编辑弹窗接入真实 Profile/global.yaml/Core（列表/父子分组/模板新建/克隆/隐藏/默认配置/高级设置/密钥串密码；SSH/Local/WSL/Serial/Telnet 字段，降级项已移除 UI 无占位）、MCP 页（5 Tab、IP 下拉、Token 生成/显隐/安装提示词、4 组工具开关）、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏、Shell 集成（Windows 资源管理器目录右键打开终端） |
 | GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页顶部插件目录安装入口 + 已安装插件启停 + WASM 默认资源限制表单（内存/CPU fuel/超时），移除过时空态/内置/贡献/YAML 描述 |
 | 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
 | GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入；待按 Agent 2 新 UI 调整坐标/断言、启用 `plugins` 模块并实机跑全量 |
 
 ## 3. 待办（按顺序）
 
-1. 合并并行 UI Agent 分支后，由主 Agent 拿独占锁 `D:/Workplace/Codes/.dotterm-gui-e2e.lock` 实机逐模块跑 GUI e2e（含更新后的 `plugins`/`command-bar`/`status-bar`/`settings` 模块；`quick_commands.json` 已迁至 `<data-root>/state/`，插件页不再有内置行）。
+1. 由主 Agent 拿独占锁 `D:/Workplace/Codes/.dotterm-gui-e2e.lock` 实机逐模块跑 GUI e2e（更新 `settings`/`mcp`/`connections` 模块以适配新设置布局、MCP 控件与配置弹窗；`quick_commands.json` 已迁至 `<data-root>/state/`，插件页不再有内置行）。
 2. 最终验证：`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/wasm-plugin/compat e2e、GUI 模块 `all`；确认未 push。
 3. 已知限制/后续：WASM 插件暂不提供 UI 贡献（toolbar/status_bar/command_bar/settings/WebView）；示例 `.wasm` 不入库，需 `rustup target add wasm32-wasip1` 后由 `build.sh`/`build.ps1` 构建；分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
 ### 后续需求（用户 2026-12-26 拍板，晚点再做，先记录）
 
-5. **配置和连接 1:1 复刻（核心功能，用户 2026-12-26 明确要求，不得删减）**：
+5. **配置和连接 1:1 复刻（已完成真实逻辑接入；用户批准按项降级且已移除对应 UI/空间，降级清单见 `docs/12-ui-design.md` 与 CHANGELOG）**：
    - 用户提供的全部截图保存在 `D:\Workplace\Codes\tabby-ui-preview\preview\user-screenshots\`（01-09），完整逐项核对清单见 `D:\Workplace\Codes\tabby-ui-preview\preview\connections-1to1-checklist.md`；**截图里的功能与控件必须全部复刻**，不能以“暂不支持”删掉控件；Dotterm 缺少的 Profile schema/Core/适配器能力需补齐并写校验/测试（确属平台不可用的按平台条件隐藏并在核对表注明）。
    - 范围包括但不限于：顶栏 `配置 | 高级设置` Tabs；配置列表（默认新标签页配置下拉、筛选、`+ 新建` 下拉含新配置/新建分组、分组树折叠/编辑/删除/嵌套、分组默认配置设置、行图标/颜色/名称/描述/类型徽标/启动/更多菜单 Duplicate/Hide/Show/Delete、内置只读、默认终端）；高级设置（在选择器中显示最近配置数量、在选择器中显示内置配置开关、终端标识下拉、默认“连接到”类型下拉、默认配置设置按类型编辑/删除）；新建模板选择器（`选择一个基本配置作为模板` + Template（SSH 连接/Telnet 会话/串口连接/原始套接字连接）/ Duplicate an existing profile 列表）；编辑配置弹窗左列（名称/分组/图标/颜色/禁用动态标签页标题/在会话结束时关闭 自动/保留/重连/关闭/连接后清空终端）与按类型 Tabs（SSH：通用（连接模式 Direct/Proxy command/Jump host/SOCKS proxy/HTTP proxy、Host/Port、用户名、身份验证方法 自动/密码/密钥/代理/交互式、保存/忘记密码 keychain、私钥列表增删）/端口（端口转发）/高级设置（X11、Agent forwarding、Skip MoTd/banner、Reuse session、Remember current directory、Terminal type、Keep Alive Interval、Max Keep Alive Count、Ready Timeout）/加密方法（Ciphers/Key exchange/HMAC/Host key/Compression）/色彩（配色方案选择器）/登录脚本/输入；串口：通用（Device/Baud rate/Stream processing settings）/高级设置（Data bits/Stop bits/Parity/RTS-CTS/XON/XOFF/Xany/Slow feed）/色彩/登录脚本/输入；Local：通用（命令行编辑器、Run as administrator、Working directory+文件夹选择、Environment 编辑器）/色彩；Telnet：通用（Host/Port/Stream processing settings）/登录脚本/输入；WSL 与原始套接字模板对应控件）；分组编辑弹窗（名称/父分组选择/图标/颜色/分组默认配置设置/删除）；以及这些控件的真实 Core 持久化/热更新/校验与真机 e2e。
    - 验收必须逐项对照上述清单截图/源码检查功能缺失与控件缺失，并提交核对表；不得以“窗口存活”代替。
