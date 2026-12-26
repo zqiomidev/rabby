@@ -594,6 +594,7 @@ schema_version: 1
 id: global
 kind: global
 name: Global
+# e2e-global-comment
 app:
   editor: '"$EditorHelper" {path}'
 workspace:
@@ -697,20 +698,20 @@ logging:
   Check ($toastGone -eq $toastBaseline) "info toast auto-dismissed after ~2s"
   Pass "compact toast auto-dismisses and restores the screen"
 
-  # 1c. Profile selector: no Built-in templates, filter "built-in" yields no
-  # connectable rows, so Enter must not open a session.
-  Write-Host "[gui-e2e] 1c. profile selector has no templates"
+  # 1c. Tabby-style connection selector: grouped rows, filter, Esc closes
+  # without opening a session.
+  Write-Host "[gui-e2e] 1c. connection selector groups and filter"
   Open-ProfilePicker
-  Send-Text "built-in"
   Start-Sleep -Milliseconds 300
-  Shot "picker-no-templates"
-  Key $VK.Enter
-  Start-Sleep -Milliseconds 450
-  $noTemplateCheck = Get-Sessions
-  Check ($noTemplateCheck.data.Count -eq 1) "picker has no Built-in template rows (Enter on built-in filter opened no session)"
+  Shot "picker-groups"
+  Send-Text "gui-local"
+  Start-Sleep -Milliseconds 300
+  Shot "picker-filter-gui-local"
   Key $VK.Esc
   Start-Sleep -Milliseconds 300
-  Pass "profile selector lists only real connectable terminal profiles"
+  $afterPickerEsc = Get-Sessions
+  Check ($afterPickerEsc.data.Count -eq 1) "connection selector Esc closed without opening a session"
+  Pass "connection selector opens with grouped rows and closes on Esc"
 
   # -------------------------------------------------------------------------
   # 2. Real keyboard input to terminal -> output in Core snapshot
@@ -1049,14 +1050,96 @@ logging:
   # right-click opens the Profile YAML; external edit is hot-loaded by Core;
   # picker footer opens the Profile folder.
   # -------------------------------------------------------------------------
-  Write-Host "[gui-e2e] 7. external editor + open folder"
-  # Top-bar gear opens global.yaml with the configured app.editor helper.
+  Write-Host "[gui-e2e] 7. settings UI + external editor + open folder"
+  # Left click gear opens the Tabby-style Settings UI (temporarily replaces the
+  # settings tab); capture the default Application page for visual review.
   Click-Rel (Top-GearX) 19
+  Start-Sleep -Milliseconds 700
+  Shot "settings-application"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "gear opens the in-window settings UI"
+  Check ((Get-Sessions).data.Count -eq 2) "opening settings leaves Core sessions intact"
+  # Walk the Tabby-style settings pages (nav y positions from the 1440x900 layout).
+  foreach ($nav in @(
+    @{ y = 145; name = "settings-connections" },
+    @{ y = 110; name = "settings-appearance" },
+    @{ y = 179; name = "settings-terminal" },
+    @{ y = 214; name = "settings-colors" },
+    @{ y = 249; name = "settings-sync" },
+    @{ y = 283; name = "settings-hotkeys" },
+    @{ y = 318; name = "settings-mcp" },
+    @{ y = 353; name = "settings-plugins" },
+    @{ y = 387; name = "settings-shell" },
+    @{ y = 422; name = "settings-ssh" },
+    @{ y = 457; name = "settings-vault" },
+    @{ y = 491; name = "settings-window" },
+    @{ y = 526; name = "settings-config-file" },
+    @{ y = 75; name = "settings-application-return" }
+  )) {
+    Click-Rel 100 $nav.y
+    Start-Sleep -Milliseconds 260
+    Shot $nav.name
+    $script:GuiProc.Refresh()
+    Check (-not $script:GuiProc.HasExited) "settings page $($nav.name) rendered"
+  }
+
+  # Connections page interactions: open New / Edit modals (screenshots), Esc close.
+  Click-Rel 100 145
+  Start-Sleep -Milliseconds 350
+  Click-Rel 905 110
+  Start-Sleep -Milliseconds 450
+  Shot "connection-modal-new"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "connections New opens the modal"
+  $profilesBeforeNew = @((Invoke-Cli @("profile", "list")).data)
+  # Save the prefilled new local config through the modal -> Core profile.create.
+  Click-Rel 1057 760
+  Start-Sleep -Milliseconds 1000
+  $profilesAfterNew = @((Invoke-Cli @("profile", "list")).data)
+  $createdProfiles = @($profilesAfterNew | Where-Object { $_.id -notin @($profilesBeforeNew | ForEach-Object { $_.id }) })
+  Check ($createdProfiles.Count -ge 1) "connections modal Save created a config via Core ($($createdProfiles.Count))"
+  Shot "connections-created"
+  Click-Rel 420 203
+  Start-Sleep -Milliseconds 450
+  Shot "connection-modal-edit"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "clicking a config row opens the edit modal"
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 350
+  foreach ($cp in $createdProfiles) {
+    try { $null = Invoke-Cli @("profile", "delete", $cp.id) } catch {}
+  }
+  Start-Sleep -Milliseconds 300
+  Shot "connections-after-modal"
+
+  # Application page: toggle animations writes global.yaml via Core, keeps comments.
+  Click-Rel 100 75
+  Start-Sleep -Milliseconds 300
+  $beforeToggle = Invoke-Cli @("profile", "show", "global")
+  $revToggle = [int]$beforeToggle.data.revision
+  Click-Rel 1153 443
+  Start-Sleep -Milliseconds 900
+  $afterToggle = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "reduce_motion: true") { $p } else { $null }
+  } 5000 "settings toggle persisted to global.yaml"
+  Check ($afterToggle.data.content -match "reduce_motion: true") "application settings toggle saved app.reduce_motion to global.yaml"
+  Check ($afterToggle.data.content -match "# e2e-global-comment") "settings save preserved YAML comments"
+  Check ([int]$afterToggle.data.revision -gt $revToggle) "global.yaml revision advanced after settings save"
+  Shot "settings-application-saved"
+  # restore animation default
+  Click-Rel 1153 443
+  Start-Sleep -Milliseconds 700
+  # Right-click gear opens global.yaml with the configured app.editor helper.
+  Click-Rel (Top-GearX) 19 1
   Wait-EditorMarker "global.yaml" 6000
-  Check ((Get-Content $EditorMarker -Raw) -match "global\.yaml") "gear opened global.yaml via configured external editor"
+  Check ((Get-Content $EditorMarker -Raw) -match "global\.yaml") "right-click gear opened global.yaml via configured external editor"
   Shot "external-global"
   Ensure-Foreground
   Start-Sleep -Milliseconds 200
+  # Close settings and return to the active terminal.
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 400
 
   # Picker row right-click -> first menu item opens that Profile YAML externally.
   Open-ProfilePicker
@@ -1191,6 +1274,48 @@ logging:
   Combo @($VK.Ctrl) ([byte][char]'W')
   $null = Wait-Until { $s = Get-Sessions; if ($s.data.Count -eq 0) { $s } else { $null } } 8000 "picker session closed"
   Pass "picker-opened session closed with Ctrl+W"
+
+  # -------------------------------------------------------------------------
+  # 8b-quick. Tabby quick-connect: SSH password modal + serial baud modal
+  # -------------------------------------------------------------------------
+  Write-Host "[gui-e2e] 8b-quick. quick connect password + serial baud dialogs"
+  $sessionsBeforeQuick = Get-Sessions
+  $countBeforeQuick = $sessionsBeforeQuick.data.Count
+  Open-ProfilePicker
+  Send-Text "ssh e2e@127.0.0.1:1"
+  Start-Sleep -Milliseconds 300
+  Shot "picker-quick-ssh"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 900
+  Shot "ssh-password-dialog"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "SSH quick connect shows the password dialog"
+  Check ((Get-Sessions).data.Count -eq $countBeforeQuick) "SSH quick connect waits for password before opening a session"
+  $quickProfile = Invoke-Cli @("profile", "list")
+  $quickFound = @($quickProfile.data | Where-Object { $_.id -like "ssh-e2e-127-0-0-1*" -or $_.name -match "127\.0\.0\.1" })
+  Check ($quickFound.Count -ge 1) "SSH quick connect created a user config via Core"
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 500
+  Shot "ssh-password-dialog-cancelled"
+  Check ((Get-Sessions).data.Count -eq $countBeforeQuick) "cancelling SSH password leaves no session"
+  foreach ($qp in $quickFound) {
+    try { $null = Invoke-Cli @("profile", "delete", $qp.id) } catch {}
+  }
+
+  Open-ProfilePicker
+  Send-Text "COM3"
+  Start-Sleep -Milliseconds 350
+  Shot "picker-filter-com3"
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 700
+  Shot "serial-baud-dialog"
+  $script:GuiProc.Refresh()
+  Check (-not $script:GuiProc.HasExited) "serial profile selection opens the baud dialog"
+  Check ((Get-Sessions).data.Count -eq $countBeforeQuick) "serial baud dialog waits before opening a session"
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 400
+  Shot "serial-baud-dialog-cancelled"
+  Pass "quick connect password and serial baud dialogs are wired"
 
   # -------------------------------------------------------------------------
   # 8c. Picker right-click menu: set gui-second as default terminal, then new-tab shortcut

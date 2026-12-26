@@ -441,7 +441,7 @@ settings:
     capture_hint: "Press a hotkey (Esc to cancel)"
     duplicate: "%{keys} is already bound to another action"
     action:
-      profile_open: "Select profile"
+      profile_open: "Select config"
       session_new_local: "New local terminal"
       surface_close: "Close current tab"
       switch_tab: "Switch to tab %{index}"

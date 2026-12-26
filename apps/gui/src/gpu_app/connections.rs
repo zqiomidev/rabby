@@ -1825,7 +1825,7 @@ fn input_field(
     input: Option<Entity<InputState>>,
     p: &Palette,
 ) -> AnyElement {
-    let mut col = div()
+    let col = div()
         .flex()
         .flex_col()
         .gap(px(5.))
@@ -1850,14 +1850,7 @@ fn input_field(
                         .children(input.map(|input| input_widget(&input))),
                 ),
         );
-    if !hint.is_empty() {
-        col = col.child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.text_muted)
-                .child(SharedString::from(hint)),
-        );
-    }
+    let _ = hint;
     col.into_any_element()
 }
 
@@ -1867,7 +1860,7 @@ fn textarea_field(
     input: Option<Entity<TextareaState>>,
     p: &Palette,
 ) -> AnyElement {
-    let mut col = div()
+    let col = div()
         .flex()
         .flex_col()
         .gap(px(5.))
@@ -1896,14 +1889,7 @@ fn textarea_field(
                         .children(input.map(|input| textarea_widget(&input))),
                 ),
         );
-    if !hint.is_empty() {
-        col = col.child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.text_muted)
-                .child(SharedString::from(hint)),
-        );
-    }
+    let _ = hint;
     col.into_any_element()
 }
 
