@@ -48,6 +48,10 @@ function Invoke-GuiE2EPlugins {
   Check (-not $script:E2E.GuiProc.HasExited) "settings -> plugins page renders normally"
   Check (@(Get-PluginStatuses | Where-Object { $_.id -eq $cbId -or $_.id -eq $lgId }).Count -eq 0) "plugins page source (plugin.list) has no builtin rows"
   Pass "settings -> plugins has no builtin logging/command-bar rows"
+  # Return to the terminal before exercising the status bar / bottom dock.
+  Ensure-Foreground
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 350
 
   Write-Host "[gui-e2e][plugins] native command dock toggle and quick-command source=gui"
   Click-Rel $L.StatusBar.DockToggle.X $L.StatusBar.DockToggle.Y
