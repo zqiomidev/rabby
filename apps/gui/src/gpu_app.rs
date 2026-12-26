@@ -5,6 +5,7 @@
 //! `status_bar`) which share this module's private state.
 
 mod bottom;
+mod connections;
 mod icons;
 mod main_panel;
 mod picker;
@@ -110,6 +111,12 @@ pub(super) enum Pending {
     SessionInput { session_id: String },
     CommandRun,
     ProfileMeta { id: String },
+    ConnectionsEditFetch { id: String },
+    ConnectionsDuplicateFetch { source_id: String },
+    ConnectionsCreate { id: String, duplicate: bool },
+    ConnectionsSave { id: String },
+    ConnectionsDelete { id: String },
+    ConnectionsValidate { id: String },
     QuickCommandFetch {
         profile_id: String,
         edit_id: Option<String>,
@@ -303,6 +310,8 @@ pub struct GuiApp {
     pub(super) picker: dotterm_ui_kit::ProfilePickerState,
     pub(super) profile_picker_open: bool,
     pub(super) picker_menu: Option<PickerMenu>,
+    /// "配置和连接" page + new/edit connection modal state.
+    connections: connections::ConnectionsState,
     pub(super) term_menu: Option<TermContextMenu>,
     pub(super) bottom_menu_open: bool,
     /// Per-session I/O stats sampled for the status bar (active session only).
@@ -416,6 +425,7 @@ impl GuiApp {
             picker: dotterm_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
             picker_menu: None,
+            connections: connections::ConnectionsState::default(),
             term_menu: None,
             bottom_menu_open: false,
             session_stats: HashMap::new(),
@@ -514,6 +524,7 @@ impl GuiApp {
         app.term_search_entity = Some(term_search_input);
         app.quick_name_input = Some(quick_name_input);
         app.quick_command_input = Some(quick_command_input);
+        app.init_connections_inputs(window, cx);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(
             window.appearance(),
@@ -825,6 +836,21 @@ impl GuiApp {
                 self.submit_quick_dialog(window, cx);
                 cx.stop_propagation();
                 return;
+            }
+            return;
+        }
+
+        // Connection editor modal / delete confirmation owns the keyboard.
+        if let Some(result) = self.connections_overlay_key(
+            &key,
+            mods.ctrl || mods.platform,
+            mods.shift,
+            mods.alt,
+            window,
+            cx,
+        ) {
+            if result {
+                cx.stop_propagation();
             }
             return;
         }
@@ -2757,8 +2783,21 @@ impl GuiApp {
         match event {
             ClientEvent::Connection(status) => self.handle_connection(status, cx),
             ClientEvent::RequestError { id, message } => {
-                self.pending.remove(&id);
-                if !message.is_empty() {
+                if let Some(pending) = self.pending.remove(&id) {
+                    if matches!(
+                        &pending,
+                        Pending::ConnectionsEditFetch { .. }
+                            | Pending::ConnectionsDuplicateFetch { .. }
+                            | Pending::ConnectionsCreate { .. }
+                            | Pending::ConnectionsSave { .. }
+                            | Pending::ConnectionsDelete { .. }
+                            | Pending::ConnectionsValidate { .. }
+                    ) {
+                        self.on_connections_request_error(pending, message, cx);
+                    } else if !message.is_empty() {
+                        self.notice_error(message, cx);
+                    }
+                } else if !message.is_empty() {
                     self.notice_error(message, cx);
                 }
             }
@@ -2852,20 +2891,27 @@ impl GuiApp {
     fn handle_response(&mut self, id: u64, body: Response, cx: &mut Context<Self>) {
         let pending = self.pending.remove(&id).unwrap_or(Pending::Ignore);
         match body {
-            Response::Ok => {
-                if let Pending::SessionSubscribe { session_id } = pending {
+            Response::Ok => match pending {
+                Pending::SessionSubscribe { session_id } => {
                     if let Some(session) = self.sessions.get_mut(&session_id) {
                         session.subscribed = true;
                     }
                 }
-            }
+                Pending::ConnectionsDelete { id } => {
+                    self.on_connections_deleted(id, cx);
+                }
+                _ => {}
+            },
             Response::Error { code, message } => self.handle_error_response(pending, &code, &message, cx),
             Response::Hello { .. } => {}
             Response::Status { .. } => {}
             Response::Profiles(list) => self.handle_profiles(list, cx),
             Response::Profile(doc) => self.handle_profile_document(doc, pending, cx),
             Response::Diagnostics(diagnostics) => {
-                self.settings_ui.diagnostics = diagnostics;
+                self.settings_ui.diagnostics = diagnostics.clone();
+                if let Pending::ConnectionsValidate { id } = pending {
+                    self.on_connections_validated(id, diagnostics, cx);
+                }
             }
             Response::Saved { revision } => self.handle_saved(pending, revision, cx),
             Response::Session(info) => {
@@ -3060,7 +3106,7 @@ impl GuiApp {
             Pending::QuickCommandFetch { profile_id, .. } => {
                 let msg = t_args(
                     "notices.read_profile_for_quick_failed",
-                    &[("profile", profile_id.clone()), ("message", message.to_string())],
+                    &[("config", profile_id.clone()), ("message", message.to_string())],
                 );
                 if let Some(dialog) = self.quick_dialog.as_mut() {
                     dialog.busy = false;
@@ -3078,6 +3124,22 @@ impl GuiApp {
                     self.notice_error(msg, cx);
                 }
             }
+            Pending::ConnectionsEditFetch { .. } => {
+                self.on_connections_fetch_error(false, code, message, cx);
+            }
+            Pending::ConnectionsDuplicateFetch { .. } => {
+                self.on_connections_fetch_error(true, code, message, cx);
+            }
+            Pending::ConnectionsCreate { duplicate, .. } => {
+                self.on_connections_save_error(duplicate, code, message, cx);
+            }
+            Pending::ConnectionsSave { .. } => {
+                self.on_connections_save_error(false, code, message, cx);
+            }
+            Pending::ConnectionsDelete { .. } => {
+                self.on_connections_delete_error(code, message, cx);
+            }
+            Pending::ConnectionsValidate { .. } => {}
             _ => {
                 self.notice_error(format!("{code}: {message}"), cx);
             }
@@ -3381,6 +3443,12 @@ impl GuiApp {
                     }
                 }
             }
+            Pending::ConnectionsEditFetch { id } => {
+                self.on_connections_edit_document(id, doc, cx);
+            }
+            Pending::ConnectionsDuplicateFetch { source_id } => {
+                self.on_connections_duplicate_document(source_id, doc, cx);
+            }
             _ => {
                 let target = self.active_profile_id().or_else(|| self.profiles.selected.clone());
                 if target.as_deref() == Some(doc_id.as_str()) {
@@ -3427,6 +3495,14 @@ impl GuiApp {
                     ),
                     cx,
                 );
+            }
+            Pending::ConnectionsCreate { id, duplicate } => {
+                let _ = revision;
+                self.on_connections_created(id, duplicate, cx);
+            }
+            Pending::ConnectionsSave { id } => {
+                let _ = revision;
+                self.on_connections_saved(id, cx);
             }
             _ => {}
         }

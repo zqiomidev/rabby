@@ -4,6 +4,7 @@
 // Embedded i18n resources (`apps/gui/locales/*.yaml`, docs/16-i18n.md).
 rust_i18n::i18n!("locales", fallback = "zh-CN");
 
+pub mod config_file_edit;
 pub mod core_launch;
 pub mod external_open;
 pub mod frame_pipeline;

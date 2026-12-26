@@ -295,7 +295,7 @@ connection:
 schema_version: 1
 id: {id}
 kind: terminal
-name: New Profile
+name: New Config
 
 # ---------------------------------------------------------------------------
 # connection：本地连接与 Shell 选择

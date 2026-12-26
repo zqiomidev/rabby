@@ -27,12 +27,22 @@ pub struct ProfileMeta {
     /// (loaded from `<profile_dir>/icons/<name>.svg`). Empty for semantic icons.
     pub custom_icon_svg: Option<String>,
     pub connection_type: Option<String>,
+    pub description: Option<String>,
     pub host: Option<String>,
     pub port: Option<u16>,
+    pub username: Option<String>,
+    /// WSL distribution (`connection.distro`).
+    pub distro: Option<String>,
+    /// Serial device path (`connection.device`).
+    pub device: Option<String>,
+    /// Serial baud rate (`connection.baud_rate`).
+    pub baud_rate: Option<u32>,
     pub shell: Option<String>,
-    /// Local shell executable from `connection.shell.program` (e.g. `cmd.exe`,
-    /// `powershell.exe`, `/bin/bash`) used only for shell-specific icons.
+    /// Local/WSL shell executable from `connection.shell.program` (e.g.
+    /// `cmd.exe`, `powershell.exe`, `/bin/bash`) used for icons and details.
     pub shell_program: Option<String>,
+    /// Local/WSL explicit `connection.shell.args` startup arguments.
+    pub shell_args: Vec<String>,
     pub encoding: Option<String>,
     pub cwd: Option<String>,
     pub theme: Option<String>,
@@ -100,6 +110,22 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         .and_then(|c| c.get("port"))
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok());
+    let username = connection
+        .and_then(|c| c.get("username"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let distro = connection
+        .and_then(|c| c.get("distro"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let device = connection
+        .and_then(|c| c.get("device"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let baud_rate = connection
+        .and_then(|c| c.get("baud_rate"))
+        .and_then(Value::as_u64)
+        .and_then(|b| u32::try_from(b).ok());
     let shell = connection
         .and_then(|c| c.get("shell"))
         .and_then(|s| s.get("preset"))
@@ -111,6 +137,12 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         .and_then(|s| s.get("program"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let shell_args = connection
+        .and_then(|c| c.get("shell"))
+        .and_then(|s| s.get("args"))
+        .and_then(Value::as_sequence)
+        .map(|seq| seq.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
     let terminal = value.get("terminal");
     let encoding = terminal
         .and_then(|t| t.get("encoding"))
@@ -147,6 +179,7 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         name: get_str("name"),
         path: None,
         kind: get_str("kind"),
+        description: get_str("description"),
         favorite: value.get("favorite").and_then(Value::as_bool).unwrap_or(false),
         tags,
         icon: get_str("icon"),
@@ -155,8 +188,13 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         connection_type,
         host,
         port,
+        username,
+        distro,
+        device,
+        baud_rate,
         shell,
         shell_program,
+        shell_args,
         encoding,
         cwd,
         theme,

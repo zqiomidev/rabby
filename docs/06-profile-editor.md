@@ -2,7 +2,16 @@
 
 > 范围说明：Profile 仅支持 YAML（唯一格式，不再支持 TOML）。
 >
-> **当前实现状态（已变更）**：GUI 已移除内置 Profile 编辑器界面（编辑器 surface、YAML 高亮/大纲/诊断/补全/Hover/格式化/保存冲突 UI 均不再内置）。Profile 与 `global.yaml` 改用外部编辑器打开（选择器右键“编辑 Profile 文件”、底部“打开文件夹”、顶栏齿轮打开 `global.yaml`；`app.editor` 可配置编辑器命令），保存后由 Core watcher 校验并热加载。本文档仅保留历史设计参考；当前界面规则以 [03-ui-design.md](03-ui-design.md) 与 [04-profile-spec.md](04-profile-spec.md) 为准。
+> **当前实现状态（已变更）**：GUI 已移除内置 Profile 编辑器界面（编辑器 surface、YAML 高亮/大纲/诊断/补全/Hover/格式化/保存冲突 UI 均不再内置）。Profile 与 `global.yaml` 改用外部编辑器打开（选择器右键“用外部编辑器打开配置文件”、底部“打开配置文件夹”、顶栏齿轮打开 `global.yaml`；`app.editor` 可配置编辑器命令），保存后由 Core watcher 校验并热加载。
+>
+> **配置管理 UI（替代内置编辑器）**：设置页「配置和连接」提供结构化配置管理，不再编辑 YAML 源码：
+>
+> - 列表页（`apps/gui/src/gpu_app/connections.rs` → `render_connections_page`）：顶部标题/筛选（名称、描述、类型、id）与蓝色「+ 新建」；按「未分组/标签分组」「PC / 从 ~/.ssh/config 导入 / WSL / 串口设备」「内置」分组；行内展示图标、名称、连接描述（`user@host:port` / `COM3` / shell / 发行版）、类型徽标（SSH / 串口 / Telnet）与 hover 操作（启动、编辑、复制、删除）。内置与自动检测项只读，仅可启动/复制为自定义配置；删除带轻量确认。
+> - 新建/编辑弹窗（`render_connections_modals`，同为 `connections.rs`）：左侧通用字段（标识、名称、标签分组、语义图标预览、颜色），右侧按连接类型映射实际 Profile YAML schema 字段（SSH / 串口 / 本地 Shell / WSL / Telnet）。表单字段与补丁逻辑在纯模块 `apps/gui/src/config_file_edit.rs`，可脱离 GPU 单测。
+> - Core 交互：新建 = `profile.create`（模板 `profile_templates::new_connection_template` + 字段补丁）；编辑 = `profile.read` + 保留注释的字段补丁 + `profile.save(expected_revision)`；复制 = `profile.read` → 保留注释替换顶层 `id`（并追加名称副本）→ `profile.create`；删除 = `profile.delete`；保存后 `profile.list` / `profile.validate` 刷新并做轻量诊断提示。GUI 不直接读写 Profile 文件，秘密字段只接受 `secret://` 引用并只显示引用状态。
+> - 术语：GUI 面向用户文案统一使用「配置」/「配置文件」/「配置和连接」，不再出现 “Profile” 字样；旧内置编辑器的 `editor:` locale 段与编译/格式化/合并类遗留文案已清理。
+>
+> 本文档仅保留历史编辑器设计参考；当前界面规则以 [03-ui-design.md](03-ui-design.md) 与 [04-profile-spec.md](04-profile-spec.md) 为准。
 
 ## 1. 定位
 

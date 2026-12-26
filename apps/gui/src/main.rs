@@ -276,6 +276,144 @@ mod tests {
     }
 
     #[test]
+    fn connections_management_page_and_modal_are_wired_to_core() {
+        let app = include_str!("gpu_app.rs");
+        let connections = include_str!("gpu_app/connections.rs");
+        let config_edit = include_str!("config_file_edit.rs");
+        let icons = include_str!("gpu_app/icons.rs");
+
+        // Self-contained module declaration + state field + pending responses.
+        assert!(app.contains("mod connections;"));
+        assert!(app.contains("connections::ConnectionsState"));
+        assert!(app.contains("init_connections_inputs"));
+        assert!(app.contains("connections_overlay_key"));
+        for pending in [
+            "ConnectionsEditFetch",
+            "ConnectionsDuplicateFetch",
+            "ConnectionsCreate",
+            "ConnectionsSave",
+            "ConnectionsDelete",
+            "ConnectionsValidate",
+        ] {
+            assert!(app.contains(pending), "missing Pending variant: {pending}");
+        }
+
+        // Entry points for the settings shell + modals at window root.
+        assert!(connections.contains("pub(super) fn render_connections_page"));
+        assert!(connections.contains("pub(super) fn render_connections_modals"));
+        for id in [
+            "connections-new",
+            "connections-list",
+            "conn-row-",
+            "conn-play-",
+            "conn-edit-",
+            "conn-dup-",
+            "conn-del-",
+            "connection-modal",
+            "connection-modal-save",
+            "connection-modal-cancel",
+            "connection-delete-confirm",
+        ] {
+            assert!(connections.contains(id), "missing connections UI id: {id}");
+        }
+
+        // All Core profile operations go through IPC (never direct file writes).
+        for op in [
+            "profile_list",
+            "profile_read",
+            "profile_validate",
+            "profile_save",
+            "profile_create",
+            "profile_delete",
+        ] {
+            assert!(
+                connections.contains(&format!("ipc.{op}")),
+                "missing Core IPC op: {op}"
+            );
+        }
+        assert!(!connections.contains("std::fs::write"));
+        assert!(!connections.contains("fs::write"));
+        assert!(connections.contains("open_session_for_profile"));
+        // Read-only built-in/auto rows only expose launch/duplicate; user rows
+        // additionally expose edit/delete.
+        assert!(connections.contains("item.is_read_only()"));
+        assert!(connections.contains("connections_read_only"));
+
+        // Pure YAML patching / id generation / grouping / form validation.
+        for item in [
+            "pub fn patch_yaml_fields",
+            "pub fn replace_top_level_id",
+            "pub fn suggest_connection_id",
+            "pub fn duplicate_profile_id",
+            "pub fn build_connection_groups",
+            "pub fn from_template",
+            "pub fn validate(&self)",
+            "new_connection_template",
+        ] {
+            assert!(config_edit.contains(item), "missing pure logic: {item}");
+        }
+        assert!(icons.contains("\"trash\""));
+
+        // Locale terminology: no user-facing "Profile" wording and no leftover
+        // built-in-editor section/keys.
+        let zh = include_str!("../locales/zh-CN.yaml");
+        let en = include_str!("../locales/en-US.yaml");
+        assert!(!zh.contains("\neditor:"), "old editor locale section still present (zh)");
+        assert!(!en.contains("\neditor:"), "old editor locale section still present (en)");
+        assert!(!zh.contains("内置编辑器"));
+        assert!(!en.to_lowercase().contains("built-in editor"));
+        for key in [
+            "notices.format_done",
+            "notices.format_already",
+            "notices.secret_cleared",
+            "notices.merged_conflicts",
+            "notices.no_editable_profile",
+            "notices.validate_failed_code",
+            "notices.new_profile_written",
+            "notices.unsaved_cancel_reload",
+        ] {
+            assert!(!zh.contains(key), "editor leftover in zh-CN: {key}");
+            assert!(!en.contains(key), "editor leftover in en-US: {key}");
+        }
+        for text in [zh, en] {
+            for key in [
+                "title",
+                "filter_placeholder",
+                "group_ungrouped",
+                "group_ssh_config",
+                "group_builtin",
+                "read_only_hint",
+                "copy_name",
+                "delete_confirm",
+                "modal_new_title",
+                "modal_edit_title",
+                "validation_warning",
+            ] {
+                assert!(text.contains(key), "missing connections locale key: {key}");
+            }
+        }
+        for line in zh.lines().chain(en.lines()) {
+            if let Some((_, value)) = line.split_once(": \"") {
+                assert!(
+                    !value.contains("Profile") && !value.contains("profile"),
+                    "user-facing Profile wording left: {line}"
+                );
+            }
+        }
+        assert!(zh.contains("用外部编辑器打开配置文件"));
+        assert!(en.contains("Open config file in external editor"));
+        assert!(!zh.contains("编辑 Profile"));
+        assert!(!en.contains("Edit Profile"));
+
+        // Removed built-in editor UI stays removed.
+        let main_panel = include_str!("gpu_app/main_panel.rs");
+        assert!(!main_panel.contains("editor_window"));
+        assert!(!main_panel.contains("editor_view"));
+        assert!(!connections.contains("editor_view"));
+        assert!(!connections.contains("editor_window"));
+    }
+
+    #[test]
     fn picker_enter_has_single_handler_and_layout_save_is_timer_armed() {
         let app = include_str!("gpu_app.rs");
         // Enter in the Profile picker must only be handled by the global
