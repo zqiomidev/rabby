@@ -1325,14 +1325,22 @@ impl ProfileStore {
     }
 
     /// Atomically create a brand-new user Profile file. Never overwrites an
-    /// existing user, built-in or auto-detected Profile id.
+    /// existing user Profile; a built-in or auto-detected id may be materialised
+    /// as a user override (matching the existing user-overrides-builtin/auto
+    /// resolution rules, e.g. writing a user `global.yaml`).
     pub fn create(&self, id: &str, content: &str) -> Result<u64, StoreError> {
         if !is_valid_new_profile_id(id) {
             return Err(StoreError::Invalid(format!(
                 "invalid Profile id '{id}': expected ASCII letters/digits plus '-'/'_', starting with a letter or digit"
             )));
         }
-        if self.entries.read().unwrap().contains_key(id) || self.auto_entries().contains_key(id) {
+        let existing_user = self
+            .entries
+            .read()
+            .unwrap()
+            .get(id)
+            .is_some_and(|e| e.scope == ProfileScope::User);
+        if existing_user {
             return Err(StoreError::AlreadyExists { id: id.to_string() });
         }
         let user_dir = self
