@@ -159,6 +159,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   app:
     locale: zh-CN
     theme: graphite-dark
+    theme_light: paper-light      # 亮色主题（app.theme_mode 为 light/auto 亮色外观时使用；默认 paper-light）
+    theme_mode: auto              # auto（跟随系统）| dark | light；缺省保持旧行为直接使用 app.theme
     editor: "code -g {path}"    # 可选：外部编辑器命令模板（支持 {path}，缺省追加文件路径）
     font:
       ui: Inter
@@ -173,6 +175,13 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       ligatures: true
     density: compact
     reduce_motion: false
+
+  # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
+  terminal:
+    copy_on_select: false        # 选中文本后自动复制（设置 → 终端 / 剪贴板）
+    right_click: menu            # off | menu（默认）| paste | clipboard（设置 → 终端 / 鼠标）
+    paste_on_middle_click: false # 中间键粘贴
+    scroll_on_input: true        # 输入时滚动到底部
 
   workspace:
     restore_layout: true
@@ -275,6 +284,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [16-i18n.md](16-i18n.md)。
 
+`app.theme` / `app.theme_light` / `app.theme_mode`：配色方案。`theme` 为深色（或默认当前）主题 id，`theme_light` 为亮色主题 id（默认 `paper-light`）。`theme_mode` 取值 `auto`（跟随系统外观）、`dark`、`light`；缺省时保持旧行为直接使用 `app.theme`。Profile 的 `appearance.theme` 覆盖仍优先于全局选择。
+
+`app.density`：界面密度 `compact`（默认）| `cozy` | `comfortable`；影响设置页间距、导航项高度与终端默认内边距（`compact` 保持历史 12px 默认）。`app.reduce_motion`：减少动效偏好（设置页“开启动画效果”为其反向）。
+
+`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`），缺省值与旧行为一致（`right_click: menu`、`scroll_on_input: true`）。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
+
 `app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。GUI 用它打开 `global.yaml`（顶栏齿轮）与选择器右键菜单中的 Profile 文件；缺省/留空回退默认方式。旧字段/未知字段兼容：缺省不做任何覆盖。
 
 `workspace` 字段说明：
@@ -296,9 +311,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `keymap` 规则（docs/03 §11）：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
-- `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`editor.format`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
+- `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应；`editor.format` 已随内置编辑器一并移除，出现会报未知动作）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键为 `Ctrl`/`Alt`/`Shift`/`Super`（兼容 `Control`/`Option`/`Cmd`/`Meta`/`Platform`），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
-- GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效）；未覆盖的动作沿用内置默认。Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。
+- GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效）；未覆盖的动作沿用内置默认。Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑 `keymap.bindings`（添加/删除 chip，保留注释写回 `global.yaml`）。
 
 ## 6. `kind: terminal`
 
@@ -513,7 +528,10 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 | `bracketed_paste` | true | 括号粘贴 |
 | `mouse_reporting` | auto | auto / always / never |
 | `bell` | visual | visual / audible / none |
-| `copy_on_select` | false | 选择即复制 |
+| `copy_on_select` | false | 选择即复制（`kind: global` 的 `terminal` 段由 GUI 消费） |
+| `right_click` | menu | 终端右键行为：`off` / `menu` / `paste` / `clipboard`（无选区粘贴，否则复制）；`kind: global` 段由 GUI 消费 |
+| `paste_on_middle_click` | false | 中间键点击粘贴；`kind: global` 段由 GUI 消费 |
+| `scroll_on_input` | true | 用户输入时自动滚动到底部；`kind: global` 段由 GUI 消费 |
 
 ## 8. `appearance`
 

@@ -354,6 +354,26 @@ pub struct TerminalConfig {
     pub bell: BellMode,
     #[serde(default)]
     pub copy_on_select: bool,
+    /// Right-click action on the terminal surface (GUI; default context menu).
+    #[serde(default)]
+    pub right_click: TerminalRightClick,
+    /// Paste the clipboard on middle mouse button click (GUI; default false).
+    #[serde(default)]
+    pub paste_on_middle_click: bool,
+    /// Scroll the terminal to the bottom on user input (GUI; default true).
+    #[serde(default = "default_true")]
+    pub scroll_on_input: bool,
+}
+
+/// Terminal right-click behaviour (`docs/04` §5, `docs/03` settings UI).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalRightClick {
+    Off,
+    #[default]
+    Menu,
+    Paste,
+    Clipboard,
 }
 
 fn default_scrollback_lines() -> u32 {
@@ -381,6 +401,9 @@ impl Default for TerminalConfig {
             mouse_reporting: MouseReporting::Auto,
             bell: BellMode::Visual,
             copy_on_select: false,
+            right_click: TerminalRightClick::Menu,
+            paste_on_middle_click: false,
+            scroll_on_input: true,
         }
     }
 }
@@ -1169,6 +1192,14 @@ pub struct AppConfig {
     pub locale: Option<String>,
     #[serde(default)]
     pub theme: Option<String>,
+    /// Light-mode theme id used when `app.theme_mode` selects `light` or
+    /// `auto` on a light OS appearance (default `paper-light`).
+    #[serde(default)]
+    pub theme_light: Option<String>,
+    /// Colour scheme mode: `auto` (follow OS) | `dark` | `light`. Absent keeps
+    /// the legacy behaviour of using `app.theme` directly.
+    #[serde(default)]
+    pub theme_mode: Option<ThemeModePreference>,
     /// External editor command template for opening Profile files from the GUI
     /// (`{path}` placeholder; otherwise the path is appended).
     #[serde(default)]
@@ -1179,6 +1210,15 @@ pub struct AppConfig {
     pub density: Option<String>,
     #[serde(default)]
     pub reduce_motion: bool,
+}
+
+/// Global colour scheme mode (`app.theme_mode`, docs/04 §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeModePreference {
+    Auto,
+    Dark,
+    Light,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1240,7 +1280,6 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
     "profile.save",
     "profile.save_connect",
     "profile.validate",
-    "editor.format",
     "surface.close",
     "surface.switch_1",
     "surface.switch_2",
@@ -1561,6 +1600,42 @@ mod tests {
 
         // `insecure` is not a valid policy (docs/04 §6.3).
         assert!(serde_json::from_value::<KnownHostsPolicy>(serde_json::Value::String("insecure".into())).is_err());
+    }
+
+    #[test]
+    fn settings_ui_additive_fields_parse_with_backwards_compatible_defaults() {
+        // `terminal` defaults stay backwards compatible for existing files.
+        let default_terminal: TerminalConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(default_terminal.right_click, TerminalRightClick::Menu);
+        assert!(!default_terminal.paste_on_middle_click);
+        assert!(default_terminal.scroll_on_input);
+
+        let terminal: TerminalConfig = serde_json::from_value(serde_json::json!({
+            "copy_on_select": true,
+            "right_click": "clipboard",
+            "paste_on_middle_click": true,
+            "scroll_on_input": false
+        }))
+        .unwrap();
+        assert!(terminal.copy_on_select);
+        assert_eq!(terminal.right_click, TerminalRightClick::Clipboard);
+        assert!(terminal.paste_on_middle_click);
+        assert!(!terminal.scroll_on_input);
+        assert!(serde_json::from_value::<TerminalRightClick>(serde_json::json!("nope")).is_err());
+
+        // `app.theme_mode` / `app.theme_light` are optional and typed.
+        let app: AppConfig = serde_json::from_value(serde_json::json!({
+            "theme": "graphite-dark",
+            "theme_light": "paper-light",
+            "theme_mode": "auto"
+        }))
+        .unwrap();
+        assert_eq!(app.theme_mode, Some(ThemeModePreference::Auto));
+        assert_eq!(app.theme_light.as_deref(), Some("paper-light"));
+        let legacy: AppConfig = serde_json::from_value(serde_json::json!({"theme": "graphite-dark"})).unwrap();
+        assert!(legacy.theme_mode.is_none());
+        assert!(legacy.theme_light.is_none());
+        assert!(!legacy.reduce_motion);
     }
 
     #[test]
