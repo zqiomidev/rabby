@@ -2,6 +2,13 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-26（Core 内嵌 WASM 插件、内置功能原生化；`feat/wasm-plugin-core`）
+
+- **移除内置插件体系，原生实现 logging 与 command-bar**：删除 `crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 与 `kind: builtin` 分支；`com.dotterm.builtin.logging` 改为 Core 原生（`dotterm_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有，`session.logging` RPC + GUI 状态栏原生录制段 + CLI `logs` 原生命令，不再有 `plugin_disabled`/插件开关）；`com.dotterm.builtin.command-bar` 改为 GUI 原生（`QuickCommandsStore`，快捷命令数据迁至 `<data-root>/state/quick_commands.json`，首次加载只读迁移旧插件私有数据文件，每会话显隐保留，提交仍走 `session.input source=gui`）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略；GUI 状态栏顺序保持 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`。
+- **Core 内嵌 WASM 插件运行时**：新增 `wasmtime = "=32.0.1"`（裁剪 `cranelift`/`runtime`/`std`，仅 Core 依赖，GUI/CLI 无 WASM 运行时），`apps/core/src/wasm_plugins.rs` 以单 `.wasm` 模块（`wasm32-wasip1` core WASM，零 host 导入）在独立 `Store` 执行；`ResourceLimiter` 内存上限（默认 16 MiB）、fuel + `tokio::time::timeout` 超时、trap/panic/OOM 隔离，错误状态与重载；错误码 `plugin_wasm_load_failed`/`plugin_wasm_trap`/`plugin_wasm_limit`/`plugin_timeout`。
+- **Manifest / ABI / 示例 / CLI**：`crates/plugin` 新增 `kind: wasm` 与 `runtime.file/timeout_ms/max_memory_bytes/max_fuel/sha256` 校验、大小/魔数/摘要发现校验、UI 贡献诊断并忽略（`plugin.manifest.wasm_ui_contribution`）、WASM Core-only target；`crates/wasm-plugin-sdk`（`dotterm-wasm-plugin-sdk`，`no_std` JSON ABI `dotterm_alloc/dealloc/invoke` 与 `export_dotterm_plugin!`）；`examples/plugins/wasm-hello/`（greet/echo，含 `build.sh`/`build.ps1`）；CLI 新增 `plugin status` 与 `plugin action`（`--arg KEY=VALUE`）；`plugins.entries.<id>.enabled` 默认 false 热生效，`plugin.list/status` 返回 `kind: wasm`、诊断、审计摘要。
+- **测试与文档**：`cargo test --workspace --exclude dotterm-gui` 全通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest/discovery WASM 校验）；`run-plugin-e2e.sh` 42 checks、`run-wasm-plugin-e2e.sh` 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；更新 docs/00/01/02/03/08/09/10/11、PROGRESS、AGENTS 与 GUI e2e 脚本/夹具，docs `--write/--check` 通过；并行 UI Agent 持有 GUI e2e 独占锁，本分支未跑真机 GUI e2e，待合并后由主 Agent 执行。
+
 ### 2026-12-26（Tabby 设置与连接、多目标内置插件、文档规范、GUI e2e 分模块）
 
 - **Tabby 风格设置与连接体验**（`566b7ec` 等；后续清理 `b87631c`）：GPUI 原生设置页（应用/外观/配置和连接/终端/配色/同步/快捷键/MCP/插件/Shell/SSH/保险库/窗口/配置文件）；配置和连接管理页 + 新建/编辑/复制/删除弹窗、Core `profile.create/delete`（`ffdef12`、`32afcf3`）、内置只读项可复制覆盖；选择器/快速连接（`ssh user@host[:port]`、`telnet`、串口）/SSH 密码浮层（可记住写 keychain）/串口波特率（默认 115200）统一顶部居中 Tabby 浮层；界面统一称「配置/配置和连接/配置文件」；移除内置 Profile 编辑器、侧边栏、选择器右键菜单、齿轮右键外部编辑与失败卡片编辑入口；「设为默认终端」迁至设置→配置和连接。

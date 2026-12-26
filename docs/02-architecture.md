@@ -97,7 +97,7 @@ GUI 直连会导致：
 
 - 可选嵌入式 MCP Streamable HTTP 监听（docs/06 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `dotterm-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `dotterm core status`）与优雅退出释放端口；不在 GUI 显示/管理。
 
-- 内置 Core 插件（静态编译，如内置 logging 插件接管会话日志写盘/轮转/保留）、外部插件 Host 与 Hook 分发（docs/10）：内置插件经 `CorePlugin`/`CoreExtensions` 注册（如 `SessionLogProvider`/`LogSink`）；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/ Hook 硬禁止。
+- 原生会话日志（`dotterm_logging::SessionLogSink`，Core 直接持有，见 docs/08）、Core 内嵌 WASM 插件运行时（Wasmtime，仅 Core）、外部插件 Host 与 Hook 分发（docs/10）：WASM 插件为单个 `.wasm` 模块，独立 `Store` + 内存/fuel/超时限制 + trap 隔离，无 UI 贡献；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/Hook 硬禁止。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 
@@ -124,7 +124,7 @@ GPUI 进程，负责：
 - 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、单实例锁、等 socket 就绪），已运行则直连；GUI 关闭不停止 Core/Session。
 - **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。
 
-- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段由内置纯 GUI command-bar 插件驱动，录制段由内置 logging 插件驱动；状态栏右下操作段顺序 `[插件更多?] → [命令栏显隐] → [日志录制] → [重新连接(最右)]`）；水平/垂直分屏暂缓。
+- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段顺序 `[插件更多?] → [命令栏显隐] → [日志录制] → [重新连接(最右)]`）；水平/垂直分屏暂缓。
 - 内置 GUI 插件注册表（`GuiPluginRegistry`）与外部插件声明式贡献的渲染（「更多」菜单等）；不加载插件 UI/DOM 代码。
 - 终端网格渲染与输入编码。
 
@@ -220,9 +220,9 @@ GUI **不持有**：
     protocol/          # IPC DTO、RPC、事件、版本、能力协商
     ipc/               # interprocess 封装、帧编解码、连接管理
     core-client/       # 共享操作层：CLI/MCP/SDK 共用的参数校验、操作、错误、结果
-    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅、Target API 重导出、plugin_runtime（docs/10）
-    plugin/            # 插件 Manifest/发现/权限/外部进程 Host + Core/GUI/CLI Target API
-    builtin-plugins/   # 内置插件注册表：logging（Core 写盘 + GUI 录制段 + CLI logs）、command-bar（GUI）
+    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅、plugin_runtime（docs/10）
+    wasm-plugin-sdk/   # WASM 插件 `no_std` ABI SDK（docs/10 §6.5）
+    plugin/            # 插件 Manifest/发现/权限/外部进程 Host（docs/10）
     logging/           # 日志配置、会话日志 sink/轮转/保留、正则高亮规则
     paths/             # 统一数据根/插件数据目录解析
     profile/           # Profile 模型、Schema、解析、继承、校验
@@ -258,10 +258,10 @@ GUI **不持有**：
 - `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块；`core` 作为组合根可依赖 `mcp-server` 库以启动嵌入式 Streamable HTTP（`source=mcp` 经自连 IPC，无反向依赖/环）。
 
 - `sdk`（`dotterm-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
-- `plugin`、`builtin-plugins` 是 UI 无关的插件/Target 层，不依赖 GPUI/适配器；`builtin-plugins` 的 logging Core 插件依赖 `logging`/`session` trait 扩展点与 `protocol`，不直接访问会话状态存储。
-- `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`plugin`、`builtin-plugins`（GUI target 注册/内置插件宿主），但不能依赖 `adapter-*`。
+- `plugin`、`wasm-plugin-sdk` 是 UI 无关的插件模型/ABI 层，不依赖 GPUI/适配器；WASM 运行时（`wasmtime`）仅由 `apps/core` 依赖，GUI/CLI 不嵌入。
+- `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`logging`，但不能依赖 `adapter-*` 或 `wasmtime`。
 
-- `core` 是组合根，负责装配所有适配器。
+- `core` 是组合根，负责装配所有适配器、原生会话日志与 WASM 插件运行时。
 
 - `core-client` 只依赖 `protocol`/`ipc`（及必要的基础类型），不依赖 Core 实现、GUI 或适配器。
 
@@ -556,11 +556,11 @@ GUI **不持有**：
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。
 
-- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `08-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留由内置 `com.dotterm.builtin.logging` Core 插件实现，Core 仅保留配置解析、输出采集/缓冲、安全边界与 `LogSink` 扩展点；会话录制支持状态栏实时开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
+- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `08-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留是 Core 原生功能（`dotterm_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有）；会话录制支持状态栏实时开关（原生 `session.logging` RPC）与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
 
-- 插件（docs/10 §6）：分 `core`/`gui`/`cli` target；官方内置插件（logging、command-bar）静态编译进对应目标，不加载第三方动态库/脚本；第三方插件保持独立外部进程，只通过 IPC（`plugin.hello` 绑定身份 + 权限校验）或 Host 的 stdio 动作协议与 Core 交互。插件身份（`plugin_id + target`）与审计 `source` 分离：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件内部执行，外部插件固定 `source=plugin` 且由 Core 强制；Manifest/`global.yaml` 授权默认拒绝（内置插件默认启用、权限固定），`secret`/`keychain` 等能力在协议 allowlist 中不存在且硬拒绝；声明式贡献仅下发数据，GUI 不加载插件 UI/DOM 代码；外部插件崩溃/超时/恶意输出只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`。
+- 插件（docs/10 §6）：分 `kind: external`（独立进程，经 `plugin.hello` 绑定身份 + 权限校验，或 Host stdio 动作协议）与 `kind: wasm`（单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 沙箱中执行，无 UI 贡献，零 host 导入）。日志录制与底部命令栏为 Core/GUI 原生内置功能，不再是插件。审计 `source` 由适配器固定：GUI/CLI/MCP/SDK 分别为 `gui`/`cli`/`mcp`/`sdk`，外部插件固定 `source=plugin` 且由 Core 强制；Manifest/`global.yaml` 授权默认拒绝（默认禁用），`secret`/`keychain` 等能力硬拒绝；声明式贡献仅下发数据，GUI 不加载插件 UI/DOM 代码；外部/WASM 插件崩溃/超时/越界只影响自身状态，不阻塞 Core/终端。`ClientSource::Plugin`/`Sdk` 由握手/适配器固定，不可伪造，插件连接的 `session.input` 来源由 Core 强制为 `plugin`。
 
 ## 9. 可参考架构
 

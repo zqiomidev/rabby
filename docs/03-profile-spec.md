@@ -228,16 +228,15 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
 
-  plugins:                    # 外部插件启用与显式授权（默认关闭/默认拒绝；内置插件默认启用）
+  plugins:                    # 外部 / WASM 插件启用与显式授权（默认关闭/默认拒绝）
     entries:
-      com.example.notifier:   # 外部插件
+      com.example.notifier:   # 外部进程插件
         enabled: true
         operations: [session.list, session.read, hooks.subscribe]
         events: [session.opened, session.state_changed]
-      # com.dotterm.builtin.logging:       # 内置插件可显式禁用（默认启用；权限固定）
-      #   enabled: false
-      # com.dotterm.builtin.command-bar:
-      #   enabled: false
+      # com.example.wasm-hello:            # WASM 插件（Core 内嵌运行，无 UI 贡献）
+      #   enabled: true
+      # 旧 com.dotterm.builtin.logging / command-bar 条目被静默忽略（原生功能）
 
   status_bar:                 # 旧状态栏字段：保留解析但不再渲染（状态栏见 AGENTS.md §3）
     fields:
@@ -312,12 +311,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
-- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部插件有效权限 = Manifest 声明 ∩ 此处显式授权；内置插件权限固定为 Manifest 声明值，不受 grants 影响，仅 `enabled: false` 可禁用。
+- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。旧 `com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 条目被静默忽略（不报未知权限错误、不产生插件；二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 内置插件 `com.dotterm.builtin.logging`（core/gui/cli）与 `com.dotterm.builtin.command-bar`（gui）默认启用；禁用时在 `plugins.entries.<id>.enabled: false`（或 `dotterm plugin disable <id>`）。禁用 logging 后 `session.logging` 与相关动作返回 `plugin_disabled`；禁用 command-bar 后底部 dock 与状态栏显隐段隐藏。
-- 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停插件并重新计算权限。
-- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.1）。插件私有数据目录为 `<data-root>/plugins/<plugin_id>`（`dotterm_paths::plugin_data_dir`）。
+- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作；Quick Commands 存于 `<data-root>/state/quick_commands.json`（首次加载只读迁移旧插件私有数据文件）。
+- 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
+- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
 `keymap` 规则：
 

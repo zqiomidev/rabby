@@ -37,7 +37,7 @@ updated: 2026-12-26
 ### P3：声明式配置，不嵌任意业务脚本
 
 - 不向 Core/GUI 注入任意 Lua/JS 脚本或第三方动态库代码。
-- 扩展通过**多目标插件体系**提供：Core / GUI / CLI target；官方内置插件随产品静态编译进对应目标，第三方插件为外部进程 + `dotterm-sdk` + 声明式贡献。
+- 扩展通过**可安装插件体系**提供：`kind: external` 独立进程 + `dotterm-sdk` + 声明式贡献；`kind: wasm` 单个 `.wasm` 模块在 Core 内嵌 Wasmtime 沙箱运行（无 UI 贡献）；日志录制与底部命令栏是 Core/GUI 原生功能，不再是插件。
 - 插件身份（plugin_id + target）与操作来源 `source` 分离：内置 GUI/CLI 插件以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，外部插件进程使用 `plugin` 且由 Core 强制固定。
 
 ### P4：复用成熟库
@@ -50,7 +50,7 @@ updated: 2026-12-26
 - 顶栏齿轮打开 Tabby 风格设置页（标签栏出现「设置」标签；Esc/Ctrl+W/点击终端返回），左侧分类：应用、外观、配置和连接、终端、配色方案、配置同步、快捷键、MCP、插件、Shell、SSH、保险库、窗口、配置文件。
 - 无传统独立设置窗口/侧边栏/内置代码编辑器；只保留主流程必需控件，次要操作放菜单/tooltip/hover。
 - 连接选择器、快速连接、SSH 密码框、串口波特率选择统一为 Tabby 顶部浮层风格；选择器无右键菜单。
-- 状态栏最右固定「重新连接」，左侧依次「日志录制」「命令栏显隐」；日志录制由内置 logging 插件驱动，底部快速命令/输入栏由内置纯 GUI command-bar 插件驱动。
+- 状态栏最右固定「重新连接」，左侧依次「日志录制」「命令栏显隐」；日志录制调用 Core 原生 `session.logging`，底部快速命令/输入栏为 GUI 原生功能（数据存 `<data-root>/state/quick_commands.json`）。
 - 秘密（Keychain、SSH 密码/passphrase、MCP Token、`secret://` 解析值）永远不进入界面明文、日志、错误、MCP/SDK/插件载荷。
 
 ## 3. 用户任务
@@ -67,7 +67,7 @@ updated: 2026-12-26
 | --- | --- |
 | MCP Client / 外部 MCP Server 聚合 / 聊天 UI | 产品只做 MCP Server 供 Agent 驱动终端 |
 | 内置代码编辑器 / WebView 编辑器 / 侧边栏 | 已按用户决定移除；统一使用设置 UI + 外部编辑器（可选） |
-| 任意脚本注入 Core / 第三方动态库插件 | 安全边界与可校验性；内置插件静态编入，第三方外部进程 + 声明式贡献 |
+| 任意脚本注入 Core / 第三方动态库插件 | 安全边界与可校验性；外部插件独立进程、WASM 插件沙箱执行（内存/fuel/超时、零 host 导入） |
 | 自研 ANSI/VT / 完整终端模拟器 | 非差异化且易错 |
 | 多用户远程 Core / 云端同步 / 账号体系 | 单用户本地 daemon 定位；配置同步页仅保留说明/占位 |
 | SFTP 文件管理器、内置 AI 对话 | 超出当前范围，未来单独评估 |
@@ -75,5 +75,5 @@ updated: 2026-12-26
 
 ## 5. 当前范围与暂缓
 
-- **已交付/本期**：Core + GUI/CLI/MCP Server；YAML 配置；Tabby 风格设置 UI / 配置和连接；连接选择器 + SSH 快速连接/密码框/串口波特率；PTY/SSH/WSL/Serial/Telnet；MCP 16 工具（stdio/HTTP/可选内嵌）；SDK 全量覆盖；多目标内置插件体系（logging、command-bar）；分模块 GUI e2e。
+- **已交付/本期**：Core + GUI/CLI/MCP Server；YAML 配置；Tabby 风格设置 UI / 配置和连接；连接选择器 + SSH 快速连接/密码框/串口波特率；PTY/SSH/WSL/Serial/Telnet；MCP 16 工具（stdio/HTTP/可选内嵌）；SDK 全量覆盖；Core 内嵌 WASM 插件运行时与原生日志/命令栏；分模块 GUI e2e。
 - **暂缓/后续**：终端分屏；三平台实机矩阵完善；读屏人工复核；MCP 流式通知/Resources；插件市场与多语言绑定；SSH 高级认证实机项（Pageant/agent 等）。

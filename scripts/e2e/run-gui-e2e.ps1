@@ -118,7 +118,7 @@ $Modules = @(
     File = "plugins.ps1"
     Function = "Invoke-GuiE2EPlugins"
     Enabled = $true
-    Desc = "builtin logging/command-bar plugins, settings toggles, disable + degraded notice, audit/source=gui"
+    Desc = "native logging/command-bar (no builtin plugins), settings plugins page, audit/source=gui"
   }
 )
 

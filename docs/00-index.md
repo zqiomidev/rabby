@@ -31,7 +31,7 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 | 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、密度与可访问性 | 当前 | 2026-12-26 |
 | 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与内置 logging 插件边界 | 当前 | 2026-12-26 |
 | 09 | [命名与安装布局](09-naming-and-packaging.md) | Dotterm 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-26 |
-| 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、多目标内置/外部插件、Target API、权限审计与 Hook | 当前 | 2026-12-26 |
+| 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-26 |
 | 11 | [国际化（i18n）](11-i18n.md) | 语言资源、locale 解析优先级、热切换与测试约束 | 当前 | 2026-12-26 |
 | 12 | [UI 设计规范](12-ui-design.md) | Tabby 风格设置页、表单行、控件、分页、信息密度与控件有效性规范 | 当前 | 2026-12-26 |
 | — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-26 |
@@ -101,16 +101,16 @@ related: [02-architecture, 04-config-system]
 | 配置 | YAML 单格式；用户界面统一称「配置 / 配置和连接 / 配置文件」；保留注释的行级补丁保存 |
 | 终端模型 | `alacritty_terminal` + `vte`；PTY `portable-pty`；SSH `russh`；串口 `tokio-serial`；Telnet 自研受控子集 |
 | MCP | 本产品是 **MCP Server**；16 个工具；stdio 与 Streamable HTTP（Bearer Token）；可选内嵌 Core Streamable HTTP（`auto_start` 默认关，完整安全配置）；不做 MCP Client/管理面板；密钥读取硬禁止 |
-| 插件体系 | **多目标插件**：Core / GUI / CLI target；官方内置插件随产品静态编译进对应目标（不加载动态库/任意第三方代码）；第三方保持外部进程 + `dotterm-sdk`；插件身份与操作 `source` 分离；权限默认拒绝、密钥硬禁止 |
-| 内置插件 | `com.dotterm.builtin.logging`（Core 日志写盘/轮转 + GUI 录制段）；`com.dotterm.builtin.command-bar`（纯 GUI 插件：底部快速命令/输入栏，快捷命令数据归插件） |
+| 插件体系 | **两类可安装插件**：`kind: external`（独立进程 + `dotterm-sdk` + 声明式贡献）与 `kind: wasm`（单个 `.wasm`，Core 内嵌 Wasmtime 沙箱执行，无 UI 贡献、零 host 导入）；不加载 DLL；权限默认拒绝、密钥硬禁止 |
+| 原生功能 | 会话日志写盘/轮转/保留（Core 原生 `session.logging` + CLI `logs`）、底部快速命令/输入栏与状态栏录制段/命令栏显隐段（GUI 原生，快捷命令数据存 `<data-root>/state/quick_commands.json`） |
 | 秘密 | OS Keychain + `secret://` 引用；明文不进入 Profile/日志/错误/MCP/SDK/插件 |
 | IPC | 本地 named pipe / Unix socket；长度前缀 UTF-8 JSON；共享内存数据面为可选加速（默认关闭，JSON 回退） |
-| 外部 SDK | `crates/sdk`（`dotterm-sdk`）：异步主 API + 阻塞门面；插件运行时与 Target API；来源固定不可伪造 |
+| 外部 SDK | `crates/sdk`（`dotterm-sdk`）：异步主 API + 阻塞门面 + 外部插件运行时；`crates/wasm-plugin-sdk`（WASM 插件 ABI SDK）；来源固定不可伪造 |
 | 许可证 | Apache-2.0 |
 
 ## 6. 当前边界与已知限制
 
 - 分屏暂缓；不做内置 AI 对话/聊天 UI；不做 SFTP 文件管理器（作为后续适配器评估）。
 - 设置页部分 Tabby 字段因 Dotterm 无对应能力被裁剪（不渲染无效控件）。
-- 内置插件静态编入目标二进制，不做第三方进程内/动态库插件；第三方插件通过外部进程与声明式贡献接入。
+- 不做第三方动态库插件；外部插件以独立进程运行，WASM 插件以 `.wasm` 模块在 Core 内嵌 Wasmtime 运行且暂不提供 UI 贡献；日志录制与底部命令栏为原生功能。
 - 验证与待办状态以 [PROGRESS.md](PROGRESS.md) 为准。

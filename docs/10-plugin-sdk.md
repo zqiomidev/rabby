@@ -1,7 +1,7 @@
 ---
 id: 10-plugin-sdk
 title: "SDK、插件与 Hook"
-summary: "外部 SDK 覆盖、多目标内置/外部插件、Target API、权限审计与 Hook"
+summary: "外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook"
 type: spec
 status: current
 order: 10
@@ -16,13 +16,13 @@ related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server
 ### 1.1 目标
 
 - 提供稳定的 **外部 SDK**（Rust crate `dotterm-sdk`），让外部程序、脚本化工具与插件通过 Core 操作会话、Profile、命令和事件。
-- 支持 **多目标插件**：插件声明 target（`core`/`gui`/`cli`）与能力、权限、声明式贡献；官方内置插件静态编译进目标进程，第三方插件作为独立进程运行。
+- 支持 **两类可安装插件**：`kind: external` 为独立外部进程（声明式贡献、经 `dotterm-sdk` 连接 Core）；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 沙箱运行（仅后端动作，无 UI 贡献）。日志录制与底部命令栏是 Core/GUI 原生内置功能，不再是插件。
 - 支持 **Hook / 事件订阅**：Core 在关键生命周期事件发生时向插件推送事件，插件可通过 SDK 调用 Core 响应。
 - 固定**版本协商、协议兼容、事件演进、权限与审计边界**、插件身份与 `source` 分离；后续只做增量扩展。
 
 ### 1.2 非目标（v1 不做）
 
-- 不做任意第三方动态库插件（不加载任意 `.dll`/`.so` 或第三方代码到 Core/GUI；内置插件仅限官方静态编入）。
+- 不做任意第三方动态库插件（不加载任意 `.dll`/`.so` 到 Core/GUI）。WASM 插件以 `wasm32-wasip1` 编译的独立模块在 Core 内嵌 Wasmtime 沙箱运行，零 host 导入、无 UI 能力；GUI/CLI 不嵌入 WASM 运行时。
 - 不做任意 Lua/JS/Rhai 脚本注入 Core（脚本必须隔离在独立进程）。
 - 不做插件市场、在线安装商店、云同步。
 - 不改变“Core 是唯一事实来源、GUI/CLI/MCP 是薄客户端、YAML 配置是控制面”的架构。
@@ -46,15 +46,15 @@ External program / Script / MCP Host / GUI
         Core daemon (唯一事实来源)
   Profile Registry / Session Supervisor / Event Bus / Hook Dispatcher
         │                    │
-        │                    ├── 内置 Core 插件（静态编译：logging 日志写盘等）
-        │                    └── Plugin Host（外部进程生命周期管理）
+        │                    ├── WASM 运行时（Wasmtime 内嵌 Core：kind: wasm 模块）
+        │                    └── Plugin Host（kind: external 外部进程生命周期管理）
         └── IPC server（本地同用户权限）
 ```
 
-- **公共 SDK（`dotterm-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节（`crates/sdk`）；`plugin_runtime` 供外部插件进程快速接入 Host 协议。
+- **公共 SDK（`dotterm-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节（`crates/sdk`）；`plugin_runtime` 供外部插件进程快速接入 Host 协议；`dotterm-wasm-plugin-sdk`（`crates/wasm-plugin-sdk`）提供 WASM 插件的 `no_std` ABI SDK。
 - **共享操作层（`core-client`）**：CLI / MCP / SDK / GUI 的统一行为来源；SDK 仅依赖 `dotterm-core-client` + `dotterm-protocol`（不依赖 `apps/*`、GPUI、适配器）。
-- **插件身份与 `source` 分离**：插件身份为 `plugin_id + target`；审计 `source` 由适配器固定——内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，只有外部插件进程使用 `source=plugin`（Core 强制固定，不可伪造）。
-- **内置 vs 外部**：内置插件（`kind: builtin`）随产品静态编译进对应目标，由注册表发现/启用/禁用；外部插件（`kind: external`）为独立进程，通过 SDK 连接 Core。磁盘目录声明 `kind: builtin` 会被拒绝（防伪造内置插件）。
+- **插件身份与 `source` 分离**：审计 `source` 由适配器固定——GUI/CLI/MCP/SDK 分别以 `gui`/`cli`/`mcp`/`sdk` 来源执行，只有外部插件进程使用 `source=plugin`（Core 强制固定，不可伪造）。WASM 插件在 Core 内执行，动作经 `plugin.action` 路由并记录审计，无 IPC 插件身份。
+- **外部 vs WASM**：`kind: external` 为独立进程，通过 SDK 连接 Core，可声明声明式贡献；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 运行（Core-only，无 UI 贡献）。`kind: builtin` 已移除，磁盘目录声明会被拒绝；原内置 logging / command-bar 已改为 Core/GUI 原生功能，旧 `plugins.entries.com.dotterm.builtin.*` 配置被忽略。
 - **传输**：`crates/protocol` + `crates/ipc`（长度前缀 UTF-8 JSON、本地 named pipe / Unix socket）继续作为控制面；不引入二进制协议替代控制面，SHM 数据面为可选加速（`docs/02 §5.6`）。
 
 ## 3. 兼容性契约（核心）
@@ -177,7 +177,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 - 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/06 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`plugin_disabled`、`plugin_target_unavailable`、`plugin_action_unknown`、`plugin_action_failed`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
 - 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅/`profile.watch`/数据面/插件绑定使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `socket`、`client_name`、`call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`）。`PluginClient` 与 SDK 一样默认不拉起 Core。
-- 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.targets`、`plugins.builtin`、`plugins.command-bar`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；旧 Core 不会收到无法解析的方法。
+- 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；旧 Core 不会收到无法解析的方法。
 - 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
 - 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait/stats/logging` 查询、`session.history/read/snapshotSlice`、`plugin.list/status`）与 `session.reconnect`、`Client::connect` 握手可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`session.logging` 开关、`command.run`、`plugin.action`）永不自动重试，避免重复输入/动作。
 - 事件语义：`Event` 覆盖全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`CoreShutdown`），未知事件名保留为 `Event::Unknown { name, raw }`，Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
@@ -269,7 +269,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 | `session.dataplane.shm` | `DataPlaneAttach` / `DataPlaneDetach` + `terminalDeltaShm` / `terminalResync` | 已实现 | 可选共享内存数据面，默认关闭；SDK `DataPlaneSession` 读取 SHM 并支持 JSON 回退 |
 | `plugins.manifest-v1` | `PluginHello` / `PluginStatus` / `PluginList`（管理面 + 插件侧绑定） | 已实现 | 插件身份、manifest 摘要、权限与状态；SDK `PluginClient` 负责绑定与受限访问，`PluginOps` 负责管理 |
 | `plugins.actions` | `PluginAction` → `PluginAction` 响应（含可选 `data`） | 已实现 | 外部调用插件/内置插件声明式 action（有界超时/隔离）；SDK `plugins().action*()`，写操作不重试 |
-| `plugins.targets` / `plugins.builtin` / `plugins.command-bar` / `plugins.action-data` | Manifest `kind/targets`、内置插件注册表、`command_bar` 贡献、`PluginActionResult.data` | 已实现 | 多目标内置插件体系；内置 GUI/CLI 插件以 `gui`/`cli` 来源执行，外部插件固定 `plugin` |
+| `plugins.wasm` / `plugins.action-data` | Core 内嵌 WASM 插件运行时、`PluginActionResult.data` | 已实现 | `kind: wasm` 在 Core 内 Wasmtime 沙箱执行（无 UI 贡献）；外部插件固定 `source=plugin` |
 | `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::HookEvent` | 已实现 | 只读观察型 Hook；SDK `PluginClient` + `HookFilter` + 强类型 `HookEvent`/`HookDropped`/`TerminalOutputBatch` |
 
 > SDK 侧覆盖全部可安全暴露的请求/响应/事件及不暴露理由见 §4.4；插件/数据面能力均在发送前门控。
@@ -317,8 +317,8 @@ name: Desktop Notifier
 version: 1.2.0
 api_version: "1"            # 目标 dotterm-sdk API 主版本
 description: 会话断开时发送系统通知
-kind: external              # builtin | external（缺省 external）
-targets: [core, gui, cli]   # builtin 必填；external 缺省 [core, gui]
+kind: external              # external | wasm（缺省 external）
+targets: [core, gui, cli]   # wasm 仅 [core]；external 缺省 [core, gui]
 
 runtime:
   type: executable
@@ -346,9 +346,10 @@ contributes:
 
 多目标字段规则：
 
-- `kind: builtin | external`（缺省 `external`；未知值报 `plugin.manifest.kind`）。内置插件不需要 `runtime`（声明则产生 warning 并忽略）；磁盘插件目录声明 `kind: builtin` 报 `plugin.discovery.builtin_not_allowed`。
-- `targets`：`builtin` 必填且至少一个合法 target（`core`/`gui`/`cli`），缺失/空报 `plugin.manifest.targets`；未知 target 产生 `plugin.manifest.unknown_target` warning 并忽略。`external` 缺省 `[core, gui]`，旧 Manifest 完全兼容。
-- 内置插件贡献（`contributes`）：`command_bar`（别名 `gui.command_bar`）、`status_bar`/`gui.status_bar`（`slot: left|right`、`order: i32`、`kind: status|toggle|button`、`toggle` data 键）、`cli_commands: [{id, about?}]`；同时声明 canonical 与 `gui.*` 别名报 `plugin.manifest.duplicate_contribution`。
+- `kind: external | wasm`（缺省 `external`；未知值或已移除的 `builtin` 报 `plugin.manifest.kind`）。磁盘插件目录声明 `kind: builtin` 会被拒绝（防伪造内置插件）。
+- `targets`：`wasm` 强制 `[core]`（声明非 core target 产生 `plugin.manifest.wasm_target` warning 并忽略）；`external` 缺省 `[core, gui]`，旧 Manifest 完全兼容；未知 target 产生 `plugin.manifest.unknown_target` warning 并忽略。
+- 贡献（`contributes`）：`external` 可声明 `toolbar`、`status_bar`/`gui.status_bar`（`slot: left|right`、`order: i32`、`kind: status|toggle|button`、`toggle` data 键）、`command_bar`/`gui.command_bar` 等；`wasm` 插件**不支持任何 UI 贡献**（出现 toolbar/status_bar/command_bar/quick_commands/cli_commands/profiles/themes/icons 时产生 `plugin.manifest.wasm_ui_contribution` warning 并忽略，但后端 `actions` 不受影响）。
+- `runtime`：`external` 为 `type: executable` + `command`、`args`、`timeout_ms`；`wasm` 为 `type: wasm` + `file`（默认 `plugin.wasm`）、`timeout_ms`（100..=60000）、`max_memory_bytes`（1..=64 MiB，默认 16 MiB）、`max_fuel`（默认 500,000,000）、可选 `sha256`。非法路径/越界限额/摘要格式分别报 `plugin.manifest.wasm_file`/`wasm_limit`/`wasm_sha256`。
 
 规则：
 
@@ -459,49 +460,34 @@ plugins:
 | --- | --- | --- |
 | `plugin.hello` | `PluginHello { plugin_id, manifest_digest, sdk_version, api_version }` → `PluginHello { granted_operations, granted_events, ... }` | 连接须先 `system.hello { client_source: "plugin" }`；校验发现摘要、API 主版本、启用状态；绑定连接身份；失败错误码 `plugin_not_found` / `plugin_invalid` / `plugin_disabled` / `plugin_digest_mismatch` / `plugin_api_incompatible` |
 | `plugin.list` / `plugin.status` | `PluginList` → `{ plugins: PluginStatus[] }`；`PluginStatus { plugin_id }` → `PluginStatus` | 仅 GUI/CLI/SDK 管理（插件连接调用返回 `permission_denied`）；`PluginStatus` 含 declared/granted/effective 权限、runtime 状态、诊断、声明式贡献、最近审计摘要（≤20 条） |
-| `plugin.action` | `PluginAction { plugin_id, action_id, session_id?, args? }` → `PluginActionResult` | 仅已启用且声明该动作；向插件进程投递 action 并有界等待；错误码 `plugin_action_unknown` / `plugin_disabled` / `plugin_not_running` / `plugin_busy` / `plugin_timeout` / `plugin_crashed` / `plugin_protocol_error` |
+| `plugin.action` | `PluginAction { plugin_id, action_id, session_id?, args? }` → `PluginActionResult` | 仅已启用且声明该动作；外部插件经进程投递、WASM 插件经 Core 内嵌 Wasmtime 执行，均有界等待；错误码 `plugin_action_unknown` / `plugin_disabled` / `plugin_not_running` / `plugin_busy` / `plugin_timeout` / `plugin_crashed` / `plugin_protocol_error` / `plugin_wasm_load_failed` / `plugin_wasm_trap` / `plugin_wasm_limit` |
 | `session.read` | `SessionRead { session_id, max_lines?, max_bytes?, filter? }` → `SessionReadResult { session_id, seq, text, line_count, byte_len, truncated }` | 复用 `session.snapshot` 文本；默认 50 行/8 KiB，硬上限 **200 行 / 64 KiB**（超限 `invalid_argument`）；尾部截取、可选子串过滤（≤256 字节）、UTF-8 字符边界截断；插件需 `session.read` |
 | `hooks.subscribe` / `hooks.unsubscribe` | `HooksSubscribe { events?, session_id?, profile_id? }` → `HooksSubscribed { events }`；`HooksUnsubscribe` → `Ok` | 仅绑定插件连接；需 `hooks.subscribe` 操作 + 每个事件在有效事件 allowlist 内；`events` 为空表示全部已授权事件；未知/未授权事件返回 `permission_denied` |
 | `Event::HookEvent` | `{"event":"hookEvent","data": HookEvent}` | 信封字段：`id`、`seq`（同连接单调递增）、`name`（点分）、`version`（当前 1）、`emitted_at_ms`、`plugin_id`（触发该事件的来源插件，无则为 `null`）、`session_id`、`profile_id`、`data` |
 
 **权限强制与审计**：Core 对绑定 `plugin.hello` 的连接按当前 `PluginStatus` 的有效权限逐请求校验（每次重新读取 `global.yaml`，撤销即时生效）；`SessionList`→`session.list`、`SessionSnapshot`/`SessionSnapshotSlice`→`session.snapshot`、`SessionRead`→`session.read`、`SessionInput`→`session.input`、`HooksSubscribe`→`hooks.subscribe`；其余请求（Profile/Lifecycle/Command/Plugin 管理等）一律 `permission_denied`。`SessionInput` 的 `source` 对插件连接强制为 `plugin`（忽略伪造值）并记录 `session.input` 审计与 hook 来源；所有插件连接请求记录 `PluginAuditEntry { at_ms, plugin_id, operation, outcome, detail? }`（操作名/结果码/摘要，不含输入载荷、命令参数或秘密），最近 20 条随 `PluginStatus.audit` 返回，同时写结构化日志 `audit="plugin"`。插件声明或配置 `secret`/`keychain` 等能力被硬拒绝（见上）；`profile.read`/`profile.save` 等不在 v1 插件 allowlist，插件无法经 Core 读取 Profile 或 keychain。
 
-**GUI 接入**：`apps/gui/src/plugin_host.rs` 提供 `GuiPluginHost`（`GuiPluginRegistry` 封装）：注册内置 `command-bar`/`logging` 贡献，依据 Core `plugin.list` 的 `PluginStatus` 与 `global.yaml` 热更新同步启用状态（Core 离线保持默认/上次状态）。底部 dock 与快捷命令归 command-bar 插件（manifest `placeholder/show_input`，数据存 `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json`；`submit`/`run-quick-command` 经 GUI Core 客户端发送，`source=gui`）；状态栏录制段由 logging 插件 GUI 贡献驱动（`plugin.action(toggle-recording)`，`data.recording` 更新 UI）；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [重新连接（最右）]`；顶栏不再有底栏显隐按钮。插件被禁用时隐藏 dock/对应状态段并给出明确提示；`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（向上展开，调用 `plugin.action` 带当前 session id）。设置 → 插件页展示 Core `plugin.list` 的内置与外部插件（名称/版本/kind/targets/状态/贡献/诊断），启用开关经注释保留的 `global.yaml` 保存队列写回并即时同步 GUI registry。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
+**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存 `<data-root>/state/quick_commands.json`（默认 `clear`/`help`；首次加载若旧路径 `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json` 存在则只读迁移复制，不删旧文件），每会话显隐保存在内存；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页展示 Core `plugin.list` 的外部与 WASM 插件（名称/版本/kind/targets/状态/贡献/诊断），启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
 
-### 6.4.2 多目标内置插件体系（2026-12-26）
+### 6.4.2 Core 内嵌 WASM 插件运行时（2026-12-26）
 
-**Target 与运行时**：
+**选型**：单个 `.wasm` 模块（`wasm32-wasip1` 目标编译的 core WASM，零 host/WASI 导入），由固定版本 `wasmtime = "=32.0.1"`（裁剪默认特性 `cranelift`/`runtime`/`std`）在 **Core 进程内**执行。GUI/CLI 不嵌入 WASM 运行时；不另起插件进程、不加载 DLL 进 Core/GUI。记录于本节与 `apps/core/src/wasm_plugins.rs` 文件头。
 
-| target | 实现/注册 | 说明 |
-| --- | --- | --- |
-| `core` | `CorePlugin`（`crates/plugin/src/target.rs`，经 `dotterm_sdk::plugin_api` 重导出） | 静态编译进 Core；`register(&mut CoreExtensions)` 注册扩展点（如 `SessionLogProvider`/`LogSink`）；`handle_action(action_id, &PluginActionRequest, &dyn CorePluginContext)` 处理动作 |
-| `gui` | `GuiPlugin` + `GuiPluginRegistry`（UI 无关纯逻辑，不依赖 GPUI） | 静态编译进 GUI；`manifest()`、`handle_action(action_id, &PluginActionRequest) -> Result<PluginActionOutcome, TargetError>`、`data_dir()`；registry 提供 `register/set_enabled/is_enabled/plugin/contributions/command_bar/status_bar/dispatch_action`，`status_bar()` 按 left/right → `order` 升序 → plugin id → item id 排序，仅返回启用项 |
-| `cli` | `CliPlugin` + `CliPluginRegistry` | 静态编译进 CLI；`manifest()`、`supports_command(command)`、`run(command, args) -> Result<CliPluginOutput, TargetError>`；registry 提供 `register/set_enabled/plugin_for_command/manifest_for_command/command_names` |
+**插件包与发现**：`<data-root>/plugins/<id>/`（及 `--plugin-dir` / `DOTTERM_PLUGIN_DIRS`），包含 `plugin.yaml` + `plugin.wasm`（或 `runtime.file` 声明的安全相对 `.wasm` 路径，防穿越）。发现期校验模块存在、大小 8..=8 MiB、WASM 魔数、可选 `runtime.sha256` 摘要（诊断码 `plugin.discovery.wasm_missing`/`wasm_size`/`wasm_invalid`/`wasm_unreadable`/`wasm_digest_mismatch`）。
 
-- 动作协议：`PluginActionRequest { session_id: Option<String>, args: BTreeMap<String,String>, payload: Option<Value> }`、`PluginActionOutcome { ok, message: Option<String>, data: Option<Value> }`、`TargetError { code, message }`；协议 `PluginActionResult` 新增 `data: Option<Value>`（Host 上限 64 KiB，旧插件/旧 Core 缺省 None）。
-- GUI registry `dispatch_action` 强制校验：插件已启用、动作在 Manifest 声明、目标为 GUI、`ok == false` 返回错误码。GUI 调 Core 仍经 GUI Core 客户端且 `source=gui`。
-- 插件私有数据目录：`dotterm_paths::{plugin_data_dir, ensure_plugin_data_dir}` → `<data-root>/plugins/<plugin_id>`（校验插件 id 防路径穿越）。
-- 内置插件注册表 crate：`dotterm-builtin-plugins`（`crates/builtin-plugins`），提供常量 `LOGGING_PLUGIN_ID`、`COMMAND_BAR_PLUGIN_ID`、`COMMAND_BAR_DATA_FILE = "quick_commands.json"`、动作 id 常量，`builtin_plugins()/spec_for(id)/manifest_for(id)/manifests_for_target(target)/builtin_core_plugins()/builtin_cli_plugins()/command_bar_contribution()/builtin_plugin_enabled(config,id)`。内置插件默认启用，仅在 `global.yaml` 的 `plugins.entries.<id>.enabled: false` 时禁用；权限固定为 Manifest 声明值，不受 grants 影响（secret/keychain 仍硬禁止）。
+**ABI / SDK**：`crates/wasm-plugin-sdk`（`dotterm-wasm-plugin-sdk`，`no_std` + `dlmalloc`）导出三个 WASM 函数：`dotterm_alloc(len: i32) -> i32`、`dotterm_dealloc(ptr: i32, len: i32)`、`dotterm_invoke(req_ptr: i32, req_len: i32) -> i64`（返回打包的 `(out_ptr as u64) | ((out_len as u64) << 32)`，`out_ptr=0` 表示错误）；JSON 请求 `{"action_id","session_id","args","payload"}`，响应 `{"ok","message"?,"data"?}`（data ≤64 KiB）。用 `export_dotterm_plugin!(handler)` 宏导出。示例见 `examples/plugins/wasm-hello/`（`greet`/`echo` 动作，构建 `bash build.sh` 或 `powershell -File build.ps1`，需 `rustup target add wasm32-wasip1`）。
 
-**内置插件**：
+**沙箱与安全**：
 
-| id | targets | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `com.dotterm.builtin.logging` | `[core, gui, cli]` | 启用 | Core 会话日志写盘（见 docs/08 §5）；GUI 状态栏录制段（`slot: right, order: 40, kind: toggle, toggle: recording, action: toggle-recording`，动作 `toggle-recording`/`recording-status` 返回 `data: {"recording": bool}`）；CLI `logs` 命令；声明窄权限 `session.logging` |
-| `com.dotterm.builtin.command-bar` | `[gui]` | 启用 | 纯 GUI 插件：`command_bar` 贡献（`id: command-bar`、`placeholder`、`show_input`、`data_file: quick_commands.json`、默认快速命令 `clear`/`help`）；状态栏显隐段（`slot: right, order: 30, kind: toggle, toggle: visible, action: toggle`）；动作 `submit`（args `text`）、`run-quick-command`（args `id`/`command`）、`toggle`（`data: {"visible": bool}`）、`save-quick-commands`（写 `quick_commands.json`，`data: {"saved": true}`） |
+- 每个插件编译一次缓存 `Module`，每次动作在全新独立 `Store` 中执行；`ResourceLimiter` 限制线性内存（默认 16 MiB，1..=64 MiB）；Wasmtime fuel（`max_fuel`，默认 500,000,000）+ `tokio::time::timeout(timeout_ms)` 双重限制执行时间；`max_wasm_stack` 512 KiB。
+- 零 host 导入：无 WASI 文件/网络/时钟/secret 能力；manifest 权限默认拒绝，`secret`/`keychain` 等硬禁止；`plugin.action` 路由要求插件已启用且声明该动作；审计仅记录插件 id/动作 id/结果码（不含 args/payload/秘密），`source` 不可伪造。
+- trap / panic / OOM / 超时 / 非法响应被捕获为稳定错误码，插件进入 `Failed` 状态并记录短诊断（`last_error`），Core 与终端会话不受影响；`reload`（配置变更或 `plugin enable/disable`）可重新加载/重试。
 
-**启用/禁用与状态**：
+**启用/禁用与错误码**：沿用 `global.yaml plugins.entries.<id>.enabled`（默认 `false`，与 external 插件一致；`dotterm plugin enable/disable` 切换），热生效。`plugin.list/status` 返回 `kind: wasm`、`targets: [core]`、`enabled/state/diagnostics/last_error/audit`（UI 贡献被诊断并丢弃）。错误码：`plugin_disabled`、`plugin_action_unknown`、`plugin_invalid`、`plugin_wasm_load_failed`（编译/加载/缺导出）、`plugin_wasm_trap`（trap/非法响应）、`plugin_wasm_limit`（内存限制）、`plugin_timeout`（fuel/墙钟超时）。
 
-- `dotterm plugin list/status` 返回内置与外部插件；`PluginStatus` 新增 `kind`、`targets`（以及既有 `enabled/state/contributions/audit`）。禁用内置插件后 `state: disabled`、贡献为空。
-- 禁用 logging 后：`session.logging` 与 logging 插件动作返回 `plugin_disabled`；活跃 sink 热停用、`SessionInfo.recording=false`；新会话正常但不录制；重新启用恢复可用（不自动恢复禁用前的旧录制）。CLI `logs` 禁用时同样返回 `plugin_disabled`。
-- 在 Core 上调用 GUI-only 内置插件动作返回 `plugin_target_unavailable`；外部插件试图绑定内置 id 返回 `plugin_not_found`。
-- 内置插件声明与权限在 `crates/builtin-plugins/plugins/{logging,command-bar}/plugin.yaml`；磁盘插件目录声明 `kind: builtin` 被拒绝。
+**原生功能与兼容性**：`com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 已移除，改为 Core/GUI 原生功能（见 docs/08 §5 与上文 GUI 接入）；`crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 已清理；旧 `plugins.entries.com.dotterm.builtin.*` 配置静默忽略（不产生插件、不报权限错误）。外部进程插件（`kind: external` + `dotterm-plugin` Host + `dotterm-sdk`）保持兼容。
 
-**SDK 扩展**：
-
-- `PluginClient::{session_logging, session_logging_with, set_session_logging}`（`session.logging` 能力门控；`BlockingPluginClient` 同步补齐）；`PLUGIN_OPERATIONS` 增加 `session.logging`，外部插件需 Manifest 声明 + `global.yaml` 授权，审计 `source=plugin`。
-- `crates/sdk/src/plugin_runtime.rs`：`serve/run_stdio` 处理 Host 逐行 JSON 协议（hello→ready、action→action_result、忽略非 JSON/未知类型、EOF 正常退出、校验 `DOTTERM_PLUGIN_ID` 与 hello 一致）；`RuntimeHello::{client_options, connect_client}`、`RuntimeAction`、`ActionReply`。
-- `system.hello` 新增 capabilities：`plugins.targets`、`plugins.builtin`、`plugins.command-bar`、`plugins.action-data`（`session.logging` 已在能力列表中）。
+**SDK 扩展**：`PluginClient::{session_logging, session_logging_with, set_session_logging}`（`session.logging` 能力门控；`BlockingPluginClient` 同步补齐）；`PLUGIN_OPERATIONS` 增加 `session.logging`，外部插件需 Manifest 声明 + `global.yaml` 授权，审计 `source=plugin`。`crates/sdk/src/plugin_runtime.rs` 的 `serve/run_stdio` 处理外部插件 Host 逐行 JSON 协议（hello→ready、action→action_result、忽略非 JSON/未知类型、EOF 正常退出、校验 `DOTTERM_PLUGIN_ID` 与 hello 一致）；`RuntimeHello::{client_options, connect_client}`、`RuntimeAction`、`ActionReply`。`system.hello` capabilities 为 `plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`（`plugins.builtin`/`plugins.command-bar`/`plugins.targets` 已移除）。
 
 **外部进程 Host 动作响应扩展**：`{"type":"action_result","request_id","ok","message","data"?}`；`data` 为可选 JSON（≤64 KiB），旧插件不返回时 Core 记录 `None`；协议/SDK `PluginActionResult.data` 透传。
 
@@ -651,13 +637,13 @@ plugin.hooks_unsubscribe().await?;
 - [x] 高频输入输出 Hook 的显式授权、合并/背压；
 - [ ] 后续再评估拦截型 Hook（`before_*`）单独协议与安全评审。
 
-### Phase 4：多目标内置插件与日志写盘下沉 — 已完成（2026-12-26）
+### Phase 4：Core 内嵌 WASM 插件与内置功能原生化 — 已完成（2026-12-26）
 
-- [x] Manifest `kind: builtin|external`、`targets: [core,gui,cli]`；磁盘插件声明 builtin 被拒绝；贡献扩展 `command_bar`/`gui.command_bar`、`status_bar` 的 `slot/order/kind/toggle`、`cli_commands`。
-- [x] Target API：`CorePlugin`/`CoreExtensions`/`SessionLogProvider`、`GuiPlugin`/`GuiPluginRegistry`、`CliPlugin`/`CliPluginRegistry`；`PluginActionRequest`/`PluginActionOutcome`/`TargetError`；`PluginActionResult.data`；`plugin_data_dir`。
-- [x] 内置插件 crate `dotterm-builtin-plugins`：`com.dotterm.builtin.logging`（Core 日志写盘下沉、GUI 录制段贡献、CLI `logs`）、`com.dotterm.builtin.command-bar`（GUI `command_bar` 契约 + 状态栏显隐段）；默认启用/`plugins.entries.<id>.enabled: false` 禁用；热停用 logging sink 与 `plugin_disabled`。
-- [x] SDK：`PluginClient::session_logging*`、`plugin_runtime`（Host 协议运行时）、`PLUGIN_OPERATIONS` 增加 `session.logging`、capabilities `plugins.targets/builtin/command-bar/action-data`。
-- [x] 测试：`crates/plugin/tests/target_api.rs`、`crates/builtin-plugins`、Core 内置 logging/热禁用恢复、SDK runtime/PluginClient、plugin e2e（61 checks）等。
+- [x] 移除 `kind: builtin` 与 `crates/builtin-plugins` 内置插件注册表/Target API；原 `com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 改为 Core/GUI 原生功能（日志写盘/轮转/保留、GUI 状态栏录制段 + 命令栏显隐段、CLI `logs` 原生命令）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略。
+- [x] 原生 command-bar 数据迁移至 `<data-root>/state/quick_commands.json`，首次加载只读迁移旧插件私有数据文件；每会话显隐保留。
+- [x] Manifest `kind: external|wasm`；`kind: wasm` 为 Core-only、支持 `runtime.file/timeout_ms/max_memory_bytes/max_fuel/sha256` 与大小/魔数/摘要校验；UI 贡献诊断并忽略。
+- [x] Core 内嵌 `wasmtime = "=32.0.1"`（仅 Core，GUI/CLI 无 WASM 运行时）；`dotterm-wasm-plugin-sdk`（`no_std` JSON ABI）+ `examples/plugins/wasm-hello` 示例；`ResourceLimiter` 内存上限、fuel + 超时、trap/panic 隔离、错误状态与重载；`plugin.list/status/action` 与 CLI `plugin action` 路由；错误码 `plugin_wasm_*`。
+- [x] 测试：`crates/plugin` manifest/discovery WASM 校验、`apps/core` WASM trap/非法模块隔离、Core 原生 logging 与旧配置忽略、SDK runtime/PluginClient、plugin e2e 与 `run-wasm-plugin-e2e.sh`。
 
 ### 验收标准
 
@@ -687,8 +673,11 @@ plugin.hooks_unsubscribe().await?;
 | `permission_denied` | 插件未声明/未授权操作或事件、未完成 `plugin.hello`、非插件连接调用 `plugin.hello`/`hooks.subscribe`、插件调用管理/Profile/会话生命周期操作 |
 | `plugin_not_found` | 插件 id 未发现 |
 | `plugin_invalid` | Manifest 校验失败（含 secret/keychain 权限、资产/入口错误） |
-| `plugin_disabled` | 插件未启用/被禁用（含内置插件在 `plugins.entries.<id>.enabled: false`、`session.logging` 与内置动作在禁用时返回）；运行期间被撤销权限/禁用 |
-| `plugin_target_unavailable` | 在 Core 等非对应 target 上调用仅属于其他 target 的内置插件动作（如 GUI-only command-bar 动作） |
+| `plugin_disabled` | 外部/WASM 插件未启用/被禁用（`plugins.entries.<id>.enabled: false`）；运行期间被撤销权限/禁用。原生 `session.logging` 与 `dotterm logs` 不受此影响 |
+| `plugin_wasm_load_failed` | WASM 模块编译/加载失败、缺 ABI 导出、或处于错误状态需重载 |
+| `plugin_wasm_trap` | WASM 插件 trap/panic/非法或超限响应 |
+| `plugin_wasm_limit` | WASM 插件超出线性内存上限 |
+| `plugin_target_unavailable` | 外部插件动作目标不可用（保留兼容码） |
 | `plugin_not_found` | 插件 id 未发现；外部插件试图绑定内置插件 id |
 | `plugin_invalid` | Manifest 校验失败（含 secret/keychain 权限、资产/入口错误） |
 | `plugin_digest_mismatch` | `plugin.hello` 的 `manifest_digest` 与磁盘 `plugin.yaml` 不一致 |
@@ -712,4 +701,4 @@ plugin.hooks_unsubscribe().await?;
 - 插件分发/签名与自动更新策略（后续单独 ADR，不阻塞 SDK v1）。
 - 拦截型 Hook 能修改哪些操作结果/输入（需要单独安全评审，不进入 v1）。
 - 多语言 SDK（C ABI / Node / Python / 本地 HTTP 网关）的优先级；建议先稳定 Rust SDK 与 JSON IPC 文档，再按需求追加绑定。
-- 插件权限覆盖遵循 Profile-first：`global.yaml` 的 `plugins.entries.<id>`，经 Core Profile watcher 热生效；内置插件权限固定为 Manifest 声明值，不受 grants 影响。
+- 插件权限覆盖遵循 Profile-first：`global.yaml` 的 `plugins.entries.<id>`，经 Core Profile watcher 热生效；外部与 WASM 插件默认禁用、权限 = Manifest 声明 ∩ 显式授权（默认拒绝）；旧 `com.dotterm.builtin.*` 条目被忽略。`secret`/`keychain` 等能力硬禁止。

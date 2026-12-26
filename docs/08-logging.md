@@ -62,18 +62,17 @@ logging:
   highlights: []              # 见 §6
 ```
 
-terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.enabled: true` 是新会话默认录制开关：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏录制段、CLI `session logging --on/--off`、MCP `session_logging`）走 Core `session.logging` / 内置 logging 插件 `plugin.action`，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
+terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.enabled: true` 是新会话默认录制开关：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
 
-## 5. 内置 logging 插件与架构落点
+## 5. Core 原生日志架构落点
 
-会话日志写盘已下沉到内置 Core 插件 **`com.dotterm.builtin.logging`**（`crates/builtin-plugins`，静态编译，默认启用）：
+会话录制是 **Core 原生内置功能**（不是插件）：核心写盘/格式化/轮转/保留由 `crates/logging` 的 `dotterm_logging::SessionLogSink` 实现，Core（`apps/core/src/rpc.rs`）直接持有 `session_log_opener` / `session_logging`，不再经过任何 `CoreExtensions` / `SessionLogProvider` 插件间接层。
 
-- **Core 保留**：配置解析（`global.logging` + `runtime.logging`）、输出采集/缓冲（Terminal Actor）、安全边界、生命周期与 `LogSink` 扩展点（`CoreExtensions::register_log_sink` / `SessionLogProvider` / `SessionLogTarget` trait）。
-- **插件拥有**：会话日志写盘、格式化、轮转、保留；复用 `dotterm_logging::SessionLogSink` 实现，经 `SessionLogTarget` 注入 Actor。GUI 状态栏录制段由同一插件的 GUI target 贡献（`slot: right, order: 40, kind: toggle, toggle: recording`）驱动；不经外部进程/动态库。
-- **禁用行为**：`global.yaml` 的 `plugins.entries."com.dotterm.builtin.logging".enabled: false`（或 CLI `plugin disable`）后，`session.logging` 与 logging 插件动作返回稳定错误码 `plugin_disabled`；已活跃 sink 热停用、`SessionInfo.recording=false`，新建会话正常但默认不录制；重新启用恢复可用（不自动恢复禁用前的旧录制）。CLI 本地只读命令 `dotterm logs` 在禁用时同样返回 `plugin_disabled`。
-- **CLI `logs`**：只读列出会话日志文件元数据（文件名/大小/修改时间），支持 `--dir`/`--limit`，默认 `<data-root>/logs/sessions`；不读取 `global.logging.sessions.dir`、不读取也不输出日志内容。
+- **配置与采集**：Core 合并 `global.logging` + `runtime.logging` 解析 `ResolvedSessionLog`，Terminal Actor 负责输出采集/缓冲、安全边界与生命周期；`SessionLogSink` 经 `Box<dyn SessionLogTarget>` 注入 Actor。
+- **无插件开关/无 `plugin_disabled`**：不再存在 `com.dotterm.builtin.logging` 插件、manifest、动作（`toggle-recording`/`recording-status`）或 `plugins.entries` 禁用语义；`session.logging` 直接按配置与安全规则工作。旧用户配置中的 `plugins.entries.com.dotterm.builtin.logging` 会被静默忽略（不产生插件、不报权限错误）。
+- **GUI / CLI**：GUI 状态栏原生录制段点击直接调用 Core `session.logging` RPC（`IpcClient::session_logging`，连接固定 `source=gui`）；CLI `dotterm logs` 为原生内置命令，只读列出会话日志文件元数据（文件名/大小/修改时间），支持 `--dir`/`--limit`，默认 `<data-root>/logs/sessions`；不读取 `global.logging.sessions.dir`、不读取也不输出日志内容。
 - **高亮**：`crates/logging/src/highlights.rs` 定义规则模型/校验/编译与行匹配（`HighlightRuleSet`/`HighlightRuleCache`）；`crates/terminal-render/src/highlights.rs` 负责逻辑行到显示列 cell 的映射与样式叠加；GUI `TerminalElement` 仅对可见行应用，不修改终端模型或 IPC snapshot/delta。
-- 外部插件若声明 `session.logging` 权限，需 Manifest 声明 + `global.yaml` 授权，操作审计 `source=plugin`；内置插件权限固定为 Manifest 声明，`secret`/keychain 类权限仍硬禁止。内置 GUI/CLI 插件的操作来源分别为 `gui`/`cli`，不因插件身份改变。
+- 外部插件若声明 `session.logging` 权限，需 Manifest 声明 + `global.yaml` 授权，操作审计 `source=plugin`；`secret`/keychain 类权限仍硬禁止。插件连接的 `source=plugin` 由 Core 强制，不可伪造。
 
 ## 6. 正则高亮规则
 

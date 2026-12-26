@@ -8,7 +8,7 @@
 - 以配置文件为唯一控制面：**YAML 单格式，不支持 TOML**（`docs/03-profile-spec.md`）；用户界面统一称「配置 / 配置和连接 / 配置文件」，协议/内部数据结构沿用 `Profile` 命名。
 - **Core daemon 是唯一事实来源**；GUI / CLI / MCP Server 是薄客户端；不直接读写终端模型/PTY/SSH 连接或用户配置文件（经 Core）。
 - **MCP 身份是 MCP Server**（`docs/06-mcp-server.md`）：本产品对外暴露终端控制 Tools 供外部 Agent 调用；**不做 MCP Client**，不连接第三方 MCP Server，不做 MCP 管理面板。可选的嵌入式 Streamable HTTP 安全配置见 docs/06 §4。
-- 所有客户端输入统一走 Core 的 `session.input` / `command.run`；`source` 由适配器固定（`gui`/`cli`/`mcp`/`sdk`/`plugin`），不可由调用方伪造。**插件身份（plugin_id + target）与 source 分离**：内置 GUI/CLI 插件分别以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，只有外部进程插件使用 `source=plugin`（详见 docs/10）。
+- 所有客户端输入统一走 Core 的 `session.input` / `command.run`；`source` 由适配器固定（`gui`/`cli`/`mcp`/`sdk`/`plugin`），不可由调用方伪造。**插件身份与 source 分离**：GUI/CLI/MCP/SDK 分别以 `gui`/`cli`/`mcp`/`sdk` 来源执行，只有外部进程插件使用 `source=plugin`（Core 强制固定）；`kind: wasm` 插件在 Core 内嵌 Wasmtime 沙箱执行，无 IPC 插件身份（详见 docs/10）。
 - 秘密（keychain 值、SSH 密码/passphrase、MCP HTTP Token 等）永远不进入日志、错误、MCP 响应、SDK/插件载荷；密钥/secret 读取是硬禁止，不可被权限配置覆盖。
 
 ## 2. 进程与通信边界
@@ -30,7 +30,7 @@
 - **MCP/连接弹窗分页**：MCP 页使用顶部 Tab（基本 / 监听与认证 / 访问控制 / 限额 / 工具权限）；配置和连接弹窗按 Tabby `editProfileModal` 分 Tab，只展示 Dotterm 支持的字段。
 - **连接交互**：候选 Profile 通过顶部居中的「选择配置或输入地址」选择器打开（Tabby 浮层风格：无全屏暗色遮罩、选中行高亮 + `BACKSPACE` / `ENTER →` 徽标；允许该徽标与设置→快捷键页展示键位）；连接选择器**不提供右键菜单**；支持 `ssh user@host[:port]` 等快速连接；SSH 缺密码时弹出顶部浮层密码框（可记住密码，写系统 keychain）；选择无波特率串口时弹出顶部浮层波特率选择（110–1500000，默认选中 115200）。「设为默认终端」入口在设置→配置和连接维护。
 - **状态栏与底部 dock**：右侧操作段从左到右为「插件更多（如有）→ 命令栏显隐 → 日志录制 → 重新连接（最右）」；底栏显隐按钮不再放顶栏。底部命令 dock 默认隐藏、显隐状态跟随当前会话（每会话独立记住），可拖拽高度并持久化 `global.yaml workspace.bottom_bar_height`。
-- **模块插件化**：日志录制（内置 logging 插件：Core 写盘 + GUI 状态段）与底部快速命令/输入栏（内置纯 GUI command-bar 插件，快捷命令数据归插件）必须通过插件 Target/SDK 体系实现，不在 GUI/Core 中硬编码这些 UI/数据逻辑；禁用插件时对应入口隐藏/给出提示。
+- **原生日志与命令栏**：日志录制是 Core 原生功能（`dotterm_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生命令），底部快速命令/输入栏是 GUI 原生功能（快捷命令数据存 `<data-root>/state/quick_commands.json`，首次加载只读迁移旧插件私有数据文件）；二者不再作为插件，不受 `plugins.entries` 控制，旧 `com.dotterm.builtin.*` 配置静默忽略。插件体系仅保留 `kind: external`（独立进程）与 `kind: wasm`（Core 内嵌 Wasmtime 沙箱，无 UI 贡献）。
 - **保留能力**：顶部标签栏、Profile/配置选择器（快捷键 `Ctrl+Shift+P`）、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、外部编辑器配置（`global.yaml app.editor` > `DOTTERM_EDITOR` > `EDITOR` > 系统默认；设置→配置文件页保留「显示配置文件」）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast、MCP 安全配置表单。**不再支持右键编辑 Profile/外部编辑配置文件入口**；**分屏暂缓**。
 
 ## 4. 文档与进度
@@ -102,4 +102,4 @@ bash scripts/perf/run-perf.sh
 
 ## 8. 当前已知约束 / 待办
 
-见 `docs/PROGRESS.md`（唯一进度与待办真相源）。核心约束：YAML-only 配置、Core 唯一事实来源、多目标内置插件/外部插件权限与密钥硬禁止、Tabby 风格设置/连接 UI、分模块 GUI e2e。
+见 `docs/PROGRESS.md`（唯一进度与待办真相源）。核心约束：YAML-only 配置、Core 唯一事实来源、external/WASM 插件权限与密钥硬禁止、原生日志/命令栏、Tabby 风格设置/连接 UI、分模块 GUI e2e。

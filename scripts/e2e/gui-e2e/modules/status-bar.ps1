@@ -1,13 +1,13 @@
 # Module: status-bar
 # Status-bar right-side layout/order screenshot + position assertions, recording
-# toggle (builtin logging plugin status segment), dock-toggle segment
-# (builtin command-bar plugin status segment), and reconnect button (rightmost).
+# toggle (native logging status segment), dock-toggle segment
+# (native command-bar status segment), and reconnect button (rightmost).
 #
 # Right-side order (left -> right, status_bar.rs):
 #   [plugin more (external toolbar actions only)] -> [dock toggle 72]
 #   -> [record 64] -> [reconnect 64, rightmost]
 # Segment centers are derived from Get-UiLayout().StatusBar.Segments; the two
-# builtin plugin segments (dock-toggle, record) and reconnect are verified by
+# native segments (dock-toggle, record) and reconnect are verified by
 # real clicks/behavior below.
 
 function Invoke-GuiE2EStatusBar {

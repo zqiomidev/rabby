@@ -285,10 +285,10 @@ function Initialize-E2EEnvironment {
   $e.HomeDir = Join-Path $e.Tmp "home"
   $e.WorkDir = Join-Path $e.Tmp "work"
   $e.LogsDir = Join-Path $e.Tmp "logs"
-  # Explicit isolated data root for plugin private data (command-bar
-  # quick_commands.json) and default data-layout probing.
+  # Explicit isolated data root for native command-bar state (quick_commands.json)
+  # and default data-layout probing.
   $e.DataDir = Join-Path $e.Tmp "data"
-  $e.QuickCommandsFile = Join-Path $e.DataDir "plugins\com.dotterm.builtin.command-bar\quick_commands.json"
+  $e.QuickCommandsFile = Join-Path $e.DataDir "state\quick_commands.json"
   New-Item -ItemType Directory -Force -Path $e.Profiles, $e.HomeDir, $e.WorkDir, $e.LogsDir, $e.DataDir | Out-Null
   $e.WorkNative = $e.WorkDir -replace '\\', '/'
   $e.LogsNative = $e.LogsDir -replace '\\', '/'
@@ -416,8 +416,7 @@ connection:
 "@
   Write-Utf8NoBom (Join-Path $e.Profiles "gui-local.yaml") $localYaml
   Write-Utf8NoBom (Join-Path $e.Profiles "gui-second.yaml") $secondYaml
-  # Builtin command-bar plugin owns quick commands in its private data dir
-  # (<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json).
+  # Native command-bar owns quick commands in <data-root>/state/quick_commands.json.
   $quickDir = Split-Path -Parent $e.QuickCommandsFile
   New-Item -ItemType Directory -Force -Path $quickDir | Out-Null
   $quickJson = @"

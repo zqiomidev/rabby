@@ -1,9 +1,9 @@
 # Module: command-bar
-# Builtin command-bar plugin dock (owned by com.dotterm.builtin.command-bar):
+# Native command-bar dock (formerly com.dotterm.builtin.command-bar):
 # show/hide (Esc / Ctrl+L / status-bar dock-toggle), command send via Core
 # session.input (source=gui), history recall, fixture quick chip direct send,
 # quick command add/edit persisted to the plugin data file
-# (<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json),
+# (<data-root>/state/quick_commands.json),
 # and drag-resize persistence.
 
 function Get-E2EQuickCommands {
@@ -29,7 +29,7 @@ function Invoke-GuiE2ECommandBar {
   } 12000 "startup default session"
   $sid1 = $startup.data[0].id
   Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened gui-local ($sid1)"
-  Check (Test-Path -LiteralPath $script:E2E.QuickCommandsFile) "command-bar plugin quick_commands.json fixture exists in the isolated data root"
+  Check (Test-Path -LiteralPath $script:E2E.QuickCommandsFile) "native quick_commands.json fixture exists in the isolated data root"
 
   Write-Host "[gui-e2e][command-bar] command send via Core session.input (source=gui)"
   Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
@@ -108,7 +108,7 @@ function Invoke-GuiE2ECommandBar {
   Shot "quick-chip"
 
   Write-Host "[gui-e2e][command-bar] toggle hides/restores the dock"
-  # The dock toggle is the builtin command-bar plugin's status-bar segment
+  # The dock toggle is the native command-bar status-bar segment
   # (status-dock-toggle). Get-BottomDockTogglePoint reads it from Get-UiLayout.
   $togglePoint = Get-BottomDockTogglePoint
   $chipCountBefore = ([regex]::Matches((Invoke-Cli @("session", "snapshot", $sid1)).data.text, "CHIP_RESULT_CHIP")).Count
@@ -174,8 +174,8 @@ function Invoke-GuiE2ECommandBar {
     $commands = Get-E2EQuickCommands
     $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKADD_OK" }
     if ($hit) { $hit } else { $null }
-  } 8000 "quick command added to plugin quick_commands.json"
-  Pass "quick command add dialog writes name + command to plugin quick_commands.json"
+  } 8000 "quick command added to native quick_commands.json"
+  Pass "quick command add dialog writes name + command to native quick_commands.json"
   $profileAfterAdd = Invoke-Cli @("profile", "show", "gui-local")
   Check (-not ($profileAfterAdd.data.content -match "QUICKADD_OK")) "quick command add does not write to the Profile YAML"
   Start-Sleep -Milliseconds 400
@@ -197,8 +197,8 @@ function Invoke-GuiE2ECommandBar {
     $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKEDIT_OK" }
     $old = $commands | Where-Object { $_.command -eq "echo QUICKADD_OK" }
     if ($hit -and -not $old) { $hit } else { $null }
-  } 8000 "quick command edited in plugin quick_commands.json"
-  Pass "quick command edit dialog updates name + command in plugin quick_commands.json"
+  } 8000 "quick command edited in native quick_commands.json"
+  Pass "quick command edit dialog updates name + command in native quick_commands.json"
   $profileAfterEdit = Invoke-Cli @("profile", "show", "gui-local")
   Check (-not ($profileAfterEdit.data.content -match "QUICKEDIT_OK")) "quick command edit does not write to the Profile YAML"
   Start-Sleep -Milliseconds 400

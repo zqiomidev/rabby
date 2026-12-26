@@ -14,9 +14,9 @@ updated: 2026-12-26
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
 
-- **分支/状态**：`master` 本地（未推送；未经用户明确指示不 push）。已线性合入：Tabby 设置/配置和连接/选择器/快速连接（`566b7ec`）、MCP 共享库收口（`9fde09a`）、多目标插件后端 + 内置 logging/command-bar + SDK Target API（`aa6bc59`）、GUI 编辑器/侧栏残留清理（`b87631c`）、分模块 GUI e2e 脚本（`3a34ea5`）、GUI 插件宿主与状态栏/浮层/插件页（`af6273b`）、文档精简重排与 Cargo 文档索引工具（`565091b`、`21390b3`）。
-- **进行中**：主 Agent 实机调试与 GUI e2e 分模块适配（见待办），无后台 Agent 运行。
-- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo check -p dotterm-gui --all-targets`、`cargo test -p dotterm-gui --no-default-features`（99+7+5）、`cargo test -p dotterm-gui`（118+8+5）通过；`cargo test --workspace --exclude dotterm-gui` 通过；plugin e2e 61 checks、core e2e 252 assertions、MCP e2e 22 tests 通过；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
+- **分支/状态**：`feat/wasm-plugin-core`（基于 master `94e08ee`，未推送；由独立 Agent 闭环）。本轮完成：移除 `kind: builtin` / `crates/builtin-plugins` 内置插件体系，logging 与 command-bar 改为 Core/GUI 原生功能；Core 内嵌 Wasmtime 32.0.1 运行 `kind: wasm` 插件 + `dotterm-wasm-plugin-sdk` + `examples/plugins/wasm-hello`。
+- **进行中**：主 Agent 实机调试与 GUI e2e 分模块适配（并行 UI Agent 持有 GUI e2e 独占锁时本分支未跑真机 GUI e2e）。
+- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo test --workspace --exclude dotterm-gui` 通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest WASM 校验）；plugin e2e 42 checks、wasm plugin e2e 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
 
 ## 2. 已完成功能
 
@@ -25,18 +25,18 @@ updated: 2026-12-26
 | Core daemon | ✅ | session/PTY/SSH/WSL/Serial/Telnet、重连、持久化恢复/scrollback、插件 Host/Hook、内嵌 MCP HTTP、审计/安全边界 |
 | CLI / MCP Server | ✅ | 共用 `crates/core-client`；MCP 16 工具，stdio 由 `dotterm mcp` 提供，HTTP 仅 Core 内嵌；独立 MCP 可执行程序已移除 |
 | 外部 SDK | ✅ | `dotterm-sdk` 全量覆盖安全操作/事件、阻塞门面、`PluginClient`、`plugin_runtime`、Target API 重导出 |
-| 多目标插件后端 | ✅ | `core`/`gui`/`cli` target；内置 `com.dotterm.builtin.logging`（Core 会话日志写盘/轮转/保留 + GUI 录制段 + CLI `logs`）与 `com.dotterm.builtin.command-bar`（GUI 契约）；禁用/热停用与 `plugin_disabled` |
-| GUI 基础界面 | ✅ | Tabby 风格设置页、配置和连接管理、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端右键菜单、日志录制、底部命令栏 |
-| GUI 插件化与状态栏调整 | ✅ | `GuiPluginHost` 注册内置 command-bar/logging 贡献；dock/快速命令数据归插件（`quick_commands.json`）；状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页展示/启停内置与外部插件并即时降级 |
+| 插件后端（external + WASM） | ✅ | `kind: external` 独立进程 Host + `dotterm-sdk`；`kind: wasm` 单个 `.wasm` 在 Core 内嵌 Wasmtime 32.0.1 沙箱执行（内存/fuel/超时/trap 隔离、无 UI 贡献、零 host 导入）；`dotterm-wasm-plugin-sdk` + `examples/plugins/wasm-hello`；`kind: builtin` 已移除 |
+| 原生日志与命令栏 | ✅ | logging 为 Core 原生（`dotterm_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生）；command-bar 为 GUI 原生（`<data-root>/state/quick_commands.json`，旧插件数据只读迁移）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略 |
+| GUI 基础界面 | ✅ | Tabby 风格设置页、配置和连接管理、连接选择器/快速连接、SSH 密码/串口波特率浮层、标签/主题/搜索/IME/高 DPI、终端右键菜单、原生日志录制、原生底部命令栏 |
+| GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页展示/启停 external 与 WASM 插件 |
 | 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
 | GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入；待按 Agent 2 新 UI 调整坐标/断言、启用 `plugins` 模块并实机跑全量 |
 
 ## 3. 待办（按顺序）
 
-1. 更新 `scripts/e2e/gui-e2e/`：状态栏新段坐标/顺序（`status-dock-toggle`/`status-recording`/`status-reconnect`）、顶栏 `toggle-bottom-bar` 移除、密码浮层 `Y=38`、快速命令数据源 `quick_commands.json`（默认 chip `clear`/`help`，提交走 `session.input`）、插件页开关、`plugins` 模块启用；构建 core/cli/gui 后由主 Agent **实机逐模块**调试并跑 `all`。
-2. 按最终 UI/插件状态补齐 `CHANGELOG.md` 与 `AGENTS.md`/文档细节；保持 `cargo run -p dotterm-docs -- --check` 通过。
-3. 最终验证：`cargo check/test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/compat e2e、GUI 模块 `all`；确认 `git status` 干净且未 push。
-4. 已知限制/后续：分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
+1. 合并并行 UI Agent 分支后，由主 Agent 拿独占锁 `D:/Workplace/Codes/.dotterm-gui-e2e.lock` 实机逐模块跑 GUI e2e（含更新后的 `plugins`/`command-bar`/`status-bar`/`settings` 模块；`quick_commands.json` 已迁至 `<data-root>/state/`，插件页不再有内置行）。
+2. 最终验证：`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/wasm-plugin/compat e2e、GUI 模块 `all`；确认未 push。
+3. 已知限制/后续：WASM 插件暂不提供 UI 贡献（toolbar/status_bar/command_bar/settings/WebView）；示例 `.wasm` 不入库，需 `rustup target add wasm32-wasip1` 后由 `build.sh`/`build.ps1` 构建；分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
 ### 后续需求（用户 2026-12-26 拍板，晚点再做，先记录）
 
@@ -69,6 +69,7 @@ cargo test  -p dotterm-gui --no-default-features
 cargo test  -p dotterm-gui
 cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui
 SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-plugin-e2e.sh
+SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-wasm-plugin-e2e.sh
 SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-core-e2e.sh
 SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-mcp-server-e2e.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -ListModules
