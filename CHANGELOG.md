@@ -2,6 +2,14 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-26（Tabby 设置与连接、多目标内置插件、文档规范、GUI e2e 分模块）
+
+- **Tabby 风格设置与连接体验**（`566b7ec` 等；后续清理 `b87631c`）：GPUI 原生设置页（应用/外观/配置和连接/终端/配色/同步/快捷键/MCP/插件/Shell/SSH/保险库/窗口/配置文件）；配置和连接管理页 + 新建/编辑/复制/删除弹窗、Core `profile.create/delete`（`ffdef12`、`32afcf3`）、内置只读项可复制覆盖；选择器/快速连接（`ssh user@host[:port]`、`telnet`、串口）/SSH 密码浮层（可记住写 keychain）/串口波特率（默认 115200）统一顶部居中 Tabby 浮层；界面统一称「配置/配置和连接/配置文件」；移除内置 Profile 编辑器、侧边栏、选择器右键菜单、齿轮右键外部编辑与失败卡片编辑入口；「设为默认终端」迁至设置→配置和连接。
+- **多目标内置插件体系与日志写盘下沉**（后端 `aa6bc59`，GUI `af6273b`）：Manifest `kind: builtin|external` + `targets: core/gui/cli`；`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 与注册表；SDK `plugin_runtime`、`PluginClient::session_logging`、`PluginActionResult.data`；内置 `com.dotterm.builtin.logging`（Core 会话日志写盘/轮转/保留 + GUI 录制段 + CLI `logs`）与 `com.dotterm.builtin.command-bar`（纯 GUI 插件，快捷命令数据归 `<data-root>/plugins/.../quick_commands.json`，提交经 `session.input` 保持 `source=gui`）；GUI `GuiPluginHost` 同步启用状态与热降级；状态栏右侧顺序统一 `[插件更多?]→[命令栏显隐]→[日志录制]→[重连最右]`，顶栏移除底栏按钮；设置→插件页展示/启停内置与外部插件；`plugins.entries.<id>.enabled: false` 禁用并返回 `plugin_disabled`。验证：plugin e2e 61 checks、core e2e 252 assertions、MCP e2e 22、SDK/compat 测试通过。
+- **MCP 共享库收口**（`9fde09a`）：`apps/mcp-server` 迁为 `crates/mcp-server` 共享库并删除独立 `dotterm-mcp-server.exe`；stdio 由 `dotterm mcp` 提供，Streamable HTTP 仅由 Core 内嵌（`mcp_server.http.auto_start` 默认 false，完整安全配置）；外部插件/文档同步。
+- **文档规范与自动索引**：文档精简为 00–11（删除 UI 设计/Release 体积文档）；`docs/` 与 `docs/adr/` 统一两位编号、front matter 元信息、H1==title、连续编号 H2、ADR 固定四节；两个索引统一为 `00-index.md`（`docs-index`/`adr-index`）并自动生成；新增 Cargo 工具 `tools/docs`（`dotterm-docs`，`cargo run -p dotterm-docs -- --write/--check`）接入 CI；ADR `README` 改名 `00-index.md`，`ADR-01`–`ADR-11` 标题/结构统一。
+- **GUI e2e 分模块与实机调试**（`3a34ea5` + `4fe577c`）：`run-gui-e2e.ps1 -Module <name|all>` 共享 `lib.ps1` + 10 模块（smoke/terminal/command-bar/workspace/settings/connections/quick-connect/reconnect/status-bar/plugins）；启用 `plugins` 模块验证内置插件展示/禁用降级/恢复/审计与 `source=gui`；`run-all-e2e.sh` Windows GUI 改跑 `-Module all`；真机全模块通过（10 modules / 235 checks）。注意共享 target 中 `--no-default-features` 测试会覆盖 `dotterm-gui.exe` 为非 GPU 桩，跑 GUI e2e 前先 `cargo build -p dotterm-gui`（默认 GPU）。
+
 ### 2026-12-26（SDK 全量接口、内置独立窗口编辑器、MCP HTTP 内嵌 Core）
 
 - **SDK 对外接口全量补全**（`c003f72`，`feat/sdk-full-coverage`）：`dotterm-sdk` 补齐 `system.*`、`profile.watch`、`session.logging/stats/history/read/snapshotSlice`、数据面（`terminalDeltaShm`/resync）、`plugin.list/status/action`、`PluginClient`（固定 `source=plugin` 的 `plugin.hello`/`hooks.subscribe`/受限操作）、`hooks`/`HookEvent`、全部协议事件强类型及阻塞客户端门面（`BlockingClient`/`BlockingPluginClient` 等）；新增 `plugin_hooks` 示例；幂等读/重连可选重试、写操作不重试、`Cancellation` 取消等待；继续硬禁止 secret/keychain/MCP Token 读取；SDK e2e 扩至 40 checks，docs/10 §4.4 覆盖矩阵与 docs/02、docs/17 同步。

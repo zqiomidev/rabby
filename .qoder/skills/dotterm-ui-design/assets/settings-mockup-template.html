@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dotterm UI Mockup Template</title>
+  <style>
+    :root {
+      --bg-canvas: #0d0d0d; --bg-surface: #121212; --bg-elevated: #1f1f1f;
+      --bg-hover: #242424; --bg-active: #2d2d2d; --border: #2b2b2b;
+      --text-primary: #d6d6d6; --text-secondary: #a8a8a8; --text-muted: #7c7c7c;
+      --accent: #3794ff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg-canvas); color: var(--text-primary); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+    .app { display: flex; min-height: 100vh; }
+    .nav { width: 220px; padding: 18px 8px; background: var(--bg-surface); border-right: 1px solid var(--border); }
+    .brand { padding: 4px 14px 16px; font-weight: 600; font-size: 16px; }
+    .nav-item { padding: 9px 14px; margin: 2px 0; border-radius: 6px; color: var(--text-secondary); font-size: 14px; }
+    .nav-item.active { background: var(--accent); color: #fff; }
+    .content { flex: 1; padding: 28px 32px; max-width: 840px; }
+    h1 { margin: 0 0 6px; font-size: 24px; font-weight: 600; }
+    .page-desc { margin: 0 0 18px; color: var(--text-muted); font-size: 13px; }
+    .tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
+    .tab { padding: 8px 0 10px; color: var(--text-secondary); font-size: 14px; border-bottom: 2px solid transparent; }
+    .tab.active { color: var(--text-primary); border-color: var(--accent); }
+    .row { display: grid; grid-template-columns: minmax(260px, 1fr) 320px; gap: 24px; align-items: start; padding: 9px 0; min-height: 48px; }
+    .row .meta { display: flex; flex-direction: column; gap: 2px; }
+    .row .label { font-size: 14px; font-weight: 500; }
+    .row .desc { font-size: 13px; color: var(--text-muted); }
+    .row .control { display: flex; justify-content: flex-end; align-items: center; min-height: 34px; }
+    .input, .select { width: 100%; height: 34px; display: flex; align-items: center; padding: 0 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-surface); color: var(--text-primary); font-size: 13px; }
+    .select { justify-content: space-between; }
+    .toggle { width: 36px; height: 20px; border-radius: 10px; background: var(--accent); position: relative; }
+    .toggle::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; top: 2px; right: 2px; }
+    .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+    .btn { height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-primary); font-size: 13px; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .note { color: var(--text-muted); font-size: 13px; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="nav">
+      <div class="brand">Dotterm</div>
+      <div class="nav-item">应用</div>
+      <div class="nav-item">外观</div>
+      <div class="nav-item active">配置和连接</div>
+      <div class="nav-item">终端</div>
+      <div class="nav-item">配色方案</div>
+      <div class="nav-item">配置同步</div>
+      <div class="nav-item">快捷键</div>
+      <div class="nav-item">MCP</div>
+      <div class="nav-item">插件</div>
+      <div class="nav-item">窗口</div>
+      <div class="nav-item">配置文件</div>
+    </aside>
+    <main class="content">
+      <h1>页面标题</h1>
+      <p class="page-desc">可选：一句话页面说明，最多 1 行。</p>
+      <div class="tabs">
+        <div class="tab active">基本</div>
+        <div class="tab">监听与认证</div>
+        <div class="tab">访问控制</div>
+        <div class="tab">限额</div>
+        <div class="tab">工具权限</div>
+      </div>
+      <section>
+        <div class="row">
+          <div class="meta">
+            <span class="label">控件标题</span>
+            <span class="desc">仅在必要时写：一句话说明，最多 1–2 行。</span>
+          </div>
+          <div class="control"><div class="input">文本输入</div></div>
+        </div>
+        <div class="row">
+          <div class="meta">
+            <span class="label">下拉控件</span>
+            <span class="desc">标准 anchored dropdown：贴在控件下方、与控件同宽。</span>
+          </div>
+          <div class="control"><div class="select"><span>当前值</span><span>▾</span></div></div>
+        </div>
+        <div class="row">
+          <div class="meta">
+            <span class="label">开关控件</span>
+          </div>
+          <div class="control"><div class="toggle"></div></div>
+        </div>
+      </section>
+      <div class="footer">
+        <button class="btn">重置</button>
+        <button class="btn primary">保存</button>
+      </div>
+      <p class="note">Mockup 仅用于用户明确要求先看示意时；默认直接实现并验证。</p>
+    </main>
+  </div>
+</body>
+</html>
