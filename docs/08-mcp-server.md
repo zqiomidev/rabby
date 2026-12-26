@@ -3,7 +3,7 @@
 > 定位：**本产品作为 MCP Server**，向外部 Agent（Claude、Cursor、脚本化 Agent 等）暴露受控的终端操作能力。
 > 本产品不实现 MCP Client，不连接外部 MCP Server，不提供 MCP 管理面板或聊天 UI。
 > MCP Server 的业务实现位于 `apps/mcp-server`（rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
-> **嵌入式 Streamable HTTP（用户最新决策）**：`global.mcp_server.http.auto_start: true` 时，Core 在**本进程内**复用 `dotterm-mcp-server` 库启动 `/mcp` 监听，并通过本地 IPC **自连** Core（固定 `source=mcp`）。stdio 与外部手动 `mcp-server --transport http` 保持原有独立进程方式不变（见 §4.5、`17-mcp-plugin-sdk-research.md`）。
+> **嵌入式 Streamable HTTP（用户最新决策）**：`global.mcp_server.http.auto_start: true` 时，Core 在**本进程内**复用 `dotterm-mcp-server` 库启动 `/mcp` 监听，并通过本地 IPC **自连** Core（固定 `source=mcp`）。stdio 与外部手动 `mcp-server --transport http` 保持原有独立进程方式不变（见 §4.5）。
 
 ## 1. 边界
 

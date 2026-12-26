@@ -2,7 +2,7 @@
 
 > 日期：2026-12-25。范围：Cargo release profile 组合实测、依赖 feature / feature 统一分析、最终安全配置与验证结果。
 >
-> 关联文档：[14-naming-and-packaging.md](14-naming-and-packaging.md)、[17-mcp-plugin-sdk-research.md](17-mcp-plugin-sdk-research.md)；既有资源基线见 `scripts/perf/RESOURCE-BASELINE.md`（§2/§7 当时未测 LTO/cgu/strip 组合）。
+> 关联文档：[14-naming-and-packaging.md](14-naming-and-packaging.md)；既有资源基线见 `scripts/perf/RESOURCE-BASELINE.md`（§2/§7 当时未测 LTO/cgu/strip 组合）。
 
 ## 1. 结论摘要
 

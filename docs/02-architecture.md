@@ -103,7 +103,7 @@ Core **不做**：
 
 - 持有 GUI 的本地布局。
 
-- 默认不直接承载 MCP 协议/传输：stdio 与外部手动 Streamable HTTP 由独立 `apps/mcp-server` 薄客户端实现；仅当用户显式配置 `auto_start: true` 时，Core 在进程内复用同一库启动嵌入式 Streamable HTTP 监听（`source=mcp` 自连 IPC；详见 `08-mcp-server.md` §4.5 与 `17-mcp-plugin-sdk-research.md` 决策更新）。
+- 默认不直接承载 MCP 协议/传输：stdio 与外部手动 Streamable HTTP 由独立 `apps/mcp-server` 薄客户端实现；仅当用户显式配置 `auto_start: true` 时，Core 在进程内复用同一库启动嵌入式 Streamable HTTP 监听（`source=mcp` 自连 IPC；详见 `08-mcp-server.md` §4.5）。
 
 - 不做 MCP Client，不连接第三方 MCP Server。
 

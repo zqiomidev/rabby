@@ -1,7 +1,7 @@
 # ADR-0009：应用许可证与第三方代码政策
 
 - 状态：已接受
-- 相关：`docs/10-library-selection.md` §11
+- 相关：`docs/02-architecture.md`、`docs/14-naming-and-packaging.md`
 
 ## 背景
 

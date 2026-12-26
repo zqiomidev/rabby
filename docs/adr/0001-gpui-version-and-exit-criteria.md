@@ -1,7 +1,7 @@
 # ADR-0001：GPUI / GPUI Kit 版本与 GUI 后端退出条件
 
 - 状态：已接受（阶段 0 实机目标待完整验证）
-- 相关：`docs/10-library-selection.md` §2、`docs/11-roadmap-risks.md` §2
+- 相关：`docs/02-architecture.md`、`docs/03-ui-design.md`
 
 ## 背景
 

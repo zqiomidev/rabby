@@ -6,13 +6,13 @@ Dotterm 由常驻 **Core daemon** 与薄客户端组成：**GPUI 桌面 GUI**、
 
 ## 功能概览
 
-- **Profile-First 配置**：YAML 单格式，支持继承、Schema/语义校验、热更新、乐观锁保存与 Profile 编辑器（高亮/大纲/诊断/补全/Hover/格式化/secret 引用）。
+- **配置文件驱动**：YAML 单格式，支持继承、Schema/语义校验、热更新、乐观锁保存；设置与连接通过 Tabby 风格设置 UI /「配置和连接」管理，快捷命令归内置插件。
 - **多连接类型**：本地 PTY（PowerShell / pwsh / Git Bash 等）、SSH、WSL、串口、Telnet。
-- **终端体验**：无边框 Tabby 风格界面、标签/侧栏/底部命令栏、主题 Profile、选区复制粘贴、终端搜索、中文 IME、高 DPI 与宽字符对齐。
+- **终端体验**：无边框 Tabby 风格界面、顶部标签、连接选择器/快速连接、底部快捷命令与输入栏、主题、选区复制粘贴、终端搜索、中文 IME、高 DPI 与宽字符对齐。
 - **会话能力**：焦点会话同步、断线重连、工作区布局与打开会话恢复（后续继续完善 scrollback 恢复）。
 - **Agent 自动化**：CLI 与 MCP Server 共用 `crates/core-client` 操作层；MCP 提供 stdio 与 Streamable HTTP，HTTP 强制 Bearer Token、工具级权限控制，密钥读取硬禁止。
 - **安全边界**：Profile 只保存 `secret://` 引用，密钥存储在操作系统密钥库；密钥值不进入日志、错误或 MCP 响应。
-- **日志与高亮**：调试/会话日志时间戳与轮转，终端输出正则高亮规则（Profile 配置）。
+- **日志与高亮**：调试/会话日志时间戳与轮转（会话日志由内置 logging 插件驱动），终端输出正则高亮规则。
 
 ## 架构
 
@@ -69,7 +69,7 @@ bash scripts/packaging/package-windows.sh
 - [docs/08-mcp-server.md](docs/08-mcp-server.md)：MCP Server 工具接口、权限与认证
 - [docs/09-theme-design.md](docs/09-theme-design.md)：主题 Token 与 ANSI 调色板
 - [docs/13-logging.md](docs/13-logging.md)：日志记录与正则高亮
-- [docs/15-plugin-sdk.md](docs/15-plugin-sdk.md)：外部 SDK、插件与 Hook 设计（草案）
+- [docs/15-plugin-sdk.md](docs/15-plugin-sdk.md)：SDK、多目标插件（Core/GUI/CLI）与 Hook
 - [docs/PROGRESS.md](docs/PROGRESS.md)：当前开发进度、待办与优先级
 - [CHANGELOG.md](CHANGELOG.md)：历史变更记录
 
@@ -85,7 +85,8 @@ cargo check -p dotterm-gui
 cargo build -p dotterm-core -p dotterm-cli -p dotterm-mcp-server
 bash scripts/e2e/run-core-e2e.sh
 bash scripts/e2e/run-mcp-server-e2e.sh
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke
+# 或运行单个模块：-Module settings / connections / quick-connect / status-bar / plugins / all
 ```
 
 协作规范与代码所有权/并行 worktree 规则见 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
@@ -95,7 +96,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1
 | 路径 | 说明 |
 | --- | --- |
 | `apps/core` | Core daemon 组合根：Profile、会话/终端 Actor、事件总线、IPC |
-| `apps/gui` | GPUI 桌面客户端（终端、Profile 编辑器、主题） |
+| `apps/gui` | GPUI 桌面客户端（终端、设置 UI、配置和连接、插件界面） |
 | `apps/cli` | JSON CLI 薄客户端，自动拉起 Core（`mcp` 模式除外） |
 | `apps/mcp-server` | 独立 MCP Server（stdio / Streamable HTTP） |
 | `crates/protocol` / `crates/ipc` | 长度前缀 JSON IPC 协议与本地传输 |
