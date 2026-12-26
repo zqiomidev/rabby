@@ -7,6 +7,7 @@
 mod bottom;
 mod connection_dialogs;
 mod connections;
+mod connections_ui;
 mod help;
 mod icons;
 mod main_panel;
@@ -347,6 +348,8 @@ pub struct GuiApp {
     pub(super) profile_picker_open: bool,
     /// "配置和连接" page + new/edit connection modal state.
     connections: connections::ConnectionsState,
+    /// Tabby 1:1 preview UI state for "配置和连接" (GUI-only demo data for now).
+    connections_ui: connections_ui::ConnectionsUi,
     /// Parsed connection metadata per Profile id (quick-connect reuse, quick
     /// string conversion, serial baud detection, password prompt decisions).
     pub(super) connection_info: HashMap<String, quick_connect::ProfileConnection>,
@@ -480,6 +483,7 @@ impl GuiApp {
             picker: dotterm_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
             connections: connections::ConnectionsState::default(),
+            connections_ui: connections_ui::ConnectionsUi::default(),
             connection_info: HashMap::new(),
             password_dialog: None,
             password_clear_pending: false,
@@ -681,6 +685,13 @@ impl GuiApp {
             }
         })
         .detach();
+        if let Ok(scene) = std::env::var("DOTTERM_UI_PREVIEW_SCENE") {
+            let scene = scene.trim();
+            if !scene.is_empty() {
+                app.connections_ui.apply_scene(scene);
+                app.open_section(settings::SettingsPage::Connections, window, cx);
+            }
+        }
         app
     }
 
@@ -1022,6 +1033,21 @@ impl GuiApp {
                 self.submit_quick_dialog(window, cx);
                 cx.stop_propagation();
                 return;
+            }
+            return;
+        }
+
+        // Tabby-style preview connections UI overlays (modals / picker / menus)
+        // own the keyboard while open.
+        if let Some(result) = self.connections_ui_overlay_key(
+            &key,
+            mods.ctrl || mods.platform,
+            mods.shift,
+            mods.alt,
+            cx,
+        ) {
+            if result {
+                cx.stop_propagation();
             }
             return;
         }

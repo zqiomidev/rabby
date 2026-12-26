@@ -43,6 +43,8 @@ impl GuiApp {
         let page = self.settings_ui.page;
         let nav = self.render_settings_nav(&p, density, cx);
         let right = if page == SettingsPage::Connections {
+            // Preview UI: the previous Core-backed render_connections_page in
+            // connections.rs stays compiled for the follow-up logic phase.
             div()
                 .id("settings-content")
                 .flex()
@@ -50,7 +52,7 @@ impl GuiApp {
                 .flex_1()
                 .min_w(gpui::rems(0.0 / 13.0))
                 .min_h(gpui::rems(0.0 / 13.0))
-                .child(self.render_connections_page(window, cx))
+                .child(self.render_connections_ui_page(window, cx))
                 .into_any_element()
         } else {
             let content = match page {
