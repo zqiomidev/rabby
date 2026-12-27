@@ -8,7 +8,6 @@ mod bottom;
 mod config_panels;
 mod connection_dialogs;
 mod connections;
-mod connections_ui;
 #[cfg(all(test, feature = "gpu-test"))]
 mod connections_ui_tests;
 mod about;
@@ -369,9 +368,7 @@ pub struct GuiApp {
     pub(super) picker: dotterm_ui_kit::ProfilePickerState,
     pub(super) profile_picker_open: bool,
     /// "配置和连接" page + new/edit connection modal state.
-    connections: connections::ConnectionsState,
-    /// Tabby 1:1 preview UI state for "配置和连接" (GUI-only demo data for now).
-    connections_ui: connections_ui::ConnectionsUi,
+    connections_ui: connections::ConnectionsUi,
     /// Parsed connection metadata per Profile id (quick-connect reuse, quick
     /// string conversion, serial baud detection, password prompt decisions).
     pub(super) connection_info: HashMap<String, quick_connect::ProfileConnection>,
@@ -519,8 +516,7 @@ impl GuiApp {
             recent_profiles: Vec::new(),
             picker: dotterm_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
-            connections: connections::ConnectionsState::default(),
-            connections_ui: connections_ui::ConnectionsUi::default(),
+            connections_ui: connections::ConnectionsUi::default(),
             connection_info: HashMap::new(),
             password_dialog: None,
             password_clear_pending: false,
@@ -681,7 +677,6 @@ impl GuiApp {
         app.term_search_entity = Some(term_search_input);
         app.quick_name_input = Some(quick_name_input);
         app.quick_command_input = Some(quick_command_input);
-        app.init_connections_inputs(window, cx);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(
             window.appearance(),
@@ -1100,21 +1095,6 @@ impl GuiApp {
             mods.ctrl || mods.platform,
             mods.shift,
             mods.alt,
-            cx,
-        ) {
-            if result {
-                cx.stop_propagation();
-            }
-            return;
-        }
-
-        // Connection editor modal / delete confirmation owns the keyboard.
-        if let Some(result) = self.connections_overlay_key(
-            &key,
-            mods.ctrl || mods.platform,
-            mods.shift,
-            mods.alt,
-            window,
             cx,
         ) {
             if result {
@@ -3376,7 +3356,7 @@ impl GuiApp {
         // "New config" modal pre-filled with that template instead of trying
         // to connect with empty endpoints.
         if ui.show_builtin {
-            for template in connections_ui::BUILTIN_TEMPLATES {
+            for template in connections::BUILTIN_TEMPLATES {
                 if blacklist.contains(template.id) {
                     continue;
                 }
@@ -3620,7 +3600,7 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if connections_ui::builtin_template_by_id(&profile_id).is_some() {
+        if connections::builtin_template_by_id(&profile_id).is_some() {
             self.open_builtin_template_by_id(&profile_id, window, cx);
             return;
         }

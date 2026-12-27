@@ -690,7 +690,6 @@ impl Render for GuiApp {
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
         let connection_dialogs = self.render_connection_dialogs(cx);
-        let connections_modals = self.render_connections_modals(window, cx);
         let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);
         let root_focus = self.root_focus.clone();
 
@@ -750,7 +749,6 @@ impl Render for GuiApp {
             .children(config_dialog)
             .children(quick_dialog)
             .children(connection_dialogs)
-            .children(connections_modals)
             .children(connections_ui_overlays)
             .children(mcp_connections_overlay)
     }

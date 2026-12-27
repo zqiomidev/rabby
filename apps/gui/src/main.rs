@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn local_default_compat_profile_hidden_and_default_uses_concrete_shell() {
         let app = include_str!("gpu_app.rs");
-        let connections = include_str!("gpu_app/connections_ui.rs");
+        let connections = include_str!("gpu_app/connections/mod.rs");
         let core = include_str!("../../core/src/rpc.rs");
         assert!(app.contains("pub(super) fn hidden_compat_profile"));
         assert!(app.contains("preferred_concrete_shell_profile"));
@@ -204,8 +204,8 @@ mod tests {
             include_str!("gpu_app/bottom.rs"),
             include_str!("gpu_app/config_panels.rs"),
             include_str!("gpu_app/connection_dialogs.rs"),
-            include_str!("gpu_app/connections.rs"),
-            include_str!("gpu_app/connections_ui.rs"),
+            include_str!("gpu_app/connections/mod.rs"),
+            include_str!("gpu_app/connections/mod.rs"),
             include_str!("gpu_app/main_panel.rs"),
             include_str!("gpu_app/picker.rs"),
             include_str!("gpu_app/plugin_actions.rs"),
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn builtin_template_entries_open_new_config_modal() {
         let app = include_str!("gpu_app.rs");
-        let connections = include_str!("gpu_app/connections_ui.rs");
+        let connections = include_str!("gpu_app/connections/mod.rs");
         let picker = include_str!("gpu_app/picker.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
@@ -287,7 +287,7 @@ mod tests {
     fn ui_feedback_controls_use_uniform_select_width_and_trigger_toggle() {
         let view = include_str!("gpu_app/settings_view.rs");
         let widgets = include_str!("gpu_app/widgets/mod.rs");
-        let connections = include_str!("gpu_app/connections_ui.rs");
+        let connections = include_str!("gpu_app/connections/mod.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
         assert!(widgets.contains("SELECT_CONTROL_WIDTH: f32 = 200.0"));
@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn connections_management_page_and_modal_are_wired_to_core() {
         let app = include_str!("gpu_app.rs");
-        let connections = include_str!("gpu_app/connections.rs");
+        let connections = include_str!("gpu_app/connections/mod.rs");
         let config_edit = include_str!("config_file_edit/mod.rs");
         let icons = include_str!("gpu_app/icons.rs");
 
@@ -1372,7 +1372,7 @@ mod tests {
         assert!(settings_widgets.contains("select_dropdown_panel"));
         assert!(settings_widgets.contains("on_children_prepainted"));
         assert!(settings_widgets.contains("CONTENT_MAX_WIDTH: f32 = 820.0"));
-        let connections_ui = include_str!("gpu_app/connections_ui.rs");
+        let connections_ui = include_str!("gpu_app/connections/mod.rs");
         assert!(connections_ui.contains("CONTENT_MAX_WIDTH / 13.0"));
         assert!(connections_ui.contains("CONTENT_PADDING_X / 13.0"));
         assert!(!connections_ui.contains("CONTENT_MAX_W: f32"));
@@ -1871,7 +1871,7 @@ mod tests {
 
     #[test]
     fn connections_ui_overlays_keep_dialogs_visible_under_dropdowns() {
-        let ui = include_str!("gpu_app/connections_ui.rs");
+        let ui = include_str!("gpu_app/connections/mod.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
 
@@ -1934,7 +1934,7 @@ mod tests {
     #[test]
     fn gui_controls_use_shared_widgets_without_duplicate_definitions() {
         let widgets = include_str!("gpu_app/widgets/mod.rs");
-        let conn = include_str!("gpu_app/connections_ui.rs");
+        let conn = include_str!("gpu_app/connections/mod.rs");
         let dialogs = include_str!("gpu_app/connection_dialogs.rs");
         let picker = include_str!("gpu_app/picker.rs");
         let topbar = include_str!("gpu_app/topbar.rs");
@@ -2111,8 +2111,8 @@ mod tests {
             widgets,
             include_str!("gpu_app/bottom.rs"),
             include_str!("gpu_app/config_panels.rs"),
-            include_str!("gpu_app/connections.rs"),
-            include_str!("gpu_app/connections_ui.rs"),
+            include_str!("gpu_app/connections/mod.rs"),
+            include_str!("gpu_app/connections/mod.rs"),
             include_str!("gpu_app/connection_dialogs.rs"),
             include_str!("gpu_app/about.rs"),
             include_str!("gpu_app/main_panel.rs"),
@@ -2145,7 +2145,7 @@ mod tests {
             include_str!("gpu_app/connection_dialogs.rs"),
             include_str!("gpu_app/topbar.rs"),
             include_str!("gpu_app/bottom.rs"),
-            include_str!("gpu_app/connections_ui.rs"),
+            include_str!("gpu_app/connections/mod.rs"),
         ] {
             assert!(source.contains("elevated_panel("));
             assert!(!source.contains("elevated_panel(&p,"));
