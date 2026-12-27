@@ -1,0 +1,617 @@
+//! IPC client events, connection status and Core response/error dispatch.
+
+use super::super::*;
+use std::collections::HashSet;
+use std::time::Instant;
+
+use gpui::{
+    Context,
+};
+use dotterm_protocol::{
+    Response, SessionState,
+};
+
+use crate::i18n::{t, t_args};
+use crate::ipc_client::{ClientEvent, ConnectionStatus};
+
+
+impl GuiApp {
+    pub(crate) fn track(&mut self, id: u64, pending: Pending) -> u64 {
+        self.pending.insert(id, pending);
+        id
+    }
+
+    pub(crate) fn on_client_event(&mut self, event: ClientEvent, cx: &mut Context<Self>) {
+        // Responses that only acknowledge a side-effect-free request (input
+        // bytes, focus/visibility sync) do not change the UI; notifying here
+        // would schedule an extra pre-echo paint and double input latency.
+        let silent_ack = match &event {
+            ClientEvent::Response { id, body: Response::Ok } => matches!(
+                self.pending.get(id),
+                Some(Pending::SessionInput { .. }) | Some(Pending::Ignore)
+            ),
+            ClientEvent::Response { id, body: Response::DataPlane(_) } => matches!(
+                self.pending.get(id),
+                Some(Pending::DataPlaneAttach { .. }) | Some(Pending::Ignore)
+            ),
+            _ => false,
+        };
+        match event {
+            ClientEvent::Connection(status) => self.handle_connection(status, cx),
+            ClientEvent::RequestError { id, message } => {
+                if let Some(pending) = self.pending.remove(&id) {
+                    if matches!(
+                        &pending,
+                        Pending::ConnectionsEditFetch { .. }
+                            | Pending::ConnectionsDuplicateFetch { .. }
+                            | Pending::ConnectionsCreate { .. }
+                            | Pending::ConnectionsSave { .. }
+                            | Pending::ConnectionsDelete { .. }
+                            | Pending::ConnectionsValidate { .. }
+                            | Pending::ConnectionsGroupMoveFetch { .. }
+                            | Pending::ConnectionsGroupMoveSave { .. }
+                    ) {
+                        self.on_connections_ui_request_error(pending, message, cx);
+                    } else if !message.is_empty() {
+                        self.notice_error(message, cx);
+                    }
+                } else if !message.is_empty() {
+                    self.notice_error(message, cx);
+                }
+            }
+            ClientEvent::Response { id, body } => self.handle_response(id, body, cx),
+            ClientEvent::Event(event) => self.handle_core_event(event, cx),
+            ClientEvent::CoreLaunch(_) => {}
+        }
+        if silent_ack {
+            return;
+        }
+        self.sync_visible_sessions(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn handle_connection(&mut self, status: ConnectionStatus, cx: &mut Context<Self>) {
+        match &status {
+            ConnectionStatus::Online { capabilities, .. } => {
+                self.data_plane_supported = capabilities
+                    .iter()
+                    .any(|c| c == "session.dataplane.shm");
+                self.data_plane_attached.clear();
+                self.connection = status;
+                self.notice = None;
+                self.sessions_synced = false;
+                self.settings_save_in_flight = false;
+                self.stats_in_flight = false;
+                self.stats_last_poll = None;
+                // Re-declare visibility after (re)connect.
+                self.visible_initialized = false;
+                self.visible_sessions.clear();
+                self.bootstrap_requests();
+            }
+            ConnectionStatus::Offline { reason } => {
+                let reason = reason.clone();
+                self.data_plane_supported = false;
+                self.data_plane_attached.clear();
+                self.connection = status;
+                self.pending.clear();
+                self.plugins.clear();
+                self.plugin_menu_open = false;
+                self.settings_save_in_flight = false;
+                self.stats_in_flight = false;
+                self.stats_last_poll = None;
+                #[cfg(not(all(test, feature = "gpu-test")))]
+                {
+                    crate::core_launch::fatal_error_dialog(
+                        "Dotterm",
+                        &t_args("notices.core_connect_failed_exit", &[("reason", reason)]),
+                    );
+                    std::process::exit(1);
+                }
+                #[cfg(all(test, feature = "gpu-test"))]
+                let _ = reason;
+            }
+            ConnectionStatus::Connecting => {
+                self.data_plane_supported = false;
+                self.data_plane_attached.clear();
+                self.connection = status;
+                self.pending.clear();
+                let offline = t("notices.core_offline_open");
+                let placeholders: Vec<String> = self
+                    .sessions
+                    .iter()
+                    .filter(|(_, session)| session.pending_open && !matches!(session.info.state, SessionState::Failed))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in placeholders {
+                    self.mark_pending_session_failed(&id, &offline);
+                }
+                self.settings_save_in_flight = false;
+                self.stats_in_flight = false;
+                self.stats_last_poll = None;
+            }
+        }
+        self.refresh_theme(cx);
+    }
+
+    /// Request Core's authoritative plugin list (external + WASM statuses).
+    pub(crate) fn request_plugin_list(&mut self) {
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.plugin_list();
+            self.track(rid, Pending::PluginList);
+        }
+    }
+
+    /// Apply Core `plugin.list` statuses (external + WASM plugins). Native
+    /// command-bar and logging features are always available.
+    pub(crate) fn apply_plugin_list(&mut self, plugins: Vec<dotterm_protocol::PluginStatus>) {
+        self.plugins = plugins;
+        if self.plugin_toolbar_items().is_empty() {
+            self.plugin_menu_open = false;
+        }
+    }
+
+    pub(crate) fn bootstrap_requests(&mut self) {
+        let rid = self.ipc.profile_list();
+        self.track(rid, Pending::Profiles);
+        let rid = self.ipc.session_list();
+        self.track(rid, Pending::Sessions);
+        self.request_plugin_list();
+        let rid = self.ipc.profile_watch();
+        self.track(rid, Pending::Ignore);
+        if self.global_doc.is_none() && !self.pending.values().any(|p| matches!(p, Pending::GlobalRead)) {
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+        }
+        let subscriptions: Vec<(String, u64)> = self
+            .sessions
+            .iter_mut()
+            .filter(|(_, session)| !session.pending_open)
+            .map(|(id, session)| {
+                session.subscribed = true;
+                session.snapshot_in_flight = false;
+                (id.clone(), session.grid.seq())
+            })
+            .collect();
+        for (id, seq) in subscriptions {
+            let rid = self.ipc.session_subscribe(&id, seq);
+            self.track(rid, Pending::SessionSubscribe { session_id: id });
+        }
+    }
+
+    pub(crate) fn handle_response(&mut self, id: u64, body: Response, cx: &mut Context<Self>) {
+        let pending = self.pending.remove(&id).unwrap_or(Pending::Ignore);
+        match body {
+            Response::Ok => match pending {
+                Pending::SessionSubscribe { session_id } => {
+                    if let Some(session) = self.sessions.get_mut(&session_id) {
+                        session.subscribed = true;
+                    }
+                }
+                Pending::ConnectionsDelete { id } => {
+                    self.on_connections_ui_deleted(id, cx);
+                }
+                _ => {}
+            },
+            Response::Error { code, message } => self.handle_error_response(pending, &code, &message, cx),
+            Response::Hello { .. } => {}
+            Response::Status { .. } => {}
+            Response::Profiles(list) => self.handle_profiles(list, cx),
+            Response::Profile(doc) => self.handle_profile_document(doc, pending, cx),
+            Response::Diagnostics(diagnostics) => {
+                self.settings_ui.diagnostics = diagnostics.clone();
+                if let Pending::ConnectionsValidate { id } = pending {
+                    self.on_connections_validated(id, diagnostics, cx);
+                }
+            }
+            Response::Saved { revision } => self.handle_saved(pending, revision, cx),
+            Response::Session(info) => {
+                let profile_id = info.profile_id.clone();
+                let placeholder_id = match pending {
+                    Pending::SessionOpen { placeholder_id, .. } => Some(placeholder_id),
+                    _ => None,
+                };
+                self.failed_open = None;
+                if self
+                    .password_dialog
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.profile_id == profile_id)
+                {
+                    if let Some(dialog) = self.password_dialog.take() {
+                        if !dialog.remember {
+                            // "记住密码" unchecked: remove the temporary secret
+                            // after a successful connection (best effort, async).
+                            let secret_ref = dialog.secret_ref.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("dotterm-secret-cleanup".into())
+                                .spawn(move || {
+                                    let _ = dotterm_secrets::SecretResolver::default()
+                                        .delete(&secret_ref);
+                                });
+                        }
+                    }
+                    self.password_clear_pending = true;
+                }
+                match placeholder_id {
+                    Some(placeholder_id) => {
+                        self.finish_pending_session(&placeholder_id, info, cx);
+                    }
+                    None => self.absorb_session(info, true, cx),
+                }
+                self.profile_picker_open = false;
+                self.settings_ui.open = false;
+                self.settings_ui.dropdown = None;
+                self.settings_ui.hotkey_capture = None;
+                self.notice = None;
+                self.pending_focus = Some(FocusTarget::Terminal);
+                if !self.profile_meta.contains_key(&profile_id) {
+                    let rid = self.ipc.profile_read(&profile_id);
+                    self.track(rid, Pending::ProfileMeta { id: profile_id });
+                }
+            }
+            Response::Sessions(list) => self.sync_sessions(list, cx),
+            Response::SessionFocus { .. } => {}
+            Response::SessionReconnect { accepted, session } => {
+                let _ = accepted;
+                self.apply_session_update(session, cx);
+            }
+            Response::SessionStats { session_id, stats } => {
+                self.stats_in_flight = false;
+                self.session_stats
+                    .entry(session_id)
+                    .or_default()
+                    .apply_sample(stats, Instant::now());
+            }
+            Response::SessionLogging { session_id, recording } => {
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.info.recording = recording;
+                }
+            }
+            Response::Delta(delta) => self.apply_delta(&delta),
+            Response::Snapshot(snapshot) => {
+                if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
+                    session.snapshot_in_flight = false;
+                }
+                self.apply_snapshot(&snapshot);
+            }
+            Response::History(history) => self.apply_history(history),
+            Response::McpStatus { servers } => {
+                self.apply_mcp_status_response(servers, pending, cx);
+            }
+            Response::McpResult(_) => {}
+            Response::DataPlane(_) => {}
+            Response::PluginList { plugins } => {
+                self.apply_plugin_list(plugins);
+            }
+            Response::PluginAction(result) => {
+                if !result.ok {
+                    if let Some(message) = result.message {
+                        self.notice_error(message, cx);
+                    } else {
+                        self.notice_error(
+                            t_args("notices.plugin_action_failed", &[("action", result.action_id)]),
+                            cx,
+                        );
+                    }
+                }
+            }
+            Response::PluginHello { .. }
+            | Response::PluginStatus(_)
+            | Response::SessionRead(_)
+            | Response::HooksSubscribed { .. } => {}
+            // P0: chunked snapshots are consumed by clients that opt into
+            // `session.snapshotSlice`; the GUI currently asks for one snapshot.
+            Response::SnapshotSlice(_) | Response::Metrics(_) => {}
+        }
+    }
+
+    pub(crate) fn handle_error_response(
+        &mut self,
+        pending: Pending,
+        code: &str,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match pending {
+            Pending::Ignore | Pending::SettingsValidate => {}
+            Pending::McpHttpStatus => {}
+            Pending::McpHttpControl { action } => {
+                self.settings_ui.mcp_control_in_flight = false;
+                self.notice_error(
+                    t_args(
+                        "notices.mcp_control_failed_code",
+                        &[("action", action), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+            }
+            // Plugin list is optional (older Core without plugin capability) and
+            // must never surface an error notice in the terminal UI.
+            Pending::PluginList => {}
+            Pending::PluginAction { plugin_id, action_id } => {
+                if code == "plugin_disabled" {
+                    self.notice_error(
+                        t_args("notices.plugin_disabled", &[("plugin", plugin_id)]),
+                        cx,
+                    );
+                    self.request_plugin_list();
+                } else {
+                    self.notice_error(
+                        t_args("notices.plugin_action_failed", &[("action", action_id)]),
+                        cx,
+                    );
+                }
+            }
+            Pending::LoggingToggle { .. } => {
+                self.notice_error(
+                    t_args(
+                        "notices.logging_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+            }
+            // Shared-memory attach failed: stay on JSON deltas silently.
+            Pending::DataPlaneAttach { .. } => {}
+            Pending::GlobalSave { content, layout, theme, settings_seq } => {
+                if code == "builtin_read_only" {
+                    // Built-in `global` is read-only: materialise the desired
+                    // document as the user's global.yaml, then keep saving
+                    // further edits against the new user revision.
+                    let rid = self.ipc.profile_create("global", &content);
+                    self.track(
+                        rid,
+                        Pending::GlobalCreate {
+                            content,
+                            layout,
+                            theme,
+                            settings_seq,
+                        },
+                    );
+                    self.settings_save_in_flight = true;
+                    self.settings_ui.save_status = settings::SaveStatus::Saving;
+                    cx.notify();
+                    return;
+                }
+                self.settings_save_in_flight = false;
+                self.settings_ui.save_error = Some(message.to_string());
+                if code == "revision_conflict" {
+                    self.settings_dirty = false;
+                    self.settings_save_at = None;
+                    self.settings_ui.desired_content = None;
+                    self.settings_ui.save_status = settings::SaveStatus::Error;
+                    self.notice_warning(
+                        t_args(
+                            "notices.layout_save_conflict",
+                            &[("message", message.to_string())],
+                        ),
+                        cx,
+                    );
+                    let rid = self.ipc.profile_read("global");
+                    self.track(rid, Pending::GlobalRead);
+                } else {
+                    self.settings_ui.save_status = settings::SaveStatus::Error;
+                    self.notice_warning(
+                        t_args(
+                            "notices.layout_save_conflict",
+                            &[("message", message.to_string())],
+                        ),
+                        cx,
+                    );
+                }
+                // A failed save may have left the optimistic plugin toggle
+                // ahead of global.yaml; resync from Core's authoritative list.
+                self.request_plugin_list();
+            }
+            Pending::GlobalCreate { .. } => {
+                self.settings_save_in_flight = false;
+                self.settings_ui.save_status = settings::SaveStatus::Error;
+                self.settings_ui.save_error = Some(message.to_string());
+                if code == "already_exists" {
+                    self.settings_ui.desired_content = None;
+                    let rid = self.ipc.profile_read("global");
+                    self.track(rid, Pending::GlobalRead);
+                }
+                self.notice_info(t("notices.global_builtin_readonly"), cx);
+                self.request_plugin_list();
+            }
+            Pending::SessionOpen { profile_id, placeholder_id } => {
+                // The password dialog is waiting on this attempt: keep it open
+                // with a short error (never echo the password).
+                let mut auth_retry = false;
+                let mut close_dialog = false;
+                if let Some(dialog) = self.password_dialog.as_mut() {
+                    if dialog.profile_id == profile_id && dialog.busy {
+                        if code == "ssh_secret_error" || code == "ssh_auth_failed" {
+                            dialog.busy = false;
+                            dialog.error = Some(if code == "ssh_auth_failed" {
+                                t("connection.password_wrong")
+                            } else {
+                                t("connection.password_required")
+                            });
+                            dialog.password.clear();
+                            auth_retry = true;
+                        } else {
+                            close_dialog = true;
+                        }
+                    }
+                }
+                if close_dialog {
+                    self.password_dialog = None;
+                    self.password_clear_pending = true;
+                    self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
+                    cx.notify();
+                    return;
+                }
+                if auth_retry {
+                    self.password_clear_pending = true;
+                    self.pending_focus = Some(FocusTarget::Password);
+                    // Keep the placeholder tab in its connecting state while the
+                    // password prompt is open.
+                    if let Some(session) = self.sessions.get_mut(&placeholder_id) {
+                        session.info.state = SessionState::Starting;
+                        session.last_error = None;
+                    }
+                    if let Some(tab) = self
+                        .tab_bar
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.session_id == placeholder_id)
+                    {
+                        tab.state = SessionState::Starting;
+                    }
+                    cx.notify();
+                    return;
+                }
+                if code == "ssh_secret_error" || code == "ssh_auth_failed" {
+                    // Fetch the Profile document so the prompt only appears when
+                    // this connection actually uses `password_secret`.
+                    if self.password_dialog.is_none()
+                        && matches!(self.connection, ConnectionStatus::Online { .. })
+                    {
+                        let rid = self.ipc.profile_read(&profile_id);
+                        self.track(
+                            rid,
+                            Pending::AuthPromptFetch {
+                                profile_id,
+                                placeholder_id,
+                                code: code.to_string(),
+                                message: message.to_string(),
+                            },
+                        );
+                        cx.notify();
+                        return;
+                    }
+                }
+                let _ = code;
+                self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
+            }
+            Pending::ProfileCreate {
+                profile_id,
+                attempt,
+                draft,
+            } => {
+                if code == "already_exists" && attempt < 20 {
+                    let mut existing: HashSet<String> = self
+                        .profile_summaries
+                        .iter()
+                        .map(|summary| summary.id.clone())
+                        .collect();
+                    existing.insert(profile_id);
+                    let base_id = quick_connect::ProfileDraft::base_id(&draft);
+                    let next_id =
+                        quick_connect::next_suffixed_id(&base_id, &existing, attempt + 1);
+                    let content = quick_connect::ProfileDraft::yaml_for_id(&draft, &next_id);
+                    let rid = self.ipc.profile_create(&next_id, &content);
+                    self.track(
+                        rid,
+                        Pending::ProfileCreate {
+                            profile_id: next_id,
+                            attempt: attempt + 1,
+                            draft,
+                        },
+                    );
+                } else {
+                    self.notice_error(
+                        t_args("quick.create_failed", &[("message", message.to_string())]),
+                        cx,
+                    );
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                }
+            }
+            Pending::AuthPromptFetch {
+                profile_id,
+                placeholder_id,
+                message: session_message,
+                ..
+            } => {
+                self.fail_pending_session(&placeholder_id, &profile_id, &session_message, cx);
+                self.notice_error(
+                    t_args("notices.profile_read_failed", &[("message", message.to_string())]),
+                    cx,
+                );
+            }
+            Pending::SerialBaudFetch { profile_id } => {
+                let _ = profile_id;
+                self.notice_error(
+                    t_args("notices.profile_read_failed", &[("message", message.to_string())]),
+                    cx,
+                );
+                self.pending_focus = Some(FocusTarget::Terminal);
+            }
+            Pending::SessionSnapshot { session_id } => {
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.snapshot_in_flight = false;
+                }
+            }
+            Pending::SessionHistory { session_id } => {
+                // Older Core without `session.history`: stop retrying; local
+                // scrollback just stays empty.
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.history_in_flight = false;
+                    session.history_loaded = true;
+                }
+            }
+            Pending::SessionReconnect { .. } => {
+                self.notice_error(
+                    t_args(
+                        "notices.reconnect_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+            }
+            Pending::SessionLogging { .. } => {
+                self.notice_error(
+                    t_args(
+                        "notices.logging_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+            }
+            Pending::SessionStats { .. } => {
+                self.stats_in_flight = false;
+            }
+            Pending::QuickCommandFetch { profile_id, .. } => {
+                let msg = t_args(
+                    "notices.read_profile_for_quick_failed",
+                    &[("config", profile_id.clone()), ("message", message.to_string())],
+                );
+                if let Some(dialog) = self.quick_dialog.as_mut() {
+                    dialog.busy = false;
+                    dialog.error = Some(msg.clone());
+                } else {
+                    self.notice_error(msg, cx);
+                }
+            }
+            Pending::QuickCommandSave { .. } => {
+                let msg = t_args("notices.save_quick_failed", &[("message", message.to_string())]);
+                if let Some(dialog) = self.quick_dialog.as_mut() {
+                    dialog.busy = false;
+                    dialog.error = Some(msg.clone());
+                } else {
+                    self.notice_error(msg, cx);
+                }
+            }
+            Pending::ConnectionsEditFetch { .. } | Pending::ConnectionsDuplicateFetch { .. } => {
+                self.on_connections_fetch_error(false, code, message, cx);
+            }
+            Pending::ConnectionsGroupMoveFetch { .. } | Pending::ConnectionsGroupMoveSave { .. } => {
+                self.notice_error(format!("{code}: {message}"), cx);
+            }
+            Pending::ConnectionsCreate { .. } => {
+                self.on_connections_ui_save_error(code, message, cx);
+            }
+            Pending::ConnectionsSave { .. } => {
+                self.on_connections_ui_save_error(code, message, cx);
+            }
+            Pending::ConnectionsDelete { .. } => {
+                self.on_connections_ui_delete_error(code, message, cx);
+            }
+            Pending::ConnectionsValidate { .. } => {}
+            _ => {
+                self.notice_error(format!("{code}: {message}"), cx);
+            }
+        }
+    }
+}
