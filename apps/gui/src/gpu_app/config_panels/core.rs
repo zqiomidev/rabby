@@ -1,0 +1,305 @@
+//! Config panels — core.
+
+use super::*;
+
+impl GuiApp {
+    /// Return a persistent single-line input for a config-panel field,
+    /// creating + subscribing on first use. `initial` seeds the entity when
+    /// `reset` is true (e.g. when a dialog opens).
+    pub(in crate::gpu_app) fn config_input(
+        &mut self,
+        key: &str,
+        initial: &str,
+        reset: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<InputState> {
+        if reset {
+            self.settings_ui.config_panels.values.insert(key.to_string(), initial.to_string());
+            self.settings_ui.config_panels.inputs.remove(key);
+        }
+        if let Some(entity) = self.settings_ui.config_panels.inputs.get(key).cloned() {
+            return entity;
+        }
+        let value = self
+            .settings_ui
+            .config_panels
+            .values
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| initial.to_string());
+        let entity = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(value.clone(), window, cx);
+            state
+        });
+        let k = key.to_string();
+        let subscription = cx.subscribe_in(&entity, window, move |this, input, event, _window, cx| {
+            if matches!(event, BaseInputEvent::Change) {
+                let v = input.read(cx).value().to_string();
+                this.settings_ui.config_panels.values.insert(k.clone(), v);
+                match k.as_str() {
+                    "log-sess-size" | "log-sess-files" | "log-sess-age" => {
+                        this.on_logging_numeric_input(&k, cx);
+                    }
+                    _ => cx.notify(),
+                }
+            }
+        });
+        self.subscriptions.push(subscription);
+        self.settings_ui
+            .config_panels
+            .inputs
+            .insert(key.to_string(), entity.clone());
+        entity
+    }
+
+    pub(super) fn config_field_box(
+        &mut self,
+        key: &str,
+        initial: &str,
+        reset: bool,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = self.config_input(key, initial, reset, window, cx);
+        input_box_styled(
+            p,
+            Some(entity),
+            InputBoxStyle {
+                invalid: false,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(super) fn clear_config_panel_inputs(&mut self, keys: &[&str]) {
+        for key in keys {
+            self.settings_ui.config_panels.values.remove(*key);
+            self.settings_ui.config_panels.inputs.remove(*key);
+        }
+    }
+
+    /// True when `profile_id` is a user/non-builtin session eligible for
+    /// highlight / quick-command group bindings.
+    pub(in crate::gpu_app) fn profile_is_bindable_session(&self, profile_id: &str) -> bool {
+        if profile_id.trim().is_empty() {
+            return false;
+        }
+        if let Some(summary) = self.profile_summaries.iter().find(|s| s.id == profile_id) {
+            if summary.auto {
+                return false;
+            }
+        }
+        !self
+            .profile_meta
+            .get(profile_id)
+            .and_then(|m| m.path.as_deref())
+            .is_some_and(|p| p.starts_with("builtin://") || p.starts_with("auto://"))
+    }
+
+    /// Non-builtin sessions (Profile id + display name) eligible for group
+    /// bindings. Built-in / auto-detected profiles are excluded.
+    pub(in crate::gpu_app) fn bindable_sessions(&self) -> Vec<(String, String)> {
+        self.profile_summaries
+            .iter()
+            .filter(|s| self.profile_is_bindable_session(&s.id))
+            .map(|s| (s.id.clone(), self.profile_display_name(&s.id)))
+            .collect()
+    }
+
+    /// Sync config-panel state from the freshly loaded `global.yaml` + command
+    /// groups (called when entering the page or after an external reload).
+    pub(in crate::gpu_app) fn sync_config_panels(&mut self, yaml: &str, cx: &mut Context<Self>) {
+        let panels = &mut self.settings_ui.config_panels;
+        panels.logging = parse_logging_form(yaml);
+        if !panels.hl_group.is_empty()
+            && panels.hl_group != DEFAULT_GROUP_ID
+            && !self.settings.highlight_groups.contains_key(&panels.hl_group)
+        {
+            panels.hl_group.clear();
+        }
+        let file = self.quick_commands_store.quick_commands_file();
+        if !file.groups.iter().any(|g| g.id == panels.cmd_group) {
+            panels.cmd_group = file.default_group.clone();
+        }
+        cx.notify();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+pub(super) fn panel_line(
+    p: &Palette,
+    title: String,
+    desc: Option<String>,
+    control: impl gpui::IntoElement,
+) -> AnyElement {
+    FormRow::new(title)
+        .description(desc.unwrap_or_default())
+        .control(control)
+        .render(p)
+}
+
+pub(super) fn swatch_box(p: &Palette, color: &str) -> AnyElement {
+    let color = color.trim();
+    let bg = match color.parse::<dotterm_theme::Color>() {
+        Ok(c) => to_gpui(c),
+        Err(_) => p.bg_active,
+    };
+    div()
+        .w(p.metric_rem(MetricsKey::SpaceLg))
+        .h(p.metric_rem(MetricsKey::SpaceLg))
+        .rounded(p.metric_rem(MetricsKey::RadiusSm))
+        .bg(bg)
+        .border(p.metric_rem(MetricsKey::BorderWidth))
+        .border_color(p.border_default)
+        .flex_shrink_0()
+        .into_any_element()
+}
+
+pub(super) fn apply_highlight_style_flags(style: &mut HighlightStyle, dialog: &HlRuleDialog) {
+    style.bold = if dialog.bold { Some(true) } else { None };
+    style.italic = if dialog.italic { Some(true) } else { None };
+    style.underline = if dialog.underline { Some(true) } else { None };
+}
+
+pub(super) fn parse_color(raw: &str) -> Result<Option<dotterm_logging::HighlightColor>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let value = serde_yaml::from_str::<serde_yaml::Value>(raw)
+        .map_err(|_| t("settings.highlights.invalid_color"))?;
+    let color = serde_yaml::from_value::<dotterm_logging::HighlightColor>(value)
+        .map_err(|_| t("settings.highlights.invalid_color"))?;
+    let _ = color.resolve().map_err(|_| t("settings.highlights.invalid_color"))?;
+    Ok(Some(color))
+}
+
+// ---------------------------------------------------------------------------
+// State helpers (called from render + handlers)
+// ---------------------------------------------------------------------------
+
+impl GuiApp {
+    pub(super) fn current_highlight_rules(&self) -> Vec<HighlightRule> {
+        let group = &self.settings_ui.config_panels.hl_group;
+        if group.is_empty() {
+            self.settings.highlights.clone()
+        } else {
+            self.settings
+                .highlight_groups
+                .get(group)
+                .map(|g| g.rules.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Persist the default highlight rules + named groups to `global.yaml`.
+    pub(super) fn commit_highlights(&mut self, cx: &mut Context<Self>) {
+        let default_rules = self.settings.highlights.clone();
+        let groups = self.settings.highlight_groups.clone();
+        let enabled = self.settings.highlights_enabled;
+        let disabled_groups = self.settings.highlight_disabled_groups.clone();
+        let disabled_sessions = self.settings.highlight_disabled_sessions.clone();
+        let default_yaml = render_highlight_rules_yaml(&default_rules);
+        let groups_yaml = render_highlight_groups_yaml(&groups);
+        self.settings_apply_patch(cx, true, move |yaml| {
+            let mut out = crate::settings_config::patch_yaml_path(
+                yaml,
+                &["logging", "highlights"],
+                crate::settings_config::PatchValue::Yaml(default_yaml.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_groups"],
+                crate::settings_config::PatchValue::Yaml(groups_yaml.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlights_enabled"],
+                crate::settings_config::PatchValue::Bool(enabled),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_disabled_groups"],
+                crate::settings_config::PatchValue::List(disabled_groups.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_disabled_sessions"],
+                crate::settings_config::PatchValue::List(disabled_sessions.clone()),
+            );
+            out
+        });
+        self.notice_success(t("settings.highlights.saved"), cx);
+    }
+
+    pub(super) fn commit_command_groups(&mut self, file: QuickCommandsFile, cx: &mut Context<Self>) {
+        match self.quick_commands_store.save_quick_commands_file(&file) {
+            Ok(()) => {
+                self.quick_bar.set_chips(Vec::new());
+                self.applied_chip = None;
+                self.notice_success(t("settings.quick_commands.saved"), cx);
+            }
+            Err(message) => {
+                self.notice_error(
+                    t_args("settings.quick_commands.save_failed", &[("message", message)]),
+                    cx,
+                );
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared config-panel helpers (tabs, profile groups, binding tables, selects)
+// ---------------------------------------------------------------------------
+
+
+// ---------------------------------------------------------------------------
+// Logging page (session logging; app diagnostics live on the About page)
+// ---------------------------------------------------------------------------
+
+pub(super) fn logging_field_errors(form: &LoggingForm) -> HashMap<&'static str, String> {
+    validate_logging_form(form)
+        .into_iter()
+        .map(|(field, detail)| {
+            let message = if field == "dir" {
+                t("settings.logging.dir_invalid")
+            } else {
+                t_args("settings.logging.range_hint", &[("range", detail)])
+            };
+            (field, message)
+        })
+        .collect()
+}
+
+
+pub(in crate::gpu_app) fn t_o(key: &str) -> String {
+    match key {
+        "trace" => t("settings.logging.opt.trace"),
+        "debug" => t("settings.logging.opt.debug"),
+        "info" => t("settings.logging.opt.info"),
+        "warn" => t("settings.logging.opt.warn"),
+        "error" => t("settings.logging.opt.error"),
+        "local" => t("settings.logging.opt.local"),
+        "utc" => t("settings.logging.opt.utc"),
+        "hourly" => t("settings.logging.opt.hourly"),
+        "daily" => t("settings.logging.opt.daily"),
+        "weekly" => t("settings.logging.opt.weekly"),
+        "none" => t("settings.logging.opt.none"),
+        "text" => t("settings.logging.opt.text"),
+        "jsonl" => t("settings.logging.opt.jsonl"),
+        "raw" => t("settings.logging.opt.raw"),
+        _ => key.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Highlights page (tabs: groups / session binding)
+// ---------------------------------------------------------------------------
+

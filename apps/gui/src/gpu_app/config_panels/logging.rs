@@ -1,0 +1,475 @@
+//! Config panels — logging.
+
+use super::*;
+
+impl GuiApp {
+    pub(in crate::gpu_app) fn render_config_logging(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let form = self.settings_ui.config_panels.logging.clone();
+        let err_map = logging_field_errors(&form);
+        let active_tab = self.settings_ui.config_panels.log_tab;
+        let open_kind = self.settings_ui.config_panels.dropdown.clone();
+        let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
+        let field_err = |key: &str| err_map.get(key).cloned();
+        let numeric_width = p.metric(MetricsKey::ControlWidthNumeric);
+        let select_width = p.metric(MetricsKey::SelectWidth);
+
+        let tabs = panel_tabs(
+            p,
+            "log",
+            active_tab.id(),
+            LogTab::ALL
+                .iter()
+                .map(|tab| {
+                    (
+                        tab.id(),
+                        t(tab.title_key()),
+                        Box::new(move |this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                            this.set_log_tab(*tab, cx);
+                        }) as Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+                    )
+                })
+                .collect(),
+            cx,
+        );
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        match active_tab {
+            LogTab::Record => {
+                let defaults_rows = vec![
+                    FormRow::new(t("settings.logging.default_enabled"))
+                        .description(t("settings.logging.default_enabled_desc"))
+                        .control(toggle_switch(
+                            "log-sess-enabled",
+                            p,
+                            form.sessions_enabled,
+                            cx,
+                            move |this, cx| {
+                                this.settings_ui.config_panels.logging.sessions_enabled =
+                                    !form.sessions_enabled;
+                                this.commit_logging(cx);
+                            },
+                        ))
+                        .render(p),
+                    FormRow::new(t("settings.logging.timestamps"))
+                        .control(toggle_switch(
+                            "log-sess-timestamps",
+                            p,
+                            form.sessions_timestamps,
+                            cx,
+                            move |this, cx| {
+                                this.settings_ui.config_panels.logging.sessions_timestamps =
+                                    !form.sessions_timestamps;
+                                this.commit_logging(cx);
+                            },
+                        ))
+                        .render(p),
+                    FormRow::new(t("settings.logging.format"))
+                        .width(select_width)
+                        .control({
+                            let kind = PanelDropdown::LogFormat;
+                            self.panel_select(
+                                p,
+                                "log-sess-format",
+                                t_o(&form.sessions_format),
+                                kind.clone(),
+                                open_kind.as_ref() == Some(&kind),
+                                cx,
+                            )
+                        })
+                        .render(p),
+                    FormRow::new(t("settings.logging.timezone"))
+                        .width(select_width)
+                        .control({
+                            let kind = PanelDropdown::LogTimezone;
+                            self.panel_select(
+                                p,
+                                "log-tz",
+                                t_o(&form.timezone),
+                                kind.clone(),
+                                open_kind.as_ref() == Some(&kind),
+                                cx,
+                            )
+                        })
+                        .render(p),
+                ];
+                body.push(section_card(
+                    p,
+                    Some(&t("settings.logging.section.defaults")),
+                    defaults_rows,
+                ));
+
+                let content_rows = vec![
+                    FormRow::new(t("settings.logging.terminal_input"))
+                        .description(t("settings.logging.terminal_input_desc"))
+                        .control(toggle_switch(
+                            "log-terminal-input",
+                            p,
+                            form.terminal_input,
+                            cx,
+                            move |this, cx| {
+                                this.settings_ui.config_panels.logging.terminal_input =
+                                    !form.terminal_input;
+                                this.commit_logging(cx);
+                            },
+                        ))
+                        .render(p),
+                    FormRow::new(t("settings.logging.environment"))
+                        .control(toggle_switch(
+                            "log-environment",
+                            p,
+                            form.environment,
+                            cx,
+                            move |this, cx| {
+                                this.settings_ui.config_panels.logging.environment =
+                                    !form.environment;
+                                this.commit_logging(cx);
+                            },
+                        ))
+                        .render(p),
+                ];
+                body.push(section_card(
+                    p,
+                    Some(&t("settings.logging.section.content")),
+                    content_rows,
+                ));
+            }
+            LogTab::Rotate => {
+                let default_dir = dotterm_logging::default_log_root()
+                    .join("sessions")
+                    .to_string_lossy()
+                    .to_string();
+                let dir_value = form.sessions_dir.trim().to_string();
+                let dir_error = field_err("dir");
+                let dir_invalid = dir_error.is_some();
+                let dir_box = readonly_field(
+                    p,
+                    &dir_value,
+                    &default_dir,
+                    None,
+                    0.0,
+                    dir_invalid,
+                    true,
+                );
+                let choose_dir = icon_button(
+                    p,
+                    "log-sess-dir-choose",
+                    "folder",
+                    IconButtonOptions {
+                        tooltip: Some(t("settings.logging.dir_choose")),
+                        aria_label: Some(t("settings.logging.dir_choose")),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, _window, cx| this.choose_logging_dir(cx),
+                );
+                let dir_control = div()
+                    .flex()
+                    .items_center()
+                    .gap(p.metric_rem(MetricsKey::SpaceXs))
+                    .w_full()
+                    .child(div().flex_1().min_w(rp(0.0)).child(dir_box))
+                    .child(choose_dir)
+                    .into_any_element();
+                let storage_rows = vec![FormRow::new(t("settings.logging.dir"))
+                    .description(t("settings.logging.dir_desc"))
+                    .width(p.metric(MetricsKey::ControlWidth))
+                    .control(dir_control)
+                    .errors(dir_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+                    .render(p)];
+                body.push(section_card(
+                    p,
+                    Some(&t("settings.logging.section.storage")),
+                    storage_rows,
+                ));
+
+                let size_error = field_err("sessions_max_size_mb");
+                let files_error = field_err("sessions_max_files");
+                let age_error = field_err("sessions_max_age_days");
+                let size_input = {
+                    let e = self.config_input(
+                        "log-sess-size",
+                        &form.sessions_max_size_mb,
+                        false,
+                        window,
+                        cx,
+                    );
+                    input_box(p, Some(e), numeric_width, size_error.is_some())
+                };
+                let files_input = {
+                    let e = self.config_input(
+                        "log-sess-files",
+                        &form.sessions_max_files,
+                        false,
+                        window,
+                        cx,
+                    );
+                    input_box(p, Some(e), numeric_width, files_error.is_some())
+                };
+                let age_input = {
+                    let e = self.config_input(
+                        "log-sess-age",
+                        &form.sessions_max_age_days,
+                        false,
+                        window,
+                        cx,
+                    );
+                    input_box(p, Some(e), numeric_width, age_error.is_some())
+                };
+                let rotation_rows = vec![
+                    FormRow::new(t("settings.logging.rotation_schedule"))
+                        .width(select_width)
+                        .control({
+                            let kind = PanelDropdown::LogSchedule;
+                            self.panel_select(
+                                p,
+                                "log-sess-sched",
+                                t_o(&form.sessions_schedule),
+                                kind.clone(),
+                                open_kind.as_ref() == Some(&kind),
+                                cx,
+                            )
+                        })
+                        .render(p),
+                    FormRow::new(t("settings.logging.max_size_mb"))
+                        .width(numeric_width)
+                        .control(size_input)
+                        .errors(size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+                        .render(p),
+                    FormRow::new(t("settings.logging.max_files"))
+                        .width(numeric_width)
+                        .control(files_input)
+                        .errors(files_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+                        .render(p),
+                    FormRow::new(t("settings.logging.max_age_days"))
+                        .description(t("settings.logging.max_age_desc"))
+                        .width(numeric_width)
+                        .control(age_input)
+                        .errors(age_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+                        .render(p),
+                    FormRow::new(t("settings.logging.compress"))
+                        .control(toggle_switch(
+                            "log-sess-compress",
+                            p,
+                            form.sessions_compress,
+                            cx,
+                            move |this, cx| {
+                                this.settings_ui.config_panels.logging.sessions_compress =
+                                    !form.sessions_compress;
+                                this.commit_logging(cx);
+                            },
+                        ))
+                        .render(p),
+                ];
+                body.push(section_card(
+                    p,
+                    Some(&t("settings.logging.section.rotation")),
+                    rotation_rows,
+                ));
+            }
+            LogTab::Groups => {
+                let groups = self.panel_profile_groups();
+                let group_sessions: Vec<(PanelGroup, Vec<(String, String)>)> = groups
+                    .into_iter()
+                    .map(|group| {
+                        let sessions = self.panel_group_sessions(Some(&group.id));
+                        (group, sessions)
+                    })
+                    .collect();
+                let ungrouped = self.panel_group_sessions(None);
+                let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
+                for (group, sessions) in group_sessions {
+                    let group_enabled = form
+                        .sessions_group_defaults
+                        .get(&group.id)
+                        .copied()
+                        .unwrap_or(form.sessions_enabled);
+                    let gid = group.id.clone();
+                    let group_toggle = toggle_switch(
+                        SharedString::from(format!("log-group-enabled-{}", group.id)),
+                        p,
+                        group_enabled,
+                        cx,
+                        move |this, cx| {
+                            this.set_logging_group_default(&gid, !group_enabled, cx);
+                        },
+                    );
+                    let mut children = Vec::new();
+                    for (id, name) in sessions {
+                        let inherited = form
+                            .sessions_group_defaults
+                            .get(&group.id)
+                            .copied()
+                            .unwrap_or(form.sessions_enabled);
+                        let enabled = form
+                            .sessions_profile_defaults
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(inherited);
+                        let pid = id.clone();
+                        let toggle = toggle_switch(
+                            SharedString::from(format!("log-profile-enabled-{id}")),
+                            p,
+                            enabled,
+                            cx,
+                            move |this, cx| {
+                                this.set_logging_profile_default(&pid, !enabled, cx);
+                            },
+                        );
+                        children.push(PanelBindingChild {
+                            name,
+                            control: toggle,
+                        });
+                    }
+                    binding_groups.push(PanelBindingGroup {
+                        key: group.id.clone(),
+                        dot: Some(panel_group_dot(p, &group.color)),
+                        name: group.name,
+                        control: Some(group_toggle),
+                        children,
+                    });
+                }
+                let mut ungrouped_children = Vec::new();
+                for (id, name) in ungrouped {
+                    let enabled = form
+                        .sessions_profile_defaults
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(form.sessions_enabled);
+                    let pid = id.clone();
+                    let toggle = toggle_switch(
+                        SharedString::from(format!("log-profile-enabled-{id}")),
+                        p,
+                        enabled,
+                        cx,
+                        move |this, cx| {
+                            this.set_logging_profile_default(&pid, !enabled, cx);
+                        },
+                    );
+                    ungrouped_children.push(PanelBindingChild {
+                        name,
+                        control: toggle,
+                    });
+                }
+                if !ungrouped_children.is_empty() {
+                    binding_groups.push(PanelBindingGroup {
+                        key: "__ungrouped".to_string(),
+                        dot: None,
+                        name: t("settings.common.ungrouped"),
+                        control: None,
+                        children: ungrouped_children,
+                    });
+                }
+                body.push(panel_binding_list(
+                    p,
+                    "log",
+                    t("settings.logging.column.default_record"),
+                    binding_groups,
+                    &binding_collapsed,
+                    None,
+                    cx,
+                ));
+            }
+        }
+
+        PageShell::new(t("settings.nav.logging"))
+            .description(t("settings.logging.description"))
+            .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tabs))
+            .children(body)
+            .render(p)
+    }
+
+    pub(in crate::gpu_app) fn commit_logging(&mut self, cx: &mut Context<Self>) {
+        self.sync_logging_form_from_inputs();
+        let form = self.settings_ui.config_panels.logging.clone();
+        if !validate_logging_form(&form).is_empty() {
+            cx.notify();
+            return;
+        }
+        self.settings_apply_patch(cx, true, move |yaml| patch_logging_form(yaml, &form));
+        self.notice_success(t("settings.logging.saved"), cx);
+    }
+
+    /// Numeric logging inputs apply immediately with a short debounce; invalid
+    /// values stay inline and are not persisted.
+    pub(in crate::gpu_app) fn on_logging_numeric_input(&mut self, _key: &str, cx: &mut Context<Self>) {
+        self.sync_logging_form_from_inputs();
+        let form = self.settings_ui.config_panels.logging.clone();
+        if !validate_logging_form(&form).is_empty() {
+            cx.notify();
+            return;
+        }
+        self.settings_apply_patch(cx, false, move |yaml| patch_logging_form(yaml, &form));
+        cx.notify();
+    }
+
+    pub(in crate::gpu_app) fn set_logging_group_default(
+        &mut self,
+        group_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui
+            .config_panels
+            .logging
+            .sessions_group_defaults
+            .insert(group_id.to_string(), enabled);
+        self.commit_logging(cx);
+    }
+
+    pub(in crate::gpu_app) fn set_logging_profile_default(
+        &mut self,
+        profile_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui
+            .config_panels
+            .logging
+            .sessions_profile_defaults
+            .insert(profile_id.to_string(), enabled);
+        self.commit_logging(cx);
+    }
+
+    pub(in crate::gpu_app) fn choose_logging_dir(&mut self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from(t("settings.logging.dir_choose_prompt"))),
+        };
+        let receiver = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let dir = dir.to_string_lossy().to_string();
+            let _ = this.update(cx, |this, cx| {
+                this.settings_ui.config_panels.logging.sessions_dir = dir;
+                this.commit_logging(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_logging_form_from_inputs(&mut self) {
+        let v = &self.settings_ui.config_panels.values;
+        let get = |k: &str, fallback: &str| {
+            v.get(k)
+                .cloned()
+                .unwrap_or_else(|| fallback.to_string())
+        };
+        let f = &mut self.settings_ui.config_panels.logging;
+        f.sessions_max_size_mb = get("log-sess-size", &f.sessions_max_size_mb);
+        f.sessions_max_files = get("log-sess-files", &f.sessions_max_files);
+        f.sessions_max_age_days = get("log-sess-age", &f.sessions_max_age_days);
+    }
+}
+

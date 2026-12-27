@@ -1,0 +1,280 @@
+use super::{AppearanceTab, McpTab};
+use crate::settings_config::CursorShapePref;
+
+#[test]
+fn appearance_tab_ids_and_titles_are_complete() {
+    assert_eq!(AppearanceTab::ALL.len(), 2);
+    assert_eq!(AppearanceTab::default(), AppearanceTab::Font);
+    let mut ids: Vec<&str> = AppearanceTab::ALL.iter().map(|tab| tab.id()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids, vec!["colors", "font"]);
+    for tab in AppearanceTab::ALL {
+        assert!(!tab.title_key().is_empty());
+    }
+}
+
+#[test]
+fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {
+    assert_eq!(McpTab::ALL.len(), 3);
+    let mut ids: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.id()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+    let mut titles: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.title_key()).collect();
+    titles.sort();
+    titles.dedup();
+    assert_eq!(titles.len(), 3);
+    for tab in McpTab::ALL {
+        assert_eq!(McpTab::from_id(tab.id()), tab);
+    }
+    assert_eq!(McpTab::for_issue_field("transports"), McpTab::Basic);
+    assert_eq!(McpTab::for_issue_field("auto_start"), McpTab::Basic);
+    assert_eq!(McpTab::for_issue_field("bind"), McpTab::Basic);
+    assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::Basic);
+    assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Access);
+    assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Access);
+    assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Access);
+    assert_eq!(McpTab::for_issue_field("session_access.groups"), McpTab::Sessions);
+    assert_eq!(McpTab::for_issue_field("session_access.profiles"), McpTab::Sessions);
+    assert_eq!(McpTab::for_issue_field("session_access.allow_temporary"), McpTab::Sessions);
+    assert_eq!(
+        McpTab::for_issue_field("permissions.tools_allow"),
+        McpTab::Access
+    );
+}
+
+#[test]
+fn font_size_choices_include_px_unit_and_accept_px_input() {
+    assert_eq!(super::pixel_label(18.0), "18 px");
+    assert_eq!(super::pixel_label(13.0), "13 px");
+    let choices = super::pixel_choices(super::FONT_SIZE_CHOICES, 18.0);
+    assert_eq!(choices[0], "18 px");
+    assert!(choices.contains(&"13 px".to_string()));
+    let ui_choices = super::pixel_choices(super::UI_SIZE_CHOICES, 13.0);
+    assert_eq!(ui_choices[0], "13 px");
+    assert!(ui_choices.contains(&"15 px".to_string()));
+    // Zoom levels keep 100/110/115/125/150 with 115% selectable.
+    assert_eq!(
+        super::UI_SCALE_CHOICES,
+        &[1.0, 1.1, 1.15, 1.25, 1.5]
+    );
+    let scale_choices = super::ui_scale_choices();
+    assert!(scale_choices.iter().any(|(label, scale)| {
+        label == "115%" && (*scale - 1.15).abs() < 1e-6
+    }));
+
+    assert_eq!(super::parse_px_f32("18 px", 6.0, 48.0), Some(18.0));
+    assert_eq!(super::parse_px_f32("18px", 6.0, 48.0), Some(18.0));
+    assert_eq!(super::parse_px_f32(" 18 PX ", 6.0, 48.0), Some(18.0));
+    assert_eq!(super::parse_px_f32("18", 6.0, 48.0), Some(18.0));
+    assert_eq!(super::parse_px_f32("18 px", 8.0, 20.0), Some(18.0));
+    assert_eq!(super::parse_px_f32("5 px", 6.0, 48.0), None);
+    assert_eq!(super::parse_px_f32("汉字", 6.0, 48.0), None);
+    assert_eq!(super::parse_px_f32("px", 6.0, 48.0), None);
+}
+
+#[test]
+fn cursor_shape_choices_cover_all_shapes_in_order() {
+    let shapes: Vec<CursorShapePref> = super::cursor_shape_choices()
+        .into_iter()
+        .map(|(_, shape)| shape)
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            CursorShapePref::Block,
+            CursorShapePref::Beam,
+            CursorShapePref::Underline
+        ]
+    );
+}
+
+#[test]
+fn mcp_service_toggle_and_immediate_listen_auth_round_trip() {
+    use crate::settings_config::{
+        mcp_field_candidate, mcp_service_toggle_candidate, mcp_stdio_config_json,
+        parse_mcp_settings, patch_mcp_allow_non_loopback, patch_mcp_bind, patch_mcp_limit,
+        patch_mcp_service_toggle, patch_mcp_token_secret, McpForm,
+    };
+    use super::McpClientAccess;
+    let base = "# doc\nschema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: false\n  transports: [stdio]\n  http:\n    auto_start: false\n    bind: 127.0.0.1:8787\n";
+    let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+    let mut form = McpForm::from_data(&parse_mcp_settings(base));
+    form.token_secret = token.into();
+    // Enabling persists enabled + stdio/streamable-http + auto_start + token.
+    let (_candidate, generated, parsed) =
+        mcp_service_toggle_candidate(base, &form, true, "fresh");
+    assert!(generated.is_none());
+    let data = parsed.expect("enable candidate valid");
+    let next = patch_mcp_service_toggle(base, true, data.token_secret.as_deref());
+    assert!(next.contains("# doc"));
+    let after = parse_mcp_settings(&next);
+    assert!(after.enabled && after.stdio && after.streamable_http && after.auto_start);
+    assert_eq!(after.token_secret.as_deref(), Some(token));
+    // A missing token is generated so enabling never fails validation.
+    let mut missing = form.clone();
+    missing.token_secret = String::new();
+    let (_candidate, generated, parsed) =
+        mcp_service_toggle_candidate(&next, &missing, true, token);
+    assert_eq!(generated.as_deref(), Some(token));
+    assert!(parsed.is_ok());
+    // Disabling stops the listener (enabled false + auto_start false) while
+    // keeping transports and token untouched.
+    let disabled = patch_mcp_service_toggle(&next, false, None);
+    let after = parse_mcp_settings(&disabled);
+    assert!(!after.enabled && !after.auto_start);
+    assert!(after.stdio && after.streamable_http);
+    assert_eq!(after.token_secret.as_deref(), Some(token));
+    // Single-field listen/auth patches compose immediately and keep comments.
+    let mut updated = patch_mcp_bind(&next, "0.0.0.0:9000");
+    updated = patch_mcp_allow_non_loopback(&updated, true);
+    updated = patch_mcp_token_secret(&updated, Some(token));
+    updated = patch_mcp_limit(&updated, "limits.max_body_bytes", 4096);
+    assert!(updated.contains("# doc"));
+    let after = parse_mcp_settings(&updated);
+    assert_eq!(after.bind, "0.0.0.0:9000");
+    assert!(after.allow_non_loopback);
+    assert_eq!(after.limits.max_body_bytes, 4096);
+    // Invalid bind edits are rejected locally before any patch is written.
+    let (_data, issues) = mcp_field_candidate(&next, |f| {
+        f.bind = "0.0.0.0:9000".into();
+        f.allow_non_loopback = false;
+    });
+    assert!(issues.iter().any(|issue| issue.field == "bind"), "{issues:?}");
+    // Client access defaults to HTTP; stdio preset stays complete.
+    assert_eq!(McpClientAccess::default(), McpClientAccess::Http);
+    let stdio: serde_json::Value =
+        serde_json::from_str(&mcp_stdio_config_json()).expect("stdio json");
+    assert_eq!(stdio["mcpServers"]["dotterm"]["command"], "dotterm");
+    assert_eq!(stdio["mcpServers"]["dotterm"]["args"], serde_json::json!(["mcp"]));
+}
+
+#[test]
+fn mcp_client_preview_and_copy_match_http_and_stdio_modes() {
+    use super::{mcp_client_preview_text, mcp_http_copy_config, McpClientAccess};
+    use crate::settings_config::McpForm;
+    let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+    let mut form = McpForm::default();
+    form.bind = "127.0.0.1:8787".into();
+    form.token_secret = token.into();
+    // HTTP preview masks the token by default and reveals it when asked.
+    let masked = mcp_client_preview_text(McpClientAccess::Http, &form, false);
+    assert!(masked.contains("http://127.0.0.1:8787/mcp"), "{masked}");
+    assert!(masked.contains("Bearer q8Z2••••••••9pQ2"), "{masked}");
+    assert!(
+        !masked.contains(token),
+        "masked preview must not leak the full token"
+    );
+    let revealed = mcp_client_preview_text(McpClientAccess::Http, &form, true);
+    assert!(revealed.contains(&format!("Bearer {token}")), "{revealed}");
+    // Copy always uses the full HTTP token (matching the revealed preview).
+    assert_eq!(mcp_http_copy_config(&form).expect("http copy"), revealed);
+    // stdio preview/copy never involve a token, bind address or listener.
+    let stdio = mcp_client_preview_text(McpClientAccess::Stdio, &form, false);
+    assert!(stdio.contains("\"command\": \"dotterm\""), "{stdio}");
+    assert!(stdio.contains("\"mcp\""), "{stdio}");
+    assert!(!stdio.contains("Authorization"), "{stdio}");
+    assert!(!stdio.contains("8787"), "{stdio}");
+    // secret:// refs and bind without port cannot be copied as HTTP config.
+    form.token_secret = "secret://mcp/server/token".into();
+    assert_eq!(
+        mcp_http_copy_config(&form),
+        Err("settings.mcp.install_prompt_need_token")
+    );
+    form.token_secret = token.into();
+    form.bind = "127.0.0.1".into();
+    assert_eq!(
+        mcp_http_copy_config(&form),
+        Err("settings.mcp.install_prompt_need_bind")
+    );
+}
+
+#[test]
+fn mcp_redesign_removes_legacy_switches_and_keeps_every_field() {
+    let view = [
+        include_str!("../settings_view/appearance.rs"),
+        include_str!("../settings_view/config.rs"),
+        include_str!("../settings_view/general.rs"),
+        include_str!("../settings_view/hotkeys.rs"),
+        include_str!("../settings_view/mcp.rs"),
+        include_str!("../settings_view/mcp_overlay.rs"),
+        include_str!("../settings_view/overlay.rs"),
+        include_str!("../settings_view/page.rs"),
+        include_str!("../settings_view/plugins.rs"),
+        include_str!("../settings_view/preview.rs"),
+        include_str!("../settings_view/terminal.rs"),
+    ]
+    .concat();
+    let zh = include_str!("../../../locales/zh-CN.yaml");
+    let en = include_str!("../../../locales/en-US.yaml");
+    for removed in [
+        concat!("settings-mcp-", "save"),
+        concat!("settings-mcp-", "stdio"),
+        concat!("settings-mcp-", "http"),
+        concat!("settings-mcp-", "auto-start"),
+        concat!("set_mcp_", "bool_field"),
+        concat!("save_mcp_", "form"),
+    ] {
+        assert!(
+            !view.contains(removed),
+            "legacy MCP control still rendered: {removed}"
+        );
+    }
+    for needle in [
+        "settings-mcp-enabled",
+        "settings-mcp-connections",
+        "settings-mcp-service-start",
+        "settings-mcp-service-stop",
+        "settings-mcp-service-restart",
+        "settings-mcp-allow-non-loopback",
+        "settings-mcp-token-eye",
+        "settings-mcp-token-generate",
+        "settings-mcp-client-http",
+        "settings-mcp-client-stdio",
+        "settings-mcp-install-prompt",
+        "settings-mcp-allow-temporary",
+        "settings-mcp-group-",
+        "settings-mcp-session-group-",
+        "settings-mcp-session-profile-",
+        "McpAccessAllow",
+        "McpAllowedHosts",
+        "McpAllowedOrigins",
+        "McpTrustedProxies",
+        "McpMaxBodyBytes",
+        "McpMaxConcurrent",
+        "McpRequestTimeout",
+        "McpRateLimit",
+        "MCP_TOOL_GROUPS",
+        "panel_binding_list",
+        "panel_binding_setting_row",
+        "segmented_control_with_ids",
+        "readonly_field_with_slot",
+    ] {
+        assert!(view.contains(needle), "MCP view missing control/field {needle}");
+    }
+    for removed in [
+        concat!("stdio ", "传输"),
+        concat!("Streamable HTTP ", "传输"),
+        concat!("请先启用 Streamable HTTP ", "传输"),
+        concat!("MCP 设置", "已保存"),
+        concat!("MCP settings ", "saved"),
+        concat!("transport_", "disabled:"),
+        concat!("server_", "disabled:"),
+        concat!("saved_", "toast:"),
+    ] {
+        assert!(!zh.contains(removed), "stale zh MCP copy/key: {removed}");
+        assert!(!en.contains(removed), "stale en MCP copy/key: {removed}");
+    }
+    for needle in ["启用 MCP 服务", "HTTP（常驻服务）", "stdio（子进程）", "复制配置"] {
+        assert!(zh.contains(needle), "zh MCP copy missing {needle}");
+    }
+    for needle in [
+        "Enable MCP service",
+        "HTTP (embedded service)",
+        "stdio (child process)",
+        "Copy config",
+    ] {
+        assert!(en.contains(needle), "en MCP copy missing {needle}");
+    }
+}
