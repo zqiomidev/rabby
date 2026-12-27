@@ -58,6 +58,7 @@ pub(super) struct HeadlessConnectionsEnv {
     socket: String,
     core: Child,
     core_stderr: Arc<Mutex<String>>,
+    prev_data_dir: Option<std::ffi::OsString>,
     pub(super) app: Entity<GuiApp>,
     pub(super) window: AnyWindowHandle,
     events_rx: tokio::sync::mpsc::UnboundedReceiver<crate::ipc_client::ClientEvent>,
@@ -67,6 +68,10 @@ impl Drop for HeadlessConnectionsEnv {
     fn drop(&mut self) {
         let _ = self.core.kill();
         let _ = self.core.wait();
+        match &self.prev_data_dir {
+            Some(value) => std::env::set_var("DOTTERM_DATA_DIR", value),
+            None => std::env::remove_var("DOTTERM_DATA_DIR"),
+        }
     }
 }
 
@@ -77,6 +82,13 @@ impl HeadlessConnectionsEnv {
         let tmp = tempfile::tempdir().expect("tempdir");
         let profiles = tmp.path().join("profiles");
         std::fs::create_dir_all(&profiles).expect("profiles dir");
+        // Isolate the per-user data root too: Core still reads/writes
+        // profiles under <data-root>/profiles and GUI reads quick-command
+        // state from there. Tests are serialized by `suite_lock`.
+        let data_dir = tmp.path().join("data");
+        std::fs::create_dir_all(data_dir.join("profiles")).expect("data profiles dir");
+        let prev_data_dir = std::env::var_os("DOTTERM_DATA_DIR");
+        std::env::set_var("DOTTERM_DATA_DIR", &data_dir);
         let socket = format!(
             "dotterm-gui-headless-{}-{}",
             std::process::id(),
@@ -167,6 +179,7 @@ impl HeadlessConnectionsEnv {
             socket,
             core: child,
             core_stderr,
+            prev_data_dir,
             app,
             window,
             events_rx,
@@ -424,23 +437,7 @@ impl HeadlessConnectionsEnv {
     pub(super) fn open_settings_connections(&mut self, cx: &mut TestAppContext) {
         self.wait_ready(cx);
         if !self.app_read(cx, |app, _| app.settings_ui.open) {
-            match self.try_find(cx, "open-global") {
-                Some(snap) => eprintln!(
-                    "[harness] open-global before click: bounds={:?} visible={} label={:?}",
-                    snap.bounds(),
-                    snap.visible(),
-                    snap.label()
-                ),
-                None => eprintln!("[harness] open-global NOT FOUND before click"),
-            }
             self.click(cx, "open-global");
-            cx.run_until_parked();
-            eprintln!(
-                "[harness] after gear click: settings_open={} tab_open={} page={:?}",
-                self.app_read(cx, |app, _| app.settings_ui.open),
-                self.app_read(cx, |app, _| app.settings_ui.tab_open),
-                self.app_read(cx, |app, _| app.settings_ui.page),
-            );
             self.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.open);
         }
         if !self.app_read(cx, |app, _| app.settings_ui.page == SettingsPage::Connections) {
