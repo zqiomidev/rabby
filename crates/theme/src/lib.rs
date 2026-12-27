@@ -4,10 +4,12 @@
 //! same resolved token map; neither hardcodes colors.
 
 mod color;
+mod metrics;
 mod theme;
 mod tokens;
 
 pub use color::Color;
+pub use metrics::MetricsKey;
 pub use theme::{
     AnsiPalette, ResolvedTheme, ThemeDef, ThemeError, ThemeMode, ThemeRegistry,
     GRAPHITE_DARK_YAML, MAX_INHERITANCE_DEPTH, PAPER_LIGHT_YAML,

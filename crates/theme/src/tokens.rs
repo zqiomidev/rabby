@@ -12,6 +12,8 @@ pub enum TokenKey {
     BgSurface,
     #[serde(rename = "bg.elevated")]
     BgElevated,
+    #[serde(rename = "bg.card")]
+    BgCard,
     #[serde(rename = "bg.terminal")]
     BgTerminal,
     #[serde(rename = "bg.selection")]
@@ -73,10 +75,11 @@ pub enum TokenKey {
 
 impl TokenKey {
     /// Every required semantic token, in documented order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::BgCanvas,
         Self::BgSurface,
         Self::BgElevated,
+        Self::BgCard,
         Self::BgTerminal,
         Self::BgSelection,
         Self::BgHover,
@@ -110,6 +113,7 @@ impl TokenKey {
             Self::BgCanvas => "bg.canvas",
             Self::BgSurface => "bg.surface",
             Self::BgElevated => "bg.elevated",
+            Self::BgCard => "bg.card",
             Self::BgTerminal => "bg.terminal",
             Self::BgSelection => "bg.selection",
             Self::BgHover => "bg.hover",
@@ -234,11 +238,12 @@ mod tests {
 
     #[test]
     fn token_count_and_lookup() {
-        assert_eq!(TokenKey::ALL.len(), 29);
+        assert_eq!(TokenKey::ALL.len(), 30);
         for key in TokenKey::ALL {
             assert_eq!(TokenKey::from_name(key.as_str()), Some(key));
         }
         assert_eq!(TokenKey::from_name("bg.typo"), None);
+        assert_eq!(TokenKey::from_name("bg.card"), Some(TokenKey::BgCard));
     }
 
     #[test]
@@ -326,10 +331,49 @@ impl IconKey {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|k| k.as_str() == name)
     }
+
+    /// Built-in fallback color used when the active theme's `icons:` palette
+    /// does not override this key (`docs/07-theme-design.md` §2.6).
+    pub const fn default_color(self) -> crate::Color {
+        use crate::Color;
+        match self {
+            Self::ShellGitBash => Color::rgb(0xF0, 0x50, 0x32),
+            Self::ShellBash => Color::rgb(0x3F, 0x9B, 0x42),
+            Self::ShellCmd => Color::rgb(0x2E, 0x6B, 0xD6),
+            Self::ShellPowerShell => Color::rgb(0x3F, 0x7F, 0xD6),
+            Self::ShellPwsh => Color::rgb(0x24, 0x59, 0xA6),
+            Self::ShellLocal => Color::rgb(0x4B, 0x55, 0x63),
+            Self::ShellWsl => Color::rgb(0x6C, 0x7A, 0x89),
+            Self::ShellUbuntu => Color::rgb(0xE9, 0x54, 0x20),
+            Self::ShellDebian => Color::rgb(0xA8, 0x00, 0x30),
+            Self::ShellSsh => Color::rgb(0x2F, 0x85, 0x5A),
+            Self::ShellSerial => Color::rgb(0x7C, 0x5C, 0xD6),
+            Self::ShellTelnet => Color::rgb(0x0E, 0x8F, 0xB3),
+            Self::IconForeground => Color::rgb(0xFF, 0xFF, 0xFF),
+        }
+    }
 }
 
 impl fmt::Display for IconKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod icon_key_tests {
+    use super::*;
+
+    #[test]
+    fn icon_key_defaults_match_docs() {
+        use crate::Color;
+        assert_eq!(IconKey::ShellGitBash.default_color(), Color::rgb(0xF0, 0x50, 0x32));
+        assert_eq!(IconKey::ShellUbuntu.default_color(), Color::rgb(0xE9, 0x54, 0x20));
+        assert_eq!(IconKey::ShellSsh.default_color(), Color::rgb(0x2F, 0x85, 0x5A));
+        assert_eq!(IconKey::IconForeground.default_color(), Color::rgb(0xFF, 0xFF, 0xFF));
+        for key in IconKey::ALL {
+            let hex = key.default_color().to_hex();
+            assert_eq!(hex.len(), 7, "{key} default should be #RRGGBB");
+        }
     }
 }

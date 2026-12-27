@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{AnsiColor, Color, IconKey, TokenKey};
+use crate::{AnsiColor, Color, IconKey, MetricsKey, TokenKey};
 
 /// Built-in Graphite Dark theme, exact values from `docs/07-theme-design.md` §3.
 pub const GRAPHITE_DARK_YAML: &str = r##"
@@ -20,6 +20,7 @@ tokens:
   bg.canvas: "#0D0D0D"
   bg.surface: "#121212"
   bg.elevated: "#1F1F1F"
+  bg.card: "#1F1F1F"
   bg.terminal: "#171717"
   bg.selection: "#0954A0"
   bg.hover: "#242424"
@@ -68,6 +69,117 @@ ansi:
   bright_magenta: "#C7A9FF"
   bright_cyan: "#9ABDFF"
   bright_white: "#C0CAF5"
+
+metrics:
+  icon.size.nav: 24
+  icon.size.inline: 16
+  space.xxs: 2
+  space.xs: 4
+  space.sm: 8
+  space.md: 16
+  space.lg: 24
+  space.xl: 32
+  radius.sm: 6
+  radius.md: 8
+  radius.lg: 12
+  radius.full: 999
+  border.width: 1
+  content.max_width: 680
+  nav.width: 236
+  nav.item_height: 42
+  nav.padding_x: 12
+  nav.gap: 4
+  row.min_height: 54
+  row.padding_y: 16
+  card.padding_x: 20
+  card.padding_y: 8
+  card.gap: 20
+  control.height: 36
+  control.width: 320
+  control.width_wide: 400
+  control.width_numeric: 160
+  select.width: 200
+  input.padding_x: 12
+  input.padding_y: 8
+  input.gap: 8
+  textarea.min_height: 120
+  button.padding_x: 12
+  icon_button.size: 36
+  icon_button.size_small: 32
+  icon_button.size_large: 42
+  toggle.width: 44
+  toggle.height: 26
+  toggle.knob: 20
+  toggle.inset: 3
+  checkbox.size: 24
+  checkbox.gap: 8
+  checkbox.row_height: 32
+  dropdown.row_height: 36
+  dropdown.row_height_description: 44
+  dropdown.row_padding_x: 8
+  dropdown.row_padding_y: 4
+  dropdown.padding: 4
+  dropdown.offset_y: 4
+  dropdown.max_height: 240
+  tab.height: 40
+  tab.font_size: 14
+  tab.gap: 20
+  tab.padding_x: 4
+  tab.underline_height: 2
+  tab.dot: 6
+  badge.height: 20
+  badge.padding_x: 6
+  badge.font_size: 12
+  key_badge.height: 26
+  key_badge.padding_x: 8
+  key_badge.gap: 4
+  key_badge.font_size: 12
+  chip.height: 28
+  chip.padding_x: 10
+  chip.gap: 6
+  chip.font_size: 13
+  list.row_height: 44
+  list.group_height: 44
+  list.row_padding_x: 12
+  list.card_padding: 10
+  list.action_size: 30
+  list.action_gap: 4
+  dialog.width_small: 420
+  dialog.width_medium: 640
+  dialog.width_large: 800
+  dialog.max_height: 720
+  dialog.padding_x: 24
+  dialog.padding_y: 20
+  dialog.header_height: 56
+  dialog.footer_height: 64
+  dialog.gap: 16
+  dialog.title_size: 18
+  overlay.width: 520
+  overlay.dim_alpha: 0.48
+  tooltip.padding_x: 8
+  tooltip.padding_y: 4
+  tooltip.font_size: 13
+  preview.height: 180
+  preview.padding: 16
+  link_card.height: 56
+  link_card.padding_x: 12
+  link_card.gap: 12
+  empty_state.max_width: 520
+  empty_state.padding_x: 24
+  empty_state.padding_y: 32
+  empty_state.gap: 10
+  text.body: 14
+  text.desc: 13
+  text.title: 24
+  text.section: 16
+  text.heading: 18
+  text.small: 12
+  line_height.body: 20
+  line_height.desc: 18
+  line_height.title: 32
+  line_height.section: 22
+  line_height.heading: 24
+  line_height.small: 16
 "##;
 
 /// Built-in Paper Light theme, exact values from `docs/07-theme-design.md` §4.
@@ -82,6 +194,7 @@ tokens:
   bg.canvas: "#F4F3EF"
   bg.surface: "#FBFAF7"
   bg.elevated: "#FFFFFF"
+  bg.card: "#FFFFFF"
   bg.terminal: "#FCFBF8"
   bg.selection: "#D6E4FF"
   bg.hover: "#F0EFEA"
@@ -130,6 +243,117 @@ ansi:
   bright_magenta: "#946FCB"
   bright_cyan: "#2A8AB8"
   bright_white: "#F4F3EF"
+
+metrics:
+  icon.size.nav: 24
+  icon.size.inline: 16
+  space.xxs: 2
+  space.xs: 4
+  space.sm: 8
+  space.md: 16
+  space.lg: 24
+  space.xl: 32
+  radius.sm: 6
+  radius.md: 8
+  radius.lg: 12
+  radius.full: 999
+  border.width: 1
+  content.max_width: 680
+  nav.width: 236
+  nav.item_height: 42
+  nav.padding_x: 12
+  nav.gap: 4
+  row.min_height: 54
+  row.padding_y: 16
+  card.padding_x: 20
+  card.padding_y: 8
+  card.gap: 20
+  control.height: 36
+  control.width: 320
+  control.width_wide: 400
+  control.width_numeric: 160
+  select.width: 200
+  input.padding_x: 12
+  input.padding_y: 8
+  input.gap: 8
+  textarea.min_height: 120
+  button.padding_x: 12
+  icon_button.size: 36
+  icon_button.size_small: 32
+  icon_button.size_large: 42
+  toggle.width: 44
+  toggle.height: 26
+  toggle.knob: 20
+  toggle.inset: 3
+  checkbox.size: 24
+  checkbox.gap: 8
+  checkbox.row_height: 32
+  dropdown.row_height: 36
+  dropdown.row_height_description: 44
+  dropdown.row_padding_x: 8
+  dropdown.row_padding_y: 4
+  dropdown.padding: 4
+  dropdown.offset_y: 4
+  dropdown.max_height: 240
+  tab.height: 40
+  tab.font_size: 14
+  tab.gap: 20
+  tab.padding_x: 4
+  tab.underline_height: 2
+  tab.dot: 6
+  badge.height: 20
+  badge.padding_x: 6
+  badge.font_size: 12
+  key_badge.height: 26
+  key_badge.padding_x: 8
+  key_badge.gap: 4
+  key_badge.font_size: 12
+  chip.height: 28
+  chip.padding_x: 10
+  chip.gap: 6
+  chip.font_size: 13
+  list.row_height: 44
+  list.group_height: 44
+  list.row_padding_x: 12
+  list.card_padding: 10
+  list.action_size: 30
+  list.action_gap: 4
+  dialog.width_small: 420
+  dialog.width_medium: 640
+  dialog.width_large: 800
+  dialog.max_height: 720
+  dialog.padding_x: 24
+  dialog.padding_y: 20
+  dialog.header_height: 56
+  dialog.footer_height: 64
+  dialog.gap: 16
+  dialog.title_size: 18
+  overlay.width: 520
+  overlay.dim_alpha: 0.48
+  tooltip.padding_x: 8
+  tooltip.padding_y: 4
+  tooltip.font_size: 13
+  preview.height: 180
+  preview.padding: 16
+  link_card.height: 56
+  link_card.padding_x: 12
+  link_card.gap: 12
+  empty_state.max_width: 520
+  empty_state.padding_x: 24
+  empty_state.padding_y: 32
+  empty_state.gap: 10
+  text.body: 14
+  text.desc: 13
+  text.title: 24
+  text.section: 16
+  text.heading: 18
+  text.small: 12
+  line_height.body: 20
+  line_height.desc: 18
+  line_height.title: 32
+  line_height.section: 22
+  line_height.heading: 24
+  line_height.small: 16
 "##;
 
 /// Maximum inheritance chain length (cycle protection).
@@ -160,6 +384,14 @@ pub enum ThemeError {
     UnknownAnsiColor(String),
     #[error("unknown icon palette key `{0}`")]
     UnknownIconKey(String),
+    #[error("unknown metric `{0}`")]
+    UnknownMetric(String),
+    #[error("invalid metric `{key}` value `{value}` (expected a positive finite number)")]
+    InvalidMetricValue { key: String, value: String },
+    #[error("metric `{key}` value {value} is below minimum {min}")]
+    MetricBelowMinimum { key: String, value: f32, min: f32 },
+    #[error("metric `{key}` value {value} is above maximum {max}")]
+    MetricAboveMaximum { key: String, value: f32, max: f32 },
     #[error("missing required token `{0}`")]
     MissingToken(TokenKey),
     #[error("missing required ANSI color `{0}`")]
@@ -190,6 +422,10 @@ pub struct ThemeDef {
     /// back to the GUI built-in palette.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub icons: BTreeMap<IconKey, Color>,
+    /// Optional numeric size/typography tokens (`metrics:`); missing keys fall
+    /// back to [`MetricsKey::default_value`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metrics: BTreeMap<MetricsKey, f32>,
 }
 
 impl ThemeDef {
@@ -231,6 +467,39 @@ impl ThemeDef {
                 }
                 if let Some(color) = val.as_str() {
                     color.parse::<Color>()?;
+                }
+            }
+        }
+
+        if let Some(metrics_val) = value.get("metrics") {
+            if !metrics_val.is_null() {
+                let metrics = metrics_val.as_mapping().ok_or_else(|| {
+                    ThemeError::InvalidMetricValue {
+                        key: "*".to_owned(),
+                        value: format!("{metrics_val:?}"),
+                    }
+                })?;
+                for (key, val) in metrics {
+                    let Some(name) = key.as_str() else {
+                        return Err(ThemeError::UnknownMetric(format!("{key:?}")));
+                    };
+                    let Some(metric_key) = MetricsKey::from_name(name) else {
+                        return Err(ThemeError::UnknownMetric(name.to_owned()));
+                    };
+                    let Some(raw) = val.as_f64() else {
+                        return Err(ThemeError::InvalidMetricValue {
+                            key: name.to_owned(),
+                            value: format!("{val:?}"),
+                        });
+                    };
+                    let value = raw as f32;
+                    if !value.is_finite() || value <= 0.0 {
+                        return Err(ThemeError::InvalidMetricValue {
+                            key: name.to_owned(),
+                            value: format!("{val:?}"),
+                        });
+                    }
+                    metric_key.validate_value(value)?;
                 }
             }
         }
@@ -342,7 +611,7 @@ impl AnsiPalette {
 }
 
 /// A fully resolved theme with all required tokens and ANSI colors present.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedTheme {
     pub id: String,
     pub name: String,
@@ -352,6 +621,9 @@ pub struct ResolvedTheme {
     /// Optional icon palette resolved through the `extends` chain.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub icons: BTreeMap<IconKey, Color>,
+    /// Resolved numeric metrics (all keys present after resolution).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metrics: BTreeMap<MetricsKey, f32>,
 }
 
 impl ResolvedTheme {
@@ -359,7 +631,14 @@ impl ResolvedTheme {
         self.tokens[&key]
     }
 
-    /// Ensures every required token and ANSI color is present.
+    /// Resolved numeric metric value; falls back to the documented default
+    /// when an older serialized theme omits the key.
+    pub fn metric(&self, key: MetricsKey) -> f32 {
+        self.metrics.get(&key).copied().unwrap_or_else(|| key.default_value())
+    }
+
+    /// Ensures every required token, ANSI color and metric value is present
+    /// and valid (icons ≥ 24, alpha within range, all values positive).
     pub fn validate_required(&self) -> Result<(), ThemeError> {
         for key in TokenKey::ALL {
             if !self.tokens.contains_key(&key) {
@@ -370,6 +649,9 @@ impl ResolvedTheme {
             if self.ansi.get(key.index()).is_none() {
                 return Err(ThemeError::MissingAnsiColor(key));
             }
+        }
+        for key in MetricsKey::ALL {
+            key.validate_value(self.metric(key))?;
         }
         Ok(())
     }
@@ -449,10 +731,13 @@ impl ThemeRegistry {
         let mut tokens = BTreeMap::new();
         let mut ansi = BTreeMap::new();
         let mut icons = BTreeMap::new();
+        let mut metrics: BTreeMap<MetricsKey, f32> =
+            MetricsKey::ALL.iter().map(|k| (*k, k.default_value())).collect();
         for def in chain.iter().rev() {
             tokens.extend(def.tokens.iter().map(|(k, v)| (*k, *v)));
             ansi.extend(def.ansi.iter().map(|(k, v)| (*k, *v)));
             icons.extend(def.icons.iter().map(|(k, v)| (*k, *v)));
+            metrics.extend(def.metrics.iter().map(|(k, v)| (*k, *v)));
         }
 
         for key in TokenKey::ALL {
@@ -469,6 +754,7 @@ impl ThemeRegistry {
             tokens,
             ansi: AnsiPalette::from_map(&ansi)?,
             icons,
+            metrics,
         };
         resolved.validate_required()?;
         Ok(resolved)
@@ -487,6 +773,8 @@ mod tests {
         let dark = registry.resolve("graphite-dark").unwrap();
         assert_eq!(dark.mode, ThemeMode::Dark);
         assert_eq!(dark.token(TokenKey::BgCanvas), "#0D0D0D".parse().unwrap());
+        assert_eq!(dark.token(TokenKey::BgCard), "#1F1F1F".parse().unwrap());
+        assert_eq!(dark.token(TokenKey::BgCard), dark.token(TokenKey::BgElevated));
         assert_eq!(dark.token(TokenKey::BgTerminal), "#171717".parse().unwrap());
         assert_eq!(dark.token(TokenKey::FocusRing), "#3794FF".parse().unwrap());
         assert_eq!(dark.token(TokenKey::SyntaxSecret), "#D19A66".parse().unwrap());
@@ -499,6 +787,8 @@ mod tests {
         let light = registry.resolve("paper-light").unwrap();
         assert_eq!(light.mode, ThemeMode::Light);
         assert_eq!(light.token(TokenKey::BgCanvas), "#F4F3EF".parse().unwrap());
+        assert_eq!(light.token(TokenKey::BgCard), "#FFFFFF".parse().unwrap());
+        assert_eq!(light.token(TokenKey::BgCard), light.token(TokenKey::BgElevated));
         assert_eq!(light.token(TokenKey::TextPrimary), "#20242A".parse().unwrap());
         assert_eq!(light.ansi.red, "#C0344C".parse().unwrap());
         assert_eq!(light.ansi.bright_white, "#F4F3EF".parse().unwrap());
@@ -682,6 +972,203 @@ extends: a
             .unwrap();
         assert!(matches!(registry.resolve("a"), Err(ThemeError::InheritanceCycle(_))));
         assert!(matches!(registry.resolve("nope"), Err(ThemeError::MissingParent(_))));
+    }
+
+    #[test]
+    fn builtin_themes_carry_full_default_metrics_matching_docs_12() {
+        let registry = ThemeRegistry::with_builtins();
+        for id in ["graphite-dark", "paper-light"] {
+            let theme = registry.resolve(id).unwrap();
+            for key in MetricsKey::ALL {
+                assert_eq!(theme.metric(key), key.default_value(), "{id}: {}", key.as_str());
+                assert_eq!(theme.metrics.get(&key), Some(&key.default_value()), "{id}: {}", key.as_str());
+            }
+            assert_eq!(theme.metrics.len(), MetricsKey::ALL.len());
+            // The docs/12 §2.1 baseline table.
+            assert_eq!(theme.metric(MetricsKey::IconSizeNav), 24.0);
+            assert_eq!(theme.metric(MetricsKey::IconSizeInline), 16.0);
+            assert_eq!(theme.metric(MetricsKey::NavItemHeight), 42.0);
+            assert_eq!(theme.metric(MetricsKey::ControlHeight), 36.0);
+            assert_eq!(theme.metric(MetricsKey::RowMinHeight), 54.0);
+            assert_eq!(theme.metric(MetricsKey::ContentMaxWidth), 680.0);
+            assert_eq!(theme.metric(MetricsKey::NavWidth), 236.0);
+            assert_eq!(theme.metric(MetricsKey::CardPaddingX), 20.0);
+            assert_eq!(theme.metric(MetricsKey::CardPaddingY), 8.0);
+            assert_eq!(theme.metric(MetricsKey::CardGap), 20.0);
+            assert_eq!(theme.metric(MetricsKey::RadiusSm), 6.0);
+            assert_eq!(theme.metric(MetricsKey::RadiusMd), 8.0);
+            assert_eq!(theme.metric(MetricsKey::RadiusLg), 12.0);
+            assert_eq!(theme.metric(MetricsKey::SpaceSm), 8.0);
+            assert_eq!(theme.metric(MetricsKey::SpaceMd), 16.0);
+            assert_eq!(theme.metric(MetricsKey::SpaceLg), 24.0);
+            assert_eq!(theme.metric(MetricsKey::SpaceXl), 32.0);
+            assert_eq!(theme.metric(MetricsKey::TextBody), 14.0);
+            assert_eq!(theme.metric(MetricsKey::TextDesc), 13.0);
+            assert_eq!(theme.metric(MetricsKey::TextTitle), 24.0);
+        }
+        // Built-in YAML must spell out every default metric (not rely on fallback).
+        for yaml in [GRAPHITE_DARK_YAML, PAPER_LIGHT_YAML] {
+            let def = ThemeDef::from_yaml(yaml).unwrap();
+            assert_eq!(def.metrics.len(), MetricsKey::ALL.len());
+            for key in MetricsKey::ALL {
+                assert_eq!(def.metrics.get(&key), Some(&key.default_value()), "{}", key.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn metrics_parse_merge_and_fall_back_to_defaults() {
+        let mut registry = ThemeRegistry::with_builtins();
+        // Old themes without `metrics:` resolve to defaults.
+        let legacy = r##"
+schema_version: 1
+id: legacy-theme
+kind: theme
+name: Legacy
+mode: dark
+extends: graphite-dark
+tokens:
+  accent.primary: "#112233"
+"##;
+        registry.register_yaml(legacy).unwrap();
+        let resolved_legacy = registry.resolve("legacy-theme").unwrap();
+        assert_eq!(resolved_legacy.metric(MetricsKey::ControlHeight), 36.0);
+        assert_eq!(resolved_legacy.metric(MetricsKey::RadiusLg), 12.0);
+        assert_eq!(resolved_legacy.metric(MetricsKey::IconSizeNav), 24.0);
+        assert_eq!(resolved_legacy.metric(MetricsKey::IconSizeInline), 16.0);
+
+        let parent = r##"
+schema_version: 1
+id: metric-parent
+kind: theme
+name: Metric Parent
+mode: dark
+extends: graphite-dark
+metrics:
+  control.height: 40
+  radius.lg: 14
+  space.md: 18
+"##;
+        registry.register_yaml(parent).unwrap();
+        let child = r##"
+schema_version: 1
+id: metric-child
+kind: theme
+name: Metric Child
+mode: dark
+extends: metric-parent
+metrics:
+  radius.lg: 16
+  card.gap: 28
+"##;
+        registry.register_yaml(child).unwrap();
+        let resolved = registry.resolve("metric-child").unwrap();
+        // Child overrides parent, parent overrides built-in/default.
+        assert_eq!(resolved.metric(MetricsKey::RadiusLg), 16.0);
+        assert_eq!(resolved.metric(MetricsKey::ControlHeight), 40.0);
+        assert_eq!(resolved.metric(MetricsKey::SpaceMd), 18.0);
+        assert_eq!(resolved.metric(MetricsKey::CardGap), 28.0);
+        // Missing keys fall back to defaults.
+        assert_eq!(resolved.metric(MetricsKey::RowMinHeight), 54.0);
+        assert_eq!(resolved.metric(MetricsKey::TextBody), 14.0);
+        // Decimal values are accepted.
+        let decimal = r##"
+schema_version: 1
+id: metric-decimal
+kind: theme
+name: Metric Decimal
+mode: dark
+extends: graphite-dark
+metrics:
+  overlay.dim_alpha: 0.6
+"##;
+        registry.register_yaml(decimal).unwrap();
+        assert_eq!(registry.resolve("metric-decimal").unwrap().metric(MetricsKey::OverlayDimAlpha), 0.6);
+    }
+
+    #[test]
+    fn metrics_unknown_key_and_invalid_values_are_rejected() {
+        let unknown = r##"
+schema_version: 1
+id: bad-metric
+kind: theme
+name: Bad
+mode: dark
+metrics:
+  control.hieght: 36
+"##;
+        assert!(matches!(
+            ThemeDef::from_yaml(unknown),
+            Err(ThemeError::UnknownMetric(name)) if name == "control.hieght"
+        ));
+
+        for (metric_key, value, expect_min) in [
+            ("icon.size.nav", "-4", false),
+            ("icon.size.nav", "0", false),
+            ("icon.size.nav", "\"36\"", false),
+            ("icon.size.nav", "true", false),
+            ("icon.size.nav", ".nan", false),
+            ("icon.size.nav", ".inf", false),
+            ("icon.size.nav", "20", true),
+            ("icon.size.inline", "12", true),
+            ("icon.size.inline", "0", false),
+        ] {
+            let yaml = format!(
+                "schema_version: 1\nid: bad-metric\nkind: theme\nname: Bad\nmode: dark\nmetrics:\n  {metric_key}: {value}\n"
+            );
+            let err = ThemeDef::from_yaml(&yaml).unwrap_err();
+            if expect_min {
+                assert!(
+                    matches!(err, ThemeError::MetricBelowMinimum { .. }),
+                    "{metric_key}={value}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(err, ThemeError::InvalidMetricValue { .. }),
+                    "{metric_key}={value}: {err:?}"
+                );
+            }
+        }
+
+        let alpha = "schema_version: 1\nid: bad-alpha\nkind: theme\nname: Bad\nmode: dark\nmetrics:\n  overlay.dim_alpha: 1.5\n";
+        assert!(matches!(ThemeDef::from_yaml(alpha), Err(ThemeError::MetricAboveMaximum { .. })));
+
+        let non_mapping = "schema_version: 1\nid: bad-metrics\nkind: theme\nname: Bad\nmode: dark\nmetrics:\n  - 36\n";
+        assert!(matches!(ThemeDef::from_yaml(non_mapping), Err(ThemeError::InvalidMetricValue { .. })));
+    }
+
+    #[test]
+    fn bg_card_inherits_and_overrides_like_other_tokens() {
+        let mut registry = ThemeRegistry::with_builtins();
+        let child = r##"
+schema_version: 1
+id: card-child
+kind: theme
+name: Card Child
+mode: dark
+extends: graphite-dark
+tokens:
+  bg.card: "#242424"
+"##;
+        registry.register_yaml(child).unwrap();
+        let resolved = registry.resolve("card-child").unwrap();
+        assert_eq!(resolved.token(TokenKey::BgCard), "#242424".parse().unwrap());
+        // Other bg tokens are inherited from the parent.
+        assert_eq!(resolved.token(TokenKey::BgElevated), "#1F1F1F".parse().unwrap());
+    }
+
+    #[test]
+    fn serialized_legacy_resolved_theme_without_metrics_validates_with_defaults() {
+        let registry = ThemeRegistry::with_builtins();
+        let mut resolved = registry.resolve("graphite-dark").unwrap();
+        resolved.metrics.clear();
+        resolved.validate_required().unwrap();
+        assert_eq!(resolved.metric(MetricsKey::ControlHeight), 36.0);
+        let encoded = serde_yaml::to_string(&resolved).unwrap();
+        let back: ResolvedTheme = serde_yaml::from_str(&encoded).unwrap();
+        assert_eq!(back.metric(MetricsKey::IconSizeNav), 24.0);
+        assert_eq!(back.metric(MetricsKey::IconSizeInline), 16.0);
+        assert!(back.metrics.is_empty());
     }
 
     #[test]
