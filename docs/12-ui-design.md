@@ -14,7 +14,7 @@ tags: [ui, design, tabby, tokens]
 ## 1. 原则
 
 - **居中分组卡片（用户拍板，选定方案 A，优先于 Tabby 原版）**：设置内容区水平居中；同一语义块的配置收进一张带细边框的圆角分组卡片（分区标题在卡片外上方、行间细分隔线、柔和 `bg.active` 导航选中态），不用高饱和满底、不用无边框浅底（方案 B）、不用独立标题栏卡片（方案 C）。设计稿见 `target/ui-mockups/settings-redesign.html`。
-- **全复用控件、禁止私造接口（强制）**：所有控件（含模态对话窗口/弹窗、浮层、表单行、下拉、开关、输入框、按钮、Tab、卡片、导航）必须是共享可复用组件，统一收敛到 `apps/gui/src/gpu_app/settings_widgets.rs`（及 `crates/ui-kit`）。**禁止在页面里按原生 GPUI 控件私自拼装或新增一套接口，禁止复制粘贴同类控件的不同实现**；新页面需要新形态时先扩展共享组件，再在页面调用。
+- **全复用控件、禁止私造接口（强制）**：所有控件（含模态对话窗口/弹窗、浮层、表单行、下拉、开关、输入框、按钮、Tab、卡片、导航）必须是共享可复用组件，统一收敛到 `apps/gui/src/gpu_app/widgets/`（及 `crates/ui-kit`）。**禁止在页面里按原生 GPUI 控件私自拼装或新增一套接口，禁止复制粘贴同类控件的不同实现**；新页面需要新形态时先扩展共享组件，再在页面调用。
 - **主题相关禁止硬编码、禁止斜体（强制）**：图标、颜色、字号、行高、间距、圆角、阴影等一切主题/视觉属性全部走 `tokens:` / `icons:` / `metrics:` 令牌，不留裸值；**UI 文本禁止使用斜体（italic）**，只用正常字重与字号层次区分信息（高亮规则里的「斜体」开关是终端文本样式数据，不属于 UI 文案斜体）。
 - **图标按角色分档（强制）**：对界面中**原本已存在**的图标按角色分档，禁止用 Unicode/Emoji 字符当图标，尺寸来自 `metrics.icon.size.*` 令牌；**不为表单行、分区标题等原本无图标的位置新增图标**（保持与参考图一致，避免装饰性图标堆叠）。
   - **导航 / 一级图标档 `metrics.icon.size.nav = 24`**：侧边栏导航、独立操作等主图标，放大到 ≥24×24（解决原先 16px 偏小）；禁止把该档缩小到 16。
@@ -107,10 +107,10 @@ tags: [ui, design, tabby, tokens]
 - 链接/按钮有明确 hover、focus-visible 与 disabled 状态；图标按钮带 tooltip/aria label。
 
 ### 3.6 弹窗与浮层
-- **模态对话窗口必须可复用**：所有弹窗/模态框（编辑配置、确认、新建分组、添加命令、选择器、密码/波特率浮层等）统一使用共享 `Dialog` 组件（`settings_widgets.rs`，固定标题栏、内容滚动、底部操作栏、圆角/阴影/遮罩走令牌），**禁止各页面用原生 GPUI `div` 私自拼一套弹窗或新增专属接口**。
+- **模态对话窗口必须可复用**：所有弹窗/模态框（编辑配置、确认、新建分组、添加命令、选择器、密码/波特率浮层等）统一使用共享 `Dialog` 组件（`gpu_app/widgets/dialog.rs`，固定标题栏、内容滚动、底部操作栏、圆角/阴影/遮罩走令牌），**禁止各页面用原生 GPUI `div` 私自拼一套弹窗或新增专属接口**。
 - 编辑配置弹窗居中、固定宽度（约 `760–840px`）、固定标题栏与底部保存/取消栏，中间内容可滚动；左侧基础信息列固定宽，右侧 Tab/字段区自适应。
 - 选择器、SSH 密码、串口波特率保持顶部居中 Tabby 浮层；弹窗/浮层内不写大段说明。
-- 弹窗内下拉框等浮层必须叠加在弹窗之上，不得替换或隐藏弹窗；表单/输入框/下拉/按钮/开关/分段/徽标/面板统一使用 `settings_widgets.rs` 共享基础控件，不在页面内重复定义同类控件。
+- 弹窗内下拉框等浮层必须叠加在弹窗之上，不得替换或隐藏弹窗；表单/输入框/下拉/按钮/开关/分段/徽标/面板统一使用 `gpu_app/widgets/` 共享基础控件，不在页面内重复定义同类控件。
 
 ## 4. 页面与分页
 
@@ -164,7 +164,7 @@ tags: [ui, design, tabby, tokens]
 **改动后强制 Review（每次修改完毕、提交前必做）**：每轮 UI 改动完成后必须逐项审查并把结论写入自测报告，发现即改，不得只在口头声明：
 - **规范性**：是否存在裸色值/裸尺寸、斜体、图标档位误用（<16 图标、导航档 <24、16 档用于导航、24 档用于输入框内嵌、内联命中区 <32）、Emoji 图标、非方案 A 布局、常驻「应用/保存」按钮或「已保存」静态文字、为表单行/标题新增图标等违规实现。
 - **共享控件复用**：所有页面/弹窗/浮层是否都使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`（anchored dropdown）、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot` 等已上提共享组件）等；有无按原生 GPUI 控件私自拼装弹窗/表单、页面专属控件接口或同类控件重复实现。
-- **基础控件提炼**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `settings_widgets.rs`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已完成迁移的旧兼容包装、旧尺寸常量与死代码应删除。
+- **基础控件提炼**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已完成迁移的旧兼容包装、旧尺寸常量与死代码应删除。
 - **证据**：报告需列出已修复项、保留项及理由，以及对应的 grep/测试验证结果；顺带发现的所有权范围外问题记录到报告，不越界修改。
 
 ## 7. Mockup 与评审流程（按需）
@@ -177,3 +177,23 @@ tags: [ui, design, tabby, tokens]
 ## 8. 反例清单
 
 - ❌ 按鼠标位置弹出类似右键菜单的“下拉”；❌ 一页平铺 10+ 控件与多层小节标题；❌ 各处不同控件宽度/行高/字号；❌ 说明文字墙与重复状态；❌ 只有说明没有配置项的占位页/空分组；❌ 不能生效的开关/按钮/输入框；❌ 为了像 Tabby 复制未支持的 Tab 或字段；❌ 只用“窗口没崩”代替控件效果断言。
+
+## 9. 模块结构与文件规模
+
+GUI 代码按职责目录化，**单文件 ≤ 1200 行**（由源码守护测试强制，禁止恢复旧单文件）。
+
+- `apps/gui/src/main.rs`：仅入口 `main()` 与 `#[cfg(test)] mod source_tests;`，不放业务逻辑或大段源码断言。
+- `apps/gui/src/source_tests/`：源码文本断言与守护测试（按主题拆分子模块，每个 ≤1200 行；采用目录聚合读取，适应模块继续拆分）。
+- `apps/gui/src/gpu_app.rs`：模块根、状态结构/`GuiApp` 字段、构造器、`Default`、`run()`。
+- `apps/gui/src/gpu_app/`：
+  - `widgets/`：共享控件层（`layout`/`controls`/`dropdown`/`dialog`/`cards`/`status`；替代旧 `settings_widgets.rs`）；
+  - `controller/`：行为控制器（`input`/`sessions`/`ipc_events`/`profiles`/`picker`/`quick_dialog`/`terminal`/`theme`）；
+  - `chrome/`：渲染支持（`render`）；另有 `topbar`/`bottom`/`main_panel`/`status_bar`/`term_menu`/`picker`/`plugin_actions`/`connection_dialogs`/`about`/`icons`/`profile_icons`/`util`；
+  - `connections/`：配置和连接页/编辑弹窗/分组/选择器/确认（`model`/`page`/`editor*`/`group`/`confirms`/`picker`/`overlays`/`test_support`）；
+  - `settings/`：设置状态、选项、输入同步、Core 持久化、下拉/通用 setter、MCP 与热键动作；
+  - `settings_view/`：设置页渲染（按页面分组 + `mcp`/`mcp_overlay`/`overlay`/`preview`）；
+  - `config_panels/`：日志/高亮/快速命令面板（`core`/`dropdown`/`logging`/`highlights`/`commands`/`dialogs`/`model`）；
+  - `quick_connect/`：快速连接纯逻辑（`model`/`parse`/`yaml`/`ids`/`metadata`/`tests`）；
+  - `connections_ui_tests/`：无头集成测试（`pages/`、`ssh/`、`types/` 目录化）。
+- `apps/gui/src/settings_config/`、`apps/gui/src/config_file_edit/`：设置 YAML 与配置表单纯逻辑目录。
+- 约束：保持模块名与公开 API 不变时可用 `foo/mod.rs` + `pub(super) use` 保持调用路径；拆分不得改变行为/UI/文案；新增功能按职责放入对应目录，不得把代码堆回 `gpu_app.rs`/`main.rs` 或新造大单文件；旧模块文件（`settings_widgets.rs`、`connections.rs`、`connections_ui.rs`、顶层 `settings.rs`/`settings_view.rs`/`config_panels.rs` 等）不得恢复。

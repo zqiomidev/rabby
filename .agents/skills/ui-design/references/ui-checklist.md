@@ -15,7 +15,7 @@
 
 - [ ] **图标按角色分档，不新增图标**：仅调整原本已有图标，走 `metrics.icon.size.*`，统一 `ui_icon_nav`（24）/`ui_icon_inline`（16）/`ui_custom_svg`；Shell/Profile 徽标盒 `badge.height=20`、字形 inline 16、自定义 SVG 24；无 <16 图标，无误用档位（16 不用于导航、24 不用于输入框内嵌）；内联图标命中区 ≥32（扁平整宽状态栏段/快捷命令芯片/快捷命令行以整段/整行命中为准，需在规范中注明）；线性 SVG + 主题色，不用 Unicode/Emoji；未给表单行/分区标题新增图标。
 - [ ] **即时生效、无非必要应用/保存按钮**：单字段设置改动即写回 Core 并热更新，无常驻「应用/保存」按钮与「已保存」静态提示（用短时 Toast）；MCP 页监听与认证也即时防抖校验、无保存按钮；仅联动编辑区块/弹窗保留单个主操作按钮。
-- [ ] **全复用控件，禁止私造接口**：模态对话框/弹窗、表单行、下拉、开关、输入框、按钮、Tab、卡片全部使用 `settings_widgets.rs`/`ui-kit` 共享组件（含 `Dialog`、`PageShell`、`section_card`、`FormRow`、`segmented_control[_with_ids]`、`readonly_field[_with_slot]`、`anchored_select`/`dropdown_panel`、共享 `elevated_panel` 菜单基底等）；无页面私拼原生 GPUI 弹窗、无页面专属控件接口、无同类控件重复实现；菜单面板复用共享菜单基底/组件，不私拼第二套样式。
+- [ ] **全复用控件，禁止私造接口**：模态对话框/弹窗、表单行、下拉、开关、输入框、按钮、Tab、卡片全部使用 `apps/gui/src/gpu_app/widgets/`/`ui-kit` 共享组件（含 `Dialog`、`PageShell`、`section_card`、`FormRow`、`segmented_control[_with_ids]`、`readonly_field[_with_slot]`、`anchored_select`/`dropdown_panel`、共享 `elevated_panel` 菜单基底等）；无页面私拼原生 GPUI 弹窗、无页面专属控件接口、无同类控件重复实现；菜单面板复用共享菜单基底/组件，不私拼第二套样式。
 - [ ] **零硬编码、禁止斜体**：颜色全走语义 token（`tokens` 颜色 / `icons` 图标色），图标/字号/行高/间距/圆角/阴影全走 `metrics` 数值令牌；代码中搜不到裸 `rgb()`/`#hex`/散写 `px()` 尺寸，UI 文本无斜体（italic；高亮规则数据里的 italic 样式开关除外）；新增令牌已同步 `crates/theme`、`docs/07`、`docs/12`。
 - [ ] **居中分组卡片**：内容列水平居中；同语义配置收进 `section_card` 圆角卡片，卡片底色/分隔线/间距走令牌，卡片内边距用 `card.padding_x/y`（`list.card_padding` 仅用于内嵌紧凑容器）；导航选中为柔和 `bg.active` 而非满底 accent。
 - [ ] **侧边栏无「返回工作区」入口，底部无用户/头像/账户卡片**；「关于与帮助」仅作普通导航项；导航 13 项固定顺序（`docs/12` §4）、无内部滚动条。
@@ -36,7 +36,8 @@
 
 - [ ] **有无不规范实现**：裸 `rgb()`/`#hex`/散写 `px()`/`rems()` 尺寸、斜体（italic）、图标档位误用（<16 图标、导航档 <24、16 档用于导航、24 档用于输入框内嵌、内联图标命中区 <32）、Emoji/字符图标、非方案 A（未居中/无分组卡片/满底 accent 选中）、常驻「应用/保存」按钮或「已保存」静态文字、为表单行/标题新增图标。
 - [ ] **有无绕过共享基础控件**：页面/弹窗/浮层是否全部使用 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`/anchored dropdown、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot`）等共享组件；有无原生 GPUI `div` 私自拼装弹窗/表单、页面专属控件接口、复制粘贴同类控件。
-- [ ] **能否提炼基础控件**：本次是否出现新的通用模式；同一形态在 ≥2 处出现必须收敛到 `settings_widgets.rs`（或 `crates/ui-kit`）再复用；已迁移完成的旧兼容包装/旧常量/旧尺寸常量应删除，不留死代码。
+- [ ] **能否提炼基础控件**：本次是否出现新的通用模式；同一形态在 ≥2 处出现必须收敛到 `apps/gui/src/gpu_app/widgets/`（或 `crates/ui-kit`）再复用；已迁移完成的旧兼容包装/旧常量/旧尺寸常量应删除，不留死代码。
+- [ ] **模块结构与文件规模**：新增/修改代码放入对应职责目录（`gpu_app/widgets|controller|chrome|connections|settings|settings_view|config_panels|quick_connect` 等）；单文件 ≤1200 行（`source_tests` 守护测试约束），未恢复旧单文件 `settings_widgets.rs`/`connections_ui.rs` 等，`main.rs` 只保留入口与测试模块声明。
 - [ ] **本次改动是否顺带发现并修复了邻近的不规范/重复实现**（按文件所有权范围内）；超出所有权的记录到报告，不越界修改。
 - [ ] **文档冲突检查**：实现与 `docs/12`/`docs/07`/`docs/06`/`AGENTS.md`/Skill/mockup/locale 是否有冲突或过时描述；按优先级「用户最新拍板 > 任务 prompt/mockup > docs/12 > 架构文档 > AGENTS/Skill/e2e」确认真相源并同步。
 - [ ] Review 结论（已修复项、保留项及理由、grep/测试证据）写入自测报告；发现即改，不得只声明不改。

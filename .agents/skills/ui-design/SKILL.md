@@ -50,7 +50,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 ### 3b. 全复用控件、禁止私造接口（强制）
 
-- 所有控件——尤其是**模态对话窗口/弹窗**（编辑配置、确认、新建分组、添加命令、选择器、密码/波特率浮层等）——必须是共享可复用组件，统一收敛到 `settings_widgets.rs` / `crates/ui-kit` 的共享 `Dialog` 与基础控件集。
+- 所有控件——尤其是**模态对话窗口/弹窗**（编辑配置、确认、新建分组、添加命令、选择器、密码/波特率浮层等）——必须是共享可复用组件，统一收敛到 `apps/gui/src/gpu_app/widgets/` / `crates/ui-kit` 的共享 `Dialog` 与基础控件集。
 - **禁止在页面里按原生 GPUI 控件私自拼装弹窗或表单，禁止新增一套页面专属控件接口，禁止复制粘贴同类控件的不同实现**；需要新形态时先扩展共享组件再调用。
 - 主题相关一切属性（图标、颜色、字号、行高、间距、圆角、阴影）全部走 `tokens:` / `icons:` / `metrics:` 令牌，零硬编码；**UI 文本禁止斜体（italic）**。
 
@@ -87,12 +87,13 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 8. **改动后强制 Review（每次修改完毕必做）**：每轮改动完成后、提交前必须逐项审查并修复：
    - **不规范实现**：是否残留裸色值/裸尺寸、斜体、图标档位误用（<16 图标、导航档 <24、16 档用于导航或 24 档用于输入框内嵌、命中区 <32）、非方案 A 布局、常驻「应用/保存」按钮、按原生 GPUI 私自拼装的弹窗/表单、页面专属控件接口或同类控件重复实现；
    - **绕过共享基础控件**：所有页面/弹窗/浮层是否都使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`（anchored dropdown）、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot`）等，有无页面私自拼装；
-   - **可提炼基础控件**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `settings_widgets.rs`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已完成迁移的旧兼容包装/旧常量应删除；
+   - **可提炼基础控件**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `apps/gui/src/gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已完成迁移的旧兼容包装/旧常量应删除；
    - Review 结论（已修复项、保留项及理由、grep/测试证据）必须写入自测报告，发现即改，不得只在口头声明。
 9. **验证与报告**：运行 `cargo test -p dotterm-gui --lib`（默认 feature，覆盖 `gpu_app` 模块单测/结构测试）、`cargo test -p dotterm-gui --no-default-features`（仅非 GPU 逻辑/源码测试；注意共享 target 覆盖 exe 桩问题）、必要时 `cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1` 与相关真机 GUI e2e（持独占锁）；并行槽位建议用 `scripts/dev/cargo-parallel.sh`；报告中贴出真实结果、Review 结论与控件核验表。任务结束后按 `self-improvement` Skill 更新 `docs/13-optimization-ledger.md`。
 
 ## 本项目的既定清理决策
 
+- **UI 模块结构与文件规模**：GUI 代码按职责目录化（`gpu_app/widgets/`、`controller/`、`chrome/`、`connections/`、`settings/`、`settings_view/`、`config_panels/`、`quick_connect/`、`connections_ui_tests/`，以及 `settings_config/`、`config_file_edit/`、`source_tests/`）；单文件 ≤1200 行由源码守护测试约束；`main.rs` 只保留入口与测试模块声明；禁止恢复旧单文件 `settings_widgets.rs`/`connections_ui.rs` 等（详见 `docs/12-ui-design.md` §9）。
 - 导航保留：常规、外观、配置和连接、终端、配置同步、快捷键、MCP、插件、配置文件、会话日志、高亮、快速命令、关于与帮助（详见 `docs/12-ui-design.md` §4）。
 - 删除占位页：`保险库（Vault）`、`Shell`、`SSH`（仅说明/跳转，无真实配置项）；同步清理导航、locale、测试与 e2e。
 - 侧边栏不显示「返回工作区」入口，底部不显示用户/账户/头像卡片。
