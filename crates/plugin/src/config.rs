@@ -679,7 +679,7 @@ kind: global
 app:
   theme: graphite-dark # keep theme comment
 workspace:
-  sidebar_width: 240
+  bottom_bar_height: 152
 # plugins section comment
 plugins:
   # entries intro comment

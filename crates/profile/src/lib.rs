@@ -25,9 +25,9 @@ pub use model::{
     KnownHostsConfig, KnownHostsPolicy, LineEnding, BackspaceMode, InputProcessingConfig,
     LoginScriptConfig, NewlineMode, StreamInputMode, StreamOutputMode,
     KEYMAP_ACTIONS,
-    LogLevel, McpConfig, McpHostPattern, McpHttpAccessConfig, McpHttpAuthConfig, McpHttpConfig,
-    McpHttpLimitsConfig, McpPermissionDefault, McpPermissions,
-    McpServerConfig, McpServerEnvelope, McpServerPermissions, McpServerRef, McpServerSettings,
+    LogLevel, McpHostPattern, McpHttpAccessConfig, McpHttpAuthConfig, McpHttpConfig,
+    McpHttpLimitsConfig, McpPermissionDefault,
+    McpServerEnvelope, McpServerPermissions, McpServerSettings,
     McpServerToolPermissions, McpSessionAccessConfig, McpTransport, MouseReporting, PortForwardConfig, Profile,
     ProfileGroupConfig, ProfileKind, TerminalIdentification,
     GlobalPluginEntry, GlobalPluginsConfig, GlobalWasmConfig, PluginsEnvelope,
@@ -36,7 +36,7 @@ pub use model::{
     DEFAULT_WASM_MAX_FUEL, MIN_WASM_MAX_FUEL, MAX_WASM_MAX_FUEL,
     QuickCommand, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
-    SshForwardsConfig, StatusBarConfig, TerminalConfig, ToolPermissions, WorkspaceConfig,
+    SshForwardsConfig, TerminalConfig, WorkspaceConfig,
     DEFAULT_MCP_HTTP_ALLOW, DEFAULT_MCP_HTTP_BIND, DEFAULT_MCP_HTTP_MAX_BODY_BYTES,
     DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS, DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE,
     DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS, MAX_MCP_HTTP_MAX_BODY_BYTES,
@@ -136,7 +136,8 @@ connection:
   username: deploy
   auth:
     method: agent
-    private_key: ~/.ssh/id_ed25519
+    private_keys:
+      - ~/.ssh/id_ed25519
 terminal:
   cwd: ~/projects/app
   env:
@@ -286,7 +287,8 @@ connection:
   username: deploy
   auth:
     method: agent
-    private_key: ~/.ssh/id_ed25519
+    private_keys:
+      - ~/.ssh/id_ed25519
 terminal:
   cwd: ~/projects/app
   scrollback_lines: 10000
@@ -399,18 +401,16 @@ quick_commands:
     }
 
     #[test]
-    fn ssh_auth_method_accepts_canonical_and_legacy_yaml_names() {
+    fn ssh_auth_method_accepts_only_canonical_yaml_names() {
         for (raw, expected) in [
             ("auto", AuthMethod::Auto),
             ("agent", AuthMethod::Agent),
             ("private_key", AuthMethod::PrivateKey),
-            ("privatekey", AuthMethod::PrivateKey),
             ("password", AuthMethod::Password),
             ("keyboard-interactive", AuthMethod::KeyboardInteractive),
-            ("keyboardinteractive", AuthMethod::KeyboardInteractive),
         ] {
             let extra = match expected {
-                AuthMethod::PrivateKey => "    private_key: ~/.ssh/id_ed25519\n",
+                AuthMethod::PrivateKey => "    private_keys:\n      - ~/.ssh/id_ed25519\n",
                 AuthMethod::Password => "    password_secret: secret://ssh/dev/password\n",
                 _ => "",
             };
@@ -423,7 +423,6 @@ quick_commands:
             match profile.connection.unwrap() {
                 ConnectionConfig::Ssh { auth: Some(auth), .. } => {
                     assert_eq!(auth.method, expected, "method {raw}");
-                    // Serialization always emits the canonical docs/03 name.
                     let json = serde_json::to_value(auth.method).unwrap();
                     let canonical = match expected {
                         AuthMethod::Auto => "auto",
@@ -436,6 +435,20 @@ quick_commands:
                 }
                 other => panic!("expected ssh connection, got {other:?}"),
             }
+        }
+        // Legacy aliases and single-value private_key are rejected.
+        for legacy in [
+            "method: privatekey\n    private_keys:\n      - ~/.ssh/id_ed25519",
+            "method: keyboardinteractive",
+            "method: keyboard_interactive",
+            "method: private-key\n    private_keys:\n      - ~/.ssh/id_ed25519",
+            "method: private_key\n    private_key: ~/.ssh/id_ed25519",
+        ] {
+            let text = format!(
+                "schema_version: 1\nid: ssh-auth-legacy\nkind: terminal\nconnection:\n  type: ssh\n  host: example.com\n  auth:\n    {legacy}\n"
+            );
+            let report = validate_text(&text, Format::Yaml, "ssh-auth-legacy.yaml", &ctx());
+            assert!(report.has_errors(), "legacy auth accepted: {legacy}");
         }
     }
 
@@ -450,7 +463,8 @@ connection:
   host: example.com
   auth:
     method: private_key
-    private_key: ~/.ssh/id_ed25519
+    private_keys:
+      - ~/.ssh/id_ed25519
 "#;
         let report = validate_text(yaml, Format::Yaml, "ssh-yaml.yaml", &ctx());
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
@@ -458,17 +472,7 @@ connection:
         match p.connection.unwrap() {
             ConnectionConfig::Ssh { auth: Some(auth), .. } => {
                 assert_eq!(auth.method, AuthMethod::PrivateKey);
-            }
-            other => panic!("unexpected connection: {other:?}"),
-        }
-
-        // Legacy alias also parses in YAML.
-        let legacy = yaml.replace("method: private_key", "method: privatekey");
-        let report = validate_text(&legacy, Format::Yaml, "ssh-yaml.yaml", &ctx());
-        assert!(!report.has_errors(), "{:?}", report.diagnostics);
-        match report.profile.unwrap().connection.unwrap() {
-            ConnectionConfig::Ssh { auth: Some(auth), .. } => {
-                assert_eq!(auth.method, AuthMethod::PrivateKey)
+                assert_eq!(auth.private_keys, vec!["~/.ssh/id_ed25519"]);
             }
             other => panic!("unexpected connection: {other:?}"),
         }
@@ -510,7 +514,8 @@ connection:
   username: deploy
   auth:
     method: private_key
-    private_key: ~/.ssh/id_ed25519
+    private_keys:
+      - ~/.ssh/id_ed25519
     passphrase_secret: secret://ssh/dev-server/passphrase
   known_hosts:
     policy: ask
@@ -574,9 +579,9 @@ connection:
             other => panic!("unexpected connection: {other:?}"),
         }
 
-        // Legacy Profiles without the new fields keep parsing.
-        let legacy = "schema_version: 1\nid: ssh-legacy\nkind: terminal\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n  auth:\n    method: privatekey\n    private_key: ~/.ssh/id_ed25519\n  known_hosts:\n    policy: strict\n";
-        let report = validate_text(legacy, Format::Yaml, "ssh-legacy.yaml", &ctx());
+        // Profiles without the optional fields keep parsing.
+        let minimal = "schema_version: 1\nid: ssh-minimal\nkind: terminal\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n  auth:\n    method: private_key\n    private_keys:\n      - ~/.ssh/id_ed25519\n  known_hosts:\n    policy: strict\n";
+        let report = validate_text(minimal, Format::Yaml, "ssh-minimal.yaml", &ctx());
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         match report.profile.unwrap().connection.unwrap() {
             ConnectionConfig::Ssh { jump_hosts, keepalive, forwards, .. } => {
@@ -783,10 +788,10 @@ mcp_server:
             .iter()
             .any(|d| (d.code == "profile.schema.unknown_field" || d.code == "profile.schema.invalid_value") && d.pointer.starts_with("/mcp_server")));
 
-        // Old McpConfig fields remain accepted (compat).
+        // Legacy `kind: mcp` / `mcp.servers` are rejected.
         let legacy = "schema_version: 1\nid: legacy-mcp\nkind: mcp\nmcp:\n  enabled: true\n  servers: []\n";
         let report = validate_text(legacy, Format::Yaml, "legacy.yaml", &ctx());
-        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        assert!(report.has_errors());
     }
 
     #[test]
@@ -1182,12 +1187,6 @@ quick_commands:
     command: tail -f base.log
   - id: status
     command: status-base
-mcp:
-  enabled: true
-  servers:
-    - id: docs
-      transport: stdio
-      command: docs-base
 "#;
         let mid_file = "mid.yaml";
         let mid = r#"
@@ -1203,14 +1202,6 @@ quick_commands:
     command: tail -f mid.log
   - id: deploy
     command: ./deploy.sh
-mcp:
-  servers:
-    - id: docs
-      transport: stdio
-      command: docs-mid
-    - id: extra
-      transport: stdio
-      command: extra-mid
 "#;
         let child_file = "child.yaml";
         let child = r#"
@@ -1268,18 +1259,6 @@ quick_commands:
         assert_eq!(
             resolved.sources.get("/quick_commands/2/id").map(String::as_str),
             Some(mid_file)
-        );
-        assert_eq!(
-            resolved.sources.get("/mcp/servers/0/command").map(String::as_str),
-            Some(mid_file)
-        );
-        assert_eq!(
-            resolved.sources.get("/mcp/servers/1/command").map(String::as_str),
-            Some(mid_file)
-        );
-        assert_eq!(
-            resolved.sources.get("/mcp/enabled").map(String::as_str),
-            Some(base_file)
         );
     }
 
@@ -1387,7 +1366,7 @@ mcp_server:
     }
 
     #[test]
-    fn mcp_profile_passes_and_roundtrips_like_yaml() {
+    fn mcp_profile_is_rejected() {
         let yaml = r#"schema_version: 1
 id: mcp-work
 kind: mcp
@@ -1399,29 +1378,9 @@ mcp:
       transport: stdio
       command: npx
       args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
-      enabled: true
-      startup_timeout_seconds: 20
-      permissions:
-        tools:
-          allow: [read_file]
-          deny: []
-          ask: [write_file]
 "#;
         let report = validate_text(yaml, Format::Yaml, "mcp-work.yaml", &ctx());
-        assert!(!report.has_errors(), "{:?}", report.diagnostics);
-        let p = report.profile.unwrap();
-        let mcp = p.mcp.expect("mcp section");
-        assert!(mcp.enabled);
-        assert_eq!(mcp.servers.len(), 1);
-        match &mcp.servers[0] {
-            McpServerRef::Server(McpServerConfig::Stdio { id, permissions, .. }) => {
-                assert_eq!(id, "filesystem");
-                let perms = permissions.as_ref().unwrap();
-                assert_eq!(perms.tools.allow, vec!["read_file"]);
-                assert_eq!(perms.tools.ask, vec!["write_file"]);
-            }
-            other => panic!("unexpected server: {other:?}"),
-        }
+        assert!(report.has_errors());
     }
 
     #[test]
@@ -1517,9 +1476,9 @@ keymap:
       keys: Ctrl+Shift+P
     - action: made.up_action
       keys: Ctrl+K
-    - action: profile.save
+    - action: profile.new
       keys: Ctrl+Shift+P
-    - action: profile.edit
+    - action: view.toggle_sidebar
       keys: Ctrl+
     - action: surface.close
       keys: Ctrl+Alt+Ctrl+W

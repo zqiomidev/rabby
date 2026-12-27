@@ -689,45 +689,6 @@ fn semantic_checks(
         }
     }
 
-    // MCP: unique server ids, deny takes precedence over allow.
-    if let Some(mcp) = &p.mcp {
-        let mut ids = HashSet::new();
-        for (i, server) in mcp.servers.iter().enumerate() {
-            match server {
-                crate::model::McpServerRef::Id(id) => {
-                    ids.insert(id.clone());
-                }
-                crate::model::McpServerRef::Server(s) => {
-                    if !ids.insert(s.id().to_string()) {
-                        push(
-                            "profile.semantic.duplicate_mcp_server",
-                            format!("duplicate MCP server id '{}'", s.id()),
-                            &format!("/mcp/servers/{i}/id"),
-                            out,
-                        );
-                    }
-                    let perms = match s {
-                        crate::model::McpServerConfig::Stdio { permissions, .. }
-                        | crate::model::McpServerConfig::StreamableHttp { permissions, .. } => {
-                            permissions.as_ref().map(|x| &x.tools)
-                        }
-                    };
-                    if let Some(tools) = perms {
-                        let deny: HashSet<&str> = tools.deny.iter().map(String::as_str).collect();
-                        let conflict = tools.allow.iter().any(|t| deny.contains(t.as_str()));
-                        if conflict {
-                            push(
-                                "profile.semantic.mcp_permission_conflict",
-                                format!("MCP server '{}' allows a tool listed in deny", s.id()),
-                                &format!("/mcp/servers/{i}/permissions/tools"),
-                                out,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 fn validate_plugins(
@@ -1262,12 +1223,11 @@ fn validate_connection(
                         out,
                     ),
                     AuthMethod::PrivateKey
-                        if auth.private_key.is_none()
-                            && auth.private_keys.iter().all(|p| p.trim().is_empty()) =>
+                        if auth.private_keys.iter().all(|p| p.trim().is_empty()) =>
                     {
                         push(
                             "profile.semantic.private_key_required",
-                            "private_key auth requires private_key or private_keys path".into(),
+                            "private_key auth requires a private_keys path".into(),
                             "/connection/auth",
                             out,
                         )

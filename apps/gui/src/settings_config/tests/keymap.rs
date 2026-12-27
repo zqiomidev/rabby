@@ -169,5 +169,16 @@ use serde_yaml::Value;
         assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "terminal.copy"));
         assert!(!HOTKEY_ACTIONS.iter().any(|s| s.action == "editor.format"));
         assert!(!dotterm_profile::KEYMAP_ACTIONS.contains(&"editor.format"));
+        for removed in [
+            "profile.new",
+            "profile.edit",
+            "profile.save",
+            "profile.save_connect",
+            "profile.validate",
+            "view.toggle_sidebar",
+        ] {
+            assert!(!HOTKEY_ACTIONS.iter().any(|s| s.action == removed));
+            assert!(!dotterm_profile::KEYMAP_ACTIONS.contains(&removed));
+        }
     }
 

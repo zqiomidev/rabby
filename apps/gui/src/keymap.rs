@@ -579,8 +579,7 @@ mod tests {
             assert_eq!(Shortcut::from_action(action), Some(shortcut), "roundtrip {action}");
         }
         assert_eq!(Shortcut::from_action("made.up"), None);
-        // Editor/sidebar actions stay accepted by the Profile schema but are
-        // no longer bound by the GUI.
+        // Removed actions are rejected by both the GUI and Profile schema.
         for removed in [
             "profile.new",
             "profile.edit",
@@ -591,6 +590,10 @@ mod tests {
             "view.toggle_sidebar",
         ] {
             assert_eq!(Shortcut::from_action(removed), None, "removed action {removed}");
+            assert!(
+                !dotterm_profile::KEYMAP_ACTIONS.contains(&removed),
+                "removed action {removed} still in schema"
+            );
         }
 
         let bindings = vec![

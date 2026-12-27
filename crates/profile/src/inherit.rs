@@ -3,7 +3,7 @@
 //! Rules (docs/03 §13, docs/04 §5):
 //! - Scalars: later wins.
 //! - Maps: recursive deep merge.
-//! - Lists: replaced wholesale, except `quick_commands` and `mcp.servers` which merge by `id`.
+//! - Lists: replaced wholesale, except `quick_commands` which merges by `id`.
 //! - `connection` is a discriminated union and must be replaced as a whole.
 //! - Cycles error out; chain depth is capped at 16.
 
@@ -96,8 +96,8 @@ pub fn resolve(
         chain_values.push((node.value.clone(), node.file.clone()));
     }
     // Recompute field origins against the final merged document so by-id
-    // merged arrays (`quick_commands`, `mcp.servers`) and multi-level
-    // inheritance map every resulting pointer to the file that actually won.
+    // merged arrays (`quick_commands`) and multi-level inheritance map every
+    // resulting pointer to the file that actually won.
     let mut sources = BTreeMap::new();
     let refs: Vec<(&Value, &str)> = chain_values
         .iter()
@@ -157,36 +157,6 @@ pub fn merge_into(
                     "quick_commands" => {
                         if let (Some(b), Some(o)) = (base_map.get_mut(key), Some(value)) {
                             merge_by_id(b, o, &child_ptr, source_file, sources);
-                            continue;
-                        }
-                    }
-                    "mcp" => {
-                        if let (Some(Value::Object(b)), Some(o)) =
-                            (base_map.get_mut(key), value.as_object())
-                        {
-                            if let Some(servers) = o.get("servers") {
-                                let servers_ptr = format!("{child_ptr}/servers");
-                                match b.get_mut("servers") {
-                                    Some(b_servers) => merge_by_id(
-                                        b_servers,
-                                        servers,
-                                        &servers_ptr,
-                                        source_file,
-                                        sources,
-                                    ),
-                                    None => {
-                                        stamp_sources(servers, &servers_ptr, source_file, sources);
-                                        b.insert("servers".into(), servers.clone());
-                                    }
-                                }
-                            }
-                            for (k, v) in o {
-                                if k != "servers" {
-                                    let ptr = format!("{child_ptr}/{k}");
-                                    stamp_sources(v, &ptr, source_file, sources);
-                                    b.insert(k.clone(), v.clone());
-                                }
-                            }
                             continue;
                         }
                     }
@@ -273,8 +243,8 @@ fn merge_by_id(
 /// document produced by a chain of Profile values (outermost base first).
 ///
 /// Follows the merge rules exactly: objects deep-merge, `connection` is
-/// replaced as a whole, lists are replaced except `quick_commands` and
-/// `mcp.servers` which merge by `id`. Every container and leaf pointer is
+/// replaced as a whole, lists are replaced except `quick_commands` which
+/// merges by `id`. Every container and leaf pointer is
 /// recorded so diagnostics can be attributed to the defining file.
 pub fn compute_sources(
     chain: &[(&Value, &str)],
@@ -324,7 +294,7 @@ pub fn compute_sources(
             if key == "connection" {
                 let (lv, lf) = child_values[child_values.len() - 1];
                 stamp_sources(lv, &child_ptr, lf, out);
-            } else if key == "quick_commands" || (key == "servers" && pointer == "/mcp") {
+            } else if key == "quick_commands" {
                 compute_merge_by_id_sources(&child_values, &child_ptr, out);
             } else {
                 compute_sources(&child_values, &child_ptr, out);
@@ -451,7 +421,7 @@ pub fn apply_profile_defaults(
     let Some(profile_obj) = value.as_object() else {
         return false;
     };
-    if kind == "global" || kind == "theme" || kind == "mcp" {
+    if kind == "global" || kind == "theme" {
         return false;
     }
     let mut base = Value::Object(Map::new());

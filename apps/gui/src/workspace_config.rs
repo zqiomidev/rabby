@@ -1,5 +1,5 @@
 //! Pure parsing and conservative patching of the `global` Profile's GUI
-//! settings (`app.*`, `workspace.*`, `status_bar.fields`).
+//! settings (`app.*`, `workspace.*`).
 //!
 //! Patching edits only the affected lines so comments and unrelated sections
 //! survive round-trips. Nothing here performs IO or touches GPUI, so it is
@@ -45,7 +45,6 @@ pub struct GuiSettings {
     pub font_weight: u32,
     /// Bold terminal text weight (100–900, default 700).
     pub font_weight_bold: u32,
-    pub status_bar_fields: Vec<String>,
     /// Highlight rules from `logging.highlights` (default group, docs/08 §5).
     /// Parsed once per global document load; invalid entries are skipped here
     /// and reported by Core Profile diagnostics.
@@ -114,7 +113,6 @@ impl Default for GuiSettings {
             ligatures: true,
             font_weight: 400,
             font_weight_bold: 700,
-            status_bar_fields: Vec::new(),
             highlights: default_highlight_rules(),
             highlights_enabled: true,
             highlight_groups: std::collections::BTreeMap::new(),
@@ -280,17 +278,6 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         }
     }
 
-    if let Some(fields) = value
-        .get("status_bar")
-        .and_then(|s| s.get("fields"))
-        .and_then(Value::as_sequence)
-    {
-        settings.status_bar_fields = fields
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-    }
     if let Some(logging) = value.get("logging") {
         settings.highlights = match logging.get("highlights") {
             Some(_) => parse_highlights_value(logging.get("highlights")),
@@ -807,10 +794,6 @@ app:
 workspace:
   restore_layout: true
   bottom_bar_height: 96
-status_bar:
-  fields:
-    - profile
-    - shell
 keymap:
   preset: default
   bindings:
@@ -837,7 +820,6 @@ keymap:
         assert_eq!(s.layout.bottom_bar_height, 96);
         assert!(!s.layout.bottom_bar_hidden);
         assert!(s.restore_layout);
-        assert_eq!(s.status_bar_fields, vec!["profile", "shell"]);
         assert_eq!(
             s.keymap_bindings,
             vec![
@@ -1022,9 +1004,9 @@ workspace:
   bottom_bar_height: 96 # keep height comment
   restore_layout: true # keep layout comment
 
-# status_bar section comment must stay right above status_bar
-status_bar:
-  fields: [profile]
+# keymap section comment must stay right above keymap
+keymap:
+  preset: default
 
 # logging comment
 logging:
@@ -1043,7 +1025,7 @@ logging:
             "# keep trailing theme comment",
             "# keep height comment",
             "# keep layout comment",
-            "# status_bar section comment must stay right above status_bar",
+            "# keymap section comment must stay right above keymap",
             "# logging comment",
         ] {
             assert!(patched.contains(comment), "missing comment {comment}:\n{patched}");
@@ -1051,14 +1033,14 @@ logging:
         // Inline comments stay on the patched keys.
         assert!(patched.contains("  bottom_bar_height: 140 # keep height comment"), "{patched}");
         // Inserted keys stay inside `workspace:` before the blank line/comment
-        // that precedes `status_bar:` (not after the section comment).
-        let status_comment_idx = patched.find("# status_bar section comment").unwrap();
+        // that precedes `keymap:` (not after the section comment).
+        let keymap_comment_idx = patched.find("# keymap section comment").unwrap();
         let default_profile_idx = patched.find("default_profile: local-default").unwrap();
         let open_profiles_idx = patched.find("open_profiles: [\"local-default\"]").unwrap();
-        let status_bar_idx = patched.find("status_bar:").unwrap();
-        assert!(default_profile_idx < status_comment_idx, "{patched}");
-        assert!(open_profiles_idx < status_comment_idx, "{patched}");
-        assert!(status_comment_idx < status_bar_idx, "{patched}");
+        let keymap_idx = patched.find("keymap:").unwrap();
+        assert!(default_profile_idx < keymap_comment_idx, "{patched}");
+        assert!(open_profiles_idx < keymap_comment_idx, "{patched}");
+        assert!(keymap_comment_idx < keymap_idx, "{patched}");
         // Output is still valid YAML and parses back to the requested layout.
         let parsed = parse_global_settings(&patched);
         assert_eq!(parsed.layout.bottom_bar_height, 140);

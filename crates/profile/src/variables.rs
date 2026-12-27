@@ -121,33 +121,5 @@ pub fn expand_profile(profile: &mut crate::model::Profile, env: &EnvLookup) -> R
             _ => {}
         }
     }
-    if let Some(mcp) = profile.mcp.as_mut() {
-        for server in &mut mcp.servers {
-            match server {
-                crate::model::McpServerRef::Server(crate::model::McpServerConfig::Stdio {
-                    args, cwd, env: vars, ..
-                }) => {
-                    for a in args {
-                        *a = expand_variables(a, env)?;
-                    }
-                    if let Some(c) = cwd {
-                        *c = expand_variables(c, env)?;
-                    }
-                    for v in vars.values_mut() {
-                        *v = expand_variables(v, env)?;
-                    }
-                }
-                crate::model::McpServerRef::Server(crate::model::McpServerConfig::StreamableHttp {
-                    url, headers, ..
-                }) => {
-                    *url = expand_variables(url, env)?;
-                    for v in headers.values_mut() {
-                        *v = expand_variables(v, env)?;
-                    }
-                }
-                crate::model::McpServerRef::Id(_) => {}
-            }
-        }
-    }
     Ok(())
 }

@@ -16,7 +16,6 @@ pub enum ProfileKind {
     Global,
     Terminal,
     Theme,
-    Mcp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -43,13 +42,10 @@ pub struct ShellConfig {
     pub args: Vec<String>,
 }
 
-/// SSH authentication method.
+/// SSH authentication method (docs/03 §6.3).
 ///
-/// Canonical serialized names follow docs/03 §6.3: `agent`, `private_key`,
-/// `password`, `keyboard-interactive`. Legacy `rename_all = "lowercase"` names
-/// (`privatekey`, `keyboardinteractive`) remain accepted as deserialization
-/// aliases so existing fixtures keep working; serialization always emits the
-/// canonical form.
+/// Serialized names: `auto`, `agent`, `private_key`, `password`,
+/// `keyboard-interactive`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum AuthMethod {
     /// Automatic method selection (Tabby `Auto`; adapter currently uses agent).
@@ -57,58 +53,26 @@ pub enum AuthMethod {
     Auto,
     #[serde(rename = "agent")]
     Agent,
-    #[serde(rename = "private_key", alias = "privatekey", alias = "private-key")]
+    #[serde(rename = "private_key")]
     PrivateKey,
     #[serde(rename = "password")]
     Password,
-    #[serde(
-        rename = "keyboard-interactive",
-        alias = "keyboardinteractive",
-        alias = "keyboard_interactive"
-    )]
-    KeyboardInteractive,
-}
-
-/// Schema-only mirror of [`AuthMethod`] that also lists the legacy lowercase
-/// aliases accepted by serde, so L2 JSON Schema validation keeps accepting
-/// existing fixtures that use `privatekey` / `keyboardinteractive`.
-#[derive(JsonSchema)]
-#[allow(dead_code)]
-#[serde(rename_all = "lowercase")]
-enum AuthMethodSchema {
-    Auto,
-    Agent,
-    #[serde(rename = "private_key")]
-    PrivateKey,
-    #[serde(rename = "privatekey")]
-    PrivateKeyLegacy,
-    Password,
     #[serde(rename = "keyboard-interactive")]
     KeyboardInteractive,
-    #[serde(rename = "keyboardinteractive")]
-    KeyboardInteractiveLegacy,
-    #[serde(rename = "keyboard_interactive")]
-    KeyboardInteractiveUnderscore,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SshAuthConfig {
-    #[schemars(with = "AuthMethodSchema")]
     pub method: AuthMethod,
-    #[serde(default)]
-    pub private_key: Option<String>,
-    /// Additional private key paths (Tabby-style ordered key list). The legacy
-    /// single `private_key` remains supported; `private_key` is tried before
-    /// `private_keys` entries.
+    /// Ordered private key paths (Tabby-style).
     #[serde(default)]
     pub private_keys: Vec<String>,
     #[serde(default)]
     pub password_secret: Option<String>,
-    /// Passphrase for an encrypted `private_key`, referenced as
+    /// Passphrase for an encrypted private key, referenced as
     /// `secret://<namespace>/<id>/<field>`; the plaintext passphrase is never
-    /// stored in a Profile (docs/03 §6.3). `password_secret` is still accepted
-    /// for private-key auth as the legacy generic field.
+    /// stored in a Profile (docs/03 §6.3).
     #[serde(default)]
     pub passphrase_secret: Option<String>,
 }
@@ -688,86 +652,11 @@ pub struct RuntimeConfig {
     pub logging: Option<RuntimeLoggingConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum McpServerRef {
-    Id(String),
-    Server(McpServerConfig),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum McpTransport {
     Stdio,
     StreamableHttp,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ToolPermissions {
-    #[serde(default)]
-    pub allow: Vec<String>,
-    #[serde(default)]
-    pub deny: Vec<String>,
-    #[serde(default)]
-    pub ask: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct McpPermissions {
-    #[serde(default)]
-    pub tools: ToolPermissions,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "transport", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum McpServerConfig {
-    Stdio {
-        id: String,
-        command: String,
-        #[serde(default)]
-        args: Vec<String>,
-        #[serde(default)]
-        cwd: Option<String>,
-        #[serde(default)]
-        env: BTreeMap<String, String>,
-        #[serde(default)]
-        enabled: bool,
-        #[serde(default)]
-        startup_timeout_seconds: Option<u32>,
-        #[serde(default)]
-        permissions: Option<McpPermissions>,
-    },
-    StreamableHttp {
-        id: String,
-        url: String,
-        #[serde(default)]
-        headers: BTreeMap<String, String>,
-        #[serde(default)]
-        enabled: bool,
-        #[serde(default)]
-        startup_timeout_seconds: Option<u32>,
-        #[serde(default)]
-        permissions: Option<McpPermissions>,
-    },
-}
-
-impl McpServerConfig {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Stdio { id, .. } | Self::StreamableHttp { id, .. } => id,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct McpConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub servers: Vec<McpServerRef>,
 }
 
 /// Default `mcp_server.permissions.default` policy (docs/06 §6.1): all read /
@@ -1397,9 +1286,8 @@ pub fn parse_plugins_strict(
 /// Schema-only / value helper envelope for the `mcp_server` section.
 ///
 /// `mcp_server` is a `kind: global` section that is intentionally kept out of
-/// the [`Profile`] struct fields (the legacy `kind: mcp` crate constructs
-/// `Profile` literals) while remaining part of the model, JSON Schema and
-/// validation through this envelope and [`mcp_server_from_value`].
+/// the [`Profile`] struct fields while remaining part of the model, JSON
+/// Schema and validation through this envelope and [`mcp_server_from_value`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct McpServerEnvelope {
     #[serde(default)]
@@ -1494,11 +1382,6 @@ pub struct WorkspaceConfig {
     #[serde(default)]
     pub restore_layout: bool,
     #[serde(default)]
-    pub sidebar_width: Option<u32>,
-    /// Whether the sidebar starts collapsed/hidden (default true).
-    #[serde(default = "default_sidebar_collapsed")]
-    pub sidebar_collapsed: bool,
-    #[serde(default)]
     pub bottom_bar_height: Option<u32>,
     #[serde(default)]
     pub bottom_bar_hidden: bool,
@@ -1508,17 +1391,6 @@ pub struct WorkspaceConfig {
     /// Profile ids of GUI sessions to restore/reconnect on startup.
     #[serde(default)]
     pub open_profiles: Vec<String>,
-}
-
-fn default_sidebar_collapsed() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StatusBarConfig {
-    #[serde(default)]
-    pub fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1547,11 +1419,6 @@ pub struct KeymapConfig {
 pub const KEYMAP_ACTIONS: &[&str] = &[
     "profile.open",
     "session.new_local",
-    "profile.new",
-    "profile.edit",
-    "profile.save",
-    "profile.save_connect",
-    "profile.validate",
     "surface.close",
     "surface.switch_1",
     "surface.switch_2",
@@ -1569,7 +1436,6 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
     "terminal.search",
     "terminal.copy",
     "terminal.paste",
-    "view.toggle_sidebar",
     "theme.toggle",
     "session.retry",
     "ui.cancel",
@@ -1719,8 +1585,6 @@ pub struct Profile {
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
     #[serde(default)]
-    pub status_bar: Option<StatusBarConfig>,
-    #[serde(default)]
     pub keymap: Option<KeymapConfig>,
     #[serde(default)]
     pub logging: Option<GlobalLoggingConfig>,
@@ -1736,8 +1600,6 @@ pub struct Profile {
     pub appearance: Option<AppearanceConfig>,
     #[serde(default)]
     pub quick_commands: Vec<QuickCommand>,
-    #[serde(default)]
-    pub mcp: Option<McpConfig>,
     #[serde(default)]
     pub runtime: Option<RuntimeConfig>,
     #[serde(default)]
@@ -1797,8 +1659,6 @@ struct ProfileDe {
     #[serde(default)]
     workspace: Option<WorkspaceConfig>,
     #[serde(default)]
-    status_bar: Option<StatusBarConfig>,
-    #[serde(default)]
     keymap: Option<KeymapConfig>,
     #[serde(default)]
     logging: Option<GlobalLoggingConfig>,
@@ -1816,8 +1676,6 @@ struct ProfileDe {
     appearance: Option<AppearanceConfig>,
     #[serde(default)]
     quick_commands: Vec<QuickCommand>,
-    #[serde(default)]
-    mcp: Option<McpConfig>,
     #[serde(default)]
     runtime: Option<RuntimeConfig>,
     #[serde(default)]
@@ -1861,7 +1719,6 @@ impl<'de> Deserialize<'de> for Profile {
             metadata: de.metadata,
             app: de.app,
             workspace: de.workspace,
-            status_bar: de.status_bar,
             keymap: de.keymap,
             logging: de.logging,
             profiles: de.profiles,
@@ -1869,7 +1726,6 @@ impl<'de> Deserialize<'de> for Profile {
             terminal: de.terminal,
             appearance: de.appearance,
             quick_commands: de.quick_commands,
-            mcp: de.mcp,
             runtime: de.runtime,
             secrets: de.secrets,
             tokens: de.tokens,
@@ -1953,19 +1809,17 @@ mod tests {
     }
 
     #[test]
-    fn auth_method_accepts_canonical_and_legacy_names() {
+    fn auth_method_accepts_only_canonical_names() {
         // Canonical names from docs/03 §6.3.
         assert_eq!(parse_method("auto"), AuthMethod::Auto);
         assert_eq!(parse_method("agent"), AuthMethod::Agent);
         assert_eq!(parse_method("private_key"), AuthMethod::PrivateKey);
         assert_eq!(parse_method("password"), AuthMethod::Password);
         assert_eq!(parse_method("keyboard-interactive"), AuthMethod::KeyboardInteractive);
-        // Legacy `rename_all = "lowercase"` aliases stay accepted.
-        assert_eq!(parse_method("privatekey"), AuthMethod::PrivateKey);
-        assert_eq!(parse_method("keyboardinteractive"), AuthMethod::KeyboardInteractive);
-        assert_eq!(parse_method("keyboard_interactive"), AuthMethod::KeyboardInteractive);
-        assert_eq!(parse_method("private-key"), AuthMethod::PrivateKey);
-        assert!(serde_json::from_value::<AuthMethod>(serde_json::Value::String("nope".into())).is_err());
+        // Legacy aliases are rejected.
+        for legacy in ["privatekey", "keyboardinteractive", "keyboard_interactive", "private-key", "nope"] {
+            assert!(serde_json::from_value::<AuthMethod>(serde_json::Value::String(legacy.into())).is_err());
+        }
     }
 
     #[test]
@@ -1982,11 +1836,17 @@ mod tests {
         }
         // Round-trip through the typed auth config keeps canonical output.
         let auth: SshAuthConfig =
-            serde_json::from_value(serde_json::json!({"method": "privatekey", "private_key": "~/.ssh/id_ed25519"}))
+            serde_json::from_value(serde_json::json!({"method": "private_key", "private_keys": ["~/.ssh/id_ed25519"]}))
                 .unwrap();
         assert_eq!(auth.method, AuthMethod::PrivateKey);
+        assert_eq!(auth.private_keys, vec!["~/.ssh/id_ed25519"]);
         let out = serde_json::to_value(&auth).unwrap();
         assert_eq!(out["method"], "private_key");
+        // Old single-value `private_key` field is rejected.
+        assert!(serde_json::from_value::<SshAuthConfig>(
+            serde_json::json!({"method": "private_key", "private_key": "~/.ssh/id_ed25519"})
+        )
+        .is_err());
     }
 
     #[test]
