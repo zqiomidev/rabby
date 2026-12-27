@@ -145,8 +145,10 @@ impl GuiApp {
             let active = self.settings_ui.page == page;
             let title = t(page.title_key());
             let icon_color = if active { p.text_inverse } else { p.text_secondary };
+            let nav_id = SharedString::from(format!("settings-nav-{}", page.id()));
             let row = div()
-                .id(SharedString::from(format!("settings-nav-{}", page.id())))
+                .id(nav_id.clone())
+                .accessibility_id(nav_id)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(title.clone())

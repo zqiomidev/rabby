@@ -1285,6 +1285,7 @@ impl GuiApp {
             .child(
                 div()
                     .id("connections-new-profile")
+                    .accessibility_id("connections-new-profile")
                     .test_support()
                     .role(Role::Button)
                     .aria_label(t("connections_ui.new_config"))
@@ -1312,6 +1313,7 @@ impl GuiApp {
             .child(
                 div()
                     .id("connections-new-group")
+                    .accessibility_id("connections-new-group")
                     .test_support()
                     .role(Role::Button)
                     .aria_label(t("connections_ui.new_group"))
@@ -2679,9 +2681,11 @@ impl GuiApp {
         let mut provider_rows: Vec<AnyElement> = Vec::new();
         for (kind, group_name, key) in providers.into_iter().take(if group.is_new { 0 } else { 4 }) {
             let label = t(key);
+            let gd_id = SharedString::from(format!("ui-group-default-{}", kind.id()));
             provider_rows.push(
                 div()
-                    .id(SharedString::from(format!("ui-group-default-{}", kind.id())))
+                    .id(gd_id.clone())
+                    .accessibility_id(gd_id)
                     .test_support()
                     .group(group_name)
                     .role(Role::Button)
@@ -5824,8 +5828,10 @@ impl GuiApp {
         let group_name = group.name.clone();
         let group_id = group.id.clone();
         let indent = 12.0 + group.depth * 18.0;
+        let group_row_id = SharedString::from(format!("conn-ui-group-{}", group.id));
         let mut row = div()
-            .id(SharedString::from(format!("conn-ui-group-{}", group.id)))
+            .id(group_row_id.clone())
+            .accessibility_id(group_row_id)
             .test_support()
             .group("conn-group-hover")
             .role(Role::Button)
@@ -5936,8 +5942,10 @@ impl GuiApp {
         let theme = self.theme.clone();
         let name = profile.name.clone();
         let id = profile.id.clone();
+        let profile_row_id = SharedString::from(format!("conn-row-{}", profile.id));
         let mut row = div()
-            .id(SharedString::from(format!("conn-row-{}", profile.id)))
+            .id(profile_row_id.clone())
+            .accessibility_id(profile_row_id)
             .test_support()
             .group("conn-row")
             .role(Role::Button)
@@ -6257,9 +6265,11 @@ impl GuiApp {
                     );
                 },
             );
+            let def_row_id = SharedString::from(format!("ui-default-row-{}", kind_id));
             rows.push(
                 div()
-                    .id(SharedString::from(format!("ui-default-row-{}", kind_id)))
+                    .id(def_row_id.clone())
+                    .accessibility_id(def_row_id)
                     .test_support()
                     .group(group_name)
                     .role(Role::Button)
@@ -6382,8 +6392,10 @@ impl GuiApp {
             } else {
                 p.text_muted
             };
+            let picker_row_id = SharedString::from(format!("connections-picker-row-{idx}"));
             let mut row = div()
-                .id(SharedString::from(format!("connections-picker-row-{idx}")))
+                .id(picker_row_id.clone())
+                .accessibility_id(picker_row_id)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(entry.title.clone())
@@ -6646,8 +6658,10 @@ impl GuiApp {
             .overflow_hidden();
         for (idx, (auth, key, icon_name, id)) in auth_options.into_iter().enumerate() {
             let selected = modal.auth == auth;
+            let auth_id = SharedString::from(format!("ui-auth-{id}"));
             let mut btn = div()
-                .id(SharedString::from(format!("ui-auth-{id}")))
+                .id(auth_id.clone())
+                .accessibility_id(auth_id)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(t(key))

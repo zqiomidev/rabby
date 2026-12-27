@@ -281,7 +281,8 @@ pub(super) fn tab_strip(
     let tabs = items.into_iter().map(|item| {
         let on_click = item.on_click;
         let mut tab = div()
-            .id(SharedString::from(item.id))
+            .id(SharedString::from(item.id.clone()))
+            .accessibility_id(item.id)
             .test_support()
             .role(Role::Button)
             .aria_label(item.label.clone())
@@ -433,7 +434,7 @@ pub(super) fn input_box_styled(
         .overflow_hidden()
         .children(entity.map(|input| super::util::input_widget(&input)));
     match id {
-        Some(id) => el.id(id).test_support().child(content).into_any_element(),
+        Some(id) => el.id(id.clone()).accessibility_id(id).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
 }
@@ -512,7 +513,7 @@ pub(super) fn textarea_box(
         .items_start()
         .children(entity.map(|input| super::util::textarea_widget(&input)));
     match id {
-        Some(id) => el.id(id).test_support().child(content).into_any_element(),
+        Some(id) => el.id(id.clone()).accessibility_id(id).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
 }
@@ -612,7 +613,7 @@ fn search_input_box_inner(
             .children(entity.map(|input| super::util::input_widget(&input))),
     );
     match id {
-        Some(id) => el.id(id).test_support().child(content.0).child(content.1).into_any_element(),
+        Some(id) => el.id(id.clone()).accessibility_id(id).test_support().child(content.0).child(content.1).into_any_element(),
         None => el.child(content.0).child(content.1).into_any_element(),
     }
 }
@@ -643,6 +644,7 @@ pub(super) fn toggle_switch(
     cx: &mut Context<GuiApp>,
     on_toggle: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
+    let id: SharedString = id.into();
     let knob = if checked {
         div()
             .absolute()
@@ -663,7 +665,8 @@ pub(super) fn toggle_switch(
             .bg(p.text_secondary)
     };
     div()
-        .id(id.into())
+        .id(id.clone())
+        .accessibility_id(id)
         .test_support()
         .role(Role::Button)
         .aria_selected(checked)
@@ -696,8 +699,10 @@ pub(super) fn checkbox(
     cx: &mut Context<GuiApp>,
     on_toggle: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
+    let id: SharedString = id.into();
     div()
-        .id(id.into())
+        .id(id.clone())
+        .accessibility_id(id)
         .test_support()
         .role(Role::Button)
         .aria_label(label.clone())
@@ -753,6 +758,7 @@ pub(super) fn segmented_control(
         children.push(
             div()
                 .id(SharedString::from(format!("{id_prefix}-{idx}")))
+                .accessibility_id(format!("{id_prefix}-{idx}"))
                 .test_support()
                 .role(Role::Button)
                 .aria_label(label.clone())
@@ -868,8 +874,10 @@ pub(super) fn button(
         ),
     };
     let label_for_aria = label.clone();
+    let id: SharedString = id.into();
     let mut el = div()
-        .id(id.into())
+        .id(id.clone())
+        .accessibility_id(id)
         .test_support()
         .role(Role::Button)
         .aria_label(label_for_aria)
@@ -1068,7 +1076,8 @@ pub(super) fn icon_button(
     };
     let hover_bg = if close_hover { p.danger } else { p.bg_hover };
     let mut el = div()
-        .id(id)
+        .id(id.clone())
+        .accessibility_id(id)
         .test_support()
         .role(Role::Button)
         .aria_label(aria)
@@ -1184,8 +1193,10 @@ where
     K: Copy + Eq + Hash + 'static,
 {
     let label: String = label.into();
+    let id: SharedString = id.into();
     let trigger = div()
-        .id(id.into())
+        .id(id.clone())
+        .accessibility_id(id)
         .test_support()
         .role(Role::Button)
         .aria_label(label.clone())
@@ -1297,6 +1308,7 @@ pub(super) fn dropdown_panel(
         let callback = Rc::clone(&on_select);
         let mut row = div()
             .id(SharedString::from(format!("{row_id_prefix}-{idx}")))
+            .accessibility_id(format!("{row_id_prefix}-{idx}"))
             .test_support()
             .role(Role::Button)
             .aria_label(label.clone())
@@ -1474,6 +1486,7 @@ pub(super) fn link_card(
 ) -> AnyElement {
     div()
         .id(id)
+        .accessibility_id(id)
         .test_support()
         .role(Role::Button)
         .aria_label(title.clone())
