@@ -142,7 +142,7 @@ metrics:
   list.group_height: 44
   list.row_padding_x: 12
   list.card_padding: 10
-  list.action_size: 30
+  list.action_size: 32
   list.action_gap: 4
   dialog.width_small: 420
   dialog.width_medium: 640
@@ -316,7 +316,7 @@ metrics:
   list.group_height: 44
   list.row_padding_x: 12
   list.card_padding: 10
-  list.action_size: 30
+  list.action_size: 32
   list.action_gap: 4
   dialog.width_small: 420
   dialog.width_medium: 640

@@ -191,7 +191,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.list.group_height` | `44` | 列表分组标题行高度 |
 | `metrics.list.row_padding_x` | `12` | 列表行水平内边距 |
 | `metrics.list.card_padding` | `10` | 列表卡片内边距 |
-| `metrics.list.action_size` | `30` | 列表行悬停操作按钮命中区 |
+| `metrics.list.action_size` | `32` | 列表行悬停操作按钮命中区（≥32） |
 | `metrics.list.action_gap` | `4` | 列表行操作按钮间距 |
 | `metrics.dialog.width_small` | `420` | 小弹窗宽度（确认/密码/波特率） |
 | `metrics.dialog.width_medium` | `640` | 中弹窗宽度（分组/命令表单） |
@@ -385,7 +385,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     list.group_height: 44
     list.row_padding_x: 12
     list.card_padding: 10
-    list.action_size: 30
+    list.action_size: 32
     list.action_gap: 4
     dialog.width_small: 420
     dialog.width_medium: 640
@@ -561,7 +561,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     list.group_height: 44
     list.row_padding_x: 12
     list.card_padding: 10
-    list.action_size: 30
+    list.action_size: 32
     list.action_gap: 4
     dialog.width_small: 420
     dialog.width_medium: 640

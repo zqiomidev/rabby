@@ -545,7 +545,7 @@ impl MetricsKey {
             Self::ListGroupHeight => 44.0,
             Self::ListRowPaddingX => 12.0,
             Self::ListCardPadding => 10.0,
-            Self::ListActionSize => 30.0,
+            Self::ListActionSize => 32.0,
             Self::ListActionGap => 4.0,
             Self::DialogWidthSmall => 420.0,
             Self::DialogWidthMedium => 640.0,
