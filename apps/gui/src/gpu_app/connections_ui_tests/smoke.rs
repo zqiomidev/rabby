@@ -1,6 +1,4 @@
 use super::harness::HeadlessConnectionsEnv;
-use gpui_kit::AppContext as _;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::TestAppContext;
 
 #[gpui_kit::test]
@@ -53,24 +51,4 @@ fn connections_page_opens_and_creates_ssh_profile(cx: &mut TestAppContext) {
     );
     // Re-enter after save: modal closes; list shows the new row after Core refresh.
     env.wait_element(cx, &format!("conn-row-{id}"), true, 5000, "new row rendered in list");
-}
-
-#[gpui_kit::test]
-fn probe_a11y_author_id(cx: &mut TestAppContext) {
-    let mut env = HeadlessConnectionsEnv::new(cx);
-    env.open_settings_connections(cx);
-    let json = cx
-        .update_window(env.window, |_, window, cx| {
-            window.render_frame(cx);
-            window.debug_a11y_tree_json()
-        })
-        .unwrap();
-    match json {
-        Some(text) => {
-            eprintln!("A11Y_JSON_HEAD: {}", &text.chars().take(1200).collect::<String>());
-            eprintln!("A11Y_JSON_HAS_AUTHOR: {}", text.contains("author"));
-            eprintln!("A11Y_JSON_HAS_OPEN_GLOBAL: {}", text.contains("open-global"));
-        }
-        None => eprintln!("A11Y_JSON_NONE"),
-    }
 }
