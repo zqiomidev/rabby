@@ -243,7 +243,7 @@ connection:
   username: user
   auth:
     method: agent
-    # private_key: ~/.ssh/id_ed25519
+    # private_keys: [~/.ssh/id_ed25519]
     # passphrase_secret: ssh passphrase
   known_hosts:
     policy: accept-new
@@ -274,7 +274,7 @@ connection:
         assert!(out.contains("name: 开发服务器"));
         assert!(out.contains("  host: dev.example.com"));
         assert!(out.contains("    method: private_key"));
-        assert!(out.contains("    private_key: ~/.ssh/id_ed25519"));
+        assert!(out.contains("    private_keys: [~/.ssh/id_ed25519]"));
         assert!(out.contains("    passphrase_secret: secret://ssh/dev/passphrase"));
         assert!(out.contains("    policy: strict"));
         assert!(out.contains("    path: ~/.ssh/known_hosts_custom"));
@@ -518,7 +518,7 @@ connection:
         let out = form.apply_to_existing(yaml);
         assert!(out.contains("host: new.example.com\r\n"));
         assert!(out.contains("  auth:\r\n    method: private_key\r\n"));
-        assert!(out.contains("    private_key: ~/.ssh/id_ed25519\r\n"));
+        assert!(out.contains("    private_keys: [~/.ssh/id_ed25519]\r\n"));
         assert!(out.contains("  known_hosts:\r\n    policy: strict\r\n"));
         assert!(out.contains("    path: ~/.ssh/known_hosts_custom\r\n"));
         let value: Value = serde_yaml::from_str(&out).unwrap();
@@ -970,7 +970,7 @@ connection:
                     assert_eq!(conn["port"], 2200);
                     assert_eq!(conn["username"], "deploy");
                     assert_eq!(conn["auth"]["method"], "private_key");
-                    assert_eq!(conn["auth"]["private_key"], "~/.ssh/id_rsa_rt");
+                    assert_eq!(conn["auth"]["private_keys"][0], "~/.ssh/id_rsa_rt");
                     assert_eq!(conn["auth"]["passphrase_secret"], "secret://ssh/rt/passphrase");
                     assert_eq!(conn["auth"]["password_secret"], "secret://ssh/rt/password");
                     assert_eq!(conn["known_hosts"]["policy"], "strict");
@@ -1120,5 +1120,18 @@ connection:
         assert!(is_valid_hex_color("#A1B2C3"));
         assert!(is_valid_hex_color("#A1B2C380"));
         assert!(!is_valid_hex_color("A1B2C3"));
+    }
+
+    #[test]
+    fn legacy_connection_types_and_scalar_shell_are_rejected() {
+        assert_eq!(ConnectionKind::from_connection_type("local"), Some(ConnectionKind::Local));
+        assert_eq!(ConnectionKind::from_connection_type("ssh"), Some(ConnectionKind::Ssh));
+        assert_eq!(ConnectionKind::from_connection_type("powershell"), None);
+        assert_eq!(ConnectionKind::from_connection_type("pwsh"), None);
+        // Scalar `connection.shell: bash` is not parsed as a shell preset.
+        let yaml = "schema_version: 1\nid: sh\nkind: terminal\nconnection:\n  type: local\n  shell: bash\n";
+        let form = ConnectionForm::from_yaml(ConnectionKind::Local, yaml);
+        assert_eq!(form.shell_preset, "auto");
+        assert!(form.shell_program.is_empty());
     }
 }

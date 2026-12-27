@@ -394,12 +394,6 @@ impl ConnectionForm {
         };
         let shell_program = shell_str("program").unwrap_or_default();
         let shell_preset = shell_str("preset")
-            .or_else(|| {
-                // Legacy template form: `connection.shell: bash`.
-                conn.and_then(|c| c.get("shell"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
             .unwrap_or_else(|| {
                 // An explicit program overrides the preset; do not inject a
                 // default `preset: auto` into a program-based config on save.
@@ -485,7 +479,13 @@ impl ConnectionForm {
             port: conn_u64("port").unwrap_or_default(),
             username: conn_str("username").unwrap_or_default(),
             auth_method: default_text(auth_str("method"), "agent"),
-            private_key: auth_str("private_key").unwrap_or_default(),
+            private_key: auth
+                .and_then(|a| a.get("private_keys"))
+                .and_then(Value::as_sequence)
+                .and_then(|seq| seq.first())
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             passphrase_secret: auth_str("passphrase_secret").unwrap_or_default(),
             password_secret: auth_str("password_secret").unwrap_or_default(),
             known_hosts_policy: default_text(known_hosts_str("policy"), "accept-new"),
@@ -624,7 +624,14 @@ impl ConnectionForm {
                     self.auth_method.trim()
                 };
                 out.push(FieldPatch::scalar("connection.auth.method", method));
-                push_optional_scalar(&mut out, "connection.auth.private_key", &self.private_key);
+                if self.private_key.trim().is_empty() {
+                    out.push(FieldPatch::remove("connection.auth.private_keys"));
+                } else {
+                    out.push(FieldPatch::list(
+                        "connection.auth.private_keys",
+                        vec![self.private_key.trim().to_string()],
+                    ));
+                }
                 if method == "private_key" {
                     push_optional_scalar(
                         &mut out,

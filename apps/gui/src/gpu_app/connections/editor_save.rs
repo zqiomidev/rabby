@@ -297,15 +297,9 @@ impl GuiApp {
                     }
                     if keys.is_empty() {
                         out.push(FieldPatch::remove(path(
-                            "connection.auth.private_key",
-                        )));
-                        out.push(FieldPatch::remove(path(
                             "connection.auth.private_keys",
                         )));
                     } else {
-                        out.push(FieldPatch::remove(path(
-                            "connection.auth.private_key",
-                        )));
                         out.push(FieldPatch::list(
                             path("connection.auth.private_keys"),
                             keys,

@@ -65,11 +65,10 @@ impl ConnectionKind {
         }
     }
 
-    /// Accepts both connection types and legacy terminal kinds
-    /// (`powershell` / `pwsh` are local shells).
+    /// Accepts canonical connection types only.
     pub fn from_connection_type(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "local" | "powershell" | "pwsh" => Some(Self::Local),
+            "local" => Some(Self::Local),
             "ssh" => Some(Self::Ssh),
             "wsl" => Some(Self::Wsl),
             "serial" => Some(Self::Serial),

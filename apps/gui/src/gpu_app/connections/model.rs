@@ -965,12 +965,6 @@ pub(in crate::gpu_app) fn modal_from_yaml(
             }
             if let Some(auth) = conn.get("auth") {
                 modal.auth = ui_auth_from_str(yaml_str(auth, "method"));
-                if let Some(key) = yaml_str(auth, "private_key") {
-                    let key = key.trim();
-                    if !key.is_empty() {
-                        modal.private_keys.push(key.to_string());
-                    }
-                }
                 if let Some(seq) = auth.get("private_keys").and_then(YamlValue::as_sequence) {
                     for item in seq {
                         if let Some(key) = item.as_str() {

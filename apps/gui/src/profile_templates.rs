@@ -114,7 +114,7 @@ pub fn new_connection_template(id: &str, kind: &str) -> String {
 # 用途：通过 SSH 连接远程主机，支持 agent / 私钥 / 密码 / keyboard-interactive 认证。
 # 最小必填：schema_version、id、kind: terminal、connection.type: ssh、connection.host
 # 常用示例：
-#   - 私钥登录：auth.method: private_key + private_key: ~/.ssh/id_ed25519
+#   - 私钥登录：auth.method: private_key + private_keys: [~/.ssh/id_ed25519]
 #   - 密码登录：auth.method: password + password_secret: secret://ssh/{id}/password
 #   - 加固主机校验：known_hosts.policy: strict
 # 安全提醒：
@@ -142,7 +142,8 @@ connection:
   # 注意：password / keyboard-interactive 使用 password_secret: secret://...
   auth:
     method: agent
-    # private_key: ~/.ssh/id_ed25519
+    # private_keys:
+    #   - ~/.ssh/id_ed25519
     # passphrase_secret: secret://ssh/{id}/passphrase
     # password_secret: secret://ssh/{id}/password
   # 主机密钥策略：strict | accept-new（默认，首次记录、变更拒绝）| ask

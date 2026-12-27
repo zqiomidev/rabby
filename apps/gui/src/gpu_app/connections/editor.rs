@@ -618,11 +618,9 @@ pub(in crate::gpu_app) fn ui_session_end_str(end: UiSessionEnd) -> &'static str 
 pub(in crate::gpu_app) fn ui_auth_from_str(raw: Option<&str>) -> UiAuth {
     match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
         "password" => UiAuth::Password,
-        "private_key" | "privatekey" | "private-key" | "key" => UiAuth::Key,
+        "private_key" => UiAuth::Key,
         "agent" => UiAuth::Agent,
-        "keyboard-interactive" | "keyboardinteractive" | "keyboard_interactive" | "interactive" => {
-            UiAuth::Interactive
-        }
+        "keyboard-interactive" => UiAuth::Interactive,
         _ => UiAuth::Auto,
     }
 }

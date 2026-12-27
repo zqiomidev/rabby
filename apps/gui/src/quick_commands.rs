@@ -6,11 +6,8 @@
 //! (Profile) ids, plus a default group fallback; built-in sessions cannot be
 //! bound and always use the default group.
 //!
-//! On first load, a legacy flat quick-commands file (either the native v1
-//! array/object format or the old command-bar plugin data file at
-//! `<data-root>/plugins/com.dotterm.builtin.command-bar/quick_commands.json`)
-//! is migrated into the v2 default group (copied read-only; the old file is
-//! not deleted) so users never lose their quick commands.
+//! Only the v2 group document is read; missing or invalid content falls back
+//! to the default command group (the built-in clear/help commands).
 //!
 //! Per-session dock visibility is kept in memory; command submission always
 //! goes through the GUI Core client (`session.input`, `source=gui`).
@@ -24,7 +21,6 @@ use dotterm_protocol::PluginQuickCommandItem;
 use serde::{Deserialize, Serialize};
 
 pub const QUICK_COMMANDS_FILE: &str = "quick_commands.json";
-pub const LEGACY_COMMAND_BAR_PLUGIN_ID: &str = "com.dotterm.builtin.command-bar";
 pub const DEFAULT_PLACEHOLDER: &str = "输入命令，回车发送，Shift+Enter 换行";
 pub const MAX_QUICK_COMMAND_ID_CHARS: usize = 128;
 pub const MAX_QUICK_COMMAND_CHARS: usize = 8192;
@@ -100,24 +96,19 @@ impl Default for QuickCommandsFile {
 }
 
 impl QuickCommandsFile {
-    /// Parse a v2 group document (or migrate a legacy flat v1 document into
-    /// the v2 default group).
+    /// Parse a v2 group document.
     pub fn parse(text: &str) -> Result<Self, String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("invalid quick commands JSON: {e}"))?;
-        if value
+        if !value
             .as_object()
             .is_some_and(|map| map.get("groups").is_some_and(|g| g.is_array()))
         {
-            let file: Self = serde_json::from_value(value)
-                .map_err(|e| format!("invalid quick commands JSON: {e}"))?;
-            file.sanitize()
-        } else {
-            let items = parse_flat_quick_commands_value(&value)?;
-            let mut file = Self::default();
-            file.groups[0].commands = items;
-            file.sanitize()
+            return Err("invalid quick commands JSON: expected v2 'groups' array".to_string());
         }
+        let file: Self = serde_json::from_value(value)
+            .map_err(|e| format!("invalid quick commands JSON: {e}"))?;
+        file.sanitize()
     }
 
     /// Validate group ids / names / bindings and normalize whitespace.
@@ -281,16 +272,6 @@ impl QuickCommandsStore {
         Some(dir.join(QUICK_COMMANDS_FILE))
     }
 
-    fn legacy_data_file_path(&self) -> Option<PathBuf> {
-        if self.data_dir_override.is_some() {
-            return None;
-        }
-        dotterm_paths::plugins_dir()
-            .join(LEGACY_COMMAND_BAR_PLUGIN_ID)
-            .join(QUICK_COMMANDS_FILE)
-            .into()
-    }
-
     pub fn default_quick_commands() -> Vec<PluginQuickCommandItem> {
         vec![
             PluginQuickCommandItem {
@@ -314,28 +295,14 @@ impl QuickCommandsStore {
         file
     }
 
-    /// Load quick-command groups from the native state path; on first load
-    /// migrate a legacy plugin data file read-only if present. Falls back to
-    /// defaults containing the built-in clear/help commands.
+    /// Load quick-command groups from the native state path; missing or
+    /// invalid content falls back to defaults containing the built-in
+    /// clear/help commands.
     fn load_from_disk(&self) -> Option<QuickCommandsFile> {
         let path = self.data_file_path()?;
         if let Ok(text) = fs::read_to_string(&path) {
             if let Ok(file) = QuickCommandsFile::parse(&text) {
                 return Some(file);
-            }
-        }
-        if let Some(legacy) = self.legacy_data_file_path() {
-            if let Ok(text) = fs::read_to_string(&legacy) {
-                if let Ok(file) = QuickCommandsFile::parse(&text) {
-                    if let Some(parent) = path.parent() {
-                        if fs::create_dir_all(parent).is_ok() {
-                            if let Ok(json) = file.to_json() {
-                                let _ = fs::write(&path, json);
-                            }
-                        }
-                    }
-                    return Some(file);
-                }
             }
         }
         Some(Self::default_quick_commands_file())
@@ -453,31 +420,6 @@ fn session_id_key(session_id: &str) -> &str {
     }
 }
 
-fn parse_flat_quick_commands_value(
-    value: &serde_json::Value,
-) -> Result<Vec<PluginQuickCommandItem>, String> {
-    let items_value = match value {
-        serde_json::Value::Array(_) => value.clone(),
-        serde_json::Value::Object(map) => map
-            .get("quick_commands")
-            .or_else(|| map.get("commands"))
-            .cloned()
-            .ok_or_else(|| "quick commands JSON object requires 'quick_commands'".to_string())?,
-        _ => {
-            return Err("quick commands JSON must be an array or object".to_string());
-        }
-    };
-    let items: Vec<PluginQuickCommandItem> = serde_json::from_value(items_value)
-        .map_err(|e| format!("invalid quick commands: {e}"))?;
-    sanitize_quick_commands(&items)
-}
-
-pub fn parse_quick_commands_json(text: &str) -> Result<Vec<PluginQuickCommandItem>, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("invalid quick commands JSON: {e}"))?;
-    parse_flat_quick_commands_value(&value)
-}
-
 pub fn sanitize_quick_commands(
     items: &[PluginQuickCommandItem],
 ) -> Result<Vec<PluginQuickCommandItem>, String> {
@@ -550,15 +492,14 @@ mod tests {
     }
 
     #[test]
-    fn parse_accepts_array_and_object_and_rejects_invalid() {
-        let items = parse_quick_commands_json(
-            r#"{"quick_commands":[{"id":"a","command":"echo a"}]}"#,
+    fn parse_rejects_v1_flat_format() {
+        assert!(QuickCommandsFile::parse(
+            r#"{"quick_commands":[{"id":"a","command":"echo a"}]}"#
         )
-        .unwrap();
-        assert_eq!(items[0].id, "a");
-        assert!(parse_quick_commands_json(r#"[{"id":"a","command":""}]"#).is_err());
-        assert!(parse_quick_commands_json(
-            r#"[{"id":"a","command":"x"},{"id":"a","command":"y"}]"#
+        .is_err());
+        assert!(QuickCommandsFile::parse(r#"[{"id":"a","command":"echo a"}]"#).is_err());
+        assert!(QuickCommandsFile::parse(
+            r#"{"version":2,"groups":[{"id":"default","commands":[{"id":"a","command":""}]}]}"#
         )
         .is_err());
     }
@@ -611,30 +552,40 @@ mod tests {
     }
 
     #[test]
-    fn legacy_flat_file_is_migrated_and_upgraded_to_v2() {
+    fn v1_flat_file_is_not_upgraded_to_v2() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(QUICK_COMMANDS_FILE);
-        fs::write(
-            &path,
-            r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#,
-        )
-        .unwrap();
+        let flat = r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#;
+        fs::write(&path, flat).unwrap();
         let store = QuickCommandsStore::with_data_dir(dir.path());
-        assert_eq!(store.quick_commands()[0].id, "chip");
-        // Saving a group writes a v2 document back to disk.
-        let mut file = store.quick_commands_file();
-        file.groups.push(QuickCommandGroup {
-            id: "prod".into(),
-            name: "Prod".into(),
-            sessions: vec!["prod-ssh".into()],
-            groups: Vec::new(),
-            commands: Vec::new(),
-        });
-        store.save_quick_commands_file(&file).unwrap();
-        let saved = fs::read_to_string(&path).unwrap();
-        let reloaded = QuickCommandsFile::parse(&saved).unwrap();
-        assert_eq!(reloaded.resolve_commands("prod-ssh").len(), 0);
-        assert_eq!(reloaded.resolve_commands("plain")[0].id, "chip");
+        // Invalid v1 content falls back to defaults without upgrading the file.
+        assert_eq!(store.quick_commands()[0].id, "clear");
+        assert_eq!(fs::read_to_string(&path).unwrap(), flat);
+    }
+
+    #[test]
+    fn legacy_plugin_file_is_not_read_or_migrated() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_dir = dir
+            .path()
+            .join("plugins")
+            .join("com.dotterm.builtin.command-bar");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_file = legacy_dir.join(QUICK_COMMANDS_FILE);
+        let flat = r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#;
+        fs::write(&legacy_file, flat).unwrap();
+
+        let prev = std::env::var_os(dotterm_paths::DATA_DIR_ENV);
+        std::env::set_var(dotterm_paths::DATA_DIR_ENV, dir.path());
+        let store = QuickCommandsStore::new();
+        let commands = store.quick_commands();
+        match prev {
+            Some(value) => std::env::set_var(dotterm_paths::DATA_DIR_ENV, value),
+            None => std::env::remove_var(dotterm_paths::DATA_DIR_ENV),
+        }
+        assert_eq!(commands[0].id, "clear");
+        assert!(!dir.path().join("state").join(QUICK_COMMANDS_FILE).exists());
+        assert_eq!(fs::read_to_string(&legacy_file).unwrap(), flat);
     }
 
     #[test]
