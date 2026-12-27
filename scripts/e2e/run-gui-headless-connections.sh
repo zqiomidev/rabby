@@ -25,4 +25,4 @@ cleanup() { rmdir "$LOCK" 2>/dev/null || true; }
 trap cleanup EXIT
 
 cd "$ROOT"
-cargo test -p dotterm-gui --features gpu-test "$FILTER" -- --nocapture --test-threads=1 "$@"
+cargo test -p dotterm-gui --lib --features gpu-test "$FILTER" -- --nocapture --test-threads=1 "$@"

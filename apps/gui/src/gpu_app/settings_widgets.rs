@@ -434,7 +434,7 @@ pub(super) fn input_box_styled(
         .overflow_hidden()
         .children(entity.map(|input| super::util::input_widget(&input)));
     match id {
-        Some(id) => el.id(id.clone()).accessibility_id(id).test_support().child(content).into_any_element(),
+        Some(id) => el.id(id.clone()).accessibility_id(id).role(Role::TextInput).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
 }
@@ -513,7 +513,7 @@ pub(super) fn textarea_box(
         .items_start()
         .children(entity.map(|input| super::util::textarea_widget(&input)));
     match id {
-        Some(id) => el.id(id.clone()).accessibility_id(id).test_support().child(content).into_any_element(),
+        Some(id) => el.id(id.clone()).accessibility_id(id).role(Role::TextInput).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
 }
@@ -613,7 +613,7 @@ fn search_input_box_inner(
             .children(entity.map(|input| super::util::input_widget(&input))),
     );
     match id {
-        Some(id) => el.id(id.clone()).accessibility_id(id).test_support().child(content.0).child(content.1).into_any_element(),
+        Some(id) => el.id(id.clone()).accessibility_id(id).role(Role::TextInput).test_support().child(content.0).child(content.1).into_any_element(),
         None => el.child(content.0).child(content.1).into_any_element(),
     }
 }
