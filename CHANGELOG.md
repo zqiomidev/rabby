@@ -2,6 +2,12 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-27（配置和连接 GUI 测试体系与真机 UIA e2e）
+
+- **gpui-kit 无头集成测试底座**（`ac886e1`、`a3a21f8`、`2a2097f`、`9b0a1bc`、`98dd8bb`）：新增 `gpu-test` feature（启用 `gpui-kit/test-support`，`cargo update -p wgpu --precise 30.0.1` 解决依赖冲突）；新增 `connections_ui_tests` 在无 GPU 窗口的 gpui-kit 测试窗口中渲染真实 `GuiApp` 组件并驱动真实隔离 Core 进程，手动泵送 IPC 事件避免测试调度器跨线程断言；`DOTTERM_DATA_DIR` 使用每测试临时目录并写入 `.legacy-migration-v1` 标记隔离用户配置；共享控件、导航项、配置连接菜单/行/分组/选择器/认证/默认值行补充 `test_support` 与 `accessibility_id`（UIA AutomationId），输入框包装补充 TextInput 角色；新增 `scripts/e2e/run-gui-headless-connections.sh`（共享 target 锁、仅构建 lib 测试）。
+- **配置和连接全控件无头覆盖**（`eae74c2`、`19b76b0`、`d017034`、`fa1f04f`，共 39 项通过 / 0 失败）：页面级 14 项（配置/高级设置 Tab、筛选、默认配置下拉、分组折叠/新建/编辑/父子成环校验、分组默认值保存与还原、空/非空分组删除、新建菜单与选择器搜索/键盘/4 模板/复制、行动作克隆/黑名单/删除确认、只读与内置 Telnet 模板行、高级设置 4 控件与 4 默认值还原、弹窗基础字段与图标/颜色校验）；SSH 13 项（连接模式/跳板机、五种认证、钥匙串密码设置/忘记/清理、私钥列表、端口转发本地/远程/动态增删改与校验、高级设置毫秒换算与校验、Tab 草稿保持、默认值弹窗）；Local/WSL/Serial/Telnet 11 项（设备/波特率/数据位/停止位/校验/流控互斥/慢速发送、Telnet 与原始套接字模板、Local argv 切换/参数/环境变量、WSL Shell 预设/程序/参数/cwd/env、默认值弹窗）；并修复 SSH 保活字段仅清空一项时旧子字段残留 YAML 的问题（启用原忽略测试）。
+- **真机 GPU 端到端 `connections` 模块**（`dc6bac0`、`503f059`、`c5da024`，替换过期旧版 `connections.ps1`，17 项通过）：真实 `dotterm-gui.exe` + Windows UIA AutomationId 定位，覆盖配置页渲染、Local 编辑保存、SSH（密钥认证）/Serial（COM3 9600）/Telnet/WSL（克隆自动检测配置）通过真实弹窗新建并校验 Core YAML；通过行内启动按钮打开并验证 Local、WSL、SSH（WSL sshd:2222）、串口（ESP8266 `help`）、Telnet（WSL telnetd:2323 登录）五类真实会话输出；模块自动拉起 WSL 测试服务并清理临时 SSH 公钥。同步更新 `scripts/e2e/README.md`。
+
 ### 2026-12-26（MCP Token 与配置页改造；配置和连接真实逻辑）
 
 - **MCP 会话权限独立 Tab、分组树与快速命令弹窗统一**（`7426795`）：MCP 页拆为 5 个 Tab（基本/连接/会话权限/工具权限/限额），`session_access.*` 校验错误归入「会话权限」Tab；会话日志、高亮、快速命令和 MCP 会话权限四处分组树统一改进（分组底色带+色点/加粗标题、子会话缩进+纵向引导线和分支连接线、未分组区独立分组行）；高亮「启用高亮」总开关从标题栏移至页签下方卡片 FormRow；设置→快速命令的添加/编辑与底部命令栏复用同一个快速命令弹窗（宽度增大到 580px、字段标签、42px 名称输入框、172px 多行命令模板输入框，保存写入目标 v2 命令组），底部快速命令行 `[+]` 改为 30px 命中区 + 18px 加号图标按钮。

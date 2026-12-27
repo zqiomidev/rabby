@@ -5,18 +5,19 @@ summary: "当前开发快照、已完成模块、待办与验证命令（唯一�
 type: progress
 status: current
 order: 90
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 开发进度
 
-## 1. 当前快照（2026-12-26）
+## 1. 当前快照（2026-12-27）
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
 
 - **分支/状态**：`master`（已线性合入 WASM 插件原生化 `fd44fa7`/`f387463`、wt-1 设置页合并/外观/放大模式分支、MCP Token 与配置页改造 `960e294`/`c2515a2`、wt-3 配置和连接 UI 与真实逻辑 `604a767`/`dd60f2f`、选择器分组与连接反馈 `7fe063e`、新会话标签先打开再连接 `95ea5f6`、弹窗下拉层叠与共享基础控件 `250b503`→`42b0207`、多高亮组与快速命令组配置页 `fcf2b27`；未推送）。已完成：WASM 插件原生化；插件页清理 + `plugins.wasm` 默认资源限制；设置导航扩展为 12 项（新增日志/高亮/快速命令配置页）、顶部帮助浮层、字体/字号/间隔下拉、UI 缩放与放大模式、持久设置标签；Shell 集成（资源管理器右键从目录打开终端、GUI 单实例转发、Core 本地 Shell 回退与 cwd 覆盖）；终端字体粗细、光标形状与光标闪烁配置；MCP 64 位明文 Token 生成/显隐/安装提示词、监听 IP 下拉与工具分组开关；配置和连接页/弹窗接入真实 Profile 持久化、分组、默认值、模板、密钥串密码与会话行为。
-- **进行中**：主 Agent 实机调试与 GUI e2e 分模块适配（并行 UI Agent 持有 GUI e2e 独占锁时本分支未跑真机 GUI e2e）。
-- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui` 通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest WASM 校验、MCP 生成 Token 嵌入式 HTTP e2e）；`cargo check -p dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`（110 lib + 9 bin 通过，1 ignored）通过；plugin e2e 42 checks、wasm plugin e2e 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；wt-3 真机 GUI 验证（配置列表/编辑保存回写/黑名单/分组/高级设置）通过并保留截图；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
+- **进行中**：其余设置页与主界面真机 e2e 模块按新 UI 适配（配置和连接已由无头全套 + `connections` 真机模块覆盖）。
+- **配置和连接 GUI 测试体系（2026-12-27）**：线性合入 `ac886e1`→`c5da024`（未推送）：新增 `gpu-test` feature 与 gpui-kit 无头集成测试（真实 `GuiApp` + 隔离真实 Core，`connections_ui_tests` 共 39 项通过、0 失败），覆盖配置和连接页、弹窗、分组、选择器、高级设置及 SSH/Local/WSL/Serial/Telnet 全部可见控件；修复 SSH 保活字段部分清空残留 YAML 键；共享控件/配置连接页补充 `accessibility_id`（UIA AutomationId）与输入框 TextInput 角色；替换过期 `connections` 真机 e2e 为基于 UIA 的真实 GPU 端到端（配置页编辑/新建/克隆 + Local/WSL/SSH 密钥/Serial COM3/Telnet 真实会话，17 项通过）；`scripts/e2e/run-gui-headless-connections.sh` 统一运行无头测试。
+- **已验证**：`cargo run -p dotterm-docs -- --check`（13 现行文档 + 11 ADR 索引校验）通过；`cargo check --workspace --exclude dotterm-gui`、`cargo test --workspace --exclude dotterm-gui` 通过（含 Core WASM trap/非法模块隔离、原生 logging、manifest WASM 校验、MCP 生成 Token 嵌入式 HTTP e2e）；`cargo check -p dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`（123 lib + 22 bin + 5 通过，1 ignored）通过；`cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests`（39 passed / 0 failed）通过；真机 GPU e2e `connections`（17 checks）与 `smoke`（11 checks）通过；plugin e2e 42 checks、wasm plugin e2e 27 checks（真实加载 `plugin.wasm` 调用 `greet`/`echo`）通过；设置→配置文件页原始 YAML 编辑区按用户要求暂不处理。
 
 ## 2. 已完成功能
 
@@ -30,11 +31,11 @@ updated: 2026-12-26
 | GUI 基础界面 | ✅ | Tabby 风格设置页（12 项导航含日志/高亮/快速命令配置页、持久设置标签、帮助浮层、字体/字号/间隔下拉、放大模式）、配置和连接页与编辑弹窗接入真实 Profile/global.yaml/Core（列表/父子分组/模板新建/克隆/隐藏/默认配置/高级设置/密钥串密码；SSH/Local/WSL/Serial/Telnet 字段，降级项已移除 UI 无占位）、MCP 页（5 Tab、IP 下拉、Token 生成/显隐/安装提示词、4 组工具开关）、连接选择器/快速连接（新建会话标签先打开再连接，连接中/失败都在标签内呈现）、SSH 密码/串口波特率浮层、共享基础控件（FormRow/TabStrip/输入框/下拉/按钮/开关/分段等，弹窗内下拉叠加在弹窗之上）、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏（v2 多命令组按非内置会话绑定）、多高亮组按非内置会话绑定、日志配置页、Shell 集成（Windows 资源管理器目录右键打开终端） |
 | GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页顶部插件目录安装入口 + 已安装插件启停 + WASM 默认资源限制表单（内存/CPU fuel/超时），移除过时空态/内置/贡献/YAML 描述 |
 | 配置/文档/i18n | ✅ | YAML-only + 注释保留、便携数据目录、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p dotterm-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
-| GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本已合入；待按 Agent 2 新 UI 调整坐标/断言、启用 `plugins` 模块并实机跑全量 |
+| GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本；配置和连接已有 gpui-kit 无头全套（39 项）与真机 UIA `connections` 模块（17 checks）覆盖；其余模块待按新设置布局适配并跑全量 |
 
 ## 3. 待办（按顺序）
 
-1. 由主 Agent 拿独占锁 `D:/Workplace/Codes/.dotterm-gui-e2e.lock` 实机逐模块跑 GUI e2e（更新 `settings`/`mcp`/`connections` 模块以适配新设置布局、MCP 控件与配置弹窗；`quick_commands.json` 已迁至 `<data-root>/state/`，插件页不再有内置行）。
+1. 由主 Agent 拿独占锁 `D:/Workplace/Codes/.dotterm-gui-e2e.lock` 实机跑其余 GUI e2e 模块（`connections` 已替换为真机 UIA 配置连接全套；`settings`/`mcp`/`quick-connect` 等仍待按新设置布局适配）。
 2. 最终验证：`cargo test -p dotterm-gui --no-default-features`、`cargo test -p dotterm-gui`、core/MCP/SDK/plugin/wasm-plugin/compat e2e、GUI 模块 `all`；确认未 push。
 3. 已知限制/后续：WASM 插件暂不提供 UI 贡献（toolbar/status_bar/command_bar/settings/WebView）；示例 `.wasm` 不入库，需 `rustup target add wasm32-wasip1` 后由 `build.sh`/`build.ps1` 构建；分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
