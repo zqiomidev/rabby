@@ -31,12 +31,9 @@ impl GuiApp {
     }
 
     pub(super) fn delete_highlight_rule(&mut self, group: &str, rule_id: &str, cx: &mut Context<Self>) {
-        if group.is_empty() {
-            self.settings.highlights.retain(|r| r.id != rule_id);
-        } else if let Some(cfg) = self.settings.highlight_groups.get_mut(group) {
-            cfg.rules.retain(|r| r.id != rule_id);
+        if apply_highlight_rule_delete(&mut self.settings, group, rule_id) {
+            self.commit_highlights(cx);
         }
-        self.commit_highlights(cx);
     }
 
     pub(super) fn open_highlight_rule_dialog(
@@ -194,9 +191,10 @@ impl GuiApp {
     }
 
     pub(super) fn delete_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        self.settings.highlight_groups.remove(group);
-        self.settings_ui.config_panels.hl_group.clear();
-        self.commit_highlights(cx);
+        if apply_highlight_group_delete(&mut self.settings, group) {
+            self.settings_ui.config_panels.hl_group.clear();
+            self.commit_highlights(cx);
+        }
     }
 
     pub(super) fn submit_group_dialog(&mut self, kind: GroupDialogKind, cx: &mut Context<Self>) {
@@ -317,10 +315,9 @@ impl GuiApp {
 
     pub(super) fn delete_quick_command(&mut self, group: &str, cmd_id: &str, cx: &mut Context<Self>) {
         let mut file = self.quick_commands_store.quick_commands_file();
-        if let Some(g) = file.groups.iter_mut().find(|g| g.id == group) {
-            g.commands.retain(|c| c.id != cmd_id);
+        if apply_quick_command_delete(&mut file, group, cmd_id) {
+            self.commit_command_groups(file, cx);
         }
-        self.commit_command_groups(file, cx);
     }
 
     pub(super) fn set_default_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
@@ -333,13 +330,14 @@ impl GuiApp {
 
     pub(super) fn delete_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
         let mut file = self.quick_commands_store.quick_commands_file();
-        if group == file.default_group {
+        if is_default_command_group(&file, group) {
             self.notice_warning(t("settings.quick_commands.cannot_delete_default"), cx);
             return;
         }
-        file.groups.retain(|g| g.id != group);
-        self.settings_ui.config_panels.cmd_group = file.default_group.clone();
-        self.commit_command_groups(file, cx);
+        if apply_command_group_delete(&mut file, group) {
+            self.settings_ui.config_panels.cmd_group = file.default_group.clone();
+            self.commit_command_groups(file, cx);
+        }
     }
 }
 
@@ -353,6 +351,7 @@ impl GuiApp {
         p.hl_rule_dialog.is_some()
             || p.hl_group_dialog.is_some()
             || p.cmd_group_dialog.is_some()
+            || p.pending_delete.is_some()
     }
 
     pub(in crate::gpu_app) fn render_config_panel_dialog(
@@ -361,6 +360,9 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(pending) = self.settings_ui.config_panels.pending_delete.clone() {
+            return self.render_config_panel_delete_dialog(pending, p, cx);
+        }
         let hl_rule = self.settings_ui.config_panels.hl_rule_dialog.clone();
         let hl_group = self.settings_ui.config_panels.hl_group_dialog.clone();
         let cmd_group = self.settings_ui.config_panels.cmd_group_dialog.clone();
@@ -580,6 +582,84 @@ impl GuiApp {
             .footer_items([cancel_button, ok_button])
             .on_close(move |this, _window, cx| {
                 cancel_close_action(this, cx);
+            })
+            .render(p, vw, vh, cx)
+    }
+
+    /// Shared confirm dialog for highlighter / quick-command deletions. The
+    /// target stays untouched until the danger button runs
+    /// [`GuiApp::confirm_pending_panel_delete`]; cancel, header close, backdrop
+    /// click and Esc clear the pending target without touching configuration.
+    pub(super) fn render_config_panel_delete_dialog(
+        &mut self,
+        pending: PendingPanelDelete,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, hint) = match &pending {
+            PendingPanelDelete::HighlightRule { name, .. } => (
+                t_args(
+                    "settings.highlights.delete_rule_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.highlights.delete_rule_hint"),
+            ),
+            PendingPanelDelete::HighlightGroup { name, .. } => (
+                t_args(
+                    "settings.highlights.delete_group_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.highlights.delete_group_hint"),
+            ),
+            PendingPanelDelete::QuickCommand { name, .. } => (
+                t_args(
+                    "settings.quick_commands.delete_command_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.quick_commands.delete_command_hint"),
+            ),
+            PendingPanelDelete::CommandGroup { name, .. } => (
+                t_args(
+                    "settings.quick_commands.delete_group_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.quick_commands.delete_group_hint"),
+            ),
+        };
+        let body = div()
+            .text_size(p.text_metric(MetricsKey::TextDesc))
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+            .text_color(p.text_secondary)
+            .child(SharedString::from(hint));
+        let footer = vec![
+            secondary_button(
+                p,
+                "config-delete-cancel",
+                t("common.cancel"),
+                None,
+                cx,
+                |this, _window, cx| {
+                    this.cancel_pending_panel_delete(cx);
+                },
+            ),
+            danger_button(
+                p,
+                "config-delete-confirm",
+                t("common.delete"),
+                cx,
+                |this, _window, cx| {
+                    this.confirm_pending_panel_delete(cx);
+                },
+            ),
+        ];
+        let (vw, vh) = self.viewport;
+        Dialog::new("config-delete-dialog")
+            .title(title)
+            .width(DialogWidth::Small)
+            .body(body)
+            .footer_items(footer)
+            .on_close(|this, _window, cx| {
+                this.cancel_pending_panel_delete(cx);
             })
             .render(p, vw, vh, cx)
     }

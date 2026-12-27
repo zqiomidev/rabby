@@ -188,7 +188,7 @@ impl GuiApp {
                             true,
                             cx,
                             move |this, _window, cx| {
-                                this.delete_command_group(&gid_delete, cx);
+                                this.request_delete_command_group(&gid_delete, cx);
                             },
                         ));
                     }
@@ -312,7 +312,7 @@ impl GuiApp {
                                 true,
                                 cx,
                                 move |this, _window, cx| {
-                                    this.delete_quick_command(&sel_del, &cid_del, cx);
+                                    this.request_delete_quick_command(&sel_del, &cid_del, cx);
                                 },
                             ));
                         cmd_card = cmd_card.child(row);

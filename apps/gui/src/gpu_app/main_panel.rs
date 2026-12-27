@@ -763,7 +763,7 @@ impl Render for GuiApp {
         if let Some(handle) = root_focus {
             root = root
                 .track_focus(&handle)
-                .capture_key_down(cx.listener(GuiApp::on_global_key_down));
+                .capture_key_down(cx.listener(GuiApp::on_root_key_down));
         }
         root.children(picker)
             .children(bottom_menu)

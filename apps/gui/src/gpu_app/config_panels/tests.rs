@@ -1,0 +1,233 @@
+//! Unit tests for config-panel destructive delete confirmations.
+
+use super::*;
+use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
+use crate::workspace_config::GuiSettings;
+use dotterm_logging::{
+    HighlightAction, HighlightGroupConfig, HighlightMatchMode, HighlightRule, HighlightScope,
+    HighlightStyle,
+};
+use dotterm_protocol::PluginQuickCommandItem;
+
+fn hl_rule(id: &str, name: Option<&str>) -> HighlightRule {
+    HighlightRule {
+        id: id.to_string(),
+        name: name.map(str::to_string),
+        enabled: true,
+        match_mode: HighlightMatchMode::Literal,
+        pattern: "error".to_string(),
+        scope: HighlightScope::parse("both"),
+        style: HighlightStyle::default(),
+        priority: 0,
+        action: HighlightAction::Highlight,
+    }
+}
+
+fn quick_command(id: &str, name: Option<&str>) -> PluginQuickCommandItem {
+    PluginQuickCommandItem {
+        id: id.to_string(),
+        name: name.map(str::to_string),
+        command: "echo hi".to_string(),
+        description: None,
+    }
+}
+
+#[test]
+fn highlight_delete_waits_for_confirmation_and_cancel_keeps_rules() {
+    let mut settings = GuiSettings::default();
+    settings.highlights = vec![hl_rule("r1", Some("Rule One")), hl_rule("r2", None)];
+    settings.highlight_groups.insert(
+        "grp".to_string(),
+        HighlightGroupConfig {
+            name: "My Group".to_string(),
+            rules: vec![hl_rule("gr1", Some("Group Rule"))],
+            ..Default::default()
+        },
+    );
+    let mut panels = ConfigPanelsUi::new();
+
+    // Clicking delete records the pending target without touching the rules.
+    let pending = pending_highlight_rule_delete(&settings, "", "r1").expect("pending rule");
+    assert_eq!(
+        pending,
+        PendingPanelDelete::HighlightRule {
+            group: String::new(),
+            rule_id: "r1".to_string(),
+            name: "Rule One".to_string(),
+        }
+    );
+    panels.pending_delete = Some(pending);
+    assert!(panels.pending_delete.is_some());
+    assert_eq!(settings.highlights.len(), 2);
+
+    // Cancel clears the confirm and leaves configuration untouched.
+    let cancelled = panels.pending_delete.take();
+    assert!(cancelled.is_some());
+    assert!(panels.pending_delete.is_none());
+    assert_eq!(settings.highlights.len(), 2);
+
+    // A nameless rule falls back to its id as the display name.
+    let pending = pending_highlight_rule_delete(&settings, "", "r2").expect("pending rule");
+    match &pending {
+        PendingPanelDelete::HighlightRule { name, .. } => assert_eq!(name, "r2"),
+        other => panic!("unexpected pending delete: {other:?}"),
+    }
+
+    // Confirm applies the original delete logic.
+    panels.pending_delete = Some(pending);
+    match panels.pending_delete.take().expect("confirmed delete") {
+        PendingPanelDelete::HighlightRule {
+            group, rule_id, ..
+        } => {
+            assert!(apply_highlight_rule_delete(&mut settings, &group, &rule_id));
+        }
+        other => panic!("unexpected pending delete: {other:?}"),
+    }
+    assert_eq!(settings.highlights.len(), 1);
+    assert_eq!(settings.highlights[0].id, "r1");
+
+    // Named-group rule delete + highlight-group delete.
+    let pending = pending_highlight_rule_delete(&settings, "grp", "gr1").expect("pending rule");
+    match &pending {
+        PendingPanelDelete::HighlightRule {
+            group,
+            rule_id,
+            name,
+        } => {
+            assert_eq!(group, "grp");
+            assert_eq!(rule_id, "gr1");
+            assert_eq!(name, "Group Rule");
+        }
+        other => panic!("unexpected pending delete: {other:?}"),
+    }
+    assert!(apply_highlight_rule_delete(&mut settings, "grp", "gr1"));
+    assert!(settings.highlight_groups["grp"].rules.is_empty());
+
+    let pending = pending_highlight_group_delete(&settings, "grp").expect("pending group");
+    assert_eq!(
+        pending,
+        PendingPanelDelete::HighlightGroup {
+            group_id: "grp".to_string(),
+            name: "My Group".to_string(),
+        }
+    );
+    panels.pending_delete = Some(pending);
+    assert!(settings.highlight_groups.contains_key("grp"));
+    match panels.pending_delete.take().expect("confirmed group") {
+        PendingPanelDelete::HighlightGroup { group_id, .. } => {
+            assert!(apply_highlight_group_delete(&mut settings, &group_id));
+        }
+        other => panic!("unexpected pending delete: {other:?}"),
+    }
+    assert!(!settings.highlight_groups.contains_key("grp"));
+
+    // Stale/changed targets never open a confirm and never panic on apply.
+    assert!(pending_highlight_rule_delete(&settings, "", "missing").is_none());
+    assert!(pending_highlight_group_delete(&settings, "grp").is_none());
+    assert!(!apply_highlight_rule_delete(&mut settings, "", "missing"));
+    assert!(!apply_highlight_rule_delete(&mut settings, "grp", "gr1"));
+    assert!(!apply_highlight_group_delete(&mut settings, "grp"));
+}
+
+#[test]
+fn pending_delete_state_mounts_the_config_panel_dialog() {
+    let mut app = GuiApp::new();
+    assert!(!app.has_config_panel_dialog());
+    app.settings_ui.config_panels.pending_delete = Some(PendingPanelDelete::QuickCommand {
+        group: DEFAULT_GROUP_ID.to_string(),
+        command_id: "clear".to_string(),
+        name: "清屏".to_string(),
+    });
+    assert!(app.has_config_panel_dialog());
+    app.settings_ui.config_panels.pending_delete = None;
+    assert!(!app.has_config_panel_dialog());
+}
+
+#[test]
+fn quick_command_deletes_require_confirmation_and_default_group_never_confirms() {
+    let mut file = QuickCommandsFile::default();
+    file.default_group = DEFAULT_GROUP_ID.to_string();
+    file.groups = vec![
+        QuickCommandGroup {
+            id: DEFAULT_GROUP_ID.to_string(),
+            name: "默认".to_string(),
+            commands: vec![quick_command("clear", Some("清屏"))],
+            ..Default::default()
+        },
+        QuickCommandGroup {
+            id: "work".to_string(),
+            name: "Work".to_string(),
+            commands: vec![quick_command("deploy", Some("Deploy"))],
+            ..Default::default()
+        },
+    ];
+    let mut panels = ConfigPanelsUi::new();
+
+    // The default command group never opens a confirm and is never removed.
+    assert!(is_default_command_group(&file, DEFAULT_GROUP_ID));
+    assert!(pending_command_group_delete(&file, DEFAULT_GROUP_ID).is_none());
+    panels.pending_delete = pending_command_group_delete(&file, DEFAULT_GROUP_ID);
+    assert!(panels.pending_delete.is_none());
+    assert!(!apply_command_group_delete(&mut file, DEFAULT_GROUP_ID));
+    assert!(file
+        .groups
+        .iter()
+        .any(|group| group.id == DEFAULT_GROUP_ID));
+
+    // Deleting a command inside the default group still requires a confirm,
+    // and cancelling keeps it.
+    let pending =
+        pending_quick_command_delete(&file, DEFAULT_GROUP_ID, "clear").expect("pending command");
+    assert_eq!(
+        pending,
+        PendingPanelDelete::QuickCommand {
+            group: DEFAULT_GROUP_ID.to_string(),
+            command_id: "clear".to_string(),
+            name: "清屏".to_string(),
+        }
+    );
+    panels.pending_delete = Some(pending);
+    assert!(panels.pending_delete.is_some());
+    assert_eq!(file.groups[0].commands.len(), 1);
+    assert!(panels.pending_delete.take().is_some());
+    assert_eq!(file.groups[0].commands.len(), 1);
+
+    // Confirm a quick command delete in a named group.
+    let pending = pending_quick_command_delete(&file, "work", "deploy").expect("pending command");
+    panels.pending_delete = Some(pending);
+    match panels.pending_delete.take().expect("confirmed command") {
+        PendingPanelDelete::QuickCommand {
+            group, command_id, ..
+        } => {
+            assert!(apply_quick_command_delete(&mut file, &group, &command_id));
+        }
+        other => panic!("unexpected pending delete: {other:?}"),
+    }
+    assert!(file.groups[1].commands.is_empty());
+
+    // Confirm deleting a non-default command group.
+    let pending = pending_command_group_delete(&file, "work").expect("pending group");
+    assert_eq!(
+        pending,
+        PendingPanelDelete::CommandGroup {
+            group_id: "work".to_string(),
+            name: "Work".to_string(),
+        }
+    );
+    panels.pending_delete = Some(pending);
+    assert_eq!(file.groups.len(), 2);
+    match panels.pending_delete.take().expect("confirmed group") {
+        PendingPanelDelete::CommandGroup { group_id, .. } => {
+            assert!(apply_command_group_delete(&mut file, &group_id));
+        }
+        other => panic!("unexpected pending delete: {other:?}"),
+    }
+    assert_eq!(file.groups.len(), 1);
+    assert_eq!(file.groups[0].id, DEFAULT_GROUP_ID);
+
+    // Stale/changed targets: no pending target, no-op apply, no panic.
+    assert!(pending_quick_command_delete(&file, "work", "deploy").is_none());
+    assert!(pending_command_group_delete(&file, "work").is_none());
+    assert!(!apply_quick_command_delete(&mut file, "work", "deploy"));
+    assert!(!apply_command_group_delete(&mut file, "work"));
+}

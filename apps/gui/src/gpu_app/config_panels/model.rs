@@ -77,6 +77,29 @@ impl CommandTab {
     }
 }
 
+/// A destructive config-panel delete waiting for the shared `Dialog` confirm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::gpu_app) enum PendingPanelDelete {
+    HighlightRule {
+        group: String,
+        rule_id: String,
+        name: String,
+    },
+    HighlightGroup {
+        group_id: String,
+        name: String,
+    },
+    QuickCommand {
+        group: String,
+        command_id: String,
+        name: String,
+    },
+    CommandGroup {
+        group_id: String,
+        name: String,
+    },
+}
+
 /// Dropdown key for config-panel selects (binding tables / logging fields).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::gpu_app) enum PanelDropdown {
@@ -131,6 +154,8 @@ pub(in crate::gpu_app) struct ConfigPanelsUi {
     pub cmd_group: String,
     /// Dialog for adding/renaming a command group.
     pub cmd_group_dialog: Option<GroupDialog>,
+    /// Delete action waiting for explicit confirmation (None = no confirm).
+    pub pending_delete: Option<PendingPanelDelete>,
     pub log_tab: LogTab,
     pub hl_tab: HighlightTab,
     pub cmd_tab: CommandTab,

@@ -49,14 +49,18 @@ use crate::settings_config::{
 };
 
 mod commands;
+mod confirm;
 mod core;
 mod dialogs;
 mod dropdown;
 mod highlights;
 mod logging;
 mod model;
+#[cfg(test)]
+mod tests;
 
 pub(super) use commands::*;
+pub(super) use confirm::*;
 pub(super) use core::*;
 pub(super) use dialogs::*;
 pub(super) use dropdown::*;

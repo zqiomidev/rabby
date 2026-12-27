@@ -204,7 +204,7 @@ impl GuiApp {
                             true,
                             cx,
                             move |this, _window, cx| {
-                                this.delete_highlight_group(&gid_delete, cx);
+                                this.request_delete_highlight_group(&gid_delete, cx);
                             },
                         ));
                     group_card = group_card.child(row);
@@ -349,7 +349,7 @@ impl GuiApp {
                                 true,
                                 cx,
                                 move |this, _window, cx| {
-                                    this.delete_highlight_rule(
+                                    this.request_delete_highlight_rule(
                                         &cur_group_delete,
                                         &rid_delete,
                                         cx,
