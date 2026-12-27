@@ -337,7 +337,7 @@ impl HighlightStyle {
 
 /// How a rule's `pattern` is interpreted.
 ///
-/// `regex` (default, backward compatible) uses the linear-time `regex` engine.
+/// `regex` (default) uses the linear-time `regex` engine.
 /// `literal` performs a plain substring match (implemented by escaping the
 /// pattern before compiling), so characters like `.`, `[`, `(`, `*` match
 /// themselves.

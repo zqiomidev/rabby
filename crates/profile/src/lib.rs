@@ -897,7 +897,7 @@ mcp_server:
   permissions:
     default: allow
     tools:
-      allow: [terminal_status, session.list, system_status, not_a_tool, secret_get]
+      allow: [terminal_status, session.list, session_input, not_a_tool, secret_get]
       deny: [profile_save, secret.resolve]
 "#;
         let report = validate_text(perms, Format::Yaml, "global.yaml", &ctx());

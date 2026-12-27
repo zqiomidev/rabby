@@ -127,11 +127,9 @@ async fn main() -> Result<()> {
     let socket_name = resolve_socket_name(args.socket.as_deref());
     let _lock_file = acquire_single_instance_lock(&socket_name)?;
 
-    // Resolve the shared data layout (docs/09 §4), create the standard
-    // subdirectories and copy legacy `~/.config/dotterm/{profiles,plugins}`
-    // once before Profile discovery so existing users keep their data.
+    // Resolve the shared data layout (docs/09 §4) and create the standard
+    // subdirectories before Profile discovery.
     let ensured_layout = dotterm_paths::ensure_data_dirs();
-    let migration = dotterm_paths::migrate_legacy_data();
 
     // Profile store must exist before logging init so `global.logging` can
     // configure the app (debug) log (docs/08 §4.1). Defaults apply when the
@@ -154,16 +152,6 @@ async fn main() -> Result<()> {
             "data layout resolved"
         ),
         Err(e) => warn!(error = %e, "failed to create data directories"),
-    }
-    if migration.profiles_copied > 0 || migration.plugins_copied > 0 {
-        info!(
-            profiles = migration.profiles_copied,
-            plugins = migration.plugins_copied,
-            "migrated legacy user data into the data root"
-        );
-    }
-    for err in &migration.errors {
-        warn!(error = %err, "legacy data migration reported an issue");
     }
 
     let supervisor = Arc::new(SessionSupervisor::new());

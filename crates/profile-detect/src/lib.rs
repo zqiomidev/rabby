@@ -37,7 +37,7 @@ pub use serial::{enumerate_serial_devices, parse_serial_records, serial_profiles
 pub use shell::{detect_shells, detect_shells_with};
 pub use ssh_config::{
     load_ssh_hosts_from_path, parse_ssh_config_text, ssh_config_path, ssh_profiles_from_config_text,
-    ssh_profiles_from_hosts, SshConfigHost, SshHost,
+    ssh_profiles_from_hosts, SshHost,
 };
 pub use wsl::{decode_wsl_output, detect_wsl_profiles, parse_wsl_quiet_output, parse_wsl_verbose_output, wsl_profiles_from_distros};
 

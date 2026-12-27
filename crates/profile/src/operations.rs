@@ -56,19 +56,15 @@ pub const HARD_FORBIDDEN_PATTERNS: &[&str] = &[
     "token",
 ];
 
-/// Resolve an MCP tool name, canonical operation name or documented alias to
-/// its catalog entry. Matching is ASCII case-insensitive on trimmed input.
+/// Resolve an MCP tool name or canonical operation name to its catalog entry.
+/// Matching is ASCII case-insensitive on trimmed input.
 pub fn find_operation(name: &str) -> Option<&'static OperationInfo> {
     let name = name.trim();
     if name.is_empty() {
         return None;
     }
     OPERATIONS.iter().find(|op| {
-        op.canonical.eq_ignore_ascii_case(name)
-            || op.tool.eq_ignore_ascii_case(name)
-            // docs/06 §5.1 spells the status tool `system_status`; the server
-            // keeps the historical `terminal_status` name and accepts both.
-            || (op.canonical == "system.status" && name.eq_ignore_ascii_case("system_status"))
+        op.canonical.eq_ignore_ascii_case(name) || op.tool.eq_ignore_ascii_case(name)
     })
 }
 
@@ -104,13 +100,13 @@ mod tests {
     }
 
     #[test]
-    fn find_operation_accepts_tool_canonical_and_alias() {
+    fn find_operation_accepts_tool_and_canonical() {
         let op = find_operation("session_snapshot").unwrap();
         assert_eq!(op.canonical, "session.snapshot");
         assert_eq!(op.kind, OperationKind::Read);
         assert_eq!(find_operation("session.snapshot").unwrap().tool, "session_snapshot");
         assert_eq!(find_operation("  Session_Input  ").unwrap().canonical, "session.input");
-        assert_eq!(find_operation("system_status").unwrap().tool, "terminal_status");
+        assert!(find_operation("system_status").is_none());
         assert_eq!(find_operation("terminal_status").unwrap().canonical, "system.status");
         assert_eq!(find_operation("command.run").unwrap().kind, OperationKind::Write);
         assert_eq!(find_operation("session_reconnect").unwrap().canonical, "session.reconnect");

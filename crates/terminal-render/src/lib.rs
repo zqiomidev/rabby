@@ -1759,7 +1759,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_style_tables_stay_backwards_compatible() {
+    fn empty_style_tables_degrade_to_default_style() {
         let mut grid = TerminalGrid::new(4, 1);
         grid.apply_snapshot(&snapshot_with_styles(
             vec![LineDelta { row: 0, runs: vec![run(0, "ab", 2 | (3 << 5))] }],
@@ -1775,7 +1775,7 @@ mod tests {
         assert_eq!(span.resolved.fg, StyleColor::Ansi(1));
         assert_eq!(span.resolved.bg, StyleColor::Ansi(2));
 
-        // Legacy snapshots referencing extended ids without a table degrade to default.
+        // Extended style ids with no table degrade to the default style.
         assert_eq!(resolve_style(EXTENDED_STYLE_FLAG | 1, grid.styles()), ResolvedStyle::default());
     }
 

@@ -255,7 +255,6 @@ pub enum NewlineMode {
 #[serde(rename_all = "kebab-case")]
 pub enum BackspaceMode {
     #[default]
-    #[serde(alias = "pass-through", alias = "passthrough")]
     Backspace,
     CtrlH,
     #[serde(rename = "ctrl-?")]

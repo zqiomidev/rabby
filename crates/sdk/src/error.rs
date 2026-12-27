@@ -45,8 +45,6 @@ pub enum ErrorCode {
     PluginTimeout,
     PluginCrashed,
     PluginProtocolError,
-    /// Builtin/legacy target unavailable (kept for compatibility).
-    PluginTargetUnavailable,
     /// WASM module compile/load failure or missing ABI export.
     PluginWasmLoadFailed,
     /// WASM trap / panic / invalid response.
@@ -94,7 +92,6 @@ impl ErrorCode {
             "plugin_timeout" => Self::PluginTimeout,
             "plugin_crashed" => Self::PluginCrashed,
             "plugin_protocol_error" => Self::PluginProtocolError,
-            "plugin_target_unavailable" => Self::PluginTargetUnavailable,
             "plugin_wasm_load_failed" => Self::PluginWasmLoadFailed,
             "plugin_wasm_trap" => Self::PluginWasmTrap,
             "plugin_wasm_limit" => Self::PluginWasmLimit,
@@ -138,7 +135,6 @@ impl ErrorCode {
             Self::PluginTimeout => "plugin_timeout",
             Self::PluginCrashed => "plugin_crashed",
             Self::PluginProtocolError => "plugin_protocol_error",
-            Self::PluginTargetUnavailable => "plugin_target_unavailable",
             Self::PluginWasmLoadFailed => "plugin_wasm_load_failed",
             Self::PluginWasmTrap => "plugin_wasm_trap",
             Self::PluginWasmLimit => "plugin_wasm_limit",

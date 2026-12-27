@@ -87,8 +87,6 @@ impl HeadlessConnectionsEnv {
         // state from there. Tests are serialized by `suite_lock`.
         let data_dir = tmp.path().join("data");
         std::fs::create_dir_all(data_dir.join("profiles")).expect("data profiles dir");
-        std::fs::write(data_dir.join(".legacy-migration-v1"), b"1\n")
-            .expect("legacy migration marker");
         let prev_data_dir = std::env::var_os("DOTTERM_DATA_DIR");
         std::env::set_var("DOTTERM_DATA_DIR", &data_dir);
         let socket = format!(

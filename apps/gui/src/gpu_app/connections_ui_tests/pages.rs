@@ -26,10 +26,6 @@ impl PageEnv {
     fn new(cx: &mut TestAppContext) -> Self {
         let lock = page_env_lock();
         let data_dir = tempfile::tempdir().expect("isolated data dir");
-        // Skip legacy `~/.config/dotterm` migration so only fixture/core
-        // builtins and auto-detected profiles are present.
-        std::fs::write(data_dir.path().join(".legacy-migration-v1"), b"1\n")
-            .expect("write legacy migration marker");
         std::env::set_var("DOTTERM_DATA_DIR", data_dir.path());
         let env = HeadlessConnectionsEnv::new(cx);
         Self {

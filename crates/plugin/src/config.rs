@@ -755,7 +755,7 @@ plugins:
         - session.list
       events: []
 "#;
-        let migrated = set_plugin_enabled(
+        let updated = set_plugin_enabled(
             block_style,
             "com.example.notifier",
             true,
@@ -763,12 +763,12 @@ plugins:
             None,
         )
         .unwrap();
-        assert!(migrated.contains("# header"));
-        assert!(migrated.contains("# comment above enabled"));
-        assert!(migrated.contains("# inline enabled comment"));
-        assert!(migrated.contains("# keep list comment"), "{migrated}");
-        assert!(!migrated.contains("- session.list"), "{migrated}");
-        let cfg = parse_plugins_yaml(&migrated).unwrap().unwrap();
+        assert!(updated.contains("# header"));
+        assert!(updated.contains("# comment above enabled"));
+        assert!(updated.contains("# inline enabled comment"));
+        assert!(updated.contains("# keep list comment"), "{updated}");
+        assert!(!updated.contains("- session.list"), "{updated}");
+        let cfg = parse_plugins_yaml(&updated).unwrap().unwrap();
         let entry = cfg.entries.get("com.example.notifier").unwrap();
         assert!(entry.enabled);
         assert_eq!(entry.operations, vec!["session.list", "session.read"]);

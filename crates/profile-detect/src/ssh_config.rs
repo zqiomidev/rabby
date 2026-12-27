@@ -44,9 +44,6 @@ pub struct SshHost {
     pub proxy_jump: Option<String>,
 }
 
-/// Backwards-friendly alias for the parsed host type.
-pub type SshConfigHost = SshHost;
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct SshHostOptions {
     hostname: Option<String>,

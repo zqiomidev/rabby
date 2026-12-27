@@ -28,8 +28,6 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
 pub const WATCH_DEBOUNCE_MS: u64 = 200;
-/// Legacy user Profile directory (pre data-layout; migration source only).
-pub const USER_PROFILES_DIR: &str = ".config/dotterm/profiles";
 pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
 
 pub use dotterm_profile::{

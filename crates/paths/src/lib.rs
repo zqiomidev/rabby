@@ -30,16 +30,11 @@
 //!
 //! `install-root` is the directory containing the GUI/Core executable, or the
 //! parent of `bin/` when the executable lives in `<install-root>/bin` (CLI).
-//!
-//! Legacy user data under `~/.config/dotterm/{profiles,plugins}` is copied
-//! (never moved or overwritten) into the new data root on first run by
-//! [`migrate_legacy_data`].
 
 use std::{
     env,
     ffi::OsString,
-    fs,
-    io::{self, Write as _},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -70,11 +65,6 @@ pub fn is_valid_plugin_data_id(plugin_id: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
-
-/// Relative legacy config directory under the user home (`~/.config/dotterm`).
-pub const LEGACY_CONFIG_RELATIVE: &str = ".config/dotterm";
-/// Marker written into the data root once legacy migration has been attempted.
-pub const LEGACY_MIGRATION_MARKER: &str = ".legacy-migration-v1";
 
 /// Where the active data root came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,17 +142,6 @@ impl EnvSnapshot {
             xdg_data_home: non_empty(env::var_os("XDG_DATA_HOME")),
         }
     }
-}
-
-/// `HOME` first, then `USERPROFILE` (matches legacy path resolution).
-pub fn home_dir() -> Option<PathBuf> {
-    home_dir_from(&EnvSnapshot::from_process())
-}
-
-fn home_dir_from(env: &EnvSnapshot) -> Option<PathBuf> {
-    non_empty(env.home.clone())
-        .or_else(|| non_empty(env.userprofile.clone()))
-        .map(PathBuf::from)
 }
 
 fn platform_home(env: &EnvSnapshot) -> Option<PathBuf> {
@@ -440,11 +419,6 @@ pub fn install_plugin_dir() -> Option<PathBuf> {
         .map(|root| root.join(PLUGINS_SUBDIR))
 }
 
-/// Legacy `~/.config/dotterm` directory (pre data-layout, migration source).
-pub fn legacy_config_dir() -> Option<PathBuf> {
-    home_dir().map(|home| home.join(LEGACY_CONFIG_RELATIVE))
-}
-
 /// Create the standard data subdirectories (`profiles`, `logs`, `state`,
 /// `plugins`) under the active data root.
 pub fn ensure_data_dirs() -> io::Result<DataLayout> {
@@ -458,156 +432,6 @@ pub fn ensure_data_dirs() -> io::Result<DataLayout> {
         fs::create_dir_all(&dir)?;
     }
     Ok(layout)
-}
-
-/// Result of attempting legacy user-data migration.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MigrationReport {
-    /// True when migration had already run or could not be attempted.
-    pub skipped: bool,
-    /// Whether a legacy `~/.config/dotterm` directory existed.
-    pub legacy_found: bool,
-    pub profiles_copied: usize,
-    pub plugins_copied: usize,
-    /// Non-fatal errors (paths are safe to log; file contents never are).
-    pub errors: Vec<String>,
-}
-
-/// Copy legacy user data from `legacy_root/{profiles,plugins}` into the data
-/// root without overwriting existing files. Never moves or deletes anything.
-pub fn migrate_legacy_data_into(
-    legacy_root: &Path,
-    layout: &DataLayout,
-    write_marker: bool,
-) -> MigrationReport {
-    let mut report = MigrationReport::default();
-    let marker = layout.root.join(LEGACY_MIGRATION_MARKER);
-    if marker.is_file() {
-        report.skipped = true;
-        return report;
-    }
-    if path_within(&layout.root, legacy_root) || path_within(legacy_root, &layout.root) {
-        // Legacy and target overlap (e.g. DOTTERM_DATA_DIR points at the legacy dir).
-        report.skipped = true;
-        return report;
-    }
-    if !legacy_root.is_dir() {
-        if write_marker {
-            let _ = fs::create_dir_all(&layout.root).and_then(|_| {
-                fs::write(&marker, b"1\n").map_err(io::Error::from)
-            });
-        }
-        return report;
-    }
-    report.legacy_found = true;
-    if let Err(e) = fs::create_dir_all(&layout.root) {
-        report.errors.push(format!(
-            "cannot create data root '{}': {e}",
-            layout.root.display()
-        ));
-        return report;
-    }
-
-    report.profiles_copied = copy_tree_missing(
-        &legacy_root.join(PROFILES_SUBDIR),
-        &layout.profiles_dir(),
-        &mut report.errors,
-    );
-    report.plugins_copied = copy_tree_missing(
-        &legacy_root.join(PLUGINS_SUBDIR),
-        &layout.plugins_dir(),
-        &mut report.errors,
-    );
-
-    if write_marker && report.errors.is_empty() {
-        if let Err(e) = fs::write(&marker, b"1\n") {
-            report
-                .errors
-                .push(format!("cannot write migration marker '{}': {e}", marker.display()));
-        }
-    }
-    report
-}
-
-/// Migrate legacy user data for the current process layout.
-pub fn migrate_legacy_data() -> MigrationReport {
-    let layout = data_layout();
-    match legacy_config_dir() {
-        Some(legacy) => migrate_legacy_data_into(&legacy, &layout, true),
-        None => MigrationReport {
-            skipped: true,
-            ..Default::default()
-        },
-    }
-}
-
-fn copy_tree_missing(src: &Path, dst: &Path, errors: &mut Vec<String>) -> usize {
-    if !src.is_dir() {
-        return 0;
-    }
-    let mut copied = 0usize;
-    let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
-    while let Some((from_dir, to_dir)) = stack.pop() {
-        if let Err(e) = fs::create_dir_all(&to_dir) {
-            errors.push(format!("cannot create '{}': {e}", to_dir.display()));
-            continue;
-        }
-        let entries = match fs::read_dir(&from_dir) {
-            Ok(entries) => entries,
-            Err(e) => {
-                errors.push(format!("cannot read '{}': {e}", from_dir.display()));
-                continue;
-            }
-        };
-        let mut children: Vec<_> = entries.filter_map(Result::ok).collect();
-        children.sort_by_key(|entry| entry.file_name());
-        for entry in children {
-            let name = entry.file_name();
-            let name_lossy = name.to_string_lossy();
-            // Skip hidden temp files (ProfileStore ignores them too) and VCS dirs.
-            if name_lossy.starts_with('.') || name_lossy.ends_with(".tmp") || name_lossy.ends_with(".bak") {
-                continue;
-            }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let from = entry.path();
-            let to = to_dir.join(&name);
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                stack.push((from, to));
-            } else if file_type.is_file() {
-                if to.exists() {
-                    continue;
-                }
-                match copy_new_file(&from, &to) {
-                    Ok(true) => copied += 1,
-                    Ok(false) => {}
-                    Err(e) => errors.push(format!(
-                        "cannot copy '{}' to '{}': {e}",
-                        from.display(),
-                        to.display()
-                    )),
-                }
-            }
-        }
-    }
-    copied
-}
-
-fn copy_new_file(from: &Path, to: &Path) -> io::Result<bool> {
-    let bytes = fs::read(from)?;
-    match fs::OpenOptions::new().write(true).create_new(true).open(to) {
-        Ok(mut file) => {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            Ok(true)
-        }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(e),
-    }
 }
 
 #[cfg(test)]
@@ -827,55 +651,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_migration_copies_missing_files_without_overwriting_or_deleting() {
-        let root = temp_root("migrate");
-        let legacy = root.join("legacy");
-        fs::create_dir_all(legacy.join("profiles").join("icons")).unwrap();
-        fs::create_dir_all(legacy.join("plugins").join("hello")).unwrap();
-        fs::write(legacy.join("profiles").join("dev.yaml"), "id: dev\n").unwrap();
-        fs::write(legacy.join("profiles").join("global.yaml"), "old: true\n").unwrap();
-        fs::write(legacy.join("profiles").join(".hidden.yaml"), "hidden: true\n").unwrap();
-        fs::write(legacy.join("profiles").join("icons").join("x.svg"), "<svg/>").unwrap();
-        fs::write(legacy.join("plugins").join("hello").join("plugin.yaml"), "id: hello\n").unwrap();
-
-        let layout = DataLayout {
-            root: root.join("data"),
-            kind: DataRootKind::Explicit,
-            install_root: None,
-        };
-        // Pre-existing target file must not be overwritten.
-        fs::create_dir_all(layout.profiles_dir()).unwrap();
-        fs::write(layout.profiles_dir().join("global.yaml"), "new: true\n").unwrap();
-
-        let report = migrate_legacy_data_into(&legacy, &layout, true);
-        assert!(report.legacy_found);
-        assert!(!report.skipped);
-        assert_eq!(report.profiles_copied, 2, "dev.yaml + icons/x.svg");
-        assert_eq!(report.plugins_copied, 1);
-        assert!(report.errors.is_empty(), "{:?}", report.errors);
-        assert_eq!(
-            fs::read_to_string(layout.profiles_dir().join("global.yaml")).unwrap(),
-            "new: true\n"
-        );
-        assert_eq!(
-            fs::read_to_string(layout.profiles_dir().join("dev.yaml")).unwrap(),
-            "id: dev\n"
-        );
-        assert!(layout.profiles_dir().join("icons").join("x.svg").is_file());
-        assert!(layout.plugins_dir().join("hello").join("plugin.yaml").is_file());
-        assert!(!layout.profiles_dir().join(".hidden.yaml").exists());
-        // Source data is left intact.
-        assert!(legacy.join("profiles").join("dev.yaml").is_file());
-        assert!(layout.root.join(LEGACY_MIGRATION_MARKER).is_file());
-
-        // Second run is a no-op.
-        let second = migrate_legacy_data_into(&legacy, &layout, true);
-        assert!(second.skipped);
-        assert_eq!(second.profiles_copied, 0);
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn plugin_data_dir_uses_plugins_subdir_and_rejects_unsafe_ids() {
         let layout = DataLayout {
             root: PathBuf::from("/data/dotterm"),
@@ -883,30 +658,13 @@ mod tests {
             install_root: None,
         };
         assert_eq!(
-            layout.plugin_data_dir("com.dotterm.builtin.command-bar"),
-            Some(PathBuf::from("/data/dotterm").join("plugins").join("com.dotterm.builtin.command-bar"))
+            layout.plugin_data_dir("com.example.command-bar"),
+            Some(PathBuf::from("/data/dotterm").join("plugins").join("com.example.command-bar"))
         );
         for bad in ["", "../escape", "Bad ID", "com/example", "..", "a\0b", "-leading"] {
             assert_eq!(layout.plugin_data_dir(bad), None, "id {bad:?} must be rejected");
         }
-        assert!(is_valid_plugin_data_id("com.dotterm.builtin.logging"));
+        assert!(is_valid_plugin_data_id("com.example.logging"));
         assert!(!is_valid_plugin_data_id("UPPER"));
-    }
-
-    #[test]
-    fn legacy_migration_skips_when_no_legacy_dir_and_writes_marker() {
-        let root = temp_root("migrate-none");
-        let legacy = root.join("missing-legacy");
-        let layout = DataLayout {
-            root: root.join("data"),
-            kind: DataRootKind::Explicit,
-            install_root: None,
-        };
-        let report = migrate_legacy_data_into(&legacy, &layout, true);
-        assert!(!report.skipped);
-        assert!(!report.legacy_found);
-        assert_eq!(report.profiles_copied, 0);
-        assert!(layout.root.join(LEGACY_MIGRATION_MARKER).is_file());
-        let _ = fs::remove_dir_all(root);
     }
 }

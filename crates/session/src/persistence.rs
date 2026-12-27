@@ -43,6 +43,7 @@ pub enum PersistenceError {
 /// secret values injected from the keychain). Stored only when the Profile
 /// opts in (`runtime.restore.enabled` + `include_scrollback`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PersistedScrollback {
     #[serde(default)]
     pub text: String,
@@ -53,6 +54,7 @@ pub struct PersistedScrollback {
 
 /// One session descriptor captured in the runtime state file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PersistedSession {
     pub id: String,
     pub profile_id: String,
@@ -80,6 +82,7 @@ impl PersistedSession {
 
 /// Runtime workspace pointer: which sessions were active. Layout stays GUI-owned.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PersistedWorkspace {
     #[serde(default)]
     pub active_session_ids: Vec<String>,
@@ -87,8 +90,8 @@ pub struct PersistedWorkspace {
 
 /// Full contents of the runtime state file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PersistedRuntimeState {
-    #[serde(default = "default_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
     pub saved_at_unix_seconds: u64,
@@ -96,10 +99,6 @@ pub struct PersistedRuntimeState {
     pub sessions: Vec<PersistedSession>,
     #[serde(default)]
     pub workspace: PersistedWorkspace,
-}
-
-fn default_schema_version() -> u32 {
-    RUNTIME_STATE_SCHEMA_VERSION
 }
 
 impl Default for PersistedRuntimeState {
@@ -322,29 +321,33 @@ mod tests {
         );
         assert_eq!(loaded.sessions[1].scrollback, None);
 
-        // Legacy files without the new optional field still load.
+        // The optional scrollback field may be omitted.
         fs::write(
             store.path(),
             br#"{"schema_version":1,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"local","profile_revision":1,"state":"Connected"}]}"#,
         )
         .unwrap();
-        let legacy = store.load().unwrap().unwrap();
-        assert_eq!(legacy.sessions[0].scrollback, None);
-        assert_eq!(legacy.sessions[0].id, "s-9");
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(loaded.sessions[0].scrollback, None);
+        assert_eq!(loaded.sessions[0].id, "s-9");
     }
 
     #[test]
-    fn unknown_fields_are_ignored_for_forward_compatibility() {
+    fn unknown_fields_and_missing_schema_version_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let store = RuntimeStateStore::new(dir.path());
-        fs::write(
-            store.path(),
-            br#"{"schema_version":1,"saved_at_unix_seconds":7,"extra_field":true,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"ssh","profile_revision":2,"state":"Connected","future":1}],"workspace":{"active_session_ids":["s-9"],"layout_hint":"ignored"}}"#,
-        )
-        .unwrap();
-        let loaded = store.load().unwrap().unwrap();
-        assert_eq!(loaded.saved_at_unix_seconds, 7);
-        assert_eq!(loaded.sessions[0].id, "s-9");
-        assert_eq!(loaded.workspace.active_session_ids, vec!["s-9"]);
+        for raw in [
+            br#"{"schema_version":1,"saved_at_unix_seconds":7,"extra_field":true,"sessions":[]}"#.as_slice(),
+            br#"{"schema_version":1,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"ssh","profile_revision":2,"state":"Connected","future":1}]}"#.as_slice(),
+            br#"{"schema_version":1,"workspace":{"active_session_ids":["s-9"],"layout_hint":"extra"}}"#.as_slice(),
+            br#"{"sessions":[]}"#.as_slice(),
+        ] {
+            fs::write(store.path(), raw).unwrap();
+            assert!(
+                matches!(store.load(), Err(PersistenceError::Corrupt(_))),
+                "expected Corrupt for {}",
+                String::from_utf8_lossy(raw)
+            );
+        }
     }
 }
