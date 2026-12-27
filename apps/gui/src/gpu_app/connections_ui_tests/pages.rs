@@ -1076,8 +1076,8 @@ fn picker_templates_and_picker_duplicate(cx: &mut TestAppContext) {
         match idx {
             0 => {
                 assert_eq!(modal_field(&env, cx, "host").as_deref(), Some(""));
-                assert_eq!(modal_field(&env, cx, "port").as_deref(), Some(""));
-                assert_eq!(modal_field(&env, cx, "username").as_deref(), Some(""));
+                assert_eq!(modal_field(&env, cx, "port").as_deref(), Some("22"));
+                assert_eq!(modal_field(&env, cx, "username").as_deref(), Some("root"));
                 assert_eq!(
                     env.app_read(cx, |app, _| app.test_connections_modal_auth()),
                     Some("auto")

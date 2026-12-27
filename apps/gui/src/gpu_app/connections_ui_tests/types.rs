@@ -333,7 +333,7 @@ fn serial_advanced_controls_parity_flow_and_reopen(cx: &mut TestAppContext) {
     open_session_end_menu(&mut env, cx);
     assert_eq!(
         dropdown_labels(&mut env, cx, 4),
-        vec!["自动", "保留", "重连", "关闭"]
+        vec!["自动", "保留", "重新连接", "关闭"]
     );
     assert!(!env.exists(cx, "ui-dropdown-row-4"));
     env.click(cx, "ui-dropdown-row-2");
@@ -511,7 +511,7 @@ fn telnet_template_validation_save_and_reopen(cx: &mut TestAppContext) {
     open_session_end_menu(&mut env, cx);
     assert_eq!(
         dropdown_labels(&mut env, cx, 4),
-        vec!["自动", "保留", "重连", "关闭"]
+        vec!["自动", "保留", "重新连接", "关闭"]
     );
     assert!(!env.exists(cx, "ui-dropdown-row-4"));
     env.click(cx, "ui-dropdown-row-2");
@@ -587,7 +587,7 @@ fn raw_socket_template_reuses_telnet_kind(cx: &mut TestAppContext) {
     // Raw socket template currently reuses the Telnet modal/connection kind.
     assert_eq!(env.modal_kind(cx), Some("telnet"));
     assert_input(&env, cx, "modal.host", "");
-    assert_input(&env, cx, "modal.port", "23");
+    assert_input(&env, cx, "modal.port", "1234");
     assert_eq!(env.clear_terminal(cx), Some(false));
     assert!(env.exists(cx, "ui-modal-clear-terminal"));
     assert!(!env.exists(cx, "connection-tab-advanced"));
@@ -605,13 +605,13 @@ fn raw_socket_template_reuses_telnet_kind(cx: &mut TestAppContext) {
     let doc = yaml_doc(&content);
     assert_eq!(yaml_scalar(&doc, &["connection", "type"]).as_deref(), Some("telnet"));
     assert_eq!(yaml_scalar(&doc, &["connection", "host"]).as_deref(), Some("10.0.0.5"));
-    assert_eq!(yaml_scalar(&doc, &["connection", "port"]).as_deref(), Some("23"));
+    assert_eq!(yaml_scalar(&doc, &["connection", "port"]).as_deref(), Some("1234"));
     env.wait_element(cx, &format!("conn-row-{id}"), true, 5000, "raw socket row");
 
     env.click(cx, &format!("conn-row-{id}"));
     env.wait_element(cx, "cu-input:modal.host", true, 5000, "raw socket edit modal");
     assert_input(&env, cx, "modal.host", "10.0.0.5");
-    assert_input(&env, cx, "modal.port", "23");
+    assert_input(&env, cx, "modal.port", "1234");
 }
 
 // ---------------------------------------------------------------------------

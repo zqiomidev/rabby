@@ -236,28 +236,32 @@ mod tests {
     }
 
     #[test]
-    fn builtin_telnet_template_entry_opens_new_config_modal() {
+    fn builtin_template_entries_open_new_config_modal() {
         let app = include_str!("gpu_app.rs");
         let connections = include_str!("gpu_app/connections_ui.rs");
         let picker = include_str!("gpu_app/picker.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
+        assert!(connections.contains("pub(super) const BUILTIN_SSH_TEMPLATE_ID"));
         assert!(connections.contains("pub(super) const BUILTIN_TELNET_TEMPLATE_ID"));
-        assert!(connections.contains("template_kind: Option<UiKind>"));
-        assert!(connections.contains("template_kind: Some(UiKind::Telnet)"));
+        assert!(connections.contains("pub(super) const BUILTIN_SERIAL_TEMPLATE_ID"));
+        assert!(connections.contains("pub(super) const BUILTIN_RAW_TEMPLATE_ID"));
+        assert!(connections.contains("BUILTIN_TEMPLATES"));
+        assert!(connections.contains("open_builtin_template_by_id"));
         assert!(connections.contains("open_builtin_telnet_template"));
-        assert!(connections.contains("modal.port = \"23\".to_string()"));
-        assert!(connections.contains("this.ui_open_template(kind, cx)"));
-        // Synthetic row lives in the built-in bucket and is searchable.
-        assert!(connections.contains("buckets\n                .entry(\"builtin\".to_string())"));
-        assert!(connections.contains("ConnectionKind::Telnet.filter_keywords()"));
-        // The top profile selector shows the same entry and routes selection
+        assert!(connections.contains("modal.port = \"23\".to_string()") == false);
+        assert!(connections.contains(".unwrap_or(\"23\")"));
+        assert!(connections.contains("this.ui_open_template_opts(tpl.kind, Some(tpl), cx)"));
+        // Synthetic rows live in the built-in bucket and are searchable.
+        assert!(connections.contains("buckets\n                    .entry(\"builtin\".to_string())"));
+        assert!(connections.contains("conn_kind.filter_keywords()"));
+        // The top profile selector shows the same entries and routes selection
         // to the New config modal instead of session.open.
-        assert!(app.contains("connections_ui::BUILTIN_TELNET_TEMPLATE_ID"));
-        assert!(app.contains("open_builtin_telnet_template"));
+        assert!(app.contains("connections_ui::BUILTIN_TEMPLATES"));
+        assert!(app.contains("open_builtin_template_by_id"));
         assert!(picker.contains("open_picked_profile(click_id.clone(), window, cx)"));
-        assert!(zh.contains("telnet_template_desc:"));
-        assert!(en.contains("telnet_template_desc:"));
+        assert!(!zh.contains("telnet_template_desc:"));
+        assert!(!en.contains("telnet_template_desc:"));
         // Existing "+ New" picker already offers the Telnet template.
         assert!(connections.contains("connections_ui.tpl_telnet"));
     }

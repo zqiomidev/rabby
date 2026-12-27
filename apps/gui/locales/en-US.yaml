@@ -367,6 +367,10 @@ connections:
     core_offline: "Core offline: cannot save config"
     unsupported_kind: "Unsupported connection type"
     show_recent_invalid: "Recent config count must be 0 or a positive integer"
+    theme_invalid: "Color scheme does not exist"
+    proxy_command_required: "Proxy command is required"
+    proxy_host_required: "Proxy host is required"
+    proxy_port_invalid: "Proxy port must be between 1 and 65535"
     group_parent_cycle: "A group cannot be its own parent or descendant"
     forward_invalid: "Port forwarding requires valid ports and hosts"
 
@@ -827,7 +831,6 @@ connections_ui:
   picker_duplicate: "Duplicate an existing config"
   tpl_ssh: "SSH connection"
   tpl_telnet: "Telnet session"
-  telnet_template_desc: "Click to create a Telnet config (host + port 23)"
   tpl_serial: "Serial connection"
   tpl_raw: "Raw socket connection"
   demo_serial_std: "Serial: (Standard port type) COM1"
@@ -853,7 +856,10 @@ connections_ui:
   provider_telnet: "Telnet"
   provider_wsl: "WSL"
   defaults_for: "Defaults for %{type}"
-  restore_defaults: "Restore settings to inherited defaults?"
+  restore_defaults: "Restore settings to defaults"
+  colors:
+    default: "Default"
+    scheme: "Color scheme"
   modal:
     name: "Name"
     group: "Group"
@@ -875,6 +881,7 @@ connections_ui:
     tab_ports: "Ports"
     tab_advanced: "Advanced"
     tab_ciphers: "Ciphers"
+    tab_colors: "Colors"
     tab_login_scripts: "Login scripts"
     tab_input: "Input"
   ssh_options:
@@ -892,7 +899,7 @@ connections_ui:
     host: "Host"
     port: "Port"
     username: "Username"
-    username_placeholder: "Default user"
+    username_placeholder: "Ask every time"
     jump_host: "Jump host"
     select: "Select"
     socks_host: "SOCKS proxy host"
@@ -941,6 +948,7 @@ connections_ui:
     host_key: "Host key"
     compression: "Compression"
   scripts:
+    options: "Options"
     expect: "Expect"
     send: "Send"
     exact: "Exact match"
@@ -996,6 +1004,7 @@ connections_ui:
     arguments: "Arguments"
     add: "Add"
     run_as_admin: "Run as administrator"
+    browse: "Choose folder"
     cwd: "Working directory"
     cwd_placeholder: "Home directory"
     env: "Environment"

@@ -3373,25 +3373,28 @@ impl GuiApp {
             }
             items.push(self.build_picker_item(summary));
         }
-        // Synthetic built-in entry: the profile selector mirrors the
-        // Connections page's built-in Telnet template row. Selecting it opens
-        // the "New config" modal pre-filled with the Telnet template instead
-        // of trying to connect an empty host.
-        if ui.show_builtin
-            && !blacklist.contains(connections_ui::BUILTIN_TELNET_TEMPLATE_ID)
-        {
-            items.push(PickerItem {
-                id: connections_ui::BUILTIN_TELNET_TEMPLATE_ID.to_string(),
-                name: t("connections_ui.tpl_telnet"),
-                badge: "TELNET".to_string(),
-                group: PickerGroup::Builtin,
-                group_label: String::new(),
-                favorite: false,
-                status: "ok".into(),
-                description: t("connections_ui.telnet_template_desc"),
-                free_input: None,
-                weight: 0,
-            });
+        // Synthetic built-in entries: the profile selector mirrors the
+        // Connections page's built-in template rows. Selecting one opens the
+        // "New config" modal pre-filled with that template instead of trying
+        // to connect with empty endpoints.
+        if ui.show_builtin {
+            for template in connections_ui::BUILTIN_TEMPLATES {
+                if blacklist.contains(template.id) {
+                    continue;
+                }
+                items.push(PickerItem {
+                    id: template.id.to_string(),
+                    name: t(template.name_key),
+                    badge: template.badge.to_string(),
+                    group: PickerGroup::Builtin,
+                    group_label: String::new(),
+                    favorite: false,
+                    status: "ok".into(),
+                    description: String::new(),
+                    free_input: None,
+                    weight: 0,
+                });
+            }
         }
         self.picker.set_items(items);
     }
@@ -3619,8 +3622,8 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if profile_id == connections_ui::BUILTIN_TELNET_TEMPLATE_ID {
-            self.open_builtin_telnet_template(window, cx);
+        if connections_ui::builtin_template_by_id(&profile_id).is_some() {
+            self.open_builtin_template_by_id(&profile_id, window, cx);
             return;
         }
         if self.needs_baud_dialog_for_profile(&profile_id) {

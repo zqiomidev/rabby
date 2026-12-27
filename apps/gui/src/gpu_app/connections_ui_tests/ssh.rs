@@ -383,8 +383,8 @@ fn ssh_new_modal_defaults_and_tabs_preserve_draft(cx: &mut TestAppContext) {
     assert_eq!(modal_tab(&mut env, cx).as_deref(), Some("general"));
     assert!(!env.app_read(cx, |app, _| app.test_connections_modal_defaults_mode()));
     assert_eq!(modal_field(&mut env, cx, "host").as_deref(), Some(""));
-    assert_eq!(modal_field(&mut env, cx, "port").as_deref(), Some(""));
-    assert_eq!(modal_field(&mut env, cx, "username").as_deref(), Some(""));
+    assert_eq!(modal_field(&mut env, cx, "port").as_deref(), Some("22"));
+    assert_eq!(modal_field(&mut env, cx, "username").as_deref(), Some("root"));
 
     assert_selected(&mut env, cx, "connection-tab-general", true);
     assert_selected(&mut env, cx, "connection-tab-ports", false);
@@ -577,7 +577,7 @@ fn ssh_connection_mode_jump_host_select_persist_and_clear(cx: &mut TestAppContex
         "targetuser",
     );
 
-    env.select_dropdown(cx, "ui-select-ConnectionMode", 1);
+    env.select_dropdown(cx, "ui-select-ConnectionMode", 2);
     env.wait_element(cx, "ui-select-JumpHost", true, 3000, "jump host select");
     assert_eq!(
         env.app_read(cx, |app, _| app
