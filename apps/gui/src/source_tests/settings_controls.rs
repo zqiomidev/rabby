@@ -1,0 +1,494 @@
+//! Source assertion tests: settings_controls.
+
+use super::*;
+
+#[test]
+fn ui_feedback_controls_use_uniform_select_width_and_trigger_toggle() {
+    let view = source("gpu_app/settings_view");
+    let widgets = source("gpu_app/widgets");
+    let connections = source("gpu_app/connections");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+    assert!(widgets.contains("fn anchored_select"));
+    assert!(!widgets.contains("SELECT_CONTROL_WIDTH"));
+    assert!(widgets.contains(
+        ".flex_1()\n                .min_w(gpui::rems(0.0 / 13.0))\n                .truncate()"
+    ));
+    assert!(view.contains(".width(p.metric(MetricsKey::SelectWidth))"));
+    assert!(view.contains("t(\"settings.plugins.empty\")"));
+    assert!(!view.contains(".children(status),"));
+    assert_eq!(view.matches("render_save_status(").count(), 0);
+    assert!(connections.contains("let on_trigger = anchors.borrow().get(&kind)"));
+    assert!(connections.contains("MetricsKey::DropdownOffsetY"));
+    // All other toggle-trigger overlays share the same trigger-aware
+    // backdrop behavior instead of closing on mouse-down and reopening.
+    let picker = source("gpu_app/picker.rs");
+    let topbar = source("gpu_app/topbar.rs");
+    for source in [connections, picker, topbar] {
+        assert!(source.contains("on_trigger"));
+    }
+    assert!(picker.contains("picker_button_rect"));
+    assert!(topbar.contains("fn picker_button_rect("));
+    assert!(!topbar.contains("open-help"));
+    assert!(zh.contains("empty: \"当前暂无已安装的插件\""));
+    assert!(en.contains("empty: \"No plugins installed yet\""));
+    // Profile names in the connections list use the control-width token,
+    // never a hard-coded 180px truncation.
+    assert!(connections.contains(".max_w(p.metric_rem(MetricsKey::ControlWidth))"));
+    assert!(!connections.contains(".max_w(px(180.))"));
+    assert!(!connections.contains(".max_w(rp(180.))"));
+}
+
+#[test]
+fn native_command_bar_and_logging_own_dock_and_status_segments() {
+    let lib = source("lib.rs");
+    let qc = source("quick_commands.rs");
+    let app = source("gpu_app");
+    let bottom = source("gpu_app/bottom.rs");
+    let status_bar = source("gpu_app/status_bar.rs");
+    let topbar = source("gpu_app/topbar.rs");
+    let settings = source("gpu_app/settings");
+    let settings_view = source("gpu_app/settings_view");
+    let settings_widgets = source("gpu_app/widgets");
+    let config = source("settings_config");
+    let dialogs = source("gpu_app/connection_dialogs.rs");
+    let picker = source("gpu_app/picker.rs");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+
+    // Native command-bar data lives in `<data-root>/state/quick_commands.json`
+    // with a read-only migration from the legacy command-bar plugin dir.
+    assert!(lib.contains("pub mod quick_commands;"));
+    assert!(!lib.contains("pub mod plugin_host;"));
+    assert!(qc.contains("QUICK_COMMANDS_FILE"));
+    assert!(qc.contains("quick_commands.json"));
+    assert!(qc.contains("state_dir"));
+    assert!(qc.contains("legacy_data_file_path"));
+    assert!(qc.contains("LEGACY_COMMAND_BAR_PLUGIN_ID"));
+    assert!(qc.contains("toggle_visible"));
+
+    // App wiring: native dock state, native session.logging RPC, no plugin
+    // delegates for command-bar / logging.
+    assert!(app.contains("quick_commands_store: QuickCommandsStore"));
+    assert!(app.contains("session_logging("));
+    assert!(app.contains("apply_plugin_list"));
+    assert!(app.contains("quick_not_editable"));
+    assert!(app.contains("display_quick_chips"));
+    assert!(!app.contains("plugin_host"));
+    assert!(!app.contains("command_bar_plugin_disabled"));
+    assert!(!app.contains("logging_plugin_disabled"));
+    assert!(bottom.contains("quick_commands_store.toggle_visible"));
+    assert!(bottom.contains("display_quick_chips"));
+
+    // Status-bar right action order is strictly plugin-more -> native
+    // segments (command-bar toggle then logging) -> external plugin segments
+    // -> reconnect (rightmost).
+    let more_at = status_bar
+        .find(".children(plugin_more)")
+        .expect("plugin_more in status bar");
+    let segments_at = status_bar
+        .find(".children(plugin_segments)")
+        .expect("plugin_segments in status bar");
+    let reconnect_at = status_bar
+        .find(".child(reconnect)")
+        .expect("reconnect in status bar");
+    assert!(
+        more_at < segments_at && segments_at < reconnect_at,
+        "status bar action segment order"
+    );
+    assert!(status_bar.contains("render_command_bar_segment"));
+    assert!(status_bar.contains("render_recording_segment"));
+    assert!(status_bar.contains("status-dock-toggle"));
+    assert!(status_bar.contains("status-recording"));
+    assert!(status_bar.contains("status-reconnect"));
+    assert!(status_bar.contains("topbar.hide_command_bar"));
+    assert!(status_bar.contains("topbar.show_command_bar"));
+    assert!(!topbar.contains("toggle-bottom-bar"));
+
+    // Settings → Plugins renders Core plugin.list rows (external + WASM)
+    // with a comment-preserving enable toggle plus editable WASM default
+    // resource limits; stale empty-state/description copy is gone.
+    assert!(settings_view.contains("settings-plugin-toggle-"));
+    assert!(settings_view.contains("settings-plugins-folder"));
+    assert!(settings_view.contains("open_plugins_folder"));
+    assert!(settings.contains("open_plugins_folder"));
+    assert!(settings_view.contains("set_plugin_enabled"));
+    assert!(settings_view.contains("settings.plugins.folder"));
+    assert!(settings_view.contains("settings.plugins.kind.wasm"));
+    assert!(settings_view.contains("settings.plugins.kind.external"));
+    assert!(settings_view.contains("settings.plugins.state.enabled"));
+    assert!(settings_view.contains("settings.plugins.state.disabled"));
+    assert!(settings_view.contains("settings.plugins.state.invalid"));
+    assert!(settings_view.contains("settings.plugins.diagnostic.error"));
+    assert!(settings_view.contains("settings.plugins.diagnostic.warning"));
+    assert!(settings_view.contains("settings.plugins.last_error"));
+    assert!(settings_view.contains("settings.plugins.wasm.title"));
+    assert!(settings_view.contains("settings.plugins.wasm.memory_desc"));
+    assert!(settings_view.contains("settings.plugins.wasm.fuel_desc"));
+    assert!(settings_view.contains("settings.plugins.wasm.timeout_desc"));
+    assert!(settings_view.contains("settings.plugins.installed"));
+    assert!(settings_view.contains("settings-plugins-installed-list"));
+    assert!(settings_view.contains("SettingsField::WasmDefaultMemory"));
+    assert!(settings_view.contains("SettingsField::WasmDefaultFuel"));
+    assert!(settings_view.contains("SettingsField::WasmDefaultTimeout"));
+    assert!(!settings_view.contains("plugin_contributions_summary"));
+    assert!(!settings_view.contains("settings.plugins.description"));
+    assert!(!settings_view.contains("settings.plugins.empty_title"));
+    assert!(!settings_view.contains("settings.plugins.empty_desc"));
+    assert!(!settings_view.contains("settings.plugins.contributions"));
+    assert!(settings_view.contains("PluginKind::Wasm"));
+    assert!(settings.contains("set_plugin_enabled"));
+    assert!(settings.contains("patch_plugin_enabled"));
+    assert!(settings.contains("patch_wasm_default_max_memory_bytes"));
+    assert!(settings.contains("patch_wasm_default_max_fuel"));
+    assert!(settings.contains("patch_wasm_default_timeout_ms"));
+    assert!(config.contains("pub fn patch_plugin_enabled"));
+    assert!(config.contains("pub fn patch_wasm_default_max_memory_bytes"));
+    assert!(config.contains("pub fn patch_wasm_default_max_fuel"));
+    assert!(config.contains("pub fn patch_wasm_default_timeout_ms"));
+
+    // Picker, password and baud dialogs share the top-centered Tabby
+    // floating-card chrome via the shared Dialog/elevated panel (no dark
+    // scrim).
+    for source in [picker, dialogs] {
+        assert!(source.contains("Dialog::new("));
+        assert!(source.contains(".top(top_bar_h)"));
+        assert!(!source.contains("elevated_panel("));
+    }
+    assert!(settings_widgets.contains("fn elevated_panel"));
+    assert!(settings_widgets.contains("DialogPlacement::Top"));
+    assert!(settings_widgets.contains("DialogPlacement::Top => 0.0"));
+    assert!(settings_widgets.contains("bg(p.bg_elevated)"));
+    assert!(settings_widgets.contains("border_color(p.border_default)"));
+    assert!(settings_widgets.contains("shadow_md()"));
+    assert!(settings_widgets.contains("MetricsKey::RadiusLg"));
+    assert!(!picker.contains("rgba("));
+    assert!(!dialogs.contains("rgba("));
+    assert!(!dialogs.contains("0x00000059"));
+    assert!(dialogs.contains("password-dialog"));
+    assert!(dialogs.contains("baud-dialog"));
+    assert!(dialogs.contains("default_baud_index"));
+
+    // Locale keys for plugin controls/degrades exist in both locales;
+    // stale plugin UI contribution/empty-state copy is gone.
+    for text in [zh, en] {
+        for key in [
+            "plugin_disabled:",
+            "wasm:",
+            "memory:",
+            "memory_desc:",
+            "fuel:",
+            "fuel_desc:",
+            "timeout:",
+            "timeout_desc:",
+            "installed:",
+            "kind:",
+            "diagnostic:",
+            "last_error:",
+        ] {
+            assert!(text.contains(key), "missing locale key {key}");
+        }
+        assert!(!text.contains("targets:"));
+        assert!(!text.contains("contributions:"));
+        assert!(!text.contains("empty_title:"));
+        assert!(!text.contains("empty_desc:"));
+        assert!(!text.contains("global.yaml"));
+        assert!(!text.contains("MCP Client"));
+        assert!(!text.contains("MCP client"));
+        assert!(!text.contains("日志录制与底部命令栏为原生功能"));
+        assert!(!text.contains("Logging and the bottom command bar are native features"));
+    }
+}
+
+#[test]
+fn regular_settings_controls_are_wired_and_inert_ones_removed() {
+    let settings = source("gpu_app/settings");
+    let view = source("gpu_app/settings_view");
+    let config = source("settings_config");
+    let topbar = source("gpu_app/topbar.rs");
+    let about = source("gpu_app/about.rs");
+
+    // Every retained page/control id and the state + Core patch it drives.
+    let wired: &[(&str, &[&str])] = &[
+        (
+            "general/language",
+            &[
+                "\"settings-language\"",
+                "SettingsDropdownKind::Language",
+                "set_app_locale",
+                "patch_app_locale",
+            ],
+        ),
+        (
+            "general/controls",
+            &[
+                "\"settings-window-density\"",
+                "\"settings-window-restore-layout\"",
+                "SettingsField::UiFont",
+                "SettingsField::UiSize",
+                "set_density",
+                "patch_app_density",
+                "set_restore_layout",
+                "patch_workspace_restore_layout",
+                "patch_font_ui",
+                "patch_font_ui_size",
+            ],
+        ),
+        (
+            "appearance/tabs",
+            &[
+                "AppearanceTab",
+                "appearance_tab",
+                "set_appearance_tab",
+                "\"settings-appearance-tab-{}\"",
+                "settings.appearance.tab.font",
+                "settings.appearance.tab.colors",
+            ],
+        ),
+        (
+            "appearance/font-controls",
+            &[
+                "\"settings-appearance-ligatures\"",
+                "SettingsField::FontFamily",
+                "SettingsField::FontSize",
+                "SettingsField::FontFallback",
+                "SettingsField::LineHeight",
+                "set_font_ligatures",
+                "patch_font_mono",
+                "patch_font_mono_size",
+                "patch_font_cjk_fallback",
+                "patch_font_line_height",
+            ],
+        ),
+        (
+            "appearance/colors-controls",
+            &[
+                "\"settings-color-mode\"",
+                "\"settings-colors-tab-dark\"",
+                "\"settings-colors-tab-light\"",
+                "\"settings-theme-{}",
+                "set_theme_mode_pref",
+                "select_color_theme",
+                "toggle_color_tab",
+            ],
+        ),
+        (
+            "terminal/controls",
+            &[
+                "\"settings-terminal-scroll-on-input\"",
+                "\"settings-terminal-scroll-on-output\"",
+                "\"settings-terminal-right-click\"",
+                "\"settings-terminal-middle-paste\"",
+                "\"settings-terminal-copy-on-select\"",
+                "SettingsDropdownKind::RightClick",
+                "set_terminal_right_click",
+                "set_terminal_scroll_on_input",
+                "set_terminal_scroll_on_output",
+                "set_terminal_paste_on_middle_click",
+                "set_terminal_copy_on_select",
+            ],
+        ),
+        (
+            "hotkeys/controls",
+            &[
+                "\"hotkey-add-{}",
+                "\"hotkey-remove-{}-{}",
+                "\"hotkey-remove-default-{}-{}",
+                "\"hotkey-capture-{}",
+                "SettingsField::HotkeySearch",
+                "begin_hotkey_capture",
+                "remove_hotkey_binding",
+                "disable_default_hotkey",
+                "default_binding_disabled_for",
+                "handle_hotkey_capture",
+                "combo_conflicts",
+                "patch_keymap_bindings",
+                "patch_keymap_disabled_bindings",
+            ],
+        ),
+        (
+            "config-file/controls",
+            &[
+                "\"settings-config-editor\"",
+                "\"settings-config-save\"",
+                "\"settings-config-open-folder\"",
+                "save_config_text",
+                "open_profiles_folder",
+                "strip_yaml_comments",
+            ],
+        ),
+        (
+            "config-sync/page",
+            &["render_settings_config_sync", "settings.nav.config_sync"],
+        ),
+        (
+            "about/help-page",
+            &[
+                "\"settings-about-check-update\"",
+                "\"settings-about-github\"",
+                "\"settings-about-issues\"",
+                "\"settings-about-config-folder\"",
+                "render_settings_about",
+                "open_external_url",
+                "open_profiles_folder",
+            ],
+        ),
+        (
+            "plugins/wasm-limits",
+            &[
+                "SettingsField::WasmDefaultMemory",
+                "SettingsField::WasmDefaultFuel",
+                "SettingsField::WasmDefaultTimeout",
+                "parse_wasm_memory_mib",
+                "patch_wasm_default_max_memory_bytes",
+                "patch_wasm_default_max_fuel",
+                "patch_wasm_default_timeout_ms",
+                "\"settings-plugins-folder\"",
+            ],
+        ),
+    ];
+    for (name, needles) in wired {
+        for needle in *needles {
+            let haystacks = [settings, view, config, topbar, about];
+            assert!(
+                haystacks.iter().any(|source| source.contains(needle)),
+                "{name}: control/wiring missing: {needle}"
+            );
+        }
+    }
+    // Inert animation toggle and its state were removed; interactive
+    // controls never render disabled placeholders or fake switches.
+    // Config file page: no description/defaults button, editor fills window
+    // height directly, comments are stripped for display, folder button.
+    assert!(view.contains(
+            ".id(\"settings-config-editor\")\n            .flex()\n            .flex_col()\n            .flex_1()\n            .w_full()"
+        ));
+    assert!(!view.contains("settings-config-defaults"));
+    assert!(!view.contains("settings-config-show-defaults"));
+    assert!(!view.contains("settings.config_file.description"));
+    assert!(settings.contains("strip_yaml_comments"));
+    assert!(!view.contains("settings-animations"));
+    assert!(!view.contains("enable_animations"));
+    assert!(!settings.contains("set_animations_enabled"));
+    assert!(!settings.contains("reduce_motion"));
+    assert!(!source("gpu_app").contains("reduce_motion"));
+    // Config sync keeps only its info card; folder opening lives in the
+    // About & Help page and the config-file page.
+    assert!(!view.contains("settings-config-sync-folder"));
+    assert!(!view.contains("settings-link-folder"));
+    assert!(about.contains("settings-about-config-folder"));
+    // Binding-table dropdown overlay is anchored/deferred at window root.
+    assert!(source("gpu_app/config_panels").contains("deferred("));
+    assert!(source("gpu_app/config_panels").contains("anchored()"));
+    assert!(!source("gpu_app/topbar.rs").contains("open-help"));
+}
+
+#[test]
+fn shell_integration_and_terminal_appearance_controls_are_wired() {
+    let app = source("gpu_app");
+    let view = source("gpu_app/settings_view");
+    let settings = source("gpu_app/settings");
+    let config = source("settings_config");
+    let shell = source("shell_integration.rs");
+    let terminal = source("terminal_element.rs");
+    let layout = source("terminal_layout.rs");
+    let protocol = file("../../crates/protocol/src/lib.rs");
+    let core_rpc = file("../../apps/core/src/rpc.rs");
+
+    // Appearance: font weight dropdowns, cursor shape dropdown,
+    // cursor blink toggle, PreviewStyle reflects weights/cursor and px units.
+    for needle in [
+        "\"settings-appearance-font-weight\"",
+        "\"settings-appearance-font-weight-bold\"",
+        "\"settings-appearance-cursor-shape\"",
+        "\"settings-appearance-cursor-blink\"",
+        "SettingsDropdownKind::FontWeight",
+        "SettingsDropdownKind::FontWeightBold",
+        "SettingsDropdownKind::CursorShape",
+        "settings.appearance.font_weight",
+        "settings.appearance.font_weight_bold",
+        "settings.appearance.cursor_shape",
+        "settings.appearance.cursor_blink",
+        "set_font_weight",
+        "set_font_weight_bold",
+        "set_terminal_cursor_shape",
+        "set_terminal_cursor_blink",
+        "pixel_label(self.settings.mono_size)",
+        "pixel_label(self.settings.ui_size)",
+        "cursor_rect(style.cursor_shape",
+        "cursor_blink_visible",
+    ] {
+        let found = [view, settings]
+            .iter()
+            .any(|source| source.contains(needle));
+        assert!(found, "appearance control/wiring missing: {needle}");
+    }
+    assert!(!view.contains(
+        "segmented_control(\n            p,\n            \"settings-appearance-cursor-shape\""
+    ));
+    assert!(settings.contains("pixel_choices(FONT_SIZE_CHOICES"));
+    assert!(settings.contains("pixel_choices(UI_SIZE_CHOICES"));
+    assert!(settings.contains("parse_px_f32"));
+    assert!(view.contains("cursor_shape_label(cursor_shape)"));
+    assert!(view.contains("render_font_preview("));
+    for needle in [
+        "pub fn patch_font_weight",
+        "pub fn patch_font_weight_bold",
+        "pub fn patch_terminal_cursor_shape",
+        "pub fn patch_terminal_cursor_blink",
+        "CursorShapePref",
+    ] {
+        assert!(config.contains(needle), "settings_config missing {needle}");
+    }
+    assert!(layout.contains("font_weight"));
+    assert!(layout.contains("cursor_rect"));
+    assert!(terminal.contains("with_cursor_shape"));
+    assert!(terminal.contains("bold_weight"));
+    assert!(terminal.contains("cursor_rect("));
+    assert!(app.contains("cursor_blink_visible"));
+    assert!(app.contains("cursor_visible"));
+
+    // Shell integration: Windows registry install/uninstall, `--open-dir`
+    // CLI argument, single-instance GUI handoff and Core folder open.
+    for needle in [
+        r"Software\Classes\Directory\Background\shell\Dotterm",
+        r"Software\Classes\Directory\shell\Dotterm",
+        "--open-dir",
+        "forward_open_directory",
+        "start_gui_listener",
+        "gui_socket_name",
+        "RegCreateKeyW",
+        "RegDeleteTreeW",
+    ] {
+        assert!(shell.contains(needle), "shell_integration missing {needle}");
+    }
+    assert!(view.contains("\"settings-shell-integration\""));
+    assert!(app.contains("set_shell_integration"));
+    assert!(app.contains("parse_open_directory"));
+    assert!(app.contains("start_gui_listener"));
+    assert!(app.contains("on_open_directory_request"));
+    assert!(app.contains("pending_open_directories"));
+    assert!(app.contains("session_open_directory"));
+    assert!(protocol.contains("SessionOpenDirectory"));
+    assert!(core_rpc.contains("SessionOpenDirectory"));
+    assert!(core_rpc.contains("shell_integration_profile"));
+    assert!(config.contains("pub fn patch_terminal_cursor_shape"));
+    assert!(config.contains("pub fn patch_terminal_cursor_blink"));
+
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+    for text in [zh, en] {
+        for key in [
+            "font_weight:",
+            "font_weight_bold:",
+            "cursor_shape:",
+            "cursor_shape_option:",
+            "cursor_blink:",
+            "shell_integration:",
+            "shell_integration_desc:",
+            "shell_integration_failed:",
+        ] {
+            assert!(text.contains(key), "missing locale key {key}");
+        }
+    }
+}
