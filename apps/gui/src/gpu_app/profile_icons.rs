@@ -15,10 +15,10 @@
 //! `terminal`, `local`, `server`); unknown names fall back to auto-detection.
 
 use gpui::{div, AnyElement, IntoElement, ParentElement, Styled as _};
-use dotterm_theme::{Color, IconKey, ResolvedTheme, TokenKey};
+use dotterm_theme::{Color, IconKey, MetricsKey, ResolvedTheme, TokenKey};
 
-use super::icons::{custom_svg as custom_svg_element, icon};
-use super::util::{to_gpui, RADIUS_SM};
+use super::icons::{ui_custom_svg, ui_icon_inline};
+use super::util::{to_gpui, Palette};
 use crate::profile_parse::ProfileMeta;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,22 +38,27 @@ pub(super) enum ShellIconKind {
 }
 
 impl ShellIconKind {
-    /// Built-in default palette: (background, glyph name, circular badge).
-    fn defaults(self) -> (Color, &'static str, bool) {
+    /// Built-in badge glyph and shape; colors come from [`IconKey::default_color`]
+    /// (or the active theme's `icons:` palette).
+    fn glyph(self) -> &'static str {
         match self {
-            Self::GitBash => (Color::rgb(0xF0, 0x50, 0x32), "git", false),
-            Self::Bash => (Color::rgb(0x3F, 0x9B, 0x42), "terminal", false),
-            Self::Cmd => (Color::rgb(0x2E, 0x6B, 0xD6), "windows", false),
-            Self::PowerShell => (Color::rgb(0x3F, 0x7F, 0xD6), "terminal", false),
-            Self::PowerShellCore => (Color::rgb(0x24, 0x59, 0xA6), "terminal", false),
-            Self::Local => (Color::rgb(0x4B, 0x55, 0x63), "terminal", false),
-            Self::Wsl => (Color::rgb(0x6C, 0x7A, 0x89), "linux", true),
-            Self::Ubuntu => (Color::rgb(0xE9, 0x54, 0x20), "linux", true),
-            Self::Debian => (Color::rgb(0xA8, 0x00, 0x30), "linux", true),
-            Self::Ssh => (Color::rgb(0x2F, 0x85, 0x5A), "ssh", false),
-            Self::Serial => (Color::rgb(0x7C, 0x5C, 0xD6), "serial", false),
-            Self::Telnet => (Color::rgb(0x0E, 0x8F, 0xB3), "telnet", false),
+            Self::GitBash => "git",
+            Self::Bash => "terminal",
+            Self::Cmd => "windows",
+            Self::PowerShell => "terminal",
+            Self::PowerShellCore => "terminal",
+            Self::Local => "terminal",
+            Self::Wsl => "linux",
+            Self::Ubuntu => "linux",
+            Self::Debian => "linux",
+            Self::Ssh => "ssh",
+            Self::Serial => "serial",
+            Self::Telnet => "telnet",
         }
+    }
+
+    fn circular(self) -> bool {
+        matches!(self, Self::Wsl | Self::Ubuntu | Self::Debian)
     }
 
     /// Theme `icons:` palette key controlling this badge's background.
@@ -71,6 +76,21 @@ impl ShellIconKind {
             Self::Ssh => IconKey::ShellSsh,
             Self::Serial => IconKey::ShellSerial,
             Self::Telnet => IconKey::ShellTelnet,
+        }
+    }
+}
+
+/// Palette for the active theme (or the built-in Graphite Dark fallback when
+/// called without a theme, e.g. state-only tests).
+fn palette_for(theme: Option<&ResolvedTheme>) -> Palette {
+    match theme {
+        Some(theme) => Palette::from_theme(theme),
+        None => {
+            let registry = dotterm_theme::ThemeRegistry::with_builtins();
+            let resolved = registry
+                .resolve("graphite-dark")
+                .expect("builtin graphite-dark theme");
+            Palette::from_theme(&resolved)
         }
     }
 }
@@ -179,64 +199,72 @@ pub(super) fn kind_for(
     }
 }
 
-/// Resolve badge colors: Profile `icon_color` > theme `icons.shell.*` > built-in.
-/// Returns `(background, glyph color, circular)`.
+/// Resolve badge colors: Profile `icon_color` > theme `icons.shell.*` >
+/// [`IconKey::default_color`]. Returns `(background, glyph color, circular)`.
 pub(super) fn colors_for(
     kind: ShellIconKind,
     theme: Option<&ResolvedTheme>,
     icon_color: Option<Color>,
 ) -> (Color, Color, bool) {
-    let (default_bg, _glyph, circular) = kind.defaults();
     let background = icon_color
         .or_else(|| theme.and_then(|t| t.icons.get(&kind.palette_key()).copied()))
-        .unwrap_or(default_bg);
+        .unwrap_or_else(|| kind.palette_key().default_color());
     let foreground = theme
         .and_then(|t| t.icons.get(&IconKey::IconForeground).copied())
-        .unwrap_or_else(|| Color::rgb(0xFF, 0xFF, 0xFF));
-    (background, foreground, circular)
+        .unwrap_or_else(|| IconKey::IconForeground.default_color());
+    (background, foreground, kind.circular())
 }
 
-/// Colored shell badge rendered at `size` logical pixels (square, ~19px for
-/// picker/connection rows and 15px for tabs).
+/// Colored shell badge. Visual size comes from the active theme metrics
+/// (`metrics.badge.height` for the badge box and `metrics.icon.size.inline` for
+/// the glyph; custom SVGs use `metrics.icon.size.nav` through
+/// [`ui_custom_svg`]). The `_size` argument is retained only for callers that
+/// still pass a legacy hint; metrics decide the rendered dimensions.
 ///
 /// When `custom_svg` is present (Profile `icon: custom:<name>`, validated and
 /// loaded by Core), the custom SVG is drawn as a monochrome glyph tinted with
 /// explicit `icon_color` > theme `icon.foreground` > `text.secondary`.
 pub(super) fn badge(
     kind: ShellIconKind,
-    size: f32,
+    _size: f32,
     theme: Option<&ResolvedTheme>,
     icon_color: Option<Color>,
     custom_svg: Option<&str>,
 ) -> AnyElement {
+    let p = palette_for(theme);
     if let Some(data) = custom_svg {
         let color = icon_color
-            .or_else(|| theme.and_then(|t| t.icons.get(&IconKey::IconForeground).copied()))
-            .or_else(|| theme.map(|t| t.token(TokenKey::TextSecondary)))
-            .unwrap_or_else(|| Color::rgb(0x4B, 0x55, 0x63));
+            .map(to_gpui)
+            .or_else(|| {
+                theme.and_then(|t| t.icons.get(&IconKey::IconForeground).copied().map(to_gpui))
+            })
+            .or_else(|| theme.map(|t| to_gpui(t.token(TokenKey::TextSecondary))))
+            .unwrap_or(p.text_secondary);
         return div()
             .flex()
             .items_center()
             .justify_center()
-            .w(gpui::rems(size / 13.0))
-            .h(gpui::rems(size / 13.0))
+            .w(p.metric_rem(MetricsKey::IconSizeNav))
+            .h(p.metric_rem(MetricsKey::IconSizeNav))
             .flex_shrink_0()
-            .child(custom_svg_element(data, size, to_gpui(color)))
+            .child(ui_custom_svg(data, &p, color))
             .into_any_element();
     }
     let (bg, fg, circular) = colors_for(kind, theme, icon_color);
-    let (_default_bg, glyph, _) = kind.defaults();
-    let glyph_size = (size * 0.66).max(9.0);
     let mut el = div()
         .flex()
         .items_center()
         .justify_center()
-        .w(gpui::rems(size / 13.0))
-        .h(gpui::rems(size / 13.0))
+        .w(p.metric_rem(MetricsKey::BadgeHeight))
+        .h(p.metric_rem(MetricsKey::BadgeHeight))
         .flex_shrink_0()
         .bg(to_gpui(bg))
-        .child(icon(glyph, glyph_size, to_gpui(fg)));
-    el = if circular { el.rounded_full() } else { el.rounded(gpui::rems(RADIUS_SM / 13.0)) };
+        .child(ui_icon_inline(kind.glyph(), &p, to_gpui(fg)));
+    el = if circular {
+        el.rounded_full()
+    } else {
+        el.rounded(p.metric_rem(MetricsKey::RadiusSm))
+    };
     el.into_any_element()
 }
 
@@ -364,10 +392,11 @@ icons:
         assert_eq!(fg, Color::rgb(0xF0, 0xF0, 0xF0));
         assert!(!circular);
 
-        // Theme without icons falls back to builtin colors and white glyph.
+        // Theme without icons falls back to `IconKey::default_color` and the
+        // default badge foreground.
         let (bg, fg, _) = colors_for(ShellIconKind::Ssh, Some(&builtin), None);
-        assert_eq!(bg, Color::rgb(0x2F, 0x85, 0x5A));
-        assert_eq!(fg, Color::rgb(0xFF, 0xFF, 0xFF));
+        assert_eq!(bg, IconKey::ShellSsh.default_color());
+        assert_eq!(fg, IconKey::IconForeground.default_color());
 
         // Explicit Profile icon_color beats both theme and builtin.
         let meta = parse_profile_meta("id: prod\nicon_color: \"#ABCDEF\"\n");
@@ -386,8 +415,14 @@ icons:
 
     #[test]
     fn theme_icons_can_be_defined_on_top_of_builtin_yaml() {
-        // The built-in theme yaml must still parse without any `icons:` section.
+        // The built-in theme yaml must still parse without any `icons:` section
+        // and every key resolves through the theme-crate fallback palette.
         let theme = dotterm_theme::ThemeDef::from_yaml(GRAPHITE_DARK_YAML).unwrap();
         assert!(theme.icons.is_empty());
+        // Fallback colors live in the theme crate; GUI keeps no local table.
+        assert_eq!(IconKey::ShellGitBash.default_color().to_hex(), "#F05032");
+        assert_eq!(IconKey::ShellSsh.default_color().to_hex(), "#2F855A");
+        assert_eq!(IconKey::IconForeground.default_color().to_hex(), "#FFFFFF");
     }
 }
+
