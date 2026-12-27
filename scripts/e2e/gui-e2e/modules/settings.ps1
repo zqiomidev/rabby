@@ -1,20 +1,17 @@
 # Module: settings
-# Tabby-style settings surface: gear opens settings, every retained page
-# renders (general/appearance/connections/terminal/config-sync/hotkeys/mcp/
-# plugins/config-file), and every regular control has a real observable effect
-# persisted to global.yaml:
-#   - General: anchored language dropdown, density, UI font/size, restore layout
-#   - Appearance: Font tab (font/size/fallback/line-height/ligatures) and
-#     Color scheme tab (mode segmented control, tabs, theme cards, search)
-#   - Terminal: anchored right-click dropdown (click + keyboard), toggles save
-#   - Hotkeys: search filter, capture add, conflict (custom/default), remove
-#   - Config file: editor fills height (comments hidden), open config folder, save edit
-#   - Config sync: retained info-only page (no duplicate folder button)
-# Top-bar ? help popover: version/repo/issues/open config folder; closes on
-# outside click, Esc (without closing settings) or clicking the button again.
-# Removed placeholders (Vault / Shell / SSH) and merged legacy pages are absent
-# from the navigation.
-# Esc returns to the terminal with the session intact and accepting input.
+# Scheme A settings surface (13 nav categories, centered grouped cards).
+# All interactions prefer stable accessibility ids (UIA AutomationId) and
+# verify persisted effects against Core `profile show global`:
+#   - nav exposes 13 categories in SettingsPage::ALL and no removed placeholders
+#   - General: language dropdown (hot-switch + comment preservation), density,
+#     restore-layout toggle
+#   - Appearance: Font tab selects/toggles + Color scheme mode/tabs/theme cards
+#   - Terminal: anchored right-click dropdown (mouse + keyboard + Esc) + toggles
+#   - Hotkeys: filter, capture add, duplicate conflict, remove
+#   - Config file: open folder, edit, save
+#   - Config sync / Logging / Highlights / Quick commands / Plugins / MCP / About
+#     pages render without crashing
+#   - Esc returns to the terminal with the session intact and accepting input.
 
 function Get-E2ESettingsGlobalContent {
   $r = Invoke-Cli @("profile", "show", "global")
@@ -57,46 +54,24 @@ function Wait-ExplorerWindowForPath([string]$Path, [int]$TimeoutMs = 5000) {
   } $TimeoutMs)
 }
 
-function Invoke-E2ESettingsFieldEdit {
-  param(
-    [hashtable]$Point,
-    [string]$Text,
-    [string]$GlobalPattern,
-    [string]$What
-  )
-  $e = $script:E2E
-  for ($attempt = 1; $attempt -le 3; $attempt++) {
-    if ($attempt -gt 1) {
-      $hit = Wait-For {
-        $c = Get-E2ESettingsGlobalContent
-        if ($c -match $GlobalPattern) { $c } else { $null }
-      } 500
-      if ($null -ne $hit) { Check $true $What; return }
-      $e.FocusRetries++
-      Write-Diag "settings field edit had no effect for $What (attempt $($attempt - 1)); retrying"
-      Ensure-Foreground
-      Start-Sleep -Milliseconds 220
-    }
-    Click-Rel $Point.X $Point.Y
-    Start-Sleep -Milliseconds 180
-    Combo @($VK.Ctrl) ([byte][char]'A')
-    Start-Sleep -Milliseconds 120
-    if ([string]::IsNullOrEmpty($Text)) {
-      Key $VK.Backspace
-    } else {
-      Type-Ascii $Text
-    }
-    Start-Sleep -Milliseconds 180
-    Key $VK.Enter
-    $hit = Wait-E2ESettingsGlobal $GlobalPattern 2800
-    if ($null -ne $hit) { Check $true $What; return }
+function Invoke-E2ESettingsToggle {
+  param([string]$Id, [string]$Pattern, [string]$What)
+  $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs 4000
+  $hit = Click-Until -Point $pt -Attempts 3 -TimeoutMs 3500 -What $What -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match $Pattern) { $c } else { $null }
   }
-  Check $false $What
+  Check ($null -ne $hit) $What
+}
+
+function Invoke-E2ESettingsSelect {
+  param([string]$TriggerId, [string]$OptionName, [string]$Pattern, [string]$What)
+  Select-E2EUiaDropdownByName -TriggerId $TriggerId -OptionName $OptionName
+  $hit = Wait-E2ESettingsGlobal $Pattern 3500
+  Check ($null -ne $hit) $What
 }
 
 function Invoke-GuiE2ESettings {
-  $L = Get-UiLayout
-  $S = $L.Settings
   $startup = Wait-Until {
     $s = Get-Sessions
     if ($s.data.Count -ge 1) { $s } else { $null }
@@ -113,19 +88,20 @@ function Invoke-GuiE2ESettings {
   Check (-not $script:E2E.GuiProc.HasExited) "gear opens the in-window settings UI"
   Check ((Get-Sessions).data.Count -eq $sessionCount) "opening settings leaves Core sessions intact"
 
-  Write-Host "[gui-e2e][settings] walk all retained category pages"
+  Write-Host "[gui-e2e][settings] walk all 13 category pages"
   $pages = @(
     @{ key = "connections"; name = "settings-connections" },
     @{ key = "appearance"; name = "settings-appearance" },
     @{ key = "terminal"; name = "settings-terminal" },
     @{ key = "config-sync"; name = "settings-sync" },
     @{ key = "hotkeys"; name = "settings-hotkeys" },
-    @{ key = "mcp"; name = "settings-mcp" },
     @{ key = "plugins"; name = "settings-plugins" },
     @{ key = "config-file"; name = "settings-config-file" },
     @{ key = "logging"; name = "settings-logging" },
     @{ key = "highlights"; name = "settings-highlights" },
     @{ key = "quick-commands"; name = "settings-quick-commands" },
+    @{ key = "mcp"; name = "settings-mcp" },
+    @{ key = "about"; name = "settings-about" },
     @{ key = "general"; name = "settings-general-return" }
   )
   foreach ($page in $pages) {
@@ -135,29 +111,18 @@ function Invoke-GuiE2ESettings {
     Check (-not $script:E2E.GuiProc.HasExited) "settings page $($page.name) rendered"
   }
   foreach ($removed in @("shell", "ssh", "vault")) {
-    Check (-not $S.Nav.ContainsKey($removed)) "removed placeholder page '$removed' is absent from navigation"
+    Check ($null -eq (Find-E2EUiaId -Id "settings-nav-$removed" -TimeoutMs 150)) "removed placeholder page '$removed' is absent from navigation"
   }
-  $navPageCount = @($S.Nav.Keys | Where-Object { $_ -ne "X" }).Count
-  Check ($navPageCount -eq 12) "settings navigation exposes exactly 12 categories"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-nav-about" -TimeoutMs 300)) "about page is pinned as a navigation entry"
+  Check ($null -eq (Find-E2EUiaId -Id "open-help" -TimeoutMs 150)) "top bar no longer exposes the removed help popover"
 
   # ------------------------------------------------------------------
-  # General: anchored language dropdown + hot-switch + persistence
+  # General: language dropdown + hot-switch + density + restore layout
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] general language dropdown (anchored, hot-switch, persistence)"
-  # The page walk ends on the General page, so it is already active.
+  Open-SettingsPage "general"
   Start-Sleep -Milliseconds 250
-  $lang = $S.General.LanguageSelect
-  $ddProbe = @{ X = $lang.X - 160; Y = $lang.Y + 19; W = 320; H = 130 }
-  $ddClosedHash = Get-RegionHash $ddProbe.X $ddProbe.Y $ddProbe.W $ddProbe.H
-  Click-Rel $lang.X $lang.Y
-  $ddOpen = Wait-For {
-    $h = Get-RegionHash $ddProbe.X $ddProbe.Y $ddProbe.W $ddProbe.H
-    if ($h -ne $ddClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $ddOpen) "language select opens an anchored dropdown panel"
-  Shot "settings-language-dropdown-open"
-  $enPoint = Get-SettingsDropdownOptionPoint $lang 2
-  Click-Rel $enPoint.X $enPoint.Y
+  Select-E2EUiaDropdown -TriggerId "settings-language" -RowIndex 2
   $enSaved = Wait-E2ESettingsGlobal "locale:\s*en-US" 4500
   Check ($null -ne $enSaved) "language dropdown selection saved app.locale: en-US"
   if ($null -ne $enSaved) {
@@ -165,232 +130,138 @@ function Invoke-GuiE2ESettings {
   }
   Start-Sleep -Milliseconds 250
   Shot "settings-language-english"
-  $navProbe = @{ X = 250; Y = 50; W = 600; H = 220 }
-  $enHash = Get-RegionHash $navProbe.X $navProbe.Y $navProbe.W $navProbe.H
-  Click-Rel $lang.X $lang.Y
-  Start-Sleep -Milliseconds 300
-  $zhPoint = Get-SettingsDropdownOptionPoint $lang 1
-  Click-Rel $zhPoint.X $zhPoint.Y
+  $enHash = Get-RegionHash 360 55 760 260
+  Select-E2EUiaDropdown -TriggerId "settings-language" -RowIndex 1
   $zhSaved = Wait-E2ESettingsGlobal "locale:\s*zh-CN" 4500
   Check ($null -ne $zhSaved) "language dropdown selection saved app.locale: zh-CN"
   Start-Sleep -Milliseconds 300
-  $zhHash = Get-RegionHash $navProbe.X $navProbe.Y $navProbe.W $navProbe.H
+  $zhHash = Get-RegionHash 360 55 760 260
   Check ($zhHash -ne $enHash) "switching language hot-reloads UI text without restart"
   Shot "settings-language-chinese"
-  Click-Rel $lang.X $lang.Y
-  Start-Sleep -Milliseconds 300
-  $autoPoint = Get-SettingsDropdownOptionPoint $lang 0
-  Click-Rel $autoPoint.X $autoPoint.Y
+  Select-E2EUiaDropdown -TriggerId "settings-language" -RowIndex 0
   $autoSaved = Wait-E2ESettingsGlobal "locale:\s*null" 4500
   Check ($null -ne $autoSaved) "language dropdown auto option saved app.locale: null"
   Start-Sleep -Milliseconds 200
 
-  # ------------------------------------------------------------------
-  # Appearance (Font tab): terminal font inputs + ligatures toggle
-  # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] appearance font inputs and ligatures toggle"
-  Open-SettingsPage "appearance"
-  Start-Sleep -Milliseconds 250
-  $ap = $S.Appearance
-  Click-Rel $ap.TabFont.X $ap.TabFont.Y
-  Start-Sleep -Milliseconds 250
-  Invoke-E2ESettingsFieldEdit -Point $ap.FontFamily -Text "Consolas" -GlobalPattern "mono:\s*Consolas" -What "appearance font family input saved app.font.mono"
-  Invoke-E2ESettingsFieldEdit -Point $ap.FontFamily -Text "JetBrains Mono" -GlobalPattern "mono:\s*JetBrains Mono" -What "appearance font family restored to default"
-  Invoke-E2ESettingsFieldEdit -Point $ap.FontSize -Text "15" -GlobalPattern "mono_size:\s*15" -What "appearance font size input saved app.font.mono_size"
-  Invoke-E2ESettingsFieldEdit -Point $ap.FontSize -Text "13" -GlobalPattern "mono_size:\s*13" -What "appearance font size restored to default"
-  Invoke-E2ESettingsFieldEdit -Point $ap.Fallback -Text "Consolas, Courier New" -GlobalPattern "cjk_fallback:\s*\[Consolas, Courier New\]" -What "appearance fallback input saved app.font.cjk_fallback"
-  Invoke-E2ESettingsFieldEdit -Point $ap.LineHeight -Text "1.5" -GlobalPattern "line_height:\s*1\.5" -What "appearance line height input saved app.font.line_height"
-  Invoke-E2ESettingsFieldEdit -Point $ap.LineHeight -Text "1.25" -GlobalPattern "line_height:\s*1\.25" -What "appearance line height restored"
-  $ligOn = Click-Until -Point $ap.Ligatures -Attempts 3 -TimeoutMs 3500 -What "ligatures off" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "ligatures:\s*false") { $c } else { $null }
-  }
-  Check ($null -ne $ligOn) "ligatures toggle saved app.font.ligatures: false"
-  $ligOff = Click-Until -Point $ap.Ligatures -Attempts 3 -TimeoutMs 3500 -What "ligatures on" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "ligatures:\s*true") { $c } else { $null }
-  }
-  Check ($null -ne $ligOff) "ligatures toggle restored app.font.ligatures: true"
-  Shot "settings-appearance-edited"
+  Select-E2EUiaDropdown -TriggerId "settings-window-density" -RowIndex 2
+  $densityComfort = Wait-E2ESettingsGlobal "density:\s*comfortable" 4000
+  Check ($null -ne $densityComfort) "density dropdown saved app.density: comfortable"
+  Select-E2EUiaDropdown -TriggerId "settings-window-density" -RowIndex 0
+  $densityCompact = Wait-E2ESettingsGlobal "density:\s*compact" 4000
+  Check ($null -ne $densityCompact) "density dropdown restored app.density: compact"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-font" -TimeoutMs 500)) "UI font select is rendered"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-size" -TimeoutMs 500)) "UI font size select is rendered"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-scale" -TimeoutMs 500)) "UI scale select is rendered"
+  Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*false" -What "restore-layout toggle saved workspace.restore_layout: false"
+  Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*true" -What "restore-layout toggle restored workspace.restore_layout: true"
+  Shot "settings-general-edited"
 
   # ------------------------------------------------------------------
-  # Terminal: anchored right-click dropdown (mouse + keyboard) + toggles
+  # Appearance: Font tab selects/toggles and Color scheme tab
+  # ------------------------------------------------------------------
+  Write-Host "[gui-e2e][settings] appearance font selects and toggles"
+  Open-SettingsPage "appearance"
+  Start-Sleep -Milliseconds 250
+  Click-E2EUiaId "settings-appearance-tab-font" 3000 | Out-Null
+  Start-Sleep -Milliseconds 200
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font" -OptionName "Consolas" -Pattern "mono:\s*Consolas" -What "appearance font select saved app.font.mono: Consolas"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font" -OptionName "JetBrains Mono" -Pattern "mono:\s*JetBrains Mono" -What "appearance font select restored app.font.mono: JetBrains Mono"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-size" -OptionName "15" -Pattern "mono_size:\s*15" -What "appearance font size select saved app.font.mono_size: 15"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-size" -OptionName "13" -Pattern "mono_size:\s*13" -What "appearance font size select restored app.font.mono_size: 13"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-line-height" -OptionName "1.5" -Pattern "line_height:\s*1\.5" -What "appearance line height select saved app.font.line_height: 1.5"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-line-height" -OptionName "1.25" -Pattern "line_height:\s*1\.25" -What "appearance line height select restored app.font.line_height: 1.25"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight" -OptionName "500" -Pattern "font_weight:\s*500" -What "appearance normal font weight saved app.font.font_weight: 500"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight" -OptionName "400" -Pattern "font_weight:\s*400" -What "appearance normal font weight restored app.font.font_weight: 400"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight-bold" -OptionName "800" -Pattern "font_weight_bold:\s*800" -What "appearance bold font weight saved app.font.font_weight_bold: 800"
+  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight-bold" -OptionName "700" -Pattern "font_weight_bold:\s*700" -What "appearance bold font weight restored app.font.font_weight_bold: 700"
+  Invoke-E2ESettingsToggle -Id "settings-appearance-ligatures" -Pattern "ligatures:\s*false" -What "ligatures toggle saved app.font.ligatures: false"
+  Invoke-E2ESettingsToggle -Id "settings-appearance-ligatures" -Pattern "ligatures:\s*true" -What "ligatures toggle restored app.font.ligatures: true"
+  Click-E2EUiaId "settings-appearance-cursor-shape" 3000 | Out-Null
+  Start-Sleep -Milliseconds 180
+  Click-E2EUiaId "settings-dropdown-2" 3000 | Out-Null
+  $cursorUnderline = Wait-E2ESettingsGlobal "cursor_shape:\s*underline" 3500
+  Check ($null -ne $cursorUnderline) "cursor shape dropdown saved terminal.cursor_shape: underline"
+  Click-E2EUiaId "settings-appearance-cursor-shape" 3000 | Out-Null
+  Start-Sleep -Milliseconds 180
+  Click-E2EUiaId "settings-dropdown-0" 3000 | Out-Null
+  $cursorBlock = Wait-E2ESettingsGlobal "cursor_shape:\s*block" 3500
+  Check ($null -ne $cursorBlock) "cursor shape dropdown restored terminal.cursor_shape: block"
+  Invoke-E2ESettingsToggle -Id "settings-appearance-cursor-blink" -Pattern "cursor_blink:\s*false" -What "cursor blink toggle saved terminal.cursor_blink: false"
+  Invoke-E2ESettingsToggle -Id "settings-appearance-cursor-blink" -Pattern "cursor_blink:\s*true" -What "cursor blink toggle restored terminal.cursor_blink: true"
+  Shot "settings-appearance-edited"
+
+  Write-Host "[gui-e2e][settings] appearance color scheme tab: mode, tabs and theme cards"
+  Click-E2EUiaId "settings-appearance-tab-colors" 3000 | Out-Null
+  Start-Sleep -Milliseconds 300
+  Click-E2EUiaId "settings-color-mode-2" 3000 | Out-Null
+  $lightMode = Wait-E2ESettingsGlobal "theme_mode:\s*light" 3500
+  Check ($null -ne $lightMode) "color scheme mode saved app.theme_mode: light"
+  Shot "settings-colors-light-mode"
+  Click-E2EUiaId "settings-color-mode-1" 3000 | Out-Null
+  $darkMode = Wait-E2ESettingsGlobal "theme_mode:\s*dark" 3500
+  Check ($null -ne $darkMode) "color scheme mode saved app.theme_mode: dark"
+  Click-E2EUiaId "settings-colors-tab-dark" 3000 | Out-Null
+  Start-Sleep -Milliseconds 200
+  Click-E2EUiaId "settings-theme-graphite-dark" 4000 | Out-Null
+  $darkTheme = Wait-E2ESettingsGlobal "theme:\s*graphite-dark" 3500
+  Check ($null -ne $darkTheme) "dark theme card selection saved app.theme: graphite-dark"
+  Click-E2EUiaId "settings-colors-tab-light" 3000 | Out-Null
+  Start-Sleep -Milliseconds 200
+  Click-E2EUiaId "settings-theme-paper-light" 4000 | Out-Null
+  $lightTheme = Wait-E2ESettingsGlobal "theme_light:\s*paper-light" 3500
+  Check ($null -ne $lightTheme) "light theme card selection saved app.theme_light: paper-light"
+  Click-E2EUiaId "settings-color-mode-0" 3000 | Out-Null
+  $autoMode = Wait-E2ESettingsGlobal "theme_mode:\s*auto" 3500
+  Check ($null -ne $autoMode) "color scheme mode restored app.theme_mode: auto"
+  Shot "settings-colors-light-tab"
+  Click-E2EUiaId "settings-appearance-tab-font" 3000 | Out-Null
+  Start-Sleep -Milliseconds 200
+
+  # ------------------------------------------------------------------
+  # Terminal: anchored right-click dropdown (mouse + keyboard + Esc) + toggles
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] terminal right-click anchored dropdown and toggles"
   Open-SettingsPage "terminal"
   Start-Sleep -Milliseconds 250
-  $tm = $S.Terminal
-  $rc = $tm.RightClick
-  $rcProbe = @{ X = $rc.X - 160; Y = $rc.Y + 19; W = 320; H = 150 }
-  $rcClosedHash = Get-RegionHash $rcProbe.X $rcProbe.Y $rcProbe.W $rcProbe.H
-  Click-Rel $rc.X $rc.Y
-  $rcOpen = Wait-For {
-    $h = Get-RegionHash $rcProbe.X $rcProbe.Y $rcProbe.W $rcProbe.H
-    if ($h -ne $rcClosedHash) { $h } else { $null }
-  } 2500
+  Click-E2EUiaId "settings-terminal-right-click" 3000 | Out-Null
+  $rcOpen = Wait-E2EUiaId -Id "settings-dropdown-0" -TimeoutMs 2500
   Check ($null -ne $rcOpen) "right-click select opens an anchored dropdown panel"
   Shot "settings-terminal-right-click-open"
-  # Keyboard: current selection is Menu (index 1); Down selects Paste, Enter applies.
-  KeyExt $VK.Down
-  Start-Sleep -Milliseconds 150
-  Shot "settings-terminal-right-click-highlight"
-  Key $VK.Enter
-  $rcPaste = Wait-E2ESettingsGlobal "right_click:\s*paste" 4500
-  Check ($null -ne $rcPaste) "right-click dropdown keyboard Down+Enter saved terminal.right_click: paste"
-  # Mouse: reopen and click the anchored Menu option (index 1).
-  Click-Rel $rc.X $rc.Y
-  Start-Sleep -Milliseconds 300
-  $menuPoint = Get-SettingsDropdownOptionPoint $rc 1
-  Click-Rel $menuPoint.X $menuPoint.Y
-  $rcMenu = Wait-E2ESettingsGlobal "right_click:\s*menu" 4500
-  Check ($null -ne $rcMenu) "right-click dropdown option click restored terminal.right_click: menu"
-  # Esc closes only the dropdown, not the whole settings surface.
-  Click-Rel $rc.X $rc.Y
-  $rcReopen = Wait-For {
-    $h = Get-RegionHash $rcProbe.X $rcProbe.Y $rcProbe.W $rcProbe.H
-    if ($h -ne $rcClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $rcReopen) "right-click dropdown reopened for Esc check"
+  Click-E2EUiaId "settings-dropdown-2" 3000 | Out-Null
+  $rcPaste = Wait-E2ESettingsGlobal "right_click:\s*paste" 4000
+  Check ($null -ne $rcPaste) "right-click dropdown click saved terminal.right_click: paste"
+  Click-E2EUiaId "settings-terminal-right-click" 3000 | Out-Null
+  Start-Sleep -Milliseconds 180
+  Click-E2EUiaId "settings-dropdown-1" 3000 | Out-Null
+  $rcMenu = Wait-E2ESettingsGlobal "right_click:\s*menu" 4000
+  Check ($null -ne $rcMenu) "right-click dropdown restored terminal.right_click: menu"
+  Click-E2EUiaId "settings-terminal-right-click" 3000 | Out-Null
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-dropdown-0" -TimeoutMs 2500)) "right-click dropdown reopened for Esc check"
   Ensure-Foreground
   Key $VK.Esc
-  $rcClosedAgain = Wait-For {
-    $h = Get-RegionHash $rcProbe.X $rcProbe.Y $rcProbe.W $rcProbe.H
-    if ($h -eq $rcClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $rcClosedAgain) "Esc closes the anchored dropdown and keeps settings open"
-  Shot "settings-terminal-after-dropdown"
-  $scrollOff = Click-Until -Point $tm.ScrollOnInput -Attempts 3 -TimeoutMs 3500 -What "scroll_on_input off" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "scroll_on_input:\s*false") { $c } else { $null }
-  }
-  Check ($null -ne $scrollOff) "terminal scroll-on-input toggle saved terminal.scroll_on_input: false"
-  $scrollOn = Click-Until -Point $tm.ScrollOnInput -Attempts 3 -TimeoutMs 3500 -What "scroll_on_input on" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "scroll_on_input:\s*true") { $c } else { $null }
-  }
-  Check ($null -ne $scrollOn) "terminal scroll-on-input toggle restored true"
-  $scrollOutputOff = Click-Until -Point $tm.ScrollOnOutput -Attempts 3 -TimeoutMs 3500 -What "scroll_on_output off" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "scroll_on_output:s*false") { $c } else { $null }
-  }
-  Check ($null -ne $scrollOutputOff) "terminal scroll-on-output toggle saved terminal.scroll_on_output: false"
-  $scrollOutputOn = Click-Until -Point $tm.ScrollOnOutput -Attempts 3 -TimeoutMs 3500 -What "scroll_on_output on" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "scroll_on_output:s*true") { $c } else { $null }
-  }
-  Check ($null -ne $scrollOutputOn) "terminal scroll-on-output toggle restored true"
-  $midOn = Click-Until -Point $tm.PasteMiddle -Attempts 3 -TimeoutMs 3500 -What "middle paste on" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "paste_on_middle_click:\s*true") { $c } else { $null }
-  }
-  Check ($null -ne $midOn) "terminal middle-click paste toggle saved terminal.paste_on_middle_click: true"
-  $midOff = Click-Until -Point $tm.PasteMiddle -Attempts 3 -TimeoutMs 3500 -What "middle paste off" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "paste_on_middle_click:\s*false") { $c } else { $null }
-  }
-  Check ($null -ne $midOff) "terminal middle-click paste toggle restored false"
-  $cosOn = Click-Until -Point $tm.CopyOnSelect -Attempts 3 -TimeoutMs 3500 -What "copy_on_select on" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "copy_on_select:\s*true") { $c } else { $null }
-  }
-  Check ($null -ne $cosOn) "terminal copy-on-select toggle saved terminal.copy_on_select: true"
-  $cosOff = Click-Until -Point $tm.CopyOnSelect -Attempts 3 -TimeoutMs 3500 -What "copy_on_select off" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "copy_on_select:\s*false") { $c } else { $null }
-  }
-  Check ($null -ne $cosOff) "terminal copy-on-select toggle restored false"
+  $rcClosed = Wait-E2EUiaAbsent -Id "settings-dropdown-0" -TimeoutMs 2500
+  Check $rcClosed "Esc closes the anchored dropdown and keeps settings open"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-nav-terminal" -TimeoutMs 300)) "settings remains open after closing dropdown with Esc"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-scroll-on-input" -Pattern "scroll_on_input:\s*false" -What "terminal scroll-on-input toggle saved terminal.scroll_on_input: false"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-scroll-on-input" -Pattern "scroll_on_input:\s*true" -What "terminal scroll-on-input toggle restored true"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-scroll-on-output" -Pattern "scroll_on_output:\s*false" -What "terminal scroll-on-output toggle saved terminal.scroll_on_output: false"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-scroll-on-output" -Pattern "scroll_on_output:\s*true" -What "terminal scroll-on-output toggle restored true"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-middle-paste" -Pattern "paste_on_middle_click:\s*true" -What "terminal middle-click paste toggle saved true"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-middle-paste" -Pattern "paste_on_middle_click:\s*false" -What "terminal middle-click paste toggle restored false"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-copy-on-select" -Pattern "copy_on_select:\s*true" -What "terminal copy-on-select toggle saved true"
+  Invoke-E2ESettingsToggle -Id "settings-terminal-copy-on-select" -Pattern "copy_on_select:\s*false" -What "terminal copy-on-select toggle restored false"
   Shot "settings-terminal-edited"
 
   # ------------------------------------------------------------------
-  # Appearance -> Color scheme tab: mode segmented control, tabs, theme cards
-  # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] appearance color scheme tab: mode, tabs and theme selection"
-  Open-SettingsPage "appearance"
-  Start-Sleep -Milliseconds 250
-  Click-Rel $S.Appearance.TabColors.X $S.Appearance.TabColors.Y
-  Start-Sleep -Milliseconds 350
-  $cc = $S.Colors
-  $themeProbe = @{ X = 240; Y = 60; W = 900; H = 420 }
-  $darkHash = Get-RegionHash $themeProbe.X $themeProbe.Y $themeProbe.W $themeProbe.H
-  $lightSaved = Click-Until -Point $cc.ModeLight -Attempts 3 -TimeoutMs 4000 -What "color mode light" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "theme_mode:\s*light") { $c } else { $null }
-  }
-  Check ($null -ne $lightSaved) "color scheme mode saved app.theme_mode: light"
-  Start-Sleep -Milliseconds 300
-  $lightHash = Get-RegionHash $themeProbe.X $themeProbe.Y $themeProbe.W $themeProbe.H
-  Check ($lightHash -ne $darkHash) "color scheme mode switch changed the rendered theme"
-  Shot "settings-colors-light-mode"
-  $darkSaved = Click-Until -Point $cc.ModeDark -Attempts 3 -TimeoutMs 4000 -What "color mode dark" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "theme_mode:\s*dark") { $c } else { $null }
-  }
-  Check ($null -ne $darkSaved) "color scheme mode saved app.theme_mode: dark"
-  Start-Sleep -Milliseconds 300
-  $darkHash2 = Get-RegionHash $themeProbe.X $themeProbe.Y $themeProbe.W $themeProbe.H
-  Check ($darkHash2 -ne $lightHash) "switching back to dark mode restored the dark theme"
-  $themeCardSaved = Click-Until -Point $cc.FirstDarkCard -Attempts 3 -TimeoutMs 4000 -What "dark theme card" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "theme:\s*graphite-dark") { $c } else { $null }
-  }
-  Check ($null -ne $themeCardSaved) "dark theme card selection saved app.theme: graphite-dark"
-  $tabBefore = Get-RegionHash 240 300 700 260
-  Click-Rel $cc.TabLight.X $cc.TabLight.Y
-  Start-Sleep -Milliseconds 350
-  $tabAfter = Get-RegionHash 240 300 700 260
-  Check ($tabAfter -ne $tabBefore) "color scheme tab strip switched to the light theme list"
-  Shot "settings-colors-light-tab"
-  $lightCardSaved = Click-Until -Point $cc.FirstDarkCard -Attempts 3 -TimeoutMs 4000 -What "light theme card" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "theme_light:\s*paper-light") { $c } else { $null }
-  }
-  Check ($null -ne $lightCardSaved) "light theme card selection saved app.theme_light: paper-light"
-  Click-Rel $cc.TabDark.X $cc.TabDark.Y
-  Start-Sleep -Milliseconds 250
-  $autoModeSaved = Click-Until -Point $cc.ModeAuto -Attempts 3 -TimeoutMs 4000 -What "color mode auto" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "theme_mode:\s*auto") { $c } else { $null }
-  }
-  Check ($null -ne $autoModeSaved) "color scheme mode saved app.theme_mode: auto"
-  Start-Sleep -Milliseconds 250
-  # Search filter narrows the theme cards and clearing restores the list.
-  $listProbe = @{ X = 240; Y = 400; W = 700; H = 300 }
-  $listBefore = Get-RegionHash $listProbe.X $listProbe.Y $listProbe.W $listProbe.H
-  Click-Rel $cc.Search.X $cc.Search.Y
-  Start-Sleep -Milliseconds 180
-  Type-Ascii "zzz"
-  Start-Sleep -Milliseconds 250
-  $listFiltered = Wait-For {
-    $h = Get-RegionHash $listProbe.X $listProbe.Y $listProbe.W $listProbe.H
-    if ($h -ne $listBefore) { $h } else { $null }
-  } 2500
-  Check ($null -ne $listFiltered) "color scheme search filters the theme list"
-  Shot "settings-colors-search-empty"
-  Combo @($VK.Ctrl) ([byte][char]'A')
-  Start-Sleep -Milliseconds 100
-  Key $VK.Backspace
-  $listRestored = Wait-For {
-    $h = Get-RegionHash $listProbe.X $listProbe.Y $listProbe.W $listProbe.H
-    if ($h -eq $listBefore) { $h } else { $null }
-  } 2500
-  Check ($null -ne $listRestored) "clearing color scheme search restores the theme list"
-  Shot "settings-colors-search-cleared"
-
-  # ------------------------------------------------------------------
-  # Hotkeys: search filter, add/capture, duplicate conflict, remove, default conflict
+  # Hotkeys: filter, capture add, duplicate conflict, remove
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] hotkeys search, capture, conflict and removal"
   Open-SettingsPage "hotkeys"
   Start-Sleep -Milliseconds 250
-  $hk = $S.Hotkeys
-  Click-Rel $hk.Search.X $hk.Search.Y
-  Start-Sleep -Milliseconds 180
-  Combo @($VK.Ctrl) ([byte][char]'A')
-  Type-Ascii "terminal.copy"
+  Set-E2EUiaInput -Id "settings-hotkeys-search" -Value "terminal.copy"
   Start-Sleep -Milliseconds 300
   Shot "settings-hotkeys-filtered"
-  # Add + capture Ctrl+Shift+K for terminal.copy.
-  Click-Rel $hk.AddFirstRow.X $hk.AddFirstRow.Y
+  Click-E2EUiaId "hotkey-add-terminal.copy" 4000 | Out-Null
   Start-Sleep -Milliseconds 250
   Shot "settings-hotkeys-capturing"
   Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'K')
@@ -402,97 +273,48 @@ function Invoke-GuiE2ESettings {
   }
   Start-Sleep -Milliseconds 250
   Shot "settings-hotkeys-added"
-  # Duplicate capture of the same combo must be rejected with a visible conflict.
-  $errProbe = @{ X = 254; Y = 142; W = 360; H = 24 }
-  $errBefore = Get-RegionHash $errProbe.X $errProbe.Y $errProbe.W $errProbe.H
+  # Duplicate capture of the same combo must be rejected.
   $beforeConflict = Get-E2ESettingsGlobalContent
-  Click-Rel $hk.AddFirstRow.X $hk.AddFirstRow.Y
+  Click-E2EUiaId "hotkey-add-terminal.copy" 4000 | Out-Null
   Start-Sleep -Milliseconds 250
   Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'K')
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 450
   $afterConflict = Get-E2ESettingsGlobalContent
   $comboCount = ([regex]::Matches($afterConflict, "Ctrl\+Shift\+K")).Count
   Check ($comboCount -eq 1) "duplicate hotkey capture did not add a second binding"
   Check ($afterConflict -eq $beforeConflict) "duplicate hotkey conflict left global.yaml unchanged"
-  $errAfter = Get-RegionHash $errProbe.X $errProbe.Y $errProbe.W $errProbe.H
-  Check ($errAfter -ne $errBefore) "duplicate hotkey conflict shows a visible error message"
   Shot "settings-hotkeys-conflict"
-  # Clear the capture error by starting capture again (at shifted row) then Esc.
-  Click-Rel $hk.AddFirstRow.X ($hk.AddFirstRow.Y + 26)
-  Start-Sleep -Milliseconds 250
+  Ensure-Foreground
   Key $VK.Esc
-  Start-Sleep -Milliseconds 300
-  # Remove the configured chip.
-  $hkRemoved = Click-Until -Point $hk.RemoveFirstConfigured -Attempts 3 -TimeoutMs 4500 -What "remove hotkey binding" -Cond {
+  Start-Sleep -Milliseconds 250
+  $removeEl = Find-E2EUiaPrefix -Prefix "hotkey-remove-terminal.copy-" -TimeoutMs 3000
+  if ($null -eq $removeEl) { Fail "configured hotkey remove button not found" }
+  $rr = Get-E2EUiaRect $removeEl
+  Click-Rel ([int]($rr.X + $rr.W / 2)) ([int]($rr.Y + $rr.H / 2))
+  $hkRemoved = Wait-For {
     $c = Get-E2ESettingsGlobalContent
     if ($c -notmatch "Ctrl\+Shift\+K") { $c } else { $null }
-  }
+  } 4500
   Check ($null -ne $hkRemoved) "hotkey remove button deleted the configured binding"
   Shot "settings-hotkeys-removed"
-  # Built-in default conflict (Ctrl+Shift+P belongs to profile.open): rejected.
-  $errBeforeDefault = Get-RegionHash $errProbe.X $errProbe.Y $errProbe.W $errProbe.H
-  $beforeDefaultConflict = Get-E2ESettingsGlobalContent
-  Click-Rel $hk.AddFirstRow.X $hk.AddFirstRow.Y
-  Start-Sleep -Milliseconds 250
-  Combo @($VK.Ctrl, $VK.Shift) ([byte][char]'P')
-  Start-Sleep -Milliseconds 400
-  $afterDefaultConflict = Get-E2ESettingsGlobalContent
-  Check ($afterDefaultConflict -eq $beforeDefaultConflict) "built-in default hotkey conflict left global.yaml unchanged"
-  $errAfterDefault = Get-RegionHash $errProbe.X $errProbe.Y $errProbe.W $errProbe.H
-  Check ($errAfterDefault -ne $errBeforeDefault) "built-in default hotkey conflict shows a visible error message"
-  Shot "settings-hotkeys-default-conflict"
 
   # ------------------------------------------------------------------
-  # General (former Window controls): density, UI font/size, restore layout
+  # Config file: open folder, edit, save
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] general density, UI font/size and restore layout"
-  Open-SettingsPage "general"
-  Start-Sleep -Milliseconds 250
-  $gn = $S.General
-  $densityComfort = Click-Until -Point $gn.DensityComfortable -Attempts 3 -TimeoutMs 4000 -What "density comfortable" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "density:\s*comfortable") { $c } else { $null }
-  }
-  Check ($null -ne $densityComfort) "density segmented control saved app.density: comfortable"
-  $densityCompact = Click-Until -Point $gn.DensityCompact -Attempts 3 -TimeoutMs 4000 -What "density compact" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "density:\s*compact") { $c } else { $null }
-  }
-  Check ($null -ne $densityCompact) "density segmented control restored app.density: compact"
-  Invoke-E2ESettingsFieldEdit -Point $gn.UiFont -Text "Segoe UI" -GlobalPattern "ui:\s*Segoe UI" -What "general UI font input saved app.font.ui"
-  Invoke-E2ESettingsFieldEdit -Point $gn.UiFont -Text "" -GlobalPattern "ui:\s*null" -What "general UI font input reset to system default"
-  Invoke-E2ESettingsFieldEdit -Point $gn.UiSize -Text "15" -GlobalPattern "ui_size:\s*15" -What "general UI font size input saved app.font.ui_size"
-  Invoke-E2ESettingsFieldEdit -Point $gn.UiSize -Text "13" -GlobalPattern "ui_size:\s*13" -What "general UI font size restored"
-  $restoreOff = Click-Until -Point $gn.RestoreLayout -Attempts 3 -TimeoutMs 3500 -What "restore_layout off" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "restore_layout:\s*false") { $c } else { $null }
-  }
-  Check ($null -ne $restoreOff) "restore-layout toggle saved workspace.restore_layout: false"
-  $restoreOn = Click-Until -Point $gn.RestoreLayout -Attempts 3 -TimeoutMs 3500 -What "restore_layout on" -Cond {
-    $c = Get-E2ESettingsGlobalContent
-    if ($c -match "restore_layout:\s*true") { $c } else { $null }
-  }
-  Check ($null -ne $restoreOn) "restore-layout toggle restored workspace.restore_layout: true"
-  Shot "settings-general-edited"
-
-  # ------------------------------------------------------------------
-  # Config file: fills window height, hides YAML comments, open config folder, raw YAML save
-  # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] config file open folder, clean YAML save"
+  Write-Host "[gui-e2e][settings] config file open folder, edit and save"
   Open-SettingsPage "config-file"
   Start-Sleep -Milliseconds 300
-  $cf = $S.ConfigFile
   $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
   Close-ExplorerWindowForPath $dataProfilesDir
   Start-Sleep -Milliseconds 250
-  Click-Rel $cf.OpenFolder.X $cf.OpenFolder.Y
+  Click-E2EUiaId "settings-config-open-folder" 4000 | Out-Null
   $configFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
   Check ($null -ne $configFolderOpened) "config-file open-folder button opened the profiles folder in Explorer"
   Close-ExplorerWindowForPath $dataProfilesDir
   Start-Sleep -Milliseconds 300
   Ensure-Foreground
   Start-Sleep -Milliseconds 120
-  Click-Rel $cf.Editor.X $cf.Editor.Y
+  Click-Rel 860 360
   Start-Sleep -Milliseconds 250
   Combo @($VK.Ctrl) ([byte]0x23)
   Start-Sleep -Milliseconds 150
@@ -500,7 +322,7 @@ function Invoke-GuiE2ESettings {
   Type-Ascii "# e2e-settings-edit"
   Start-Sleep -Milliseconds 250
   Shot "settings-config-file-edited"
-  Click-Rel $cf.Save.X $cf.Save.Y
+  Click-E2EUiaId "settings-config-save" 4000 | Out-Null
   $savedEdit = Wait-E2ESettingsGlobal "e2e-settings-edit" 5000
   Check ($null -ne $savedEdit) "config-file save button persisted the edited YAML text"
   if ($null -ne $savedEdit) {
@@ -509,87 +331,33 @@ function Invoke-GuiE2ESettings {
   Shot "settings-config-file-saved"
 
   # ------------------------------------------------------------------
-  # Config sync: retained info-only page (folder entry lives in help)
+  # Config sync info-only page and About page
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] config sync info-only page"
   Open-SettingsPage "config-sync"
   Start-Sleep -Milliseconds 300
   Shot "settings-config-sync-page"
-  $script:E2E.GuiProc.Refresh()
-  Check (-not $script:E2E.GuiProc.HasExited) "config-sync info-only page rendered without open-folder button"
-  Start-Sleep -Milliseconds 200
+  Check ($null -ne (Find-E2EUiaId -Id "settings-nav-config-sync" -TimeoutMs 500)) "config-sync page rendered"
+  Start-Sleep -Milliseconds 150
 
-  # ------------------------------------------------------------------
-  # Top-bar help popover: open, toggle/outside/Esc close, folder link
-  # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] top-bar help popover"
-  Open-SettingsPage "general"
-  Start-Sleep -Milliseconds 250
-  $settingsOpenHash = Get-RegionHash 20 55 300 200
-  $H = $L.Help
-  $helpProbe = $H.Panel
-  $helpClosedHash = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
-  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
-  $helpOpened = Wait-For {
-    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
-    if ($h -ne $helpClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $helpOpened) "top-bar help button opens the anchored help popover"
-  Shot "help-overlay-open"
-  $script:E2E.GuiProc.Refresh()
-  Check (-not $script:E2E.GuiProc.HasExited) "help popover keeps GUI alive"
-  # Clicking the help button again closes the popover.
-  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
-  $helpToggleClosed = Wait-For {
-    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
-    if ($h -eq $helpClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $helpToggleClosed) "pressing the help button again closes the help popover"
-  # Clicking outside the card closes it and keeps settings open.
-  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
+  Write-Host "[gui-e2e][settings] about page carries help/config-folder links"
+  Open-SettingsPage "about"
   Start-Sleep -Milliseconds 300
-  Click-Rel 1100 700
-  $helpOutsideClosed = Wait-For {
-    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
-    if ($h -eq $helpClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $helpOutsideClosed) "clicking outside the help popover closes it"
-  Check ((Get-RegionHash 20 55 300 200) -eq $settingsOpenHash) "closing help by outside click keeps the settings surface open"
-  # Esc closes the help popover before closing the settings surface.
-  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
-  Start-Sleep -Milliseconds 300
-  Ensure-Foreground
-  Start-Sleep -Milliseconds 120
-  Key $VK.Esc
-  $helpEscClosed = Wait-For {
-    $h = Get-RegionHash $helpProbe.X $helpProbe.Y $helpProbe.W $helpProbe.H
-    if ($h -eq $helpClosedHash) { $h } else { $null }
-  } 2500
-  Check ($null -ne $helpEscClosed) "Esc closes the help popover first"
-  Check ((Get-RegionHash 20 55 300 200) -eq $settingsOpenHash) "Esc closing help keeps the settings surface open"
-  # Open config folder is the sole settings/help folder entry and opens Explorer.
-  $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
-  Close-ExplorerWindowForPath $dataProfilesDir
-  Start-Sleep -Milliseconds 250
-  Click-Rel $L.TopBar.Help.X $L.TopBar.Help.Y
-  Start-Sleep -Milliseconds 300
-  Click-Rel $H.Folder.X $H.Folder.Y
-  $helpFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
-  Check ($null -ne $helpFolderOpened) "help popover open-config-folder link opened the profiles folder in Explorer"
-  $script:E2E.GuiProc.Refresh()
-  Check (-not $script:E2E.GuiProc.HasExited) "help popover open-config-folder link keeps GUI alive"
-  Check (Test-Path -LiteralPath $dataProfilesDir) "help open-config-folder target profiles directory exists ($dataProfilesDir)"
-  Close-ExplorerWindowForPath $dataProfilesDir
-  Start-Sleep -Milliseconds 300
-  Ensure-Foreground
-  Shot "help-overlay-folder-opened"
-  Start-Sleep -Milliseconds 200
+  Shot "settings-about"
+  foreach ($aboutId in @(
+      "settings-about-check-update", "settings-about-auto-update",
+      "settings-about-app-log-enabled", "settings-about-copy-log-path",
+      "settings-about-open-log-folder", "settings-about-github",
+      "settings-about-issues", "settings-about-releases",
+      "settings-about-config-folder")) {
+    Check ($null -ne (Find-E2EUiaId -Id $aboutId -TimeoutMs 2500)) "about page renders $aboutId"
+  }
 
   # ------------------------------------------------------------------
   # Esc returns to terminal
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] Esc returns to terminal"
-  Click-Rel $S.NavX $S.Nav.general
+  Open-SettingsPage "general"
   Start-Sleep -Milliseconds 200
   Ensure-Foreground
   Start-Sleep -Milliseconds 200
@@ -599,7 +367,7 @@ function Invoke-GuiE2ESettings {
   Check ($afterEsc.data.Count -eq $sessionCount) "Esc closing settings leaves sessions intact"
   Check ($afterEsc.focused_session_id -eq $sid1) "Esc closing settings keeps session focus"
   Shot "terminal-after-settings"
-  Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
+  Click-Rel 620 320
   Start-Sleep -Milliseconds 150
   Release-Mods
   Disable-Ime

@@ -1,14 +1,12 @@
 # Module: status-bar
-# Status-bar right-side layout/order screenshot + position assertions, recording
-# toggle (native logging status segment), dock-toggle segment
-# (native command-bar status segment), and reconnect button (rightmost).
+# Status-bar right-side layout/order screenshot + position assertions,
+# native recording toggle, native dock-toggle segment, and reconnect button
+# (rightmost). Segments are content + padding sized; order is verified by the
+# layout table and by real clicks/behavior below.
 #
 # Right-side order (left -> right, status_bar.rs):
-#   [plugin more (external toolbar actions only)] -> [dock toggle 72]
-#   -> [record 64] -> [reconnect 64, rightmost]
-# Segment centers are derived from Get-UiLayout().StatusBar.Segments; the two
-# native segments (dock-toggle, record) and reconnect are verified by
-# real clicks/behavior below.
+#   [plugin more (external toolbar actions only)] -> [dock toggle]
+#   -> [record] -> [reconnect, rightmost]
 
 function Invoke-GuiE2EStatusBar {
   $L = Get-UiLayout
@@ -26,18 +24,16 @@ function Invoke-GuiE2EStatusBar {
   Check ($S.Segments.ContainsKey("dock-toggle") -and $S.Segments.ContainsKey("record") -and $S.Segments.ContainsKey("reconnect")) "status-bar layout defines dock-toggle, record and reconnect segments"
   Check (-not $L.TopBar.ContainsKey("BottomDockToggle")) "top bar no longer exposes a bottom-dock toggle"
   Check (($S.DockToggle.X -lt $S.Record.X) -and ($S.Record.X -lt $S.Reconnect.X)) "right-side segments are strictly ordered left -> right: dock-toggle < record < reconnect"
-  Check ($S.Reconnect.X -eq ($L.Width - 32)) "reconnect segment is rightmost (center = width - 32)"
-  Check ($S.Record.X -eq ($L.Width - 64 - 32)) "record segment sits immediately left of reconnect (64px wide)"
-  Check ($S.DockToggle.X -eq ($L.Width - 64 - 64 - 36)) "dock-toggle segment sits immediately left of record (72px wide)"
+  Check (($S.Reconnect.X -gt ($L.Width - 100)) -and ($S.Reconnect.X -lt $L.Width)) "reconnect segment is rightmost against the window edge"
   Check (($S.Reconnect.X -gt ($L.Width / 2)) -and ($S.Record.X -gt ($L.Width / 2)) -and ($S.DockToggle.X -gt ($L.Width / 2))) "status-bar action segments are right-aligned"
   Write-Host ("  dock-toggle=({0},{1}) record=({2},{3}) reconnect=({4},{5})" -f $S.DockToggle.X, $S.DockToggle.Y, $S.Record.X, $S.Record.Y, $S.Reconnect.X, $S.Reconnect.Y)
 
-  Write-Host "[gui-e2e][status-bar] recording toggle (logging plugin status segment)"
+  Write-Host "[gui-e2e][status-bar] recording toggle (native session.logging segment)"
   Test-StatusRecordingToggle -SessionId $sid1 -Marker "GUI_REC_MARKER_SB" -Point $S.Record -ShotPrefix "status-"
 
   Write-Host "[gui-e2e][status-bar] dock-toggle segment toggles the bottom command dock"
-  # The dock starts hidden; the status-bar dock-toggle (command-bar plugin
-  # segment) reveals it and hides it again, while reconnect stays rightmost.
+  # The dock starts hidden; the native dock-toggle segment reveals it and
+  # hides it again, while reconnect stays rightmost.
   $dockRegion = @{ X = 40; Y = $L.BottomDock.CardTop + 14; W = 360; H = 70 }
   $dockHiddenHash = Get-RegionHash $dockRegion.X $dockRegion.Y $dockRegion.W $dockRegion.H
   $dockShown = Click-Until -Point $S.DockToggle -Attempts 3 -TimeoutMs 2500 -What "status-bar dock toggle show dock" -Cond {

@@ -83,7 +83,7 @@ $Modules = @(
     File = "mcp.ps1"
     Function = "Invoke-GuiE2EMcp"
     Enabled = $true
-    Desc = "settings -> MCP: 5 tabs, all mcp_server controls saved/validated, Core HTTP status hot reload, reload persistence"
+    Desc = "settings -> MCP: 3 tabs, service card + immediate listen/auth + HTTP/stdio client access, Core HTTP hot reload, reload persistence"
   },
   @{
     Name = "connections"

@@ -28,7 +28,7 @@ function Invoke-GuiE2EQuickConnect {
   # its max height, so the footer sits at a deterministic panel-bottom point.
   $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
   $sessionsBeforeFolder = (Get-Sessions).data.Count
-  Click-Rel $P.Folder.X $P.Folder.Y
+  Click-E2EUiaId "picker-open-folder" 4000 | Out-Null
   Start-Sleep -Milliseconds 900
   Shot "folder-opened"
   $script:E2E.GuiProc.Refresh()

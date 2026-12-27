@@ -1,7 +1,7 @@
 # Module: terminal
-# Terminal right-click context menu (select all / copy / clear), status-bar
-# recording toggle (native status-recording segment (calls Core session.logging)
-# plugin; clicks run Core session.logging with source=gui), and basic terminal I/O.
+# Terminal right-click context menu (select all / copy / clear), native
+# status-bar recording toggle (Core session.logging, source=gui), and basic
+# terminal I/O.
 
 function Invoke-GuiE2ETerminal {
   $L = Get-UiLayout

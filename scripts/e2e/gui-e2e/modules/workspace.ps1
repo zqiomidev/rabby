@@ -19,7 +19,7 @@ function Invoke-GuiE2EWorkspace {
   Check ($startup.focused_session_id -eq $sid1) "startup session is focused"
 
   Write-Host "[gui-e2e][workspace] + button opens a new default terminal"
-  Click-Rel (Get-TopPlusX 1) $L.TopBar.RowY
+  Click-E2EUiaId "new-default-tab" 4000 | Out-Null
   $plusSessions = Wait-Until {
     $s = Get-Sessions
     if ($s.data.Count -ge 2) { $s } else { $null }
@@ -38,7 +38,7 @@ function Invoke-GuiE2EWorkspace {
   Start-Sleep -Milliseconds 300
 
   Write-Host "[gui-e2e][workspace] selector opens a second session"
-  Click-Rel (Get-TopPickerX 1) $L.TopBar.RowY
+  Click-E2EUiaId "open-profile-picker" 4000 | Out-Null
   Start-Sleep -Milliseconds 600
   Shot "picker-open"
   Send-Text "gui-second"

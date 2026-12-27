@@ -163,19 +163,16 @@ function Invoke-GuiE2ECommandBar {
   } 5000 "bottom_bar_height reset"
   Pass "bottom bar double-click resizer restored default height (108)"
 
-  Write-Host "[gui-e2e][command-bar] quick command add/edit dialog (plugin data file)"
-  Click-Rel $D.AddButton.X $D.AddButton.Y
+  Write-Host "[gui-e2e][command-bar] quick command add/edit dialog (shared Dialog + native quick_commands.json)"
+  Click-E2EUiaId "quick-add" 4000 | Out-Null
   Start-Sleep -Milliseconds 350
+  Check ($null -ne (Wait-E2EUiaId -Id "quick-dialog-name" -TimeoutMs 4000)) "quick add opens the shared Dialog with name input"
   Shot "quick-dialog-add"
-  Click-Rel $Q.NameField.X $Q.NameField.Y
-  Start-Sleep -Milliseconds 150
-  Send-Text "ipcheck"
-  Click-Rel $Q.CommandField.X $Q.CommandField.Y
-  Start-Sleep -Milliseconds 150
-  Send-Text "echo QUICKADD_OK"
+  Set-E2EUiaInput -Id "quick-dialog-name" -Value "ipcheck"
+  Set-E2EUiaInput -Id "quick-dialog-command" -Value "echo QUICKADD_OK"
   Start-Sleep -Milliseconds 200
   Shot "quick-dialog-filled"
-  Combo @($VK.Ctrl) $VK.Enter
+  Click-E2EUiaId "quick-dialog-save" 4000 | Out-Null
   $null = Wait-Until {
     $commands = Get-E2EQuickCommands
     $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKADD_OK" }
@@ -190,14 +187,11 @@ function Invoke-GuiE2ECommandBar {
   # Right-click the new chip (second in the row) opens the shared edit dialog.
   Click-Rel $D.SecondChip.X $D.SecondChip.Y 1
   Start-Sleep -Milliseconds 350
+  Check ($null -ne (Wait-E2EUiaId -Id "quick-dialog-command" -TimeoutMs 4000)) "quick edit opens the shared Dialog with command input"
   Shot "quick-dialog-edit"
-  Click-Rel $Q.CommandField.X $Q.CommandField.Y
-  Start-Sleep -Milliseconds 150
-  Combo @($VK.Ctrl) ([byte][char]'A')
-  Start-Sleep -Milliseconds 100
-  Send-Text "echo QUICKEDIT_OK"
+  Set-E2EUiaInput -Id "quick-dialog-command" -Value "echo QUICKEDIT_OK"
   Start-Sleep -Milliseconds 200
-  Combo @($VK.Ctrl) $VK.Enter
+  Click-E2EUiaId "quick-dialog-save" 4000 | Out-Null
   $null = Wait-Until {
     $commands = Get-E2EQuickCommands
     $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKEDIT_OK" }

@@ -28,6 +28,8 @@ try {
 # ---------------------------------------------------------------------------
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 
 if (-not ("DottermGuiE2E" -as [type])) {
   Add-Type -TypeDefinition @"
@@ -814,7 +816,18 @@ function Close-GuiWindow {
   for ($attempt = 0; $attempt -lt 5; $attempt++) {
     $e.GuiProc.Refresh()
     if ($e.GuiProc.HasExited) { return $true }
-    Click-Rel ($e.Width - 23) 19
+    $closePt = $null
+    $closeEl = Find-E2EUiaId -Id "win-close" -TimeoutMs 250
+    if ($null -ne $closeEl) {
+      $r = Get-E2EUiaRect $closeEl
+      if ($null -ne $r) { $closePt = @{ X = [int]($r.X + $r.W / 2); Y = [int]($r.Y + $r.H / 2) } }
+    }
+    if ($null -ne $closePt) {
+      Click-Rel $closePt.X $closePt.Y
+    } else {
+      $scale = 1.15
+      Click-Rel ($e.Width - [int](23 * $scale)) ([int](19 * $scale))
+    }
     for ($i = 0; $i -lt 25; $i++) {
       Start-Sleep -Milliseconds 100
       $e.GuiProc.Refresh()
@@ -978,6 +991,211 @@ function Drag-Rel([int]$x1, [int]$y1, [int]$x2, [int]$y2) {
 }
 
 # ---------------------------------------------------------------------------
+# UIA accessibility helpers (prefer AutomationId over static coordinates)
+# ---------------------------------------------------------------------------
+function Find-E2EUiaId {
+  param([string]$Id, [int]$TimeoutMs = 300)
+  $e = $script:E2E
+  $cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($e.Hwnd)
+      if ($null -ne $root) {
+        $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($null -ne $el) { return $el }
+      }
+    } catch { }
+    if ($TimeoutMs -le 150) { break }
+    Start-Sleep -Milliseconds 80
+  }
+  return $null
+}
+
+function Wait-E2EUiaId {
+  param([string]$Id, [int]$TimeoutMs = 5000)
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $found = Find-E2EUiaId -Id $Id -TimeoutMs 120
+    if ($null -ne $found) { return $found }
+    Start-Sleep -Milliseconds 80
+  }
+  return $null
+}
+
+function Wait-E2EUiaAbsent {
+  param([string]$Id, [int]$TimeoutMs = 5000)
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if ($null -eq (Find-E2EUiaId -Id $Id -TimeoutMs 100)) { return $true }
+    Start-Sleep -Milliseconds 80
+  }
+  return $false
+}
+
+function Find-E2EUiaPrefix {
+  param([string]$Prefix, [int]$TimeoutMs = 300)
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $e = $script:E2E
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($e.Hwnd)
+      if ($null -ne $root) {
+        $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+          [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($item in $all) {
+          $aid = [string]$item.Current.AutomationId
+          if ($aid -and $aid.StartsWith($Prefix)) { return $item }
+        }
+      }
+    } catch { }
+    if ($TimeoutMs -le 150) { break }
+    Start-Sleep -Milliseconds 80
+  }
+  return $null
+}
+
+function Get-E2EUiaRect {
+  param($Element)
+  if ($null -eq $Element) { return $null }
+  $e = $script:E2E
+  $r = $Element.Current.BoundingRectangle
+  if ([double]::IsInfinity($r.X) -or $r.Width -le 0 -or $r.Height -le 0) { return $null }
+  return @{
+    X = [int]($r.X - $e.Left)
+    Y = [int]($r.Y - $e.Top)
+    W = [int]$r.Width
+    H = [int]$r.Height
+  }
+}
+
+function Get-E2EUiaPoint {
+  param([string]$Id, [int]$TimeoutMs = 5000)
+  $el = Wait-E2EUiaId -Id $Id -TimeoutMs $TimeoutMs
+  if ($null -eq $el) { Fail "UIA element not found: $Id" }
+  $r = Get-E2EUiaRect $el
+  if ($null -eq $r) { Fail "UIA element has invalid bounds: $Id" }
+  return @{ X = [int]($r.X + $r.W / 2); Y = [int]($r.Y + $r.H / 2) }
+}
+
+function Click-E2EUiaId {
+  param([string]$Id, [int]$TimeoutMs = 5000)
+  $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs $TimeoutMs
+  Click-Rel $pt.X $pt.Y
+  Start-Sleep -Milliseconds 180
+  return $pt
+}
+
+function Set-E2EUiaInput {
+  param([string]$Id, [string]$Value, [int]$TimeoutMs = 5000)
+  $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs $TimeoutMs
+  Click-Rel $pt.X $pt.Y
+  Start-Sleep -Milliseconds 120
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 80
+  if ([string]::IsNullOrEmpty($Value)) { Key $VK.Backspace } else { Type-Ascii $Value }
+  Start-Sleep -Milliseconds 160
+}
+
+function Get-E2EUiaElements {
+  param([string]$ControlType = "")
+  $e = $script:E2E
+  $out = @()
+  try {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($e.Hwnd)
+    if ($null -eq $root) { return $out }
+    $cond = [System.Windows.Automation.Condition]::TrueCondition
+    if ($ControlType -ne "") {
+      $ct = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
+      $cond = $ct
+    }
+    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    foreach ($item in $all) { $out += $item }
+  } catch { }
+  return $out
+}
+
+function Get-E2EUiaEdits {
+  $out = @()
+  foreach ($el in @(Get-E2EUiaElements "ControlType.Edit")) {
+    $r = Get-E2EUiaRect $el
+    if ($null -eq $r) { continue }
+    $out += @{
+      Id = [string]$el.Current.AutomationId
+      Name = [string]$el.Current.Name
+      X = $r.X; Y = $r.Y; W = $r.W; H = $r.H
+      CenterX = [int]($r.X + $r.W / 2)
+      CenterY = [int]($r.Y + $r.H / 2)
+    }
+  }
+  return @($out | Sort-Object @{Expression={$_.Y}}, @{Expression={$_.X}})
+}
+
+function Set-E2EEditAt {
+  param([hashtable]$Edit, [string]$Value)
+  Click-Rel $Edit.CenterX $Edit.CenterY
+  Start-Sleep -Milliseconds 120
+  Combo @($VK.Ctrl) ([byte][char]'A')
+  Start-Sleep -Milliseconds 80
+  if ([string]::IsNullOrEmpty($Value)) { Key $VK.Backspace } else { Type-Ascii $Value }
+  Start-Sleep -Milliseconds 180
+}
+
+function Select-E2EUiaDropdown {
+  param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000)
+  Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
+  $rowId = "settings-dropdown-$RowIndex"
+  $row = Wait-E2EUiaId -Id $rowId -TimeoutMs $TimeoutMs
+  if ($null -eq $row) {
+    # Connections page dropdown rows use the shared ui-dropdown-row-N id.
+    $rowId = "ui-dropdown-row-$RowIndex"
+    $row = Wait-E2EUiaId -Id $rowId -TimeoutMs $TimeoutMs
+  }
+  if ($null -eq $row) { Fail "dropdown option row $RowIndex not found after opening $TriggerId" }
+  Click-E2EUiaId $rowId $TimeoutMs | Out-Null
+  Start-Sleep -Milliseconds 180
+}
+
+function Wait-E2EUiaName {
+  param([string]$Name, [int]$TimeoutMs = 5000)
+  $e = $script:E2E
+  $cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($e.Hwnd)
+      if ($null -ne $root) {
+        $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($null -ne $el) { return $el }
+      }
+    } catch { }
+    Start-Sleep -Milliseconds 80
+  }
+  return $null
+}
+
+function Click-E2EUiaName {
+  param([string]$Name, [int]$TimeoutMs = 5000)
+  $el = Wait-E2EUiaName -Name $Name -TimeoutMs $TimeoutMs
+  if ($null -eq $el) { Fail "UIA element not found by name: $Name" }
+  $r = Get-E2EUiaRect $el
+  if ($null -eq $r) { Fail "UIA element has invalid bounds: $Name" }
+  Click-Rel ([int]($r.X + $r.W / 2)) ([int]($r.Y + $r.H / 2))
+  Start-Sleep -Milliseconds 180
+}
+
+function Select-E2EUiaDropdownByName {
+  param([string]$TriggerId, [string]$OptionName, [int]$TimeoutMs = 5000)
+  Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
+  Start-Sleep -Milliseconds 180
+  Click-E2EUiaName -Name $OptionName -TimeoutMs $TimeoutMs
+  Start-Sleep -Milliseconds 180
+}
+
+# ---------------------------------------------------------------------------
 # Misc helpers
 # ---------------------------------------------------------------------------
 function Write-Utf8NoBom([string]$path, [string]$text) {
@@ -999,38 +1217,41 @@ function Open-ProfilePicker {
 # window briefly stole focus and records the retry in diagnostics.
 function Open-Settings {
   $e = $script:E2E
-  $L = Get-UiLayout
-  $probeX = 20
-  $probeY = 55
-  $probeW = 300
-  $probeH = 200
-  $before = Get-RegionHash $probeX $probeY $probeW $probeH
-  for ($attempt = 1; $attempt -le 3; $attempt++) {
-    Click-Rel $L.TopBar.Gear.X $L.TopBar.Gear.Y
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 150)) { return }
+    $gear = Find-E2EUiaId -Id "open-global" -TimeoutMs 400
+    if ($null -ne $gear) {
+      $pt = Get-E2EUiaPoint -Id "open-global" -TimeoutMs 500
+    } else {
+      $L = Get-UiLayout
+      $pt = @{ X = $L.TopBar.Gear.X; Y = $L.TopBar.Gear.Y }
+    }
+    Click-Rel $pt.X $pt.Y
     Start-Sleep -Milliseconds 700
-    $after = Get-RegionHash $probeX $probeY $probeW $probeH
-    if ($after -ne $before) { return }
+    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 300)) { return }
     $e.FocusRetries++
-    Write-Diag "Open-Settings gear click did not open settings (attempt $attempt); retrying"
+    Write-Diag "Open-Settings click did not open settings (attempt $attempt); retrying"
   }
   Fail "settings did not open after gear clicks"
 }
 
-# Switch to a settings category and confirm the content area changed (retries
-# a click lost to transient desktop overlays, recording the retry).
+# Switch to a settings category by its stable accessibility id and confirm the
+# content surface changed (retries a lost click, recording the retry).
 function Open-SettingsPage {
   param([string]$PageKey, [int]$Attempts = 3)
   $e = $script:E2E
-  $L = Get-UiLayout
-  $pt = @{ X = $L.Settings.NavX; Y = $L.Settings.Nav[$PageKey] }
-  $probeX = 240
-  $probeY = 50
-  $probeW = 520
+  $navId = "settings-nav-$PageKey"
+  $probeX = 360
+  $probeY = 55
+  $probeW = 760
   $probeH = 280
-  $before = Get-RegionHash $probeX $probeY $probeW $probeH
   for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+    $nav = Wait-E2EUiaId -Id $navId -TimeoutMs 3000
+    if ($null -eq $nav) { Fail "settings nav item not found: $navId" }
+    $pt = Get-E2EUiaPoint -Id $navId -TimeoutMs 1000
+    $before = Get-RegionHash $probeX $probeY $probeW $probeH
     Click-Rel $pt.X $pt.Y
-    Start-Sleep -Milliseconds 380
+    Start-Sleep -Milliseconds 420
     $after = Get-RegionHash $probeX $probeY $probeW $probeH
     if ($after -ne $before) { return }
     $e.FocusRetries++
@@ -1130,26 +1351,24 @@ function Get-UiLayout {
   $w = [int]$script:E2E.Width
   $h = [int]$script:E2E.Height
 
-  # --- top bar: [tabs...] [+] [picker] ... [?] [gear] [win controls] ---
-  # Help (42px) sits immediately left of gear (42px), then 3x46px Windows
-  # caption buttons; no dock toggle.
+  # --- top bar: [tabs...] [+] [picker] ... [gear] [win controls] ---
+  # Gear is 42px, then 3x46px Windows caption buttons; no dock toggle, no help button.
+  # Top bar geometry is preserved by the chrome refactor (38/42/46 widths).
   $topWinControlsW = 138
   $topGearW = 42
-  $topHelpW = 42
   $topRowY = 19
   $topGearX = [int]($w - $topWinControlsW - ($topGearW / 2))
-  $topHelpX = [int]($w - $topWinControlsW - $topGearW - ($topHelpW / 2))
 
   # --- status bar: right-aligned action segments; last entry is rightmost ---
   # Strict left -> right order (status_bar.rs):
-  #   [plugin more (when present)] -> [dock toggle 72] -> [record 64] -> [reconnect 64]
-  # The optional plugin-more segment is not rendered for builtin-only setups.
-  $statusH = 26
+  #   [plugin more (when present)] -> [dock toggle] -> [record] -> [reconnect]
+  # Segments are content+padding sized (~96/80/80 px at 115% zoom).
+  $statusH = 30
   $statusY = [int]($h - ($statusH / 2))
   $statusSegments = @(
-    @{ Name = "dock-toggle"; Width = 72 },
-    @{ Name = "record"; Width = 64 },
-    @{ Name = "reconnect"; Width = 64 }
+    @{ Name = "dock-toggle"; Width = 96 },
+    @{ Name = "record"; Width = 80 },
+    @{ Name = "reconnect"; Width = 80 }
   )
   $segmentPositions = @{}
   $cursorX = $w
@@ -1160,34 +1379,32 @@ function Get-UiLayout {
   }
   $statusOrder = @($statusSegments | ForEach-Object { $_.Name })
 
-  # --- bottom command dock (default height 108; status bar 26 at the bottom) ---
-  # 108 = 5px resizer + 32px quick row + 1px divider + 70px input area.
-  $defaultBottomH = 108
+  # --- bottom command dock (base default height 108 at 100%; scales with rem) ---
+  $scale = 1.15
+  $defaultBottomH = [int](108 * $scale)
   $cardTop = $h - $statusH - $defaultBottomH
-  $quickChipY = $cardTop + 5 + 16
-  $quickChipX = 12 + 16
+  $quickChipY = $cardTop + [int]((5 + 16) * $scale)
+  $quickChipX = [int]((12 + 16) * $scale)
 
   # --- terminal context menu (anchored at right-click point) ---
-  # Rows are 32px high with 1px gap (step 33), first row center +21 from click.
+  # Rows are 36 base px high with 2 base px gap, padding 4 -> first center ~25.
   $termMenu = @{
     X = 600
     Y = 300
-    ItemXOffset = 88
-    FirstCenter = 21
-    RowHeight = 33
+    ItemXOffset = 90
+    FirstCenter = 25
+    RowHeight = 44
   }
 
-  # --- connection selector (picker) ---
-  # Panel top = 38, search = 44, group header = 40 (measured), row = 38,
-  # list bottom padding = 8, footer = 34. The empty-query list overflows the
-  # 700px max panel height in the fixture, so the footer sits at the panel
-  # bottom: 38 + 700 - 17 = 721.
-  $pickerW = 500
+  # --- connection selector (picker): shared Dialog Top (width overlay 520 rem) ---
+  # card top ~50, body padding x/y 24/20 rem, search 36 rem, gap 8 rem,
+  # group header ~30 rem, row 44 rem (all scaled by 1.15).
+  $pickerW = [int](520 * $scale)
   $pickerLeft = [int](($w - $pickerW) / 2)
-  $pickerMaxH = [Math]::Min(700, $h - 38 - 10)
-  $pickerHeaderH = 40
-  $pickerRow = @{ X = $pickerLeft + 200; Y = 38 + 44 + $pickerHeaderH + 19 }
-  $pickerFolder = @{ X = $pickerLeft + 60; Y = 38 + $pickerMaxH - 17 }
+  $pickerMaxH = [int](720 * $scale)
+  $pickerHeaderH = [int](30 * $scale)
+  $pickerRow = @{ X = [int]($w / 2); Y = 184 }
+  $pickerFolder = @{ X = [int]($pickerLeft + 30); Y = [int]($h - 80) }
 
   # --- settings navigation (y centers for the 1440x900 compact density) ---
   # Nav rows: 34px high + 1px gap, top padding 20 below the 38px top bar.
@@ -1283,19 +1500,12 @@ function Get-UiLayout {
   # Config sync keeps only an info card (the config-folder entry moved to the
   # top-bar help popover).
 
-  # --- top-bar help popover (anchored below the help button) ---
-  # 320px wide panel right-aligned to the help button right edge: 8px padding,
-  # 40px header + 8px gap, 52px link cards with 2px gaps.
-  $helpW = 320
-  $helpTop = 38 + 4
-  $helpLeft = $w - $topWinControlsW - $topGearW - $helpW
-  $helpLinkX = $helpLeft + 8 + (($helpW - 16) / 2)
-  $helpCardsTop = $helpTop + 8 + 40 + 8
+  # --- legacy top-bar help popover geometry removed; help lives in About page ---
   $helpOverlay = @{
-    Panel = @{ X = $helpLeft; Y = $helpTop; W = $helpW; H = 224 }
-    Github = @{ X = [int]$helpLinkX; Y = [int]($helpCardsTop + 26) }
-    Issues = @{ X = [int]$helpLinkX; Y = [int]($helpCardsTop + 54 + 26) }
-    Folder = @{ X = [int]$helpLinkX; Y = [int]($helpCardsTop + 108 + 26) }
+    Panel = @{ X = 0; Y = 0; W = 0; H = 0 }
+    Github = @{ X = 0; Y = 0 }
+    Issues = @{ X = 0; Y = 0 }
+    Folder = @{ X = 0; Y = 0 }
   }
 
   # --- settings -> plugins page (measured on 1440x900 compact layout) ---
@@ -1330,12 +1540,13 @@ function Get-UiLayout {
     ListRight = $connListRight
   }
 
-  # --- quick command add/edit dialog (centered 460px wide) ---
-  $dlgLeft = [int](($w - 460) / 2)
-  $dlgTop = [int](($h - 268) / 2)
+  # --- quick command add/edit dialog (shared Dialog Medium; use UIA ids) ---
+  $dlgW = [int](640 * $scale)
+  $dlgLeft = [int](($w - $dlgW) / 2)
+  $dlgTop = [int](($h - 420) / 2)
   $quickDialog = @{
-    NameField = @{ X = $dlgLeft + 200; Y = $dlgTop + 62 }
-    CommandField = @{ X = $dlgLeft + 200; Y = $dlgTop + 142 }
+    NameField = @{ X = [int]($w / 2); Y = $dlgTop + 150 }
+    CommandField = @{ X = [int]($w / 2); Y = $dlgTop + 290 }
   }
 
   # --- quick-connect dialogs (top-centered Tabby floating cards) ---
@@ -1349,7 +1560,6 @@ function Get-UiLayout {
     Height = $h
     TopBar = @{
       RowY = $topRowY
-      Help = @{ X = $topHelpX; Y = $topRowY }
       Gear = @{ X = $topGearX; Y = $topRowY }
     }
     Help = $helpOverlay
