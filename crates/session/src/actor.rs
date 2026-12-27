@@ -327,7 +327,7 @@ struct ActorState {
     stats: SessionStats,
     /// Last time a delta was actually emitted (used for low-latency first flush).
     last_emit: Option<tokio::time::Instant>,
-    /// Optional Tabby-compatible stream/input/login-script middleware.
+    /// Optional Tabby-style stream/input/login-script middleware.
     middleware: SessionMiddleware,
 }
 

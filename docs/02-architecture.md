@@ -158,7 +158,7 @@ GUI **不持有**：
   - `snapshot <id> [--format text|json]` 对应 `session.snapshot`（默认 `text` 保持原输出结构，`json` 额外含 `lines`/`styles`）。
   - `stream` 声明可见会话（`session.setVisible`），追踪 `seq`；遇到 `terminal.resync` 或 seq gap 时输出 `Event::TerminalResync` 对应 JSON 行并跳过缺帧，不静默输出不完整 delta 流。
 
-- `attach <session|profile> [--timeout-ms N] [--no-input]`：无 GUI 的实时终端视图（快照 + 推送 delta + 行输入转发；默认转发行输入，`--no-input` 为只读；不做 raw TTY/方向键/全屏 ANSI 渲染）。`attach` 在订阅后通过 `session.setVisible` 声明可见会话、追踪已应用 `seq`，遇到 `terminal.resync` 或 seq gap 时用独立控制连接重新取完整 `TerminalSnapshot` 恢复画面并重置 `Screen`/`last_seq`（有界重试，不阻塞事件流）。Core 对未声明可见性的旧客户端仍保持兼容（§5.6）。
+- `attach <session|profile> [--timeout-ms N] [--no-input]`：无 GUI 的实时终端视图（快照 + 推送 delta + 行输入转发；默认转发行输入，`--no-input` 为只读；不做 raw TTY/方向键/全屏 ANSI 渲染）。`attach` 在订阅后通过 `session.setVisible` 声明可见会话、追踪已应用 `seq`，遇到 `terminal.resync` 或 seq gap 时用独立控制连接重新取完整 `TerminalSnapshot` 恢复画面并重置 `Screen`/`last_seq`（有界重试，不阻塞事件流）。所有客户端（GUI/CLI/MCP/SDK）在接收 delta 前通过 `session.setVisible` 声明可见集，Core 仅推送已声明可见会话的 delta（§5.6）。
 
 - `command run`。
 
@@ -208,7 +208,7 @@ GUI **不持有**：
   - 外部 SDK（`dotterm-sdk`，docs/10）：稳定 DTO/选项 → operation，常规 `Client` 固定 `source=sdk`，插件侧 `PluginClient` 固定 `source=plugin`（`plugin.hello` 绑定 + 受限操作 + Hooks）；支持异步与阻塞门面、`Cancellation` 协作取消与可选共享内存数据面 `DataPlaneSession`；
   - 各适配器固定各自的 `source`（`cli` / `mcp` / `sdk` / `plugin`），不接受调用方伪造。
 
-- 版本/能力协商：`system.hello` 保持 v1 线格式；SDK 在 Core 声明 `sdk.handshake` 能力后发送 `system.negotiate` 报告客户端版本与目标协议版本，不匹配返回 `unsupported_protocol_version`。新增操作/事件必须登记 capability 并在客户端发送前门控。未知事件名由 IPC 宽松解码保留（`LenientFrame`），旧严格路径不受影响。
+- 版本/能力协商：`system.hello` 是唯一握手，客户端报告 `client_name`、`client_source` 与 `protocol_version`；协议版本不匹配返回 `unsupported_protocol_version`，匹配返回 `Hello { protocol_version, capabilities }`。新增操作/事件必须登记 capability 并在客户端发送前门控（缺失返回 `unsupported_capability`），能力仅用于当前版本的运行时特性检查；IPC 帧与事件统一严格解码，无宽松解码/未知事件保留路径。
 
 - GUI 可继续使用 `ipc` + `protocol`（或复用 core-client 的只读/操作封装），但不得依赖适配器 crate。
 
@@ -249,7 +249,7 @@ GUI **不持有**：
     ui-kit/            # 纯状态模型：TabBar、ProfileList、QuickBar、Picker 等
   ```
 
-> 注：历史 MCP Client 产物（旧 `crates/mcp` / `apps/mcp-client`）已移除；当前 MCP 能力通过 `crates/mcp-server` 共享库 + `crates/core-client` 实现。
+> 注：本产品不实现 MCP Client；MCP 能力通过 `crates/mcp-server` 共享库 + `crates/core-client` 实现。
 
 ### 3.1 依赖方向
 
@@ -387,8 +387,7 @@ GUI **不持有**：
 
 | 方法 | 说明 |
 | --- | --- |
-| `system.hello` | 协议版本、能力、客户端信息（v1 线格式不变） |
-| `system.negotiate` | 能力门控（`sdk.handshake`）的版本/客户端版本协商；不兼容协议版本返回 `unsupported_protocol_version` |
+| `system.hello` | 唯一握手：协议版本校验、能力列表、客户端信息 |
 | `system.status` | Core 状态、版本、运行时间 |
 | `profile.list` | Profile 摘要列表 |
 | `profile.read` | 原始文本、revision、来源 |
@@ -416,7 +415,6 @@ GUI **不持有**：
 | `plugin.hello` | 插件连接身份绑定（需先 `system.hello{client_source:"plugin"}`；校验 manifest 摘要/API 版本/启用状态） |
 | `plugin.list` / `plugin.status` / `plugin.action` | 插件发现/状态/声明式动作调用（管理面，需对应能力；插件连接不可调用） |
 | `hooks.subscribe` / `hooks.unsubscribe` | 已绑定插件连接订阅/退订观察型 Hook（按事件名/会话/Profile 过滤） |
-| `mcp.invoke` / `mcp.status` | 历史兼容请求，Core 返回 `unsupported_capability`（旧 MCP Client 已移除，SDK 不暴露） |
 
 **Agent 输入契约**：大模型 Agent 不经过 GUI 自由输入框，而是通过外部 MCP Host 连接本产品的 **MCP Server**（或脚本直接使用 CLI）调用 Core 的 `session.input` / `command.run`。CLI 与 MCP Server 共用 `core-client` 共享操作层，因此：
 
@@ -430,7 +428,7 @@ GUI **不持有**：
 
 - 所有输入携带 `session_id` 与目标（`active` / `all-splits` / 指定 ID）。Core 维护当前聚焦会话：新打开会话自动聚焦；`session.focus` 可设置/查询；`target=active`（以及 MCP/CLI 省略 `session_id` 时）路由到聚焦会话；关闭聚焦会话自动回退到剩余已连接/存在会话；最后关闭后焦点清空。GUI 活动标签切换时同步 Core 焦点，CLI `session focus`/`session list` 与 MCP `session_focus`/`session_list` 共用同一状态。
 
-- **后台/非聚焦模式（`background`）**：CLI 全局 `--background`、MCP Server `--background`（服务端默认）与各工具 `background` 参数（`session_open` / `session_input` / `command_run` / `session_snapshot` / `session_wait` / `session_resize` / `session_close`）、`core-client` 参数结构、SDK `background(true)` 选项共用同一语义，默认 `false` 保持兼容（SDK 调用前要求 `session.background` capability）。`background=true` 时：`session.open` 创建会话但不修改 Core focused session、不切换 GUI 活动标签/输入焦点（GUI 收到 `sessionCreated` 仅后台加标签，不激活）；`session.input`/`command.run`/只读查询/输出工具按设计本就不修改焦点，并保证不触发 GUI 切页或系统焦点变化；显式 `session_focus` 始终按用户调用生效（不受 background 影响）。`source` 仍由适配器固定，不可伪造。CLI/MCP 参数解析、结果与错误码完全一致；MCP `session_open background=true` 也不覆盖本 MCP Server 本地默认会话。
+- **后台/非聚焦模式（`background`）**：CLI 全局 `--background`、MCP Server `--background`（服务端默认）与各工具 `background` 参数（`session_open` / `session_input` / `command_run` / `session_snapshot` / `session_wait` / `session_resize` / `session_close`）、`core-client` 参数结构、SDK `background(true)` 选项共用同一语义，默认 `false`（SDK 调用前要求 `session.background` capability）。`background=true` 时：`session.open` 创建会话但不修改 Core focused session、不切换 GUI 活动标签/输入焦点（GUI 收到 `sessionCreated` 仅后台加标签，不激活）；`session.input`/`command.run`/只读查询/输出工具按设计本就不修改焦点，并保证不触发 GUI 切页或系统焦点变化；显式 `session_focus` 始终按用户调用生效（不受 background 影响）。`source` 仍由适配器固定，不可伪造。CLI/MCP 参数解析、结果与错误码完全一致；MCP `session_open background=true` 也不覆盖本 MCP Server 本地默认会话。
 
 - MCP Tool 权限（allow/deny/default、密钥硬禁止）与 HTTP Token 认证见 `06-mcp-server.md`。
 
@@ -448,10 +446,9 @@ GUI **不持有**：
 | `terminal.titleChanged` | OSC 标题变化 |
 | `terminal.bell` | 铃声 |
 | `hookEvent` | 观察型 Hook 信封（`HookEvent`：`id/seq/name/version/emitted_at_ms/plugin_id/session_id/profile_id/data`；含 `hook.dropped`、`terminal.output`） |
-| `mcp.requested` / `mcp.result` | 历史兼容事件（Core 已不产生；SDK 保留映射以便旧线格式解析） |
 | `core.shutdown` | Core 即将退出 |
 
-事件/错误码沿革遵循 `docs/10` 兼容性契约：只增不删、未知字段忽略；未知事件名由 IPC 宽松解码保留（`LenientFrame::UnknownEvent`），SDK 映射为 `Event::Unknown { name, raw }`（GUI 仍使用严格解码，后续可迁移）；未知错误码原样保留为字符串。SDK 完整操作/事件覆盖与不暴露理由见 `docs/10 §4.4`。
+`<1.0.0` 阶段不做向后/向前兼容，协议、事件与错误码按当前版本契约直接全量替换（见 `docs/10 §3`）：IPC 帧与事件严格解码，不存在宽松解码或未知事件保留映射；SDK 错误码为当前版本封闭集合，未知错误码按结构化 `internal_error`（`details.wire_code` 保留原文）拒绝。SDK 完整操作/事件覆盖与不暴露理由见 `docs/10 §4.4`。
 
 ### 5.5 并发与背压
 
@@ -486,7 +483,7 @@ GUI **不持有**：
 
 ##### P0 落地状态（2026-12-24）
 
-- **可见会话过滤**：`session.setVisible` 请求（`Request::SessionSetVisible`）由 GUI 在活动标签/终端切换时发送；Core 每客户端 outbox 只推可见会话的 `terminalDelta`，后台标签不排队；切回时 GUI 自动 `session.snapshot` 补齐。未声明可见性的旧客户端（CLI/MCP）保持兼容，仍接收全部 delta。隐藏会话 100 个 delta 入队数为 0。
+- **可见会话过滤**：客户端在接收 delta 前通过 `session.setVisible` 声明可见/活跃会话集合（GUI 在活动标签/终端切换时发送，CLI/MCP/SDK 在订阅/附着时声明）；Core 每客户端 outbox 只推已声明可见会话的 `terminalDelta`，后台标签不排队；切回时 GUI 自动 `session.snapshot` 补齐。隐藏会话 100 个 delta 入队数为 0。
 - **只发脏行/可见视口 + 分块 snapshot**：`terminal-model` 只发送 damaged 行/列、snapshot 仅可见视口；新增 `session.snapshotSlice`（`start_row`/`max_rows`）分页响应与 `TerminalSnapshotSlice`/`SnapshotAssembler`（所有分片共享 seq，尺寸/行序校验，变更时重启）；80×24 整屏 snapshot 3092 B，8 行分片单帧最大 1155 B。
 - **有界最新态队列与背压**：`ClientOutbox` 默认容量 32；溢出丢弃中间 delta 并按会话折叠为单个 `terminal.resync` 标记（附 `latestSeq`），写循环永不阻塞 Session Actor/事件广播；客户端收到 `terminal.resync` 后请求 snapshot 恢复。压测 100 个 delta 拥堵 → 100 dropped/coalesced、1 个 resync 标记。
 - **GUI 后台解码 + 按帧合并**：IPC 读帧/JSON 解码已在独立 Tokio worker 线程；UI 线程新增 `FrameCoalescer`（8 ms 刷新周期前缘节流：距离上次 flush ≥8ms 立即 apply/notify，否则合并到周期结束，避免固定 8ms 延迟），`TerminalGrid` 按 `row_versions` 只重建脏行（`frame_build_stats`），`TerminalElement` 按行版本+样式 epoch 缓存 shaped 行并记录 prepaint+paint 耗时 p95。100k 行滚动模拟（4 delta/帧）：25k 帧、p95 0.97 ms（进程内模型帧构建，非真实 GPU 光栅化）、有效 1312 fps、合并率 0.75；真实 GUI 实测 `TerminalElement` prepaint+paint p50 由 9.20ms 降至 0.92ms。
@@ -504,13 +501,13 @@ GUI **不持有**：
 
 启用条件：仅当需要把高吞吐终端输出从 IPC 管道负载中移走，或需要验证/压测可选传输路径时启用；默认关闭，所有客户端行为与正确性不依赖它。
 
-- **启用方式**：Core 启动加 `--data-plane shm`（或环境变量 `DOTTERM_DATA_PLANE=shm` / `1`），`system.hello` 能力列表才包含 `session.dataplane.shm`；GUI 检测到该能力后对可见会话自动发送 `dataPlaneAttach`（失败静默回退 JSON）。CLI/MCP/旧客户端不 opt-in，天然继续 JSON IPC。可用 `dotterm core metrics` 查看 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`；对比脚本 `bash scripts/perf/run-input-latency.sh`（含 `-CoreDataPlane shm`）。
+- **启用方式**：Core 启动加 `--data-plane shm`（或环境变量 `DOTTERM_DATA_PLANE=shm` / `1`），`system.hello` 能力列表才包含 `session.dataplane.shm`；GUI 检测到该能力后对可见会话自动发送 `dataPlaneAttach`（失败静默回退 JSON）。CLI/MCP 不 opt-in，继续 JSON IPC。可用 `dotterm core metrics` 查看 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`；对比脚本 `bash scripts/perf/run-input-latency.sh`（含 `-CoreDataPlane shm`）。
 - **传输契约**：控制面仍是长度前缀 JSON IPC；新增 `Request::DataPlaneAttach/DataPlaneDetach`、`Response::DataPlane(DataPlaneInfo{segment_name,slot_count,slot_size,version})`；数据面每段为 32 槽 × 64 KiB 的有界 SPSC ring（Windows `Local\dotterm-shm-<pid>-<nanos>-<n>`，owner-only DACL `D:P(A;;GA;;;OW)`；非 Windows 编译为 `Unsupported` 桩）。每槽携带 `seq` + 长度 + UTF-8 JSON `TerminalDelta` 负载（不引入新二进制协议）。
 - **小通知与顺序**：Core 先发布负载到 ring，再经现有 IPC 发送极小 `terminalDeltaShm {session_id, seq}` 事件（about 100 B），payload 不经管道；Attach 响应先入 outbox 再激活 writer，避免通知早于客户端打开映射。
 - **背压与回退**：writer 不覆盖未读槽（`seq > read_seq + slot_count` 即满）；ring 满/负载超过单槽/读取 gap 时移除 writer 并发送 `terminalResync`，客户端请求 snapshot 恢复，后续 delta 自动回退 JSON IPC（`shm_fallbacks` 计数）；Detach 后立即恢复 JSON。读取方在 worker 线程解码 payload，不阻塞 UI。
 - **安全与生命周期**：仅本机同用户映射（owner-only DACL，命名不可预测）；校验 magic/version/布局与槽 tag；段随连接断开/Detach 释放（最后一个句柄关闭即销毁）；不包含秘密/会话内容以外的数据；Attach 需会话存在且 Core 启用数据面。
 - **输入路径不变**：键盘/`session.input`/`command.run` 仍走 JSON IPC 单一入口与审计；不引入输入共享内存。
-- **可观测性**：`CoreMetrics` 新增 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`（默认 0 向后兼容）；`scripts/perf/run-input-latency.sh` 输出 JSON vs SHM 的 IPC 字节/共享内存负载/耗时对比。
+- **可观测性**：`CoreMetrics` 新增 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`（默认 0）；`scripts/perf/run-input-latency.sh` 输出 JSON vs SHM 的 IPC 字节/共享内存负载/耗时对比。
 
 ## 6. Profile 与 Session 的关系
 
@@ -542,12 +539,12 @@ GUI **不持有**：
 
 - GUI 将当前打开的 Profile 列表按标签顺序记录在 `global.yaml` 的 `workspace.open_profiles`；重启 GUI 时：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；
-  - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则 `local-default`/首个终端 Profile）。
+  - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则回退到检测到的具体本地 Shell / 首个终端 Profile）。
   - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
 - 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`DOTTERM_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
   - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
   - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
-  - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表，`max_lines` 默认 0 表示全部，超过 IPC 单帧上限时保留最新行并置 `truncated`），可见网格仍由 `session.snapshot` 提供。GUI 在收到 snapshot 后若本地滚动历史为空则按本地滚动缓冲容量拉取一次 `session.history` 填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）；若拉取期间已有 delta 累积则按 `history.seq` 合并（覆盖或前置），旧 Core 不支持该能力时 GUI 静默跳过，不回退报错。
+  - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表，`max_lines` 默认 0 表示全部，超过 IPC 单帧上限时保留最新行并置 `truncated`），可见网格仍由 `session.snapshot` 提供。GUI 在收到 snapshot 后若本地滚动历史为空则按本地滚动缓冲容量拉取一次 `session.history` 填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）；若拉取期间已有 delta 累积则按 `history.seq` 合并（覆盖或前置）；GUI 在 Core 声明 `session.history` 能力时拉取，未声明则不请求。
 
 - 若未来需要多客户端共享布局，再评估跨客户端同步方案；MVP 不做。
 

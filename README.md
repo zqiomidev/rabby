@@ -47,7 +47,7 @@ target/release/dotterm.exe profile list
 target/release/dotterm.exe session list
 
 # stdio MCP Server（不会自动启动 Core；需先由 GUI/CLI 启动 Core）
-target/release/dotterm.exe mcp --profile local-default
+target/release/dotterm.exe mcp --profile windows-pwsh
 ```
 
 打包为安装布局（`dist/Dotterm/`）：
@@ -60,7 +60,7 @@ bash scripts/packaging/package-windows.sh
 
 ## 配置与文档
 
-默认用户 Profile 目录：`<数据根>/profiles`（便携安装为 `<安装根>/data/profiles`；安装目录不可写时为 `%LOCALAPPDATA%\dotterm\profiles` 等用户数据目录；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均带 man 风格中文注释（用途/最小必填/示例/安全提醒/字段默认值）。
+默认用户 Profile 目录：`<数据根>/profiles`（便携安装为 `<安装根>/data/profiles`；安装目录不可写时为 `%LOCALAPPDATA%\dotterm\profiles` 等用户数据目录；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均为无注释最小 YAML（仅保留生效字段，字段 key 保持英文）。
 
 - [docs/00-index.md](docs/00-index.md)：文档入口、文档规范与自动索引
 - [docs/PROGRESS.md](docs/PROGRESS.md)：当前开发进度、待办与优先级

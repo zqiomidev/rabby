@@ -181,7 +181,7 @@ impl SessionSupervisor {
     }
 
     /// Create a session with an optional session log sink opener (docs/08)
-    /// and a Tabby-compatible session middleware (stream processing, input
+    /// and a Tabby-style session middleware (stream processing, input
     /// backspace mapping and login scripts). An empty middleware is a no-op.
     #[allow(clippy::too_many_arguments)]
     pub fn create_with_logging_and_middleware(

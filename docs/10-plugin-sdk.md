@@ -18,7 +18,7 @@ related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server
 - 提供稳定的 **外部 SDK**（Rust crate `dotterm-sdk`），让外部程序、脚本化工具与插件通过 Core 操作会话、Profile、命令和事件。
 - 支持 **两类可安装插件**：`kind: external` 为独立外部进程（声明式贡献、经 `dotterm-sdk` 连接 Core）；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 沙箱运行（仅后端动作，无 UI 贡献）。日志录制与底部命令栏是 Core/GUI 原生内置功能，不再是插件。
 - 支持 **Hook / 事件订阅**：Core 在关键生命周期事件发生时向插件推送事件，插件可通过 SDK 调用 Core 响应。
-- 固定**版本协商、协议兼容、事件演进、权限与审计边界**、插件身份与 `source` 分离；后续只做增量扩展。
+- 固定**单一协议版本、严格握手与事件/错误模型、权限与审计边界**、插件身份与 `source` 分离；`<1.0.0` 阶段不做跨版本兼容（见 §3）。
 
 ### 1.2 非目标（v1 不做）
 
@@ -54,43 +54,39 @@ External program / Script / MCP Host / GUI
 - **公共 SDK（`dotterm-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节（`crates/sdk`）；`plugin_runtime` 供外部插件进程快速接入 Host 协议；`dotterm-wasm-plugin-sdk`（`crates/wasm-plugin-sdk`）提供 WASM 插件的 `no_std` ABI SDK。
 - **共享操作层（`core-client`）**：CLI / MCP / SDK / GUI 的统一行为来源；SDK 仅依赖 `dotterm-core-client` + `dotterm-protocol`（不依赖 `apps/*`、GPUI、适配器）。
 - **插件身份与 `source` 分离**：审计 `source` 由适配器固定——GUI/CLI/MCP/SDK 分别以 `gui`/`cli`/`mcp`/`sdk` 来源执行，只有外部插件进程使用 `source=plugin`（Core 强制固定，不可伪造）。WASM 插件在 Core 内执行，动作经 `plugin.action` 路由并记录审计，无 IPC 插件身份。
-- **外部 vs WASM**：`kind: external` 为独立进程，通过 SDK 连接 Core，可声明声明式贡献；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 运行（Core-only，无 UI 贡献）。`kind: builtin` 已移除，磁盘目录声明会被拒绝；原内置 logging / command-bar 已改为 Core/GUI 原生功能，旧 `plugins.entries.com.dotterm.builtin.*` 配置被忽略。
+- **外部 vs WASM**：`kind: external` 为独立进程，通过 SDK 连接 Core，可声明声明式贡献；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 运行（Core-only，无 UI 贡献）。`kind: builtin` 已移除，磁盘目录声明会被拒绝；原内置 logging / command-bar 已改为 Core/GUI 原生功能，`plugins.entries.com.dotterm.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
 - **传输**：`crates/protocol` + `crates/ipc`（长度前缀 UTF-8 JSON、本地 named pipe / Unix socket）继续作为控制面；不引入二进制协议替代控制面，SHM 数据面为可选加速（`docs/02 §5.6`）。
 
-## 3. 兼容性契约（核心）
+## 3. 当前版本契约（核心）
 
-这是本设计最重要的部分：先固定规则，后续只做增量添加。
+`AGENTS.md §1` 禁兼容总则优先于本节：产品版本 `<1.0.0`（当前 `0.x`）期间**不做任何向后/向前兼容**——不保证新旧 SDK、新旧 Core、不同 `protocol_version` 或不同 Manifest 版本之间互通，不保留 deprecated 字段/方法/事件，也不维护旧/新组合兼容矩阵。破坏性变更直接全量替换协议、客户端、插件 Manifest 与测试夹具，并同步更新所有客户端与文档；达到 `1.0.0` 后再评估兼容策略。
 
-### 3.1 三层版本相互独立
+### 3.1 三层版本标识（当前版本）
 
-| 层面 | 标识 | 规则 |
+| 层面 | 标识 | 当前契约 |
 | --- | --- | --- |
-| SDK 公共 API | `dotterm-sdk` SemVer（如 `1.4.0`） | 遵循 Cargo SemVer；`1.x` 内只增不删；破坏性变更必须升主版本 |
-| Wire Protocol | `protocol_version`（当前 `1`）+ `capabilities: Vec<String>` | 当前主版本内只做**向后兼容增量**；破坏性变更升主版本 |
-| 插件 Manifest | `schema_version`（当前 `1`）+ `api_version`（目标 SDK API 主版本） | 新字段必须可选且有默认值；未知字段/未知贡献类型默认忽略并给出诊断 |
+| SDK 公共 API | `dotterm-sdk` SemVer（当前 `0.x`） | `<1.0.0` 前允许直接破坏性变更；不承诺跨版本编译/行为兼容 |
+| Wire Protocol | `protocol_version`（当前 `1`）+ `capabilities: Vec<String>` | 单一协议版本；`system.hello` 校验 `protocol_version`，不匹配直接拒绝；无兼容增量矩阵 |
+| 插件 Manifest | `schema_version`（当前 `1`）+ `api_version`（当前字符串 `"1"`） | `schema_version`、`api_version`、`kind`、`targets` 必填；`api_version` 仅接受字符串且主版本必须匹配；贡献键仅接受 canonical 名称 |
 
-- SDK 主版本与 wire protocol 主版本不强制相等；SDK 通过适配器兼容多个受支持的 protocol 主版本（当前实现支持 protocol `1`）。
-- `system.hello` 返回 `protocol_version`、`capabilities` 与 Core 版本（Core 版本同时由握手流程中的 `system.status.version` 取得）。已登记能力包括 `sdk.handshake`、`sdk.source`、`session.focus`、`session.background`、`session.reconnect`、`session.subscribe`、`session.visible` 等；SDK 在调用新能力前必须先检查 capability。
-- 版本/能力协商扩展 `system.negotiate`（能力 `sdk.handshake`，保留 `system.hello` 的 v1 线格式不变）：SDK 先发送 `system.hello`，仅当能力列表包含 `sdk.handshake` 时才发送 `system.negotiate { client_name, client_source, client_version, protocol_version, capabilities }`；Core 返回同一 `Response::Hello` 信封，或对不支持的 `protocol_version` 返回结构化错误 `unsupported_protocol_version`。旧 Core 永远不会收到无法解析的新方法。
-- 新 SDK 连接旧 Core：缺失 capability 时返回结构化错误 `unsupported_capability`，**不要发送旧 Core 无法解析的新请求/枚举**（例如 `background=true` 需要 `session.background`，事件/会话订阅需要 `session.subscribe`，重连需要 `session.reconnect`）。
-- 旧 SDK 连接新 Core：新 Core 保持旧请求/响应/事件语义；只忽略不认识的新字段，不改变既有字段含义。
+- **唯一握手**：客户端发送 `system.hello { client_name, client_source, protocol_version }`；Core 校验版本（不匹配返回结构化错误 `unsupported_protocol_version`）并返回 `Hello { protocol_version, capabilities }`。不存在独立的 `system.negotiate` 握手或旧 `system.hello` 线格式路径。
+- **能力检查**：`capabilities` 仅表示**当前版本** Core 的运行时能力（如 `sdk.source`、`session.background`、`session.subscribe`、`session.visible`、`session.logging` 等）；客户端/插件在调用对应操作前检查能力，缺失返回 `unsupported_capability` 且不发送请求。能力列表不是跨版本兼容协商。
+- **严格解码与错误模型**：IPC 帧与事件统一严格解码，不存在宽松解码或 `Event::Unknown` 保留映射；SDK `Event` 为当前版本封闭枚举（本地 `Event::Lagged` 除外）。错误码为当前版本封闭集合（见 §9）；SDK 收到未知错误码按结构化 `internal_error` 处理并在 `details.wire_code` 保留原始字符串，不保留为未知错误变体。
+- **无弃用保留期**：字段/方法/事件/错误码需要改动或移除时直接替换/删除，全部客户端与测试同步修改；不维持 deprecated 保留 2 个 minor 版本、不保留旧别名。
 
-### 3.2 明文兼容规则（不可违反）
+### 3.2 Manifest 与插件契约（当前版本）
 
-1. **只增不删**：不删除已有字段、方法、事件、错误码；不修改已有字段类型/单位/枚举语义。
-2. **字段默认可选**：新字段必须 `#[serde(default)]` / 可选；客户端与 Core 必须容忍未知字段。
-3. **事件向前兼容**：SDK 对未知事件名、未知事件字段不崩溃、不中断连接；转成 `Event::Unknown { name, raw }`（`raw` 为原始 `data` 载荷）；事件消费方按 `event` 名称匹配。IPC 提供宽松解码路径（`dotterm_ipc::LenientFrame` / `read_frame_lenient_*`），严格解码保留给尚未迁移的客户端（如 GUI 当前仍使用严格解码）。
-4. **枚举扩张**：错误码/枚举值只增不减；SDK 对未知 code 返回 `ErrorCode::Other(String)`，不 panic。
-5. **能力门控**：新增操作/事件必须登记 capability；在发送前门控。
-6. **弃用策略**：字段/方法标记 deprecated 后至少保留 2 个 SDK minor 版本；在文档与 `system.hello` capabilities 中可查询；不静默移除。
-7. **协议编码固定**：长度前缀 `u32 LE` + UTF-8 JSON；统一使用现有命名约定（方法/结果/事件名 camelCase，字段 snake_case；新协议字段不得混用命名风格）。
-8. **兼容测试**：CI/本地提供 golden JSON 夹具（`crates/protocol/tests/fixtures/`）与离线兼容矩阵（`scripts/e2e/run-compat-matrix.sh`、SDK fake-Core 集成测试模拟旧 Core 能力集）；任何破坏性修改必须升主版本并在文档说明迁移。
+- `schema_version: 1` 必填；`api_version` 必填且只接受字符串（如 `"1"`，数字形式报 `plugin.manifest.api_version` error），主版本必须匹配当前 Core API 主版本。
+- `kind` 必填且仅接受 `external` / `wasm`；缺失、`builtin` 或未知值报 `plugin.manifest.kind` error，插件无效。
+- `targets` 必填列表；缺失/null 报 `plugin.manifest.targets` error。`wasm` 仅允许 `[core]`（声明非 core target 产生 warning 并忽略）；未知 target 产生 `plugin.manifest.unknown_target` warning 并忽略。
+- `contributes` 只接受 canonical 键：`actions`、`toolbar`、`status_bar`、`command_bar`、`quick_commands`、`profiles`、`themes`、`icons`；不存在 `gui.status_bar` / `gui.command_bar` 等别名。
+- 当前解析器对未知字段/未知贡献类型产生 warning 诊断并忽略该项；必需字段缺失、类型错误、非法权限（含 `secret`/`keychain`）等为 error，插件标记为无效。该行为是当前 schema 的解析诊断规则，不代表未来版本兼容承诺。
 
-### 3.3 SDK API 稳定性
+### 3.3 协议编码与 SDK API 约定
 
-- 公共类型/参数结构体/结果结构体使用 `#[non_exhaustive]` 或 builder；新增字段不破坏编译。
-- 错误统一为 `SdkError { code, message, details?, retryable? }`；`code` 为稳定字符串，未知值保留原文。
-- 不把 `crates/protocol` 的内部枚举直接暴露为公共 API；SDK 自己定义稳定 DTO 并做内部映射，协议重构不影响 SDK 用户。
+- 协议编码固定：长度前缀 `u32 LE` + UTF-8 JSON；方法/结果/事件名 camelCase，字段 snake_case，不混用命名风格。
+- 错误统一为 `SdkError { code: ErrorCode, message, details?, retryable? }`；`code` 为当前版本封闭错误码集合（`ErrorCode` 实现严格反序列化，未知值失败）。
+- 不把 `crates/protocol` 的内部枚举直接暴露为公共 API；SDK 定义自身 DTO 并做内部映射。
 - 不暴露内部锁/线程/连接类型别名；连接生命周期由 `Client` 管理，事件订阅由独立 `Subscription` 管理。
 - SDK 所有 API 默认不打印/记录输入输出与秘密；`Debug` 对敏感字段脱敏。
 
@@ -102,9 +98,9 @@ crate：`crates/sdk`，包名 `dotterm-sdk`，依赖 `dotterm-core-client`、`do
 
 | 模块 | 内容 |
 | --- | --- |
-| `client` | `Client`、`ClientOptions`、`RetryPolicy`、`Handshake`、`Cancellation`、连接/超时/能力门控版本握手、`system()/profiles()/sessions()/commands()/plugins()/events()` |
+| `client` | `Client`、`ClientOptions`、`RetryPolicy`、`Handshake`、`Cancellation`、连接/超时/单一版本握手与能力检查、`system()/profiles()/sessions()/commands()/plugins()/events()` |
 | `ops` | `SystemOps` / `ProfileOps` / `SessionOps` / `CommandOps` 与会话选项；对应 canonical operation |
-| `events` | `Events` / `EventFilter` / `Event` / `Subscription` / `SessionSubscription`、`next_timeout`、有界队列 `Lagged`、未知事件 `Event::Unknown`、强类型 `Event::HookEvent` |
+| `events` | `Events` / `EventFilter` / `Event` / `Subscription` / `SessionSubscription`、`next_timeout`、有界队列 `Lagged`、强类型 `Event::HookEvent` |
 | `plugin` | 插件管理 `PluginOps`（`plugin.list`/`plugin.status`/`plugin.action`）、插件侧 `PluginClient`（固定 `source=plugin`、`plugin.hello` 绑定、`session.list/snapshot/snapshotSlice/read/input/logging`、`hooks.subscribe/unsubscribe`）、Manifest/状态/权限/贡献 DTO |
 | `plugin_runtime` | 外部插件进程运行时：Host 逐行 JSON 协议 `serve/run_stdio`、`RuntimeHello`、`RuntimeAction`、`ActionReply` |
 | `plugin_api` | 重导出 `dotterm-plugin` 的 Target API：`CorePlugin`/`CoreExtensions`/`SessionLogProvider`、`GuiPlugin`/`GuiPluginRegistry`、`CliPlugin`/`CliPluginRegistry`、`PluginActionRequest`/`PluginActionOutcome`/`TargetError` |
@@ -150,7 +146,6 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
             {
                 break;
             }
-            Event::Unknown { name, .. } => eprintln!("ignored event {name}"),
             Event::Lagged { dropped } => eprintln!("dropped {dropped} events; refreshing snapshot"),
             _ => {}
         }
@@ -161,7 +156,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 操作面遵循“单一操作目录”原则，与 CLI/MCP 一致的语义包括：
 
-- `system.hello` / `system.negotiate` / `system.status` / `system.metrics`
+- `system.hello` / `system.status` / `system.metrics`
 - `profile.list/show/read/validate/save/watch`（不提供 secret 解析；Profile 内容只含 `secret://` 引用）
 - `session.open/list/close/focus/reconnect/logging/stats/history/read/snapshot/snapshotSlice/input/resize/wait/subscribe`
 - `session.setVisible`：通过 `events().subscribe_with_visible(filter, session_ids)`（或 `subscribe` 按 `filter.session_id` 自动设置）生效；该请求是**连接级**状态，单次请求连接上设置无意义，因此 SDK 不提供误导性的独立一次性方法。
@@ -175,15 +170,15 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 ### 4.3 错误、并发、取消与事件语义
 
-- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/06 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`plugin_disabled`、`plugin_action_unknown`、`plugin_action_failed`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；未知 code 映射为 `ErrorCode::Other(String)` 并保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
+- 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/06 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`plugin_disabled`、`plugin_action_unknown`、`plugin_action_failed`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；错误码为当前版本封闭集合（`ErrorCode::parse` 仅识别当前版本错误码），未知 code 映射为结构化 `internal_error` 并在 `details.wire_code` 保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
 - 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅/`profile.watch`/数据面/插件绑定使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `socket`、`client_name`、`call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`）。`PluginClient` 与 SDK 一样默认不拉起 Core。
-- 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；旧 Core 不会收到无法解析的方法。
+- 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；缺失时不发送请求，能力检查仅针对当前版本 Core。
 - 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
 - 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait/stats/logging` 查询、`session.history/read/snapshotSlice`、`plugin.list/status`）与 `session.reconnect`、`Client::connect` 握手可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`session.logging` 开关、`command.run`、`plugin.action`）永不自动重试，避免重复输入/动作。
-- 事件语义：`Event` 覆盖全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`CoreShutdown`），未知事件名保留为 `Event::Unknown { name, raw }`，Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
+- 事件语义：`Event` 覆盖当前版本全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`CoreShutdown`）；IPC 统一严格解码，未知事件直接解码失败（SDK 无 `Event::Unknown` 变体），Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
 - 数据面：默认关闭。`attach_data_plane` 只在 Core 声明 `session.dataplane.shm` 时可用；成功后 `DataPlaneSession::next_delta()` 自动读取 `terminalDeltaShm { seq }` 对应的共享内存载荷，也接受 JSON `terminalDelta` 回退；`terminalResync` 返回 `data_plane_error`（`details.reason="resync"`）提示调用方取新快照；`read_delta` 的 `not_ready`/`gap`/`decode`/`detached` 均带结构化 details；`detach()` 后同连接恢复 JSON delta。共享内存名称不出现在 `Debug` 输出。
 - 阻塞门面：`BlockingClient` / `BlockingPluginClient` 在私有 Tokio runtime（单 worker，保证后台事件任务持续读取）上调用同一异步方法，不复制任何校验/错误/重试逻辑；方法名与异步版一一对应（`next`/`next_timeout`/`try_next`、`BlockingSubscription`、`BlockingSessionSubscription`、`BlockingDataPlaneSession`）。
-- 当前限制：拦截型 `before_*` Hook 未开放；`McpInvoke`/`McpStatus` 仅作协议历史兼容（Core 返回 `unsupported_capability`，SDK 不提供 MCP Client 入口）；GUI 的 IPC 解码仍为严格路径（未知事件容错覆盖 IPC 宽松路径、CLI 事件流、SDK 与插件连接）。
+- 当前限制：拦截型 `before_*` Hook 未开放；产品不做 MCP Client，协议不提供 `mcp.invoke`/`mcp.status` 请求（SDK 无 MCP Client 入口）；所有客户端（GUI/CLI/MCP/SDK/插件连接）统一使用严格 IPC 解码。
 
 ### 4.4 Core 操作/事件覆盖矩阵
 
@@ -193,8 +188,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 
 | 协议请求 → 响应 | SDK 入口（异步） | 状态 | 门控/说明 |
 | --- | --- | --- | --- |
-| `system.hello` → `Hello` | `Client::connect` 握手、`SystemOps::hello()` | 已支持 | 固定 `source=sdk`；`PluginClient` 仅发送 hello 后立即 `plugin.hello` |
-| `system.negotiate` → `Hello` | `Client::connect` 握手、`SystemOps::negotiate()` | 已支持 | 能力 `sdk.handshake`；插件连接不发送（Core 要求先绑定 `plugin.hello`） |
+| `system.hello` → `Hello` | `Client::connect` 握手、`SystemOps::hello()` | 已支持 | 唯一握手；固定 `source=sdk`；`PluginClient` 发送 hello 后立即 `plugin.hello` |
 | `system.status` → `Status` | `SystemOps::status()` | 已支持 | 幂等读，可重试 |
 | `system.metrics` → `Metrics` | `SystemOps::metrics()` | 已支持 | 含 `hook_*` 与 shm 指标；不含终端内容/秘密 |
 | `profile.list` → `Profiles` | `profiles().list()` | 已支持 | 读，可重试 |
@@ -226,7 +220,6 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 | `session.read` → `SessionRead` | `sessions().read()/read_with()`；`PluginClient::session_read()` | 已支持 | 能力 `session.read`；`max_lines`/`max_bytes` 经 `core-client` 校验并映射硬上限错误 |
 | `hooks.subscribe` → `HooksSubscribed` | `PluginClient::hooks_subscribe(HookFilter)` | 已支持 | 仅绑定 `plugin.hello` 的连接；能力/授权 `hooks.subscribe`；事件名由 `HookFilter` 构造并复用共享参数校验 |
 | `hooks.unsubscribe` → `Ok` | `PluginClient::hooks_unsubscribe()` | 已支持 | 写；断开连接时 Core 亦清理订阅 |
-| `mcp.invoke` / `mcp.status` → `McpResult`/`McpStatus` | — | 不暴露 | Core 旧 MCP Client 已移除，返回 `unsupported_capability`；产品不再做 MCP Client（AGENTS §1），仅为旧线格式反序列化兼容保留 |
 
 #### 4.4.2 事件
 
@@ -238,10 +231,8 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 | `terminalResync` | `Event::TerminalResync { session_id, latest_seq }` | 已支持 | 溢出/重同步通知；`DataPlaneSession::next_delta` 转为结构化 `data_plane_error` |
 | `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |
 | `terminalDeltaShm` | `Event::TerminalDeltaShm { session_id, seq }`；`DataPlaneSession::{next_event,next_delta,read_delta}` | 已支持 | 需 `session.dataplane.shm`；`next_delta` 自动读 SHM，失败可回退 JSON |
-| `mcpRequested` / `mcpResult` | `Event::{McpRequested, McpResult}` | 兼容映射 | Core 新版本不再产生；保留变体避免旧协议帧解析丢失，`Debug` 不打印内容 |
 | `hookEvent` | `Event::HookEvent(HookEvent)`；`PluginClient::next_hook_event()` | 已支持 | 强类型 `HookEvent` + `HookFilter`；`hook.dropped`/`terminal.output` 类型化辅助；`Debug` 脱敏 |
 | `coreShutdown` | `Event::CoreShutdown` | 已支持 | 事件管线通知；`Subscription` 随后以 `ipc_error` 结束/由调用方重连 |
-| 未知未来事件 | `Event::Unknown { name, raw }` | 已支持 | IPC 宽松解码；`next_hook_event` 跳过非 Hook 事件，`next_event` 保留 |
 | （SDK 本地）队列溢出 | `Event::Lagged { dropped }` | 已支持 | 有界队列合并丢弃计数，不阻塞 Core |
 | 非 Hook 事件穿越 Hook 过滤 | `EventFilter::matches` 同时匹配 `hookEvent` 线名与内部 Hook 名（如 `session.opened`） | 已支持 | `include_terminal_output(false)` 过滤 `terminal.output` |
 
@@ -253,22 +244,21 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 | 直接读写 PTY/终端模型/Profile 文件、直接访问 Core 内部状态 | 永不暴露 | SDK 是薄客户端，所有操作必须经 Core IPC；`ClientSource` 由 SDK/`PluginClient` 固定，外部不可伪造 |
 | 以 `sdk` 连接调用 `plugin.hello`/`hooks.subscribe` 或插件管理越权 | 不暴露（由 Core 拒绝） | Core 要求插件身份绑定在 `plugin` 来源连接上；SDK 不提供伪造 `source` 的参数，插件连接也不暴露 Profile/生命周期/命令/插件管理 |
 | `plugin` 连接调用 `session.open/close/input` 等 allowlist 外操作 | 不暴露（由 Core 拒绝） | 插件最小权限 allowlist（docs/10 §6.4.1）；`PluginClient` 只封装 `session.list/snapshot/snapshotSlice/read/input` 与 hooks |
-| `mcp.invoke` / `mcp.status` | 不暴露 | 见 §4.4.1：历史兼容请求，Core 返回 `unsupported_capability`；产品不做 MCP Client |
+| MCP Client 请求 | 协议不提供 | 不暴露 | 产品不做 MCP Client，Core 无 MCP Client 运行时 |
 
 ## 5. 协议增量
 
-已登记的向后兼容增量（不改变现有请求语义）：
+当前版本协议能力登记（仅用于本版本运行时能力检查，不承诺跨版本兼容）：
 
 | 能力 | 请求/事件 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | `sdk.source` | `ClientSource` 增加 `Sdk` / `Plugin` | 已实现 | 来源由 SDK/Plugin Host 固定写入，审计不可伪造 |
-| `sdk.handshake` | `SystemNegotiate`（返回 `Hello`） | 已实现 | 能力门控版本/客户端版本协商；不支持协议版本返回 `unsupported_protocol_version`；旧 Core 不会收到未知方法 |
 | `session.background` | `SessionOpen` 等可选 `background: bool`（默认 false） | 已实现 | 与 CLI/MCP 后台模式共用 core-client 语义，不切换焦点/GUI；SDK 调用前校验该能力 |
 | `session.focus` / `session.reconnect` / `session.subscribe` | 既有请求 | 已实现 | SDK 调用前按 capability 门控，并复用 core-client 语义 |
 | `session.logging` / `session.stats` / `session.history` / `session.read` / `session.snapshot.slice` / `session.visible` | 既有请求（`session.read` 为 Phase 2 新增） | 已实现 | SDK 提供强类型读/写/查询与连接级可见会话设置（`subscribe_with_visible`） |
 | `session.dataplane.shm` | `DataPlaneAttach` / `DataPlaneDetach` + `terminalDeltaShm` / `terminalResync` | 已实现 | 可选共享内存数据面，默认关闭；SDK `DataPlaneSession` 读取 SHM 并支持 JSON 回退 |
 | `plugins.manifest-v1` | `PluginHello` / `PluginStatus` / `PluginList`（管理面 + 插件侧绑定） | 已实现 | 插件身份、manifest 摘要、权限与状态；SDK `PluginClient` 负责绑定与受限访问，`PluginOps` 负责管理 |
-| `plugins.actions` | `PluginAction` → `PluginAction` 响应（含可选 `data`） | 已实现 | 外部调用插件/内置插件声明式 action（有界超时/隔离）；SDK `plugins().action*()`，写操作不重试 |
+| `plugins.actions` | `PluginAction` → `PluginAction` 响应（含可选 `data`） | 已实现 | 外部调用插件声明式 action（有界超时/隔离）；SDK `plugins().action*()`，写操作不重试 |
 | `plugins.wasm` / `plugins.action-data` | Core 内嵌 WASM 插件运行时、`PluginActionResult.data` | 已实现 | `kind: wasm` 在 Core 内 Wasmtime 沙箱执行（无 UI 贡献）；外部插件固定 `source=plugin` |
 | `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::HookEvent` | 已实现 | 只读观察型 Hook；SDK `PluginClient` + `HookFilter` + 强类型 `HookEvent`/`HookDropped`/`TerminalOutputBatch` |
 
@@ -291,10 +281,10 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 }
 ```
 
-- `name` 使用点分命名空间、只增不改语义；`data` 按事件 schema 演进。
-- 已知事件在 SDK 中强类型化（如 `HookEvent`、`hook.dropped`、`terminal.output`）；未知事件保留原始 JSON/名称（`Event::Unknown`）。HTTP/日志/审计永不含 Hook 原始载荷。
+- `name` 使用点分命名空间，`version` 为当前事件 schema 版本（当前 `1`）。
+- 已知事件在 SDK 中强类型化（如 `HookEvent`、`hook.dropped`、`terminal.output`）；IPC 严格解码，未知事件不会进入事件流。HTTP/日志/审计永不含 Hook 原始载荷。
 
-## 6. 插件模型（多目标内置 + 外部进程）
+## 6. 插件模型（外部进程与 Core 内嵌 WASM）
 
 ### 6.1 包布局与 Manifest
 
@@ -317,8 +307,8 @@ name: Desktop Notifier
 version: 1.2.0
 api_version: "1"            # 目标 dotterm-sdk API 主版本
 description: 会话断开时发送系统通知
-kind: external              # external | wasm（缺省 external）
-targets: [core, gui, cli]   # wasm 仅 [core]；external 缺省 [core, gui]
+kind: external              # 必填：external | wasm
+targets: [core, gui, cli]   # 必填；wasm 仅 [core]
 
 runtime:
   type: executable
@@ -346,14 +336,14 @@ contributes:
 
 多目标字段规则：
 
-- `kind: external | wasm`（缺省 `external`；未知值或已移除的 `builtin` 报 `plugin.manifest.kind`）。磁盘插件目录声明 `kind: builtin` 会被拒绝（防伪造内置插件）。
-- `targets`：`wasm` 强制 `[core]`（声明非 core target 产生 `plugin.manifest.wasm_target` warning 并忽略）；`external` 缺省 `[core, gui]`，旧 Manifest 完全兼容；未知 target 产生 `plugin.manifest.unknown_target` warning 并忽略。
-- 贡献（`contributes`）：`external` 可声明 `toolbar`、`status_bar`/`gui.status_bar`（`slot: left|right`、`order: i32`、`kind: status|toggle|button`、`toggle` data 键）、`command_bar`/`gui.command_bar` 等；`wasm` 插件**不支持任何 UI 贡献**（出现 toolbar/status_bar/command_bar/quick_commands/cli_commands/profiles/themes/icons 时产生 `plugin.manifest.wasm_ui_contribution` warning 并忽略，但后端 `actions` 不受影响）。
+- `kind: external | wasm`（必填；缺失、未知值或已移除的 `builtin` 报 `plugin.manifest.kind` error，插件无效）。磁盘插件目录声明 `kind: builtin` 会被拒绝（防伪造内置插件）。
+- `targets` 必填（缺失/null 报 `plugin.manifest.targets` error）；`wasm` 强制 `[core]`（声明非 core target 产生 `plugin.manifest.wasm_target` warning 并忽略）；未知 target 产生 `plugin.manifest.unknown_target` warning 并忽略。
+- 贡献（`contributes`）：只接受 canonical 键 `actions`、`toolbar`、`status_bar`、`command_bar`、`quick_commands`、`profiles`、`themes`、`icons`（不存在 `gui.*` 别名；`status_bar` 支持 `slot: left|right`、`order: i32`、`kind: status|toggle|button`、`toggle` data 键）；`wasm` 插件**不支持任何 UI 贡献**（出现 toolbar/status_bar/command_bar/quick_commands/cli_commands/profiles/themes/icons 时产生 `plugin.manifest.wasm_ui_contribution` warning 并忽略，但后端 `actions` 不受影响）。
 - `runtime`：`external` 为 `type: executable` + `command`、`args`、`timeout_ms`；`wasm` 为 `type: wasm` + `file`（默认 `plugin.wasm`）、`timeout_ms`（100..=60000）、`max_memory_bytes`（1..=64 MiB，默认 16 MiB）、`max_fuel`（默认 500,000,000）、可选 `sha256`。非法路径/越界限额/摘要格式分别报 `plugin.manifest.wasm_file`/`wasm_limit`/`wasm_sha256`。`wasm` 的 `timeout_ms`/`max_memory_bytes`/`max_fuel` 均可省略：未显式声明时取 `global.yaml` 的 `plugins.wasm` 默认值（`profile.semantic.plugin_wasm_limit` 校验 100–60000 / 1–64 MiB / 1000–10000000000），再回退内置默认；显式值始终优先。
 
 规则：
 
-- `schema_version` 与 `api_version` 必填；新字段必须可选默认；未知 contribution 类型应被忽略并记录诊断，而不是让整个插件加载失败。
+- `schema_version: 1`、`api_version`（字符串如 `"1"`，主版本必须匹配）、`kind`、`targets` 必填；未知字段/未知贡献类型按当前 schema 产生 warning 诊断并忽略该项，必需字段缺失或非法产生 error 诊断。
 - 插件权限最小化：未声明的 operation/event 一律拒绝；`secret` 相关能力永远不出现在权限模型。
 - 插件只能通过 SDK 调 Core；插件尝试绕过 SDK 直连 Core 的 socket 仍按本地同用户信任边界处理（同用户进程可连 IPC），但审计来源与权限由 Core 校验；插件不得解析/读取 Profile 文件或 keychain 作为替代路径。
 
@@ -402,17 +392,19 @@ v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥�
 
 **目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `<data-root>/plugins`（crates/paths 解析，见 docs/09 §4）→ 安装目录 `<install-root>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
 
-**Manifest 实际字段**（`schema_version: 1`、`api_version: "1"` 必填；未知字段/未知贡献类型产生 warning 诊断并忽略，不使插件整体失败）：
+**Manifest 实际字段**（`schema_version: 1`、`api_version: "1"`、`kind`、`targets` 必填；未知字段/未知贡献类型按当前 schema 产生 warning 诊断并忽略，必需字段缺失/非法为 error 诊断）：
 
 ```yaml
 schema_version: 1
 api_version: "1"
+kind: external
+targets: [core, gui]
 id: com.example.notifier          # 1–128 位小写 [a-z0-9._-]
 name: Desktop Notifier
 version: 1.2.0                    # MAJOR.MINOR.PATCH
 description: 可选
 runtime:
-  type: executable                # v1 唯一类型；缺省按 executable
+  type: executable                # 外部插件唯一类型；缺省按 executable
   command: ["bin/plugin.ps1"]     # command[0] 相对路径；支持 .exe/.cmd/.bat/.ps1/.sh（Windows 下 .ps1 经 powershell.exe -File，.cmd/.bat 经 cmd.exe /C）
   args: []
   timeout_ms: 5000                # 100..=60000，默认 5000
@@ -450,11 +442,11 @@ plugins:
       events: [session.opened, session.state_changed]
 ```
 
-`dotterm plugin enable <id> [--operation OP]... [--event EVENT]...` / `dotterm plugin disable <id>` 本地编辑用户 `<data-root>/profiles/global.yaml`（无用户文件时从内置 global 模板生成并保留其 man 风格注释；行级 patch 保留已有注释与其他段；未知/禁止权限返回 `invalid_argument`）；`dotterm plugin validate <dir|plugin.yaml>` 本地校验；`dotterm plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
+`dotterm plugin enable <id> [--operation OP]... [--event EVENT]...` / `dotterm plugin disable <id>` 本地编辑用户 `<data-root>/profiles/global.yaml`（无用户文件时从内置 global 模板生成最小无注释 YAML；行级 patch 保留用户已有注释与其他段；未知/禁止权限返回 `invalid_argument`）；`dotterm plugin validate <dir|plugin.yaml>` 本地校验；`dotterm plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
 
 **外部进程 Host 协议**（`dotterm_plugin::PluginProcess`，`apps/core` 托管）：独立子进程（Windows `CREATE_NO_WINDOW`），stdio 逐行 JSON；启动后 Host 发送 `{"type":"hello","plugin_id","manifest_digest","api_version","protocol_version":1,"socket"}`，插件须回复 `{"type":"ready","plugin_id":"<id>"}`；动作请求为 `{"type":"action","request_id","plugin_id","action_id","session_id","args"}`，插件回复 `{"type":"action_result","request_id","ok","message","data"?}`（`data` 可选 JSON，≤64 KiB）。约束：单插件串行处理（并发调用返回 `plugin_busy`）；动作超时按 `runtime.timeout_ms` 终止并重启；stdout 单行 ≤ 64 KiB（`BoundedLineReader`，超限视为协议错误并重启，内存有界）；非 JSON 行忽略；握手失败/崩溃有限次指数退避重启（默认 3 次、250ms 起、上限 5s），超过后置 `Failed` 等待显式重启；`stderr` 丢弃；插件崩溃/超时/恶意输出不影响 Core 与终端；Core 优雅退出时 `stop_all()` 终止全部插件进程。进程环境仅传 `DOTTERM_PLUGIN_ID`/`DOTTERM_PLUGIN_DIR`/`DOTTERM_PLUGIN_API_VERSION`/`DOTTERM_SOCKET`，不传任何秘密。
 
-**协议增量（均登记 `system.hello` capabilities：`plugins.manifest-v1`、`plugins.actions`、`session.read`、`hooks.subscribe`、`hooks.observe-only`、`hooks.high-frequency`；`ClientSource` 新增 `sdk`/`plugin`；全部字段 `#[serde(default)]` 向后兼容）**：
+**协议请求（均登记 `system.hello` capabilities：`plugins.manifest-v1`、`plugins.actions`、`session.read`、`hooks.subscribe`、`hooks.observe-only`、`hooks.high-frequency`；`ClientSource` 含 `sdk`/`plugin`；字段缺省使用当前 schema 默认值）**：
 
 | 方法 | 请求 → 响应 | 说明 |
 | --- | --- | --- |
@@ -485,11 +477,11 @@ plugins:
 
 **启用/禁用与错误码**：沿用 `global.yaml plugins.entries.<id>.enabled`（默认 `false`，与 external 插件一致；`dotterm plugin enable/disable` 切换），热生效。`plugin.list/status` 返回 `kind: wasm`、`targets: [core]`、`enabled/state/diagnostics/last_error/audit`（UI 贡献被诊断并丢弃）。错误码：`plugin_disabled`、`plugin_action_unknown`、`plugin_invalid`、`plugin_wasm_load_failed`（编译/加载/缺导出）、`plugin_wasm_trap`（trap/非法响应）、`plugin_wasm_limit`（内存限制）、`plugin_timeout`（fuel/墙钟超时）。
 
-**原生功能与兼容性**：`com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 已移除，改为 Core/GUI 原生功能（见 docs/08 §5 与上文 GUI 接入）；`crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 已清理；旧 `plugins.entries.com.dotterm.builtin.*` 配置静默忽略（不产生插件、不报权限错误）。外部进程插件（`kind: external` + `dotterm-plugin` Host + `dotterm-sdk`）保持兼容。
+**原生功能**：`com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 已移除，改为 Core/GUI 原生功能（见 docs/08 §5 与上文 GUI 接入）；`crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 已清理；`plugins.entries.com.dotterm.builtin.*` 只是普通配置条目，不匹配任何已发现插件（不产生插件、不影响原生功能）。外部进程插件（`kind: external` + `dotterm-plugin` Host + `dotterm-sdk`）为当前唯一外部插件形态。
 
 **SDK 扩展**：`PluginClient::{session_logging, session_logging_with, set_session_logging}`（`session.logging` 能力门控；`BlockingPluginClient` 同步补齐）；`PLUGIN_OPERATIONS` 增加 `session.logging`，外部插件需 Manifest 声明 + `global.yaml` 授权，审计 `source=plugin`。`crates/sdk/src/plugin_runtime.rs` 的 `serve/run_stdio` 处理外部插件 Host 逐行 JSON 协议（hello→ready、action→action_result、忽略非 JSON/未知类型、EOF 正常退出、校验 `DOTTERM_PLUGIN_ID` 与 hello 一致）；`RuntimeHello::{client_options, connect_client}`、`RuntimeAction`、`ActionReply`。`system.hello` capabilities 为 `plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`（`plugins.builtin`/`plugins.command-bar`/`plugins.targets` 已移除）。
 
-**外部进程 Host 动作响应扩展**：`{"type":"action_result","request_id","ok","message","data"?}`；`data` 为可选 JSON（≤64 KiB），旧插件不返回时 Core 记录 `None`；协议/SDK `PluginActionResult.data` 透传。
+**外部进程 Host 动作响应扩展**：`{"type":"action_result","request_id","ok","message","data"?}`；`data` 为可选 JSON（≤64 KiB），插件未返回时 Core 记录 `None`；协议/SDK `PluginActionResult.data` 透传。
 
 ## 7. Hook 事件体系
 
@@ -606,19 +598,19 @@ plugin.hooks_unsubscribe().await?;
 
 ## 9. 实现阶段与验收
 
-### Phase 0：协议兼容性加固（实现 SDK 前）— 已完成
+### Phase 0：协议严格化（实现 SDK 前）— 已完成
 
-- [x] `system.hello` 能力列表与版本协商测试；新增能力门控 `system.negotiate`（`sdk.handshake`）与 `unsupported_protocol_version` 错误。
-- [x] 未知字段/未知事件/未知错误码容错；IPC 宽松解码（`LenientFrame`）与 `read_event_sync`/事件流跳过未知事件；SDK 侧统一 `ErrorCode` 映射（未知 → `Other`）。
-- [x] `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（`sdk`/`plugin`），贯穿 `system.hello` / `system.negotiate` / `session.input` / `command.run` 与测试。
-- [x] 兼容性测试夹具（`crates/protocol/tests/fixtures/`）与离线矩阵脚本（`scripts/e2e/run-compat-matrix.sh`）。
+- [x] 单一 `system.hello` 握手与版本校验（`protocol_version` 不匹配返回 `unsupported_protocol_version`）及能力列表测试。
+- [x] IPC 严格解码：无宽松解码/未知事件保留路径；SDK 使用当前版本封闭 `ErrorCode`（未知错误码按结构化 `internal_error` 并保留 `details.wire_code`）。
+- [x] `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（`sdk`/`plugin`），贯穿 `system.hello` / `session.input` / `command.run` 与测试。
+- [x] 当前版本协议往返与严格拒绝测试覆盖（无跨版本兼容夹具/矩阵）。
 
 ### Phase 1：外部 SDK（`dotterm-sdk`）— 已完成（异步主 API + 阻塞门面）
 
-- [x] 封装连接、超时、版本握手/能力门控，以及 `system.*` / `profile.*` / `session.*` / `command.run` 操作与事件订阅；全部复用 `core-client` 语义，来源固定 `sdk`。
-- [x] 事件订阅有界队列、`Event::Lagged { dropped }`、未知事件 `Event::Unknown { name, raw }`；`session.subscribe` 返回初始 snapshot + 会话事件订阅；`EventFilter` 名称/会话/Profile 过滤与高频终端输出排除。
-- [x] `SdkError { code, message, details?, retryable? }`；写操作不自动重试，幂等读/重连按 `RetryPolicy` 可选重试；完整错误码映射（含插件/数据面/日志/配置类，未知 → `Other`）。
-- [x] 补全 Core 可安全暴露操作：`system.hello/negotiate`、`profile.read/watch`、`session.logging/stats/history/read/snapshotSlice`、`session.setVisible`（订阅连接）、`dataPlane.attach/detach`；`PluginOps` 管理插件、`PluginClient` 插件侧 `plugin.hello` + 受限操作、`HookFilter`/`HookEvent`/`HookDropped`/`TerminalOutputBatch` 观察型 Hook；覆盖矩阵与不暴露理由见 §4.4。
+- [x] 封装连接、超时、单一版本握手/能力检查，以及 `system.*` / `profile.*` / `session.*` / `command.run` 操作与事件订阅；全部复用 `core-client` 语义，来源固定 `sdk`。
+- [x] 事件订阅有界队列、`Event::Lagged { dropped }`（严格解码，无未知事件变体）；`session.subscribe` 返回初始 snapshot + 会话事件订阅；`EventFilter` 名称/会话/Profile 过滤与高频终端输出排除。
+- [x] `SdkError { code, message, details?, retryable? }`；写操作不自动重试，幂等读/重连按 `RetryPolicy` 可选重试；当前版本封闭错误码映射（含插件/数据面/日志/配置类；未知错误码按结构化 `internal_error` + `details.wire_code` 拒绝）。
+- [x] 补全 Core 可安全暴露操作：`system.hello`、`profile.read/watch`、`session.logging/stats/history/read/snapshotSlice`、`session.setVisible`（订阅连接）、`dataPlane.attach/detach`；`PluginOps` 管理插件、`PluginClient` 插件侧 `plugin.hello` + 受限操作、`HookFilter`/`HookEvent`/`HookDropped`/`TerminalOutputBatch` 观察型 Hook；覆盖矩阵与不暴露理由见 §4.4。
 - [x] `Cancellation` 协作取消（`session.wait` 返回 `cancelled`）与 `next_timeout`；可选共享内存 `DataPlaneSession`（`terminalDeltaShm` 读取、JSON 回退、`terminalResync` 结构化错误）。
 - [x] 文档示例、错误码表与 fake-Core 集成测试（`crates/sdk/tests/integration.rs`）；真实独立 Core e2e（`scripts/e2e/run-sdk-e2e.sh`，含插件管理/`plugin.hello`/真实 Hook/会话读取/不可达 Core）。
 - [x] 可直接运行的示例外部程序：`crates/sdk/examples/quickstart.rs`（扩展操作冒烟）与 `crates/sdk/examples/plugin_hooks.rs`（插件侧 Hook + 管理）。
@@ -639,18 +631,18 @@ plugin.hooks_unsubscribe().await?;
 
 ### Phase 4：Core 内嵌 WASM 插件与内置功能原生化 — 已完成（2026-12-26）
 
-- [x] 移除 `kind: builtin` 与 `crates/builtin-plugins` 内置插件注册表/Target API；原 `com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 改为 Core/GUI 原生功能（日志写盘/轮转/保留、GUI 状态栏录制段 + 命令栏显隐段、CLI `logs` 原生命令）；旧 `plugins.entries.com.dotterm.builtin.*` 静默忽略。
+- [x] 移除 `kind: builtin` 与 `crates/builtin-plugins` 内置插件注册表/Target API；原 `com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 改为 Core/GUI 原生功能（日志写盘/轮转/保留、GUI 状态栏录制段 + 命令栏显隐段、CLI `logs` 原生命令）；`plugins.entries.com.dotterm.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
 - [x] 原生 command-bar 数据迁移至 `<data-root>/state/quick_commands.json`，首次加载只读迁移旧插件私有数据文件；每会话显隐保留。
 - [x] Manifest `kind: external|wasm`；`kind: wasm` 为 Core-only、支持 `runtime.file/timeout_ms/max_memory_bytes/max_fuel/sha256` 与大小/魔数/摘要校验；UI 贡献诊断并忽略。
 - [x] Core 内嵌 `wasmtime = "=32.0.1"`（仅 Core，GUI/CLI 无 WASM 运行时）；`dotterm-wasm-plugin-sdk`（`no_std` JSON ABI）+ `examples/plugins/wasm-hello` 示例；`ResourceLimiter` 内存上限、fuel + 超时、trap/panic 隔离、错误状态与重载；`plugin.list/status/action` 与 CLI `plugin action` 路由；错误码 `plugin_wasm_*`。
-- [x] 测试：`crates/plugin` manifest/discovery WASM 校验、`apps/core` WASM trap/非法模块隔离、Core 原生 logging 与旧配置忽略、SDK runtime/PluginClient、plugin e2e 与 `run-wasm-plugin-e2e.sh`。
+- [x] 测试：`crates/plugin` manifest/discovery WASM 校验、`apps/core` WASM trap/非法模块隔离、Core 原生 logging 与 `com.dotterm.builtin.*` 非插件语义、SDK runtime/PluginClient、plugin e2e 与 `run-wasm-plugin-e2e.sh`。
 
 ### 验收标准
 
-- [x] 新旧 SDK/Core 组合兼容矩阵：当前 SDK × 旧能力集（无 `sdk.handshake`/`session.background`）由 `crates/sdk/tests/integration.rs` 覆盖；旧 v1 线格式/未知字段/未知错误码由 `golden_compat`/`lenient_golden` 覆盖（`scripts/e2e/run-compat-matrix.sh`）。
+- [x] 当前版本协议严格契约：单一 `system.hello` 握手与 `protocol_version` 校验、严格 IPC 解码、当前版本封闭错误码与 Manifest 严格规则（见 §3）。
 - [x] SDK/CLI/MCP 同一操作结果与错误码一致：SDK 复用 `dotterm-core-client` 参数/校验/DTO/错误码，不一致逻辑不在 SDK 重复实现。
 - [x] 插件崩溃/超时/Hook 慢消费不影响终端输入输出与 Core 存活（Phase 2/3 验收：Host 超时终止/退避重启与有界 Hook 队列/丢弃通知已覆盖）。
-- [x] 破坏性变更零发生：本轮仅新增 `ClientSource` 变体、`Request::SystemNegotiate`、`system.negotiate` 与能力名；既有 v1 请求/响应/事件线格式保持不变。
+- [x] 无跨版本兼容层：`<1.0.0` 阶段不保留 deprecated 字段/方法/事件，协议与 Manifest 的破坏性变更直接全量替换并同步客户端/测试/文档。
 - [x] 秘密扫描测试：SDK 输入/快照/事件/错误/Debug 不出现秘密值；不提供密钥读取 API。
 
 ### Phase 2/3 已落地验收（v1 精选能力面，2026-12-25）
@@ -662,7 +654,7 @@ plugin.hooks_unsubscribe().await?;
 - [x] 声明式贡献暴露（`plugin.list`/`plugin.status`：toolbar/actions/status_bar/quick_commands/profiles/themes/icons）与 GUI 底部状态栏「更多」分段触发 action；CLI `plugin list/validate/enable/disable`。
 - [x] `session.read` 有界只读读取（200 行 / 64 KiB 硬上限、尾部/过滤/UTF-8 截断、权限与审计）。
 - [x] 观察型 Hook（过滤、同连接 seq、有界队列、`hook.dropped`、`terminal.output` 合并窗口与字节上限、`session.input` 显式权限、来源排除与深度限制、指标）。
-- [x] 单测 + Core 集成测试（临时目录/独立 `CoreState`）：安全硬禁止、权限拒绝、审计不含载荷、未知字段/事件、溢出丢弃、防循环、慢插件不阻塞、崩溃重启隔离；示例插件校验。
+- [x] 单测 + Core 集成测试（临时目录/独立 `CoreState`）：安全硬禁止、权限拒绝、审计不含载荷、严格解码/错误模型、溢出丢弃、防循环、慢插件不阻塞、崩溃重启隔离；示例插件校验。
 - [x] 端到端冒烟脚本 `scripts/e2e/run-plugin-e2e.sh`：隔离 HOME/Profile/插件目录与独立 socket，验证 CLI `plugin validate/enable/disable/list`、禁止权限拒绝、Core watcher 热启停插件进程与声明式贡献下发。
 - [ ] 拦截型 Hook（`before_*`）、`plugin.error` 等未实现事件、`top_bar_menu`/`command_palette`/状态栏渲染、跨进程安装/打包分发。（SDK 侧 `hooks`/`plugin` 模块已由 Phase 1 补全，见 §4.4。）
 
@@ -677,13 +669,13 @@ plugin.hooks_unsubscribe().await?;
 | `plugin_wasm_load_failed` | WASM 模块编译/加载失败、缺 ABI 导出、或处于错误状态需重载 |
 | `plugin_wasm_trap` | WASM 插件 trap/panic/非法或超限响应 |
 | `plugin_wasm_limit` | WASM 插件超出线性内存上限 |
-| `plugin_not_found` | 插件 id 未发现；外部插件试图绑定内置插件 id |
+| `plugin_not_found` | 插件 id 未发现 |
 | `plugin_invalid` | Manifest 校验失败（含 secret/keychain 权限、资产/入口错误） |
 | `plugin_digest_mismatch` | `plugin.hello` 的 `manifest_digest` 与磁盘 `plugin.yaml` 不一致 |
 | `plugin_api_incompatible` | `plugin.hello` 的 `api_version` 主版本不受支持 |
 | `plugin_action_unknown` | 动作未在 Manifest `contributes.actions` 声明 |
-| `plugin_action_failed` | 动作执行失败（内置/外部统一错误码） |
-| `session_log_error` | 会话日志打开失败或 logging 内置 provider 未注册 |
+| `plugin_action_failed` | 动作执行失败（外部/WASM 插件统一错误码） |
+| `session_log_error` | 会话日志打开失败或写入初始化失败 |
 | `plugin_not_running` | 插件进程未就绪/已停止/失败 |
 | `plugin_busy` | 插件进程正在处理上一个动作（单插件串行） |
 | `plugin_timeout` | 动作超过 `runtime.timeout_ms`（进程被终止并有限退避重启） |
@@ -700,4 +692,4 @@ plugin.hooks_unsubscribe().await?;
 - 插件分发/签名与自动更新策略（后续单独 ADR，不阻塞 SDK v1）。
 - 拦截型 Hook 能修改哪些操作结果/输入（需要单独安全评审，不进入 v1）。
 - 多语言 SDK（C ABI / Node / Python / 本地 HTTP 网关）的优先级；建议先稳定 Rust SDK 与 JSON IPC 文档，再按需求追加绑定。
-- 插件权限覆盖遵循 Profile-first：`global.yaml` 的 `plugins.entries.<id>`，经 Core Profile watcher 热生效；外部与 WASM 插件默认禁用、权限 = Manifest 声明 ∩ 显式授权（默认拒绝）；旧 `com.dotterm.builtin.*` 条目被忽略。`secret`/`keychain` 等能力硬禁止。
+- 插件权限覆盖遵循 Profile-first：`global.yaml` 的 `plugins.entries.<id>`，经 Core Profile watcher 热生效；外部与 WASM 插件默认禁用、权限 = Manifest 声明 ∩ 显式授权（默认拒绝）；`com.dotterm.builtin.*` 不再是插件。`secret`/`keychain` 等能力硬禁止。

@@ -75,7 +75,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 ### 2.6 图标调色板（可选）
 
-`kind: theme` 可声明可选 `icons:` 调色板，统一控制 Shell/Profile 徽标颜色；缺失的 key 回退由 `crates/theme` 提供的默认色（`IconKey::default_color()`），旧主题无需补写。继承规则与 `tokens`/`ansi` 相同：沿 `extends` 链深合并（子主题覆盖同名 key）。
+`kind: theme` 可声明可选 `icons:` 调色板，统一控制 Shell/Profile 徽标颜色；缺失的 key 回退 `crates/theme` 提供的默认色（`IconKey::default_color()`），主题 Profile 可只声明需要覆盖的 key。继承规则与 `tokens`/`ansi` 相同：沿 `extends` 链深合并（子主题覆盖同名 key）。
 
 | Key | 默认回退色 | 用途 |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 `kind: theme` 可选声明顶层 `metrics:` map（键为点分小写字符串，值为正数，可整数或小数），与颜色 `tokens:` 并列，控制图标、间距、圆角、控件/列表/弹窗/浮层尺寸与字号。GUI 只消费解析后的 `metrics`（通过 `Palette::metric` / `metric_rem` / `text_metric`），源码不写死视觉尺寸；**修改主题配置文件里的 `metrics:` 即可整体换肤并调整界面疏密**，无需改代码。
 
-- **继承与缺省**：`extends` 链上 `metrics` 深合并（子覆盖父）；未声明 `metrics:` 的旧主题、内置主题缺失键一律回退 `MetricsKey::default_value()`，保证旧主题与只写颜色的子主题仍可解析。解析后的 `ResolvedTheme.metrics` 始终包含全部键。
+- **继承与缺省**：`extends` 链上 `metrics` 深合并（子覆盖父）；未声明的 `metrics:` 键回退 `MetricsKey::default_value()`（内置主题或只写颜色/只覆盖部分键的主题 Profile 仍可解析），解析后的 `ResolvedTheme.metrics` 始终包含全部键。`ResolvedTheme` 当前格式序列化固定输出完整 `metrics` 与 `icons` map；反序列化要求字段齐全，缺字段直接报错，不做缺省回退（`ResolvedTheme::validate_required` 对缺失 metric 报 `ThemeError::MissingMetric`）。
 - **校验**：未知键报 `ThemeError::UnknownMetric`；值必须是有限正数（非数字、NaN、无穷、`<= 0` 报 `ThemeError::InvalidMetricValue`）；`metrics.icon.size.nav` 低于 `24` 或 `metrics.icon.size.inline` 低于 `16` 报 `ThemeError::MetricBelowMinimum`；`metrics.overlay.dim_alpha` 大于 `1` 报 `ThemeError::MetricAboveMaximum`。
 - **消费规则**：布局/控件尺寸走 `Palette::metric_rem(key)`（按 `app.ui_scale` 缩放 rem，不受界面字号影响）；字号与行高走 `Palette::text_metric(key)`（按界面字号与缩放共同换算 px）；图标按角色分档：导航/一级图标/独立操作主图标用 `metrics.icon.size.nav`（≥24），输入框 affix/按钮内/行内操作/下拉 chevron 用 `metrics.icon.size.inline`（≥16，命中区 ≥32，affix 区 36 高）；圆角只用 `radius.sm/md/lg`（胶囊/圆点用 `radius.full` 语义）。
 
@@ -658,11 +658,11 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     border.width: 1
   ```
 
-  > 圆角统一遵循 `docs/12-ui-design.md` §2：输入/下拉/小徽标 `radius.sm`（默认 6）、按钮/列表项/下拉面板 `radius.md`（默认 8）、卡片/弹窗/顶部浮层 `radius.lg`（默认 12）；界面各处不得写死其他圆角值。旧文档中的 `layout:` 草稿已被 `metrics:` 取代，不再作为配置字段解析。
+  > 圆角统一遵循 `docs/12-ui-design.md` §2：输入/下拉/小徽标 `radius.sm`（默认 6）、按钮/列表项/下拉面板 `radius.md`（默认 8）、卡片/弹窗/顶部浮层 `radius.lg`（默认 12）；界面各处不得写死其他圆角值。`layout:` 不是配置字段，尺寸统一由 `metrics:` 表达。
 
 ## 7. 密度
 
-UI 间距、行高、控件高度、圆角与字号由主题 `metrics:` 令牌统一控制（见 §2.7 与 `docs/12-ui-design.md` §2.1/§2.2），不再使用旧版固定密度表（compact 28/34/40px 列表行高等表已废弃）。需要调整界面疏密时，修改 `metrics:` 令牌或 `app.ui_scale`（整体放大模式）即可。
+UI 间距、行高、控件高度、圆角与字号由主题 `metrics:` 令牌统一控制（见 §2.7 与 `docs/12-ui-design.md` §2.1/§2.2），不使用固定的界面密度表。需要调整界面疏密时，修改 `metrics:` 令牌或 `app.ui_scale`（整体放大模式）即可。
 
 `app.density`（`compact` / `cozy` / `comfortable`）当前仅作为终端内边距的缺省回退：当 Profile `appearance.padding` 未设置时分别使用 `12 / 16 / 20` px，不改变 UI 控件密度。
 

@@ -1871,7 +1871,7 @@ mod tests {
 
     #[test]
     fn settings_ui_additive_fields_parse_with_defaults() {
-        // `terminal` defaults stay backwards compatible for existing files.
+        // `terminal` defaults match docs/03 §6.4.
         let default_terminal: TerminalConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(default_terminal.right_click, TerminalRightClick::Menu);
         assert!(!default_terminal.paste_on_middle_click);
@@ -1955,12 +1955,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_theme_profile_without_icons_or_metrics_still_parses() {
+    fn theme_profile_without_icons_or_metrics_still_parses() {
         let value = serde_json::json!({
             "schema_version": 1,
-            "id": "legacy-theme",
+            "id": "minimal-theme",
             "kind": "theme",
-            "name": "Legacy Theme",
+            "name": "Minimal Theme",
             "tokens": { "bg.canvas": "#0D0D0D" },
             "ansi": { "black": "#000000" }
         });

@@ -5,7 +5,7 @@ summary: "MCP Server 认证、工具权限、审计与 Core 内嵌 HTTP 安全�
 type: adr
 status: accepted
 status_note: "Token/权限部分实现中"
-updated: 2026-12-26
+updated: 2026-12-27
 related: [06-mcp-server]
 ---
 
@@ -19,7 +19,7 @@ related: [06-mcp-server]
 
 ## 2. 决策
 
-1. 方向：Core 不再内置 MCP Client 运行时；旧协议方法 `Request::McpInvoke`/`McpStatus` 保留反序列化兼容但返回 `unsupported_capability`。`crates/mcp-server` 基于 `rmcp` 提供 MCP 工具/传输实现（stdio 由 `dotterm mcp` 复用，Streamable HTTP 由 Core 内嵌复用）。
+1. 方向：Core 不内置 MCP Client 运行时，也不提供 MCP Client 协议方法/事件（`mcp.invoke`/`mcp.status` 及其事件已移除）；本产品只做 MCP Server。`crates/mcp-server` 基于 `rmcp` 提供 MCP 工具/传输实现（stdio 由 `dotterm mcp` 复用，Streamable HTTP 由 Core 内嵌复用；状态与控制走 `mcp.httpStatus`/`mcp.httpControl`，返回 `Response::McpHttpStatus`）。
 2. 单一操作层：MCP Tool 与 CLI 都薄适配 `crates/core-client` 的 canonical operations（参数、默认值、校验、结果、错误码一致）；`source` 由适配器固定（CLI=`cli`、MCP=`mcp`），不可伪造。
 3. 认证：stdio 视为本地宿主信任边界；Streamable HTTP 默认仅绑定 `127.0.0.1`，**必须**配置 `global.mcp_server.http.auth.token_secret`（`secret://`），请求携带 `Authorization: Bearer <token>`，常量时间比较，缺失/错误返回 401 且不泄露细节；非 loopback 必须显式配置并提示风险（首版不做 TLS 终结）。
 4. 工具权限：默认允许全部读写工具；优先级 **硬禁止（密钥读取）> deny > allow 白名单 > default(allow/deny)**；`allow` 非空时仅允许列出的 Tool；拒绝返回结构化 `mcp_tool_not_allowed`。任何配置都不能经 MCP 读取 `secret://` 明文、Token 或密钥。
@@ -33,4 +33,4 @@ related: [06-mcp-server]
 
 ## 4. 验证
 
-- `cargo test -p dotterm-mcp-server` 与 `scripts/e2e/run-mcp-server-e2e.sh`（真实 rmcp 客户端握手/调用）；Core `unsupported_capability` 测试。Token/权限/共享操作层为待完成项。
+- `cargo test -p dotterm-mcp-server` 与 `scripts/e2e/run-mcp-server-e2e.sh`（真实 rmcp 客户端握手/调用）；Core 能力门控与 `mcp.httpStatus`/`mcp.httpControl` 测试。Token/权限/共享操作层为待完成项。

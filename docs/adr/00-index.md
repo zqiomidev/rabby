@@ -24,11 +24,11 @@ ADR（Architecture Decision Record，架构决策记录）记录关键决策的�
 | --- | --- | --- | --- | --- |
 | 01 | [GPUI / GPUI Kit 版本与 GUI 后端退出条件](01-gpui-version-and-exit-criteria.md) | 固定 GPUI 与 gpui-kit 版本，明确 GUI 后端退出条件与验证门槛 | 已接受（阶段 0 实机目标待完整验证） | 2026-12-26 |
 | 02 | [Terminal Model 与线程所有权](02-terminal-model-and-ownership.md) | 使用 alacritty_terminal + vte，并明确 Terminal Model 线程所有权 | 已接受 | 2026-12-26 |
-| 03 | [IPC 协议与版本策略](03-ipc-protocol-and-versioning.md) | 同用户长度前缀 JSON IPC 协议、版本协商与事件流策略 | 已接受 | 2026-12-26 |
+| 03 | [IPC 协议与版本策略](03-ipc-protocol-and-versioning.md) | 同用户长度前缀 JSON IPC 协议、版本协商与事件流策略 | 已接受 | 2026-12-27 |
 | 04 | [Profile Schema 与继承语义](04-profile-schema-and-inheritance.md) | YAML-only Profile Schema、继承合并与结构校验语义 | 已接受 | 2026-12-26 |
 | 05 | [SSH known_hosts 与认证策略](05-ssh-known-hosts-and-auth.md) | SSH 主机密钥校验、认证方式、ProxyJump 与转发策略 | 已接受 | 2026-12-26 |
 | 06 | [Windows 子进程生命周期](06-windows-child-process-lifecycle.md) | 使用 Job Object 管理 Windows PTY/WSL 子进程生命周期 | 已接受 | 2026-12-26 |
-| 07 | [MCP Server 认证、工具权限与审计](07-mcp-server-auth-tool-permissions-audit.md) | MCP Server 认证、工具权限、审计与 Core 内嵌 HTTP 安全配置 | 已接受（Token/权限部分实现中） | 2026-12-26 |
+| 07 | [MCP Server 认证、工具权限与审计](07-mcp-server-auth-tool-permissions-audit.md) | MCP Server 认证、工具权限、审计与 Core 内嵌 HTTP 安全配置 | 已接受（Token/权限部分实现中） | 2026-12-27 |
 | 08 | [主题 Token 与字体分发](08-theme-tokens-and-fonts.md) | 主题 Token 分组、内置主题与字体分发策略 | 已接受 | 2026-12-26 |
 | 09 | [应用许可证与第三方代码政策](09-license-and-third-party-policy.md) | Apache-2.0 许可证与第三方代码/资产政策 | 已接受 | 2026-12-26 |
 | 10 | [Workspace 恢复与运行状态边界](10-workspace-restore-and-runtime-state-boundary.md) | Profile 配置与运行状态边界及 Workspace 恢复保守策略 | 已接受 | 2026-12-26 |

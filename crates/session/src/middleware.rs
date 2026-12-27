@@ -1,4 +1,4 @@
-//! Tabby-compatible session middleware: stream processing (input/output modes
+//! Tabby-style session middleware: stream processing (input/output modes
 //! and newline translation), input backspace mapping and login scripts.
 //!
 //! The middleware is intentionally pure/synchronous: the Terminal Actor feeds

@@ -12,7 +12,7 @@ updated: 2026-12-27
 
 ## 1. 目标
 
-Profile 仅支持 YAML 单格式（TOML 支持已废弃/移除，降低双格式维护成本）；§6.3（SSH）等连接字段均已支持。
+Profile 仅支持 YAML 单格式（不支持 TOML，降低双格式维护成本）；§6.3（SSH）等连接字段均已支持。
 
 Profile 是应用唯一配置入口。它描述四类内容：
 
@@ -66,7 +66,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录；不读取/不迁移旧版 `~/.config/dotterm` 数据。
 
-- **模板注释规范（man 风格）**：所有用户可见的生成 YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）都带中文参考手册风格注释：头部说明用途、最小必填、常用示例、安全提醒与文档链接；按 section 分组标注默认值、可选值与注意事项；不逐行堆叠噪音注释。字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
+- **模板格式规范**：内置/生成的用户可见 Profile YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）为最小化纯 YAML、**不带注释**，只保留生效字段；字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
 
 - **注释保留**：保存/写回路径不得丢弃注释。`profile.save`（Core 原样原子写回）、GUI 布局/主题行级 patch、`profile import`（含 `--id` 重写）、`plugin enable/disable`（`plugins.entries` 行级 patch）与快速命令 YAML helper 均保留原有注释与格式；新增 key 插入在所属块内，不插进后续 section 的头部注释块中间。
 
@@ -159,7 +159,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | `profiles` | map | 否 | 仅 `kind: global` 允许（见 §5）；其他 kind 出现时报 `profile.semantic.profiles_kind` |
 | `metadata` | map | 否 | 用户自定义元数据，不参与执行 |
 
-语义图标名（大小写不敏感，`_` 等价 `-`）：`git-bash`、`bash`、`cmd`、`powershell`、`pwsh`（PowerShell 7）、`wsl`、`ubuntu`、`debian`、`ssh`/`server`、`serial`/`uart`、`telnet`、`terminal`/`local`。显式 `icon` 覆盖 GUI 自动识别的 Shell/连接徽标；未知名称产生 warning 诊断（`profile.semantic.icon_unknown`）并回退自动识别，保持旧 Profile（如 `icon: server`）兼容。
+语义图标名（大小写不敏感，`_` 等价 `-`）：`git-bash`、`bash`、`cmd`、`powershell`、`pwsh`（PowerShell 7）、`wsl`、`ubuntu`、`debian`、`ssh`/`server`、`serial`/`uart`、`telnet`、`terminal`/`local`。显式 `icon` 覆盖 GUI 自动识别的 Shell/连接徽标；未知名称产生 warning 诊断（`profile.semantic.icon_unknown`）并回退自动识别。
 
 自定义 SVG 图标：`icon: custom:<name>`，其中 `<name>` 仅允许 1–64 位 `[A-Za-z0-9_-]`。Core 只从**该 Profile 所在目录**的 `icons/<name>.svg` 读取（规范化路径必须仍位于 `icons/` 内、必须是普通文件、≤ 64 KiB、UTF-8，单一根 `<svg>`；禁止 `script`/`foreignObject`/`iframe`/`image`/`object`/`embed`/`style`、`href`/`xlink:`/`javascript:`/`data:`/`url(`、`<!DOCTYPE`/`<!ENTITY` 与 `on*=` 事件属性），校验通过后经 `ProfileDocument.icon_svg` 下发给 GUI；缺失或校验失败时不返回 SVG，GUI 回退默认 Shell 徽标。GUI 不直接读取任意文件。非法 `custom:` 名称报错 `profile.semantic.icon_custom_invalid`。
 
@@ -176,7 +176,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     locale: zh-CN
     theme: graphite-dark
     theme_light: paper-light      # 亮色主题（app.theme_mode 为 light/auto 亮色外观时使用；默认 paper-light）
-    theme_mode: auto              # auto（跟随系统）| dark | light；缺省保持旧行为直接使用 app.theme
+    theme_mode: auto              # auto（跟随系统）| dark | light；缺省按 auto 处理
     editor: "code -g {path}"    # 可选：外部编辑器命令模板（支持 {path}，缺省追加文件路径）
     font:
       ui: Inter
@@ -209,8 +209,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     restore_layout: true
     bottom_bar_height: 152     # 默认 108，范围 96–320（GUI 可拖拽并持久化）
     bottom_bar_hidden: false
-    default_profile: local-default        # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
-    open_profiles: [local-default]        # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
+    default_profile: windows-pwsh         # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
+    open_profiles: [windows-pwsh]         # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
 
   profiles:                   # 配置和连接：分组、默认值、选择器偏好（GUI 乐观写回，保留注释）
     show_recent: 3            # 选择器“最近”显示数量；0 禁用最近分组
@@ -273,7 +273,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         events: [session.opened, session.state_changed]
       # com.example.wasm-hello:            # WASM 插件（Core 内嵌运行，无 UI 贡献）
       #   enabled: true
-      # 旧 com.dotterm.builtin.logging / command-bar 条目被静默忽略（原生功能）
+      # 原 com.dotterm.builtin.logging / command-bar 已为 Core/GUI 原生功能；entries 中同名项不会匹配到插件
 
   status_bar:                 # 旧状态栏字段：保留解析但不再渲染（状态栏见 AGENTS.md §3）
     fields:
@@ -333,19 +333,19 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.locale`：GUI 界面语言（`zh-CN` / `en-US`，`zh`/`zh_CN` 等归一化；缺省时回退系统 locale，再回退 `zh-CN`）。保存或热更新 `global.yaml` 后立即切换，无需重启；详细规则、资源文件与错误码策略见 [11-i18n.md](11-i18n.md)。
 
-`app.theme` / `app.theme_light` / `app.theme_mode`：配色方案。`theme` 为深色（或默认当前）主题 id，`theme_light` 为亮色主题 id（默认 `paper-light`）。`theme_mode` 取值 `auto`（跟随系统外观）、`dark`、`light`；缺省时保持旧行为直接使用 `app.theme`。Profile 的 `appearance.theme` 覆盖仍优先于全局选择。
+`app.theme` / `app.theme_light` / `app.theme_mode`：配色方案。`theme` 为深色（或默认当前）主题 id，`theme_light` 为亮色主题 id（默认 `paper-light`）。`theme_mode` 取值 `auto`（跟随系统外观）、`dark`、`light`；缺省按 `auto` 处理。Profile 的 `appearance.theme` 覆盖仍优先于全局选择。
 
 `app.density`：界面密度 `compact`（默认）| `cozy` | `comfortable`；影响设置页间距、导航项高度与终端默认内边距（`compact` 保持历史 12px 默认）。`app.reduce_motion`：减少动效偏好（设置页“开启动画效果”为其反向）。
 
-`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值与旧行为一致（`right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`）。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
+`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值为 `right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
-`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。保留字段兼容；当前设置 → 配置文件页仅提供「保存并应用」与「显示配置文件所在文件夹」，不再提供选择器/齿轮右键外部编辑入口。
+`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。该字段为现行可选配置；当前设置 → 配置文件页仅提供「保存并应用」与「显示配置文件所在文件夹」，不提供选择器/齿轮右键外部编辑入口。
 
 `workspace` 字段说明：
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
 - `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。`sidebar_width` / `sidebar_collapsed` 仅作为旧配置字段在 Profile schema 中保留解析兼容，GUI 已无侧栏，不读取也不写入（默认模板不再生成）。
-- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；兼容用 `local-default` 保留供 Core 内部兜底但从所有 UI 列表/选择器/默认配置下拉中隐藏，旧 `open_profiles`/`default_profile: local-default` 自动映射到具体 Shell）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
+- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 - 顶部栏选择器分组与「配置和连接」页一致：`最近`（按 `show_recent`）、`收藏`（如有）、`未分组`、用户自定义分组（显示完整父子路径，如 `父 / 子`，按名称排序）、`从 ~/.ssh/config 导入`、`内置`（静态内置与其余自动检测项）；`~/.ssh/config` 自动 Profile 名称为 Host 别名，目标 `user@host:port` 作为次级描述显示，不重复。
@@ -362,7 +362,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
 - `wasm`：WASM 插件默认沙箱资源限制（可选；GUI 设置 → 插件页的三个输入框对应此段）。`timeout_ms`（100–60000，默认 5000）、`max_memory_bytes`（1–64 MiB，默认 16 MiB）、`max_fuel`（1000–10000000000，默认 500000000）。插件 `plugin.yaml` 的 `runtime.*` 显式声明对应字段时优先于这里的默认值；未声明时回退到本段，再回退到内置默认。越界报 `profile.semantic.plugin_wasm_limit`。
-- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。旧 `com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 条目被静默忽略（不报未知权限错误、不产生插件；二者已是 Core/GUI 原生功能）。
+- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
 - 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组，按非内置会话绑定，首次加载只读迁移旧插件私有数据文件或旧版扁平格式）。
@@ -585,7 +585,7 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
 
 ### 6.6 内置连接模板（GUI 连接选择器）
 
-顶部栏连接选择器提供“新建连接”内置模板，选中后生成可编辑的用户 Profile 草稿（保存后写入 `<data-root>/profiles/<id>.yaml`；模板自带 man 风格中文注释，含用途/最小必填/示例/安全提醒/默认值与文档链接）：
+顶部栏连接选择器提供“新建连接”内置模板，选中后生成可编辑的用户 Profile 草稿（保存后写入 `<data-root>/profiles/<id>.yaml`；模板为无注释最小 YAML，仅保留生效字段，字段 key 保持英文）：
 
 | 模板 | `connection.type` | 初始字段 |
 | --- | --- | --- |
@@ -600,11 +600,11 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
 
 ### 6.7 自动检测的内置 Profile（只读）
 
-Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；其中 `local-default` 仅作兼容/内部兜底，不出现在 GUI 选择器、配置和连接页及默认配置下拉中。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示一个（Windows 保留 `git-bash`、隐藏 `local-bash`；非 Windows 保留 `local-bash`、隐藏 `git-bash`），两个 id 仍保留以兼容旧配置、隐藏回退与默认 Shell 候选。
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；`local-default` 已删除，不再作为内置 Profile、兼容兜底或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。
 
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
-- **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`，additive 字段，旧客户端忽略）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
+- **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
 - **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
 - **刷新与性能**：检测在 `profile.list`/`profile.read`/`resolve` 等访问时按需执行并短 TTL 缓存（默认 5 秒），避免每次请求都启动子进程；WSL 子进程每个命令有 2.5 秒超时，失败/超时/无权限/无工具/解析错误一律静默降级为空结果，不影响用户 Profile 与 Core 稳定性。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
 
@@ -761,8 +761,8 @@ Profile 可以覆盖全局外观：
 主题是 Profile，详见 [07-theme-design.md](07-theme-design.md)。
 
 - `tokens:` / `ansi:`：语义颜色 Token 与终端 16 色板；`extends` 链上深合并（docs/07 §2、§10）。
-- `icons:`（可选）：Shell/Profile 徽标调色板，键如 `shell.git_bash`、`shell.bash`、`shell.cmd`、`shell.ssh`、`icon.foreground`；缺失键回退 `IconKey::default_color()` 默认色，旧主题无需补写（docs/07 §2.6）。
-- `metrics:`（可选）：GUI 数值尺寸/字号令牌，键为点分小写字符串（如 `icon.size.nav`、`icon.size.inline`、`radius.lg`、`card.padding_x`），值为正数（整数或小数）；`extends` 链上深合并，缺失键回退默认值，未知键/非法值（非数字、`<= 0`、图标档位低于下限等）由主题解析拒绝（docs/07 §2.7）。
+- `icons:`（可选）：Shell/Profile 徽标调色板，键如 `shell.git_bash`、`shell.bash`、`shell.cmd`、`shell.ssh`、`icon.foreground`；缺失键回退 `IconKey::default_color()` 默认色（docs/07 §2.6），主题 Profile 可只声明需要覆盖的键。
+- `metrics:`（可选）：GUI 数值尺寸/字号令牌，键为点分小写字符串（如 `icon.size.nav`、`icon.size.inline`、`radius.lg`、`card.padding_x`），值为正数（整数或小数）；`extends` 链上深合并，未声明键回退默认值，解析后的 `ResolvedTheme.metrics` 始终包含全部键；未知键/非法值（非数字、`<= 0`、图标档位低于下限等）由主题解析拒绝（docs/07 §2.7）。`ResolvedTheme` 当前格式序列化固定包含完整 `metrics` 与 `icons` map，反序列化缺字段直接报错、不做回退。
 - `extends:` 沿继承链对 `tokens`、`ansi`、`icons`、`metrics` 四类 map 都执行深合并（子主题覆盖同名键）。
 
   ```yaml
@@ -843,7 +843,7 @@ Profile 可以覆盖全局外观：
       tools:
         allow: [session_open, session_input, session_snapshot, session_wait, command_run]
         deny: [profile_save]
-    session_access:          # 会话/分组级 MCP 控制开关；未配置默认允许分组、拒绝临时会话
+    session_access:          # 会话/分组级 MCP 控制开关；未列出分组默认拒绝、临时会话默认拒绝
       groups:
         prod: false
       profiles:
@@ -857,7 +857,7 @@ Profile 可以覆盖全局外观：
 
 - MCP Server 默认允许全部读写工具；通过 `permissions.tools.allow`（非空白名单）/`deny` 与 `default` 进一步限制，`deny` 优先。
 
-- `session_access.profiles.<profile_id>` 显式覆盖单会话是否允许 MCP 控制（优先）；否则按 `session_access.groups.<group_id>`（未列出分组默认允许）；未分组/内置/临时会话由 `session_access.allow_temporary` 控制（默认拒绝）。
+- `session_access.profiles.<profile_id>` 显式覆盖单会话是否允许 MCP 控制（优先）；否则按 `session_access.groups.<group_id>`（仅显式 `true` 的分组允许，未列出分组默认拒绝）；未分组/内置/临时会话由 `session_access.allow_temporary` 控制（默认拒绝）。
 
 - **密钥读取类能力永远硬禁止**：无论权限如何配置，MCP 都不能读取 keychain/`secret://` 明文、密码、passphrase、HTTP Token；`profile_show` 只返回含 `secret://` 引用的原文。
 
@@ -865,7 +865,7 @@ Profile 可以覆盖全局外观：
 
 - `http.bind` 默认只允许 loopback；绑定非 loopback 必须同时配置 `http.allow_non_loopback: true` 与合法 `token_secret`，否则诊断报错（`profile.semantic.mcp_bind_non_loopback`）且运行期拒绝监听；开启后仍输出风险 warning，要求置于 TLS/反向代理之后。
 
-### 12.1 `mcp_server.http` 字段表（全部可选，`#[serde(default)]` 向后兼容）
+### 12.1 `mcp_server.http` 字段表（全部可选，缺省使用默认值）
 
 | 字段 | 类型 | 默认值 | 校验与诊断 | 热更新行为 | 安全语义 |
 | --- | --- | --- | --- | --- | --- |
@@ -934,7 +934,7 @@ CLI 临时覆盖不写回文件。
 
 要求：
 
-- 密钥库服务名固定为应用 ID（`dotterm`）；账户名使用 `<namespace>/<id>/<field>`，与 `secret://` 引用一一对应（跨平台保持一致，便于既有条目兼容）。
+- 密钥库服务名固定为应用 ID（`dotterm`）；账户名使用 `<namespace>/<id>/<field>`，与 `secret://` 引用一一对应（跨平台保持一致）。
 
 - 平台后端（已拍板方案，已实现）：统一使用 Rust `keyring` 3.6.x，并在 `crates/secrets` 中启用各平台原生后端——Windows Credential Manager（`windows-native`）、macOS/iOS Keychain（`apple-native`）、Linux/BSD D-Bus Secret Service（`sync-secret-service` + `crypto-rust` 纯 Rust 会话加密 + `vendored` 静态构建 libdbus，避免依赖系统 libdbus 头文件；不把内核易失的 `linux-native` keyutils 作为唯一持久化后端）。禁止落到 keyring mock 内存后端：`crates/secrets` 显式选择平台 credential builder（缺少特性会编译失败），并在启动/首次访问自检时校验 `CredentialPersistence::UntilDelete`，否则返回 `BackendUnavailable`（CLI 错误码 `secret_backend_unavailable`），绝不静默“保存成功”。
 
@@ -1020,14 +1020,14 @@ L4 是连接前检查，不应阻止用户保存 Profile。
 Profile 仅支持 YAML 单格式，**不再支持 TOML**：
 
 - 原因：Profile 存在深层嵌套（连接联合类型、`quick_commands` 数组、`permissions`、`logging.rotation` 等），YAML 更简洁自然；TOML 的 `[[...]]`/嵌套表冗余且易错；维护两套解析/诊断/存储/工具与测试会持续增加复杂度。
-- `.toml` 文件不再被 Profile 发现/加载；历史实验性 TOML 支持将被移除（如需从旧 `.toml` 迁移，后续可提供一次性 CLI 转换到 YAML，不进入主路径）。
+- `.toml` 文件不被 Profile 发现/加载；不提供旧 `.toml` 迁移或转换路径。
 
-## 18. 迁移策略
+## 18. 导入策略（第三方终端）
 
-- 首版支持从 Alacritty、WezTerm、Windows Terminal 导入颜色、字体、Shell 启动命令。
+- 支持从 Alacritty、WezTerm、Windows Terminal 导入颜色、字体、Shell 启动命令。
 
 - 不承诺无损导入所有配置。
 
 - 导入结果生成普通 Profile，用户可继续编辑。
 
-- 每次迁移生成导入报告与未识别字段清单。
+- 每次导入生成导入报告与未识别字段清单。

@@ -775,7 +775,7 @@ impl GuiApp {
             return;
         }
         // Quick commands are owned by the native command-bar state file
-        // (`<data-root>/state/quick_commands.json`); keep the legacy per-profile
+        // (`<data-root>/state/quick_commands.json`); keep the per-profile
         // cache empty so the native data is always authoritative.
         self.quick_bar.set_chips(Vec::new());
         self.applied_chip = None;

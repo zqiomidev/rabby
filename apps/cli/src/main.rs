@@ -2233,7 +2233,7 @@ fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
     }
 }
 
-/// Used by tests to assert the legacy target parser stays the shared one.
+/// Used by tests to assert the target parser stays the shared one.
 #[allow(dead_code)]
 fn cli_parse_target(raw: &str, default_session: &str) -> Result<dotterm_protocol::Target, ClientError> {
     parse_target(raw, default_session)
@@ -2509,7 +2509,7 @@ mod tests {
         }
 
         // Global --background flag parses before or after the subcommand and
-        // defaults to false (backward compatible).
+        // defaults to false.
         let cli = Cli::try_parse_from(["cli", "session", "open", "local-dev"]).unwrap();
         assert!(!cli.background);
         let cli = Cli::try_parse_from(["cli", "--background", "session", "open", "local-dev"]).unwrap();

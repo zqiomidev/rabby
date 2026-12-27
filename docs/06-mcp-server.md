@@ -122,9 +122,9 @@ dotterm mcp --profile dev-server --background
 
 ### 4.4 状态、控制与当前连接（`dotterm core status` / `mcp.httpStatus` / `mcp.httpControl`）
 
-- `mcp.httpStatus` 返回 `Response::McpStatus` 中的一条状态（`id: "embedded"`, `transport: "streamable-http"`, `enabled`, `auto_start`, `state`(disabled/starting/connected/failed/stopped), `connected`, `bind`, `error`, `connections`），新增字段均向后兼容；旧 `mcp.status`/`mcp.invoke` 仍返回 `unsupported_capability`。
+- `mcp.httpStatus` 返回 `Response::McpHttpStatus` 中的一条状态（`id: "embedded"`, `transport: "streamable-http"`, `enabled`, `auto_start`, `state`(disabled/starting/connected/failed/stopped), `connected`, `bind`, `error`, `connections`）。
 - `connections` 由认证后中间件按客户端 IP + User-Agent 汇总（`remote_addr`, `duration_seconds`, `idle_seconds`, `requests`），仅内存保存、监听停止即清空，**绝不含 Token/请求体或除 User-Agent 外的请求头**。
-- `mcp.httpControl`（`action: start/stop/restart`）操作嵌入式监听并返回最新 `Response::McpStatus`；绑定失败（如端口占用 `http_bind_failed`）返回 `state: failed` + 脱敏错误，由 GUI 转为可操作提示，不崩溃 Core。
+- `mcp.httpControl`（`action: start/stop/restart`）操作嵌入式监听并返回最新 `Response::McpHttpStatus`；绑定失败（如端口占用 `http_bind_failed`）返回 `state: failed` + 脱敏错误，由 GUI 转为可操作提示，不崩溃 Core。
 - `dotterm core status` 输出 `"mcp_http"` 对象（含 `connections`），**绝不含 Token**。
 
 ### 4.5 实现与代码复用（分层）
@@ -308,8 +308,8 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 | `mcp_http_config_invalid` / `mcp_http_non_loopback_not_allowed` | 安全配置非法（CIDR/Host/Origin/限额越界等） / 非 loopback 绑定未显式 `allow_non_loopback: true` |
 | `http_bind_failed` / `mcp_http_server_error` | 端口占用/绑定失败 / 嵌入式监听异常退出（状态记录，Core 继续运行） |
 | `ipc_timeout` | 单次 Core IPC 请求超过 60s 客户端超时 |
-| `unsupported_capability` | 访问已移除的旧 MCP Client 运行时接口，或 Core 未声明客户端所需 capability（新 SDK/插件按能力门控） |
-| `unsupported_protocol_version` | 客户端（SDK `system.negotiate`）与 Core 的协议主版本不兼容 |
+| `unsupported_capability` | Core 未声明客户端/插件所需 capability（本版本运行时能力门控） |
+| `unsupported_protocol_version` | 客户端 `system.hello` 声明的 `protocol_version` 与 Core 协议版本不兼容 |
 
 ## 6. 权限策略
 
@@ -357,7 +357,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
         allow: []             # 非空时仅允许列出的工具名
         deny: []              # 永远拒绝；优先级高于 allow
     session_access:           # 会话控制权限（独立于工具权限）
-      groups: {}              # <profile_group_id>: bool；未列出分组默认允许
+      groups: {}              # <profile_group_id>: bool；未列出分组默认拒绝（仅显式 true 放行）
       profiles: {}            # <profile_id>: bool；单会话显式覆盖
       allow_temporary: false  # 未分组/内置/临时会话默认不允许
   ```
@@ -365,7 +365,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 - 完整字段默认值、校验规则与诊断码见 `03-profile-spec.md` §12 / §12.1。
 
 - 权限以 MCP Tool 名（见 §5.1）配置；也接受 canonical operation 名，二者等价。
-- 会话级访问控制独立于工具权限：`session_access.profiles` 覆盖单会话，其次 `session_access.groups`，未分组/内置/临时会话由 `allow_temporary` 决定；被拒绝时返回 `mcp_session_not_allowed`。
+- 会话级访问控制独立于工具权限：`session_access.profiles` 覆盖单会话，其次 `session_access.groups`（仅显式为 `true` 的分组允许，未列出默认拒绝），未分组/内置/临时会话由 `allow_temporary` 决定（默认拒绝）；被拒绝时返回 `mcp_session_not_allowed`。
 - 每次调用在 MCP Server 侧和共享操作层做双重校验（defense in depth）；Core 仍保留自身权限与审计。
 - 权限配置来自 Core 返回的 `global` Profile；修改后通过 `profile.changed` 事件或重新读取刷新（无需重启 MCP Server，若实现缓存需 TTL/事件刷新）。
 

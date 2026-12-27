@@ -1,10 +1,9 @@
 //! Core RPC routing: system.*, profile.*, session.* and command.run.
 //!
 //! Terminal exposes an MCP **Server** (`crates/mcp-server` library) that proxies Core
-//! RPCs; the legacy in-Core MCP Client runtime was removed, so the old
-//! `mcp.invoke` / `mcp.status` protocol methods answer `unsupported_capability`.
-//! Core optionally runs the embedded Streamable HTTP MCP listener in-process
-//! (`mcp.httpStatus` reports its read-only state; docs/06 §4).
+//! RPCs; the product does not implement an MCP Client, so there are no MCP Client
+//! protocol methods. Core optionally runs the embedded Streamable HTTP MCP listener
+//! in-process (`mcp.httpStatus` reports its read-only state; docs/06 §4).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -50,7 +49,7 @@ pub enum ShellFamily {
 }
 
 /// Keep the newest `max_bytes` UTF-8 bytes of a restored scrollback string so
-/// a tampered or legacy state file cannot exceed the Profile byte budget.
+/// a tampered state file cannot exceed the Profile byte budget.
 /// Returns the bounded suffix and whether older bytes were dropped.
 fn truncate_utf8_tail(text: &str, max_bytes: usize) -> (&str, bool) {
     if text.len() <= max_bytes {

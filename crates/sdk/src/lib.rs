@@ -7,7 +7,7 @@
 //! routing targets, snapshot rendering, wait polling and error codes are shared
 //! with the CLI and MCP Server, so behavior cannot drift.
 //!
-//! Implemented: Phase 0 (protocol compatibility hardening), Phase 1 (external
+//! Implemented: Phase 0 (strict protocol validation and handshake), Phase 1 (external
 //! SDK) and Phase 2/3 v1 SDK surfaces (plugin management, plugin-side
 //! `plugin.hello` binding, `session.read`, observe-only Hooks, optional data
 //! plane, blocking facade). Every call uses the fixed audit source `sdk`

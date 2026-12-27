@@ -29,7 +29,7 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 | 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-26 |
 | 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-27 |
 | 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-27 |
-| 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与内置 logging 插件边界 | 当前 | 2026-12-27 |
+| 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-27 |
 | 09 | [命名与安装布局](09-naming-and-packaging.md) | Dotterm 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-27 |
 | 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-27 |
 | 11 | [国际化（i18n）](11-i18n.md) | 语言资源、locale 解析优先级、热切换与测试约束 | 当前 | 2026-12-26 |

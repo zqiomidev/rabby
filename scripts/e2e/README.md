@@ -116,7 +116,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 - CLI 目前没有 `profile delete` 子命令（`core-client` 有 `profile_delete`，但 CLI 未暴露）；脚本不再用无效的 `Invoke-Cli profile delete` 做假清理：`connections` 模块通过 GUI 删除确认清理复制副本；`quick-connect` 模块创建的 SSH/串口临时配置保留在该模块隔离的临时 Profile 目录中，随模块清理销毁。
 - `Open-Settings` / `Open-SettingsPage` 会校验左侧区域或内容区域 hash 是否切换成功；关键点击（应用页开关、插件开关、默认终端按钮）使用 `Click-Until` 轮询可观察结果并在点击丢失时重试（重试前先复查条件，避免重复切换），所有重试计入 `FocusRetries` 并写诊断日志（不掩盖真实失败）。
 - 密码/波特率浮层与连接选择器均无全屏暗色遮罩，因此检测使用顶部区域/中心区域像素 hash 对比，而非依赖 backdrop hash。
-- 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；旧 `com.dotterm.builtin.*` 条目被忽略。
+- 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；`com.dotterm.builtin.*` 不再是插件（`entries` 中同名项不会匹配到插件）。
 - 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `dotterm-core`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `dotterm-gui.exe`（应使用默认 `gpu` feature）。
 
 ## 已移除/不再测试的旧用例

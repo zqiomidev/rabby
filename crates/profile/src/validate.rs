@@ -358,8 +358,7 @@ fn semantic_checks(
         );
     }
     // Semantic icon name + icon_color (docs/03 §4, docs/07 §2.6). Unknown icon
-    // names are a warning (GUI falls back to shell auto-detection) to keep old
-    // Profiles such as `icon: server` compatible.
+    // names are a warning (GUI falls back to shell auto-detection).
     if let Some(icon) = p.icon.as_deref() {
         let normalized = icon.trim();
         if let Some(name) = normalized.strip_prefix("custom:") {
@@ -1427,7 +1426,7 @@ fn validate_host_port(raw: &str) -> Result<(), String> {
 /// Validate an MCP HTTP bearer token configuration value.
 ///
 /// Accepts either a `secret://<namespace>/<id>/<field>` OS-keychain reference
-/// (legacy / opt-in) or a directly generated high-entropy base64 token
+/// or a directly generated high-entropy base64 token
 /// (48 random bytes → 64 base64url characters, >= 43 chars and <= 256 chars,
 /// restricted to the base64/base64url alphabet). Short or arbitrary plaintext
 /// strings such as `hunter2` are rejected so a weak token cannot be configured.

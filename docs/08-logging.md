@@ -1,7 +1,7 @@
 ---
 id: 08-logging
 title: "日志记录与高亮"
-summary: "调试/会话日志格式、轮转保留、正则高亮与内置 logging 插件边界"
+summary: "调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构"
 type: spec
 status: current
 order: 8
@@ -16,7 +16,7 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 | 类型 | 来源 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | 调试日志（app log） | Core / CLI / GUI / MCP Server 的 `tracing` | 开启（info） | 故障排查与审计辅助 |
-| 会话日志（session log） | 终端会话输出/输入 | 默认关闭 | 保存终端交互历史；由内置 logging 插件写盘 |
+| 会话日志（session log） | 终端会话输出/输入 | 默认关闭 | 保存终端交互历史；由 Core 原生 `dotterm_logging::SessionLogSink` 写盘 |
 | 审计日志 | Core 操作审计 | 开启 | 记录 `source`/`session_id`/操作摘要，不含载荷与秘密 |
 
 安全约束（硬性）：
@@ -71,7 +71,7 @@ terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`�
 会话录制是 **Core 原生内置功能**（不是插件）：核心写盘/格式化/轮转/保留由 `crates/logging` 的 `dotterm_logging::SessionLogSink` 实现，Core（`apps/core/src/rpc.rs`）直接持有 `session_log_opener` / `session_logging`，不再经过任何 `CoreExtensions` / `SessionLogProvider` 插件间接层。
 
 - **配置与采集**：Core 合并 `global.logging` + `runtime.logging` 解析 `ResolvedSessionLog`，Terminal Actor 负责输出采集/缓冲、安全边界与生命周期；`SessionLogSink` 经 `Box<dyn SessionLogTarget>` 注入 Actor。
-- **无插件开关/无 `plugin_disabled`**：不再存在 `com.dotterm.builtin.logging` 插件、manifest、动作（`toggle-recording`/`recording-status`）或 `plugins.entries` 禁用语义；`session.logging` 直接按配置与安全规则工作。旧用户配置中的 `plugins.entries.com.dotterm.builtin.logging` 会被静默忽略（不产生插件、不报权限错误）。
+- **无插件开关/无 `plugin_disabled`**：不再存在 `com.dotterm.builtin.logging` 插件、manifest、动作（`toggle-recording`/`recording-status`）或 `plugins.entries` 禁用语义；`session.logging` 直接按配置与安全规则工作。`plugins.entries` 中的 `com.dotterm.builtin.logging` 只是普通配置条目，不匹配任何已发现插件（不产生插件，也不影响原生录制）。
 - **GUI / CLI**：GUI 状态栏原生录制段点击直接调用 Core `session.logging` RPC（`IpcClient::session_logging`，连接固定 `source=gui`）；CLI `dotterm logs` 为原生内置命令，只读列出会话日志文件元数据（文件名/大小/修改时间），支持 `--dir`/`--limit`，默认 `<data-root>/logs/sessions`；不读取 `global.logging.sessions.dir`、不读取也不输出日志内容。
 - **高亮**：`crates/logging/src/highlights.rs` 定义规则模型/校验/编译与行匹配（`HighlightRuleSet`/`HighlightRuleCache`）；`crates/terminal-render/src/highlights.rs` 负责逻辑行到显示列 cell 的映射与样式叠加；GUI `TerminalElement` 仅对可见行应用，不修改终端模型或 IPC snapshot/delta。
 - 外部插件若声明 `session.logging` 权限，需 Manifest 声明 + `global.yaml` 授权，操作审计 `source=plugin`；`secret`/keychain 类权限仍硬禁止。插件连接的 `source=plugin` 由 Core 强制，不可伪造。
@@ -103,6 +103,6 @@ logging:
 
 1. 调试/会话日志时间戳与 `timezone` 正确；轮转（时间/大小）、保留清理与归档命名正确，不截断字符/行。
 2. 慢磁盘不阻塞终端；日志/错误无秘密明文；会话日志默认关闭，录制开关状态在状态栏与 `SessionInfo.recording` 一致。
-3. 禁用 logging 插件返回 `plugin_disabled`、活跃 sink 热停用且不崩溃；重新启用可用；CLI `logs` 只返回元数据。
+3. 原生日志不受插件开关影响（不存在 `plugin_disabled` 语义）；关闭默认录制或实时停用后不新建/续写日志且不崩溃；CLI `logs` 只返回元数据。
 4. 高亮：优先级/多规则/宽字符映射正确，无效正则在 `profile.validate` 报诊断，仅可见行处理无明显性能回退。
 5. 配置热更新仅影响后续日志与显示；跨平台数据目录解析正确。
