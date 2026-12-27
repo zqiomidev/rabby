@@ -216,6 +216,92 @@ impl Default for KnownHostsConfig {
     }
 }
 
+/// Stream input mode (Tabby `inputMode`); `normal` means raw pass-through.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum StreamInputMode {
+    #[default]
+    Normal,
+    LocalEcho,
+    Readline,
+    ReadlineHex,
+}
+
+/// Stream output mode (Tabby `outputMode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum StreamOutputMode {
+    #[default]
+    Normal,
+    Hex,
+}
+
+/// Newline translation mode (Tabby `inputNewlines` / `outputNewlines`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NewlineMode {
+    #[default]
+    Keep,
+    Strip,
+    Cr,
+    Lf,
+    Crlf,
+    ImplicitCr,
+    ImplicitLf,
+}
+
+/// Backspace key translation mode (Tabby `input.backspace`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackspaceMode {
+    #[default]
+    #[serde(alias = "pass-through", alias = "passthrough")]
+    Backspace,
+    CtrlH,
+    #[serde(rename = "ctrl-?")]
+    CtrlQ,
+    Delete,
+}
+
+/// Input processing options (Tabby `options.input`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InputProcessingConfig {
+    #[serde(default)]
+    pub backspace: BackspaceMode,
+}
+
+/// One login script entry (Tabby `options.scripts[]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoginScriptConfig {
+    #[serde(default)]
+    pub expect: String,
+    #[serde(default)]
+    pub send: String,
+    #[serde(default)]
+    pub is_regex: bool,
+    #[serde(default)]
+    pub optional: bool,
+}
+
+/// SSH algorithm preferences (Tabby `options.algorithms`); empty lists mean
+/// the adapter's built-in default ordering.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SshAlgorithmsConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ciphers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kex: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hmac: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compression: Vec<String>,
+}
+
 /// Connection is a discriminated union; inheritance replaces it as a whole.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
@@ -227,8 +313,12 @@ pub enum ConnectionConfig {
         cwd: Option<String>,
         #[serde(default)]
         env: BTreeMap<String, String>,
+        /// Run the local shell elevated (Tabby `runAsAdministrator`, Windows).
+        #[serde(default, skip_serializing_if = "is_false")]
+        run_as_administrator: bool,
     },
     Ssh {
+        #[serde(default)]
         host: String,
         #[serde(default)]
         port: Option<u16>,
@@ -253,6 +343,32 @@ pub enum ConnectionConfig {
         /// Value of `$TERM` requested from the remote host (default `xterm-256color`).
         #[serde(default)]
         term: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proxy_command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        socks_proxy_host: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        socks_proxy_port: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        http_proxy_host: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        http_proxy_port: Option<u16>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        x11: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        agent_forward: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        skip_banner: bool,
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        reuse_session: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        remember_cwd: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scripts: Vec<LoginScriptConfig>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<InputProcessingConfig>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        algorithms: Option<SshAlgorithmsConfig>,
     },
     Wsl {
         #[serde(default)]
@@ -284,6 +400,22 @@ pub enum ConnectionConfig {
         /// Send terminal input one byte at a time (Tabby "Slow feed").
         #[serde(default)]
         slow_send: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_mode: Option<StreamInputMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_newlines: Option<NewlineMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_mode: Option<StreamOutputMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_newlines: Option<NewlineMode>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        xoff: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        xany: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scripts: Vec<LoginScriptConfig>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<InputProcessingConfig>,
     },
     Telnet {
         host: String,
@@ -293,6 +425,18 @@ pub enum ConnectionConfig {
         connect_timeout_seconds: Option<u32>,
         #[serde(default)]
         encoding: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_mode: Option<StreamInputMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_newlines: Option<NewlineMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_mode: Option<StreamOutputMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_newlines: Option<NewlineMode>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scripts: Vec<LoginScriptConfig>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<InputProcessingConfig>,
     },
 }
 
@@ -405,6 +549,14 @@ fn default_encoding() -> String {
 }
 fn default_true() -> bool {
     true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Default for TerminalConfig {

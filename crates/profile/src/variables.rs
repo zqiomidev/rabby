@@ -94,7 +94,7 @@ pub fn expand_profile(profile: &mut crate::model::Profile, env: &EnvLookup) -> R
     }
     if let Some(conn) = profile.connection.as_mut() {
         match conn {
-            ConnectionConfig::Local { cwd, env: vars, shell } => {
+            ConnectionConfig::Local { cwd, env: vars, shell, .. } => {
                 if let Some(c) = cwd {
                     *c = expand_variables(c, env)?;
                 }

@@ -1193,15 +1193,54 @@ fn validate_connection(
             jump_hosts,
             keepalive,
             forwards,
+            proxy_command,
+            socks_proxy_host,
+            socks_proxy_port,
+            http_proxy_host,
+            http_proxy_port,
             ..
         } => {
-            if host.trim().is_empty() {
+            let proxy_command_set = proxy_command
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty());
+            if host.trim().is_empty() && !proxy_command_set {
                 push(
                     "profile.semantic.host_missing",
-                    "ssh connection requires a host".into(),
+                    "ssh connection requires a host or proxy_command".into(),
                     "/connection/host",
                     out,
                 );
+            }
+            for (field, host, port) in [
+                (
+                    "socks_proxy",
+                    socks_proxy_host.as_deref(),
+                    *socks_proxy_port,
+                ),
+                (
+                    "http_proxy",
+                    http_proxy_host.as_deref(),
+                    *http_proxy_port,
+                ),
+            ] {
+                if host.is_some_and(|h| !h.trim().is_empty()) && port.is_none() {
+                    push(
+                        "profile.semantic.proxy_port_required",
+                        format!("{field}_host requires {field}_port"),
+                        &format!("/connection/{field}_port"),
+                        out,
+                    );
+                }
+                if let Some(p) = port {
+                    if p == 0 {
+                        push(
+                            "profile.semantic.port_range",
+                            format!("{field}_port must be between 1 and 65535"),
+                            &format!("/connection/{field}_port"),
+                            out,
+                        );
+                    }
+                }
             }
             if let Some(port) = port {
                 if *port == 0 {

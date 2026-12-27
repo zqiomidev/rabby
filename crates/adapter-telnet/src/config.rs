@@ -75,6 +75,7 @@ impl TelnetSpawnSpec {
             port,
             connect_timeout_seconds,
             encoding,
+            ..
         }) = &profile.connection
         else {
             return Err(AdapterError::NotTelnet);

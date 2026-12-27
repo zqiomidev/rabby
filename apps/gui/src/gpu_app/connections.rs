@@ -1643,6 +1643,7 @@ impl GuiApp {
                 .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
+                .occlude()
                 .bg(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.48 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1768,6 +1769,7 @@ impl GuiApp {
             .top(gpui::rems(0.0 / 13.0))
             .w(px(vw))
             .h(px(vh))
+                .occlude()
             .bg(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.48 })
             .on_mouse_down(
                 MouseButton::Left,

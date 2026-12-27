@@ -1629,6 +1629,7 @@ pub(super) fn overlay_backdrop(vw: f32, vh: f32, dim: bool) -> Div {
         .w(px(vw))
         .h(px(vh))
         .bg(bg)
+        .occlude()
 }
 
 /// Floating elevated card chrome (modals, anchored panels, top overlays).

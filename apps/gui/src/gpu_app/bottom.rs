@@ -320,6 +320,7 @@ impl GuiApp {
                 .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
+                .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(close_left))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -449,6 +450,7 @@ impl GuiApp {
                 .top(gpui::rems(0.0 / 13.0))
                 .w(px(vw))
                 .h(px(vh))
+                .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {

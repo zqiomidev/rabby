@@ -242,6 +242,7 @@ impl SshSpawnSpec {
             env,
             connect_timeout_seconds,
             term,
+            ..
         }) = &profile.connection
         else {
             return Err(AdapterError::NotSsh);

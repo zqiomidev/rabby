@@ -219,6 +219,7 @@ impl SerialSpawnSpec {
             encoding,
             line_ending,
             slow_send,
+            ..
         }) = &profile.connection
         else {
             return Err(AdapterError::NotSerial);

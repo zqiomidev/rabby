@@ -85,7 +85,7 @@ impl PtySpawnSpec {
         cwd_override: Option<&str>,
     ) -> Result<Self, AdapterError> {
         let (shell, cwd, extra_env) = match &profile.connection {
-            Some(ConnectionConfig::Local { shell, cwd, env }) => {
+            Some(ConnectionConfig::Local { shell, cwd, env, .. }) => {
                 (shell.clone(), cwd.clone(), env.clone())
             }
             Some(_) => return Err(AdapterError::NotLocal),
