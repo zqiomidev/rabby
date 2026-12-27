@@ -2,6 +2,12 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-27（CLI/GUI 对齐阶段 1、关于页精简与兼容清理阶段 1）
+
+- **CLI/GUI 对齐阶段 1**（`8ac43a3`、`8a629d9`）：新增 `core mcp <status|start|stop|restart>`、`profile create/delete`、`session stats/history/read/open-dir`、`session snapshot --format text|json`；`attach` 与 `session stream` 声明可见会话、追踪 `seq`，遇 `terminal.resync` 或 seq gap 自动重同步并输出结构化重同步标记；修正 CLI 帮助与 `scripts/e2e`；同步 docs/02、docs/06。
+- **关于与帮助页精简**（`b9c2850`）：移除日志文件位置的「复制路径」按钮与轮转说明文案，保留只读路径与「打开文件夹」；同步中英文 locale、e2e 与 docs/12。
+- **兼容清理阶段 1**（`8146423`、`39b382c`）：按 `<1.0.0` 禁兼容总则删除旧数据目录 `~/.config/dotterm` 迁移层与 GUI 测试 marker、`USER_PROFILES_DIR` 死常量、CLI `profile migrate` 与旧 `--source` 伪参数、`session open` 旧 `data.id` 输出（统一 `session_id`）、`core status` 旧 Core 降级、`BackspaceMode`/`SshConfigHost`/`system_status` 旧别名、SDK 死错误码 `PluginTargetUnavailable`；`runtime-state.json` 改为严格反序列化（`deny_unknown_fields` + 必填 `schema_version`）；清理对应注释/测试名；同步 docs/02、03、06、08、09、10 与 README；验证：非 GUI 全量测试通过、core e2e 236 断言通过、plugin e2e 42 checks 通过。
+
 ### 2026-12-27（配置和连接 Tabby 对齐、弹窗遮罩防穿透与后端能力补齐）
 
 - **会话绑定/高亮组/快速命令交互与视觉修正**：共享 `panel_binding_list` 的分组卡片头部增加可点击折叠箭头并修复缺少完整行移出后悬停高亮延迟消失的问题（为分组行与子会话行补充稳定元素 ID，悬停移出立即重绘；移除多余「分组 / 会话」表头，仅保留右对齐控件列名）；高亮组移除重复的每组启停开关（保留总开关，特定分组/会话关闭高亮统一走会话绑定），默认组与命名组统一圆点样式与 46px 行高；快速命令默认组改为明确「默认」徽标，非默认组「设为默认组」使用星标按钮替代含义不明的对勾，默认组可重命名不可删除；高亮/快速命令行内图标操作按钮统一放大为 30×30px、15px 图标并补充 tooltip 与无障碍 ID。- **MCP 页面按方案 A 重构并补齐运维能力**：顶部 Tab 收敛为 3 个（基本 / 访问控制 / 会话绑定，原「连接」并入基本）；基本页包含服务状态卡（状态徽标位于启动/停止/重启按钮上方、端点地址、「当前连接 · N」按钮；移除「已监听可接受 HTTP MCP 请求」等冗余小字）、服务选项卡、监听与认证卡（监听地址与监听端口分开输入，Token 默认生成且仅显示首尾各 4 位，眼睛内嵌输入框、重新生成按钮在输入框外）、客户端接入卡（常驻显示标准 `mcpServers` JSON 配置预览与「复制配置」，移除折叠与无意义提示）；访问控制保留简短字段说明并合并网络访问/工具权限/限额；「当前连接」改为弹出窗口列出客户端、访问地址、已连接时长、最近活动与请求数（Core 认证后中间件按 IP+User-Agent 内存跟踪，停止监听即清空，不含 Token/请求体）。新增 Core `mcp.httpControl`（启动/停止/重启，手动状态优先于 auto_start）与协议连接列表字段；端口占用/传输未启用等失败态映射为可操作提示；移除全部页面静态「已保存」提示，统一使用 Toast；日志存储位置移除「恢复默认路径」按钮；快速命令栏所有命令与「清屏/帮助」改为带背景和边框的按钮样式。

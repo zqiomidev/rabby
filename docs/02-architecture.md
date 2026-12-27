@@ -148,7 +148,7 @@ GUI **不持有**：
 
 - `core status` / `core metrics` / `core mcp <status|start|stop|restart>`：查询 Core 状态与性能计数、查询或控制内嵌 MCP HTTP 监听（状态结构与 `core status` 的 `mcp_http` 一致，绝不含 Token）。
 
-- `profile list/validate/show/create/delete/save/watch/import/migrate`：`create/delete` 经 Core `profile.create/delete`；`import` 为本地 YAML 导入（校验 + 原子写，不连接 Core）；`migrate` 经 Core 乐观锁保存。
+- `profile list/validate/show/create/delete/save/watch/import`：`create/delete` 经 Core `profile.create/delete`；`import` 为本地 YAML 导入（校验 + 原子写，不连接 Core）；`save` 按文档语义经 Core 乐观锁保存。
 
 - `secret set/delete/status`：本地操作 OS keychain（不连接/不启动 Core，绝不打印秘密值）。
 
@@ -534,7 +534,7 @@ GUI **不持有**：
 
 ## 7. Workspace 归谁管
 
-- **统一数据布局（docs/09 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。旧 `~/.config/dotterm/{profiles,plugins}` 首次启动复制迁移且不覆盖/不删除。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
+- **统一数据布局（docs/09 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。不读取/不迁移旧版 `~/.config/dotterm` 数据。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
 
 - Core 只关心 Session，不关心 GUI 标签排列。
 

@@ -5,7 +5,7 @@ summary: "Dotterm 命名规范、安装布局、统一数据目录与打包分�
 type: guide
 status: current
 order: 9
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 命名与安装布局
@@ -89,7 +89,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 | `DOTTERM_PLUGIN_DIRS` / `dotterm-core --plugin-dir` | 追加插件目录 |
 | `--profile-dir` | 追加 Profile 搜索目录 |
 
-**旧数据迁移**：首次启动（Core 启动，或 CLI 本地命令 `profile import` / `plugin enable|disable`）检查 `<data-root>/.legacy-migration-v1`。若标记不存在且旧目录 `~/.config/dotterm/{profiles,plugins}` 存在，将其中的 YAML、`icons/` 与插件文件**复制**到新数据根；**不覆盖已存在的目标文件、不移动/不删除旧目录**，完成后写标记，之后不再重复。日志不迁移（旧日志保留原处）。用户确认新目录可用后可自行删除 `~/.config/dotterm`。
+**旧数据**：仅使用 `<data-root>`，不读取、不迁移旧版 `~/.config/dotterm` 数据。
 
 ### 4.2 各数据路径
 

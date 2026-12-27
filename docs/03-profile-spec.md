@@ -64,11 +64,11 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - 同一 `id` 冲突时，项目级覆盖用户级，用户级覆盖内置级。
 
-- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录。旧版 `~/.config/dotterm/{profiles,plugins}` 会在首次启动时**复制迁移**（不覆盖已有文件、不删除旧目录，见 docs/09 §4.1）。
+- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录；不读取/不迁移旧版 `~/.config/dotterm` 数据。
 
 - **模板注释规范（man 风格）**：所有用户可见的生成 YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）都带中文参考手册风格注释：头部说明用途、最小必填、常用示例、安全提醒与文档链接；按 section 分组标注默认值、可选值与注意事项；不逐行堆叠噪音注释。字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
 
-- **注释保留**：保存/写回路径不得丢弃注释。`profile.save`（Core 原样原子写回）、GUI 布局/主题行级 patch、`profile import`（含 `--id` 重写）、`profile migrate`（`schema_version` 重写）、`plugin enable/disable`（`plugins.entries` 行级 patch）与快速命令 YAML helper 均保留原有注释与格式；新增 key 插入在所属块内，不插进后续 section 的头部注释块中间。
+- **注释保留**：保存/写回路径不得丢弃注释。`profile.save`（Core 原样原子写回）、GUI 布局/主题行级 patch、`profile import`（含 `--id` 重写）、`plugin enable/disable`（`plugins.entries` 行级 patch）与快速命令 YAML helper 均保留原有注释与格式；新增 key 插入在所属块内，不插进后续 section 的头部注释块中间。
 
 ## 3. 顶层结构
 
@@ -605,7 +605,7 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`，additive 字段，旧客户端忽略）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
-- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑/migrate 操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
+- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
 - **刷新与性能**：检测在 `profile.list`/`profile.read`/`resolve` 等访问时按需执行并短 TTL 缓存（默认 5 秒），避免每次请求都启动子进程；WSL 子进程每个命令有 2.5 秒超时，失败/超时/无权限/无工具/解析错误一律静默降级为空结果，不影响用户 Profile 与 Core 稳定性。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
 
 检测来源与生成规则：
