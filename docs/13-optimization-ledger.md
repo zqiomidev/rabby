@@ -1,13 +1,24 @@
+---
+id: 13-optimization-ledger
+title: "Dotterm 优化账本（Optimization Ledger）"
+summary: "跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单"
+type: process
+status: current
+order: 13
+updated: 2026-12-27
+tags: [process, ledger, improvement]
+---
+
 # Dotterm 优化账本（Optimization Ledger）
 
-> 本文件记录**跨任务的工程/流程/文档/Skill/架构优化项**。每次任务（开发、重构、审查、合并、排障、波次编排）结束后，按项目 Skill `.agents/skills/dotterm-self-improvement/SKILL.md` 做一次简短复盘，自动新增/更新/关闭本账本条目。
+## 1. 当前摘要
+
+> 本文件记录**跨任务的工程/流程/文档/Skill/架构优化项**。每次任务（开发、重构、审查、合并、排障、波次编排）结束后，按项目 Skill `.agents/skills/self-improvement/SKILL.md` 做一次简短复盘，自动新增/更新/关闭本账本条目。
 >
 > 关系：`docs/PROGRESS.md` 是产品进度与待办唯一真相源；本账本专注「过程、规范、文档一致性、架构与工具链」等改进项，不记录已完成工作流水账。
 >
 > 状态：`open` / `in-progress` / `done` / `deferred` / `needs-decision`
 > 优先级：`P0` 阻塞或规范冲突（立即修） / `P1` 基础设施与验证（近期修） / `P2` 工程优化（排期修） / `P3` 需产品/架构拍板或长期项
-
-## 1. 当前摘要
 
 - 最后更新：2026-12-27
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
@@ -50,9 +61,9 @@
 | 2026-12-27 | AGENTS.md 文档冲突收敛（P0） | 同步 13 项导航、MCP 3 Tab、移除顶栏 `?` 帮助浮层描述、图标分档规则、`显示配置文件所在文件夹`、Skill 唯一源路径、原生插件/快捷命令按禁兼容总则表述；见 AGENTS.md |
 | 2026-12-27 | docs/12、docs/06、docs/07、docs/03 与 Skill 冲突收敛（P0） | docs/12 清理旧 MCP 保存例外/`modal_dialog`/旧 `icon()` 示例/列表卡片 padding/metrics 说明/mockup 说明/斜体澄清/Shell 徽标与命中区例外；docs/06 GUI 描述改复制配置+HTTP/stdio+地址端口拆分；docs/07 §7 density 说明更新；tabby-reference 更新；Skill 示例与测试命令更新 |
 | 2026-12-27 | locale 死 key（P0） | 删除未使用 `connections_ui.page_title`（中英文同步） |
-| 2026-12-27 | 自我提升 Skill + 优化账本（P0） | 新增 `.agents/skills/dotterm-self-improvement/SKILL.md` 与软链 `.qoder/.workbuddy`，AGENTS.md 总引用；本文件 |
+| 2026-12-27 | 自我提升 Skill + 优化账本（P0） | 新增 `.agents/skills/self-improvement/SKILL.md` 与软链 `.qoder/.workbuddy`，AGENTS.md 总引用；账本迁入 `docs/13-optimization-ledger.md` 并纳入文档索引；Skill 去前缀（`ui-design` / `self-improvement`）并提交到 git |
 | 2026-12-27 | 共享 target 并发规范与脚本（P1） | 新增 `scripts/dev/cargo-parallel.sh`（构建锁 + 跨 worktree 源时间戳刷新 + 共享 target 说明）；清理残留 `dotterm-core.exe`；更新 AGENTS/Skill 测试命令（区分 `--lib` 默认 feature 与 `--no-default-features`） |
-| 2026-12-27 | GUI e2e 脚本适配新 UI（P1） | `lib.ps1` UIA helper/新布局、`settings.ps1`/`mcp.ps1` 按新 13 项导航/3 Tab/即时生效流程重写，相关模块按需修正；真实运行结果记录在 PROGRESS/CHANGELOG |
+| 2026-12-27 | GUI e2e 脚本适配新 UI（P1） | `lib.ps1` UIA helper/新布局、`settings.ps1`/`mcp.ps1` 按新 13 项导航/3 Tab/即时生效流程重写，相关模块按需修正；`settings` 真机模块已通过 84 checks（`mcp` 模块脚本已迁移，按用户要求暂缓后续真机测试）；真实结果记录在 PROGRESS/CHANGELOG |
 
 ## 5. 新增条目模板
 

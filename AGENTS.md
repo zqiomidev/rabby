@@ -21,7 +21,7 @@
 
 ## 3. GUI 硬性原则（用户明确要求）
 
-违反即验收不通过：完整规范见 [docs/12-ui-design.md](docs/12-ui-design.md) 与项目 Skill `.agents/skills/dotterm-ui-design/SKILL.md`（`.qoder/skills/dotterm-ui-design`、`.workbuddy/skills/dotterm-ui-design` 为软链；任何 GUI/控件/设置页/弹窗改动必须先遵循；除非用户明确要求，不要先生成 UI 示意图/截图供确认，直接实现并验证）。
+违反即验收不通过：完整规范见 [docs/12-ui-design.md](docs/12-ui-design.md) 与项目 Skill `.agents/skills/ui-design/SKILL.md`（`.qoder/skills/ui-design`、`.workbuddy/skills/ui-design` 为软链；任何 GUI/控件/设置页/弹窗改动必须先遵循；除非用户明确要求，不要先生成 UI 示意图/截图供确认，直接实现并验证）。
 
 - **直接参照 Tabby 实现**：设置 UI、配置和连接页、连接选择器/快速连接/密码与波特率浮层以 Tabby 截图与源码为准（参考资料在 `D:\Workplace\Codes\tabby-ui-preview\preview\`）；图标可沿用同款。
 - **简洁、可读**：默认 UI 文本 ≥13px（12px 仅必要性例外，如紧凑 badge/key_badge）；不要装饰性小字堆叠；图标 + 正常字号文字交互，图标带 tooltip/可访问名称；无重复信息/重复入口；非必要信息（路径/ID/技术字段）默认隐藏或放 tooltip/展开；**禁止说明文字墙**，说明只保留必要 1–2 行，长页面按语义分 Tab。
@@ -43,8 +43,8 @@
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
 - 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。
 - 关键规范：以 `docs/00-index.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/00-index.md`。
-- **项目 Skill**：源目录 `.agents/skills/`（`.qoder/skills`、`.workbuddy/skills` 为软链，修改 Skill 只改 `.agents` 源）；当前包含 `dotterm-ui-design`（GUI 设计系统、控件核验与 UI 改动强制 Review）与 `dotterm-self-improvement`（每次任务后的复盘、优化账本登记与流程/Skill 提炼）。开始对应任务前必须先读相应 Skill。
-- **优化账本与自我复盘**：见 [OPTIMIZATION_LEDGER.md](OPTIMIZATION_LEDGER.md)。每次任务（开发、重构、修复、审查、合并、编排、排障）结束后按 `.agents/skills/dotterm-self-improvement/SKILL.md` 复盘：检查文档冲突/Skill 缺口/架构与共享组件优化/提示词与流程问题，新增或更新账本条目，并把重复 ≥2 次的可复用流程沉淀为项目 Skill。账本中的 `needs-decision` 项在报告中提交用户拍板。
+- **项目 Skill**：源目录 `.agents/skills/`（已纳入 git 版本管理；`.qoder/skills`、`.workbuddy/skills` 为软链，修改 Skill 只改 `.agents` 源）；当前包含 `ui-design`（GUI 设计系统、控件核验与 UI 改动强制 Review）与 `self-improvement`（每次任务后的复盘、优化账本登记与流程/Skill 提炼）。开始对应任务前必须先读相应 Skill。
+- **优化账本与自我复盘**：见 [docs/13-optimization-ledger.md](docs/13-optimization-ledger.md)。每次任务（开发、重构、修复、审查、合并、编排、排障）结束后按 `.agents/skills/self-improvement/SKILL.md` 复盘：检查文档冲突/Skill 缺口/架构与共享组件优化/提示词与流程问题，新增或更新账本条目，并把重复 ≥2 次的可复用流程沉淀为项目 Skill。账本中的 `needs-decision` 项在报告中提交用户拍板。
 - 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/dotterm.exe`、`dotterm-core.exe`、`dotterm-gui.exe`（各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh` 与 `docs/09-naming-and-packaging.md`。**并行 Agent 验证**须使用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`（共享构建锁 + 跨 worktree 源时间戳刷新），避免共享 target 误判 fresh 运行到其他 worktree 的产物；禁止长期占用 `dotterm-core.exe`/`dotterm-gui.exe`，结束前清理残留进程。
 
 ## 5. 开发流程（并行 Agent）

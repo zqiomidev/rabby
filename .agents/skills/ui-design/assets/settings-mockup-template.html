@@ -1,0 +1,148 @@
+<!doctype html>
+<!--
+  Dotterm UI Mockup 模板（遵循 SKILL.md 设计语言硬约束）
+  仅当用户明确要求先看设计示意时使用。
+  规则：① 图标按角色分档（导航 24 / 内联 16）线性 SVG；② 颜色/尺寸/图标全用 CSS 令牌（对应
+  kind:theme 的 tokens/icons/metrics），零硬编码；③ 内容水平居中 + 语义分组卡片；
+  ④ 单字段即时生效、无非必要应用/保存按钮；⑤ 侧边栏无「返回工作区」、底部无用户/账户卡片。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dotterm UI Mockup Template</title>
+  <style>
+    /* ---- 颜色令牌：对应 crates/theme tokens: ---- */
+    :root {
+      --bg-canvas: #0D0D0D; --bg-surface: #121212; --bg-elevated: #1F1F1F;
+      --bg-card: var(--bg-elevated); --bg-hover: #242424; --bg-active: #2D2D2D;
+      --bg-terminal: #171717;
+      --text-primary: #D6D6D6; --text-secondary: #A0A0A0; --text-muted: #6E6E6E;
+      --text-inverse: #FFFFFF;
+      --border-subtle: #1E1E1E; --border-default: #2E2E2E; --border-strong: #454545;
+      --focus-ring: #3794FF; --accent-primary: #3794FF;
+      --status-success: #3FB950; --status-danger: #F85149;
+      /* ---- 尺寸令牌：对应 kind:theme metrics:，全部可配置 ---- */
+      --icon-size: 24px;          /* metrics.icon.size.nav = 24（导航/一级） */
+      --icon-inline: 16px;        /* metrics.icon.size.inline = 16（内联/affix，命中区 ≥32） */
+      --nav-item-height: 42px;    /* metrics.nav.item_height */
+      --control-height: 36px;     /* metrics.control.height */
+      --row-min-height: 54px;     /* metrics.row.min_height */
+      --content-max-width: 680px; /* metrics.content.max_width */
+      --nav-width: 236px;         /* metrics.nav.width */
+      --card-pad-x: 20px;         /* metrics.card.padding_x */
+      --card-pad-y: 8px;          /* metrics.card.padding_y */
+      --card-gap: 20px;           /* metrics.card.gap */
+      --radius-sm: 6px;           /* metrics.radius.sm */
+      --radius-md: 8px;           /* metrics.radius.md */
+      --radius-lg: 12px;          /* metrics.radius.lg */
+      --space-sm: 8px; --space-md: 16px; --space-lg: 24px; --space-xl: 32px;
+      --text-body: 14px; --text-desc: 13px; --text-title: 24px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg-canvas); color: var(--text-primary);
+           font: var(--text-body)/1.5 "Segoe UI", system-ui, sans-serif; }
+    .app { display: flex; min-height: 100vh; }
+    .nav { width: var(--nav-width); padding: var(--space-md) var(--space-sm);
+           background: var(--bg-surface); border-right: 1px solid var(--border-subtle); }
+    .brand { display:flex; align-items:center; gap: var(--space-sm);
+             padding: var(--space-sm) var(--space-md) var(--space-lg); font-weight: 600; font-size: 16px; }
+    .nav-item { display:flex; align-items:center; gap: var(--space-md);
+                min-height: var(--nav-item-height); padding: 0 var(--space-md);
+                margin: 2px 0; border-radius: var(--radius-md);
+                color: var(--text-secondary); font-size: var(--text-body); }
+    .nav-item.active { background: var(--bg-active); color: var(--text-primary); font-weight: 600; }
+    .nav-icon { width: var(--icon-size); height: var(--icon-size); flex: none; }
+    .content { flex: 1; overflow-y: auto; }
+    .content-inner { width: min(var(--content-max-width), calc(100% - var(--space-xl) * 2));
+                     margin: var(--space-xl) auto; }
+    h1 { margin: 0 0 var(--space-lg); font-size: var(--text-title); font-weight: 650; }
+    .tabs { display: flex; gap: var(--space-xl); border-bottom: 1px solid var(--border-subtle);
+            margin-bottom: var(--space-lg); }
+    .tab { padding: var(--space-md) 0; color: var(--text-secondary); font-size: var(--text-body);
+           border-bottom: 2px solid transparent; }
+    .tab.active { color: var(--accent-primary); border-color: var(--accent-primary); font-weight: 600; }
+    .card-title { font-size: var(--text-body); font-weight: 600; margin: 0 0 var(--space-sm); }
+    .card { background: var(--bg-card); border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-lg); padding: var(--card-pad-y) var(--card-pad-x);
+            margin-bottom: var(--card-gap); }
+    .row { display: grid; grid-template-columns: minmax(260px, 1fr) 320px; gap: var(--space-lg);
+           align-items: center; min-height: var(--row-min-height); padding: var(--space-md) 0; }
+    .row + .row { border-top: 1px solid var(--border-subtle); }
+    .row .meta { display: flex; flex-direction: column; gap: 2px; }
+    .row .label { font-size: var(--text-body); font-weight: 500; }
+    .row .desc { font-size: var(--text-desc); color: var(--text-muted); }
+    .row .control { display: flex; justify-content: flex-end; align-items: center;
+                    min-height: var(--control-height); }
+    .input, .select { width: 100%; height: var(--control-height); display: flex;
+                      align-items: center; padding: 0 12px; border: 1px solid var(--border-default);
+                      border-radius: var(--radius-sm); background: var(--bg-elevated);
+                      color: var(--text-primary); font-size: var(--text-body); }
+    .select { justify-content: space-between; }
+    .toggle { width: 44px; height: 26px; border-radius: 999px; background: var(--status-success);
+              position: relative; }
+    .toggle::after { content: ""; position: absolute; width: 20px; height: 20px;
+                     border-radius: 50%; background: var(--text-inverse); top: 3px; right: 3px; }
+    .footer { display: flex; justify-content: flex-end; gap: var(--space-sm); margin-top: var(--space-lg); }
+    .btn { height: var(--control-height); padding: 0 var(--space-md); border-radius: var(--radius-sm);
+           border: 1px solid var(--border-default); background: var(--bg-elevated);
+           color: var(--text-primary); font-size: var(--text-body); }
+    .btn.primary { background: var(--accent-primary); border-color: var(--accent-primary);
+                   color: var(--text-inverse); }
+    .note { color: var(--text-muted); font-size: var(--text-desc); margin-top: var(--space-lg); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="nav">
+      <div class="brand">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        Dotterm
+      </div>
+      <div class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+        常规
+      </div>
+      <div class="nav-item active">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none"/></svg>
+        外观
+      </div>
+      <div class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+        配置和连接
+      </div>
+      <div class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12 17h7"/></svg>
+        终端
+      </div>
+    </aside>
+    <main class="content">
+      <div class="content-inner">
+        <h1>页面标题</h1>
+        <div class="tabs">
+          <div class="tab active">基本</div>
+          <div class="tab">监听与认证</div>
+          <div class="tab">访问控制</div>
+        </div>
+        <div class="card-title">分组标题</div>
+        <section class="card">
+          <div class="row">
+            <div class="meta"><span class="label">控件标题</span><span class="desc">仅在必要时写：一句话说明，最多 1–2 行。</span></div>
+            <div class="control"><div class="input">文本输入</div></div>
+          </div>
+          <div class="row">
+            <div class="meta"><span class="label">下拉控件</span><span class="desc">标准 anchored dropdown：贴在控件下方、与控件同宽。</span></div>
+            <div class="control"><div class="select"><span>当前值</span><span>▾</span></div></div>
+          </div>
+          <div class="row">
+            <div class="meta"><span class="label">开关控件</span></div>
+            <div class="control"><div class="toggle"></div></div>
+          </div>
+        </section>
+        <!-- 单字段即时生效，不渲染常驻的「应用/保存」按钮；仅联动编辑区块才保留单个主操作按钮 -->
+        <p class="note">Mockup 仅用于用户明确要求先看示意时；默认直接实现并验证。设置项即时生效，无常驻保存按钮。</p>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
