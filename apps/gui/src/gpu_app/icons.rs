@@ -2,7 +2,10 @@
 //! icons). GPUI renders the SVG alpha mask tinted with the element's text
 //! color, so every icon follows the active theme token without image assets.
 
+use dotterm_theme::MetricsKey;
 use gpui::{svg, Rgba, Styled, Svg};
+
+use super::util::{rp, Palette};
 
 fn bytes(name: &str) -> &'static [u8] {
     match name {
@@ -79,23 +82,85 @@ fn bytes(name: &str) -> &'static [u8] {
     }
 }
 
-/// Render a monochrome line icon at `size` (logical px) tinted `color`.
-pub(super) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
+/// Icon visual tier (`docs/12-ui-design.md` §2.3): navigation/primary icons
+/// are 24px, inline/auxiliary icons are 16px. Visual size is independent of
+/// the clickable hit area (inline hit targets stay ≥32×32 / 36px affix cells).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum IconTier {
+    /// Navigation, first-level and standalone primary actions
+    /// (`metrics.icon.size.nav`, lower bound 24).
+    Nav,
+    /// Input affixes, button icons, row actions and dropdown chevrons
+    /// (`metrics.icon.size.inline`, lower bound 16, hit area ≥32).
+    #[default]
+    Inline,
+}
+
+impl IconTier {
+    pub(super) fn metric_key(self) -> MetricsKey {
+        match self {
+            Self::Nav => MetricsKey::IconSizeNav,
+            Self::Inline => MetricsKey::IconSizeInline,
+        }
+    }
+}
+
+/// Render a monochrome line icon at the size of `tier` (tokens
+/// `metrics.icon.size.nav` / `metrics.icon.size.inline`) tinted `color`.
+pub(super) fn ui_icon(name: &str, tier: IconTier, p: &Palette, color: Rgba) -> Svg {
     svg()
         .data(bytes(name))
-        .w(gpui::rems(size / 13.0))
-        .h(gpui::rems(size / 13.0))
+        .w(p.metric_rem(tier.metric_key()))
+        .h(p.metric_rem(tier.metric_key()))
         .flex_shrink_0()
         .text_color(color)
 }
 
+/// Navigation / first-level / standalone action icon
+/// (`metrics.icon.size.nav`, 24×24).
+pub(super) fn ui_icon_nav(name: &str, p: &Palette, color: Rgba) -> Svg {
+    ui_icon(name, IconTier::Nav, p, color)
+}
+
+/// Inline / auxiliary icon (input affix, button icon, row action, dropdown
+/// chevron; `metrics.icon.size.inline`, 16×16).
+pub(super) fn ui_icon_inline(name: &str, p: &Palette, color: Rgba) -> Svg {
+    ui_icon(name, IconTier::Inline, p, color)
+}
+
 /// Render a validated custom SVG from Core (`icon: custom:<name>`), tinted
-/// `color` as a monochrome alpha mask like the built-in icons.
+/// `color` as a monochrome alpha mask like the built-in icons, at the
+/// navigation tier size. Legacy custom badge callers keep using the
+/// explicit-size wrapper until Wave 2 migrates them.
+#[allow(dead_code)]
+pub(super) fn ui_custom_svg(data: &str, p: &Palette, color: Rgba) -> Svg {
+    svg()
+        .data(data.as_bytes())
+        .w(p.metric_rem(MetricsKey::IconSizeNav))
+        .h(p.metric_rem(MetricsKey::IconSizeNav))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+/// Legacy explicit-size icon helper kept for un-migrated page files; Wave 2
+/// migrates every caller to [`ui_icon`] (min 24×24 via metrics), then this
+/// wrapper is removed. `size` is base logical px.
+pub(super) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
+    svg()
+        .data(bytes(name))
+        .w(rp(size))
+        .h(rp(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+/// Legacy explicit-size custom SVG helper (see [`icon`]); Wave 2 migrates
+/// callers to [`ui_custom_svg`].
 pub(super) fn custom_svg(data: &str, size: f32, color: Rgba) -> Svg {
     svg()
         .data(data.as_bytes())
-        .w(gpui::rems(size / 13.0))
-        .h(gpui::rems(size / 13.0))
+        .w(rp(size))
+        .h(rp(size))
         .flex_shrink_0()
         .text_color(color)
 }

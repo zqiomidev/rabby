@@ -4,20 +4,25 @@ use gpui::{
     div, rgb, AppContext as _, Div, IntoElement, ParentElement,
     Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use dotterm_theme::{Color, ResolvedTheme, TokenKey};
+use dotterm_theme::{Color, MetricsKey, ResolvedTheme, TokenKey};
 
-/// Unified corner radius scale (`docs/12-ui-design.md` §2):
+/// Base design px per rem (matches `window.set_rem_size(13 * app.ui_scale)`).
+pub(super) const REM_BASE_PX: f32 = 13.0;
+
+/// Unified corner radius scale (`docs/12-ui-design.md` §2 / `metrics.radius.*`):
 /// small inputs/badges, medium buttons/list rows, large cards/dialogs/floating
-/// panels. Every corner radius in the GUI must come from these tokens.
-pub(super) const RADIUS_SM: f32 = 4.0;
-pub(super) const RADIUS_MD: f32 = 6.0;
-pub(super) const RADIUS_LG: f32 = 8.0;
+/// panels. Legacy compatibility constants kept for un-migrated page files;
+/// Wave 2 migrates callers to `p.metric_rem(MetricsKey::Radius*)`, then these
+/// constants are removed. Values match the default metrics tokens (6/8/12).
+pub(super) const RADIUS_SM: f32 = 6.0;
+pub(super) const RADIUS_MD: f32 = 8.0;
+pub(super) const RADIUS_LG: f32 = 12.0;
 
 /// Convert a base design px (13px rem baseline) to rem so layout/chrome sizes
 /// scale with the global UI zoom (`window.set_rem_size(13 * app.ui_scale)`)
 /// and stay independent of the UI font size (`app.font.ui_size`).
 pub(super) fn rp(base_px: f32) -> gpui::Rems {
-    gpui::rems(base_px / 13.0)
+    gpui::rems(base_px / REM_BASE_PX)
 }
 
 pub fn to_gpui(color: Color) -> Rgba {
@@ -68,6 +73,7 @@ pub(crate) struct Palette {
     pub bg_canvas: Rgba,
     pub bg_surface: Rgba,
     pub bg_elevated: Rgba,
+    pub bg_card: Rgba,
     pub bg_terminal: Rgba,
     pub bg_hover: Rgba,
     pub bg_active: Rgba,
@@ -97,6 +103,9 @@ pub(crate) struct Palette {
     /// are rem-based and follow only `app.ui_scale`; UI text and its line
     /// height follow both so changing the UI font size never rescales chrome.
     pub text_scale: f32,
+    /// Resolved `metrics:` tokens indexed by [`MetricsKey::index`]. Stored as a
+    /// fixed array so `Palette` stays `Copy`.
+    metrics: [f32; MetricsKey::COUNT],
 }
 
 impl Palette {
@@ -104,6 +113,7 @@ impl Palette {
     /// standalone helpers); [`super::GuiApp::palette`] applies the live scale.
     pub fn from_theme(theme: &ResolvedTheme) -> Self {
         let token = |key: TokenKey| to_gpui(theme.token(key));
+        let metrics = std::array::from_fn(|idx| theme.metric(MetricsKey::ALL[idx]));
         let accent = token(TokenKey::AccentPrimary);
         let danger = token(TokenKey::StatusDanger);
         let warning = token(TokenKey::StatusWarning);
@@ -114,6 +124,7 @@ impl Palette {
             bg_canvas: token(TokenKey::BgCanvas),
             bg_surface: token(TokenKey::BgSurface),
             bg_elevated: token(TokenKey::BgElevated),
+            bg_card: token(TokenKey::BgCard),
             bg_terminal: token(TokenKey::BgTerminal),
             bg_hover: hover,
             bg_active: token(TokenKey::BgActive),
@@ -140,7 +151,24 @@ impl Palette {
             success_tint: to_gpui_alpha(theme.token(TokenKey::StatusSuccess), 0.16),
             accent_tint: to_gpui_alpha(theme.token(TokenKey::AccentPrimary), 0.16),
             text_scale: 1.0,
+            metrics,
         }
+    }
+
+    /// Resolved metric value in base logical px (not scaled).
+    pub fn metric(&self, key: MetricsKey) -> f32 {
+        self.metrics[key.index()]
+    }
+
+    /// Metric size converted to rem so layout/chrome scales with `ui_scale`
+    /// and stays independent of the UI font size.
+    pub fn metric_rem(&self, key: MetricsKey) -> gpui::Rems {
+        rp(self.metric(key))
+    }
+
+    /// Metric font size / line height in logical px, scaled with `text_scale`.
+    pub fn text_metric(&self, key: MetricsKey) -> gpui::Pixels {
+        self.text(self.metric(key))
     }
 
     /// Scaled UI text size in logical pixels: `base_px * text_scale`.
@@ -167,33 +195,29 @@ pub(super) fn mono_font() -> &'static str {
 pub(super) struct DragGhost {
     label: SharedString,
     accent: bool,
-    text_scale: f32,
+    palette: Palette,
 }
 
 impl DragGhost {
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), accent: false, text_scale: 1.0 }
+    pub fn new(label: impl Into<SharedString>, p: &Palette) -> Self {
+        Self { label: label.into(), accent: false, palette: *p }
     }
 
-    pub fn resize() -> Self {
-        Self { label: "⇔".into(), accent: true, text_scale: 1.0 }
-    }
-
-    pub fn with_text_scale(mut self, text_scale: f32) -> Self {
-        self.text_scale = text_scale;
-        self
+    pub fn resize(p: &Palette) -> Self {
+        Self { label: "⇔".into(), accent: true, palette: *p }
     }
 }
 
 impl Render for DragGhost {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let p = self.palette;
         div()
-            .px_2()
-            .py_1()
-            .rounded(gpui::rems(RADIUS_MD / 13.0))
-            .bg(if self.accent { rgb(0x3b6fd4) } else { rgb(0x2a303a) })
-            .text_color(rgb(0xffffff))
-            .text_size(gpui::px(13.0 * self.text_scale))
+            .px(p.metric_rem(MetricsKey::SpaceSm))
+            .py(p.metric_rem(MetricsKey::SpaceXs))
+            .rounded(p.metric_rem(MetricsKey::RadiusMd))
+            .bg(if self.accent { p.accent } else { p.bg_elevated })
+            .text_color(if self.accent { p.text_inverse } else { p.text_primary })
+            .text_size(p.text_metric(MetricsKey::TextDesc))
             .opacity(0.92)
             .shadow_md()
             .child(self.label.clone())
@@ -203,23 +227,22 @@ impl Render for DragGhost {
 /// Lightweight tooltip body so icon-only controls stay self-explanatory.
 pub(super) struct TooltipView {
     text: SharedString,
-    bg: Rgba,
-    fg: Rgba,
-    border: Rgba,
-    text_scale: f32,
+    palette: Palette,
 }
 
 impl Render for TooltipView {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let p = self.palette;
         div()
-            .px(gpui::rems(8.0 / 13.0))
-            .py(gpui::rems(4.0 / 13.0))
-            .rounded(gpui::rems(RADIUS_LG / 13.0))
-            .bg(self.bg)
-            .border_1()
-            .border_color(self.border)
-            .text_color(self.fg)
-            .text_size(gpui::px(13.0 * self.text_scale))
+            .px(p.metric_rem(MetricsKey::TooltipPaddingX))
+            .py(p.metric_rem(MetricsKey::TooltipPaddingY))
+            .rounded(p.metric_rem(MetricsKey::RadiusMd))
+            .bg(p.bg_elevated)
+            .border(p.metric_rem(MetricsKey::BorderWidth))
+            .border_color(p.border_default)
+            .text_color(p.text_primary)
+            .text_size(p.text_metric(MetricsKey::TooltipFontSize))
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
             .whitespace_nowrap()
             .child(self.text.clone())
     }
@@ -232,12 +255,9 @@ pub(super) fn tip<E: StatefulInteractiveElement>(
     p: &Palette,
 ) -> E {
     let text = text.into();
-    let bg = p.bg_elevated;
-    let fg = p.text_primary;
-    let border = p.border_default;
-    let text_scale = p.text_scale;
+    let palette = *p;
     el.tooltip(move |_window, cx| {
-        cx.new(|_| TooltipView { text: text.clone(), bg, fg, border, text_scale })
+        cx.new(|_| TooltipView { text: text.clone(), palette })
             .into()
     })
 }
@@ -256,11 +276,13 @@ pub(super) fn textarea_widget(
     gpui_kit::base::input::Textarea::new(input)
 }
 
-/// A dot paired with text so state is never conveyed by color alone.
+/// A dot paired with text so state is never conveyed by color alone. `size` is
+/// the caller-supplied base logical px (use a metrics token or pass a metric
+/// value); layout scaling matches `rp`.
 pub(super) fn status_dot(color: Rgba, size: f32) -> Div {
     div()
-        .w(gpui::rems(size / 13.0))
-        .h(gpui::rems(size / 13.0))
+        .w(rp(size))
+        .h(rp(size))
         .rounded_full()
         .bg(color)
         .flex_shrink_0()

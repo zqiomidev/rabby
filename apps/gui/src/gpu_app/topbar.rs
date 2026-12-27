@@ -315,7 +315,7 @@ impl GuiApp {
                     }),
                 )
                 .on_drag(TabDrag { session_id: drag_id }, move |_drag, _offset, _window, cx| {
-                    cx.new(|_| DragGhost::new(drag_label.clone()).with_text_scale(p.text_scale))
+                    cx.new(|_| DragGhost::new(drag_label.clone(), &p))
                 })
                 .on_drop::<TabDrag>(cx.listener(move |this, drag: &TabDrag, _window, cx| {
                     if drag.session_id != drop_id && this.tab_bar.reorder_before(&drag.session_id, &drop_id) {

@@ -1172,7 +1172,7 @@ mod tests {
         assert!(settings_widgets.contains("bg(p.bg_elevated)"));
         assert!(settings_widgets.contains("border_color(p.border_default)"));
         assert!(settings_widgets.contains("shadow_md()"));
-        assert!(settings_widgets.contains("rounded(gpui::rems(RADIUS_LG / 13.0))"));
+        assert!(settings_widgets.contains("rounded(p.metric_rem(MetricsKey::RadiusLg))"));
         assert!(!picker.contains("rgba("));
         assert!(!dialogs.contains("rgba("));
         assert!(!dialogs.contains("0x00000059"));
@@ -2094,9 +2094,9 @@ mod tests {
     #[test]
     fn gui_corner_radius_uses_unified_tokens() {
         let util = include_str!("gpu_app/util.rs");
-        assert!(util.contains("pub(super) const RADIUS_SM: f32 = 4.0;"));
-        assert!(util.contains("pub(super) const RADIUS_MD: f32 = 6.0;"));
-        assert!(util.contains("pub(super) const RADIUS_LG: f32 = 8.0;"));
+        assert!(util.contains("pub(super) const RADIUS_SM: f32 = 6.0;"));
+        assert!(util.contains("pub(super) const RADIUS_MD: f32 = 8.0;"));
+        assert!(util.contains("pub(super) const RADIUS_LG: f32 = 12.0;"));
         let widgets = include_str!("gpu_app/settings_widgets.rs");
         assert!(widgets.contains("pub(super) fn elevated_panel(p: &Palette)"));
         assert!(!widgets.contains("pub radius: f32"));

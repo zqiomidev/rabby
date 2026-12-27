@@ -255,7 +255,7 @@ impl GuiApp {
                             .cursor_row_resize()
                             .hover(|s| s.bg(p.accent))
                             .on_drag(DragKind::BottomBarResize, move |_drag, _offset, _window, cx| {
-                                cx.new(|_| DragGhost::resize().with_text_scale(p.text_scale))
+                                cx.new(|_| DragGhost::resize(&p))
                             })
                             .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
                                 if ev.click_count() >= 2 {
