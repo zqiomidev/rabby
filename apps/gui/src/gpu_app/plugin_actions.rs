@@ -11,14 +11,14 @@ use gpui::{
     Role, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
 use dotterm_protocol::PluginToolbarItem;
+use dotterm_theme::MetricsKey;
+use dotterm_ui_kit::layout;
 
-use super::icons::icon;
-use super::util::{mono_font, tip, RADIUS_LG, RADIUS_MD};
+use super::icons::ui_icon_inline;
+use super::settings_widgets::elevated_panel;
+use super::util::{mono_font, rp, tip};
 use super::{ConnectionStatus, GuiApp, Pending};
 use crate::i18n::t;
-
-const MENU_ROW_HEIGHT: f32 = 34.0;
-const MENU_WIDTH: f32 = 240.0;
 
 /// One declared toolbar action together with its owning plugin id.
 #[derive(Debug, Clone)]
@@ -112,6 +112,8 @@ impl GuiApp {
         }
         let p = self.palette();
         let open = self.plugin_menu_open;
+        let row_h = p.metric(MetricsKey::DropdownRowHeight);
+        let menu_w = p.metric(MetricsKey::NavWidth);
 
         let mut more_button = div()
             .id("status-plugin-more")
@@ -120,21 +122,21 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .gap(gpui::rems(5.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
             .h_full()
-            .px(gpui::rems(10.0 / 13.0))
+            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .flex_shrink_0()
-            .border_l_1()
+            .border_l(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
                 this.toggle_plugin_menu(cx);
             }))
-            .child(icon("chevron-down", 14.0, p.text_secondary))
+            .child(ui_icon_inline("chevron-down", &p, p.text_secondary))
             .child(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(p.text_secondary)
                     .child(SharedString::from("更多")),
             )
@@ -171,22 +173,22 @@ impl GuiApp {
                         .aria_label(label.clone())
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(8.0 / 13.0))
-                        .px(gpui::rems(10.0 / 13.0))
-                        .h(px(MENU_ROW_HEIGHT))
-                        .rounded(gpui::rems(RADIUS_MD / 13.0))
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
+                        .h(rp(row_h))
+                        .rounded(p.metric_rem(MetricsKey::RadiusSm))
                         .cursor_pointer()
                         .hover(|s| s.bg(p.bg_hover))
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _window, cx| {
                             this.invoke_plugin_action(&plugin_id, &action_id, &session, cx);
                         }))
-                        .child(icon(&icon_name, 15.0, p.text_primary))
+                        .child(ui_icon_inline(&icon_name, &p, p.text_primary))
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(gpui::rems(0.0 / 13.0))
+                                .min_w(rp(0.0))
                                 .truncate()
-                                .text_size(p.text(13.0))
+                                .text_size(p.text_metric(MetricsKey::TextBody))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(label)),
                         ),
@@ -195,21 +197,14 @@ impl GuiApp {
                 );
                 rows.push(row.into_any_element());
             }
-            let popup = div()
+            let popup = elevated_panel(&p)
                 .id("status-plugin-popup")
                 .absolute()
-                .bottom(gpui::rems(28.0 / 13.0))
-                .right(gpui::rems(0.0 / 13.0))
-                .w(px(MENU_WIDTH))
-                .p(gpui::rems(4.0 / 13.0))
-                .flex()
-                .flex_col()
-                .gap(gpui::rems(1.0 / 13.0))
-                .rounded(gpui::rems(RADIUS_LG / 13.0))
-                .bg(p.bg_elevated)
-                .border_1()
-                .border_color(p.border_default)
-                .shadow_md()
+                .bottom(rp(layout::STATUS_BAR_HEIGHT as f32 + p.metric(MetricsKey::SpaceXxs)))
+                .right(rp(0.0))
+                .w(px(menu_w))
+                .p(p.metric_rem(MetricsKey::DropdownPadding))
+                .gap(p.metric_rem(MetricsKey::SpaceXxs))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(rows);
             container = container.child(popup);

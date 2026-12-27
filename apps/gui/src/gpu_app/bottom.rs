@@ -11,14 +11,15 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
 };
+use dotterm_theme::MetricsKey;
 use dotterm_ui_kit::layout;
 
-use super::icons::icon;
+use super::icons::{ui_icon_inline, IconTier};
 use super::settings_widgets::{
-    elevated_panel, icon_button, input_box_styled, primary_button, secondary_button,
-    textarea_box, IconButtonOptions, InputBoxStyle,
+    elevated_panel, field_label, icon_button, input_box_styled, primary_button, secondary_button,
+    textarea_box, Dialog, DialogWidth, IconButtonOptions, InputBoxStyle,
 };
-use super::util::{mono_font, rp, status_dot, tip, DragGhost, RADIUS_LG, RADIUS_MD};
+use super::util::{mono_font, rp, status_dot, tip, DragGhost};
 use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
@@ -84,16 +85,16 @@ impl GuiApp {
                 .aria_label(label.clone())
                 .flex()
                 .items_center()
-                .h(gpui::rems(26.0 / 13.0))
-                .px(gpui::rems(10.0 / 13.0))
+                .h(p.metric_rem(MetricsKey::ChipHeight))
+                .px(p.metric_rem(MetricsKey::ChipPaddingX))
                 .flex_shrink_0()
-                .rounded(gpui::rems(RADIUS_MD / 13.0))
-                .border_1()
+                .rounded(p.metric_rem(MetricsKey::RadiusMd))
+                .border(p.metric_rem(MetricsKey::BorderWidth))
                 .border_color(if applied { p.accent } else { p.border_default })
                 .bg(if applied { p.bg_active } else { p.bg_elevated })
                 .cursor_pointer()
                 .font_family(mono_font())
-                .text_size(p.text(13.0))
+                .text_size(p.text_metric(MetricsKey::ChipFontSize))
                 .text_color(if applied { p.accent } else { p.text_primary })
                 .hover(|s| s.bg(p.bg_hover).border_color(p.border_strong).text_color(p.text_primary))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -128,68 +129,62 @@ impl GuiApp {
         let args_hint = draft_args_hint(&draft, &params);
 
         let quick_add_anchor = self.quick_add_anchor.clone();
+        let add_size = p.metric(MetricsKey::IconButtonSize);
         let add_button = div()
             .flex_shrink_0()
-            .child(tip(
-                div()
-                    .id("quick-add")
-                    .role(Role::Button)
-                    .aria_label(t("bottom.add_quick"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(rp(30.))
-                    .h(rp(30.))
-                    .flex_shrink_0()
-                    .rounded(rp(RADIUS_MD))
-                    .border_1()
-                    .border_color(p.border_default)
-                    .bg(p.bg_elevated)
-                    .cursor_pointer()
-                    .text_color(p.text_primary)
-                    .hover(|s| s.bg(p.bg_hover).border_color(p.border_strong).text_color(p.text_primary))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        if this.quick_dialog.is_some() {
-                            this.close_quick_dialog(window, cx);
-                        } else {
-                            this.open_quick_add_dialog(window, cx);
-                        }
-                    }))
-                    .child(icon("plus", 18.0, p.text_secondary)),
-                &t("bottom.add_quick"),
-                &p,
-            ))
             .on_children_prepainted(move |bounds, _window, _cx| {
                 if let Some(bounds) = bounds.first() {
                     *quick_add_anchor.borrow_mut() = Some(*bounds);
                 }
-            });
+            })
+            .child(icon_button(
+                &p,
+                "quick-add",
+                "plus",
+                IconButtonOptions {
+                    width: add_size,
+                    height: add_size,
+                    tooltip: Some(t("bottom.add_quick")),
+                    aria_label: Some(t("bottom.add_quick")),
+                    outlined: true,
+                    ..Default::default()
+                }
+                .tier(IconTier::Nav),
+                cx,
+                |this, window, cx| {
+                    if this.quick_dialog.is_some() {
+                        this.close_quick_dialog(window, cx);
+                    } else {
+                        this.open_quick_add_dialog(window, cx);
+                    }
+                },
+            ));
 
         let quick_row = div()
-            .h(gpui::rems(layout::QUICK_COMMANDS_ROW_HEIGHT as f32 / 13.0))
+            .h(rp(layout::QUICK_COMMANDS_ROW_HEIGHT as f32))
             .flex()
             .items_center()
-            .gap(gpui::rems(4.0 / 13.0))
-            .px(gpui::rems(12.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .flex_shrink_0()
-            .border_b_1()
+            .border_b(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(gpui::rems(2.0 / 13.0))
+                    .gap(p.metric_rem(MetricsKey::SpaceXxs))
                     .flex_1()
-                    .min_w(gpui::rems(0.0 / 13.0))
+                    .min_w(rp(0.0))
                     .overflow_hidden()
                     .children(chip_elements),
             )
             .children(args_hint.map(|hint| {
                 div()
                     .flex_shrink_0()
-                    .px(gpui::rems(6.0 / 13.0))
-                    .py(gpui::rems(2.0 / 13.0))
-                    .text_size(p.text(13.0))
+                    .px(p.metric_rem(MetricsKey::BadgePaddingX))
+                    .py(p.metric_rem(MetricsKey::SpaceXxs))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .font_family(mono_font())
                     .text_color(p.warning)
                     .child(SharedString::from(hint))
@@ -201,11 +196,10 @@ impl GuiApp {
         let input_row = div()
             .flex()
             .flex_1()
-            .min_h(gpui::rems(0.0 / 13.0))
+            .min_h(rp(0.0))
             .items_start()
-            .px(gpui::rems(14.0 / 13.0))
-            .pt(gpui::rems(8.0 / 13.0))
-            .pb(gpui::rems(8.0 / 13.0))
+            .px(p.metric_rem(MetricsKey::InputPaddingX))
+            .py(p.metric_rem(MetricsKey::InputPaddingY))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
@@ -217,10 +211,10 @@ impl GuiApp {
             .child(
                 div()
                     .flex_1()
-                    .min_w(gpui::rems(0.0 / 13.0))
+                    .min_w(rp(0.0))
                     .h_full()
                     .overflow_hidden()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextBody))
                     .text_color(p.text_primary)
                     .children(command_input.map(|input| super::util::textarea_widget(&input))),
             );
@@ -238,9 +232,9 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .h(gpui::rems(bottom_height / 13.0))
+                    .h(rp(bottom_height))
                     .bg(p.bg_surface)
-                    .border_t_1()
+                    .border_t(p.metric_rem(MetricsKey::BorderWidth))
                     .border_color(p.border_subtle)
                     .overflow_hidden()
                     // Top resize handle (drag 96–320 px, double click resets to default).
@@ -250,7 +244,7 @@ impl GuiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .h(gpui::rems(5.0 / 13.0))
+                            .h(p.metric_rem(MetricsKey::SpaceXs))
                             .w_full()
                             .cursor_row_resize()
                             .hover(|s| s.bg(p.accent))
@@ -270,8 +264,8 @@ impl GuiApp {
                             }))
                             .child(
                                 div()
-                                    .w(gpui::rems(36.0 / 13.0))
-                                    .h(gpui::rems(1.5 / 13.0))
+                                    .w(p.metric_rem(MetricsKey::IconButtonSize))
+                                    .h(p.metric_rem(MetricsKey::SpaceXxs))
                                     .rounded_full()
                                     .bg(p.border_subtle),
                             ),
@@ -286,10 +280,6 @@ impl GuiApp {
         let dialog = self.quick_dialog.clone()?;
         let p = self.palette();
         let (vw, vh) = self.viewport;
-        let factor = self.ui_scale_factor();
-        let width = (580.0 * factor).min((vw - 32.0).max(320.0));
-        let left = ((vw - width) / 2.0).max(8.0);
-        let top = ((vh - 410.0 * factor) / 2.0).max(self.top_bar_height() + 24.0 * factor);
         let title = if dialog.edit_id.is_some() {
             t("bottom.dialog_edit_title")
         } else {
@@ -302,135 +292,78 @@ impl GuiApp {
         let name_input = self.quick_name_input.clone();
         let command_input = self.quick_command_input.clone();
 
-        let trigger_anchor = self.quick_add_anchor.clone();
-        let close_left = move |this: &mut GuiApp,
-                               event: &gpui::MouseDownEvent,
-                               window: &mut Window,
-                               cx: &mut Context<GuiApp>| {
-            let on_trigger = trigger_anchor.borrow().as_ref().is_some_and(|bounds| {
-                let pos = event.position;
-                pos.x >= bounds.origin.x
-                    && pos.x <= bounds.origin.x + bounds.size.width
-                    && pos.y >= bounds.origin.y
-                    && pos.y <= bounds.origin.y + bounds.size.height
-            });
-            if !on_trigger {
-                this.close_quick_dialog(window, cx);
-            }
-        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(p.metric_rem(MetricsKey::SpaceXs))
+                    .child(field_label(t("settings.quick_commands.field.name"), &p))
+                    .child(input_box_styled(
+                        &p,
+                        name_input,
+                        InputBoxStyle {
+                            id: Some("quick-dialog-name".into()),
+                            ..Default::default()
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(p.metric_rem(MetricsKey::SpaceXs))
+                    .child(field_label(t("settings.quick_commands.field.command"), &p))
+                    .child(textarea_box(
+                        &p,
+                        command_input,
+                        InputBoxStyle {
+                            id: Some("quick-dialog-command".into()),
+                            ..Default::default()
+                        },
+                    )),
+            );
+        if let Some(message) = error {
+            body = body.child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.danger)
+                    .child(SharedString::from(message)),
+            );
+        }
         Some(
-            div()
-                .id("quick-dialog-backdrop")
-                .absolute()
-                .left(gpui::rems(0.0 / 13.0))
-                .top(gpui::rems(0.0 / 13.0))
-                .w(px(vw))
-                .h(px(vh))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(close_left))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                        this.close_quick_dialog(window, cx);
-                    }),
-                )
-                .child(
-                    elevated_panel(&p)
-                        .id("quick-dialog")
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(width))
-                        .gap(rp(10.))
-                        .p(rp(20.))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .text_size(p.text(16.0))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(title)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(rp(5.))
-                                .child(
-                                    div()
-                                        .text_size(p.text(13.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(p.text_secondary)
-                                        .child(SharedString::from(t(
-                                            "settings.quick_commands.field.name",
-                                        ))),
-                                )
-                                .child(input_box_styled(
-                                    &p,
-                                    name_input,
-                                    InputBoxStyle {
-                                        id: Some("quick-dialog-name".into()),
-                                        height: 42.0,
-                                        ..Default::default()
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(rp(5.))
-                                .child(
-                                    div()
-                                        .text_size(p.text(13.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(p.text_secondary)
-                                        .child(SharedString::from(t(
-                                            "settings.quick_commands.field.command",
-                                        ))),
-                                )
-                                .child(textarea_box(
-                                    &p,
-                                    command_input,
-                                    InputBoxStyle {
-                                        id: Some("quick-dialog-command".into()),
-                                        height: 172.0,
-                                        ..Default::default()
-                                    },
-                                )),
-                        )
-                        .children(error.map(|message| {
-                            div()
-                                .text_size(p.text(13.0))
-                                .text_color(p.danger)
-                                .child(SharedString::from(message))
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(gpui::rems(8.0 / 13.0))
-                                .child(secondary_button(
-                                    &p,
-                                    "quick-dialog-cancel",
-                                    t("bottom.cancel"),
-                                    None,
-                                    cx,
-                                    |this, window, cx| this.close_quick_dialog(window, cx),
-                                ))
-                                .child(primary_button(
-                                    &p,
-                                    "quick-dialog-save",
-                                    t("bottom.save"),
-                                    None,
-                                    can_save,
-                                    cx,
-                                    |this, window, cx| this.submit_quick_dialog(window, cx),
-                                )),
-                        ),
-                )
-                .into_any_element(),
+            Dialog::new("quick-dialog")
+                .title(title)
+                .width(DialogWidth::Medium)
+                .body(body)
+                .footer_items([
+                    secondary_button(
+                        &p,
+                        "quick-dialog-cancel",
+                        t("bottom.cancel"),
+                        None,
+                        cx,
+                        |this, window, cx| this.close_quick_dialog(window, cx),
+                    ),
+                    primary_button(
+                        &p,
+                        "quick-dialog-save",
+                        t("bottom.save"),
+                        None,
+                        can_save,
+                        cx,
+                        |this, window, cx| this.submit_quick_dialog(window, cx),
+                    ),
+                ])
+                .on_close(|this, window, cx| this.close_quick_dialog(window, cx))
+                .render(&p, vw, vh, cx),
         )
     }
 
@@ -441,8 +374,12 @@ impl GuiApp {
         let p = self.palette();
         let (vw, vh) = self.viewport;
         let bottom_h = self.bottom_chrome_height();
-        let left = (vw - 196.0).max(8.0);
-        let top = (vh - bottom_h - 54.0).max(8.0);
+        let menu_w = p.metric(MetricsKey::NavWidth);
+        let menu_h = p.metric(MetricsKey::DropdownRowHeight)
+            + p.metric(MetricsKey::DropdownPadding) * 2.0;
+        let margin = p.metric(MetricsKey::SpaceSm);
+        let left = (vw - menu_w - margin).max(margin);
+        let top = (vh - bottom_h - menu_h - margin).max(margin);
         let draft_empty = self
             .command_input
             .as_ref()
@@ -452,8 +389,8 @@ impl GuiApp {
             div()
                 .id("bottom-menu-backdrop")
                 .absolute()
-                .left(gpui::rems(0.0 / 13.0))
-                .top(gpui::rems(0.0 / 13.0))
+                .left(rp(0.0))
+                .top(rp(0.0))
                 .w(px(vw))
                 .h(px(vh))
                 .occlude()
@@ -475,21 +412,23 @@ impl GuiApp {
                 )
                 .child(
                     elevated_panel(&p)
+                        .id("bottom-menu")
                         .absolute()
                         .left(px(left))
                         .top(px(top))
-                        .w(gpui::rems(184.0 / 13.0))
-                        .p(gpui::rems(5.0 / 13.0))
+                        .w(px(menu_w))
+                        .p(p.metric_rem(MetricsKey::DropdownPadding))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
                                 .id("bottom-menu-save-quick")
                                 .flex()
                                 .items_center()
-                                .px(gpui::rems(10.0 / 13.0))
-                                .py(gpui::rems(7.0 / 13.0))
-                                .rounded(gpui::rems(RADIUS_MD / 13.0))
-                                .text_size(p.text(13.0))
+                                .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
+                                .py(p.metric_rem(MetricsKey::DropdownRowPaddingY))
+                                .min_h(p.metric_rem(MetricsKey::DropdownRowHeight))
+                                .rounded(p.metric_rem(MetricsKey::RadiusSm))
+                                .text_size(p.text_metric(MetricsKey::TextBody))
                                 .text_color(if draft_empty { p.text_muted } else { p.text_primary })
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.bg_hover))
@@ -515,35 +454,32 @@ impl GuiApp {
         };
         let text = notice.text.clone();
         // Sits just above the tmux-style status bar in the bottom-right corner.
-        let bottom_offset = self.bottom_chrome_height() + 10.0;
+        let bottom_offset = self.bottom_chrome_height() + p.metric(MetricsKey::SpaceSm);
         let lead = match icon_name {
-            Some(name) => icon(name, 15.0, color).into_any_element(),
-            None => status_dot(color, 7.0).into_any_element(),
+            Some(name) => ui_icon_inline(name, &p, color).into_any_element(),
+            None => status_dot(color, p.metric(MetricsKey::TabDot)).into_any_element(),
         };
-        let toast = div()
+        let close_hit = p.metric(MetricsKey::IconButtonSizeSmall);
+        let toast = elevated_panel(&p)
             .id("notice-toast")
-            .absolute()
-            .right(gpui::rems(12.0 / 13.0))
-            .bottom(px(bottom_offset))
-            .h(gpui::rems(34.0 / 13.0))
-            .max_w(gpui::rems(340.0 / 13.0))
-            .flex()
+            .flex_row()
             .items_center()
-            .gap(gpui::rems(8.0 / 13.0))
-            .pl(gpui::rems(11.0 / 13.0))
-            .pr(gpui::rems(7.0 / 13.0))
-            .rounded(gpui::rems(RADIUS_LG / 13.0))
-            .bg(p.bg_elevated)
-            .border_1()
-            .border_color(p.border_default)
+            .absolute()
+            .right(p.metric_rem(MetricsKey::ListRowPaddingX))
+            .bottom(px(bottom_offset))
+            .h(p.metric_rem(MetricsKey::ControlHeight))
+            .max_w(p.metric_rem(MetricsKey::ControlWidth))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
+            .pl(p.metric_rem(MetricsKey::SpaceSm))
+            .pr(p.metric_rem(MetricsKey::SpaceXs))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(lead)
             .child(
                 div()
-                    .min_w(gpui::rems(0.0 / 13.0))
-                    .max_w(gpui::rems(268.0 / 13.0))
+                    .flex_1()
+                    .min_w(rp(0.0))
                     .truncate()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(p.text_primary)
                     .child(SharedString::from(text.clone())),
             )
@@ -552,9 +488,8 @@ impl GuiApp {
                 "notice-close",
                 "close",
                 IconButtonOptions {
-                    width: 24.0,
-                    height: 24.0,
-                    icon_size: 15.0,
+                    width: close_hit,
+                    height: close_hit,
                     ..Default::default()
                 },
                 cx,

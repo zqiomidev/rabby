@@ -9,9 +9,11 @@ use gpui::{
     Window,
 };
 use dotterm_protocol::SessionState;
+use dotterm_theme::MetricsKey;
 
-use super::icons::icon;
-use super::util::{tip, Palette, RADIUS_LG, RADIUS_MD};
+use super::icons::ui_icon_inline;
+use super::settings_widgets::elevated_panel;
+use super::util::{rp, tip, Palette};
 use super::GuiApp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,18 +40,18 @@ fn action_row(
         .aria_label(label)
         .flex()
         .items_center()
-        .gap(gpui::rems(8.0 / 13.0))
-        .h(gpui::rems(32.0 / 13.0))
-        .px(gpui::rems(10.0 / 13.0))
-        .rounded(gpui::rems(RADIUS_MD / 13.0))
-        .text_size(p.text(13.0))
+        .gap(p.metric_rem(MetricsKey::SpaceSm))
+        .h(p.metric_rem(MetricsKey::DropdownRowHeight))
+        .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
+        .rounded(p.metric_rem(MetricsKey::RadiusSm))
+        .text_size(p.text_metric(MetricsKey::TextBody))
         .text_color(p.text_primary)
         .cursor_pointer()
         .hover(|s| s.bg(p.bg_hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.on_term_menu_action(action, window, cx);
         }))
-        .child(icon(icon_name, 16.0, p.text_secondary))
+        .child(ui_icon_inline(icon_name, p, p.text_secondary))
         .child(SharedString::from(label));
     tip(row, label, p).into_any_element()
 }
@@ -78,7 +80,12 @@ impl GuiApp {
             actions.push(TermMenuAction::Reconnect);
         }
 
-        let menu_height = 10.0 + actions.len() as f32 * 33.0;
+        let menu_w = p.metric(MetricsKey::NavWidth);
+        let row_h = p.metric(MetricsKey::DropdownRowHeight);
+        let gap_px = p.metric(MetricsKey::SpaceXxs);
+        let menu_height = p.metric(MetricsKey::DropdownPadding) * 2.0
+            + actions.len() as f32 * row_h
+            + actions.len().saturating_sub(1) as f32 * gap_px;
         let mut rows: Vec<AnyElement> = Vec::with_capacity(actions.len());
         for action in actions {
             let (id, icon_name, label) = match action {
@@ -94,15 +101,15 @@ impl GuiApp {
 
         let vw = self.viewport.0;
         let vh = self.viewport.1;
-        let height = menu_height;
-        let left = anchor.x.min(vw - 190.0).max(4.0);
-        let top = anchor.y.min(vh - height - 4.0).max(4.0);
+        let margin = p.metric(MetricsKey::SpaceXs);
+        let left = anchor.x.min(vw - menu_w - margin).max(margin);
+        let top = anchor.y.min(vh - menu_height - margin).max(margin);
         Some(
             div()
                 .id("term-menu-backdrop")
                 .absolute()
-                .left(gpui::rems(0.0 / 13.0))
-                .top(gpui::rems(0.0 / 13.0))
+                .left(rp(0.0))
+                .top(rp(0.0))
                 .w(px(vw))
                 .h(px(vh))
                 .occlude()
@@ -121,21 +128,14 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    div()
+                    elevated_panel(&p)
                         .id("term-menu")
                         .absolute()
                         .left(px(left))
                         .top(px(top))
-                        .w(gpui::rems(176.0 / 13.0))
-                        .p(gpui::rems(5.0 / 13.0))
-                        .flex()
-                        .flex_col()
-                        .gap(gpui::rems(1.0 / 13.0))
-                        .rounded(gpui::rems(RADIUS_LG / 13.0))
-                        .bg(p.bg_elevated)
-                        .border_1()
-                        .border_color(p.border_default)
-                        .shadow_md()
+                        .w(px(menu_w))
+                        .p(p.metric_rem(MetricsKey::DropdownPadding))
+                        .gap(p.metric_rem(MetricsKey::SpaceXxs))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .children(rows),
                 )

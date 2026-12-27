@@ -10,7 +10,8 @@
 //! contribute pure-data status-bar segments.
 //!
 //! All chrome text uses the monospace UI family so the bar reads like a
-//! classic terminal statusline rather than a toolbar card.
+//! classic terminal statusline rather than a toolbar card. Colors come from
+//! [`Palette`] tokens and every visible size from `metrics:` tokens.
 
 use gpui::{
     div, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
@@ -19,16 +20,13 @@ use gpui::{
 use dotterm_protocol::{
     PluginStatusBarItem, SessionState, SessionStats, STATUS_BAR_SLOT_RIGHT,
 };
+use dotterm_theme::MetricsKey;
 use dotterm_ui_kit::layout;
 
-use super::icons::icon;
-use super::util::{mono_font, status_dot, tip, Palette};
+use super::icons::ui_icon_inline;
+use super::util::{mono_font, rp, status_dot, tip, Palette};
 use super::GuiApp;
 use crate::i18n::t;
-
-const RECONNECT_SEG_WIDTH: f32 = 64.0;
-const RECORDING_SEG_WIDTH: f32 = 64.0;
-const COMMAND_BAR_SEG_WIDTH: f32 = 72.0;
 
 /// Sampled per-session counters plus derived byte rates (GUI-only view state).
 #[derive(Debug, Default)]
@@ -142,24 +140,24 @@ impl GuiApp {
                 .id("status-identity")
                 .flex()
                 .items_center()
-                .gap(gpui::rems(7.0 / 13.0))
+                .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .h_full()
-                .px(gpui::rems(10.0 / 13.0))
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
                 .flex_shrink_0()
                 .bg(block_bg)
-                .child(status_dot(state_color, 6.0))
+                .child(status_dot(state_color, p.metric(MetricsKey::TabDot)))
                 .child(
                     div()
-                        .max_w(gpui::rems(170.0 / 13.0))
+                        .max_w(p.metric_rem(MetricsKey::ControlWidthNumeric))
                         .overflow_hidden()
-                        .text_size(p.text(13.0))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(name.clone())),
                 )
                 .child(
                     div()
-                        .text_size(p.text(13.0))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
                         .text_color(state_color)
                         .child(SharedString::from(label)),
                 ),
@@ -173,12 +171,12 @@ impl GuiApp {
                 .flex()
                 .items_center()
                 .h_full()
-                .px(gpui::rems(10.0 / 13.0))
-                .border_r_1()
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                .border_r(p.metric_rem(MetricsKey::BorderWidth))
                 .border_color(p.border_subtle)
-                .min_w(gpui::rems(0.0 / 13.0))
+                .min_w(rp(0.0))
                 .overflow_hidden()
-                .text_size(p.text(13.0))
+                .text_size(p.text_metric(MetricsKey::TextDesc))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(target.clone())),
             format!("连接目标：{target}（{profile_id}）"),
@@ -195,11 +193,11 @@ impl GuiApp {
                 .id("status-stats")
                 .flex()
                 .items_center()
-                .gap(gpui::rems(12.0 / 13.0))
+                .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .h_full()
-                .px(gpui::rems(10.0 / 13.0))
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
                 .flex_shrink_0()
-                .text_size(p.text(13.0))
+                .text_size(p.text_metric(MetricsKey::TextDesc))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stats_line)),
             format!(
@@ -258,21 +256,21 @@ impl GuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(gpui::rems(4.0 / 13.0))
-                .w(gpui::rems(RECONNECT_SEG_WIDTH / 13.0))
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
                 .h_full()
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
                 .flex_shrink_0()
-                .border_l_1()
+                .border_l(p.metric_rem(MetricsKey::BorderWidth))
                 .border_color(p.border_subtle)
                 .cursor_pointer()
                 .hover(|s| s.bg(p.bg_hover))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.reconnect_session(&reconnect_id, cx);
                 }))
-                .child(icon("rotate", 15.0, reconnect_color))
+                .child(ui_icon_inline("rotate", &p, reconnect_color))
                 .child(
                     div()
-                        .text_size(p.text(13.0))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
                         .text_color(reconnect_color)
                         .child(SharedString::from("重连")),
                 ),
@@ -284,16 +282,16 @@ impl GuiApp {
             .id("session-status-bar")
             .flex()
             .items_stretch()
-            .h(gpui::rems(layout::STATUS_BAR_HEIGHT as f32 / 13.0))
+            .h(rp(layout::STATUS_BAR_HEIGHT as f32))
             .w_full()
             .flex_shrink_0()
             .bg(p.bg_surface)
-            .border_t_1()
+            .border_t(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .font_family(mono_font())
             .child(identity)
             .child(target_seg)
-            .child(div().flex_1().min_w(gpui::rems(4.0 / 13.0)))
+            .child(div().flex_1().min_w(p.metric_rem(MetricsKey::SpaceXs)))
             .child(stats_group)
             .children(plugin_more)
             .children(plugin_segments)
@@ -317,21 +315,21 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .gap(gpui::rems(4.0 / 13.0))
-            .w(gpui::rems(COMMAND_BAR_SEG_WIDTH / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
             .h_full()
+            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .flex_shrink_0()
-            .border_l_1()
+            .border_l(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.toggle_bottom_bar(window, cx);
             }))
-            .child(icon("panel-bottom", 15.0, color))
+            .child(ui_icon_inline("panel-bottom", p, color))
             .child(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(color)
                     .child(SharedString::from("命令栏")),
             );
@@ -362,21 +360,21 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .gap(gpui::rems(4.0 / 13.0))
-            .w(gpui::rems(RECORDING_SEG_WIDTH / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
             .h_full()
+            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .flex_shrink_0()
-            .border_l_1()
+            .border_l(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.toggle_session_logging(&rec_id, cx);
             }))
-            .child(icon(rec_icon, 15.0, rec_color))
+            .child(ui_icon_inline(rec_icon, p, rec_color))
             .child(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(rec_color)
                     .child(SharedString::from(rec_label)),
             );
@@ -403,6 +401,7 @@ impl GuiApp {
         let icon_name = item
             .icon
             .clone()
+            .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "puzzle".to_string());
         let plugin_id = plugin_id.to_string();
         let action_id = item.action.clone();
@@ -417,18 +416,18 @@ impl GuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .gap(gpui::rems(4.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
             .h_full()
-            .px(gpui::rems(10.0 / 13.0))
+            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .flex_shrink_0()
-            .border_l_1()
+            .border_l(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .cursor_pointer()
             .hover(|s| s.bg(p.bg_hover))
-            .child(icon(&icon_name, 15.0, p.text_secondary))
+            .child(ui_icon_inline(&icon_name, p, p.text_secondary))
             .child(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(p.text_secondary)
                     .child(SharedString::from(label.clone())),
             );
@@ -492,5 +491,56 @@ mod tests {
     fn shorten_keeps_short_text_and_ellipsizes_long_text() {
         assert_eq!(shorten("ubuntu", 10), "ubuntu");
         assert_eq!(shorten("0123456789", 5), "0123…");
+    }
+
+    /// Chrome modules migrated in Wave 2 consume only Palette tokens,
+    /// `metrics:` tokens and the shared icon tiers (no raw colors, raw sizes,
+    /// italics or legacy explicit-size icon helpers).
+    #[test]
+    fn chrome_sources_use_tokens_metrics_and_shared_icons() {
+        for (name, source) in [
+            ("topbar.rs", include_str!("topbar.rs")),
+            ("bottom.rs", include_str!("bottom.rs")),
+            ("status_bar.rs", include_str!("status_bar.rs")),
+            ("main_panel.rs", include_str!("main_panel.rs")),
+            ("term_menu.rs", include_str!("term_menu.rs")),
+            ("plugin_actions.rs", include_str!("plugin_actions.rs")),
+        ] {
+            let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+            assert!(
+                !prod.contains("use super::icons::icon;"),
+                "{name} still imports the legacy icon helper"
+            );
+            assert!(
+                !prod.contains("use super::icons::{icon,") && !prod.contains(", icon}"),
+                "{name} still imports the legacy icon helper"
+            );
+            assert!(!prod.contains(".italic()"), "{name} uses italic text");
+            assert!(!prod.contains("rgb("), "{name} uses a raw rgb color");
+            assert!(!prod.contains("rgba("), "{name} uses a raw rgba color");
+            assert!(!prod.contains("RADIUS_SM"), "{name} uses the legacy RADIUS_SM constant");
+            assert!(!prod.contains("RADIUS_MD"), "{name} uses the legacy RADIUS_MD constant");
+            assert!(!prod.contains("RADIUS_LG"), "{name} uses the legacy RADIUS_LG constant");
+            assert!(
+                !prod.contains(".border_1()")
+                    && !prod.contains(".border_t_1()")
+                    && !prod.contains(".border_l_1()")
+                    && !prod.contains(".border_r_1()")
+                    && !prod.contains(".border_b_1()"),
+                "{name} uses a raw 1px border"
+            );
+        }
+        let status = include_str!("status_bar.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(status.contains("ui_icon_inline("));
+        assert!(status.contains("p.metric_rem(MetricsKey::"));
+        let topbar = include_str!("topbar.rs");
+        assert!(topbar.contains("IconTier::Nav"));
+        assert!(topbar.contains("ui_icon_inline("));
+        let bottom = include_str!("bottom.rs");
+        assert!(bottom.contains("Dialog::new("));
+        assert!(bottom.contains("elevated_panel("));
     }
 }

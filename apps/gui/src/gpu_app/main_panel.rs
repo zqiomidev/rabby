@@ -8,14 +8,15 @@ use gpui::{
 };
 use std::rc::Rc;
 use dotterm_protocol::SessionState;
-use dotterm_theme::TokenKey;
+use dotterm_theme::{MetricsKey, TokenKey};
 
+use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings::SettingsPage;
 use super::settings_widgets::{
     button, icon_button, input_box_styled, ButtonOptions, ButtonVariant, IconButtonOptions,
     InputBoxStyle,
 };
-use super::util::{to_gpui_alpha, Palette, RADIUS_LG, RADIUS_MD};
+use super::util::{rp, to_gpui_alpha, Palette};
 use super::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
 use crate::terminal_element::TerminalElement;
@@ -157,8 +158,8 @@ impl GuiApp {
         let mut container = div()
             .relative()
             .flex_1()
-            .min_w(gpui::rems(0.0 / 13.0))
-            .min_h(gpui::rems(0.0 / 13.0))
+            .min_w(rp(0.0))
+            .min_h(rp(0.0))
             .flex()
             .flex_col()
             .bg(terminal_bg)
@@ -178,8 +179,8 @@ impl GuiApp {
         let pad_y = (self.term_geometry.origin_y - self.top_bar_height()).max(0.0);
         let content = div()
             .flex_1()
-            .min_h(gpui::rems(0.0 / 13.0))
-            .min_w(gpui::rems(0.0 / 13.0))
+            .min_h(rp(0.0))
+            .min_w(rp(0.0))
             .flex()
             .pt(px(pad_y))
             .pb(px(pad_y))
@@ -195,36 +196,36 @@ impl GuiApp {
             let total = self.term_search.matches.len();
             let query_empty = self.term_search.query.is_empty();
             let search_input = self.term_search_entity.clone();
+            let search_width = p.metric(MetricsKey::ControlWidthNumeric);
             overlays.push(
                 div()
                     .absolute()
-                    .top(gpui::rems(8.0 / 13.0))
-                    .right(gpui::rems(16.0 / 13.0))
+                    .top(p.metric_rem(MetricsKey::SpaceSm))
+                    .right(p.metric_rem(MetricsKey::SpaceMd))
                     .flex()
                     .items_center()
-                    .gap(gpui::rems(6.0 / 13.0))
-                    .px(gpui::rems(8.0 / 13.0))
-                    .py(gpui::rems(5.0 / 13.0))
-                    .rounded(gpui::rems(RADIUS_LG / 13.0))
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .px(p.metric_rem(MetricsKey::SpaceSm))
+                    .py(p.metric_rem(MetricsKey::SpaceXs))
+                    .rounded(p.metric_rem(MetricsKey::RadiusLg))
                     .bg(p.bg_elevated)
-                    .border_1()
+                    .border(p.metric_rem(MetricsKey::BorderWidth))
                     .border_color(p.border_strong)
                     .shadow_md()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(super::icons::icon("search", 16.0, p.text_muted))
+                    .child(ui_icon_inline("search", &p, p.text_muted))
                     .child(input_box_styled(
                         &p,
                         search_input,
                         InputBoxStyle {
-                            width: Some(180.0),
-                            height: 26.0,
+                            width: Some(search_width),
                             framed: false,
                             ..Default::default()
                         },
                     ))
                     .child(
                         div()
-                            .text_size(p.text(13.0))
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
                             .text_color(if total == 0 && !query_empty { p.danger } else { p.text_muted })
                             .child(SharedString::from(matches_label)),
                     )
@@ -233,9 +234,6 @@ impl GuiApp {
                         "term-search-prev",
                         "chevron-up",
                         IconButtonOptions {
-                            width: 24.0,
-                            height: 24.0,
-                            icon_size: 15.0,
                             outlined: true,
                             ..Default::default()
                         },
@@ -247,9 +245,6 @@ impl GuiApp {
                         "term-search-next",
                         "chevron-down",
                         IconButtonOptions {
-                            width: 24.0,
-                            height: 24.0,
-                            icon_size: 15.0,
                             outlined: true,
                             ..Default::default()
                         },
@@ -260,12 +255,7 @@ impl GuiApp {
                         &p,
                         "term-search-close",
                         "close",
-                        IconButtonOptions {
-                            width: 24.0,
-                            height: 24.0,
-                            icon_size: 15.0,
-                            ..Default::default()
-                        },
+                        IconButtonOptions::default(),
                         cx,
                         |this, window, cx| this.close_terminal_search(window, cx),
                     ))
@@ -279,23 +269,23 @@ impl GuiApp {
             overlays.push(
                 div()
                     .absolute()
-                    .bottom(gpui::rems(10.0 / 13.0))
-                    .right(gpui::rems(18.0 / 13.0))
+                    .bottom(p.metric_rem(MetricsKey::SpaceSm))
+                    .right(p.metric_rem(MetricsKey::SpaceMd))
                     .flex()
                     .items_center()
-                    .gap(gpui::rems(8.0 / 13.0))
-                    .px(gpui::rems(10.0 / 13.0))
-                    .py(gpui::rems(5.0 / 13.0))
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                    .py(p.metric_rem(MetricsKey::SpaceXs))
                     .rounded_full()
                     .bg(p.bg_elevated)
-                    .border_1()
+                    .border(p.metric_rem(MetricsKey::BorderWidth))
                     .border_color(p.accent)
                     .shadow_md()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .id("scrollback-indicator")
-                            .text_size(p.text(13.0))
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
                             .text_color(p.accent)
                             .child(SharedString::from(t_args(
                                 "main.rolled_back",
@@ -305,12 +295,12 @@ impl GuiApp {
                     .child(
                         div()
                             .id("scroll-to-bottom")
-                            .px(gpui::rems(7.0 / 13.0))
-                            .py(gpui::rems(2.0 / 13.0))
-                            .rounded(gpui::rems(RADIUS_MD / 13.0))
+                            .px(p.metric_rem(MetricsKey::SpaceSm))
+                            .py(p.metric_rem(MetricsKey::SpaceXxs))
+                            .rounded(p.metric_rem(MetricsKey::RadiusMd))
                             .bg(p.accent)
                             .text_color(p.text_inverse)
-                            .text_size(p.text(13.0))
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -330,46 +320,19 @@ impl GuiApp {
         container.child(content).children(overlays).into_any_element()
     }
 
-    fn action_button(
-        &self,
-        p: &Palette,
-        id: &'static str,
-        label: &str,
-        tooltip: &str,
-        primary: bool,
-        cx: &mut Context<Self>,
-        handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        button(
-            p,
-            id,
-            label.to_string(),
-            ButtonOptions {
-                variant: if primary {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                },
-                tooltip: (!tooltip.is_empty()).then(|| tooltip.to_string()),
-                ..Default::default()
-            },
-            cx,
-            move |this, window, cx| handler(this, window, cx),
-        )
-    }
-
-    fn empty_icon(&self, name: &str, color: gpui::Rgba, tint: gpui::Rgba, size: f32) -> AnyElement {
+    fn empty_icon(&self, p: &Palette, name: &str, color: gpui::Rgba, tint: gpui::Rgba) -> AnyElement {
+        let box_size = p.metric(MetricsKey::IconButtonSizeLarge) + p.metric(MetricsKey::SpaceSm);
         div()
             .flex()
             .items_center()
             .justify_center()
-            .w(px(size))
-            .h(px(size))
-            .rounded(px(RADIUS_LG))
+            .w(rp(box_size))
+            .h(rp(box_size))
+            .rounded(p.metric_rem(MetricsKey::RadiusLg))
             .bg(tint)
-            .border_1()
+            .border(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(color)
-            .child(super::icons::icon(name, size * 0.48, color))
+            .child(ui_icon_nav(name, p, color))
             .into_any_element()
     }
 
@@ -382,19 +345,21 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(gpui::rems(10.0 / 13.0))
-                .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
+                .gap(p.metric_rem(MetricsKey::EmptyStateGap))
+                .child(self.empty_icon(&p, "alert", p.danger, p.danger_tint))
                 .child(
                     div()
-                        .text_size(p.text(18.0))
+                        .text_size(p.text_metric(MetricsKey::TextHeading))
+                        .line_height(p.text_metric(MetricsKey::LineHeightHeading))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t("main.cannot_open_profile"))),
                 )
                 .child(
                     div()
-                        .max_w(gpui::rems(520.0 / 13.0))
-                        .text_size(p.text(13.0))
+                        .max_w(p.metric_rem(MetricsKey::EmptyStateMaxWidth))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(format!("{profile_id}：{message}"))),
                 )
@@ -402,14 +367,31 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(8.0 / 13.0))
-                        .mt(gpui::rems(6.0 / 13.0))
-                        .child(self.action_button(&p, "failed-retry", &t("common.retry"), "", true, cx, move |this, _window, cx| {
-                            this.open_session_for_profile(&retry_id.clone(), cx);
-                        }))
-                        .child(self.action_button(&p, "failed-open-connections", &t("settings.open_connections"), "", false, cx, move |this, window, cx| {
-                            this.open_section(SettingsPage::Connections, window, cx);
-                        })),
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .mt(p.metric_rem(MetricsKey::SpaceSm))
+                        .child(button(
+                            &p,
+                            "failed-retry",
+                            t("common.retry"),
+                            ButtonOptions {
+                                variant: ButtonVariant::Primary,
+                                ..Default::default()
+                            },
+                            cx,
+                            move |this, _window, cx| {
+                                this.open_session_for_profile(&retry_id.clone(), cx);
+                            },
+                        ))
+                        .child(button(
+                            &p,
+                            "failed-open-connections",
+                            t("settings.open_connections"),
+                            ButtonOptions::default(),
+                            cx,
+                            move |this, window, cx| {
+                                this.open_section(SettingsPage::Connections, window, cx);
+                            },
+                        )),
                 );
             return center_card(p, card);
         }
@@ -421,11 +403,12 @@ impl GuiApp {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(gpui::rems(10.0 / 13.0))
-                        .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
+                        .gap(p.metric_rem(MetricsKey::EmptyStateGap))
+                        .child(self.empty_icon(&p, "terminal", p.accent, p.accent_tint))
                         .child(
                             div()
-                                .text_size(p.text(18.0))
+                                .text_size(p.text_metric(MetricsKey::TextHeading))
+                                .line_height(p.text_metric(MetricsKey::LineHeightHeading))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(t("main.no_profiles"))),
@@ -434,11 +417,21 @@ impl GuiApp {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(gpui::rems(8.0 / 13.0))
-                                .mt(gpui::rems(6.0 / 13.0))
-                                .child(self.action_button(&p, "first-folder", &t("main.open_folder"), "", true, cx, |this, _window, cx| {
-                                    this.open_profiles_folder(cx);
-                                })),
+                                .gap(p.metric_rem(MetricsKey::SpaceSm))
+                                .mt(p.metric_rem(MetricsKey::SpaceSm))
+                                .child(button(
+                                    &p,
+                                    "first-folder",
+                                    t("main.open_folder"),
+                                    ButtonOptions {
+                                        variant: ButtonVariant::Primary,
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                    |this, _window, cx| {
+                                        this.open_profiles_folder(cx);
+                                    },
+                                )),
                         );
                     return center_card(p, card);
                 }
@@ -447,11 +440,12 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(gpui::rems(10.0 / 13.0))
-                    .child(self.empty_icon("terminal", p.accent, p.accent_tint, 56.0))
+                    .gap(p.metric_rem(MetricsKey::EmptyStateGap))
+                    .child(self.empty_icon(&p, "terminal", p.accent, p.accent_tint))
                     .child(
                         div()
-                            .text_size(p.text(18.0))
+                            .text_size(p.text_metric(MetricsKey::TextHeading))
+                            .line_height(p.text_metric(MetricsKey::LineHeightHeading))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("main.no_open_sessions"))),
@@ -460,25 +454,30 @@ impl GuiApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(gpui::rems(8.0 / 13.0))
-                            .mt(gpui::rems(6.0 / 13.0))
-                            .child(self.action_button(
+                            .gap(p.metric_rem(MetricsKey::SpaceSm))
+                            .mt(p.metric_rem(MetricsKey::SpaceSm))
+                            .child(button(
                                 &p,
                                 "empty-picker",
-                                &t("main.open_connection"),
-                                &t("main.connect_or_new"),
-                                true,
+                                t("main.open_connection"),
+                                ButtonOptions {
+                                    variant: ButtonVariant::Primary,
+                                    tooltip: Some(t("main.connect_or_new")),
+                                    ..Default::default()
+                                },
                                 cx,
                                 |this, window, cx| {
                                     this.open_profile_picker(window, cx);
                                 },
                             ))
-                            .child(self.action_button(
+                            .child(button(
                                 &p,
                                 "empty-local",
-                                &t("main.new_terminal"),
-                                &t("main.new_local_terminal"),
-                                false,
+                                t("main.new_terminal"),
+                                ButtonOptions {
+                                    tooltip: Some(t("main.new_local_terminal")),
+                                    ..Default::default()
+                                },
                                 cx,
                                 |this, window, cx| {
                                     this.open_default_terminal(window, cx);
@@ -528,11 +527,12 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(gpui::rems(10.0 / 13.0))
-                .child(self.empty_icon("alert", p.danger, p.danger_tint, 44.0))
+                .gap(p.metric_rem(MetricsKey::EmptyStateGap))
+                .child(self.empty_icon(&p, "alert", p.danger, p.danger_tint))
                 .child(
                     div()
-                        .text_size(p.text(18.0))
+                        .text_size(p.text_metric(MetricsKey::TextHeading))
+                        .line_height(p.text_metric(MetricsKey::LineHeightHeading))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t_args(
@@ -542,9 +542,9 @@ impl GuiApp {
                 )
                 .child(
                     div()
-                        .max_w(gpui::rems(560.0 / 13.0))
-                        .text_size(p.text(13.0))
-                        .line_height(p.text(20.0))
+                        .max_w(p.metric_rem(MetricsKey::EmptyStateMaxWidth))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightBody))
                         .text_color(p.text_secondary)
                         .child(SharedString::from(
                             error.unwrap_or_else(|| t("common.failed")),
@@ -554,25 +554,26 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(8.0 / 13.0))
-                        .mt(gpui::rems(6.0 / 13.0))
-                        .child(self.action_button(
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .mt(p.metric_rem(MetricsKey::SpaceSm))
+                        .child(button(
                             &p,
                             "pending-retry",
-                            &t("common.retry"),
-                            "",
-                            true,
+                            t("common.retry"),
+                            ButtonOptions {
+                                variant: ButtonVariant::Primary,
+                                ..Default::default()
+                            },
                             cx,
                             move |this, _window, cx| {
                                 this.retry_pending_session(&retry_id, cx);
                             },
                         ))
-                        .child(self.action_button(
+                        .child(button(
                             &p,
                             "pending-open-connections",
-                            &t("main.pending_open_connections"),
-                            "",
-                            false,
+                            t("main.pending_open_connections"),
+                            ButtonOptions::default(),
                             cx,
                             move |this, window, cx| {
                                 this.open_section(SettingsPage::Connections, window, cx);
@@ -584,11 +585,12 @@ impl GuiApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(gpui::rems(10.0 / 13.0))
-                .child(self.empty_icon("terminal", p.accent, p.accent_tint, 44.0))
+                .gap(p.metric_rem(MetricsKey::EmptyStateGap))
+                .child(self.empty_icon(&p, "terminal", p.accent, p.accent_tint))
                 .child(
                     div()
-                        .text_size(p.text(18.0))
+                        .text_size(p.text_metric(MetricsKey::TextHeading))
+                        .line_height(p.text_metric(MetricsKey::LineHeightHeading))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(p.text_primary)
                         .child(SharedString::from(t_args(
@@ -604,14 +606,22 @@ impl GuiApp {
 fn center_card(p: Palette, card: gpui::Div) -> AnyElement {
     div()
         .flex_1()
-        .min_w(gpui::rems(0.0 / 13.0))
-        .min_h(gpui::rems(0.0 / 13.0))
+        .min_w(rp(0.0))
+        .min_h(rp(0.0))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .bg(p.bg_terminal)
-        .child(div().flex().flex_col().items_center().px(gpui::rems(28.0 / 13.0)).py(gpui::rems(24.0 / 13.0)).child(card))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(p.metric_rem(MetricsKey::SpaceXl))
+                .py(p.metric_rem(MetricsKey::SpaceLg))
+                .child(card),
+        )
         .into_any_element()
 }
 
@@ -646,8 +656,8 @@ impl Render for GuiApp {
         let p = self.palette();
         let ui_font = self.settings.ui_font.clone();
         // Layout/token rem base follows only `放大模式` (`app.ui_scale`); the
-        // UI font size (`app.font.ui_size`) scales text through `p.text(...)`
-        // and never changes widget/icon/spacing/bar geometry.
+        // UI font size (`app.font.ui_size`) scales text through the palette
+        // text metrics and never changes widget/icon/spacing/bar geometry.
         window.set_rem_size(px(13.0 * self.ui_scale_factor()));
 
         let top_bar = self.render_top_bar(cx);
@@ -691,8 +701,8 @@ impl Render for GuiApp {
         let right = div()
             .flex()
             .flex_1()
-            .min_h(gpui::rems(0.0 / 13.0))
-            .min_w(gpui::rems(0.0 / 13.0))
+            .min_h(rp(0.0))
+            .min_w(rp(0.0))
             .flex_col()
             .child(main)
             .children(bottom)
@@ -710,7 +720,7 @@ impl Render for GuiApp {
             .relative()
             .size_full()
             .bg(p.bg_canvas)
-            .text_size(p.text(13.0))
+            .text_size(p.text_metric(MetricsKey::TextBody))
             .text_color(p.text_primary);
         if !ui_font.is_empty() && ui_font != ".SystemUIFont" {
             root = root.font_family(ui_font);
