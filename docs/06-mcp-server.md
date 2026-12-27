@@ -56,7 +56,7 @@ dotterm mcp --profile dev-server --background
 # mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: "<64 位随机 base64 Token>" } } }
 ```
 
-- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页可生成 64 位随机 Token、下拉选择监听 IP 并一键复制安装提示词。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
+- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页默认自动生成 64 位随机 Token（输入框内可重新生成与显隐）、直接输入监听地址 IP:PORT（默认 127.0.0.1:8787）并一键复制安装提示词。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
 - `dotterm mcp --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`。
 - **后台/非聚焦模式**：`dotterm --background mcp --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
 - **Core 启动边界（强约束）**：只有 GUI 与普通 CLI 命令可以在发现 Core 未运行时自动拉起 Core；`dotterm mcp` 与嵌入式 HTTP 监听一律不得 spawn Core（内嵌监听本身随 Core 生命周期）。

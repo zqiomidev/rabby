@@ -13,7 +13,8 @@ use gpui_kit::TestSupportExt as _;
 
 use super::icons::icon;
 use super::config_panels::{
-    panel_binding_list, panel_group_dot, PanelBindingChild, PanelBindingGroup,
+    panel_binding_list, panel_binding_setting_row, panel_group_dot, PanelBindingChild,
+    PanelBindingGroup,
 };
 use super::settings::{
     cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
@@ -1110,7 +1111,7 @@ impl GuiApp {
             &self.settings_ui.mcp_issues,
             &self.settings_ui.diagnostics,
         );
-        let mut issue_tabs = [false; 5];
+        let mut issue_tabs = [false; 4];
         for field in inline_errors.keys() {
             let tab_id = crate::settings_config::mcp_tab_for_issue_field(field);
             if let Some(idx) = McpTab::ALL.iter().position(|tab| tab.id() == tab_id) {
@@ -1125,7 +1126,7 @@ impl GuiApp {
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.enabled"),
-                    Some(t("settings.mcp.enabled_desc")),
+                    None,
                     toggle_switch(
                         "settings-mcp-enabled",
                         p,
@@ -1142,7 +1143,7 @@ impl GuiApp {
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.transport.stdio"),
-                    Some(t("settings.mcp.transport.stdio_desc")),
+                    None,
                     toggle_switch(
                         "settings-mcp-stdio",
                         p,
@@ -1159,7 +1160,7 @@ impl GuiApp {
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.transport.http"),
-                    Some(t("settings.mcp.transport.http_desc")),
+                    None,
                     toggle_switch(
                         "settings-mcp-http",
                         p,
@@ -1176,7 +1177,7 @@ impl GuiApp {
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.auto_start"),
-                    Some(t("settings.mcp.auto_start_desc")),
+                    None,
                     toggle_switch(
                         "settings-mcp-auto-start",
                         p,
@@ -1193,57 +1194,16 @@ impl GuiApp {
                 // ---- 监听与认证 -------------------------------------------------
                 let bind_errors = mcp_errors_for(&inline_errors, "bind");
                 let bind_invalid = mcp_has_error(&bind_errors);
-                let bind_host = form
-                    .bind
-                    .trim()
-                    .trim_start_matches('[')
-                    .split(']')
-                    .next()
-                    .unwrap_or("127.0.0.1")
-                    .to_string();
-                let preset_matches = GuiApp::mcp_bind_ip_presets()
-                    .iter()
-                    .any(|(ip, _)| ip == &bind_host);
-                let bind_ip_label = if preset_matches {
-                    bind_host
-                } else {
-                    t("settings.mcp.ip.custom")
-                };
-                let bind_open = self
-                    .settings_ui
-                    .dropdown
-                    .is_some_and(|dd| dd.kind == SettingsDropdownKind::McpBindIp);
-                let bind_control = div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(gpui::rems(6.0 / 13.0))
-                    .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
-                    .child(
-                        div()
-                            .w(gpui::rems(132.0 / 13.0))
-                            .flex_shrink_0()
-                            .child(self.select_dropdown(
-                                p,
-                                "settings-mcp-bind-ip",
-                                bind_ip_label,
-                                SettingsDropdownKind::McpBindIp,
-                                bind_open,
-                                false,
-                                cx,
-                            )),
-                    )
-                    .child(input_box(
-                        p,
-                        self.settings_input(SettingsField::McpBind),
-                        MCP_CONTROL_WIDTH - 138.0,
-                        bind_invalid,
-                    ))
-                    .into_any_element();
+                let bind_control = input_box(
+                    p,
+                    self.settings_input(SettingsField::McpBind),
+                    MCP_CONTROL_WIDTH,
+                    bind_invalid,
+                );
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.bind"),
-                    Some(t("settings.mcp.bind_desc")),
+                    None,
                     bind_control,
                     bind_errors,
                 ));
@@ -1252,7 +1212,7 @@ impl GuiApp {
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.allow_non_loopback"),
-                    Some(t("settings.mcp.allow_non_loopback_desc")),
+                    None,
                     toggle_switch(
                         "settings-mcp-allow-non-loopback",
                         p,
@@ -1270,13 +1230,53 @@ impl GuiApp {
 
                 let token_errors = mcp_errors_for(&inline_errors, "token_secret");
                 let token_invalid = mcp_has_error(&token_errors);
-                let token_field_width = MCP_CONTROL_WIDTH - 130.0;
-                let token_field: AnyElement = if token_revealed {
-                    input_box(
+                let token_generate = icon_button(
+                    p,
+                    "settings-mcp-token-generate",
+                    "refresh",
+                    IconButtonOptions {
+                        width: 28.0,
+                        height: 28.0,
+                        icon_size: 14.0,
+                        tooltip: Some(t("settings.mcp.token.generate")),
+                        aria_label: Some(t("settings.mcp.token.generate")),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, window, cx| this.generate_mcp_token(window, cx),
+                );
+                let token_eye = icon_button(
+                    p,
+                    "settings-mcp-token-eye",
+                    if token_revealed { "eye-off" } else { "eye" },
+                    IconButtonOptions {
+                        width: 28.0,
+                        height: 28.0,
+                        icon_size: 15.0,
+                        tooltip: Some(t("settings.mcp.token.eye")),
+                        aria_label: Some(t("settings.mcp.token.eye")),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, _window, cx| this.toggle_mcp_token_reveal(cx),
+                );
+                let token_slot = div()
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(2.0 / 13.0))
+                    .flex_shrink_0()
+                    .child(token_generate)
+                    .child(token_eye);
+                let token_control: AnyElement = if token_revealed {
+                    input_box_styled(
                         p,
                         self.settings_input(SettingsField::McpTokenSecret),
-                        token_field_width,
-                        token_invalid,
+                        InputBoxStyle {
+                            width: Some(MCP_CONTROL_WIDTH),
+                            invalid: token_invalid,
+                            end_slot: Some(token_slot.into_any_element()),
+                            ..Default::default()
+                        },
                     )
                 } else {
                     let dots = form
@@ -1291,52 +1291,42 @@ impl GuiApp {
                     } else {
                         dots
                     };
-                    readonly_field(
-                        p,
-                        &masked,
-                        "",
-                        Some(token_field_width),
-                        super::settings_widgets::CONTROL_HEIGHT,
-                        token_invalid,
-                        false,
-                    )
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(gpui::rems(6.0 / 13.0))
+                        .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
+                        .h(gpui::rems(CONTROL_HEIGHT / 13.0))
+                        .pl(gpui::rems(10.0 / 13.0))
+                        .pr(gpui::rems(4.0 / 13.0))
+                        .rounded(gpui::rems(RADIUS_SM / 13.0))
+                        .bg(p.bg_surface)
+                        .border_1()
+                        .border_color(if token_invalid {
+                            p.danger
+                        } else {
+                            p.border_default
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(gpui::rems(0.0 / 13.0))
+                                .overflow_hidden()
+                                .font_family(mono_font())
+                                .text_size(p.text(13.0))
+                                .text_color(p.text_primary)
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(SharedString::from(masked)),
+                        )
+                        .child(token_slot)
+                        .into_any_element()
                 };
-                let token_eye = icon_button(
-                    p,
-                    "settings-mcp-token-eye",
-                    if token_revealed { "eye-off" } else { "eye" },
-                    IconButtonOptions {
-                        width: 30.0,
-                        height: super::settings_widgets::CONTROL_HEIGHT,
-                        icon_size: 15.0,
-                        aria_label: Some(t("settings.mcp.token.eye")),
-                        ..Default::default()
-                    },
-                    cx,
-                    |this, _window, cx| this.toggle_mcp_token_reveal(cx),
-                );
-                let token_generate = secondary_button(
-                    p,
-                    "settings-mcp-token-generate",
-                    t("settings.mcp.token.generate"),
-                    Some("refresh"),
-                    cx,
-                    |this, window, cx| this.generate_mcp_token(window, cx),
-                );
-                let token_control = div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(gpui::rems(6.0 / 13.0))
-                    .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
-                    .child(token_field)
-                    .child(token_eye)
-                    .child(token_generate)
-                    .into_any_element();
                 rows.push(mcp_form_row(
                     p,
                     t("settings.mcp.token_secret"),
-                    Some(t("settings.mcp.token_secret_desc")),
+                    None,
                     token_control,
                     token_errors,
                 ));
@@ -1355,39 +1345,35 @@ impl GuiApp {
                     ),
                     Vec::new(),
                 ));
-
-                // ---- 访问控制 ---------------------------------------------------
+            }
+            McpTab::Access => {
+                // 访问控制：网络访问限制 + 工具权限 + 限额
                 rows.push(mcp_section_row(p, t("settings.mcp.section.access")));
-                for (field, settings_field, title_key, desc_key) in [
+                for (field, settings_field, title_key) in [
                     (
                         "access.allow",
                         SettingsField::McpAccessAllow,
                         "settings.mcp.access.allow",
-                        "settings.mcp.access.allow_desc",
                     ),
                     (
                         "access.deny",
                         SettingsField::McpAccessDeny,
                         "settings.mcp.access.deny",
-                        "settings.mcp.access.deny_desc",
                     ),
                     (
                         "access.allowed_hosts",
                         SettingsField::McpAllowedHosts,
                         "settings.mcp.access.allowed_hosts",
-                        "settings.mcp.access.allowed_hosts_desc",
                     ),
                     (
                         "access.allowed_origins",
                         SettingsField::McpAllowedOrigins,
                         "settings.mcp.access.allowed_origins",
-                        "settings.mcp.access.allowed_origins_desc",
                     ),
                     (
                         "access.trusted_proxies",
                         SettingsField::McpTrustedProxies,
                         "settings.mcp.access.trusted_proxies",
-                        "settings.mcp.access.trusted_proxies_desc",
                     ),
                 ] {
                     let errors = mcp_errors_for(&inline_errors, field);
@@ -1395,7 +1381,7 @@ impl GuiApp {
                     rows.push(mcp_form_row(
                         p,
                         t(title_key),
-                        Some(t(desc_key)),
+                        None,
                         input_box(
                             p,
                             self.settings_input(settings_field),
@@ -1404,6 +1390,62 @@ impl GuiApp {
                         ),
                         errors,
                     ));
+                }
+
+                rows.push(mcp_section_row(p, t("settings.mcp.section.tools")));
+                for (idx, group) in crate::settings_config::MCP_TOOL_GROUPS
+                    .iter()
+                    .enumerate()
+                {
+                    let on = form.tool_groups.get(idx).copied().unwrap_or(true);
+                    let toggle = toggle_switch(
+                        SharedString::from(format!("settings-mcp-group-{}", group.id)),
+                        p,
+                        on,
+                        cx,
+                        move |this, cx| this.set_mcp_tool_group(idx, cx),
+                    );
+                    rows.push(mcp_form_row(p, t(group.label_key), None, toggle, Vec::new()));
+                }
+
+                rows.push(mcp_section_row(p, t("settings.mcp.section.limits")));
+                for (field, settings_field, title_key) in [
+                    (
+                        "limits.max_body_bytes",
+                        SettingsField::McpMaxBodyBytes,
+                        "settings.mcp.limits.max_body_bytes",
+                    ),
+                    (
+                        "limits.max_concurrent_requests",
+                        SettingsField::McpMaxConcurrent,
+                        "settings.mcp.limits.max_concurrent",
+                    ),
+                    (
+                        "limits.request_timeout_ms",
+                        SettingsField::McpRequestTimeout,
+                        "settings.mcp.limits.request_timeout",
+                    ),
+                    (
+                        "limits.rate_limit_per_minute",
+                        SettingsField::McpRateLimit,
+                        "settings.mcp.limits.rate_limit",
+                    ),
+                ] {
+                    let errors = mcp_errors_for(&inline_errors, field);
+                    let invalid = mcp_has_error(&errors);
+                    let input = input_box(
+                        p,
+                        self.settings_input(settings_field),
+                        MCP_NUMERIC_WIDTH,
+                        invalid,
+                    );
+                    let control = div()
+                        .flex()
+                        .justify_end()
+                        .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
+                        .child(input)
+                        .into_any_element();
+                    rows.push(mcp_form_row(p, t(title_key), None, control, errors));
                 }
             }
             McpTab::Sessions => {
@@ -1496,7 +1538,7 @@ impl GuiApp {
                     Some(t("settings.mcp.empty_sessions")),
                 ));
                 let allow_temp = form.allow_temporary_sessions;
-                rows.push(mcp_form_row(
+                rows.push(panel_binding_setting_row(
                     p,
                     t("settings.mcp.allow_temporary_sessions"),
                     Some(t("settings.mcp.allow_temporary_sessions_desc")),
@@ -1511,80 +1553,6 @@ impl GuiApp {
                     ),
                     mcp_errors_for(&inline_errors, "session_access.allow_temporary"),
                 ));
-
-            }
-            McpTab::Permissions => {
-                // 工具权限：4 组工具开关
-                for (idx, group) in crate::settings_config::MCP_TOOL_GROUPS
-                    .iter()
-                    .enumerate()
-                {
-                    let on = form.tool_groups.get(idx).copied().unwrap_or(true);
-                    let toggle = toggle_switch(
-                        SharedString::from(format!("settings-mcp-group-{}", group.id)),
-                        p,
-                        on,
-                        cx,
-                        move |this, cx| this.set_mcp_tool_group(idx, cx),
-                    );
-                    rows.push(mcp_form_row(
-                        p,
-                        t(group.label_key),
-                        Some(t(group.desc_key)),
-                        toggle,
-                        Vec::new(),
-                    ));
-                }
-            }
-            McpTab::Limits => {
-                for (field, settings_field, title_key, desc_key) in [
-                    (
-                        "limits.max_body_bytes",
-                        SettingsField::McpMaxBodyBytes,
-                        "settings.mcp.limits.max_body_bytes",
-                        "settings.mcp.limits.max_body_bytes_desc",
-                    ),
-                    (
-                        "limits.max_concurrent_requests",
-                        SettingsField::McpMaxConcurrent,
-                        "settings.mcp.limits.max_concurrent",
-                        "settings.mcp.limits.max_concurrent_desc",
-                    ),
-                    (
-                        "limits.request_timeout_ms",
-                        SettingsField::McpRequestTimeout,
-                        "settings.mcp.limits.request_timeout",
-                        "settings.mcp.limits.request_timeout_desc",
-                    ),
-                    (
-                        "limits.rate_limit_per_minute",
-                        SettingsField::McpRateLimit,
-                        "settings.mcp.limits.rate_limit",
-                        "settings.mcp.limits.rate_limit_desc",
-                    ),
-                ] {
-                    let errors = mcp_errors_for(&inline_errors, field);
-                    let invalid = mcp_has_error(&errors);
-                    let input = input_box(
-                        p,
-                        self.settings_input(settings_field),
-                        MCP_NUMERIC_WIDTH,
-                        invalid,
-                    );
-                    let control = div()
-                        .flex()
-                        .justify_end()
-                        .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
-                        .child(input)
-                        .into_any_element();
-                    rows.push(mcp_form_row(
-                        p,
-                        t(title_key),
-                        Some(t(desc_key)),
-                        control,
-                        errors,
-                    ));
-                }
             }
         }
 
@@ -1601,14 +1569,6 @@ impl GuiApp {
             self.settings_ui.save_status != SaveStatus::Saving,
             cx,
             |this, window, cx| this.save_mcp_form(window, cx),
-        );
-        let reset_button = secondary_button(
-            p,
-            "settings-mcp-reset",
-            t("settings.reset"),
-            Some("rotate"),
-            cx,
-            |this, _window, cx| this.reset_mcp_form(cx),
         );
 
         let mut diagnostic_rows: Vec<AnyElement> = Vec::new();
@@ -1686,7 +1646,6 @@ impl GuiApp {
                     .border_t_1()
                     .border_color(p.border_subtle)
                     .children(status)
-                    .child(reset_button)
                     .child(save_button),
             )
             .into_any_element()
@@ -2140,11 +2099,6 @@ impl GuiApp {
             .map(|bounds| f32::from(bounds.size.width))
             .unwrap_or(SELECT_CONTROL_WIDTH)
             .clamp(160.0, 520.0);
-        let width = if dd.kind == SettingsDropdownKind::McpBindIp {
-            width.max(230.0)
-        } else {
-            width
-        };
         let panel = self.select_dropdown_panel(&p, dd.kind, width, options, dd.highlighted, cx);
         let menu = match anchor {
             Some(target) => deferred(
@@ -2271,7 +2225,7 @@ fn mcp_inline_errors(
 fn mcp_tab_strip(
     p: &Palette,
     active: McpTab,
-    issue_tabs: [bool; 5],
+    issue_tabs: [bool; 4],
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
     let items = McpTab::ALL

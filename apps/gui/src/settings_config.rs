@@ -1266,20 +1266,22 @@ fn parse_bind_addr(raw: &str) -> Option<std::net::SocketAddr> {
 pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
     match field {
         "enabled" | "transports" | "auto_start" => "basic",
-        "bind" | "allow_non_loopback" | "token_secret"
-        | "access.allow"
+        "bind" | "allow_non_loopback" | "token_secret" => "connect",
+        "access.allow"
         | "access.deny"
         | "access.allowed_hosts"
         | "access.allowed_origins"
-        | "access.trusted_proxies" => "connect",
-        "limits.max_body_bytes"
+        | "access.trusted_proxies"
+        | "limits.max_body_bytes"
         | "limits.max_concurrent_requests"
         | "limits.request_timeout_ms"
-        | "limits.rate_limit_per_minute" => "limits",
+        | "limits.rate_limit_per_minute"
+        | "permissions.default"
+        | "permissions.tools_allow"
+        | "permissions.tools_deny"
+        | "permissions" => "access",
         "session_access" | "session_access.groups" | "session_access.profiles"
         | "session_access.allow_temporary" => "sessions",
-        "permissions.default" | "permissions.tools_allow" | "permissions.tools_deny"
-        | "permissions" => "permissions",
         _ => "basic",
     }
 }
@@ -3459,18 +3461,18 @@ logging:
             ("bind", "connect"),
             ("allow_non_loopback", "connect"),
             ("token_secret", "connect"),
-            ("access.allow", "connect"),
-            ("access.deny", "connect"),
-            ("access.allowed_hosts", "connect"),
-            ("access.allowed_origins", "connect"),
-            ("access.trusted_proxies", "connect"),
-            ("limits.max_body_bytes", "limits"),
-            ("limits.max_concurrent_requests", "limits"),
-            ("limits.request_timeout_ms", "limits"),
-            ("limits.rate_limit_per_minute", "limits"),
-            ("permissions.default", "permissions"),
-            ("permissions.tools_allow", "permissions"),
-            ("permissions.tools_deny", "permissions"),
+            ("access.allow", "access"),
+            ("access.deny", "access"),
+            ("access.allowed_hosts", "access"),
+            ("access.allowed_origins", "access"),
+            ("access.trusted_proxies", "access"),
+            ("limits.max_body_bytes", "access"),
+            ("limits.max_concurrent_requests", "access"),
+            ("limits.request_timeout_ms", "access"),
+            ("limits.rate_limit_per_minute", "access"),
+            ("permissions.default", "access"),
+            ("permissions.tools_allow", "access"),
+            ("permissions.tools_deny", "access"),
             ("session_access.groups", "sessions"),
             ("session_access.profiles", "sessions"),
             ("session_access.allow_temporary", "sessions"),

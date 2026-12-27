@@ -358,7 +358,6 @@ pub(super) fn tab_strip(
 
 /// Shared single-line input styling. `width: None` fills the parent; all
 /// heights and font sizes are logical pixels scaled through rem units.
-#[derive(Clone)]
 pub(super) struct InputBoxStyle {
     pub id: Option<SharedString>,
     pub width: Option<f32>,
@@ -370,6 +369,9 @@ pub(super) struct InputBoxStyle {
     pub mono: bool,
     /// `false` renders a borderless inline input embedded in a framed bar.
     pub framed: bool,
+    /// Optional widget rendered inside the framed control on the right
+    /// (e.g. reveal/regenerate icons for token inputs).
+    pub end_slot: Option<AnyElement>,
 }
 
 impl Default for InputBoxStyle {
@@ -383,6 +385,7 @@ impl Default for InputBoxStyle {
             accent: false,
             mono: false,
             framed: true,
+            end_slot: None,
         }
     }
 }
@@ -401,6 +404,7 @@ pub(super) fn input_box_styled(
         accent,
         mono,
         framed,
+        end_slot,
     } = style;
     let mut el = div().flex().items_center().min_w(gpui::rems(0.0 / 13.0));
     el = match width {
@@ -433,9 +437,18 @@ pub(super) fn input_box_styled(
         .min_w(gpui::rems(0.0 / 13.0))
         .overflow_hidden()
         .children(entity.map(|input| super::util::input_widget(&input)));
+    let mut base = el.child(content);
+    if let Some(slot) = end_slot {
+        base = base.child(slot);
+    }
     match id {
-        Some(id) => el.id(id.clone()).accessibility_id(id).role(Role::TextInput).test_support().child(content).into_any_element(),
-        None => el.child(content).into_any_element(),
+        Some(id) => base
+            .id(id.clone())
+            .accessibility_id(id)
+            .role(Role::TextInput)
+            .test_support()
+            .into_any_element(),
+        None => base.into_any_element(),
     }
 }
 
@@ -471,6 +484,7 @@ pub(super) fn textarea_box(
         accent,
         mono,
         framed,
+        end_slot: _,
     } = style;
     let mut el = div()
         .flex()

@@ -1254,6 +1254,64 @@ pub(super) fn panel_binding_list(
         .into_any_element()
 }
 
+/// Standalone card row using the same control column as [`panel_binding_list`],
+/// for global/binding-wide switches such as MCP ungrouped/temporary sessions.
+pub(super) fn panel_binding_setting_row(
+    p: &Palette,
+    title: String,
+    desc: Option<String>,
+    control: AnyElement,
+    errors: Vec<(String, bool)>,
+) -> AnyElement {
+    let mut left = div()
+        .flex()
+        .flex_col()
+        .gap(rp(2.0))
+        .flex_1()
+        .min_w(rp(0.0))
+        .child(
+            div()
+                .text_size(p.text(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_primary)
+                .child(SharedString::from(title)),
+        );
+    if let Some(desc) = desc {
+        left = left.child(
+            div()
+                .text_size(p.text(13.0))
+                .text_color(p.text_muted)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(desc)),
+        );
+    }
+    for (message, is_error) in errors {
+        left = left.child(
+            div()
+                .text_size(p.text(13.0))
+                .text_color(if is_error { p.danger } else { p.warning })
+                .child(SharedString::from(message)),
+        );
+    }
+    panel_card(p)
+        .mt(rp(10.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(rp(10.0))
+                .w_full()
+                .min_h(rp(46.0))
+                .px(rp(14.0))
+                .py(rp(8.0))
+                .child(left)
+                .child(panel_control_col(control)),
+        )
+        .into_any_element()
+}
+
 pub(super) fn panel_group_dot(p: &Palette, raw: &str) -> gpui::Rgba {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -1466,22 +1524,6 @@ impl GuiApp {
                     cx,
                     |this, _window, cx| this.choose_logging_dir(cx),
                 );
-                let reset_dir = icon_button(
-                    p,
-                    "log-sess-dir-reset",
-                    "rotate",
-                    IconButtonOptions {
-                        width: 32.0,
-                        height: super::settings_widgets::CONTROL_HEIGHT,
-                        icon_size: 15.0,
-                        tooltip: Some(t("settings.logging.dir_reset")),
-                        aria_label: Some(t("settings.logging.dir_reset")),
-                        disabled: dir_value.is_empty(),
-                        ..Default::default()
-                    },
-                    cx,
-                    |this, _window, cx| this.reset_logging_dir(cx),
-                );
                 let dir_control = div()
                     .flex()
                     .items_center()
@@ -1490,7 +1532,6 @@ impl GuiApp {
                     .w(gpui::rems(PANEL_CONTROL_WIDTH / 13.0))
                     .child(dir_box)
                     .child(choose_dir)
-                    .child(reset_dir)
                     .into_any_element();
                 let mut storage = panel_card(p);
                 storage = storage.child(panel_card_form_row(
@@ -1780,11 +1821,6 @@ impl GuiApp {
             });
         })
         .detach();
-    }
-
-    pub(super) fn reset_logging_dir(&mut self, cx: &mut Context<Self>) {
-        self.settings_ui.config_panels.logging.sessions_dir.clear();
-        self.commit_logging(cx);
     }
 
     fn sync_logging_form_from_inputs(&mut self) {

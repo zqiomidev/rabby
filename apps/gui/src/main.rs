@@ -1439,30 +1439,36 @@ mod tests {
         }
         assert!(settings_view.contains("settings.mcp.token_secret"));
         assert!(settings_view.contains("render_connections_page"));
-        // MCP page: 2 compact sections, unified control width, bind IP dropdown,
-        // generated/eye-revealed token, grouped tool switches, install prompt.
+        // MCP page: 4 compact tabs, unified control width, direct bind input,
+        // default-generated token with in-field refresh/eye icons, merged
+        // access-control tab (network + tool groups + limits), install prompt.
         assert!(settings_view.contains("mcp_form_row"));
-        assert!(settings_view.contains("settings-mcp-bind-ip"));
+        assert!(!settings_view.contains("settings-mcp-bind-ip"));
+        assert!(!settings.contains("McpBindIp"));
+        assert!(!settings.contains("mcp_bind_ip_presets"));
+        assert!(!settings.contains("set_mcp_bind_ip"));
+        assert!(settings_view.contains("InputBoxStyle {"));
+        assert!(settings_view.contains("end_slot: Some(token_slot.into_any_element())"));
         assert!(settings_view.contains("settings-mcp-token-eye"));
         assert!(settings_view.contains("settings-mcp-token-generate"));
         assert!(settings_view.contains("settings-mcp-install-prompt"));
         assert!(settings_view.contains("MCP_TOOL_GROUPS"));
         assert!(settings.contains("generate_mcp_token"));
+        assert!(settings.contains("fresh_mcp_token"));
+        assert!(settings.contains("with_default_mcp_token"));
         assert!(settings.contains("copy_mcp_install_prompt"));
-        assert!(settings.contains("set_mcp_bind_ip"));
         assert!(settings.contains("set_mcp_tool_group"));
         assert!(config.contains("MCP_TOOL_GROUPS"));
         assert!(config.contains("fn mcp_group_states"));
 
-        // MCP page: 5-tab Tabby strip with inline field errors, aligned form
-        // rows and right-aligned save/reset; drafts survive tab switches.
+        // MCP page: 4-tab Tabby strip with inline field errors, aligned form
+        // rows and right-aligned save; drafts survive tab switches.
         for needle in [
             "settings-mcp-tab-",
             "mcp_tab_strip",
             "mcp_form_row",
             "mcp_inline_errors",
             "settings-mcp-save",
-            "settings-mcp-reset",
             "this.set_mcp_tab(tab, window, cx)",
             "McpTab::ALL",
             "MCP_TAB_WIDTH",
@@ -1471,12 +1477,18 @@ mod tests {
             assert!(settings_view.contains(needle), "MCP tabbed UI missing {needle}");
         }
         assert!(settings.contains("settings.mcp.tab.basic"));
+        assert!(settings.contains("settings.mcp.tab.access"));
         assert!(settings.contains("settings.mcp.tab.sessions"));
         assert!(settings_view.contains("settings.mcp.section.access"));
+        assert!(settings_view.contains("McpTab::Access"));
         assert!(settings_view.contains("McpTab::Sessions"));
-        assert!(settings_view.contains("McpTab::Permissions"));
+        assert!(!settings_view.contains("McpTab::Permissions"));
+        assert!(!settings_view.contains("McpTab::Limits"));
+        assert!(!settings_view.contains("settings-mcp-reset"));
+        assert!(!settings.contains("reset_mcp_form"));
         assert!(config.contains("\"session_access\" | \"session_access.groups\""));
         assert!(!settings_view.contains("settings.mcp.section.sessions"));
+        assert!(settings_view.contains("panel_binding_setting_row"));
         assert!(settings.contains("pub(super) enum McpTab"));
         assert!(settings.contains("pub mcp_tab: McpTab"));
         assert!(settings.contains("set_mcp_tab"));
@@ -1499,15 +1511,14 @@ mod tests {
             assert!(zh_locale.contains(key), "missing zh locale key {key}");
             assert!(en_locale.contains(key), "missing en locale key {key}");
         }
-        for label in ["基本", "连接", "会话权限", "工具权限", "限额"] {
+        for label in ["基本", "连接", "访问控制", "会话绑定"] {
             assert!(zh_locale.contains(label), "missing zh MCP tab label {label}");
         }
         for label in [
             "Basic",
             "Connect",
-            "Session permissions",
-            "Tool permissions",
-            "Limits",
+            "Access control",
+            "Session binding",
         ] {
             assert!(en_locale.contains(label), "missing en MCP tab label {label}");
         }
@@ -2041,8 +2052,8 @@ mod tests {
                     "FormRow::new",
                     "tab_strip(",
                     "select_dropdown(",
-                    "icon_button(",
-                    "readonly_field(",
+                    "icon_button(", 
+                    "input_box_styled(",
                     "text_input_control(",
                 ],
             ),
@@ -2153,6 +2164,8 @@ mod tests {
         assert!(panels.contains("cmd-edit-"));
         assert!(!panels.contains(".flex_col()\n                                    .flex_1\n                                    .min_w(rp(0.))\n                                    .gap(gpui::rems(1.0 / 13.0))"));
         assert!(panels.contains("choose_logging_dir"));
+        assert!(!panels.contains("reset_logging_dir"));
+        assert!(!panels.contains("log-sess-dir-reset"));
         assert!(panels.contains("prompt_for_paths"));
         assert!(panels.contains("directories: true"));
         assert!(panels.contains("readonly_field("));

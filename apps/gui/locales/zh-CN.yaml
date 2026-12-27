@@ -498,9 +498,8 @@ settings:
     tab:
       basic: "基本"
       connect: "连接"
-      sessions: "会话权限"
-      permissions: "工具权限"
-      limits: "限额"
+      access: "访问控制"
+      sessions: "会话绑定"
     enabled: "启用 MCP Server"
     enabled_desc: "关闭后不对外提供 MCP 服务"
     transport:
@@ -511,7 +510,7 @@ settings:
     auto_start: "随软件启动时自动开启监听"
     auto_start_desc: "需启用 MCP Server、勾选 Streamable HTTP 并配置合法 Token"
     bind: "监听地址"
-    bind_desc: "下拉选择 IP 或直接输入自定义 IP:PORT（默认 127.0.0.1:8787）；非回环需显式允许"
+    bind_desc: "输入 IP:PORT（默认 127.0.0.1:8787）；非回环需显式允许"
     ip:
       loopback: "本机回环"
       loopback_v6: "IPv6 回环"
@@ -521,9 +520,9 @@ settings:
     allow_non_loopback: "允许绑定非回环地址"
     allow_non_loopback_desc: "风险较高：必须同时配置 Token，并置于 TLS / 反向代理之后"
     token_secret: "认证 Token"
-    token_secret_desc: "点击「生成」随机创建 64 位安全 Token，或填写 secret:// 引用"
+    token_secret_desc: "默认自动生成 64 位安全 Token；可点击刷新重新生成或填写 secret:// 引用"
     token:
-      generate: "生成"
+      generate: "重新生成"
       eye: "显示 / 隐藏 Token"
     install_prompt_button: "复制安装提示词"
     install_prompt: "请帮我在 AI Agent 的 MCP 配置中添加这个 MCP Server（Streamable HTTP）：地址 %{url}，认证令牌 %{token}，然后连接并验证工具列表可用。"
@@ -532,9 +531,10 @@ settings:
     install_prompt_need_bind: "监听地址无效，无法生成安装提示词"
     install_prompt_title: "安装提示词"
     section:
-      access: "访问控制"
-      sessions: "会话权限"
+      access: "网络访问"
+      sessions: "会话绑定"
       tools: "工具权限"
+      limits: "限额"
     allow_temporary_sessions: "允许未分组 / 临时会话"
     allow_temporary_sessions_desc: "允许 MCP 操作未分组配置、内置配置和临时会话（默认关闭）"
     column:
@@ -646,12 +646,11 @@ settings:
     tab:
       record: "录制"
       rotate: "轮转与保留"
-      groups: "会话与分组"
+      groups: "会话绑定"
     default_enabled: "默认开启会话日志"
     default_enabled_desc: "新会话创建时自动开始录制；可在底部状态栏随时开关。"
     dir_desc: "留空使用默认路径；点击右侧文件夹按钮选择保存位置。"
     dir_choose: "选择日志文件夹"
-    dir_reset: "恢复默认路径"
     dir_choose_prompt: "选择会话日志保存文件夹"
     max_age_desc: "0 表示不按天数清理。"
     column:

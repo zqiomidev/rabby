@@ -173,34 +173,31 @@ impl AppearanceTab {
     }
 }
 
-/// Top-level tabs of the MCP settings page (5 tabs: basic / connect /
-/// session permissions / tool permissions / limits).
+/// Top-level tabs of the MCP settings page (4 tabs: basic / connect /
+/// access control / session binding).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum McpTab {
     #[default]
     Basic,
     Connect,
+    Access,
     Sessions,
-    Permissions,
-    Limits,
 }
 
 impl McpTab {
-    pub const ALL: [McpTab; 5] = [
+    pub const ALL: [McpTab; 4] = [
         McpTab::Basic,
         McpTab::Connect,
+        McpTab::Access,
         McpTab::Sessions,
-        McpTab::Permissions,
-        McpTab::Limits,
     ];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Basic => "basic",
             Self::Connect => "connect",
+            Self::Access => "access",
             Self::Sessions => "sessions",
-            Self::Permissions => "permissions",
-            Self::Limits => "limits",
         }
     }
 
@@ -208,18 +205,19 @@ impl McpTab {
         match self {
             Self::Basic => "settings.mcp.tab.basic",
             Self::Connect => "settings.mcp.tab.connect",
+            Self::Access => "settings.mcp.tab.access",
             Self::Sessions => "settings.mcp.tab.sessions",
-            Self::Permissions => "settings.mcp.tab.permissions",
-            Self::Limits => "settings.mcp.tab.limits",
         }
     }
 
     pub fn from_id(id: &str) -> Self {
         match id {
-            "connect" | "listen-auth" | "access" => Self::Connect,
-            "sessions" | "session-access" | "session_access" => Self::Sessions,
-            "limits" => Self::Limits,
-            "permissions" | "tools" | "tool-permissions" => Self::Permissions,
+            "connect" => Self::Connect,
+            "access" | "listen-auth" | "limits" | "permissions" | "tools"
+            | "tool-permissions" => Self::Access,
+            "sessions" | "session-access" | "session_access" | "session-permissions" => {
+                Self::Sessions
+            }
             _ => Self::Basic,
         }
     }
@@ -253,7 +251,6 @@ pub(super) enum SettingsDropdownKind {
     UiFont,
     UiSize,
     UiScale,
-    McpBindIp,
 }
 
 /// Curated monospace families offered by the Appearance font dropdown.
@@ -920,7 +917,8 @@ impl GuiApp {
         let content = self.doc_content();
         if !self.settings_ui.mcp_dirty {
             let data = parse_mcp_settings(content.as_deref().unwrap_or(""));
-            self.settings_ui.mcp_form = McpForm::from_data(&data);
+            let form = self.with_default_mcp_token(McpForm::from_data(&data));
+            self.settings_ui.mcp_form = form;
             self.settings_ui.mcp_issues.clear();
         }
         if !self.settings_ui.config_dirty {
@@ -935,7 +933,8 @@ impl GuiApp {
     fn sync_mcp_form_from_doc(&mut self) {
         let content = self.doc_content().unwrap_or_default();
         let data = parse_mcp_settings(&content);
-        self.settings_ui.mcp_form = McpForm::from_data(&data);
+        let form = self.with_default_mcp_token(McpForm::from_data(&data));
+        self.settings_ui.mcp_form = form;
         self.settings_ui.mcp_issues.clear();
         self.settings_ui.pending_input_sync = true;
     }
@@ -1470,23 +1469,6 @@ impl GuiApp {
                 .into_iter()
                 .map(|(label, scale)| (label, (scale - self.ui_scale).abs() < 1e-4))
                 .collect(),
-            SettingsDropdownKind::McpBindIp => {
-                let form = self.settings_ui.mcp_form.clone();
-                let bind_host = form
-                    .bind
-                    .trim()
-                    .trim_start_matches('[')
-                    .split(']')
-                    .next()
-                    .unwrap_or("127.0.0.1");
-                let mut options: Vec<(String, bool)> = GuiApp::mcp_bind_ip_presets()
-                    .into_iter()
-                    .map(|(ip, label)| (format!("{ip} · {label}"), ip == bind_host))
-                    .collect();
-                let custom = !options.iter().any(|(_, selected)| *selected);
-                options.push((t("settings.mcp.ip.custom"), custom));
-                options
-            }
         }
     }
 
@@ -1547,7 +1529,7 @@ impl GuiApp {
         &mut self,
         kind: SettingsDropdownKind,
         index: usize,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.settings_ui.dropdown = None;
@@ -1639,11 +1621,6 @@ impl GuiApp {
             SettingsDropdownKind::UiScale => {
                 if let Some((_, scale)) = ui_scale_choices().get(index).cloned() {
                     self.set_ui_scale(scale, cx);
-                }
-            }
-            SettingsDropdownKind::McpBindIp => {
-                if let Some((ip, _)) = GuiApp::mcp_bind_ip_presets().into_iter().nth(index) {
-                    self.set_mcp_bind_ip(&ip, window, cx);
                 }
             }
         }
@@ -1855,69 +1832,34 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Preset IP addresses offered by the MCP bind dropdown (loopback + detected
-    /// LAN IPv4 + wildcard). The final bind value is always IP:PORT, so the
-    /// user can still enter any custom address in the text box.
-    pub(super) fn mcp_bind_ip_presets() -> Vec<(String, String)> {
-        use std::net::UdpSocket;
-        let mut presets = vec![
-            ("127.0.0.1".to_string(), t("settings.mcp.ip.loopback")),
-            ("::1".to_string(), t("settings.mcp.ip.loopback_v6")),
-        ];
-        // Detect the default outbound LAN IPv4 without sending any packet.
-        if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
-            if socket.connect("8.8.8.8:80").is_ok() {
-                if let Ok(addr) = socket.local_addr() {
-                    let ip = addr.ip().to_string();
-                    if !ip.starts_with("127.") {
-                        presets.push((ip, t("settings.mcp.ip.lan")));
-                    }
-                }
-            }
-        }
-        presets.push(("0.0.0.0".to_string(), t("settings.mcp.ip.all")));
-        presets
-    }
-
-    /// Apply a preset IP from the dropdown while keeping the current port.
-    pub(super) fn set_mcp_bind_ip(
-        &mut self,
-        ip: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let bind = self.settings_ui.mcp_form.bind.clone();
-        let port = bind
-            .rsplit_once(':')
-            .map(|(_, p)| p.to_string())
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| "8787".to_string());
-        let next = if ip.contains(':') {
-            format!("[{ip}]:{port}")
-        } else {
-            format!("{ip}:{port}")
-        };
-        let field = self.settings_ui.inputs.get(&SettingsField::McpBind).cloned();
-        if let Some(entity) = field {
-            entity.update(cx, |state, cx| state.set_value(next.clone(), window, cx));
-        }
-        self.settings_ui.mcp_form.bind = next;
-        self.settings_ui.dropdown = None;
-        self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
-        self.settings_ui.save_status = SaveStatus::Dirty;
-        self.settings_ui.save_error = None;
-        cx.notify();
-    }
-
     /// Generate a fresh 384-bit CSPRNG bearer token encoded as 64 base64 chars.
-    pub(super) fn generate_mcp_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn fresh_mcp_token() -> String {
         use base64::Engine as _;
         use rand::RngCore;
         let mut bytes = [0u8; 48];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
         let token = base64::engine::general_purpose::STANDARD.encode(bytes);
         debug_assert_eq!(token.len(), 64);
+        token
+    }
+
+    /// Fill a generated default token when the document has none, keeping an
+    /// already generated in-memory token stable across form resyncs.
+    fn with_default_mcp_token(&self, mut form: McpForm) -> McpForm {
+        if form.token_secret.trim().is_empty() {
+            let previous = self.settings_ui.mcp_form.token_secret.trim();
+            form.token_secret = if previous.is_empty() {
+                Self::fresh_mcp_token()
+            } else {
+                previous.to_string()
+            };
+        }
+        form
+    }
+
+    /// Generate a fresh 384-bit CSPRNG bearer token.
+    pub(super) fn generate_mcp_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let token = Self::fresh_mcp_token();
         let field = self
             .settings_ui
             .inputs
@@ -2080,16 +2022,6 @@ impl GuiApp {
                 cx.notify();
             }
         }
-    }
-
-    pub(super) fn reset_mcp_form(&mut self, cx: &mut Context<Self>) {
-        self.settings_ui.mcp_dirty = false;
-        self.sync_mcp_form_from_doc();
-        self.settings_ui.mcp_issues.clear();
-        self.clear_mcp_diagnostics();
-        self.settings_ui.save_status = SaveStatus::Idle;
-        self.settings_ui.save_error = None;
-        cx.notify();
     }
 
     // ------------------------------------------------------------------
@@ -2391,15 +2323,15 @@ mod tests {
 
     #[test]
     fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {
-        assert_eq!(McpTab::ALL.len(), 5);
+        assert_eq!(McpTab::ALL.len(), 4);
         let mut ids: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 5);
+        assert_eq!(ids.len(), 4);
         let mut titles: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.title_key()).collect();
         titles.sort();
         titles.dedup();
-        assert_eq!(titles.len(), 5);
+        assert_eq!(titles.len(), 4);
         for tab in McpTab::ALL {
             assert_eq!(McpTab::from_id(tab.id()), tab);
         }
@@ -2407,15 +2339,15 @@ mod tests {
         assert_eq!(McpTab::for_issue_field("auto_start"), McpTab::Basic);
         assert_eq!(McpTab::for_issue_field("bind"), McpTab::Connect);
         assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::Connect);
-        assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Connect);
-        assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Connect);
-        assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Limits);
+        assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Access);
+        assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Access);
+        assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Access);
         assert_eq!(McpTab::for_issue_field("session_access.groups"), McpTab::Sessions);
         assert_eq!(McpTab::for_issue_field("session_access.profiles"), McpTab::Sessions);
         assert_eq!(McpTab::for_issue_field("session_access.allow_temporary"), McpTab::Sessions);
         assert_eq!(
             McpTab::for_issue_field("permissions.tools_allow"),
-            McpTab::Permissions
+            McpTab::Access
         );
     }
 
