@@ -298,6 +298,23 @@ impl BlockingClient {
         }
     }
 
+    /// Open a local terminal in an existing directory (Shell integration,
+    /// `session.openDirectory`). Core picks the default terminal Profile when
+    /// it is a local shell, otherwise falls back to a detected local shell and
+    /// overrides `cwd` for this session; there is no `background` field.
+    pub fn session_open_directory(
+        &mut self,
+        directory: &str,
+    ) -> Result<SessionOpenResult, ClientError> {
+        crate::params::require_non_empty("directory", directory)?;
+        match self.call(Request::SessionOpenDirectory {
+            directory: directory.to_string(),
+        })? {
+            Response::Session(info) => Ok(SessionOpenResult::from(info)),
+            other => Err(unexpected_response("session", &other)),
+        }
+    }
+
     pub fn session_list(&mut self) -> Result<SessionListResult, ClientError> {
         let sessions = match self.call(Request::SessionList)? {
             Response::Sessions(sessions) => sessions,
@@ -557,6 +574,22 @@ impl BlockingClient {
             other => Err(unexpected_response("snapshot", &other)),
         }
     }
+
+    /// Fetch one raw terminal snapshot (`session.snapshot`) including `seq`,
+    /// grid dimensions and cursor. Used by `attach` resync on an independent
+    /// control connection so the event stream is never interleaved.
+    pub fn terminal_snapshot(
+        &mut self,
+        session_id: &str,
+    ) -> Result<TerminalSnapshot, ClientError> {
+        crate::params::require_non_empty("session_id", session_id)?;
+        match self.call(Request::SessionSnapshot {
+            session_id: session_id.to_string(),
+        })? {
+            Response::Snapshot(snapshot) => Ok(snapshot),
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
 }
 
 pub(crate) fn wait_timeout_error(params: &SessionWaitParams, timeout_ms: u64) -> ClientError {
@@ -578,6 +611,149 @@ pub(crate) fn wait_timeout_error(params: &SessionWaitParams, timeout_ms: u64) ->
 mod tests {
     use super::*;
     use crate::params::SessionWaitParams;
+    use dotterm_protocol::{ConnectionType, Message, SessionInfo, SessionState};
+
+    fn unique_socket(prefix: &str) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        format!("{prefix}-{}-{nanos}", std::process::id())
+    }
+
+    fn sample_session() -> SessionInfo {
+        SessionInfo {
+            id: "s-dir".into(),
+            profile_id: "auto-shell-powershell".into(),
+            state: SessionState::Connected,
+            connection_type: ConnectionType::Local,
+            profile_revision: 1,
+            recording: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn session_open_directory_sends_request_and_decodes_session() {
+        let socket = unique_socket("dotterm-cc-open-dir");
+        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let server = tokio::spawn(async move {
+            let mut conn = listener.accept().await.unwrap();
+            let Message::Request { id, body } = conn.read_message().await.unwrap() else {
+                panic!("expected request");
+            };
+            assert!(matches!(
+                body,
+                Request::SessionOpenDirectory { directory } if directory == "/work/demo"
+            ));
+            conn.write_message(&Message::Response {
+                id,
+                body: Response::Session(sample_session()),
+            })
+            .await
+            .unwrap();
+        });
+        let result = tokio::task::spawn_blocking(move || {
+            let mut client = BlockingClient::connect(&socket, ClientSource::Cli).unwrap();
+            client.session_open_directory("/work/demo")
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.session_id, "s-dir");
+        assert_eq!(result.profile_id, "auto-shell-powershell");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_open_directory_propagates_core_error_and_rejects_empty() {
+        let socket = unique_socket("dotterm-cc-open-dir-err");
+        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let server = tokio::spawn(async move {
+            let mut conn = listener.accept().await.unwrap();
+            let Message::Request { id, .. } = conn.read_message().await.unwrap() else {
+                panic!("expected request");
+            };
+            conn.write_message(&Message::Response {
+                id,
+                body: Response::Error {
+                    code: "invalid_argument".into(),
+                    message: "directory is not a directory".into(),
+                },
+            })
+            .await
+            .unwrap();
+        });
+        let err = tokio::task::spawn_blocking(move || {
+            let mut client = BlockingClient::connect(&socket, ClientSource::Cli).unwrap();
+            client.session_open_directory("/missing").unwrap_err()
+        })
+        .await
+        .unwrap();
+        assert_eq!(err.code, "invalid_argument");
+        assert!(err.message.contains("not a directory"));
+        server.await.unwrap();
+
+    }
+
+    #[tokio::test]
+    async fn session_open_directory_rejects_empty_without_ipc_request() {
+        let socket = unique_socket("dotterm-cc-open-dir-empty");
+        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let server = tokio::spawn(async move {
+            let _conn = listener.accept().await.unwrap();
+            // The client must validate locally and never send a request.
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        });
+        let err = tokio::task::spawn_blocking(move || {
+            let mut client = BlockingClient::connect(&socket, ClientSource::Cli).unwrap();
+            client.session_open_directory("  ").unwrap_err()
+        })
+        .await
+        .unwrap();
+        assert_eq!(err.code, "invalid_argument");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn terminal_snapshot_decodes_raw_snapshot() {
+        let socket = unique_socket("dotterm-cc-raw-snap");
+        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let snapshot = TerminalSnapshot {
+            session_id: "s-dir".into(),
+            seq: 12,
+            revision: 3,
+            cols: 80,
+            rows: 24,
+            lines: vec![],
+            cursor_row: 0,
+            cursor_column: 0,
+            styles: Default::default(),
+        };
+        let expected = snapshot.clone();
+        let server = tokio::spawn(async move {
+            let mut conn = listener.accept().await.unwrap();
+            let Message::Request { id, body } = conn.read_message().await.unwrap() else {
+                panic!("expected request");
+            };
+            assert!(matches!(body, Request::SessionSnapshot { session_id } if session_id == "s-dir"));
+            conn.write_message(&Message::Response {
+                id,
+                body: Response::Snapshot(snapshot),
+            })
+            .await
+            .unwrap();
+        });
+        let got = tokio::task::spawn_blocking(move || {
+            let mut client = BlockingClient::connect(&socket, ClientSource::Cli).unwrap();
+            client.terminal_snapshot("s-dir")
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.seq, expected.seq);
+        assert_eq!(got.session_id, "s-dir");
+        server.await.unwrap();
+    }
 
     #[test]
     fn wait_timeout_error_carries_structured_details() {

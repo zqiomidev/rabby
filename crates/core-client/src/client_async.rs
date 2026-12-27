@@ -537,6 +537,25 @@ impl AsyncClient {
         }
     }
 
+    /// Open a local terminal in an existing directory (Shell integration,
+    /// `session.openDirectory`; no `background` field).
+    pub async fn session_open_directory(
+        &self,
+        directory: &str,
+    ) -> Result<SessionOpenResult, ClientError> {
+        crate::params::require_non_empty("directory", directory)?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionOpenDirectory {
+                directory: directory.to_string(),
+            })
+            .await?
+        {
+            Response::Session(info) => Ok(SessionOpenResult::from(info)),
+            other => Err(unexpected_response("session", &other)),
+        }
+    }
+
     pub async fn session_list(&self) -> Result<SessionListResult, ClientError> {
         let mut conn = self.connect().await?;
         let sessions = match conn.call(Request::SessionList).await? {
@@ -884,6 +903,44 @@ mod tests {
             .unwrap()
             .as_nanos();
         format!("{prefix}-{}-{nanos}", std::process::id())
+    }
+
+    #[tokio::test]
+    async fn session_open_directory_uses_protocol_request() {
+        use dotterm_protocol::{ConnectionType, Message, SessionInfo, SessionState};
+
+        let socket = unique_socket("dotterm-cc-async-open-dir");
+        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let server = tokio::spawn(async move {
+            let mut conn = listener.accept().await.unwrap();
+            let Message::Request { id, body } = conn.read_message().await.unwrap() else {
+                panic!("expected request");
+            };
+            assert!(matches!(
+                body,
+                Request::SessionOpenDirectory { directory } if directory == "/tmp/work"
+            ));
+            conn.write_message(&Message::Response {
+                id,
+                body: Response::Session(SessionInfo {
+                    id: "s-async-dir".into(),
+                    profile_id: "local-default".into(),
+                    state: SessionState::Connected,
+                    connection_type: ConnectionType::Local,
+                    profile_revision: 2,
+                    recording: false,
+                }),
+            })
+            .await
+            .unwrap();
+        });
+        let client = AsyncClient::new(socket, ClientSource::Mcp);
+        let err = client.session_open_directory(" ").await.unwrap_err();
+        assert_eq!(err.code, "invalid_argument");
+        let result = client.session_open_directory("/tmp/work").await.unwrap();
+        assert_eq!(result.session_id, "s-async-dir");
+        assert_eq!(result.profile_id, "local-default");
+        server.await.unwrap();
     }
 
     #[tokio::test]

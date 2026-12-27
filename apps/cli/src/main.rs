@@ -1,11 +1,12 @@
 //! Agent-friendly CLI client for dotterm Core.
 //!
-//! All commands talk to Core over the shared operation layer
-//! (`crates/core-client`) and print JSON. Ordinary commands automatically start
-//! a detached Core daemon when none is running (single-instance lock + socket
-//! readiness wait) and connect directly otherwise. `cli mcp` runs the stdio
-//! MCP Server and **never** starts Core. `secret` subcommands operate locally
-//! on the OS keychain (no Core needed).
+//! All Core-backed commands talk to Core over the shared operation layer
+//! (`crates/core-client`) and print JSON. Ordinary commands (including `attach`)
+//! automatically start a detached Core daemon when none is running
+//! (single-instance lock + socket readiness wait) and connect directly
+//! otherwise. `mcp` and `secret` stay client-only and never start Core.
+//! `profile import`, `plugin validate/enable/disable`, `logs` and `gui` are
+//! local commands that neither connect to nor start Core.
 
 use std::{
     collections::BTreeMap,
@@ -17,13 +18,14 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use dotterm_core_client::{
     ensure_core_running, parse_target, recv_event, spawn_message_reader, stream_events,
-    BlockingClient, ClientError, CommandRunParams, ProfileIdParams, ProfileSaveParams,
-    SessionCloseParams, SessionFocusParams, SessionInputParams, SessionLoggingParams,
-    SessionOpenParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
-    SessionWaitParams, StreamOutcome,
+    BlockingClient, ClientError, CommandRunParams, ProfileCreateParams, ProfileIdParams,
+    ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
+    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
+    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
+    SessionWaitParams, SnapshotFormat, StreamOutcome,
 };
 use dotterm_ipc::resolve_socket_name;
-use dotterm_protocol::{ClientSource, Event, SessionState};
+use dotterm_protocol::{ClientSource, Event, McpServerStatus, SessionState};
 use serde_json::{json, Value};
 
 #[derive(Debug, Parser)]
@@ -32,9 +34,11 @@ use serde_json::{json, Value};
     about = "Agent-friendly CLI client for dotterm Core",
     long_about = "Talks to the local dotterm Core daemon through the shared operation layer.\n\
                   Every command prints JSON on stdout and exits non-zero on error with a structured \
-                  {code, message} JSON object. Ordinary commands auto-start Core when it is not running \
-                  (detached background process); `mcp`, `attach` (read-only) and `secret` stay client-only.\n\
-                  `profile import` and `secret` work locally without Core."
+                  {code, message} JSON object. Ordinary commands (including `attach`) auto-start Core \
+                  when it is not running (detached background process); `mcp` and `secret` stay \
+                  client-only and never start Core. `profile import`, `plugin validate/enable/disable`, \
+                  `logs` and `gui` are local commands (no Core connection). `attach` forwards line \
+                  input by default; `--no-input` gives a read-only view."
 )]
 struct Cli {
     /// Override Core IPC socket / named pipe name
@@ -53,17 +57,17 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Core daemon status, version and protocol handshake
+    /// Core daemon status, metrics and embedded MCP HTTP control
     Core {
         #[command(subcommand)]
         command: CoreCommands,
     },
-    /// Manage Profile documents (list / validate / show / save / watch / import / migrate)
+    /// Manage Profile documents (list / validate / show / create / delete / save / watch / import / migrate)
     Profile {
         #[command(subcommand)]
         command: ProfileCommands,
     },
-    /// Manage running terminal Sessions (open / list / close / input / resize / snapshot / wait / stream)
+    /// Manage running terminal Sessions (open / open-dir / list / close / input / stats / history / read / resize / snapshot / wait / stream)
     Session {
         #[command(subcommand)]
         command: SessionCommands,
@@ -163,6 +167,23 @@ enum CoreCommands {
     Status,
     /// Print aggregate Core transport/performance counters (bytes, frames, drops, resyncs, RSS)
     Metrics,
+    /// Query or control Core's embedded Streamable HTTP MCP listener
+    Mcp {
+        #[command(subcommand)]
+        command: CoreMcpCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CoreMcpCommands {
+    /// Show embedded MCP HTTP status (never contains tokens)
+    Status,
+    /// Start the embedded MCP HTTP listener
+    Start,
+    /// Stop the embedded MCP HTTP listener
+    Stop,
+    /// Restart the embedded MCP HTTP listener
+    Restart,
 }
 
 #[derive(Debug, Subcommand)]
@@ -173,6 +194,10 @@ enum ProfileCommands {
     Validate { id: String },
     /// Show raw content, path, format and revision of a Profile
     Show { id: String },
+    /// Create a new user Profile from a YAML file or stdin
+    Create(CreateArgs),
+    /// Delete a user Profile by id (built-in/auto Profiles are read-only)
+    Delete { id: String },
     /// Atomically save a Profile with optimistic locking
     Save(SaveArgs),
     /// Subscribe to Profile change events (prints JSON lines, one per event)
@@ -191,6 +216,15 @@ struct SaveArgs {
     #[arg(long)]
     revision: u64,
     /// Read new content from this file (otherwise read from stdin)
+    #[arg(long)]
+    file: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct CreateArgs {
+    /// New Profile id (ASCII letters, digits, '-' or '_')
+    id: String,
+    /// Read YAML content from this file (otherwise read from stdin)
     #[arg(long)]
     file: Option<PathBuf>,
 }
@@ -230,6 +264,8 @@ struct MigrateArgs {
 enum SessionCommands {
     /// Open a session from a terminal Profile
     Open { profile_id: String },
+    /// Open a local terminal in an existing directory (Shell integration)
+    OpenDir { directory: String },
     /// List active sessions
     List,
     /// Close a session
@@ -240,16 +276,72 @@ enum SessionCommands {
     Reconnect { session_id: String },
     /// Query or toggle live session-log recording
     Logging(LoggingArgs),
+    /// Query per-session input/output/control counters (no contents or secrets)
+    Stats { session_id: String },
+    /// Return scrollback history above the visible viewport
+    History(HistoryArgs),
+    /// Bounded read-only terminal tail read
+    Read(ReadArgs),
     /// Send raw input bytes into a session (unified Agent/GUI entry point)
     Input(InputArgs),
     /// Resize a session's terminal grid
     Resize(ResizeArgs),
     /// Fetch the full visible grid snapshot of a session
-    Snapshot { session_id: String },
+    Snapshot(SnapshotArgs),
     /// Poll snapshots until the given text appears (or fail with a JSON error)
     Wait(WaitArgs),
-    /// Subscribe to a session and print TerminalDelta events as JSON lines
+    /// Subscribe to a session and print TerminalDelta / TerminalResync events as JSON lines
     Stream(StreamArgs),
+}
+
+#[derive(Debug, Args)]
+struct HistoryArgs {
+    /// Target session id
+    session_id: String,
+    /// Maximum newest history lines (omit or 0 for all retained scrollback)
+    #[arg(long)]
+    max_lines: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+struct ReadArgs {
+    /// Target session id
+    session_id: String,
+    /// Maximum lines to return (1..=200, default 50)
+    #[arg(long)]
+    max_lines: Option<u32>,
+    /// Maximum UTF-8 bytes to return (1..=65536, default 8192)
+    #[arg(long)]
+    max_bytes: Option<u32>,
+    /// Optional substring filter (at most 256 bytes)
+    #[arg(long)]
+    filter: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SnapshotFormatArg {
+    /// Plain rendered text plus metadata (default)
+    Text,
+    /// Plain rendered text plus raw `lines` / `styles` structures
+    Json,
+}
+
+impl From<SnapshotFormatArg> for dotterm_core_client::SnapshotFormat {
+    fn from(value: SnapshotFormatArg) -> Self {
+        match value {
+            SnapshotFormatArg::Text => dotterm_core_client::SnapshotFormat::Text,
+            SnapshotFormatArg::Json => dotterm_core_client::SnapshotFormat::Json,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+struct SnapshotArgs {
+    /// Target session id
+    session_id: String,
+    /// Output format: text (default) | json (includes lines/styles)
+    #[arg(long, value_enum, default_value_t = SnapshotFormatArg::Text)]
+    format: SnapshotFormatArg,
 }
 
 #[derive(Debug, Args)]
@@ -501,6 +593,23 @@ fn print_json(value: &Value) -> Result<(), ClientError> {
     Ok(())
 }
 
+/// Read Profile YAML content from `--file` or stdin (shared by `profile save`
+/// and `profile create`).
+fn read_profile_content(file: Option<&Path>) -> Result<String, ClientError> {
+    match file {
+        Some(path) => std::fs::read_to_string(path).map_err(|e| {
+            ClientError::new("io_error", format!("failed to read {}: {e}", path.display()))
+        }),
+        None => {
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf).map_err(|e| {
+                ClientError::new("io_error", format!("failed to read stdin: {e}"))
+            })?;
+            Ok(buf)
+        }
+    }
+}
+
 /// Ordinary CLI commands: ensure Core is running (auto-start when needed) and
 /// connect with the fixed `cli` audit source.
 fn run_core_command(socket: &str, command: Commands, background: bool) -> Result<(), ClientError> {
@@ -522,6 +631,7 @@ fn execute(
                 let metrics = client.system_metrics()?;
                 print_json(&json!({"result": "metrics", "data": metrics}))
             }
+            CoreCommands::Mcp { command } => run_core_mcp(&mut client, command),
         },
         Commands::Profile { command } => match command {
             ProfileCommands::List => {
@@ -536,19 +646,27 @@ fn execute(
                 let result = client.profile_show(ProfileIdParams { id })?;
                 print_json(&json!({"result": "profile", "data": result.profile}))
             }
-            ProfileCommands::Save(args) => {
-                let content = match args.file {
-                    Some(path) => std::fs::read_to_string(&path).map_err(|e| {
-                        ClientError::new("io_error", format!("failed to read {}: {e}", path.display()))
-                    })?,
-                    None => {
-                        let mut buf = String::new();
-                        std::io::stdin().read_to_string(&mut buf).map_err(|e| {
-                            ClientError::new("io_error", format!("failed to read stdin: {e}"))
-                        })?;
-                        buf
+            ProfileCommands::Create(args) => {
+                let content = read_profile_content(args.file.as_deref())?;
+                let result = client.profile_create(ProfileCreateParams {
+                    id: args.id,
+                    content,
+                })?;
+                print_json(&json!({
+                    "result": "created",
+                    "data": {
+                        "id": result.id,
+                        "saved": result.saved,
+                        "revision": result.revision,
                     }
-                };
+                }))
+            }
+            ProfileCommands::Delete { id } => {
+                client.profile_delete(&id)?;
+                print_json(&json!({"result": "deleted", "data": {"id": id}}))
+            }
+            ProfileCommands::Save(args) => {
+                let content = read_profile_content(args.file.as_deref())?;
                 let result = client.profile_save(ProfileSaveParams {
                     id: args.id,
                     expected_revision: args.revision,
@@ -563,8 +681,13 @@ fn execute(
             ProfileCommands::Migrate(args) => run_profile_migrate(&mut client, args),
             ProfileCommands::Import(_) => unreachable!("import is handled before connecting to Core"),
         },
-        Commands::Session { command } => match command {            SessionCommands::Open { profile_id } => {
+        Commands::Session { command } => match command {
+            SessionCommands::Open { profile_id } => {
                 run_session_open(&mut client, &profile_id, background)
+            }
+            SessionCommands::OpenDir { directory } => {
+                let result = client.session_open_directory(&directory)?;
+                print_session_open(&result)
             }
             SessionCommands::List => {
                 let result = client.session_list()?;
@@ -603,6 +726,26 @@ fn execute(
                 })?;
                 print_json(&json!({"result": "sessionLogging", "data": result}))
             }
+            SessionCommands::Stats { session_id } => {
+                let result = client.session_stats(SessionStatsParams { session_id })?;
+                print_json(&json!({"result": "sessionStats", "data": result}))
+            }
+            SessionCommands::History(args) => {
+                let result = client.session_history(SessionHistoryParams {
+                    session_id: args.session_id,
+                    max_lines: args.max_lines,
+                })?;
+                print_json(&json!({"result": "history", "data": result}))
+            }
+            SessionCommands::Read(args) => {
+                let result = client.session_read(SessionReadParams {
+                    session_id: args.session_id,
+                    max_lines: args.max_lines,
+                    max_bytes: args.max_bytes,
+                    filter: args.filter,
+                })?;
+                print_json(&json!({"result": "sessionRead", "data": result}))
+            }
             SessionCommands::Input(args) => run_session_input(&mut client, args, background),
             SessionCommands::Resize(args) => {
                 let result = client.session_resize(SessionResizeParams {
@@ -615,10 +758,10 @@ fn execute(
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
-            SessionCommands::Snapshot { session_id } => {
+            SessionCommands::Snapshot(args) => {
                 let result = client.session_snapshot(SessionSnapshotParams {
-                    session_id,
-                    format: None,
+                    session_id: args.session_id,
+                    format: Some(SnapshotFormat::from(args.format)),
                     background,
                 })?;
                 print_json(&json!({"result": "snapshot", "data": result}))
@@ -903,29 +1046,35 @@ fn run_plugin_action(
 // core status
 // ---------------------------------------------------------------------------
 
+/// Structured embedded MCP HTTP status shared by `core status` and
+/// `core mcp status|start|stop|restart`. Never contains Token/secret fields.
+fn mcp_http_status_json(mcp: &McpServerStatus) -> Value {
+    json!({
+        "id": mcp.id,
+        "transport": mcp.transport,
+        "enabled": mcp.enabled,
+        "auto_start": mcp.auto_start,
+        "state": mcp.state,
+        "connected": mcp.connected,
+        "bind": mcp.bind,
+        "error": mcp.error,
+        "connections": mcp.connections.iter().map(|c| json!({
+            "id": c.id,
+            "remote_addr": c.remote_addr,
+            "user_agent": c.user_agent,
+            "duration_seconds": c.duration_seconds,
+            "idle_seconds": c.idle_seconds,
+            "requests": c.requests,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
     let status = client.system_status()?;
     // Read-only embedded MCP HTTP status (never contains secrets). Older Cores
     // without `mcp.httpStatus` still return the rest of the status.
     let mcp_http = match client.mcp_http_status() {
-        Ok(mcp) => json!({
-            "id": mcp.id,
-            "transport": mcp.transport,
-            "enabled": mcp.enabled,
-            "auto_start": mcp.auto_start,
-            "state": mcp.state,
-            "connected": mcp.connected,
-            "bind": mcp.bind,
-            "error": mcp.error,
-            "connections": mcp.connections.iter().map(|c| json!({
-                "id": c.id,
-                "remote_addr": c.remote_addr,
-                "user_agent": c.user_agent,
-                "duration_seconds": c.duration_seconds,
-                "idle_seconds": c.idle_seconds,
-                "requests": c.requests,
-            })).collect::<Vec<_>>(),
-        }),
+        Ok(mcp) => mcp_http_status_json(&mcp),
         Err(error) => json!({
             "available": false,
             "code": error.code,
@@ -941,6 +1090,37 @@ fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
         "mcp_http": mcp_http,
     });
     print_json(&out)
+}
+
+fn run_core_mcp(
+    client: &mut BlockingClient,
+    command: CoreMcpCommands,
+) -> Result<(), ClientError> {
+    match command {
+        CoreMcpCommands::Status => {
+            let mcp = client.mcp_http_status()?;
+            print_json(&json!({
+                "result": "mcpHttpStatus",
+                "data": mcp_http_status_json(&mcp),
+            }))
+        }
+        CoreMcpCommands::Start | CoreMcpCommands::Stop | CoreMcpCommands::Restart => {
+            let action = match command {
+                CoreMcpCommands::Start => "start",
+                CoreMcpCommands::Stop => "stop",
+                CoreMcpCommands::Restart => "restart",
+                CoreMcpCommands::Status => unreachable!("status handled above"),
+            };
+            // Core returns the updated status even on bind failures (state=failed
+            // + redacted error); protocol-level errors surface via ClientError.
+            let mcp = client.mcp_http_control(action)?;
+            print_json(&json!({
+                "result": "mcpHttpControl",
+                "action": action,
+                "data": mcp_http_status_json(&mcp),
+            }))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -976,33 +1156,200 @@ fn run_profile_watch(client: BlockingClient, args: WatchArgs) -> Result<(), Clie
     }
 }
 
-fn run_session_stream(client: BlockingClient, args: StreamArgs) -> Result<(), ClientError> {
-    let mut client = client;
+/// Pure decision for one incoming `TerminalDelta` against the last applied
+/// sequence number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeltaSeqDecision {
+    /// `seq == last_seq + 1`: safe to apply to the screen / emit.
+    Apply,
+    /// `seq <= last_seq`: stale or replayed event, ignore.
+    Ignore,
+    /// `seq > last_seq + 1`: gap in the delta stream, snapshot resync needed.
+    Resync,
+}
+
+fn decide_delta_seq(last_seq: u64, seq: u64) -> DeltaSeqDecision {
+    if seq <= last_seq {
+        DeltaSeqDecision::Ignore
+    } else if seq == last_seq.saturating_add(1) {
+        DeltaSeqDecision::Apply
+    } else {
+        DeltaSeqDecision::Resync
+    }
+}
+
+/// Pure decision for an incoming `terminal.resync` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResyncEventDecision {
+    /// The event refers to a point already covered by the current snapshot.
+    Stale,
+    /// A fresh snapshot is required.
+    Resync,
+}
+
+fn decide_resync_event(last_seq: u64, latest_seq: u64) -> ResyncEventDecision {
+    if latest_seq <= last_seq {
+        ResyncEventDecision::Stale
+    } else {
+        ResyncEventDecision::Resync
+    }
+}
+
+/// Bounded retry budget for automatic snapshot resyncs.
+#[derive(Debug, Clone, Copy)]
+struct ResyncBudget {
+    attempts: u32,
+    max_attempts: u32,
+}
+
+impl ResyncBudget {
+    fn new(max_attempts: u32) -> Self {
+        Self {
+            attempts: 0,
+            max_attempts,
+        }
+    }
+
+    fn try_attempt(&mut self) -> bool {
+        if self.attempts >= self.max_attempts {
+            return false;
+        }
+        self.attempts += 1;
+        true
+    }
+
+    fn reset(&mut self) {
+        self.attempts = 0;
+    }
+}
+
+/// Pure sequence/resync state shared by `attach` and `session stream`.
+#[derive(Debug)]
+struct AttachSync {
+    last_seq: u64,
+    budget: ResyncBudget,
+}
+
+impl AttachSync {
+    fn new(snapshot_seq: u64, max_resync_attempts: u32) -> Self {
+        Self {
+            last_seq: snapshot_seq,
+            budget: ResyncBudget::new(max_resync_attempts),
+        }
+    }
+
+    fn last_seq(&self) -> u64 {
+        self.last_seq
+    }
+
+    /// Record a freshly applied snapshot; resets the retry budget.
+    fn on_snapshot(&mut self, seq: u64) {
+        self.last_seq = seq;
+        self.budget.reset();
+    }
+
+    /// Decide on a delta; advances `last_seq` only when applying.
+    fn on_delta(&mut self, seq: u64) -> DeltaSeqDecision {
+        match decide_delta_seq(self.last_seq, seq) {
+            DeltaSeqDecision::Apply => {
+                self.last_seq = seq;
+                DeltaSeqDecision::Apply
+            }
+            other => other,
+        }
+    }
+
+    fn on_resync(&self, latest_seq: u64) -> ResyncEventDecision {
+        decide_resync_event(self.last_seq, latest_seq)
+    }
+
+    /// Machine consumers emit a resync marker and skip the gap; `attach`
+    /// recovers with a full snapshot instead, so only `session stream` calls
+    /// this.
+    fn skip_to(&mut self, seq: u64) {
+        if seq > self.last_seq {
+            self.last_seq = seq;
+        }
+    }
+
+    fn try_resync(&mut self) -> bool {
+        self.budget.try_attempt()
+    }
+}
+
+fn print_event_line(event: &Event) -> Result<(), ClientError> {
+    println!("{}", serde_json::to_string(event).unwrap_or_default());
+    let _ = std::io::stdout().flush();
+    Ok(())
+}
+
+fn run_session_stream(mut client: BlockingClient, args: StreamArgs) -> Result<(), ClientError> {
     let session_id = args.session_id.clone();
+    let mut sync = AttachSync::new(0, 0);
     if let Some(snapshot) = client.session_subscribe(&args.session_id, args.last_seq)? {
+        sync.on_snapshot(snapshot.seq);
         // JSON-lines stream output stays compact (one frame per line).
         let line = json!({"result": "snapshot", "data": snapshot});
         println!("{}", serde_json::to_string(&line).unwrap_or_default());
         let _ = std::io::stdout().flush();
+    } else if args.last_seq > 0 {
+        sync.skip_to(args.last_seq);
     }
+    // Declare the target session visible so Core only pushes its deltas.
+    // Local session_id filtering below stays for older Cores / boundary cases.
+    client.session_set_visible(&[session_id.clone()])?;
     let conn = client.into_connection();
-    let outcome = stream_events(
-        conn,
-        args.max_events,
-        args.timeout_ms,
-        move |event| matches!(event, Event::TerminalDelta(delta) if delta.session_id == session_id),
-        |event| {
-            println!("{}", serde_json::to_string(event).unwrap_or_default());
-            let _ = std::io::stdout().flush();
-            Ok(())
-        },
-    )?;
-    match outcome {
-        StreamOutcome::ReachedMax => Ok(()),
-        StreamOutcome::TimedOut => Err(ClientError::new(
-            "stream_timeout",
-            format!("no TerminalDelta event within {} ms", args.timeout_ms),
-        )),
+    let rx = spawn_message_reader(conn);
+    let deadline = (args.timeout_ms > 0)
+        .then(|| Instant::now() + Duration::from_millis(args.timeout_ms));
+    let mut printed = 0usize;
+    loop {
+        if args.max_events > 0 && printed >= args.max_events {
+            return Ok(());
+        }
+        match recv_event(&rx, deadline)? {
+            Some(Event::TerminalDelta(delta)) if delta.session_id == session_id => {
+                match sync.on_delta(delta.seq) {
+                    DeltaSeqDecision::Ignore => continue,
+                    DeltaSeqDecision::Apply => {
+                        print_event_line(&Event::TerminalDelta(delta))?;
+                        printed += 1;
+                    }
+                    DeltaSeqDecision::Resync => {
+                        // Never silently emit an incomplete delta stream: emit a
+                        // `terminalResync` marker so machine consumers can
+                        // refetch a snapshot, then skip the gap.
+                        let latest_seq = delta.seq;
+                        sync.skip_to(latest_seq);
+                        print_event_line(&Event::TerminalResync {
+                            session_id: session_id.clone(),
+                            latest_seq,
+                        })?;
+                        printed += 1;
+                    }
+                }
+            }
+            Some(Event::TerminalResync {
+                session_id: changed,
+                latest_seq,
+            }) if changed == session_id => {
+                if matches!(sync.on_resync(latest_seq), ResyncEventDecision::Resync) {
+                    sync.skip_to(latest_seq);
+                    print_event_line(&Event::TerminalResync {
+                        session_id: session_id.clone(),
+                        latest_seq,
+                    })?;
+                    printed += 1;
+                }
+            }
+            Some(_) => continue,
+            None => {
+                return Err(ClientError::new(
+                    "stream_timeout",
+                    format!("no TerminalDelta event within {} ms", args.timeout_ms),
+                ))
+            }
+        }
     }
 }
 
@@ -1704,6 +2051,50 @@ fn render_screen(screen: &dotterm_core_client::Screen, clear: bool) -> String {
     }
 }
 
+/// Upper bound on automatic full-snapshot resyncs during one `attach` run
+/// (avoids tight loops against a struggling Core).
+const ATTACH_MAX_RESYNC_ATTEMPTS: u32 = 3;
+
+/// Fetch a fresh full snapshot over an independent control connection and
+/// reset the attach screen. The main connection is owned by the reader thread,
+/// so requesting a snapshot there would interleave frames with the event
+/// stream; a separate `BlockingClient` keeps the event flow unblocked.
+fn resync_attach_screen(
+    socket: &str,
+    session_id: &str,
+    sync: &mut AttachSync,
+    screen: &mut dotterm_core_client::Screen,
+    last_text: &mut String,
+    clear: bool,
+) -> Result<(), ClientError> {
+    if !sync.try_resync() {
+        return Err(ClientError::new(
+            "attach_resync_failed",
+            format!("attach resync retry budget exhausted for session '{session_id}'"),
+        ));
+    }
+    let mut control = BlockingClient::connect(socket, ClientSource::Cli)?;
+    let snapshot = match control.terminal_snapshot(session_id) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            return Err(ClientError::new(
+                "attach_resync_failed",
+                format!(
+                    "cannot resync session '{session_id}' (attempt budget {}): {}",
+                    ATTACH_MAX_RESYNC_ATTEMPTS, error.message
+                ),
+            ));
+        }
+    };
+    sync.on_snapshot(snapshot.seq);
+    screen.apply_snapshot(&snapshot);
+    let rendered = render_screen(screen, clear);
+    print!("{rendered}");
+    let _ = std::io::stdout().flush();
+    *last_text = screen.render_text();
+    Ok(())
+}
+
 fn run_attach(
     client: BlockingClient,
     socket: &str,
@@ -1725,6 +2116,10 @@ fn run_attach(
         }
     };
     let initial = client.session_subscribe(&session_id, 0)?;
+    let mut sync = AttachSync::new(
+        initial.as_ref().map(|s| s.seq).unwrap_or(0),
+        ATTACH_MAX_RESYNC_ATTEMPTS,
+    );
     let mut screen = dotterm_core_client::Screen::new();
     let clear = std::io::stdout().is_terminal();
     let mut last_text = String::new();
@@ -1771,6 +2166,9 @@ fn run_attach(
         });
     }
 
+    // Declare the target session visible before handing the main connection
+    // to the reader thread, so Core only pushes deltas for this session.
+    client.session_set_visible(&[session_id.clone()])?;
     let conn = client.into_connection();
     let rx = spawn_message_reader(conn);
     let deadline = (args.timeout_ms > 0)
@@ -1778,12 +2176,50 @@ fn run_attach(
     loop {
         match recv_event(&rx, deadline)? {
             Some(Event::TerminalDelta(delta)) if delta.session_id == session_id => {
-                screen.apply_delta(&delta);
-                let text = screen.render_text();
-                if text != last_text {
-                    print!("{}", render_screen(&screen, clear));
-                    let _ = std::io::stdout().flush();
-                    last_text = text;
+                match sync.on_delta(delta.seq) {
+                    DeltaSeqDecision::Ignore => continue,
+                    DeltaSeqDecision::Apply => {
+                        screen.apply_delta(&delta);
+                        let text = screen.render_text();
+                        if text != last_text {
+                            print!("{}", render_screen(&screen, clear));
+                            let _ = std::io::stdout().flush();
+                            last_text = text;
+                        }
+                    }
+                    DeltaSeqDecision::Resync => {
+                        eprintln!(
+                            "attach: delta seq gap for session '{session_id}' (last {}, got {}); resyncing",
+                            sync.last_seq(),
+                            delta.seq
+                        );
+                        resync_attach_screen(
+                            socket,
+                            &session_id,
+                            &mut sync,
+                            &mut screen,
+                            &mut last_text,
+                            clear,
+                        )?;
+                    }
+                }
+            }
+            Some(Event::TerminalResync {
+                session_id: changed,
+                latest_seq,
+            }) if changed == session_id => {
+                if matches!(sync.on_resync(latest_seq), ResyncEventDecision::Resync) {
+                    eprintln!(
+                        "attach: terminal.resync for session '{session_id}' (latest_seq {latest_seq}); resyncing"
+                    );
+                    resync_attach_screen(
+                        socket,
+                        &session_id,
+                        &mut sync,
+                        &mut screen,
+                        &mut last_text,
+                        clear,
+                    )?;
                 }
             }
             Some(Event::SessionStateChanged {
@@ -2055,15 +2491,57 @@ mod tests {
         assert!(!mcp_help.contains("list-tools"));
         assert!(!mcp_help.contains("invoke"));
 
+        let long_about = Cli::command()
+            .get_long_about()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        assert!(long_about.contains("Ordinary commands (including `attach`) auto-start Core"), "{long_about}");
+        assert!(long_about.contains("client-only"), "{long_about}");
+        assert!(long_about.contains("`--no-input` gives a read-only view"), "{long_about}");
+        assert!(!long_about.contains("`attach` (read-only)"), "{long_about}");
+
+        let mut cmd = Cli::command();
+        let core_help = cmd.find_subcommand_mut("core").unwrap().render_help().to_string();
+        for needle in ["status", "metrics", "mcp"] {
+            assert!(core_help.contains(needle), "core help missing {needle}: {core_help}");
+        }
+        let core_mcp_help = Cli::command()
+            .find_subcommand_mut("core")
+            .unwrap()
+            .find_subcommand_mut("mcp")
+            .unwrap()
+            .render_help()
+            .to_string();
+        for needle in ["status", "start", "stop", "restart"] {
+            assert!(core_mcp_help.contains(needle), "core mcp help missing {needle}: {core_mcp_help}");
+        }
+
         let mut cmd = Cli::command();
         let profile_help = cmd
             .find_subcommand_mut("profile")
             .unwrap()
             .render_help()
             .to_string();
-        for needle in ["import", "migrate", "list", "validate", "show", "save", "watch"] {
+        for needle in ["import", "migrate", "list", "validate", "show", "save", "watch", "create", "delete"] {
             assert!(profile_help.contains(needle), "profile help missing {needle}: {profile_help}");
         }
+        let mut cmd = Cli::command();
+        let session_help = cmd
+            .find_subcommand_mut("session")
+            .unwrap()
+            .render_help()
+            .to_string();
+        for needle in ["reconnect", "logging", "stats", "history", "read", "open-dir", "snapshot"] {
+            assert!(session_help.contains(needle), "session help missing {needle}: {session_help}");
+        }
+        let snapshot_help = Cli::command()
+            .find_subcommand_mut("session")
+            .unwrap()
+            .find_subcommand_mut("snapshot")
+            .unwrap()
+            .render_help()
+            .to_string();
+        assert!(snapshot_help.contains("--format"), "snapshot help missing --format: {snapshot_help}");
         let mut cmd = Cli::command();
         let attach_help = cmd
             .find_subcommand_mut("attach")
@@ -2252,6 +2730,170 @@ mod tests {
         assert!(cli.background);
         let cli = Cli::try_parse_from(["cli", "--background", "mcp", "--profile", "p"]).unwrap();
         assert!(cli.background);
+    }
+
+    #[test]
+    fn parses_alignment_management_commands() {
+        // core mcp status/start/stop/restart
+        for action in ["status", "start", "stop", "restart"] {
+            let cli = Cli::try_parse_from(["cli", "core", "mcp", action]).unwrap();
+            match cli.command {
+                Commands::Core {
+                    command: CoreCommands::Mcp { command },
+                } => match (action, command) {
+                    ("status", CoreMcpCommands::Status)
+                    | ("start", CoreMcpCommands::Start)
+                    | ("stop", CoreMcpCommands::Stop)
+                    | ("restart", CoreMcpCommands::Restart) => {}
+                    other => panic!("unexpected core mcp action: {other:?}"),
+                },
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert!(Cli::try_parse_from(["cli", "core", "mcp", "pause"]).is_err());
+
+        // profile create / delete
+        let cli = Cli::try_parse_from(["cli", "profile", "create", "demo", "--file", "demo.yaml"])
+            .unwrap();
+        match cli.command {
+            Commands::Profile {
+                command: ProfileCommands::Create(args),
+            } => {
+                assert_eq!(args.id, "demo");
+                assert_eq!(args.file.as_deref(), Some(Path::new("demo.yaml")));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["cli", "profile", "create", "demo"]).is_ok());
+        assert!(Cli::try_parse_from(["cli", "profile", "create"]).is_err());
+        let cli = Cli::try_parse_from(["cli", "profile", "delete", "demo"]).unwrap();
+        match cli.command {
+            Commands::Profile {
+                command: ProfileCommands::Delete { id },
+            } => assert_eq!(id, "demo"),
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["cli", "profile", "delete"]).is_err());
+
+        // session stats / history / read / snapshot / open-dir
+        let cli = Cli::try_parse_from(["cli", "session", "stats", "s-1"]).unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::Stats { session_id },
+            } => assert_eq!(session_id, "s-1"),
+            other => panic!("unexpected: {other:?}"),
+        }
+        let cli = Cli::try_parse_from([
+            "cli", "session", "history", "s-1", "--max-lines", "20",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::History(args),
+            } => {
+                assert_eq!(args.session_id, "s-1");
+                assert_eq!(args.max_lines, Some(20));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["cli", "session", "history", "s-1"]).unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::History(args),
+            } => assert_eq!(args.max_lines, None),
+            other => panic!("unexpected: {other:?}"),
+        }
+        let cli = Cli::try_parse_from([
+            "cli", "session", "read", "s-1", "--max-lines", "10", "--max-bytes", "2048",
+            "--filter", "error",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::Read(args),
+            } => {
+                assert_eq!(args.session_id, "s-1");
+                assert_eq!(args.max_lines, Some(10));
+                assert_eq!(args.max_bytes, Some(2048));
+                assert_eq!(args.filter.as_deref(), Some("error"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["cli", "session", "snapshot", "s-1"]).unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::Snapshot(args),
+            } => {
+                assert_eq!(args.session_id, "s-1");
+                assert!(matches!(args.format, SnapshotFormatArg::Text));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let cli = Cli::try_parse_from([
+            "cli", "session", "snapshot", "s-1", "--format", "json",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::Snapshot(args),
+            } => assert!(matches!(args.format, SnapshotFormatArg::Json)),
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["cli", "session", "snapshot", "s-1", "--format", "yaml"]).is_err());
+        let cli = Cli::try_parse_from(["cli", "session", "open-dir", "/work/demo"]).unwrap();
+        match cli.command {
+            Commands::Session {
+                command: SessionCommands::OpenDir { directory },
+            } => assert_eq!(directory, "/work/demo"),
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["cli", "session", "open-dir"]).is_err());
+        assert_eq!(
+            SnapshotFormat::from(SnapshotFormatArg::Json),
+            SnapshotFormat::Json
+        );
+    }
+
+    #[test]
+    fn attach_seq_and_resync_decisions_are_pure() {
+        // First snapshot establishes the baseline seq.
+        let mut sync = AttachSync::new(7, 2);
+        assert_eq!(sync.last_seq(), 7);
+
+        // Consecutive deltas are applied in order.
+        assert_eq!(sync.on_delta(8), DeltaSeqDecision::Apply);
+        assert_eq!(sync.last_seq(), 8);
+        assert_eq!(sync.on_delta(9), DeltaSeqDecision::Apply);
+        assert_eq!(sync.last_seq(), 9);
+
+        // Duplicate and stale seqs are ignored without changing last_seq.
+        assert_eq!(sync.on_delta(9), DeltaSeqDecision::Ignore);
+        assert_eq!(sync.on_delta(7), DeltaSeqDecision::Ignore);
+        assert_eq!(sync.last_seq(), 9);
+
+        // Gap triggers resync without advancing last_seq.
+        assert_eq!(sync.on_delta(11), DeltaSeqDecision::Resync);
+        assert_eq!(sync.last_seq(), 9);
+
+        // terminal.resync event triggers resync only when beyond last_seq.
+        assert_eq!(sync.on_resync(9), ResyncEventDecision::Stale);
+        assert_eq!(sync.on_resync(12), ResyncEventDecision::Resync);
+
+        // Retry budget is bounded and resets on a successful snapshot.
+        assert!(sync.try_resync());
+        assert!(sync.try_resync());
+        assert!(!sync.try_resync());
+        sync.on_snapshot(12);
+        assert_eq!(sync.last_seq(), 12);
+        assert!(sync.try_resync());
+        assert_eq!(sync.on_delta(13), DeltaSeqDecision::Apply);
+
+        // Session stream skips a gap after emitting a resync marker.
+        sync.skip_to(20);
+        assert_eq!(sync.last_seq(), 20);
+        assert_eq!(sync.on_delta(21), DeltaSeqDecision::Apply);
+        sync.skip_to(15);
+        assert_eq!(sync.last_seq(), 21);
     }
 
     #[test]
