@@ -6,6 +6,7 @@
 //! window or OS focus.
 
 mod harness;
+mod pages;
 mod smoke;
 mod ssh;
 mod types;
