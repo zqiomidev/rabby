@@ -4726,12 +4726,18 @@ impl GuiApp {
                             path("connection.keepalive.interval_seconds"),
                             seconds.to_string(),
                         ));
+                    } else {
+                        out.push(FieldPatch::remove(path(
+                            "connection.keepalive.interval_seconds",
+                        )));
                     }
                     if let Some(count) = count {
                         out.push(FieldPatch::number(
                             path("connection.keepalive.count"),
                             count.to_string(),
                         ));
+                    } else {
+                        out.push(FieldPatch::remove(path("connection.keepalive.count")));
                     }
                 }
                 if modal.ready_timeout.trim().is_empty() {

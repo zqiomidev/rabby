@@ -1686,7 +1686,6 @@ fn ssh_advanced_settings_validation_units_echo_and_clear(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-#[ignore = "known defect: partial keepalive clear leaves sibling"]
 fn ssh_advanced_partial_keepalive_clear_removes_interval(cx: &mut TestAppContext) {
     let _data = DataDirGuard::new();
     let mut env = HeadlessConnectionsEnv::new(cx);
