@@ -6,12 +6,10 @@ use super::terminal::{CursorShapePref, RightClickMode, TerminalUiSettings};
 use super::wasm::{parse_wasm_defaults, WasmDefaults};
 use super::yaml_patch::{patch_yaml_path, PatchValue};
 
-/// `app.theme_mode` selection.
+/// `app.theme_mode` selection (defaults to `auto`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeModePref {
-    /// Key absent: keep using `app.theme` directly (legacy behaviour).
     #[default]
-    Unset,
     Auto,
     Dark,
     Light,
@@ -27,12 +25,11 @@ impl ThemeModePref {
         }
     }
 
-    pub fn as_yaml(self) -> Option<&'static str> {
+    pub fn as_yaml(self) -> &'static str {
         match self {
-            Self::Unset => None,
-            Self::Auto => Some("auto"),
-            Self::Dark => Some("dark"),
-            Self::Light => Some("light"),
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
         }
     }
 }
@@ -114,7 +111,7 @@ impl Default for ExtraSettings {
     fn default() -> Self {
         Self {
             theme_light: None,
-            theme_mode: ThemeModePref::Unset,
+            theme_mode: ThemeModePref::Auto,
             reduce_motion: false,
             density: UiDensity::Compact,
             ui_scale: DEFAULT_UI_SCALE,
@@ -222,10 +219,7 @@ pub fn patch_app_theme_mode(yaml: &str, mode: ThemeModePref) -> String {
     patch_yaml_path(
         yaml,
         &["app", "theme_mode"],
-        match mode.as_yaml() {
-            Some(value) => PatchValue::Str(value.to_string()),
-            None => PatchValue::Null,
-        },
+        PatchValue::Str(mode.as_yaml().to_string()),
     )
 }
 

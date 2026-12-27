@@ -465,7 +465,7 @@ impl GuiApp {
             settings: GuiSettings::default(),
             settings_ui: settings::SettingsUi::new(),
             theme_light: None,
-            theme_mode: ThemeModePref::Unset,
+            theme_mode: ThemeModePref::Auto,
             system_dark: true,
             density: UiDensity::Compact,
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,

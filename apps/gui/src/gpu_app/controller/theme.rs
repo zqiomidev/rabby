@@ -6,7 +6,7 @@ use std::time::Instant;
 use gpui::Context;
 
 use crate::ipc_client::ConnectionStatus;
-use crate::workspace_config::{patch_global_theme, patch_global_workspace};
+use crate::workspace_config::patch_global_workspace;
 use crate::settings_config::ThemeModePref;
 
 
@@ -72,12 +72,6 @@ impl GuiApp {
             .filter(|id| theme_exists(id) && theme_mode(id) == Some(dotterm_theme::ThemeMode::Light))
             .unwrap_or_else(|| "paper-light".to_string());
         match self.theme_mode {
-            ThemeModePref::Unset => self
-                .settings
-                .theme
-                .clone()
-                .filter(|id| theme_exists(id))
-                .unwrap_or_else(|| "graphite-dark".to_string()),
             ThemeModePref::Dark => dark_theme,
             ThemeModePref::Light => light_theme,
             ThemeModePref::Auto => {
@@ -139,13 +133,7 @@ impl GuiApp {
             .desired_content
             .clone()
             .unwrap_or_else(|| doc.content.clone());
-        let mut content = patch_global_workspace(&base, &self.settings.layout);
-        // Theme choices are patched directly by the settings UI; only the
-        // legacy (theme_mode unset) path rewrites `app.theme` here.
-        if self.theme_mode == ThemeModePref::Unset {
-            let base_theme = self.resolve_base_theme_id();
-            content = patch_global_theme(&content, &base_theme);
-        }
+        let content = patch_global_workspace(&base, &self.settings.layout);
         if content == doc.content && self.settings_ui.desired_content.is_none() {
             self.settings_dirty = false;
             self.settings_save_at = None;

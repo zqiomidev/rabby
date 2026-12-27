@@ -101,23 +101,10 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(super) fn render_color_scheme_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let base_id = self.resolve_base_theme_id();
-        let base_mode = self
-            .theme_registry
-            .get(&base_id)
-            .map(|def| def.mode)
-            .unwrap_or(ThemeMode::Dark);
         let active_mode_idx = match self.theme_mode {
             ThemeModePref::Auto => 0,
             ThemeModePref::Dark => 1,
             ThemeModePref::Light => 2,
-            ThemeModePref::Unset => {
-                if base_mode == ThemeMode::Light {
-                    2
-                } else {
-                    1
-                }
-            }
         };
         let mode_control = segmented_control(
             p,

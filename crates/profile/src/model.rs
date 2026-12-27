@@ -803,9 +803,9 @@ pub const MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE: u32 = 60_000;
 /// `mcp_server.session_access`: which sessions/profile groups MCP tools may
 /// control. `profiles` maps individual session Profile ids to allowed (explicit
 /// session override); `groups` maps profile group ids to allowed (unlisted
-/// groups stay allowed for backwards compatibility); `allow_temporary` (default
-/// false) gates sessions whose Profile belongs to no group (built-in /
-/// quick-connect / temporary profiles).
+/// groups default to denied); `allow_temporary` (default false) gates sessions
+/// whose Profile belongs to no group (built-in / quick-connect / temporary
+/// profiles).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpSessionAccessConfig {
@@ -849,18 +849,19 @@ impl Default for McpServerSettings {
 }
 
 impl McpServerSettings {
-    /// Session access policy (defaults: all named groups allowed, temporary
-    /// sessions rejected).
+    /// Session access policy (defaults: all groups denied, temporary sessions
+    /// rejected, explicit `profiles` overrides win).
     pub fn session_access(&self) -> McpSessionAccessConfig {
         self.session_access.clone().unwrap_or_default()
     }
 
     /// Whether MCP tools may operate on a session belonging to
-    /// `profile_group` (None = temporary / ungrouped Profile).
+    /// `profile_group` (None = temporary / ungrouped Profile). Only groups
+    /// explicitly set to `true` are allowed.
     pub fn allows_session_group(&self, profile_group: Option<&str>) -> bool {
         let access = self.session_access();
         match profile_group.map(str::trim).filter(|g| !g.is_empty()) {
-            Some(group) => access.groups.get(group).copied().unwrap_or(true),
+            Some(group) => access.groups.get(group).copied().unwrap_or(false),
             None => access.allow_temporary,
         }
     }
@@ -1347,8 +1348,8 @@ pub struct AppConfig {
     /// `auto` on a light OS appearance (default `paper-light`).
     #[serde(default)]
     pub theme_light: Option<String>,
-    /// Colour scheme mode: `auto` (follow OS) | `dark` | `light`. Absent keeps
-    /// the legacy behaviour of using `app.theme` directly.
+    /// Colour scheme mode: `auto` (follow OS) | `dark` | `light`. Absent is
+    /// treated as `auto`.
     #[serde(default)]
     pub theme_mode: Option<ThemeModePreference>,
     /// External editor command template for opening Profile files from the GUI
@@ -1869,7 +1870,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_ui_additive_fields_parse_with_backwards_compatible_defaults() {
+    fn settings_ui_additive_fields_parse_with_defaults() {
         // `terminal` defaults stay backwards compatible for existing files.
         let default_terminal: TerminalConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(default_terminal.right_click, TerminalRightClick::Menu);
@@ -1901,10 +1902,11 @@ mod tests {
         .unwrap();
         assert_eq!(app.theme_mode, Some(ThemeModePreference::Auto));
         assert_eq!(app.theme_light.as_deref(), Some("paper-light"));
-        let legacy: AppConfig = serde_json::from_value(serde_json::json!({"theme": "graphite-dark"})).unwrap();
-        assert!(legacy.theme_mode.is_none());
-        assert!(legacy.theme_light.is_none());
-        assert!(!legacy.reduce_motion);
+        let minimal: AppConfig = serde_json::from_value(serde_json::json!({"theme": "graphite-dark"})).unwrap();
+        // Absent theme_mode resolves to `auto` in the GUI (no legacy behaviour).
+        assert!(minimal.theme_mode.is_none());
+        assert!(minimal.theme_light.is_none());
+        assert!(!minimal.reduce_motion);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use serde_yaml::Value;
     fn parses_extra_settings_with_defaults() {
         let extra = parse_extra_settings(GLOBAL);
         assert_eq!(extra.theme_light, None);
-        assert_eq!(extra.theme_mode, ThemeModePref::Unset);
+        assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(!extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Compact);
         // UI zoom defaults to 115% for missing/invalid values.
@@ -51,7 +51,7 @@ terminal:
         // Unknown/invalid values fall back to defaults (including ui_scale 115%).
         let invalid = "app:\n  density: huge\n  theme_mode: sideways\n  ui_scale: 9.0\n";
         let extra = parse_extra_settings(invalid);
-        assert_eq!(extra.theme_mode, ThemeModePref::Unset);
+        assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert_eq!(extra.density, UiDensity::Compact);
         assert!((extra.ui_scale - 1.15).abs() < 1e-6);
     }
