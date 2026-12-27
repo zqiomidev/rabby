@@ -1107,6 +1107,7 @@ impl GuiApp {
         let form = self.settings_ui.mcp_form.clone();
         let active_tab = self.settings_ui.mcp_tab;
         let token_revealed = self.settings_ui.mcp_token_revealed;
+        let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
         let (inline_errors, unmapped_diagnostics) = mcp_inline_errors(
             &self.settings_ui.mcp_issues,
             &self.settings_ui.diagnostics,
@@ -1779,6 +1780,7 @@ impl GuiApp {
                         });
                     }
                     binding_groups.push(PanelBindingGroup {
+                        key: group.id.clone(),
                         dot: Some(panel_group_dot(p, &group.color)),
                         name: group.name.clone(),
                         control: Some(group_toggle),
@@ -1809,6 +1811,7 @@ impl GuiApp {
                         });
                     }
                     binding_groups.push(PanelBindingGroup {
+                        key: "__ungrouped".to_string(),
                         dot: None,
                         name: t("settings.common.ungrouped"),
                         control: None,
@@ -1817,10 +1820,12 @@ impl GuiApp {
                 }
                 rows.push(panel_binding_list(
                     p,
-                    t("settings.mcp.column.scope"),
+                    "mcp",
                     t("settings.mcp.column.access"),
                     binding_groups,
+                    &binding_collapsed,
                     Some(t("settings.mcp.empty_sessions")),
+                    cx,
                 ));
                 let allow_temp = form.allow_temporary_sessions;
                 rows.push(panel_binding_setting_row(

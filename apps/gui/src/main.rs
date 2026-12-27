@@ -2172,6 +2172,26 @@ mod tests {
         assert!(settings_view.contains("panel_binding_list("));
         assert!(!panels.contains("panel_table_group_row"));
         assert!(!panels.contains("panel_table_child_row"));
+        // Binding cards have stable row ids (immediate hover repaint) and
+        // collapsible profile groups.
+        assert!(panels.contains("binding-group-row-"));
+        assert!(panels.contains("binding-group-toggle-"));
+        assert!(panels.contains("binding-child-"));
+        assert!(panels.contains("binding_collapsed"));
+        assert!(panels.contains("\"chevron-right\""));
+        // Highlight group rows no longer duplicate the global/binding off
+        // controls with a per-group switch; every group uses the same marker.
+        assert!(!panels.contains("toggle_highlight_group_enabled"));
+        assert!(!panels.contains("hl-group-enabled-"));
+        // Quick-command default group uses an explicit badge + star action
+        // instead of raw "★" / checkmark iconography.
+        assert!(panels.contains("settings.quick_commands.default_badge"));
+        assert!(panels.contains("\"star-fill\""));
+        assert!(panels.contains("\"star\""));
+        assert!(!panels.contains("SharedString::from(\"★\")"));
+        assert!(!panels.contains("SharedString::from(format!(\"cmd-group-default-{idx}\")),\n                                \"check\""));
+        // Row action hit areas are 30px with 15px icons and accessible ids.
+        assert!(panels.contains("icon(icon_name, 15.0, p.text_secondary)"));
         // Quick-command rows show name + command on one line.
         assert!(panels.contains("cmd-edit-"));
         assert!(!panels.contains(".flex_col()\n                                    .flex_1\n                                    .min_w(rp(0.))\n                                    .gap(gpui::rems(1.0 / 13.0))"));

@@ -15,7 +15,7 @@
 //! and hot-reload immediately. All strings are localized through `t()`.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -25,6 +25,7 @@ use gpui::{
     Window,
 };
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
+use gpui_kit::TestSupportExt as _;
 
 use dotterm_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 
@@ -33,7 +34,7 @@ use super::settings_widgets::{
     dropdown_panel, icon_button, input_box, page_title, primary_button, readonly_field,
     secondary_button, toggle_switch, DropdownItem, FormRow, IconButtonOptions,
 };
-use super::util::{rp, mono_font, to_gpui, Palette, RADIUS_LG, RADIUS_SM};
+use super::util::{rp, mono_font, tip, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
@@ -167,6 +168,9 @@ pub(super) struct ConfigPanelsUi {
     pub cmd_tab: CommandTab,
     pub dropdown: Option<PanelDropdown>,
     pub dropdown_anchors: Rc<RefCell<HashMap<PanelDropdown, Bounds<Pixels>>>>,
+    /// Collapsed profile-group cards in the shared session-binding lists,
+    /// keyed by `"<panel>:<profile-group-id>"`.
+    pub binding_collapsed: HashSet<String>,
 }
 
 #[derive(Default, Clone)]
@@ -348,22 +352,25 @@ fn icon_action_button_window(
     cx: &mut Context<GuiApp>,
     on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
-    div()
-        .id(id.into())
+    let id: SharedString = id.into();
+    let el = div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .test_support()
         .role(Role::Button)
-        .aria_label(aria)
+        .aria_label(aria.clone())
         .flex()
         .items_center()
         .justify_center()
-        .w(rp(28.))
-        .h(rp(28.))
-        .rounded(rp(RADIUS_SM))
-        .text_color(p.text_secondary)
+        .w(rp(30.))
+        .h(rp(30.))
+        .flex_shrink_0()
+        .rounded(rp(RADIUS_MD))
         .cursor_pointer()
-        .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+        .hover(|s| s.bg(p.bg_hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| on_click(this, window, cx)))
-        .child(icon(icon_name, 14.0, p.text_secondary))
-        .into_any_element()
+        .child(icon(icon_name, 15.0, p.text_secondary));
+    tip(el, aria, p).into_any_element()
 }
 
 fn icon_action_button(
@@ -374,22 +381,25 @@ fn icon_action_button(
     cx: &mut Context<GuiApp>,
     on_click: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
-    div()
-        .id(id.into())
+    let id: SharedString = id.into();
+    let el = div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .test_support()
         .role(Role::Button)
-        .aria_label(aria)
+        .aria_label(aria.clone())
         .flex()
         .items_center()
         .justify_center()
-        .w(rp(28.))
-        .h(rp(28.))
-        .rounded(rp(RADIUS_SM))
-        .text_color(p.text_secondary)
+        .w(rp(30.))
+        .h(rp(30.))
+        .flex_shrink_0()
+        .rounded(rp(RADIUS_MD))
         .cursor_pointer()
-        .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+        .hover(|s| s.bg(p.bg_hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
-        .child(icon(icon_name, 14.0, p.text_secondary))
-        .into_any_element()
+        .child(icon(icon_name, 15.0, p.text_secondary));
+    tip(el, aria, p).into_any_element()
 }
 
 fn swatch_box(p: &Palette, color: &str) -> AnyElement {
@@ -1106,6 +1116,8 @@ pub(super) struct PanelBindingChild {
 }
 
 pub(super) struct PanelBindingGroup {
+    /// Stable key within the panel (`profile group id` or `__ungrouped`).
+    pub key: String,
     pub dot: Option<gpui::Rgba>,
     pub name: String,
     pub control: Option<AnyElement>,
@@ -1113,29 +1125,31 @@ pub(super) struct PanelBindingGroup {
 }
 
 /// Unified "scope → binding/permission" list used by session logging, highlight
-/// binding, quick-command binding and MCP session access. Single column header
-/// plus one rounded card per profile group: tinted group header (color dot +
-/// semibold name + right-aligned control), indented child session rows with the
-/// same fixed-width control column. No tree connector lines.
+/// binding, quick-command binding and MCP session access. A subtle right-hand
+/// column label sits above one rounded card per profile group: tinted,
+/// collapsible group header (chevron + color dot + semibold name + right
+/// control), indented child session rows sharing the same 200px control column,
+/// and a separate card for ungrouped sessions. Stable row ids are required so
+/// GPUI repaints hover feedback immediately when the pointer leaves a row.
 pub(super) fn panel_binding_list(
     p: &Palette,
-    left_header: String,
+    panel_key: &'static str,
     right_header: String,
     groups: Vec<PanelBindingGroup>,
+    collapsed: &HashSet<String>,
     empty_text: Option<String>,
+    cx: &mut Context<GuiApp>,
 ) -> AnyElement {
     let header = div()
         .flex()
         .items_center()
-        .justify_between()
-        .gap(gpui::rems(10.0 / 13.0))
+        .justify_end()
         .w_full()
-        .h(rp(30.0))
+        .h(rp(28.0))
         .px(rp(4.0))
         .text_size(p.text(12.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.text_muted)
-        .child(SharedString::from(left_header))
         .child(
             div()
                 .w(rp(PANEL_SELECT_WIDTH))
@@ -1163,7 +1177,17 @@ pub(super) fn panel_binding_list(
             );
         }
     }
-    for group in groups {
+    for (group_idx, group) in groups.into_iter().enumerate() {
+        let collapse_key = format!("{panel_key}:{}", group.key);
+        let is_collapsed = collapsed.contains(&collapse_key);
+        let key_for_click = collapse_key.clone();
+        let toggle_click = cx.listener(move |this: &mut GuiApp, _: &ClickEvent, _window, cx| {
+            let set = &mut this.settings_ui.config_panels.binding_collapsed;
+            if !set.remove(&key_for_click) {
+                set.insert(key_for_click.clone());
+            }
+            cx.notify();
+        });
         let mut card = panel_card(p);
         let dot = match group.dot {
             Some(color) => div()
@@ -1185,27 +1209,55 @@ pub(super) fn panel_binding_list(
                 .border_color(p.border_default)
                 .into_any_element(),
         };
+        let group_name = group.name.clone();
         let mut head = div()
+            .id(SharedString::from(format!(
+                "binding-group-row-{panel_key}-{group_idx}"
+            )))
             .flex()
             .items_center()
-            .gap(gpui::rems(10.0 / 13.0))
             .w_full()
-            .min_h(rp(46.0))
+            .h(rp(46.0))
             .px(rp(14.0))
-            .py(rp(6.0))
             .bg(p.bg_canvas)
-            .child(dot)
+            .hover(|style| style.bg(p.bg_hover))
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "binding-group-toggle-{panel_key}-{group_idx}"
+                    )))
+                    .accessibility_id(format!(
+                        "binding-group-toggle-{panel_key}-{group_idx}"
+                    ))
+                    .role(Role::Button)
+                    .aria_label(group_name)
+                    .aria_expanded(!is_collapsed)
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(8.0 / 13.0))
                     .flex_1()
                     .min_w(rp(0.0))
-                    .text_size(p.text(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(SharedString::from(group.name)),
+                    .h_full()
+                    .cursor_pointer()
+                    .on_click(toggle_click)
+                    .child(icon(
+                        if is_collapsed { "chevron-right" } else { "chevron-down" },
+                        14.0,
+                        p.text_muted,
+                    ))
+                    .child(dot)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(rp(0.0))
+                            .text_size(p.text(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text_primary)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(SharedString::from(group.name)),
+                    ),
             );
         if let Some(control) = group.control {
             head = head.child(panel_control_col(control));
@@ -1213,41 +1265,46 @@ pub(super) fn panel_binding_list(
             head = head.child(div().w(rp(PANEL_SELECT_WIDTH)).flex_shrink_0());
         }
         card = card.child(head);
-        for child in group.children {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(gpui::rems(10.0 / 13.0))
-                    .w_full()
-                    .min_h(rp(42.0))
-                    .pl(rp(34.0))
-                    .pr(rp(14.0))
-                    .py(rp(4.0))
-                    .border_t_1()
-                    .border_color(p.border_subtle)
-                    .bg(p.bg_surface)
-                    .hover(|style| style.bg(p.bg_hover))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rp(0.0))
-                            .text_size(p.text(13.0))
-                            .text_color(p.text_primary)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(SharedString::from(child.name)),
-                    )
-                    .child(panel_control_col(child.control)),
-            );
+        if !is_collapsed {
+            for (child_idx, child) in group.children.into_iter().enumerate() {
+                card = card.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "binding-child-{panel_key}-{group_idx}-{child_idx}"
+                        )))
+                        .flex()
+                        .items_center()
+                        .gap(gpui::rems(10.0 / 13.0))
+                        .w_full()
+                        .min_h(rp(44.0))
+                        .pl(rp(54.0))
+                        .pr(rp(14.0))
+                        .py(rp(4.0))
+                        .border_t_1()
+                        .border_color(p.border_subtle)
+                        .bg(p.bg_surface)
+                        .hover(|style| style.bg(p.bg_hover))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(rp(0.0))
+                                .text_size(p.text(13.0))
+                                .text_color(p.text_primary)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(SharedString::from(child.name)),
+                        )
+                        .child(panel_control_col(child.control)),
+                );
+            }
         }
         list = list.child(card.into_any_element());
     }
     div()
         .flex()
         .flex_col()
-        .gap(rp(8.0))
+        .gap(rp(6.0))
         .w_full()
         .child(header)
         .child(list)
@@ -1360,6 +1417,7 @@ impl GuiApp {
         let error = self.settings_ui.config_panels.logging_error.clone();
         let active_tab = self.settings_ui.config_panels.log_tab;
         let open_kind = self.settings_ui.config_panels.dropdown.clone();
+        let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
         let field_err = |key: &str| err_map.get(key).cloned();
         let field_input = |this: &mut Self,
                            key: &'static str,
@@ -1659,6 +1717,7 @@ impl GuiApp {
                         });
                     }
                     binding_groups.push(PanelBindingGroup {
+                        key: group.id.clone(),
                         dot: Some(panel_group_dot(p, &group.color)),
                         name: group.name,
                         control: Some(group_toggle),
@@ -1689,6 +1748,7 @@ impl GuiApp {
                 }
                 if !ungrouped_children.is_empty() {
                     binding_groups.push(PanelBindingGroup {
+                        key: "__ungrouped".to_string(),
                         dot: None,
                         name: t("settings.common.ungrouped"),
                         control: None,
@@ -1697,10 +1757,12 @@ impl GuiApp {
                 }
                 body.push(panel_binding_list(
                     p,
-                    t("settings.logging.column.scope"),
+                    "log",
                     t("settings.logging.column.default_record"),
                     binding_groups,
+                    &binding_collapsed,
                     None,
+                    cx,
                 ));
             }
         }
@@ -1862,13 +1924,6 @@ pub(super) fn t_o(key: &str) -> String {
 // ---------------------------------------------------------------------------
 
 impl GuiApp {
-    fn toggle_highlight_group_enabled(&mut self, group_id: &str, cx: &mut Context<Self>) {
-        if let Some(group) = self.settings.highlight_groups.get_mut(group_id) {
-            group.enabled = !group.enabled;
-        }
-        self.commit_highlights(cx);
-    }
-
     pub(super) fn toggle_highlights_enabled(&mut self, cx: &mut Context<Self>) {
         self.settings.highlights_enabled = !self.settings.highlights_enabled;
         self.settings_ui.config_panels.logging.highlights_enabled = self.settings.highlights_enabled;
@@ -1885,6 +1940,7 @@ impl GuiApp {
         let group = self.settings_ui.config_panels.hl_group.clone();
         let enabled = self.settings.highlights_enabled;
         let open_kind = self.settings_ui.config_panels.dropdown.clone();
+        let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
 
         let tabs = panel_tabs(
             p,
@@ -1908,7 +1964,7 @@ impl GuiApp {
         let mut body: Vec<AnyElement> = Vec::new();
         match active_tab {
             HighlightTab::Groups => {
-                let group_entries: Vec<(String, String, bool)> = self
+                let group_entries: Vec<(String, String)> = self
                     .settings
                     .highlight_groups
                     .iter()
@@ -1918,7 +1974,7 @@ impl GuiApp {
                         } else {
                             cfg.name.clone()
                         };
-                        (id.clone(), name, cfg.enabled)
+                        (id.clone(), name)
                     })
                     .collect();
                 let default_selected = group.is_empty();
@@ -1945,6 +2001,8 @@ impl GuiApp {
                 let mut group_card = panel_card(p);
                 let default_row = div()
                     .id("hl-group-default")
+                    .accessibility_id("hl-group-default")
+                    .test_support()
                     .role(Role::Button)
                     .aria_label(t("settings.highlights.default_group"))
                     .aria_selected(default_selected)
@@ -1952,7 +2010,7 @@ impl GuiApp {
                     .items_center()
                     .gap(gpui::rems(9.0 / 13.0))
                     .w_full()
-                    .min_h(gpui::rems(44.0 / 13.0))
+                    .min_h(gpui::rems(46.0 / 13.0))
                     .px(gpui::rems(14.0 / 13.0))
                     .cursor_pointer()
                     .bg(if default_selected { p.bg_active } else { p.bg_surface })
@@ -1961,7 +2019,26 @@ impl GuiApp {
                         this.settings_ui.config_panels.hl_group.clear();
                         cx.notify();
                     }))
-                    .child(icon("list", 14.0, p.text_secondary))
+                    .child(
+                        div()
+                            .w(rp(14.))
+                            .h(rp(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .w(rp(8.))
+                                    .h(rp(8.))
+                                    .rounded_full()
+                                    .bg(if default_selected {
+                                        p.accent
+                                    } else {
+                                        p.text_secondary
+                                    }),
+                            ),
+                    )
                     .child(
                         div()
                             .text_size(p.text(13.0))
@@ -1970,14 +2047,15 @@ impl GuiApp {
                             .child(SharedString::from(t("settings.highlights.default_group"))),
                     );
                 group_card = group_card.child(default_row);
-                for (idx, (gid, name, group_enabled)) in group_entries.iter().enumerate() {
+                for (idx, (gid, name)) in group_entries.iter().enumerate() {
                     let selected = group == *gid;
                     let gid_click = gid.clone();
-                    let gid_toggle = gid.clone();
                     let gid_edit = gid.clone();
                     let gid_delete = gid.clone();
                     let row = div()
                         .id(SharedString::from(format!("hl-group-{gid}")))
+                        .accessibility_id(format!("hl-group-{gid}"))
+                        .test_support()
                         .role(Role::Button)
                         .aria_label(name.clone())
                         .aria_selected(selected)
@@ -1985,7 +2063,7 @@ impl GuiApp {
                         .items_center()
                         .gap(gpui::rems(9.0 / 13.0))
                         .w_full()
-                        .min_h(gpui::rems(44.0 / 13.0))
+                        .min_h(gpui::rems(46.0 / 13.0))
                         .px(gpui::rems(14.0 / 13.0))
                         .border_t_1()
                         .border_color(p.border_subtle)
@@ -1998,11 +2076,23 @@ impl GuiApp {
                         }))
                         .child(
                             div()
-                                .w(rp(8.))
-                                .h(rp(8.))
-                                .rounded_full()
+                                .w(rp(14.))
+                                .h(rp(14.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .flex_shrink_0()
-                                .bg(if selected { p.accent } else { p.text_secondary }),
+                                .child(
+                                    div()
+                                        .w(rp(8.))
+                                        .h(rp(8.))
+                                        .rounded_full()
+                                        .bg(if selected {
+                                            p.accent
+                                        } else {
+                                            p.text_secondary
+                                        }),
+                                ),
                         )
                         .child(
                             div()
@@ -2016,15 +2106,6 @@ impl GuiApp {
                                 .text_ellipsis()
                                 .child(SharedString::from(name.clone())),
                         )
-                        .child(toggle_switch(
-                            SharedString::from(format!("hl-group-enabled-{idx}")),
-                            p,
-                            *group_enabled,
-                            cx,
-                            move |this, cx| {
-                                this.toggle_highlight_group_enabled(&gid_toggle, cx);
-                            },
-                        ))
                         .child(icon_action_button(
                             p,
                             SharedString::from(format!("hl-group-edit-{idx}")),
@@ -2130,12 +2211,14 @@ impl GuiApp {
                         let rid_edit = rule_id.clone();
                         let rid_delete = rule_id.clone();
                         let mut row = div()
+                            .id(SharedString::from(format!("hl-rule-row-{idx}")))
                             .flex()
                             .items_center()
                             .gap(gpui::rems(10.0 / 13.0))
                             .w_full()
-                            .min_h(gpui::rems(44.0 / 13.0))
-                            .px(gpui::rems(14.0 / 13.0));
+                            .min_h(gpui::rems(46.0 / 13.0))
+                            .px(gpui::rems(14.0 / 13.0))
+                            .hover(|style| style.bg(p.bg_hover));
                         if idx > 0 {
                             row = row.border_t_1().border_color(p.border_subtle);
                         }
@@ -2285,6 +2368,7 @@ impl GuiApp {
                         });
                     }
                     binding_groups.push(PanelBindingGroup {
+                        key: group.id.clone(),
                         dot: Some(panel_group_dot(p, &group.color)),
                         name: group.name,
                         control: Some(select),
@@ -2330,6 +2414,7 @@ impl GuiApp {
                 }
                 if !ungrouped_children.is_empty() {
                     binding_groups.push(PanelBindingGroup {
+                        key: "__ungrouped".to_string(),
                         dot: None,
                         name: t("settings.common.ungrouped"),
                         control: None,
@@ -2338,10 +2423,12 @@ impl GuiApp {
                 }
                 body.push(panel_binding_list(
                     p,
-                    t("settings.highlights.column.scope"),
+                    "hl",
                     t("settings.highlights.column.group"),
                     binding_groups,
+                    &binding_collapsed,
                     None,
+                    cx,
                 ));
             }
         }
@@ -2413,6 +2500,7 @@ impl GuiApp {
             .unwrap_or_else(QuickCommandGroup::default);
         let active_tab = self.settings_ui.config_panels.cmd_tab;
         let open_kind = self.settings_ui.config_panels.dropdown.clone();
+        let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
         let file_groups: Vec<(String, String, bool, Vec<String>, Vec<String>)> = file
             .groups
             .iter()
@@ -2478,14 +2566,16 @@ impl GuiApp {
                     let gid_delete = gid.clone();
                     let mut row = div()
                         .id(SharedString::from(format!("cmd-group-row-{gid}")))
+                        .accessibility_id(format!("cmd-group-row-{gid}"))
+                        .test_support()
                         .role(Role::Button)
                         .aria_label(gname.clone())
                         .aria_selected(selected_row)
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(9.0 / 13.0))
+                        .gap(gpui::rems(8.0 / 13.0))
                         .w_full()
-                        .min_h(gpui::rems(44.0 / 13.0))
+                        .min_h(gpui::rems(46.0 / 13.0))
                         .px(gpui::rems(14.0 / 13.0))
                         .cursor_pointer()
                         .bg(if selected_row { p.bg_active } else { p.bg_surface })
@@ -2500,7 +2590,7 @@ impl GuiApp {
                                 .min_w(rp(0.))
                                 .flex()
                                 .items_center()
-                                .gap(gpui::rems(6.0 / 13.0))
+                                .gap(gpui::rems(8.0 / 13.0))
                                 .child(
                                     div()
                                         .text_size(p.text(13.0))
@@ -2513,61 +2603,96 @@ impl GuiApp {
                                 )
                                 .children((*is_default).then(|| {
                                     div()
-                                        .text_size(p.text(13.0))
+                                        .flex()
+                                        .items_center()
+                                        .gap(rp(4.))
+                                        .h(rp(22.))
+                                        .px(rp(7.))
+                                        .rounded(rp(RADIUS_SM))
+                                        .bg(p.warning_tint)
+                                        .text_size(p.text(12.0))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.warning)
-                                        .child(SharedString::from("★"))
+                                        .child(icon("star-fill", 12.0, p.warning))
+                                        .child(SharedString::from(t(
+                                            "settings.quick_commands.default_badge",
+                                        )))
                                 })),
                         );
                     if !*is_default {
-                        row = row
-                            .child(icon_action_button(
-                                p,
-                                SharedString::from(format!("cmd-group-default-{idx}")),
-                                "check",
-                                t("settings.quick_commands.set_default"),
+                        let set_default = div()
+                            .id(SharedString::from(format!("cmd-group-default-{idx}")))
+                            .accessibility_id(format!("cmd-group-default-{idx}"))
+                            .test_support()
+                            .role(Role::Button)
+                            .aria_label(t("settings.quick_commands.set_default"))
+                            .flex()
+                            .items_center()
+                            .gap(rp(5.))
+                            .h(rp(30.))
+                            .px(rp(10.))
+                            .flex_shrink_0()
+                            .rounded(rp(RADIUS_MD))
+                            .border_1()
+                            .border_color(p.border_default)
+                            .bg(p.bg_surface)
+                            .cursor_pointer()
+                            .text_size(p.text(13.0))
+                            .text_color(p.text_secondary)
+                            .hover(|style| {
+                                style
+                                    .bg(p.bg_hover)
+                                    .border_color(p.border_strong)
+                                    .text_color(p.text_primary)
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.set_default_command_group(&gid_default, cx);
+                            }))
+                            .child(icon("star", 14.0, p.warning))
+                            .child(SharedString::from(t(
+                                "settings.quick_commands.set_default",
+                            )));
+                        row = row.child(set_default);
+                    }
+                    row = row.child(icon_action_button(
+                        p,
+                        SharedString::from(format!("cmd-group-rename-{idx}")),
+                        "edit",
+                        t("settings.highlights.rename_group"),
+                        cx,
+                        move |this, cx| {
+                            let existing = this
+                                .quick_commands_store
+                                .quick_commands_file()
+                                .groups
+                                .into_iter()
+                                .find(|g| g.id == gid_rename);
+                            let dialog = GroupDialog {
+                                edit_id: Some(gid_rename.clone()),
+                                name: existing
+                                    .as_ref()
+                                    .map(|g| g.name.clone())
+                                    .unwrap_or_default(),
+                                error: None,
+                            };
+                            this.set_group_dialog(
+                                GroupDialogKind::Command,
+                                Some(dialog),
                                 cx,
-                                move |this, cx| {
-                                    this.set_default_command_group(&gid_default, cx);
-                                },
-                            ))
-                            .child(icon_action_button(
-                                p,
-                                SharedString::from(format!("cmd-group-rename-{idx}")),
-                                "edit",
-                                t("settings.highlights.rename_group"),
-                                cx,
-                                move |this, cx| {
-                                    let existing = this
-                                        .quick_commands_store
-                                        .quick_commands_file()
-                                        .groups
-                                        .into_iter()
-                                        .find(|g| g.id == gid_rename);
-                                    let dialog = GroupDialog {
-                                        edit_id: Some(gid_rename.clone()),
-                                        name: existing
-                                            .as_ref()
-                                            .map(|g| g.name.clone())
-                                            .unwrap_or_default(),
-                                        error: None,
-                                    };
-                                    this.set_group_dialog(
-                                        GroupDialogKind::Command,
-                                        Some(dialog),
-                                        cx,
-                                    );
-                                },
-                            ))
-                            .child(icon_action_button(
-                                p,
-                                SharedString::from(format!("cmd-group-delete-{idx}")),
-                                "trash",
-                                t("settings.highlights.delete_group"),
-                                cx,
-                                move |this, cx| {
-                                    this.delete_command_group(&gid_delete, cx);
-                                },
-                            ));
+                            );
+                        },
+                    ));
+                    if !*is_default {
+                        row = row.child(icon_action_button(
+                            p,
+                            SharedString::from(format!("cmd-group-delete-{idx}")),
+                            "trash",
+                            t("settings.highlights.delete_group"),
+                            cx,
+                            move |this, cx| {
+                                this.delete_command_group(&gid_delete, cx);
+                            },
+                        ));
                     }
                     if idx > 0 {
                         row = row.border_t_1().border_color(p.border_subtle);
@@ -2622,6 +2747,8 @@ impl GuiApp {
                         let cid_edit = cid.clone();
                         let cid_del = cid.clone();
                         let mut row = panel_row_container(p, idx == 0)
+                            .id(SharedString::from(format!("cmd-row-{}", cmd.id)))
+                            .hover(|style| style.bg(p.bg_hover))
                             .child(
                                 div()
                                     .flex()
@@ -2741,6 +2868,7 @@ impl GuiApp {
                         });
                     }
                     binding_groups.push(PanelBindingGroup {
+                        key: group.id.clone(),
                         dot: Some(panel_group_dot(p, &group.color)),
                         name: group.name,
                         control: Some(select),
@@ -2772,6 +2900,7 @@ impl GuiApp {
                 }
                 if !ungrouped_children.is_empty() {
                     binding_groups.push(PanelBindingGroup {
+                        key: "__ungrouped".to_string(),
                         dot: None,
                         name: t("settings.common.ungrouped"),
                         control: None,
@@ -2780,10 +2909,12 @@ impl GuiApp {
                 }
                 body.push(panel_binding_list(
                     p,
-                    t("settings.quick_commands.column.scope"),
+                    "cmd",
                     t("settings.quick_commands.column.group"),
                     binding_groups,
+                    &binding_collapsed,
                     None,
+                    cx,
                 ));
             }
         }
