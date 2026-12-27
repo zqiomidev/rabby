@@ -325,3 +325,38 @@ fn serial_telnet_stream_and_local_controls_persist(cx: &mut TestAppContext) {
         Some(local_theme.as_str())
     );
 }
+
+#[gpui_kit::test]
+fn shared_dialog_scrolls_long_tabs_and_header_close_closes_modal(cx: &mut TestAppContext) {
+    let mut env = open_env(cx);
+    env.open_new_template(cx, 0);
+    env.wait_element(cx, "connection-modal-save", true, 3000, "ssh modal");
+    // Shared Dialog header renders the close icon button (`{id}-close`).
+    env.wait_element(cx, "connection-modal-close", true, 3000, "dialog close");
+    // Shared Dialog body keeps a bounded scroll region for long forms.
+    assert!(env.exists(cx, "connection-modal-tab-content"));
+
+    click_tab(&mut env, cx, "ciphers");
+    env.wait_element(
+        cx,
+        "ui-alg-chacha20_poly1305_openssh_com",
+        true,
+        3000,
+        "cipher checklist",
+    );
+    // The last compression option starts below the dialog viewport.
+    assert_eq!(env.try_find(cx, "ui-alg-none").map(|s| s.visible()), Some(false));
+    env.scroll_element(cx, "connection-modal-tab-content", 0.0, -4000.0);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !env.try_find(cx, "ui-alg-none").is_some_and(|s| s.visible()) {
+        assert!(Instant::now() < deadline, "dialog body did not scroll to compression list");
+        std::thread::sleep(Duration::from_millis(20));
+        env.frame(cx);
+    }
+    assert_eq!(env.find(cx, "ui-alg-none").selected(), Some(true));
+    env.click(cx, "ui-alg-none");
+    assert_eq!(env.find(cx, "ui-alg-none").selected(), Some(false));
+
+    env.click(cx, "connection-modal-close");
+    env.wait_modal_closed(cx);
+}

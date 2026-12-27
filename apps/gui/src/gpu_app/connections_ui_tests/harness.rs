@@ -383,6 +383,25 @@ impl HeadlessConnectionsEnv {
         self.pump_ipc(cx);
     }
 
+    /// Dispatch a scroll wheel event over an element (used to reveal lower
+    /// rows inside the shared scrollable dialog body).
+    pub(super) fn scroll_element(&mut self, cx: &mut TestAppContext, id: &str, dx: f32, dy: f32) {
+        self.frame(cx);
+        let eid = Self::eid(id);
+        cx.update_window(self.window, |_, window, cx| {
+            use gpui_kit::test::TestWindowExt as _;
+            window.scroll(
+                eid,
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(dx), gpui_kit::px(dy))),
+                cx,
+            );
+            window.render_frame(cx);
+        })
+        .unwrap_or_else(|e| panic!("scroll {id}: {e}"));
+        cx.run_until_parked();
+        self.pump_ipc(cx);
+    }
+
     /// Open an anchored dropdown by trigger id and click a row by index.
     pub(super) fn select_dropdown(&mut self, cx: &mut TestAppContext, trigger_id: &str, row_idx: usize) {
         self.click(cx, trigger_id);
