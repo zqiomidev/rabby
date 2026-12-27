@@ -18,7 +18,7 @@ use super::settings_widgets::{
     elevated_panel, icon_button, input_box_styled, primary_button, secondary_button,
     textarea_box, IconButtonOptions, InputBoxStyle,
 };
-use super::util::{mono_font, rp, status_dot, tip, DragGhost, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::{mono_font, rp, status_dot, tip, DragGhost, RADIUS_LG, RADIUS_MD};
 use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
@@ -80,17 +80,22 @@ impl GuiApp {
             let safe_id = chip_id.replace(':', "-");
             let chip = div()
                 .id(SharedString::from(format!("chip-{safe_id}")))
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .flex()
                 .items_center()
-                .h(gpui::rems(24.0 / 13.0))
-                .px(gpui::rems(5.0 / 13.0))
+                .h(gpui::rems(26.0 / 13.0))
+                .px(gpui::rems(10.0 / 13.0))
                 .flex_shrink_0()
-                .rounded(gpui::rems(RADIUS_SM / 13.0))
+                .rounded(gpui::rems(RADIUS_MD / 13.0))
+                .border_1()
+                .border_color(if applied { p.accent } else { p.border_default })
+                .bg(if applied { p.bg_active } else { p.bg_elevated })
                 .cursor_pointer()
                 .font_family(mono_font())
                 .text_size(p.text(13.0))
-                .text_color(if applied { p.accent } else { p.text_secondary })
-                .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+                .text_color(if applied { p.accent } else { p.text_primary })
+                .hover(|s| s.bg(p.bg_hover).border_color(p.border_strong).text_color(p.text_primary))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.on_chip_click(click_id.clone(), window, cx);
                 }))
@@ -100,9 +105,7 @@ impl GuiApp {
                         this.open_quick_edit_dialog(&edit_id, window, cx);
                     }),
                 )
-                .child(div().text_color(p.text_muted).child(SharedString::from("[")))
-                .child(SharedString::from(label))
-                .child(div().text_color(p.text_muted).child(SharedString::from("]")));
+                .child(SharedString::from(label));
             chip_elements.push(tip(chip, chip_tip, &p).into_any_element());
         }
 
@@ -139,9 +142,12 @@ impl GuiApp {
                     .h(rp(30.))
                     .flex_shrink_0()
                     .rounded(rp(RADIUS_MD))
+                    .border_1()
+                    .border_color(p.border_default)
+                    .bg(p.bg_elevated)
                     .cursor_pointer()
-                    .text_color(p.text_secondary)
-                    .hover(|s| s.bg(p.bg_hover).text_color(p.text_primary))
+                    .text_color(p.text_primary)
+                    .hover(|s| s.bg(p.bg_hover).border_color(p.border_strong).text_color(p.text_primary))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         if this.quick_dialog.is_some() {
                             this.close_quick_dialog(window, cx);
