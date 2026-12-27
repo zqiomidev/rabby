@@ -3465,8 +3465,16 @@ mod tests {
             tokio::spawn(async move {
                 if let Ok((mut socket, _)) = listener.accept().await {
                     if wait_for_input {
-                        let mut trigger = [0u8; 64];
-                        let _ = socket.read(&mut trigger).await;
+                        // Ignore initial telnet negotiation bytes and wait for
+                        // the test's explicit trigger payload.
+                        let mut seen = Vec::new();
+                        let mut buf = [0u8; 64];
+                        while !seen.windows(7).any(|w| w == b"trigger") {
+                            match socket.read(&mut buf).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => seen.extend_from_slice(&buf[..n]),
+                            }
+                        }
                     }
                     let mut payload = String::new();
                     for i in 0..lines {
@@ -3594,6 +3602,20 @@ mod tests {
             assert!(
                 tokio::time::Instant::now() < connected_deadline,
                 "restored telnet session did not connect"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Seeded scrollback is applied asynchronously after reconnect; wait
+        // until it is rendered so the new banner is not pushed out later.
+        let seeded_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let snap = state2.supervisor.snapshot(&sid).await.unwrap();
+            if snapshot_text(&snap).contains("END-OLD-MARKER") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < seeded_deadline,
+                "restored scrollback not seeded"
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
