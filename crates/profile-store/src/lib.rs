@@ -413,14 +413,15 @@ terminal:
 # Dotterm Theme Profile — Graphite Dark（kind: theme）
 # ============================================================================
 # 用途：深色内置主题；可被 global.app.theme 或 Profile appearance.theme 引用。
-# 最小必填：schema_version、id、kind: theme、name、tokens、ansi
+# 最小必填：schema_version、id、kind: theme、name、tokens、ansi（icons、metrics 可选）
 # 常用示例：
-#   - 派生主题：extends: [graphite-dark] 后覆盖需要的 token / ansi / icons
-#   - 只覆盖部分颜色：tokens 与 ansi 沿 extends 链深合并
+#   - 派生主题：extends: [graphite-dark] 后覆盖需要的 token / ansi / icons / metrics
+#   - 只覆盖部分字段：tokens、ansi、icons、metrics 沿 extends 链深合并
 # 说明：
-#   - tokens 为 29 个语义 UI/语法 Token；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
+#   - tokens 为 30 个语义 UI/语法 Token（含 bg.card）；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
 #   - ansi 为终端 16 色板（black..bright_white）
 #   - 可选 icons 图标调色板：shell.git_bash / shell.ssh / icon.foreground 等
+#   - 可选 metrics 数值尺寸/字号令牌：icon.size.nav / icon.size.inline / radius.lg / card.padding_x 等
 # 文档：docs/07-theme-design.md §2、docs/03-profile-spec.md §11
 # ============================================================================
 schema_version: 1
@@ -460,6 +461,15 @@ ansi:
 #   shell.git_bash: "#E24329"
 #   shell.ssh: "#2F855A"
 #   icon.foreground: "#E6E8EB"
+
+# ---------------------------------------------------------------------------
+# metrics（可选）：数值尺寸/字号令牌（docs/07 §2.7）；缺失项回退默认值
+# ---------------------------------------------------------------------------
+# metrics:
+#   icon.size.nav: 24
+#   icon.size.inline: 16
+#   radius.lg: 12
+#   card.padding_x: 20
 "##,
     ),
     (
@@ -469,14 +479,15 @@ ansi:
 # Dotterm Theme Profile — Paper Light（kind: theme）
 # ============================================================================
 # 用途：浅色内置主题；可被 global.app.theme 或 Profile appearance.theme 引用。
-# 最小必填：schema_version、id、kind: theme、name、tokens、ansi
+# 最小必填：schema_version、id、kind: theme、name、tokens、ansi（icons、metrics 可选）
 # 常用示例：
-#   - 派生主题：extends: [paper-light] 后覆盖需要的 token / ansi / icons
-#   - 只覆盖部分颜色：tokens 与 ansi 沿 extends 链深合并
+#   - 派生主题：extends: [paper-light] 后覆盖需要的 token / ansi / icons / metrics
+#   - 只覆盖部分字段：tokens、ansi、icons、metrics 沿 extends 链深合并
 # 说明：
-#   - tokens 为 29 个语义 UI/语法 Token；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
+#   - tokens 为 30 个语义 UI/语法 Token（含 bg.card）；颜色格式 #RGB / #RRGGBB / #RRGGBBAA
 #   - ansi 为终端 16 色板（black..bright_white）
 #   - 可选 icons 图标调色板：shell.git_bash / shell.ssh / icon.foreground 等
+#   - 可选 metrics 数值尺寸/字号令牌：icon.size.nav / icon.size.inline / radius.lg / card.padding_x 等
 # 文档：docs/07-theme-design.md §2、docs/03-profile-spec.md §11
 # ============================================================================
 schema_version: 1
@@ -516,6 +527,15 @@ ansi:
 #   shell.git_bash: "#E24329"
 #   shell.ssh: "#2F855A"
 #   icon.foreground: "#1A1A1A"
+
+# ---------------------------------------------------------------------------
+# metrics（可选）：数值尺寸/字号令牌（docs/07 §2.7）；缺失项回退默认值
+# ---------------------------------------------------------------------------
+# metrics:
+#   icon.size.nav: 24
+#   icon.size.inline: 16
+#   radius.lg: 12
+#   card.padding_x: 20
 "##,
     ),
     (

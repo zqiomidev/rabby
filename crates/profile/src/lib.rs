@@ -1783,6 +1783,51 @@ profiles:
     }
 
     #[test]
+    fn theme_profile_icons_and_metrics_validate_and_keep_values() {
+        let text = r##"
+schema_version: 1
+id: custom-theme
+kind: theme
+name: Custom Theme
+tokens:
+  bg.card: "#1F1F1F"
+ansi:
+  black: "#000000"
+icons:
+  shell.ssh: "#2F855A"
+  icon.foreground: "#FFFFFF"
+metrics:
+  icon.size.nav: 24
+  icon.size.inline: 16
+  radius.lg: 12
+  overlay.dim_alpha: 0.48
+"##;
+        let report = validate_text(text, Format::Yaml, "custom-theme.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let profile = report.profile.expect("profile");
+        assert_eq!(profile.kind, ProfileKind::Theme);
+        assert_eq!(profile.icons.get("shell.ssh").map(String::as_str), Some("#2F855A"));
+        assert_eq!(profile.icons.get("icon.foreground").map(String::as_str), Some("#FFFFFF"));
+        assert_eq!(profile.metrics.get("icon.size.nav"), Some(&24.0));
+        assert_eq!(profile.metrics.get("icon.size.inline"), Some(&16.0));
+        assert_eq!(profile.metrics.get("radius.lg"), Some(&12.0));
+        assert!((profile.metrics["overlay.dim_alpha"] - 0.48).abs() < 1e-9);
+
+        // `metrics:` values must be numeric in the JSON Schema.
+        let bad = "schema_version: 1\nid: bad-theme\nkind: theme\nname: Bad\nmetrics:\n  icon.size.nav: \"24\"\n";
+        let report = validate_text(bad, Format::Yaml, "bad-theme.yaml", &ctx());
+        assert!(report.has_errors(), "string metric value must be rejected");
+
+        // Old themes without icons/metrics keep validating.
+        let legacy = "schema_version: 1\nid: legacy-theme\nkind: theme\nname: Legacy\ntokens:\n  bg.canvas: \"#0D0D0D\"\nansi:\n  black: \"#000000\"\n";
+        let report = validate_text(legacy, Format::Yaml, "legacy-theme.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let profile = report.profile.expect("profile");
+        assert!(profile.icons.is_empty());
+        assert!(profile.metrics.is_empty());
+    }
+
+    #[test]
     fn mcp_session_access_defaults_and_group_overrides() {
         let defaults = McpServerSettings::default();
         assert!(defaults.allows_session_group(Some("prod")));

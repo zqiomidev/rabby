@@ -5,7 +5,7 @@ summary: "YAML 配置结构、全局/终端/主题/插件字段、继承、秘�
 type: spec
 status: current
 order: 3
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Profile / 配置规范
@@ -760,6 +760,11 @@ Profile 可以覆盖全局外观：
 
 主题是 Profile，详见 [07-theme-design.md](07-theme-design.md)。
 
+- `tokens:` / `ansi:`：语义颜色 Token 与终端 16 色板；`extends` 链上深合并（docs/07 §2、§10）。
+- `icons:`（可选）：Shell/Profile 徽标调色板，键如 `shell.git_bash`、`shell.bash`、`shell.cmd`、`shell.ssh`、`icon.foreground`；缺失键回退 `IconKey::default_color()` 默认色，旧主题无需补写（docs/07 §2.6）。
+- `metrics:`（可选）：GUI 数值尺寸/字号令牌，键为点分小写字符串（如 `icon.size.nav`、`icon.size.inline`、`radius.lg`、`card.padding_x`），值为正数（整数或小数）；`extends` 链上深合并，缺失键回退默认值，未知键/非法值（非数字、`<= 0`、图标档位低于下限等）由主题解析拒绝（docs/07 §2.7）。
+- `extends:` 沿继承链对 `tokens`、`ansi`、`icons`、`metrics` 四类 map 都执行深合并（子主题覆盖同名键）。
+
   ```yaml
   schema_version: 1
   id: graphite-dark
@@ -770,6 +775,7 @@ Profile 可以覆盖全局外观：
     bg.canvas: "#101114"
     bg.surface: "#17191d"
     bg.elevated: "#1e2126"
+    bg.card: "#1F1F1F"
     text.primary: "#E6E8EB"
     text.secondary: "#A8ADB5"
     accent.primary: "#3794FF"
@@ -791,6 +797,17 @@ Profile 可以覆盖全局外观：
     bright_magenta: "#B48EAD"
     bright_cyan: "#8FBCBB"
     bright_white: "#ECEFF4"
+
+  # 可选：徽标调色板（docs/07 §2.6）
+  icons:
+    shell.ssh: "#2F855A"
+    icon.foreground: "#FFFFFF"
+
+  # 可选：数值尺寸/字号令牌（docs/07 §2.7）
+  metrics:
+    icon.size.nav: 24
+    icon.size.inline: 16
+    radius.lg: 12
   ```
 
 ## 12. `kind: mcp`（已废弃）与 MCP Server 配置

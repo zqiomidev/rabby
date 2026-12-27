@@ -1749,6 +1749,14 @@ pub struct Profile {
     pub tokens: BTreeMap<String, String>,
     #[serde(default)]
     pub ansi: BTreeMap<String, String>,
+    /// Optional theme icon palette (`icons:`); missing keys fall back to
+    /// `dotterm_theme::IconKey::default_color()` (docs/07 §2.6).
+    #[serde(default)]
+    pub icons: BTreeMap<String, String>,
+    /// Optional numeric design tokens (`metrics:`); `f64` accepts YAML/JSON
+    /// integers and decimals and maps to JSON Schema `number` (docs/07 §2.7).
+    #[serde(default)]
+    pub metrics: BTreeMap<String, f64>,
 }
 
 /// Mirror of [`Profile`] that also accepts the `mcp_server` section (and any
@@ -1819,6 +1827,10 @@ struct ProfileDe {
     tokens: BTreeMap<String, String>,
     #[serde(default)]
     ansi: BTreeMap<String, String>,
+    #[serde(default)]
+    icons: BTreeMap<String, String>,
+    #[serde(default)]
+    metrics: BTreeMap<String, f64>,
 }
 
 impl<'de> Deserialize<'de> for Profile {
@@ -1863,6 +1875,8 @@ impl<'de> Deserialize<'de> for Profile {
             secrets: de.secrets,
             tokens: de.tokens,
             ansi: de.ansi,
+            icons: de.icons,
+            metrics: de.metrics,
         })
     }
 }
@@ -2048,5 +2062,63 @@ mod tests {
             required.map(|r| !r.iter().any(|x| x == "policy")).unwrap_or(true),
             "policy must not be required in the generated schema: {known_hosts}"
         );
+    }
+
+    #[test]
+    fn theme_profile_parses_icons_and_metrics() {
+        let value = serde_json::json!({
+            "schema_version": 1,
+            "id": "my-theme",
+            "kind": "theme",
+            "name": "My Theme",
+            "tokens": { "bg.card": "#1F1F1F", "accent.primary": "#3794FF" },
+            "ansi": { "black": "#000000" },
+            "icons": { "shell.ssh": "#2F855A", "icon.foreground": "#FFFFFF" },
+            "metrics": {
+                "icon.size.nav": 24,
+                "icon.size.inline": 16,
+                "radius.lg": 12,
+                "overlay.dim_alpha": 0.48
+            }
+        });
+        let profile: Profile = serde_json::from_value(value).unwrap();
+        assert_eq!(profile.kind, ProfileKind::Theme);
+        assert_eq!(profile.tokens["bg.card"], "#1F1F1F");
+        assert_eq!(profile.ansi["black"], "#000000");
+        assert_eq!(profile.icons["shell.ssh"], "#2F855A");
+        assert_eq!(profile.icons["icon.foreground"], "#FFFFFF");
+        assert_eq!(profile.metrics["icon.size.nav"], 24.0);
+        assert_eq!(profile.metrics["icon.size.inline"], 16.0);
+        assert_eq!(profile.metrics["radius.lg"], 12.0);
+        assert!((profile.metrics["overlay.dim_alpha"] - 0.48).abs() < 1e-9);
+    }
+
+    #[test]
+    fn legacy_theme_profile_without_icons_or_metrics_still_parses() {
+        let value = serde_json::json!({
+            "schema_version": 1,
+            "id": "legacy-theme",
+            "kind": "theme",
+            "name": "Legacy Theme",
+            "tokens": { "bg.canvas": "#0D0D0D" },
+            "ansi": { "black": "#000000" }
+        });
+        let profile: Profile = serde_json::from_value(value).unwrap();
+        assert_eq!(profile.kind, ProfileKind::Theme);
+        assert_eq!(profile.tokens["bg.canvas"], "#0D0D0D");
+        assert!(profile.icons.is_empty());
+        assert!(profile.metrics.is_empty());
+    }
+
+    #[test]
+    fn schema_includes_theme_icons_and_metrics() {
+        let schema = json_schema();
+        let props = schema["properties"].as_object().expect("properties");
+        assert_eq!(props["icons"]["type"], "object");
+        assert_eq!(props["icons"]["additionalProperties"]["type"], "string");
+        assert_eq!(props["metrics"]["type"], "object");
+        assert_eq!(props["metrics"]["additionalProperties"]["type"], "number");
+        let required = schema["required"].as_array().expect("required");
+        assert!(!required.iter().any(|x| x == "icons" || x == "metrics"));
     }
 }

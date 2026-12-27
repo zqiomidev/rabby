@@ -24,7 +24,7 @@ Dotterm 是一个轻量、开源、以配置文件为控制面的本地终端工
 | --- | --- | --- | --- | --- |
 | 01 | [产品原则与范围](01-product-principles.md) | Dotterm 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-26 |
 | 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-26 |
-| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-26 |
+| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-27 |
 | 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存与乐观锁 | 当前 | 2026-12-26 |
 | 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-26 |
 | 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-26 |

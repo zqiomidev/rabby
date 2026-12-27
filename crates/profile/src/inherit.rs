@@ -500,6 +500,60 @@ mod tests {
     use crate::model::{GlobalProfilesConfig, ProfileGroupConfig};
     use serde_json::json;
 
+    fn theme_node(file: &str, text: &str) -> ProfileNode {
+        let parsed = crate::parse::parse(text, crate::Format::Yaml, file).unwrap();
+        ProfileNode {
+            id: parsed.value["id"].as_str().unwrap().to_string(),
+            file: file.to_string(),
+            value: parsed.value,
+        }
+    }
+
+    #[test]
+    fn theme_extends_deep_merges_icons_and_metrics() {
+        let base = r##"
+schema_version: 1
+id: base-theme
+kind: theme
+name: Base
+icons:
+  shell.ssh: "#111111"
+  shell.cmd: "#222222"
+metrics:
+  icon.size.nav: 24
+  icon.size.inline: 16
+  radius.lg: 10
+"##;
+        let child = r##"
+schema_version: 1
+id: child-theme
+kind: theme
+name: Child
+extends: [base-theme]
+icons:
+  shell.ssh: "#AAAAAA"
+metrics:
+  radius.lg: 14
+  overlay.dim_alpha: 0.5
+"##;
+        let nodes = HashMap::from([
+            ("base-theme".to_string(), theme_node("base.yaml", base)),
+            ("child-theme".to_string(), theme_node("child.yaml", child)),
+        ]);
+        let resolved = resolve("child-theme", &nodes).unwrap();
+        let profile = &resolved.profile;
+        assert_eq!(profile.icons.get("shell.ssh").map(String::as_str), Some("#AAAAAA"));
+        assert_eq!(profile.icons.get("shell.cmd").map(String::as_str), Some("#222222"));
+        assert_eq!(profile.metrics.get("icon.size.nav"), Some(&24.0));
+        assert_eq!(profile.metrics.get("icon.size.inline"), Some(&16.0));
+        assert_eq!(profile.metrics.get("radius.lg"), Some(&14.0));
+        assert_eq!(profile.metrics.get("overlay.dim_alpha"), Some(&0.5));
+        assert_eq!(resolved.sources.get("/icons/shell.ssh").map(String::as_str), Some("child.yaml"));
+        assert_eq!(resolved.sources.get("/icons/shell.cmd").map(String::as_str), Some("base.yaml"));
+        assert_eq!(resolved.sources.get("/metrics/radius.lg").map(String::as_str), Some("child.yaml"));
+        assert_eq!(resolved.sources.get("/metrics/icon.size.nav").map(String::as_str), Some("base.yaml"));
+    }
+
     #[test]
     fn defaults_merge_global_then_group_ancestors_then_profile() {
         let mut cfg = GlobalProfilesConfig::default();
