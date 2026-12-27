@@ -789,7 +789,13 @@ mod tests {
         let app = include_str!("gpu_app.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let picker = include_str!("gpu_app/picker.rs");
-        let quick = include_str!("gpu_app/quick_connect.rs");
+        let quick = concat!(
+            include_str!("gpu_app/quick_connect/model.rs"),
+            include_str!("gpu_app/quick_connect/parse.rs"),
+            include_str!("gpu_app/quick_connect/yaml.rs"),
+            include_str!("gpu_app/quick_connect/ids.rs"),
+            include_str!("gpu_app/quick_connect/metadata.rs"),
+        );
         let dialogs = include_str!("gpu_app/connection_dialogs.rs");
         let ui_kit = include_str!("../../../crates/ui-kit/src/lib.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
