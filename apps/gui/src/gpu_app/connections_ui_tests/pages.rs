@@ -1105,7 +1105,7 @@ fn picker_templates_and_picker_duplicate(cx: &mut TestAppContext) {
             }
             _ => {
                 assert_eq!(modal_field(&env, cx, "host").as_deref(), Some(""));
-                assert_eq!(modal_field(&env, cx, "port").as_deref(), Some("23"));
+                assert_eq!(modal_field(&env, cx, "port").as_deref(), Some("1234"));
             }
         }
         env.press(cx, "escape");

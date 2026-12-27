@@ -2,6 +2,14 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-27（配置和连接 Tabby 对齐、弹窗遮罩防穿透与后端能力补齐）
+
+- **弹窗遮罩阻断点击穿透**（`b8ce560`）：共享 `overlay_backdrop` 与所有旧/新弹窗及浮层遮罩统一添加 GPUI `.occlude()`，配置和连接弹窗、分组/删除确认、选择器、新建菜单、密码/波特率浮层、命令栏/日志/高亮弹窗、设置/配置下拉与溢出菜单打开时不再穿透点击主界面控件；新增无头回归测试验证点击弹窗后方「新建」不会触发主页面操作。
+- **内置模板与文案对齐 Tabby**（`3a14df3` 等）：移除莫名其妙的「点击新建 Telnet 配置（主机 + 端口 23）」提示，内置分组与顶部选择器补齐四个只读模板（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接，无附加说明文案；端口/用户名及各流处理默认值与 Tabby 一致，原始套接字 Port 1234）；对齐中英文文案（`数据位数`、`一般`、`一次发送一个字节数据`、`Ask every time`、`重新连接`、非疑问句恢复默认提示及输入模式说明等）。
+- **Profile schema 与连接弹窗全部分页控件**：`ConnectionConfig` 扩展 SSH `proxy_command/socks_proxy_host+port/http_proxy_host+port/x11/agent_forward/skip_banner/reuse_session/remember_cwd/scripts/input/algorithms`、Serial `input_mode/input_newlines/output_mode/output_newlines/xoff/xany/scripts/input`、Telnet 流处理字段与登录脚本/输入、Local `run_as_administrator`；校验允许 proxy_command 模式下空 host、代理主机会话成对端口校验。GUI 补齐 SSH 7 Tab（通用含 5 种连接模式条件字段 / 端口 / 高级设置全部开关 / 加密方法 5 组多选 / 色彩主题 / 登录脚本 / 输入退格）、Serial 5 Tab（通用含流处理 4 项 / 高级含 XOFF/Xany/Mark/Space / 色彩 / 登录脚本 / 输入）、Telnet 3 Tab（通用含流处理 / 登录脚本 / 输入）、Local/WSL 色彩 Tab、Local 管理员运行与工作目录系统文件夹选择器；保存/重载/默认值均经 Core 持久化。
+- **会话中间件与适配器真实能力**（合入 `7f71467`、`e45c3b5`）：Core 会话 Actor 接入 Tabby 语义中间件（退格键映射、local-echo/readline/readline-hex、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本 Exact/Regex/Optional 与转义/启动发送），SSH/Serial/Telnet 打开时从 Profile 注入；`adapter-ssh` 新增 ProxyCommand 子进程管道、SOCKS5 无认证 CONNECT、HTTP CONNECT、X11 转发、Agent 转发与算法偏好映射（russh preferred）；`adapter-serial` 恢复 Windows Mark/Space 校验位与 XOFF/Xany/XON 的 DCB 设置。新增/扩充 session 59 项、adapter-ssh 58 项、adapter-serial 12 项测试。
+- **验证**：无头 `connections_ui_tests` 46 项通过（含 3 项新增：遮罩阻断、SSH 代理/高级/加密/色彩/脚本/输入持久化、Serial/Telnet/Local 新控件持久化）；真机 GPU `connections` 模块 33 checks 通过（Local/WSL/SSH/Serial COM3/Telnet 真实会话 + 新分页与代理控件 UIA 验证）；`cargo test --workspace --exclude dotterm-gui`、`cargo test -p dotterm-gui --no-default-features`、`cargo run -p dotterm-docs -- --check` 通过；`docs/03-profile-spec.md` §6.3–§6.8 与 `docs/12-ui-design.md` 同步更新剩余限制（`reuse_session`/`remember_cwd`/`skip_banner`/本地提权当前仅持久化等）。
+
 ### 2026-12-27（配置和连接 GUI 测试体系与真机 UIA e2e）
 
 - **gpui-kit 无头集成测试底座**（`ac886e1`、`a3a21f8`、`2a2097f`、`9b0a1bc`、`98dd8bb`）：新增 `gpu-test` feature（启用 `gpui-kit/test-support`，`cargo update -p wgpu --precise 30.0.1` 解决依赖冲突）；新增 `connections_ui_tests` 在无 GPU 窗口的 gpui-kit 测试窗口中渲染真实 `GuiApp` 组件并驱动真实隔离 Core 进程，手动泵送 IPC 事件避免测试调度器跨线程断言；`DOTTERM_DATA_DIR` 使用每测试临时目录并写入 `.legacy-migration-v1` 标记隔离用户配置；共享控件、导航项、配置连接菜单/行/分组/选择器/认证/默认值行补充 `test_support` 与 `accessibility_id`（UIA AutomationId），输入框包装补充 TextInput 角色；新增 `scripts/e2e/run-gui-headless-connections.sh`（共享 target 锁、仅构建 lib 测试）。

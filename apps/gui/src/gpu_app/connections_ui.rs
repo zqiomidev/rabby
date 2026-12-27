@@ -369,6 +369,8 @@ enum UiParity {
     None,
     Even,
     Odd,
+    Mark,
+    Space,
 }
 
 impl UiParity {
@@ -377,6 +379,8 @@ impl UiParity {
             Self::None => "connections_ui.serial_options.parity_none",
             Self::Even => "connections_ui.serial_options.parity_even",
             Self::Odd => "connections_ui.serial_options.parity_odd",
+            Self::Mark => "connections_ui.serial_options.parity_mark",
+            Self::Space => "connections_ui.serial_options.parity_space",
         }
     }
 }
@@ -1036,11 +1040,10 @@ impl GuiApp {
             }
             DropdownKind::Parity => {
                 if let Some(modal) = self.connections_ui.modal.as_mut() {
-                    modal.parity = match idx {
-                        0 => UiParity::None,
-                        1 => UiParity::Even,
-                        _ => UiParity::Odd,
-                    };
+                    modal.parity = parity_values()
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(UiParity::None);
                 }
             }
             DropdownKind::ProfileGroup => {
@@ -1973,7 +1976,7 @@ impl GuiApp {
                     .as_ref()
                     .map(|m| m.parity)
                     .unwrap_or(UiParity::None);
-                [UiParity::None, UiParity::Even, UiParity::Odd]
+                parity_values()
                     .into_iter()
                     .map(|v| DropdownItem {
                         label: t(v.label_key()),
@@ -3271,6 +3274,8 @@ fn ui_parity_from_str(raw: &str) -> UiParity {
     match raw.trim().to_ascii_lowercase().as_str() {
         "even" => UiParity::Even,
         "odd" => UiParity::Odd,
+        "mark" => UiParity::Mark,
+        "space" => UiParity::Space,
         _ => UiParity::None,
     }
 }
@@ -3280,7 +3285,18 @@ fn ui_parity_str(parity: UiParity) -> &'static str {
         UiParity::None => "none",
         UiParity::Even => "even",
         UiParity::Odd => "odd",
+        UiParity::Mark => "mark",
+        UiParity::Space => "space",
     }
+}
+
+fn parity_values() -> Vec<UiParity> {
+    let mut values = vec![UiParity::None, UiParity::Even, UiParity::Odd];
+    if cfg!(windows) {
+        values.push(UiParity::Mark);
+        values.push(UiParity::Space);
+    }
+    values
 }
 
 fn ui_session_end_from_str(raw: &str) -> UiSessionEnd {
@@ -9021,6 +9037,19 @@ impl GuiApp {
             .unwrap_or_default()
     }
 
+    pub(super) fn test_connections_modal_scripts(&self) -> Vec<(String, String, bool, bool)> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| {
+                m.scripts
+                    .iter()
+                    .map(|s| (s.expect.clone(), s.send.clone(), s.is_regex, s.optional))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(super) fn test_connections_modal_private_keys(&self) -> Vec<String> {
         self.connections_ui
             .modal
@@ -9087,6 +9116,68 @@ impl GuiApp {
             "parity" => Some(ui_parity_str(modal.parity).to_string()),
             "flow_control" => Some(ui_flow_control_value(modal.rtscts, modal.xon).to_string()),
             "slow_send" => Some(modal.slow_feed.to_string()),
+            "proxy_command" => Some(modal.proxy_command.clone()),
+            "socks_host" => Some(modal.socks_host.clone()),
+            "socks_port" => Some(modal.socks_port.clone()),
+            "http_host" => Some(modal.http_host.clone()),
+            "http_port" => Some(modal.http_port.clone()),
+            "theme" => Some(modal.theme.clone()),
+            "input_mode" => Some(match modal.input_mode {
+                UiInputMode::Normal => "normal",
+                UiInputMode::LocalEcho => "local-echo",
+                UiInputMode::Readline => "readline",
+                UiInputMode::Hex => "readline-hex",
+            }
+            .to_string()),
+            "output_mode" => Some(match modal.output_mode {
+                UiOutputMode::Normal => "normal",
+                UiOutputMode::Hex => "hex",
+            }
+            .to_string()),
+            "input_newlines" => Some(
+                ui_newline_str(modal.input_newlines)
+                    .unwrap_or("keep")
+                    .to_string(),
+            ),
+            "output_newlines" => Some(
+                ui_newline_str(modal.output_newlines)
+                    .unwrap_or("keep")
+                    .to_string(),
+            ),
+            "backspace" => Some(ui_backspace_str(modal.backspace).to_string()),
+            "x11" => Some(modal.x11.to_string()),
+            "agent_forward" => Some(modal.agent_forward.to_string()),
+            "skip_banner" => Some(modal.skip_banner.to_string()),
+            "reuse_session" => Some(modal.reuse_session.to_string()),
+            "remember_cwd" => Some(modal.remember_cwd.to_string()),
+            "xoff" => Some(modal.xoff.to_string()),
+            "xany" => Some(modal.xany.to_string()),
+            "run_as_admin" => Some(modal.run_as_admin.to_string()),
+            "scripts" => Some(format!(
+                "{}:{}:{}:{}",
+                modal.scripts.len(),
+                modal
+                    .scripts
+                    .iter()
+                    .map(|s| format!(
+                        "{}|{}|{}|{}",
+                        s.expect, s.send, s.is_regex, s.optional
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(";"),
+                modal
+                    .scripts
+                    .iter()
+                    .map(|s| s.expect.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                modal
+                    .scripts
+                    .iter()
+                    .map(|s| s.send.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
             _ => None,
         }
     }

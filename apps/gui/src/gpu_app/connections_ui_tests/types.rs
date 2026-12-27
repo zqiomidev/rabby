@@ -358,12 +358,20 @@ fn serial_advanced_controls_parity_flow_and_reopen(cx: &mut TestAppContext) {
     assert_input(&env, cx, "modal.data_bits", "7");
     assert_input(&env, cx, "modal.stop_bits", "two");
 
-    // Parity dropdown only exposes the schema-supported none/even/odd values.
+    // Parity dropdown exposes none/even/odd plus Mark/Space on Windows.
+    let parity_labels: Vec<&str> = if cfg!(windows) {
+        vec!["无", "偶校验", "奇校验", "Mark", "Space"]
+    } else {
+        vec!["无", "偶校验", "奇校验"]
+    };
     env.click(cx, "ui-select-Parity");
     env.wait_element(cx, "ui-dropdown-row-0", true, 2500, "parity dropdown open");
-    assert_eq!(dropdown_labels(&mut env, cx, 3), vec!["无", "偶校验", "奇校验"]);
-    assert!(!env.exists(cx, "ui-dropdown-row-3"));
-    assert!(!env.exists(cx, "ui-dropdown-row-4"));
+    assert_eq!(dropdown_labels(&mut env, cx, parity_labels.len()), parity_labels);
+    if cfg!(windows) {
+        assert!(env.exists(cx, "ui-dropdown-row-4"));
+    } else {
+        assert!(!env.exists(cx, "ui-dropdown-row-3"));
+    }
     env.click(cx, "ui-dropdown-row-0");
     env.wait_element(cx, "ui-dropdown-row-0", false, 2500, "parity dropdown closed");
     assert_field(&env, cx, "parity", "none");
@@ -372,6 +380,14 @@ fn serial_advanced_controls_parity_flow_and_reopen(cx: &mut TestAppContext) {
     assert_field(&env, cx, "parity", "even");
     env.select_dropdown(cx, "ui-select-Parity", 2);
     assert_field(&env, cx, "parity", "odd");
+    if cfg!(windows) {
+        env.select_dropdown(cx, "ui-select-Parity", 3);
+        assert_field(&env, cx, "parity", "mark");
+        env.select_dropdown(cx, "ui-select-Parity", 4);
+        assert_field(&env, cx, "parity", "space");
+        env.select_dropdown(cx, "ui-select-Parity", 2);
+        assert_field(&env, cx, "parity", "odd");
+    }
 
     // Flow control toggles are mutually exclusive and fall back to none.
     assert_field(&env, cx, "flow_control", "none");

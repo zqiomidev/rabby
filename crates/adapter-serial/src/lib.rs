@@ -70,6 +70,11 @@ impl SerialAdapter {
     /// `open_native_async` uses the non-blocking OS handle owned by Tokio's
     /// reactor, so it does not block the async runtime.
     pub fn open(spec: &SerialSpawnSpec) -> Result<Self, AdapterError> {
+        if matches!(spec.parity, Parity::Mark | Parity::Space) && !cfg!(windows) {
+            return Err(AdapterError::Config(
+                "parity mark/space is only supported on Windows".into(),
+            ));
+        }
         let builder = tokio_serial::new(&spec.device, spec.baud_rate)
             .data_bits(to_tokio_data_bits(spec.data_bits))
             .parity(to_tokio_parity(spec.parity))
@@ -79,6 +84,8 @@ impl SerialAdapter {
             device: spec.device.clone(),
             detail: e.to_string(),
         })?;
+        #[cfg(windows)]
+        apply_windows_line_settings(&stream, spec)?;
         Ok(Self::from_stream(stream, spec))
     }
 
@@ -113,10 +120,61 @@ fn to_tokio_data_bits(bits: DataBits) -> tokio_serial::DataBits {
 
 fn to_tokio_parity(parity: Parity) -> tokio_serial::Parity {
     match parity {
-        Parity::None => tokio_serial::Parity::None,
+        Parity::None | Parity::Mark | Parity::Space => tokio_serial::Parity::None,
         Parity::Odd => tokio_serial::Parity::Odd,
         Parity::Even => tokio_serial::Parity::Even,
     }
+}
+
+/// Apply parity modes and XON/XOFF switches that `tokio-serial`/`serialport`
+/// cannot express (Mark/Space parity, individual XON/XOFF/Xany bits) through
+/// the Windows DCB directly.
+#[cfg(windows)]
+fn apply_windows_line_settings(
+    stream: &tokio_serial::SerialStream,
+    spec: &SerialSpawnSpec,
+) -> Result<(), AdapterError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Devices::Communication::{
+        GetCommState, SetCommState, DCB, EVENPARITY, MARKPARITY, NOPARITY, ODDPARITY, SPACEPARITY,
+    };
+
+    let handle = stream.as_raw_handle() as _;
+    let mut dcb: DCB = unsafe { std::mem::zeroed() };
+    dcb.DCBlength = std::mem::size_of::<DCB>() as u32;
+    if unsafe { GetCommState(handle, &mut dcb) } == 0 {
+        return Err(AdapterError::Config(format!(
+            "failed to read serial port settings: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    dcb.Parity = match spec.parity {
+        Parity::None => NOPARITY,
+        Parity::Odd => ODDPARITY,
+        Parity::Even => EVENPARITY,
+        Parity::Mark => MARKPARITY,
+        Parity::Space => SPACEPARITY,
+    };
+    let mut bits = dcb._bitfield;
+    // bit 1: fParity; bit 7: fTXContinueOnXoff; bit 8: fOutX; bit 9: fInX.
+    bits = if !matches!(spec.parity, Parity::None) {
+        bits | (1 << 1)
+    } else {
+        bits & !(1 << 1)
+    };
+    let out_x = spec.xon || spec.xoff || matches!(spec.flow_control, FlowControl::Software);
+    let in_x = spec.xoff || matches!(spec.flow_control, FlowControl::Software);
+    bits = if out_x { bits | (1 << 8) } else { bits & !(1 << 8) };
+    bits = if in_x { bits | (1 << 9) } else { bits & !(1 << 9) };
+    bits = if spec.xany { bits | (1 << 7) } else { bits & !(1 << 7) };
+    dcb._bitfield = bits;
+    if unsafe { SetCommState(handle, &dcb) } == 0 {
+        return Err(AdapterError::Config(format!(
+            "failed to apply serial port parity/flow settings: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    Ok(())
 }
 
 fn to_tokio_stop_bits(stop: StopBits) -> tokio_serial::StopBits {
@@ -257,6 +315,9 @@ mod tests {
             encoding: SerialEncoding::Utf8,
             line_ending: LineEndingPolicy::Crlf,
             slow_send: false,
+            xon: false,
+            xoff: false,
+            xany: false,
         }
     }
 

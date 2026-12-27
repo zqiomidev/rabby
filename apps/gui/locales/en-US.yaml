@@ -981,6 +981,8 @@ connections_ui:
     parity_none: "None"
     parity_even: "Even"
     parity_odd: "Odd"
+    parity_mark: "Mark"
+    parity_space: "Space"
     newline_keep: "Keep"
     newline_strip: "Strip"
     newline_cr: "Force CR"

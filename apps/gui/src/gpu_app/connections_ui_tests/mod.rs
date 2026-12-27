@@ -5,6 +5,7 @@
 //! interactions, validation, and persistence are exercised without a GPU
 //! window or OS focus.
 
+mod features;
 mod harness;
 mod pages;
 mod smoke;

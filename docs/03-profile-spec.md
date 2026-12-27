@@ -479,9 +479,35 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
       remote: []
     term: xterm-256color    # 请求的终端类型；省略使用默认终端
     connect_timeout_seconds: 15
+    # 可选高级连接能力（Tabby 对应字段；缺省保持原行为）
+    proxy_command: ssh -W %h:%p bastion   # 设置后 host 可为空
+    socks_proxy_host: 127.0.0.1           # 与 socks_proxy_port 成对
+    socks_proxy_port: 1080
+    http_proxy_host: 127.0.0.1            # 与 http_proxy_port 成对
+    http_proxy_port: 8080
+    x11: false
+    agent_forward: false
+    skip_banner: false
+    reuse_session: true
+    remember_cwd: false
+    scripts:
+      - expect: "login:"
+        send: "deploy\n"                  # 发送时做 Tabby 转义展开
+        is_regex: false
+        optional: false
+    input:
+      backspace: backspace                # backspace / ctrl-h / ctrl-? / delete
+    algorithms:                           # 省略或空列表使用适配器默认顺序
+      ciphers: [chacha20-poly1305@openssh.com, aes256-ctr]
+      kex: [curve25519-sha256]
+      hmac: [hmac-sha2-256-etm@openssh.com]
+      host_keys: [ssh-ed25519]
+      compression: [none]
   ```
 
 `auth.method`：`auto`（默认自动选择：已配置私钥优先，其次密码引用，否则 agent）/ `agent` / `private_key` / `password` / `keyboard-interactive`。私钥支持 `private_key`（兼容旧值）与 `private_keys` 列表，均按顺序尝试；加密私钥口令只通过 `passphrase_secret`（或旧通用字段 `password_secret` 用于 private_key 时）引用，绝不写明文。`forwards.local/remote/dynamic` 支持可选 `description`，IPv6 绑定/目标使用 `[addr]:port` 形式。
+
+`proxy_command`（子进程 stdin/stdout 传输，设置后允许 `host` 为空）、`socks_proxy_host/port`（SOCKS5 无认证 CONNECT）与 `http_proxy_host/port`（HTTP CONNECT）互斥生效，优先按配置选择传输；代理主机需与端口成对且端口 1–65535。`scripts`/`input` 由 Core 会话中间件在会话启动/输出/输入路径执行（见 §6.8 与 docs/05）；`x11`/`agent_forward` 通过请求 X11/Agent 通道并转发到本机实现；`ciphers/kex/hmac/host_keys/compression` 映射为 SSH 客户端算法偏好顺序。
 
 安全要求：
 
@@ -512,13 +538,23 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
     encoding: utf-8
     line_ending: crlf
     slow_send: false        # 慢速逐字节发送（部分设备需要）
+    # 流处理与高级选项（Tabby 对应字段；缺省不改变行为）
+    input_mode: local-echo  # normal / local-echo / readline / readline-hex
+    input_newlines: null    # keep / strip / cr / lf / crlf / implicit_cr / implicit_lf
+    output_mode: normal     # normal / hex
+    output_newlines: crlf
+    xoff: false             # XOFF 软件流控（Windows 通过 DCB fInX 生效）
+    xany: false             # Xany（DCB fTXContinueOnXoff）
+    scripts: []             # 登录脚本（同 SSH）
+    input:
+      backspace: backspace
 
   terminal:
     local_echo: false
     scrollback_lines: 20000
   ```
 
-Windows 示例设备：`COM3`。
+Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mark/Space 仅 Windows，经 DCB 设置；其他平台报 `serial_config_error`）；流控 `flow_control` 为 `none/hardware/software`，GUI 的 XON 开关映射到 `software`，XOFF/Xany 独立保存并通过 Windows DCB 应用。
 
 ### 6.5 Telnet
 
@@ -538,6 +574,13 @@ Windows 示例设备：`COM3`。
       terminal_type: xterm-256color
       naws: true
     encoding: utf-8
+    input_mode: readline       # normal / local-echo / readline / readline-hex
+    input_newlines: null
+    output_mode: normal        # normal / hex
+    output_newlines: crlf
+    scripts: []
+    input:
+      backspace: backspace
   ```
 
 ### 6.6 内置连接模板（GUI 连接选择器）
@@ -549,7 +592,8 @@ Windows 示例设备：`COM3`。
 | 本地终端 | `local` | `shell.preset: auto` |
 | SSH | `ssh` | `host`、`port: 22`、`auth.method: agent`、`known_hosts.policy: accept-new` |
 | WSL | `wsl` | `distro`、`shell.preset: auto`（Windows） |
-| Telnet | `telnet` | `host`、`port: 23` |
+| Telnet | `telnet` | `host`、`port: 23`、`input_mode: readline`、`output_newlines: crlf` |
+| 原始套接字 | `telnet` | `host`、`port: 1234`、`input_mode: local-echo`、`output_newlines: crlf` |
 | 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控 |
 
 内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
@@ -558,7 +602,7 @@ Windows 示例设备：`COM3`。
 
 Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`local-default`、`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；其中 `local-default` 仅作兼容/内部兜底，不出现在 GUI 选择器、配置和连接页及默认配置下拉中。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示一个（Windows 保留 `git-bash`、隐藏 `local-bash`；非 Windows 保留 `local-bash`、隐藏 `git-bash`），两个 id 仍保留以兼容旧配置、隐藏回退与默认 Shell 候选。
 
-GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供一个合成的只读「Telnet 会话」模板入口（不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选 Telnet 模板（Host 为空、Port 默认 23），保存/连接由用户补全主机后执行；`+ 新建` 中的 Telnet 模板与 `telnet host[:port]` 快速连接保持可用。
+GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`，additive 字段，旧客户端忽略）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
 - **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑/migrate 操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
@@ -584,18 +628,17 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 环境覆盖（测试/定制）：`DOTTERM_SSH_CONFIG` 指定 ssh config 路径；`DOTTERM_AUTO_DETECT=0|false|off` 关闭全部自动检测；`DOTTERM_WSL_LIST_VERBOSE=1` 跳过 `--list --quiet` 仅走 verbose 回退。
 
-### 6.8 GUI「配置和连接」编辑范围与降级说明
+### 6.8 GUI「配置和连接」编辑范围
 
-设置 → 配置和连接（Tabby 风格列表/弹窗）真实读写 Core 与 `global.yaml`，已实现的字段子集：
+设置 → 配置和连接（Tabby 风格列表/弹窗）真实读写 Core 与 `global.yaml`，覆盖 Tabby 对应字段并逐控件接入真实行为：
 
-- 通用：名称、分组、图标、颜色、禁止动态标题、会话结束行为、连接后清空终端；分组弹窗（名称/父分组/图标/颜色/分组默认值）；模板选择器（SSH/Telnet/串口/原始套接字；原始套接字复用 Telnet 配置类型）；复制已有配置、隐藏/显示（黑名单）、删除、设为默认新标签页配置；列表筛选。
-- SSH：连接模式（直连/跳板机引用）、主机/端口/用户名、认证方式（Auto/密码/私钥/Agent/keyboard-interactive）、系统钥匙串密码设置/忘记与 `secret://` 引用、私钥路径列表、端口转发（local/remote/dynamic + 描述）、终端类型、保活间隔/次数、连接超时。
-- 串口：设备、波特率、数据位、停止位（one/two）、校验位（none/odd/even）、RTS/CTS 与 XON/XOFF 互斥开关、慢速发送。
-- Telnet：主机、端口。
-- 本地终端：命令行/argv 切换、Shell 预设保留（未输入命令行时沿用原 preset）、工作目录、环境变量列表。
-- WSL：发行版、用户名、Shell 预设（auto/bash/zsh/fish）、Shell 程序/参数、工作目录、环境变量。
-
-因后端能力/复杂度降级而未在 GUI 暴露的 Tabby 字段（无对应控件/占位）：SSH ProxyCommand 与 SOCKS/HTTP 代理模式、X11 转发、Agent 转发、跳过 MoTD/Banner、复用已有会话、记住工作目录、加密算法/KEX/HMAC/主机密钥算法 Tab、登录脚本、输入流处理（回显/readline/hex、换行转换）、串口与 Telnet 的输入/输出编码与换行策略行、以管理员身份运行、本地目录浏览按钮、私钥 passphrase 设置界面（已有 `passphrase_secret` 保留）、多跳板机（仅首个 `jump_hosts` 项编辑）、校验位 Mark/Space、停止位 1.5、Xany。相关 schema 字段仍保持向后兼容解析。
+- 通用：名称、分组、图标、颜色、禁止动态标题、会话结束行为、连接后清空终端；分组弹窗（名称/父分组/图标/颜色/分组默认值）；新建模板选择器与内置模板行（SSH/Telnet/串口/原始套接字；原始套接字复用 Telnet 配置类型）；复制已有配置、隐藏/显示（黑名单）、删除、设为默认新标签页配置；列表筛选。弹窗与浮层遮罩使用 GPUI `occlude()` 阻断点击穿透，点击主页面控件不会穿透激活。
+- SSH：`通用`（连接模式直连/代理命令/跳板机/SOCKS 代理/HTTP 代理及条件字段、主机/端口、用户名、认证方式 Auto/密码/私钥/Agent/keyboard-interactive、系统钥匙串密码设置/忘记与 `secret://` 引用、私钥路径列表）、`端口`（local/remote/dynamic 转发与描述）、`高级设置`（X11 转发、Agent 转发、跳过 MoTD/Banner、复用会话、记住当前目录、终端类型、保活间隔/次数、准备超时）、`加密方法`（Ciphers/KEX/HMAC/Host key/Compression 多选）、`色彩`（配色方案下拉 → `appearance.theme`，终端按配置渲染主题）、`登录脚本`（Expect/Send 列表、Exact/Regex/Optional 菜单、新建项/删除）、`输入`（退格键模式 pass-through/ctrl-h/ctrl-?/DELETE CSI 3~）。
+- 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。
+- Telnet：`通用`（主机、端口、流处理输入模式/输入换行符/输出模式/输出换行符，默认 local-echo + crlf）、`登录脚本`、`输入`。
+- 本地终端：`通用`（命令行/argv 切换、以管理员身份运行（持久化）、工作目录+系统文件夹选择器、环境变量列表）、`色彩`；WSL：`通用`（发行版、用户名、Shell 预设/程序/参数、工作目录、环境变量）、`色彩`。
+- 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `dotterm-adapter-ssh` 执行。
+- 仍保留的限制：停止位 1.5 不暴露（底层 `serialport` 仅支持 1/2）；多跳板机在 GUI 仅编辑首个 `jump_hosts` 项；私钥 passphrase 界面暂未单独暴露（`passphrase_secret` 字段可经 YAML 维护）；`reuse_session`/`remember_cwd`/`skip_banner` 当前仅持久化（SSH 会话复用/远端 cwd 上报/横幅过滤尚待配套 Shell 集成）；本地「以管理员身份运行」当前仅持久化（Windows ConPTY 提权辅助进程未实现）；SOCKS5 仅无认证；X11 依赖本机 `DISPLAY`/`XAUTHORITY`。
 
 ## 7. `terminal` 公共配置
 | 字段 | 默认值 | 说明 |

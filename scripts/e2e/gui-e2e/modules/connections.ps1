@@ -363,6 +363,12 @@ function Invoke-GuiE2EConnections {
     $save = Wait-E2EUiaId -Id "connection-modal-save" -TimeoutMs 6000
     Check ($null -ne $save) "row click opens the Local edit modal"
     Check ($null -ne (Wait-E2EUiaId -Id "cu-input:modal.local_command" -TimeoutMs 3000)) "Local edit modal renders the command line input"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-colors" -TimeoutMs 3000)) "Local edit modal renders the Colors tab"
+    Check ($null -ne (Wait-E2EUiaId -Id "ui-local-run-admin" -TimeoutMs 3000)) "Local edit modal renders the Run as administrator toggle"
+    Click-E2EUiaId "connection-tab-colors" 3000
+    Check ($null -ne (Wait-E2EUiaId -Id "ui-select-Theme" -TimeoutMs 3000)) "Local Colors tab renders the color scheme selector"
+    Click-E2EUiaId "connection-tab-general" 3000
+    Wait-E2EUiaId -Id "cu-input:modal.color" -TimeoutMs 3000 | Out-Null
     Set-E2EUiaInput "cu-input:modal.color" "#123456"
     Shot "connections-local-modal"
     Save-E2EConnectionModal
@@ -382,6 +388,14 @@ function Invoke-GuiE2EConnections {
     Set-E2EUiaInput "cu-input:modal.host" "127.0.0.1"
     Set-E2EUiaInput "cu-input:modal.port" "2222"
     Set-E2EUiaInput "cu-input:modal.username" "pttest"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-ciphers" -TimeoutMs 3000)) "SSH modal renders the Ciphers tab"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-colors" -TimeoutMs 3000)) "SSH modal renders the Colors tab"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-login-scripts" -TimeoutMs 3000)) "SSH modal renders the Login scripts tab"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-input" -TimeoutMs 3000)) "SSH modal renders the Input tab"
+    Select-E2EUiaDropdown "ui-select-ConnectionMode" 3 4000
+    Check ($null -ne (Wait-E2EUiaId -Id "cu-input:modal.socks_host" -TimeoutMs 3000)) "SSH SOCKS proxy mode renders proxy host input"
+    Select-E2EUiaDropdown "ui-select-ConnectionMode" 0 4000
+    Wait-E2EUiaId -Id "cu-input:modal.host" -TimeoutMs 3000 | Out-Null
     Click-E2EUiaId "ui-auth-key" 4000
     Wait-E2EUiaId -Id "ui-ssh-add-key" -TimeoutMs 3000 | Out-Null
     Click-E2EUiaId "ui-ssh-add-key" 4000
@@ -398,6 +412,10 @@ function Invoke-GuiE2EConnections {
     Set-E2EUiaInput "cu-input:modal.name" "real-serial"
     Set-E2EUiaInput "cu-input:modal.device" "COM3"
     Set-E2EUiaInput "cu-input:modal.baud" "9600"
+    Check ($null -ne (Wait-E2EUiaId -Id "ui-select-InputMode" -TimeoutMs 3000)) "Serial modal renders stream input mode"
+    Check ($null -ne (Wait-E2EUiaId -Id "ui-select-OutputMode" -TimeoutMs 3000)) "Serial modal renders stream output mode"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-login-scripts" -TimeoutMs 3000)) "Serial modal renders Login scripts tab"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-input" -TimeoutMs 3000)) "Serial modal renders Input tab"
     Shot "connections-serial-modal"
     Save-E2EConnectionModal 10000
     $serialProfile = Wait-E2EProfileByName "real-serial" 8000
@@ -409,6 +427,10 @@ function Invoke-GuiE2EConnections {
     Set-E2EUiaInput "cu-input:modal.name" "real-telnet"
     Set-E2EUiaInput "cu-input:modal.host" "127.0.0.1"
     Set-E2EUiaInput "cu-input:modal.port" "2323"
+    Check ($null -ne (Wait-E2EUiaId -Id "ui-select-InputMode" -TimeoutMs 3000)) "Telnet modal renders stream input mode"
+    Check ($null -ne (Wait-E2EUiaId -Id "ui-select-OutputNewlines" -TimeoutMs 3000)) "Telnet modal renders stream output newlines"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-login-scripts" -TimeoutMs 3000)) "Telnet modal renders Login scripts tab"
+    Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-input" -TimeoutMs 3000)) "Telnet modal renders Input tab"
     Shot "connections-telnet-modal"
     Save-E2EConnectionModal 10000
     $telnetProfile = Wait-E2EProfileByName "real-telnet" 8000

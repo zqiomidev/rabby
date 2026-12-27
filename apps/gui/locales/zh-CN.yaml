@@ -981,6 +981,8 @@ connections_ui:
     parity_none: "无"
     parity_even: "偶校验"
     parity_odd: "奇校验"
+    parity_mark: "Mark"
+    parity_space: "Space"
     newline_keep: "保留"
     newline_strip: "过滤"
     newline_cr: "强制使用 CR"

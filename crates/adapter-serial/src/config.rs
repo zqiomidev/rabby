@@ -56,6 +56,8 @@ pub enum Parity {
     None,
     Odd,
     Even,
+    Mark,
+    Space,
 }
 
 impl FromStr for Parity {
@@ -66,8 +68,10 @@ impl FromStr for Parity {
             "none" | "n" => Ok(Self::None),
             "odd" | "o" => Ok(Self::Odd),
             "even" | "e" => Ok(Self::Even),
+            "mark" | "m" => Ok(Self::Mark),
+            "space" | "s" => Ok(Self::Space),
             other => Err(format!(
-                "invalid parity '{other}': expected none, odd or even"
+                "invalid parity '{other}': expected none, odd, even, mark or space"
             )),
         }
     }
@@ -204,6 +208,9 @@ pub struct SerialSpawnSpec {
     pub encoding: SerialEncoding,
     pub line_ending: LineEndingPolicy,
     pub slow_send: bool,
+    pub xon: bool,
+    pub xoff: bool,
+    pub xany: bool,
 }
 
 impl SerialSpawnSpec {
@@ -219,6 +226,8 @@ impl SerialSpawnSpec {
             encoding,
             line_ending,
             slow_send,
+            xoff,
+            xany,
             ..
         }) = &profile.connection
         else {
@@ -272,6 +281,9 @@ impl SerialSpawnSpec {
             encoding,
             line_ending,
             slow_send: slow_send.unwrap_or(false),
+            xon: matches!(flow_control, FlowControl::Software),
+            xoff: *xoff,
+            xany: *xany,
         })
     }
 }
@@ -398,7 +410,7 @@ mod tests {
             "  device: \"/dev/tty USB0\"\n  baud_rate: 115200\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 0\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  data_bits: 9\n",
-            "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  parity: mark\n",
+            "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  parity: weird\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  stop_bits: onepointfive\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  flow_control: magic\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  encoding: latin1\n",
