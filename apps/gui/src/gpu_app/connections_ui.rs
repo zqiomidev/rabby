@@ -7655,3 +7655,225 @@ impl GuiApp {
         rows
     }
 }
+
+// ---------------------------------------------------------------------------
+// Headless test probes (gpu-test feature only)
+// ---------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "gpu-test"))]
+impl GuiApp {
+    pub(super) fn test_connections_picker_open(&self) -> bool {
+        self.connections_ui.picker_open
+    }
+
+    pub(super) fn test_connections_new_menu_open(&self) -> bool {
+        self.connections_ui.new_menu_open
+    }
+
+    pub(super) fn test_connections_dropdown(&self) -> Option<String> {
+        self.connections_ui.dropdown.map(|d| format!("{d:?}"))
+    }
+
+    pub(super) fn test_connections_filter(&self) -> &str {
+        &self.connections_ui.filter
+    }
+
+    pub(super) fn test_connections_picker_query(&self) -> &str {
+        &self.connections_ui.picker_query
+    }
+
+    pub(super) fn test_connections_modal_present(&self) -> bool {
+        self.connections_ui.modal.is_some()
+    }
+
+    pub(super) fn test_connections_modal_kind(&self) -> Option<&'static str> {
+        self.connections_ui.modal.as_ref().map(|m| m.kind.id())
+    }
+
+    pub(super) fn test_connections_modal_tab(&self) -> Option<&'static str> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| m.current_tab().id())
+    }
+
+    pub(super) fn test_connections_modal_defaults_mode(&self) -> bool {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .is_some_and(|m| m.defaults_mode)
+    }
+
+    pub(super) fn test_connections_modal_error(&self) -> Option<String> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .and_then(|m| m.error.clone())
+    }
+
+    pub(super) fn test_connections_modal_password_editor(&self) -> bool {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .is_some_and(|m| m.password_editor_open)
+    }
+
+    pub(super) fn test_connections_modal_has_saved_password(&self) -> bool {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .is_some_and(|m| m.has_saved_password)
+    }
+
+    pub(super) fn test_connections_modal_auth(&self) -> Option<&'static str> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| ui_auth_str(m.auth))
+    }
+
+    pub(super) fn test_connections_modal_session_end(&self) -> Option<&'static str> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| ui_session_end_str(m.session_end))
+    }
+
+    pub(super) fn test_connections_modal_connection_mode(&self) -> Option<&'static str> {
+        self.connections_ui.modal.as_ref().map(|m| match m.connection_mode {
+            UiConnMode::Direct => "direct",
+            UiConnMode::JumpHost => "jump_host",
+            UiConnMode::ProxyCommand => "proxy_command",
+            UiConnMode::Socks => "socks",
+            UiConnMode::Http => "http",
+        })
+    }
+
+    pub(super) fn test_connections_modal_forwards(&self) -> Vec<(String, String, String, String)> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| {
+                m.forwards
+                    .iter()
+                    .map(|f| {
+                        let kind = match f.kind {
+                            UiForwardType::Local => "local",
+                            UiForwardType::Remote => "remote",
+                            UiForwardType::Dynamic => "dynamic",
+                        };
+                        (
+                            kind.to_string(),
+                            f.host.clone(),
+                            f.port.clone(),
+                            format!("{}:{}", f.target_host, f.target_port),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn test_connections_modal_private_keys(&self) -> Vec<String> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| m.private_keys.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn test_connections_modal_env(&self) -> Vec<(String, String)> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| m.env.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn test_connections_modal_local_argv_mode(&self) -> bool {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .is_some_and(|m| m.local_argv_mode)
+    }
+
+    pub(super) fn test_connections_modal_clear_terminal(&self) -> Option<bool> {
+        self.connections_ui.modal.as_ref().map(|m| m.clear_terminal)
+    }
+
+    pub(super) fn test_connections_modal_disable_dynamic_title(&self) -> Option<bool> {
+        self.connections_ui
+            .modal
+            .as_ref()
+            .map(|m| m.disable_dynamic_title)
+    }
+
+    pub(super) fn test_connections_modal_field(&self, key: &str) -> Option<String> {
+        let modal = self.connections_ui.modal.as_ref()?;
+        match key {
+            "name" => Some(modal.name.clone()),
+            "group" => Some(modal.group.clone()),
+            "icon" => Some(modal.icon.clone()),
+            "color" => Some(modal.color.clone()),
+            "host" => Some(modal.host.clone()),
+            "port" => Some(modal.port.clone()),
+            "username" => Some(modal.username.clone()),
+            "jump_host_id" => Some(modal.jump_host_id.clone()),
+            "term" => Some(modal.term.clone()),
+            "keepalive_interval" => Some(modal.keepalive_interval.clone()),
+            "keepalive_count" => Some(modal.keepalive_count.clone()),
+            "ready_timeout" => Some(modal.ready_timeout.clone()),
+            "device" => Some(modal.device.clone()),
+            "baud" => Some(modal.baud.clone()),
+            "data_bits" => Some(modal.data_bits.clone()),
+            "stop_bits" => Some(modal.stop_bits.clone()),
+            "local_command" => Some(modal.local_command.clone()),
+            "local_program" => Some(modal.local_program.clone()),
+            "cwd" => Some(modal.cwd.clone()),
+            "wsl_distro" => Some(modal.wsl_distro.clone()),
+            "wsl_user" => Some(modal.wsl_user.clone()),
+            "wsl_shell" => Some(modal.wsl_shell.clone()),
+            "wsl_program" => Some(modal.wsl_program.clone()),
+            "wsl_args" => Some(modal.wsl_args.clone()),
+            "password_secret" => Some(modal.password_secret.clone()),
+            "passphrase_secret" => Some(modal.passphrase_secret.clone()),
+            "parity" => Some(ui_parity_str(modal.parity).to_string()),
+            "flow_control" => Some(ui_flow_control_value(modal.rtscts, modal.xon).to_string()),
+            "slow_send" => Some(modal.slow_feed.to_string()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn test_connections_input_value(&self, key: &str, app: &gpui::App) -> Option<String> {
+        self.connections_ui
+            .inputs
+            .get(key)
+            .map(|entity| entity.read(app).value().to_string())
+    }
+
+    pub(super) fn test_connections_group_modal(&self) -> Option<(String, String, String, String, bool)> {
+        self.connections_ui.group_modal.as_ref().map(|g| {
+            (
+                g.name.clone(),
+                g.parent.clone(),
+                g.icon.clone(),
+                g.color.clone(),
+                g.is_new,
+            )
+        })
+    }
+
+    pub(super) fn test_connections_delete_profile(&self) -> Option<(String, String)> {
+        self.connections_ui
+            .delete_profile
+            .as_ref()
+            .map(|d| (d.id.clone(), d.name.clone()))
+    }
+
+    pub(super) fn test_connections_delete_group(&self) -> Option<(String, String, bool)> {
+        self.connections_ui
+            .delete_group
+            .as_ref()
+            .map(|d| (d.id.clone(), d.name.clone(), d.has_profiles))
+    }
+}

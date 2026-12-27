@@ -332,6 +332,95 @@ impl HeadlessConnectionsEnv {
         self.pump_ipc(cx);
     }
 
+    /// Move the pointer over an observed element (reveals hover/group-hover
+    /// action buttons) and render the updated frame.
+    pub(super) fn hover(&mut self, cx: &mut TestAppContext, id: &str) {
+        self.frame(cx);
+        let eid = Self::eid(id);
+        cx.update_window(self.window, |_, window, cx| {
+            window.hover(eid, cx);
+            window.render_frame(cx);
+        })
+        .unwrap_or_else(|e| panic!("hover {id}: {e}"));
+        cx.run_until_parked();
+    }
+
+    /// Hover a row/container, then click a hover-revealed child control.
+    pub(super) fn hover_and_click(&mut self, cx: &mut TestAppContext, hover_id: &str, click_id: &str) {
+        self.hover(cx, hover_id);
+        self.click(cx, click_id);
+    }
+
+    /// Dispatch a real pointer click at a window-local point (used for
+    /// backdrop outside-click checks).
+    pub(super) fn click_point(&mut self, cx: &mut TestAppContext, x: f32, y: f32) {
+        self.frame(cx);
+        let position = gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y));
+        cx.update_window(self.window, |_, window, cx| {
+            use gpui_kit::test::TestEventExt as _;
+            window.pointer_move(position, None, cx);
+            window.pointer_down(position, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(position, gpui_kit::MouseButton::Left, cx);
+            window.render_frame(cx);
+        })
+        .expect("click point");
+        cx.run_until_parked();
+        self.pump_ipc(cx);
+    }
+
+    /// Open an anchored dropdown by trigger id and click a row by index.
+    pub(super) fn select_dropdown(&mut self, cx: &mut TestAppContext, trigger_id: &str, row_idx: usize) {
+        self.click(cx, trigger_id);
+        let row_id = format!("ui-dropdown-row-{row_idx}");
+        self.wait_element(cx, &row_id, true, 2500, &format!("dropdown row {row_idx} for {trigger_id}"));
+        self.click(cx, &row_id);
+        self.wait_element(cx, &row_id, false, 2500, &format!("dropdown closed for {trigger_id}"));
+    }
+
+    /// Open the New-config menu -> picker -> select template by index
+    /// (0 SSH, 1 Telnet, 2 Serial, 3 Raw socket) and wait for the modal.
+    pub(super) fn open_new_template(&mut self, cx: &mut TestAppContext, template_idx: usize) {
+        self.click(cx, "connections-new");
+        self.wait_element(cx, "connections-new-profile", true, 2500, "new menu open");
+        self.click(cx, "connections-new-profile");
+        let row_id = format!("connections-picker-row-{template_idx}");
+        self.wait_element(cx, &row_id, true, 2500, "picker template row");
+        self.click(cx, &row_id);
+        self.wait_element(cx, "connection-modal-save", true, 3000, "connection modal open");
+    }
+
+    /// Save the connection modal and wait until its footer disappears and
+    /// Core reflects the write (or the caller asserts the modal stays open on
+    /// validation errors).
+    pub(super) fn click_modal_save(&mut self, cx: &mut TestAppContext) {
+        self.click(cx, "connection-modal-save");
+        cx.run_until_parked();
+        self.pump_ipc(cx);
+    }
+
+    pub(super) fn wait_modal_closed(&mut self, cx: &mut TestAppContext) {
+        self.wait_element(cx, "connection-modal-save", false, 8000, "connection modal closed");
+    }
+
+    pub(super) fn wait_modal_error(&mut self, cx: &mut TestAppContext) -> Option<String> {
+        let app = self.app.clone();
+        let deadline = Instant::now() + Duration::from_millis(4000);
+        loop {
+            self.pump_ipc(cx);
+            cx.run_until_parked();
+            self.frame(cx);
+            self.pump_ipc(cx);
+            cx.run_until_parked();
+            if let Some(err) = app.read_with(cx, |app, _| app.test_connections_modal_error()) {
+                return Some(err);
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
     pub(super) fn open_settings_connections(&mut self, cx: &mut TestAppContext) {
         self.wait_ready(cx);
         if !self.app_read(cx, |app, _| app.settings_ui.open) {
