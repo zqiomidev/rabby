@@ -736,6 +736,22 @@ pub(super) fn readonly_field(
     invalid: bool,
     mono: bool,
 ) -> AnyElement {
+    readonly_field_with_slot(p, value, placeholder, width, height, invalid, mono, None)
+}
+
+/// Read-only styled field with an optional trailing widget embedded inside the
+/// frame (e.g. the reveal icon button affix of a masked secret field).
+#[allow(dead_code)]
+pub(super) fn readonly_field_with_slot(
+    p: &Palette,
+    value: &str,
+    placeholder: &str,
+    width: Option<f32>,
+    height: f32,
+    invalid: bool,
+    mono: bool,
+    end_slot: Option<AnyElement>,
+) -> AnyElement {
     let height = if height > 0.0 {
         height
     } else {
@@ -746,14 +762,20 @@ pub(super) fn readonly_field(
     } else {
         (value.to_string(), p.text_primary)
     };
+    let has_slot = end_slot.is_some();
     let mut el = div().flex().items_center().min_w(rp(0.0));
     el = match width {
         Some(width) => el.w(rp(width)),
         None => el.w_full(),
     };
+    el = el.h(rp(height));
+    el = if has_slot {
+        el.pl(p.metric_rem(MetricsKey::InputPaddingX))
+            .pr(p.metric_rem(MetricsKey::SpaceXs))
+    } else {
+        el.px(p.metric_rem(MetricsKey::InputPaddingX))
+    };
     el = el
-        .h(rp(height))
-        .px(p.metric_rem(MetricsKey::InputPaddingX))
         .rounded(p.metric_rem(MetricsKey::RadiusSm))
         .bg(p.bg_surface)
         .border(border_w(p))
@@ -762,7 +784,7 @@ pub(super) fn readonly_field(
     if mono {
         el = el.font_family(mono_font());
     }
-    el.child(
+    el = el.child(
         div()
             .flex_1()
             .min_w(rp(0.0))
@@ -770,8 +792,11 @@ pub(super) fn readonly_field(
             .text_size(p.text_metric(MetricsKey::TextDesc))
             .text_color(color)
             .child(SharedString::from(text)),
-    )
-    .into_any_element()
+    );
+    if let Some(slot) = end_slot {
+        el = el.child(slot);
+    }
+    el.into_any_element()
 }
 
 /// Input + optional 13px danger error message below it.
@@ -953,15 +978,35 @@ pub(super) fn segmented_control(
     cx: &mut Context<GuiApp>,
     on_select: impl Fn(&mut GuiApp, usize, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
+    let ids: Vec<String> = (0..options.len())
+        .map(|idx| format!("{id_prefix}-{idx}"))
+        .collect();
+    segmented_control_with_ids(p, ids, options, cx, on_select)
+}
+
+/// Segmented control variant with caller-supplied stable element ids, used
+/// when each option needs a semantic id (e.g. the MCP HTTP / stdio client
+/// access switch).
+pub(super) fn segmented_control_with_ids(
+    p: &Palette,
+    ids: Vec<String>,
+    options: Vec<(String, bool)>,
+    cx: &mut Context<GuiApp>,
+    on_select: impl Fn(&mut GuiApp, usize, &mut Context<GuiApp>) + 'static,
+) -> AnyElement {
     let on_select = Rc::new(on_select);
     let options: Vec<(String, bool)> = options;
     let mut children: Vec<AnyElement> = Vec::new();
     for (idx, (label, selected)) in options.into_iter().enumerate() {
         let cb = Rc::clone(&on_select);
+        let element_id = ids
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| format!("segmented-option-{idx}"));
         children.push(
             div()
-                .id(SharedString::from(format!("{id_prefix}-{idx}")))
-                .accessibility_id(format!("{id_prefix}-{idx}"))
+                .id(SharedString::from(element_id.clone()))
+                .accessibility_id(element_id)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(label.clone())

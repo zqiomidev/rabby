@@ -24,16 +24,16 @@ use crate::keymap::KeymapBindings;
 use crate::settings_config::{
     binding_disabled, bindings_for_action, capture_restores_disabled_default, combo_conflicts,
     config_text_is_valid, format_float, format_hotkey_combo, format_wasm_memory_mib,
-    list_to_text, mcp_field_candidate, mcp_listen_auth_candidate, mcp_switch_candidate,
-    mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form, parse_mcp_settings,
+    list_to_text, mcp_field_candidate, mcp_service_toggle_candidate, mcp_stdio_config_json,
+    mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_settings,
     parse_wasm_memory_mib, patch_app_density, patch_app_locale, patch_app_theme,
     patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale, patch_font_cjk_fallback,
     patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
     patch_font_ui, patch_font_ui_size, patch_font_weight, patch_font_weight_bold,
     patch_keymap_bindings, patch_keymap_disabled_bindings, patch_mcp_access_list,
-    patch_mcp_allow_temporary_sessions, patch_mcp_auto_start, patch_mcp_enabled, patch_mcp_limit,
-    patch_mcp_listen_auth, patch_mcp_session_groups, patch_mcp_session_profiles,
-    patch_mcp_token_secret, patch_mcp_tool_groups, patch_mcp_transports,
+    patch_mcp_allow_non_loopback, patch_mcp_allow_temporary_sessions, patch_mcp_bind,
+    patch_mcp_limit, patch_mcp_service_toggle, patch_mcp_session_groups,
+    patch_mcp_session_profiles, patch_mcp_token_secret, patch_mcp_tool_groups,
     patch_plugin_enabled, patch_terminal_copy_on_select,
     patch_terminal_cursor_blink, patch_terminal_cursor_shape,
     patch_terminal_paste_on_middle_click, patch_terminal_right_click,
@@ -221,6 +221,15 @@ impl McpTab {
     pub fn for_issue_field(field: &str) -> Self {
         Self::from_id(mcp_tab_for_issue_field(field))
     }
+}
+
+/// Client access presentation mode in the MCP page: the embedded Streamable
+/// HTTP listener (default) or the external-host-launched stdio child process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum McpClientAccess {
+    #[default]
+    Http,
+    Stdio,
 }
 
 /// Shared save state shown by the MCP / config-file pages.
@@ -546,12 +555,10 @@ pub(super) struct SettingsUi {
     pub hotkey_capture: Option<String>,
     pub hotkey_capture_error: Option<String>,
     pub mcp_form: McpForm,
-    /// True while the grouped listen/auth draft (bind / allow_non_loopback /
-    /// token) has unsaved edits; other MCP switches and limits apply
-    /// immediately.
-    pub mcp_dirty: bool,
     pub mcp_tab: McpTab,
     pub mcp_issues: Vec<McpIssue>,
+    /// Selected client access mode in the Basic tab (HTTP or stdio).
+    pub mcp_client_access: McpClientAccess,
     /// Whether the MCP bearer token is shown in plaintext (eye toggle).
     pub mcp_token_revealed: bool,
     /// Latest Core embedded MCP HTTP listener status (never contains secrets).
@@ -560,6 +567,9 @@ pub(super) struct SettingsUi {
     pub mcp_connections_open: bool,
     /// A start/stop/restart request is in flight.
     pub mcp_control_in_flight: bool,
+    /// Start the embedded HTTP listener once the enabling save lands in Core
+    /// (resets Core's manual-stop override when toggling "启用 MCP 服务" on).
+    pub mcp_start_after_save: bool,
     pub config_text: String,
     pub config_dirty: bool,
     pub diagnostics: Vec<dotterm_protocol::Diagnostic>,
@@ -594,13 +604,14 @@ impl SettingsUi {
             hotkey_capture: None,
             hotkey_capture_error: None,
             mcp_form: McpForm::default(),
-            mcp_dirty: false,
             mcp_tab: McpTab::Basic,
             mcp_issues: Vec::new(),
+            mcp_client_access: McpClientAccess::Http,
             mcp_token_revealed: false,
             mcp_status: None,
             mcp_connections_open: false,
             mcp_control_in_flight: false,
+            mcp_start_after_save: false,
             config_text: String::new(),
             config_dirty: false,
             diagnostics: Vec::new(),
@@ -692,6 +703,9 @@ impl GuiApp {
                         | SettingsField::LineHeight
                         | SettingsField::UiFont
                         | SettingsField::UiSize
+                        | SettingsField::McpBind
+                        | SettingsField::McpBindPort
+                        | SettingsField::McpTokenSecret
                         | SettingsField::McpAccessAllow
                         | SettingsField::McpAccessDeny
                         | SettingsField::McpAllowedHosts
@@ -885,7 +899,7 @@ impl GuiApp {
             self.settings_ui.mcp_connections_open = false;
             self.settings_ui.hotkey_capture_error = None;
         }
-        if page == SettingsPage::Mcp && !self.settings_ui.mcp_dirty {
+        if page == SettingsPage::Mcp {
             self.sync_mcp_form_from_doc();
         }
         if page == SettingsPage::ConfigFile && !self.settings_ui.config_dirty {
@@ -939,12 +953,10 @@ impl GuiApp {
 
     pub(super) fn sync_settings_ui_from_doc(&mut self) {
         let content = self.doc_content();
-        if !self.settings_ui.mcp_dirty {
-            let data = parse_mcp_settings(content.as_deref().unwrap_or(""));
-            let form = self.with_default_mcp_token(McpForm::from_data(&data));
-            self.settings_ui.mcp_form = form;
-            self.settings_ui.mcp_issues.clear();
-        }
+        let data = parse_mcp_settings(content.as_deref().unwrap_or(""));
+        let form = self.with_default_mcp_token(McpForm::from_data(&data));
+        self.settings_ui.mcp_form = form;
+        self.settings_ui.mcp_issues.clear();
         if !self.settings_ui.config_dirty {
             let text = content.unwrap_or_else(|| {
                 crate::workspace_config::global_template_with_theme("graphite-dark")
@@ -955,7 +967,14 @@ impl GuiApp {
     }
 
     fn sync_mcp_form_from_doc(&mut self) {
-        let content = self.doc_content().unwrap_or_default();
+        // Prefer the optimistic desired document so a pending local write is
+        // not snapshotted back to an older confirmed revision on page switch.
+        let content = self
+            .settings_ui
+            .desired_content
+            .clone()
+            .or_else(|| self.doc_content())
+            .unwrap_or_default();
         let data = parse_mcp_settings(&content);
         let form = self.with_default_mcp_token(McpForm::from_data(&data));
         self.settings_ui.mcp_form = form;
@@ -1198,6 +1217,19 @@ impl GuiApp {
             self.settings_dirty = false;
             self.settings_save_at = None;
         }
+        if self.settings_ui.mcp_start_after_save
+            && self.settings_ui.desired_content.is_none()
+        {
+            self.settings_ui.mcp_start_after_save = false;
+            // The enabling write is now in Core; start the embedded listener
+            // explicitly so a previous manual stop override cannot keep the
+            // freshly enabled service down.
+            if self.settings_ui.mcp_form.enabled
+                && matches!(self.connection, ConnectionStatus::Online { .. })
+            {
+                self.control_mcp_service("start", cx);
+            }
+        }
         cx.notify();
     }
 
@@ -1349,24 +1381,18 @@ impl GuiApp {
                 }
             },
             other => {
-                let mut draft = false;
                 {
                     let form = &mut self.settings_ui.mcp_form;
                     match other {
                         SettingsField::McpBind => {
                             let (_, port) = split_mcp_bind(&form.bind);
                             form.bind = join_mcp_bind(&value, &port);
-                            draft = true;
                         }
                         SettingsField::McpBindPort => {
                             let (ip, _) = split_mcp_bind(&form.bind);
                             form.bind = join_mcp_bind(&ip, &value);
-                            draft = true;
                         }
-                        SettingsField::McpTokenSecret => {
-                            form.token_secret = value;
-                            draft = true;
-                        }
+                        SettingsField::McpTokenSecret => form.token_secret = value,
                         SettingsField::McpAccessAllow => form.access_allow = value,
                         SettingsField::McpAccessDeny => form.access_deny = value,
                         SettingsField::McpAllowedHosts => form.allowed_hosts = value,
@@ -1381,22 +1407,10 @@ impl GuiApp {
                 }
                 self.clear_mcp_diagnostics();
                 self.settings_ui.save_error = None;
-                if draft {
-                    // Listen / auth fields apply as one validated group via the
-                    // section's save button.
-                    self.settings_ui.mcp_dirty = true;
-                    self.settings_ui.save_status = SaveStatus::Dirty;
-                    if matches!(other, SettingsField::McpTokenSecret) {
-                        self.remove_mcp_issues(&["token_secret", "bind"]);
-                    } else {
-                        self.remove_mcp_issues(&["bind"]);
-                    }
-                    cx.notify();
-                } else {
-                    // Access lists and limits apply immediately (debounced for
-                    // typing); invalid input stays inline and is not persisted.
-                    self.apply_mcp_immediate_text_field(other, cx);
-                }
+                // Listen/auth fields, access lists and limits all apply
+                // immediately (debounced while typing); invalid input stays
+                // inline and is never persisted.
+                self.apply_mcp_immediate_text_field(other, cx);
             }
         }
     }
@@ -1902,87 +1916,73 @@ impl GuiApp {
             .retain(|issue| !fields.contains(&issue.field));
     }
 
-    fn clear_mcp_issues_for_switch(&mut self, validated_auth: bool) {
-        self.remove_mcp_issues(&["enabled", "transports", "auto_start"]);
-        if validated_auth {
-            self.remove_mcp_issues(&["bind", "token_secret"]);
-        }
-    }
-
-    /// Apply an immediate lifecycle switch (`enabled` / `stdio` /
-    /// `streamable_http` / `auto_start`) without requiring the listen/auth
-    /// save button. Invalid combinations show inline errors and are not
-    /// persisted.
-    pub(super) fn set_mcp_bool_field(
-        &mut self,
-        field: &'static str,
-        value: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Apply the "启用 MCP 服务" switch linkage immediately.
+    ///
+    /// Enabling writes `enabled: true`, guarantees `transports` contains both
+    /// `stdio` and `streamable-http`, turns on `http.auto_start` and persists a
+    /// valid 64-char token (reusing the form token or generating a fresh one so
+    /// enabling never fails token validation). Disabling writes
+    /// `enabled: false` + `auto_start: false` and lets Core's reload stop the
+    /// listener. Invalid state shows inline errors and is not persisted.
+    pub(super) fn set_mcp_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let Some(base) = self.mcp_live_base(cx) else {
             return;
         };
-        let form = self.settings_ui.mcp_form.clone();
-        let needs_auth =
-            matches!((field, value), ("streamable_http", true) | ("auto_start", true));
-        let mut candidate = if needs_auth {
-            mcp_switch_candidate(&base, &form)
-        } else {
-            McpForm::from_data(&parse_mcp_settings(&base))
-        };
-        match field {
-            "enabled" => candidate.enabled = value,
-            "stdio" => candidate.stdio = value,
-            "streamable_http" => candidate.streamable_http = value,
-            "auto_start" => candidate.auto_start = value,
-            _ => return,
+        if !enabled {
+            // Disabling must never be blocked by unrelated invalid drafts or a
+            // manually broken document: always write enabled=false +
+            // auto_start=false and let Core's reload stop the listener.
+            self.settings_ui.mcp_form.enabled = false;
+            self.settings_ui.mcp_form.auto_start = false;
+            self.remove_mcp_issues(&["enabled", "transports", "auto_start"]);
+            self.clear_mcp_diagnostics();
+            self.settings_ui.mcp_start_after_save = false;
+            self.settings_ui.save_error = None;
+            self.settings_apply_patch(cx, true, move |yaml| {
+                patch_mcp_service_toggle(yaml, false, None)
+            });
+            self.notice_success(t("settings.mcp.disabled_toast"), cx);
+            self.schedule_mcp_status_refresh(700, cx);
+            cx.notify();
+            return;
         }
-        match parse_mcp_form(&candidate) {
+        let form = self.settings_ui.mcp_form.clone();
+        let fresh_token = Self::fresh_mcp_token();
+        let (candidate, generated_token, parsed) =
+            mcp_service_toggle_candidate(&base, &form, true, &fresh_token);
+        match parsed {
             Ok(data) => {
-                self.clear_mcp_issues_for_switch(needs_auth);
+                // The enable linkage carries a valid token (possibly freshly
+                // generated) so stale token errors no longer apply.
+                self.remove_mcp_issues(&[
+                    "enabled",
+                    "transports",
+                    "auto_start",
+                    "token_secret",
+                ]);
                 self.clear_mcp_diagnostics();
-                match field {
-                    "enabled" => self.settings_ui.mcp_form.enabled = value,
-                    "stdio" => self.settings_ui.mcp_form.stdio = value,
-                    "streamable_http" => self.settings_ui.mcp_form.streamable_http = value,
-                    "auto_start" => self.settings_ui.mcp_form.auto_start = value,
-                    _ => {}
+                self.settings_ui.mcp_form.enabled = candidate.enabled;
+                self.settings_ui.mcp_form.stdio = candidate.stdio;
+                self.settings_ui.mcp_form.streamable_http = candidate.streamable_http;
+                self.settings_ui.mcp_form.auto_start = candidate.auto_start;
+                self.settings_ui.mcp_form.token_secret =
+                    candidate.token_secret.trim().to_string();
+                if generated_token.is_some() {
+                    // Keep the revealed token input in sync with the generated
+                    // value on the next render (no input change event).
+                    self.settings_ui.pending_input_sync = true;
                 }
-                let enabled = data.enabled;
-                let stdio = data.stdio;
-                let http = data.streamable_http;
-                let auto_start = data.auto_start;
-                let token = data.token_secret.clone();
-                let persisted_token = parse_mcp_settings(&base).token_secret;
-                let patch_token =
-                    (http || auto_start) && token.is_some() && token != persisted_token;
+                self.settings_ui.mcp_start_after_save = true;
                 self.settings_ui.save_error = None;
+                let token_secret = data.token_secret.clone();
                 self.settings_apply_patch(cx, true, move |yaml| {
-                    let mut out = match field {
-                        "enabled" => patch_mcp_enabled(yaml, enabled),
-                        "stdio" | "streamable_http" => {
-                            patch_mcp_transports(yaml, stdio, http)
-                        }
-                        "auto_start" => patch_mcp_auto_start(yaml, auto_start),
-                        _ => yaml.to_string(),
-                    };
-                    if patch_token {
-                        out = patch_mcp_token_secret(&out, token.as_deref());
-                    }
-                    out
+                    patch_mcp_service_toggle(yaml, true, token_secret.as_deref())
                 });
+                self.notice_success(t("settings.mcp.enabled_toast"), cx);
+                self.schedule_mcp_status_refresh(700, cx);
                 cx.notify();
             }
             Err(issues) => {
-                let related: Vec<McpIssue> = issues
-                    .into_iter()
-                    .filter(|issue| {
-                        matches!(
-                            issue.field,
-                            "enabled" | "transports" | "auto_start" | "bind" | "token_secret"
-                        )
-                    })
-                    .collect();
                 self.remove_mcp_issues(&[
                     "enabled",
                     "transports",
@@ -1990,16 +1990,35 @@ impl GuiApp {
                     "bind",
                     "token_secret",
                 ]);
-                self.settings_ui.mcp_issues.extend(related);
+                self.settings_ui.mcp_issues.extend(issues);
                 self.settings_ui.save_error = None;
+                self.settings_ui.mcp_start_after_save = false;
                 cx.notify();
             }
         }
     }
 
-    /// Apply an immediate access-list or limits edit (debounced while typing).
-    /// Invalid values show inline errors and are not persisted; valid values
-    /// patch only the edited field in `global.yaml`.
+    /// Show a coalesced "MCP settings updated" toast after the last accepted
+    /// immediate write (keyed by the monotonic save sequence).
+    fn schedule_mcp_applied_toast(&mut self, cx: &mut Context<Self>) {
+        let seq = self.settings_ui.save_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(450))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.settings_ui.save_seq == seq {
+                    this.notice_success(t("settings.mcp.applied_toast"), cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Apply an immediate single-field listen/auth, access-list or limits edit
+    /// (debounced while typing). Invalid values show inline errors and are not
+    /// persisted; valid values patch only the edited field in `global.yaml`.
     fn apply_mcp_immediate_text_field(
         &mut self,
         field: SettingsField,
@@ -2009,7 +2028,20 @@ impl GuiApp {
             return;
         };
         let form = self.settings_ui.mcp_form.clone();
+        let mut listen_auth = false;
         let (target, data, issues): (_, _, Vec<McpIssue>) = match field {
+            SettingsField::McpBind | SettingsField::McpBindPort => {
+                listen_auth = true;
+                let (data, issues) = mcp_field_candidate(&base, |f| f.bind = form.bind.clone());
+                ("bind", data, issues)
+            }
+            SettingsField::McpTokenSecret => {
+                listen_auth = true;
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.token_secret = form.token_secret.clone()
+                });
+                ("token_secret", data, issues)
+            }
             SettingsField::McpAccessAllow => {
                 let (data, issues) = mcp_field_candidate(&base, |f| {
                     f.access_allow = form.access_allow.clone()
@@ -2080,6 +2112,16 @@ impl GuiApp {
         self.clear_mcp_diagnostics();
         self.settings_ui.save_error = None;
         match field {
+            SettingsField::McpBind | SettingsField::McpBindPort => {
+                let bind = data.bind.clone();
+                self.settings_apply_patch(cx, false, move |yaml| patch_mcp_bind(yaml, &bind));
+            }
+            SettingsField::McpTokenSecret => {
+                let token = data.token_secret.clone();
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_token_secret(yaml, token.as_deref())
+                });
+            }
             SettingsField::McpAccessAllow => {
                 let items = data.access.allow.clone();
                 self.settings_apply_patch(cx, false, move |yaml| {
@@ -2136,6 +2178,11 @@ impl GuiApp {
             }
             _ => {}
         }
+        if listen_auth {
+            // Listen/auth edits feed Core's embedded HTTP reload path.
+            self.schedule_mcp_status_refresh(700, cx);
+            self.schedule_mcp_applied_toast(cx);
+        }
         cx.notify();
     }
 
@@ -2164,9 +2211,12 @@ impl GuiApp {
         form
     }
 
-    /// Generate a fresh 384-bit CSPRNG bearer token (listen/auth group draft;
-    /// persisted by the section's save button).
+    /// Generate a fresh 384-bit CSPRNG bearer token and persist it immediately
+    /// (validated first; a token validation failure never echoes the value).
     pub(super) fn generate_mcp_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(base) = self.mcp_live_base(cx) else {
+            return;
+        };
         let token = Self::fresh_mcp_token();
         let field = self
             .settings_ui
@@ -2176,12 +2226,29 @@ impl GuiApp {
         if let Some(entity) = field {
             entity.update(cx, |state, cx| state.set_value(token.clone(), window, cx));
         }
-        self.settings_ui.mcp_form.token_secret = token;
+        self.settings_ui.mcp_form.token_secret = token.clone();
         self.settings_ui.mcp_token_revealed = true;
-        self.settings_ui.mcp_dirty = true;
-        self.remove_mcp_issues(&["token_secret", "bind"]);
-        self.settings_ui.save_status = SaveStatus::Dirty;
+        let (data, issues) =
+            mcp_field_candidate(&base, |f| f.token_secret = token.clone());
+        let relevant: Vec<McpIssue> = issues
+            .into_iter()
+            .filter(|issue| issue.field == "token_secret")
+            .collect();
+        self.remove_mcp_issues(&["token_secret"]);
+        if !relevant.is_empty() {
+            self.settings_ui.mcp_issues.extend(relevant);
+            self.settings_ui.save_error = None;
+            cx.notify();
+            return;
+        }
+        self.clear_mcp_diagnostics();
         self.settings_ui.save_error = None;
+        let token_secret = data.token_secret.clone();
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_mcp_token_secret(yaml, token_secret.as_deref())
+        });
+        self.notice_success(t("settings.mcp.token.regenerated"), cx);
+        self.schedule_mcp_status_refresh(700, cx);
         cx.notify();
     }
 
@@ -2190,14 +2257,32 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Draft toggle for the grouped listen/auth section (`allow_non_loopback`
-    /// applies together with bind/token via the section's save button).
+    /// Apply the `allow_non_loopback` switch immediately. Invalid bind/token
+    /// combinations show inline errors and are not persisted.
     pub(super) fn set_mcp_allow_non_loopback(&mut self, value: bool, cx: &mut Context<Self>) {
-        self.settings_ui.mcp_form.allow_non_loopback = value;
-        self.settings_ui.mcp_dirty = true;
-        self.remove_mcp_issues(&["bind", "token_secret"]);
-        self.settings_ui.save_status = SaveStatus::Dirty;
+        let Some(base) = self.mcp_live_base(cx) else {
+            return;
+        };
+        let (data, issues) = mcp_field_candidate(&base, |f| f.allow_non_loopback = value);
+        let relevant: Vec<McpIssue> = issues
+            .into_iter()
+            .filter(|issue| issue.field == "bind")
+            .collect();
+        self.remove_mcp_issues(&["bind"]);
+        if !relevant.is_empty() {
+            self.settings_ui.mcp_issues.extend(relevant);
+            self.settings_ui.save_error = None;
+            cx.notify();
+            return;
+        }
+        self.settings_ui.mcp_form.allow_non_loopback = data.allow_non_loopback;
+        self.clear_mcp_diagnostics();
         self.settings_ui.save_error = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_mcp_allow_non_loopback(yaml, value)
+        });
+        self.schedule_mcp_status_refresh(700, cx);
+        self.schedule_mcp_applied_toast(cx);
         cx.notify();
     }
 
@@ -2292,34 +2377,45 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Select the client access mode (HTTP embedded service vs stdio child
+    /// process) shown in the MCP Basic tab.
+    pub(super) fn set_mcp_client_access(
+        &mut self,
+        mode: McpClientAccess,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.mcp_client_access != mode {
+            self.settings_ui.mcp_client_access = mode;
+            cx.notify();
+        }
+    }
+
     /// Build a one-click install prompt (URL + Bearer token) that can be pasted
-    /// straight to an AI Agent to register this MCP Server.
+    /// straight to an AI Agent to register this MCP Server. In stdio mode the
+    /// copy-ready child-process preset is copied instead.
     pub(super) fn copy_mcp_install_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.settings_ui.mcp_client_access == McpClientAccess::Stdio {
+            let config = mcp_stdio_config_json();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(config));
+            self.notice_success(t("settings.mcp.client.stdio_copied"), cx);
+            return;
+        }
         let form = self.settings_ui.mcp_form.clone();
-        let token = form.token_secret.trim();
-        if token.is_empty() || token.starts_with("secret://") {
-            self.notice_warning(t("settings.mcp.install_prompt_need_token"), cx);
-            return;
+        match mcp_http_copy_config(&form) {
+            Ok(config) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(config));
+                self.notice_success(t("settings.mcp.install_prompt_copied"), cx);
+            }
+            Err(key) => self.notice_warning(t(key), cx),
         }
-        let bind = form.bind.trim();
-        let (_, port) = split_mcp_bind(bind);
-        if bind.is_empty() || port.trim().is_empty() {
-            self.notice_warning(t("settings.mcp.install_prompt_need_bind"), cx);
-            return;
-        }
-        let config = mcp_install_config_json(bind, token);
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(config));
-        self.notice_success(t("settings.mcp.install_prompt_copied"), cx);
     }
 
     pub(super) fn mcp_install_preview(&self) -> String {
-        let form = &self.settings_ui.mcp_form;
-        let token = if self.settings_ui.mcp_token_revealed {
-            form.token_secret.trim().to_string()
-        } else {
-            masked_mcp_token(&form.token_secret)
-        };
-        mcp_install_config_json(&form.bind, &token)
+        mcp_client_preview_text(
+            McpClientAccess::Http,
+            &self.settings_ui.mcp_form,
+            self.settings_ui.mcp_token_revealed,
+        )
     }
 
     pub(super) fn request_mcp_status(&mut self) {
@@ -2403,82 +2499,6 @@ impl GuiApp {
             _ => {}
         }
         cx.notify();
-    }
-
-    /// Persist the grouped listen/auth fields (bind, allow_non_loopback,
-    /// token_secret). All other MCP switches/limits already applied
-    /// immediately.
-    pub(super) fn save_mcp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
-            self.notice_warning(t("settings.core_offline"), cx);
-            cx.notify();
-            return;
-        }
-        if self.global_doc.is_none() {
-            let rid = self.ipc.profile_read("global");
-            self.track(rid, Pending::GlobalRead);
-            self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
-            cx.notify();
-            return;
-        }
-        let base = self.mcp_base_yaml();
-        let form = self.settings_ui.mcp_form.clone();
-        let (_candidate, parsed) = mcp_listen_auth_candidate(&base, &form);
-        match parsed {
-            Ok(data) => {
-                let had_other_issues = self.settings_ui.mcp_issues.iter().any(|issue| {
-                    !matches!(
-                        issue.field,
-                        "bind" | "token_secret" | "auto_start" | "transports"
-                    )
-                });
-                self.remove_mcp_issues(&["bind", "token_secret", "auto_start", "transports"]);
-                self.settings_ui.field_errors.remove("mcp");
-                let bind = data.bind.clone();
-                let allow_non_loopback = data.allow_non_loopback;
-                let token_secret = data.token_secret.clone();
-                let next = patch_mcp_listen_auth(
-                    &base,
-                    &bind,
-                    allow_non_loopback,
-                    token_secret.as_deref(),
-                );
-                self.settings_ui.desired_content = Some(next.clone());
-                self.settings_ui.save_seq = self.settings_ui.save_seq.wrapping_add(1);
-                self.settings_ui.mcp_dirty = had_other_issues;
-                self.settings_ui.save_status = SaveStatus::Dirty;
-                self.settings_ui.save_error = None;
-                self.apply_global_content_locally(&next, cx);
-                self.flush_global_save(cx);
-                self.notice_success(t("settings.mcp.saved_toast"), cx);
-                self.schedule_mcp_status_refresh(700, cx);
-                cx.notify();
-            }
-            Err(issues) => {
-                self.clear_mcp_diagnostics();
-                if let Some(first) = issues.first() {
-                    // Jump to the tab that owns the first problem so the inline
-                    // error is visible immediately, and release any input focus
-                    // left on the now-hidden tab so typing cannot leak into it.
-                    let tab = McpTab::for_issue_field(first.field);
-                    if self.settings_ui.mcp_tab != tab {
-                        self.settings_ui.mcp_tab = tab;
-                        if let Some(handle) = &self.root_focus {
-                            window.focus(handle, cx);
-                        }
-                    }
-                }
-                self.remove_mcp_issues(&["bind", "token_secret", "auto_start", "transports"]);
-                self.settings_ui.mcp_issues.extend(issues);
-                self.settings_ui.save_status = SaveStatus::Error;
-                self.settings_ui.save_error = Some(t("settings.mcp.validation_failed"));
-                self.notice_warning(t("settings.mcp.validation_failed"), cx);
-                cx.notify();
-            }
-        }
     }
 
     // ------------------------------------------------------------------
@@ -2719,6 +2739,38 @@ fn parse_range_f32(raw: &str, min: f32, max: f32) -> Option<f32> {
     }
 }
 
+/// Copy payload for the HTTP client access mode: requires a printable bearer
+/// token (never copied for a keychain-only `secret://` reference) and a bind
+/// with an explicit port.
+fn mcp_http_copy_config(form: &McpForm) -> Result<String, &'static str> {
+    let token = form.token_secret.trim();
+    if token.is_empty() || token.starts_with("secret://") {
+        return Err("settings.mcp.install_prompt_need_token");
+    }
+    let bind = form.bind.trim();
+    let (_, port) = split_mcp_bind(bind);
+    if bind.is_empty() || port.trim().is_empty() {
+        return Err("settings.mcp.install_prompt_need_bind");
+    }
+    Ok(mcp_install_config_json(bind, token))
+}
+
+/// Client access preview text for the selected mode. HTTP masks the bearer
+/// token unless revealed; stdio never needs a token or listener.
+fn mcp_client_preview_text(mode: McpClientAccess, form: &McpForm, revealed: bool) -> String {
+    match mode {
+        McpClientAccess::Http => {
+            let token = if revealed {
+                form.token_secret.trim().to_string()
+            } else {
+                masked_mcp_token(&form.token_secret)
+            };
+            mcp_install_config_json(&form.bind, &token)
+        }
+        McpClientAccess::Stdio => mcp_stdio_config_json(),
+    }
+}
+
 fn parse_px_f32(raw: &str, min: f32, max: f32) -> Option<f32> {
     let trimmed = raw.trim();
     let number = if trimmed.len() >= 2
@@ -2855,48 +2907,178 @@ mod tests {
     }
 
     #[test]
-    fn mcp_immediate_switches_and_listen_auth_save_round_trip() {
+    fn mcp_service_toggle_and_immediate_listen_auth_round_trip() {
         use crate::settings_config::{
-            mcp_listen_auth_candidate, mcp_switch_candidate, parse_mcp_form, parse_mcp_settings,
-            patch_mcp_enabled, patch_mcp_limit, patch_mcp_listen_auth, patch_mcp_token_secret,
-            patch_mcp_transports, McpForm,
+            mcp_field_candidate, mcp_service_toggle_candidate, mcp_stdio_config_json,
+            parse_mcp_settings, patch_mcp_allow_non_loopback, patch_mcp_bind, patch_mcp_limit,
+            patch_mcp_service_toggle, patch_mcp_token_secret, McpForm,
         };
-        let base = "# doc\nschema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n  http:\n    bind: 127.0.0.1:8787\n";
+        use super::McpClientAccess;
+        let base = "# doc\nschema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: false\n  transports: [stdio]\n  http:\n    auto_start: false\n    bind: 127.0.0.1:8787\n";
         let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
         let mut form = McpForm::from_data(&parse_mcp_settings(base));
         form.token_secret = token.into();
-        // Toggling HTTP on persists transports + prerequisite token immediately.
-        let mut candidate = mcp_switch_candidate(base, &form);
-        candidate.streamable_http = true;
-        let data = parse_mcp_form(&candidate).expect("http toggle valid");
-        let next = patch_mcp_transports(base, data.stdio, data.streamable_http);
-        let next = patch_mcp_token_secret(&next, data.token_secret.as_deref());
+        // Enabling persists enabled + stdio/streamable-http + auto_start + token.
+        let (_candidate, generated, parsed) =
+            mcp_service_toggle_candidate(base, &form, true, "fresh");
+        assert!(generated.is_none());
+        let data = parsed.expect("enable candidate valid");
+        let next = patch_mcp_service_toggle(base, true, data.token_secret.as_deref());
         assert!(next.contains("# doc"));
         let after = parse_mcp_settings(&next);
-        assert!(after.streamable_http);
+        assert!(after.enabled && after.stdio && after.streamable_http && after.auto_start);
         assert_eq!(after.token_secret.as_deref(), Some(token));
-        // Single-field limit + enabled patches keep other fields/comments.
-        let next = patch_mcp_limit(&next, "limits.max_body_bytes", 4096);
-        let next = patch_mcp_enabled(&next, false);
-        let after = parse_mcp_settings(&next);
-        assert!(!after.enabled);
-        assert_eq!(after.limits.max_body_bytes, 4096);
-        assert!(after.streamable_http);
-        // Listen/auth group save persists bind + allow_non_loopback + token.
-        let mut draft = form.clone();
-        draft.bind = "0.0.0.0:9000".into();
-        draft.allow_non_loopback = true;
-        let (_candidate, parsed) = mcp_listen_auth_candidate(&next, &draft);
-        let data = parsed.expect("listen/auth group valid");
-        let saved = patch_mcp_listen_auth(
-            &next,
-            &data.bind,
-            data.allow_non_loopback,
-            data.token_secret.as_deref(),
-        );
-        let after = parse_mcp_settings(&saved);
+        // A missing token is generated so enabling never fails validation.
+        let mut missing = form.clone();
+        missing.token_secret = String::new();
+        let (_candidate, generated, parsed) =
+            mcp_service_toggle_candidate(&next, &missing, true, token);
+        assert_eq!(generated.as_deref(), Some(token));
+        assert!(parsed.is_ok());
+        // Disabling stops the listener (enabled false + auto_start false) while
+        // keeping transports and token untouched.
+        let disabled = patch_mcp_service_toggle(&next, false, None);
+        let after = parse_mcp_settings(&disabled);
+        assert!(!after.enabled && !after.auto_start);
+        assert!(after.stdio && after.streamable_http);
+        assert_eq!(after.token_secret.as_deref(), Some(token));
+        // Single-field listen/auth patches compose immediately and keep comments.
+        let mut updated = patch_mcp_bind(&next, "0.0.0.0:9000");
+        updated = patch_mcp_allow_non_loopback(&updated, true);
+        updated = patch_mcp_token_secret(&updated, Some(token));
+        updated = patch_mcp_limit(&updated, "limits.max_body_bytes", 4096);
+        assert!(updated.contains("# doc"));
+        let after = parse_mcp_settings(&updated);
         assert_eq!(after.bind, "0.0.0.0:9000");
         assert!(after.allow_non_loopback);
-        assert!(saved.contains("# doc"));
+        assert_eq!(after.limits.max_body_bytes, 4096);
+        // Invalid bind edits are rejected locally before any patch is written.
+        let (_data, issues) = mcp_field_candidate(&next, |f| {
+            f.bind = "0.0.0.0:9000".into();
+            f.allow_non_loopback = false;
+        });
+        assert!(issues.iter().any(|issue| issue.field == "bind"), "{issues:?}");
+        // Client access defaults to HTTP; stdio preset stays complete.
+        assert_eq!(McpClientAccess::default(), McpClientAccess::Http);
+        let stdio: serde_json::Value =
+            serde_json::from_str(&mcp_stdio_config_json()).expect("stdio json");
+        assert_eq!(stdio["mcpServers"]["dotterm"]["command"], "dotterm");
+        assert_eq!(stdio["mcpServers"]["dotterm"]["args"], serde_json::json!(["mcp"]));
+    }
+
+    #[test]
+    fn mcp_client_preview_and_copy_match_http_and_stdio_modes() {
+        use super::{mcp_client_preview_text, mcp_http_copy_config, McpClientAccess};
+        use crate::settings_config::McpForm;
+        let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+        let mut form = McpForm::default();
+        form.bind = "127.0.0.1:8787".into();
+        form.token_secret = token.into();
+        // HTTP preview masks the token by default and reveals it when asked.
+        let masked = mcp_client_preview_text(McpClientAccess::Http, &form, false);
+        assert!(masked.contains("http://127.0.0.1:8787/mcp"), "{masked}");
+        assert!(masked.contains("Bearer q8Z2••••••••9pQ2"), "{masked}");
+        assert!(
+            !masked.contains(token),
+            "masked preview must not leak the full token"
+        );
+        let revealed = mcp_client_preview_text(McpClientAccess::Http, &form, true);
+        assert!(revealed.contains(&format!("Bearer {token}")), "{revealed}");
+        // Copy always uses the full HTTP token (matching the revealed preview).
+        assert_eq!(mcp_http_copy_config(&form).expect("http copy"), revealed);
+        // stdio preview/copy never involve a token, bind address or listener.
+        let stdio = mcp_client_preview_text(McpClientAccess::Stdio, &form, false);
+        assert!(stdio.contains("\"command\": \"dotterm\""), "{stdio}");
+        assert!(stdio.contains("\"mcp\""), "{stdio}");
+        assert!(!stdio.contains("Authorization"), "{stdio}");
+        assert!(!stdio.contains("8787"), "{stdio}");
+        // secret:// refs and bind without port cannot be copied as HTTP config.
+        form.token_secret = "secret://mcp/server/token".into();
+        assert_eq!(
+            mcp_http_copy_config(&form),
+            Err("settings.mcp.install_prompt_need_token")
+        );
+        form.token_secret = token.into();
+        form.bind = "127.0.0.1".into();
+        assert_eq!(
+            mcp_http_copy_config(&form),
+            Err("settings.mcp.install_prompt_need_bind")
+        );
+    }
+
+    #[test]
+    fn mcp_redesign_removes_legacy_switches_and_keeps_every_field() {
+        let view = include_str!("settings_view.rs");
+        let zh = include_str!("../../locales/zh-CN.yaml");
+        let en = include_str!("../../locales/en-US.yaml");
+        for removed in [
+            concat!("settings-mcp-", "save"),
+            concat!("settings-mcp-", "stdio"),
+            concat!("settings-mcp-", "http"),
+            concat!("settings-mcp-", "auto-start"),
+            concat!("set_mcp_", "bool_field"),
+            concat!("save_mcp_", "form"),
+        ] {
+            assert!(
+                !view.contains(removed),
+                "legacy MCP control still rendered: {removed}"
+            );
+        }
+        for needle in [
+            "settings-mcp-enabled",
+            "settings-mcp-connections",
+            "settings-mcp-service-start",
+            "settings-mcp-service-stop",
+            "settings-mcp-service-restart",
+            "settings-mcp-allow-non-loopback",
+            "settings-mcp-token-eye",
+            "settings-mcp-token-generate",
+            "settings-mcp-client-http",
+            "settings-mcp-client-stdio",
+            "settings-mcp-install-prompt",
+            "settings-mcp-allow-temporary",
+            "settings-mcp-group-",
+            "settings-mcp-session-group-",
+            "settings-mcp-session-profile-",
+            "McpAccessAllow",
+            "McpAllowedHosts",
+            "McpAllowedOrigins",
+            "McpTrustedProxies",
+            "McpMaxBodyBytes",
+            "McpMaxConcurrent",
+            "McpRequestTimeout",
+            "McpRateLimit",
+            "MCP_TOOL_GROUPS",
+            "panel_binding_list",
+            "panel_binding_setting_row",
+            "segmented_control_with_ids",
+            "readonly_field_with_slot",
+        ] {
+            assert!(view.contains(needle), "MCP view missing control/field {needle}");
+        }
+        for removed in [
+            concat!("stdio ", "传输"),
+            concat!("Streamable HTTP ", "传输"),
+            concat!("请先启用 Streamable HTTP ", "传输"),
+            concat!("MCP 设置", "已保存"),
+            concat!("MCP settings ", "saved"),
+            concat!("transport_", "disabled:"),
+            concat!("server_", "disabled:"),
+            concat!("saved_", "toast:"),
+        ] {
+            assert!(!zh.contains(removed), "stale zh MCP copy/key: {removed}");
+            assert!(!en.contains(removed), "stale en MCP copy/key: {removed}");
+        }
+        for needle in ["启用 MCP 服务", "HTTP（常驻服务）", "stdio（子进程）", "复制配置"] {
+            assert!(zh.contains(needle), "zh MCP copy missing {needle}");
+        }
+        for needle in [
+            "Enable MCP service",
+            "HTTP (embedded service)",
+            "stdio (child process)",
+            "Copy config",
+        ] {
+            assert!(en.contains(needle), "en MCP copy missing {needle}");
+        }
     }
 }

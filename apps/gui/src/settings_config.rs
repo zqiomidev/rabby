@@ -391,7 +391,8 @@ pub fn masked_mcp_token(token: &str) -> String {
     format!("{head}••••••••{tail}")
 }
 
-/// Build the copy-ready MCP client JSON configuration (`mcpServers` format).
+/// Build the copy-ready Streamable HTTP MCP client JSON configuration
+/// (`mcpServers` format).
 pub fn mcp_install_config_json(bind: &str, token: &str) -> String {
     let url = format!("http://{}/mcp", bind.trim());
     let value = serde_json::json!({
@@ -402,6 +403,21 @@ pub fn mcp_install_config_json(bind: &str, token: &str) -> String {
                 "headers": {
                     "Authorization": format!("Bearer {}", token.trim()),
                 }
+            }
+        }
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
+}
+
+/// Build the copy-ready stdio MCP client JSON configuration (`mcpServers`
+/// format). The external MCP host launches `dotterm mcp` as a child process;
+/// no token, bind address or listener is involved.
+pub fn mcp_stdio_config_json() -> String {
+    let value = serde_json::json!({
+        "mcpServers": {
+            "dotterm": {
+                "command": "dotterm",
+                "args": ["mcp"]
             }
         }
     });
@@ -1245,35 +1261,42 @@ fn mcp_disabled_tools(tool_groups: &[bool]) -> Vec<String> {
         .collect()
 }
 
-/// Validation candidate for an immediate lifecycle switch: persisted
-/// `mcp_server` fields, overlaid with the UI's lifecycle switches and
-/// listen/auth drafts (so a generated token can satisfy HTTP/auto-start
-/// prerequisites) while access/limits drafts stay at their persisted values.
-pub fn mcp_switch_candidate(yaml: &str, form: &McpForm) -> McpForm {
-    let mut candidate = McpForm::from_data(&parse_mcp_settings(yaml));
-    candidate.enabled = form.enabled;
-    candidate.stdio = form.stdio;
-    candidate.streamable_http = form.streamable_http;
-    candidate.auto_start = form.auto_start;
-    candidate.bind = form.bind.clone();
-    candidate.allow_non_loopback = form.allow_non_loopback;
-    candidate.token_secret = form.token_secret.clone();
-    candidate
-}
-
-/// Validation candidate for the grouped listen/auth save: persisted document
-/// plus the current listen/auth form fields only (other form drafts are
-/// ignored so unrelated invalid text cannot block the group save).
-pub fn mcp_listen_auth_candidate(
+/// Validation candidate for the "启用 MCP 服务" switch. Enabling turns on
+/// `enabled`, keeps both `stdio` and `streamable-http` transports, enables
+/// `http.auto_start` and reuses the form token when it is valid (or swaps in
+/// `fresh_token` so enabling can never fail token validation). Disabling only
+/// clears `enabled` and `auto_start`, leaving transports and token untouched.
+pub fn mcp_service_toggle_candidate(
     yaml: &str,
     form: &McpForm,
-) -> (McpForm, Result<McpSettingsData, Vec<McpIssue>>) {
+    enabled: bool,
+    fresh_token: &str,
+) -> (
+    McpForm,
+    Option<String>,
+    Result<McpSettingsData, Vec<McpIssue>>,
+) {
     let mut candidate = McpForm::from_data(&parse_mcp_settings(yaml));
-    candidate.bind = form.bind.clone();
-    candidate.allow_non_loopback = form.allow_non_loopback;
-    candidate.token_secret = form.token_secret.clone();
-    let result = parse_mcp_form(&candidate);
-    (candidate, result)
+    let mut generated = None;
+    if enabled {
+        candidate.enabled = true;
+        candidate.stdio = true;
+        candidate.streamable_http = true;
+        candidate.auto_start = true;
+        let current = form.token_secret.trim();
+        if dotterm_profile::is_valid_mcp_token(current) {
+            candidate.token_secret = current.to_string();
+        } else {
+            let token = fresh_token.trim().to_string();
+            candidate.token_secret = token.clone();
+            generated = Some(token);
+        }
+    } else {
+        candidate.enabled = false;
+        candidate.auto_start = false;
+    }
+    let parsed = parse_mcp_form(&candidate);
+    (candidate, generated, parsed)
 }
 
 /// Validation candidate for an immediate single-field edit (access list /
@@ -1384,8 +1407,7 @@ fn parse_bind_addr(raw: &str) -> Option<std::net::SocketAddr> {
 /// Tab ids match `McpTab::id()` in `gpu_app/settings.rs` and the locale keys.
 pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
     match field {
-        "enabled" | "transports" | "auto_start" | "bind" | "allow_non_loopback"
-        | "token_secret" => "basic",
+        "enabled" | "bind" | "allow_non_loopback" | "token_secret" => "basic",
         "access.allow"
         | "access.deny"
         | "access.allowed_hosts"
@@ -2444,25 +2466,42 @@ pub fn patch_mcp_token_secret(yaml: &str, token_secret: Option<&str>) -> String 
     )
 }
 
-/// Patch the grouped listen/auth fields (`http.bind`, `http.allow_non_loopback`
-/// and `http.auth.token_secret`) in one comment-preserving pass.
-pub fn patch_mcp_listen_auth(
-    yaml: &str,
-    bind: &str,
-    allow_non_loopback: bool,
-    token_secret: Option<&str>,
-) -> String {
-    let mut out = patch_yaml_path(
+/// Patch only `mcp_server.http.bind`.
+pub fn patch_mcp_bind(yaml: &str, bind: &str) -> String {
+    patch_yaml_path(
         yaml,
         &["mcp_server", "http", "bind"],
         PatchValue::Str(bind.trim().to_string()),
-    );
-    out = patch_yaml_path(
-        &out,
+    )
+}
+
+/// Patch only `mcp_server.http.allow_non_loopback`.
+pub fn patch_mcp_allow_non_loopback(yaml: &str, allow: bool) -> String {
+    patch_yaml_path(
+        yaml,
         &["mcp_server", "http", "allow_non_loopback"],
-        PatchValue::Bool(allow_non_loopback),
-    );
-    patch_mcp_token_secret(&out, token_secret)
+        PatchValue::Bool(allow),
+    )
+}
+
+/// Patch the global document for the "启用 MCP 服务" switch linkage: enabling
+/// writes `enabled: true`, `transports: [stdio, streamable-http]`,
+/// `auto_start: true` and the supplied token; disabling writes
+/// `enabled: false` and `auto_start: false` while keeping transports and token.
+pub fn patch_mcp_service_toggle(
+    yaml: &str,
+    enabled: bool,
+    token_secret: Option<&str>,
+) -> String {
+    if enabled {
+        let out = patch_mcp_enabled(yaml, true);
+        let out = patch_mcp_transports(&out, true, true);
+        let out = patch_mcp_auto_start(&out, true);
+        patch_mcp_token_secret(&out, token_secret)
+    } else {
+        let out = patch_mcp_enabled(yaml, false);
+        patch_mcp_auto_start(&out, false)
+    }
 }
 
 /// Patch one `mcp_server.http.access.*` list (`access.allow`, `access.deny`,
@@ -3546,6 +3585,7 @@ mcp_server:
         assert_eq!(masked_mcp_token("short"), "••••••••");
         let json = mcp_install_config_json("127.0.0.1:8787", "token123");
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["mcpServers"]["dotterm"]["type"].as_str(), Some("http"));
         assert_eq!(
             value["mcpServers"]["dotterm"]["url"].as_str(),
             Some("http://127.0.0.1:8787/mcp")
@@ -3554,6 +3594,19 @@ mcp_server:
             value["mcpServers"]["dotterm"]["headers"]["Authorization"].as_str(),
             Some("Bearer token123")
         );
+        // stdio preset launches the CLI child process and needs no token/url.
+        let stdio = mcp_stdio_config_json();
+        let value: serde_json::Value = serde_json::from_str(&stdio).unwrap();
+        assert_eq!(
+            value["mcpServers"]["dotterm"]["command"].as_str(),
+            Some("dotterm")
+        );
+        assert_eq!(
+            value["mcpServers"]["dotterm"]["args"],
+            serde_json::json!(["mcp"])
+        );
+        assert!(value["mcpServers"]["dotterm"].get("url").is_none());
+        assert!(value["mcpServers"]["dotterm"].get("headers").is_none());
     }
 
     #[test]
@@ -3830,55 +3883,136 @@ logging:
         profiles.insert("p1".to_string(), true);
         let out = patch_mcp_session_profiles(&out, &profiles);
         assert_eq!(parse_mcp_settings(&out).session_profiles.get("p1"), Some(&true));
-        // Listen/auth group patch writes bind/allow/token together, keeping comments.
-        let out = patch_mcp_listen_auth(&out, "0.0.0.0:9000", true, Some("secret://mcp/server/token"));
+        // Single-field listen/auth patches keep comments and sibling fields.
+        let out = patch_mcp_bind(&out, "0.0.0.0:9000");
         assert!(out.contains("# keep bind"));
+        assert_eq!(parse_mcp_settings(&out).bind, "0.0.0.0:9000");
+        let out = patch_mcp_allow_non_loopback(&out, true);
+        assert!(parse_mcp_settings(&out).allow_non_loopback);
+        let out = patch_mcp_token_secret(&out, Some("secret://mcp/server/token"));
         let d = parse_mcp_settings(&out);
-        assert_eq!(d.bind, "0.0.0.0:9000");
-        assert!(d.allow_non_loopback);
         assert_eq!(d.token_secret.as_deref(), Some("secret://mcp/server/token"));
         let parsed: Value = serde_yaml::from_str(&out).unwrap();
         assert_eq!(parsed["logging"]["level"].as_str(), Some("info"));
         assert!(out.contains("# global doc"));
+        // Service toggle linkage patches enabled/transports/auto_start/token.
+        let enabled = patch_mcp_service_toggle(&out, true, Some("secret://mcp/enabled/token"));
+        let d = parse_mcp_settings(&enabled);
+        assert!(d.enabled && d.stdio && d.streamable_http && d.auto_start);
+        assert_eq!(d.token_secret.as_deref(), Some("secret://mcp/enabled/token"));
+        assert!(enabled.contains("# keep enabled"));
+        let disabled = patch_mcp_service_toggle(&enabled, false, None);
+        let d = parse_mcp_settings(&disabled);
+        assert!(!d.enabled && !d.auto_start);
+        assert!(d.stdio && d.streamable_http, "transports stay configured when disabling");
+        assert_eq!(d.token_secret.as_deref(), Some("secret://mcp/enabled/token"));
         // Unknown field names leave the document unchanged.
         assert_eq!(patch_mcp_access_list(&out, "access.unknown", &[]), out);
         assert_eq!(patch_mcp_limit(&out, "limits.unknown", 1), out);
     }
 
     #[test]
-    fn mcp_switch_and_listen_auth_candidates_validate_without_draft_bleed() {
-        let base = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n  http:\n    bind: 127.0.0.1:8787\n";
+    fn mcp_immediate_listen_auth_validation_rejects_invalid_without_echo() {
+        let base = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio, streamable-http]\n  http:\n    auto_start: true\n    bind: 127.0.0.1:8787\n    auth:\n      token_secret: secret://mcp/server/token\n";
+        let (_data, issues) = mcp_field_candidate(base, |f| f.bind = "not-an-addr".into());
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.field == "bind" && issue.code == "invalid_bind"),
+            "{issues:?}"
+        );
+        let (_data, issues) = mcp_field_candidate(base, |f| {
+            f.bind = "0.0.0.0:8787".into();
+            f.allow_non_loopback = false;
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.field == "bind" && issue.code == "non_loopback"),
+            "{issues:?}"
+        );
+        // Weak plaintext tokens are rejected and never echoed in the detail.
+        let (_data, issues) = mcp_field_candidate(base, |f| f.token_secret = "hunter2".into());
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.field == "token_secret" && issue.code == "invalid_secret_ref"),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().all(|issue| !issue.detail.contains("hunter2")),
+            "token validation must never echo plaintext: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn mcp_service_toggle_candidate_linkage_and_single_field_validation() {
+        let base = "schema_version: 1\nid: global\nkind: global\n# keep\ntransports: [stdio]\nmcp_server:\n  enabled: false\n  transports: [stdio]\n  http:\n    auto_start: false\n    bind: 127.0.0.1:8787\n";
         let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
         let mut form = McpForm::from_data(&parse_mcp_settings(base));
+        // Enabling with a missing/invalid token generates and persists one.
+        form.token_secret = String::new();
+        let (candidate, generated, parsed) =
+            mcp_service_toggle_candidate(base, &form, true, token);
+        let data = parsed.expect("enable candidate valid");
+        assert_eq!(generated.as_deref(), Some(token));
+        assert_eq!(candidate.token_secret, token);
+        assert!(data.enabled && data.stdio && data.streamable_http && data.auto_start);
+        assert!(candidate.stdio, "stdio transport is preserved when enabling");
+        // An existing valid token is reused without regeneration.
         form.token_secret = token.to_string();
-        form.streamable_http = true;
-        // Switch candidate uses the UI's generated token so enabling HTTP passes.
-        let candidate = mcp_switch_candidate(base, &form);
-        assert!(parse_mcp_form(&candidate).is_ok());
-        // Invalid token draft blocks HTTP with a non-echoing error.
-        let mut weak = form.clone();
-        weak.token_secret = "hunter2".into();
-        let issues = parse_mcp_form(&mcp_switch_candidate(base, &weak)).unwrap_err();
-        assert!(issues.iter().any(|i| i.code == "invalid_secret_ref"));
-        assert!(issues.iter().all(|i| !i.detail.contains("hunter2")));
-        // Switching enabled without http/auto-start ignores invalid auth drafts.
-        let persisted = McpForm::from_data(&parse_mcp_settings(base));
-        let mut candidate = persisted.clone();
-        candidate.enabled = false;
-        assert!(parse_mcp_form(&candidate).is_ok());
-        // Listen/auth group validation ignores unrelated invalid access drafts
-        // while still catching invalid bind/token.
+        let (_, generated, parsed) = mcp_service_toggle_candidate(base, &form, true, "other");
+        assert!(generated.is_none());
+        assert!(parsed.is_ok());
+        // A weak pasted token is replaced by the fresh token (never echoed).
+        form.token_secret = "hunter2".into();
+        let (_, generated, parsed) = mcp_service_toggle_candidate(base, &form, true, token);
+        assert_eq!(generated.as_deref(), Some(token));
+        assert!(parsed.is_ok());
+        assert!(parsed.unwrap().token_secret.as_deref() == Some(token));
+        // Disabling only clears enabled/auto_start and validates cleanly.
+        let (candidate, generated, parsed) =
+            mcp_service_toggle_candidate(base, &form, false, token);
+        assert!(generated.is_none());
+        let data = parsed.expect("disable candidate valid");
+        assert!(!data.enabled && !data.auto_start);
+        assert!(!candidate.enabled && !candidate.auto_start);
+        assert!(candidate.stdio);
+        let patched = patch_mcp_service_toggle(base, true, generated.as_deref().or(Some(token)));
+        let patched = patch_mcp_service_toggle(&patched, false, None);
+        assert!(patched.contains("# keep"));
+        let d = parse_mcp_settings(&patched);
+        assert!(!d.enabled && !d.auto_start && d.stdio && d.streamable_http);
+        // Enabling with an invalid persisted non-loopback bind fails validation
+        // locally (callers keep the old document untouched).
+        let bad_bind = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: false\n  transports: [stdio]\n  http:\n    bind: 0.0.0.0:8787\n";
+        let (_, _, parsed) =
+            mcp_service_toggle_candidate(bad_bind, &McpForm::default(), true, token);
+        let issues = parsed.unwrap_err();
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.field == "bind" && issue.code == "non_loopback"),
+            "{issues:?}"
+        );
+
+        // Single-field bind candidate rejects non-loopback without opt-in/token,
+        // ignoring unrelated invalid access drafts.
         let mut draft = form.clone();
         draft.access_allow = "bad-rule".into();
         draft.bind = "0.0.0.0:8787".into();
         draft.allow_non_loopback = false;
-        let (_candidate, parsed) = mcp_listen_auth_candidate(base, &draft);
-        let issues = parsed.unwrap_err();
+        let (data, issues) = mcp_field_candidate(base, |f| f.bind = draft.bind.clone());
         assert!(issues.iter().any(|i| i.code == "non_loopback"), "{issues:?}");
         assert!(!issues.iter().any(|i| i.field == "access.allow"), "{issues:?}");
-        draft.allow_non_loopback = true;
-        let (_, parsed) = mcp_listen_auth_candidate(base, &draft);
-        assert!(parsed.is_ok());
+        assert_eq!(data.bind, "0.0.0.0:8787");
+        let (data, issues) = mcp_field_candidate(base, |f| {
+            f.bind = "0.0.0.0:8787".into();
+            f.allow_non_loopback = true;
+            f.token_secret = token.into();
+        });
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(data.bind, "0.0.0.0:8787");
         // Single-field candidate reports the edited field's issue while still
         // returning parsed data for the valid fields.
         let (data, issues) = mcp_field_candidate(base, |f| {
