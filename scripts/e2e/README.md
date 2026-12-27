@@ -87,6 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `reconnect` | 断开后状态栏 `status-reconnect`（最右）原地重连（保留 session id 与历史）、关闭 GUI 后重启附着现有会话、重启 Core 后恢复会话、自定义关闭按钮与最终进程状态 |
 | `status-bar` | 状态栏右下操作段顺序/位置断言与行为验证：`[插件更多（有外部插件工具栏动作时）] → [命令栏显隐 72] → [日志录制 64] → [重连 64 最右]`；无 dock-toggle 顶栏按钮；录制开关、dock-toggle 显隐 dock、重连 |
 | `plugins` | 原生功能与插件列表：Core `plugin.list` 不含 `com.dotterm.builtin.*`、设置→插件页无内置插件行、原生状态栏录制段调用 `session.logging`（`source=gui`）、原生命令栏显隐段与快速命令 chip 经 `session.input source=gui` 提交 |
+| `connections-real` | 真实 GPU 窗口 + Windows UIA AutomationId：配置和连接页定位、Local 编辑、SSH（密钥）/Serial（COM3 9600）/Telnet/WSL 通过真实弹窗新建或克隆并验证 Core YAML；通过行内启动按钮打开五类真实会话并验证输出（WSL sshd 2222 / telnetd 2323 自动拉起，临时 SSH 公钥测试后清理） |
 | `all` | 按注册顺序运行全部模块（每个模块独立环境） |
 
 每个模块输出自己的汇总行：`GUI E2E MODULE <name> PASSED (N checks)`；失败时输出诊断日志尾部、Core 日志尾部与非 0 退出码，并清理进程与临时目录。截图和诊断日志在 `target/gui-e2e/<module>/`（或 `-ArtifactDir` 对应子目录）。
@@ -111,6 +112,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 - `Open-Settings` / `Open-SettingsPage` 会校验左侧区域或内容区域 hash 是否切换成功；关键点击（应用页开关、插件开关、默认终端按钮）使用 `Click-Until` 轮询可观察结果并在点击丢失时重试（重试前先复查条件，避免重复切换），所有重试计入 `FocusRetries` 并写诊断日志（不掩盖真实失败）。
 - 密码/波特率浮层与连接选择器均无全屏暗色遮罩，因此检测使用顶部区域/中心区域像素 hash 对比，而非依赖 backdrop hash。
 - 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；旧 `com.dotterm.builtin.*` 条目被忽略。
+- 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `dotterm-core`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `dotterm-gui.exe`（应使用默认 `gpu` feature）。
 
 ## 已移除/不再测试的旧用例
 
