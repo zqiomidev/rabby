@@ -1131,17 +1131,16 @@ function Set-E2EUiaInput {
 }
 
 function Get-E2EUiaElements {
-  param([string]$ControlType = "")
+  param($ControlType = $null)
   $e = $script:E2E
   $out = @()
   try {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($e.Hwnd)
     if ($null -eq $root) { return $out }
     $cond = [System.Windows.Automation.Condition]::TrueCondition
-    if ($ControlType -ne "") {
-      $ct = New-Object System.Windows.Automation.PropertyCondition(
+    if ($null -ne $ControlType) {
+      $cond = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
-      $cond = $ct
     }
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
     foreach ($item in $all) { $out += $item }
@@ -1151,7 +1150,7 @@ function Get-E2EUiaElements {
 
 function Get-E2EUiaEdits {
   $out = @()
-  foreach ($el in @(Get-E2EUiaElements "ControlType.Edit")) {
+  foreach ($el in @(Get-E2EUiaElements ([System.Windows.Automation.ControlType]::Edit))) {
     $r = Get-E2EUiaRect $el
     if ($null -eq $r) { continue }
     $out += @{
