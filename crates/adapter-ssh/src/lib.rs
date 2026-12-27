@@ -1860,7 +1860,7 @@ mod tests {
 
         // No passphrase configured: explicit "encrypted" error, no network access.
         let profile = ssh_profile(&format!(
-            "  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: accept-new\n    path: '{}'\n",
+            "  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: accept-new\n    path: '{}'\n",
             key_path.display(),
             dir.path().join("known_hosts").display()
         ));
@@ -2318,7 +2318,7 @@ mod tests {
         )
         .unwrap();
         let yaml = format!(
-            "schema_version: 1\nid: ssh-timeout\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 1\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
+            "schema_version: 1\nid: ssh-timeout\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 1\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
             key_path.display(),
             known.display()
         );
@@ -2351,7 +2351,7 @@ mod tests {
     ) -> Profile {
         let cwd_line = cwd.map(|c| format!("  cwd: '{c}'\n")).unwrap_or_default();
         let yaml = format!(
-            "schema_version: 1\nid: ssh-it\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: {username}\n  connect_timeout_seconds: 5\n{cwd_line}  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: {policy}\n    path: '{}'\n",
+            "schema_version: 1\nid: ssh-it\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: {username}\n  connect_timeout_seconds: 5\n{cwd_line}  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: {policy}\n    path: '{}'\n",
             client_key_path.display(),
             known_hosts_path.display()
         );
@@ -3015,7 +3015,7 @@ mod tests {
         .unwrap();
 
         let bastion_yaml = format!(
-            "schema_version: 1\nid: bastion\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {jump_port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
+            "schema_version: 1\nid: bastion\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {jump_port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
             key_path.display(),
             known.display()
         );
@@ -3026,7 +3026,7 @@ mod tests {
         )
         .unwrap();
         let target_yaml = format!(
-            "schema_version: 1\nid: target\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {target_port}\n  username: dev\n  connect_timeout_seconds: 5\n  jump_hosts:\n    - id: bastion\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
+            "schema_version: 1\nid: target\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {target_port}\n  username: dev\n  connect_timeout_seconds: 5\n  jump_hosts:\n    - id: bastion\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
             key_path.display(),
             known.display()
         );
@@ -3079,7 +3079,7 @@ mod tests {
         )
         .unwrap();
         let bad_bastion_yaml = format!(
-            "schema_version: 1\nid: bastion\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {jump_port}\n  username: intruder\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
+            "schema_version: 1\nid: bastion\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {jump_port}\n  username: intruder\n  connect_timeout_seconds: 5\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
             key_path.display(),
             known.display()
         );
@@ -3090,7 +3090,7 @@ mod tests {
         )
         .unwrap();
         let target_yaml = format!(
-            "schema_version: 1\nid: target\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {target_port}\n  username: dev\n  connect_timeout_seconds: 5\n  jump_hosts:\n    - id: bastion\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
+            "schema_version: 1\nid: target\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {target_port}\n  username: dev\n  connect_timeout_seconds: 5\n  jump_hosts:\n    - id: bastion\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
             key_path.display(),
             known.display()
         );
@@ -3158,7 +3158,7 @@ mod tests {
         forwards_yaml: &str,
     ) -> Profile {
         let yaml = format!(
-            "schema_version: 1\nid: ssh-fwd\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n{forwards_yaml}",
+            "schema_version: 1\nid: ssh-fwd\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n{forwards_yaml}",
             key_path.display(),
             known_hosts_path.display()
         );
@@ -3479,7 +3479,7 @@ mod tests {
         )
         .unwrap();
         let yaml = format!(
-            "schema_version: 1\nid: ssh-reconnect\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 3\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\nruntime:\n  reconnect:\n    enabled: true\n    max_retries: 3\n    initial_backoff_ms: 10\n    max_backoff_ms: 50\n",
+            "schema_version: 1\nid: ssh-reconnect\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 3\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\nruntime:\n  reconnect:\n    enabled: true\n    max_retries: 3\n    initial_backoff_ms: 10\n    max_backoff_ms: 50\n",
             key_path.display(),
             known.display()
         );
@@ -3612,7 +3612,7 @@ mod tests {
         )
         .unwrap();
         let yaml = format!(
-            "schema_version: 1\nid: ssh-proxy-test\nkind: terminal\nconnection:\n  type: ssh\n  host: {host}\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n{extra}",
+            "schema_version: 1\nid: ssh-proxy-test\nkind: terminal\nconnection:\n  type: ssh\n  host: {host}\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: private_key\n    private_keys:\n      - '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n{extra}",
             key_path.display(),
             known.display()
         );

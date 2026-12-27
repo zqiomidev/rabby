@@ -3883,7 +3883,7 @@ mod tests {
         let known_yaml = known_hosts.to_string_lossy().replace('\\', "/");
         for i in 0..sessions_n {
             let yaml = format!(
-                "schema_version: 1\nid: ssh-stress-{i}\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: {user}\n  connect_timeout_seconds: 10\n  auth:\n    method: privatekey\n    private_key: '{key_yaml}'\n  known_hosts:\n    policy: accept-new\n    path: '{known_yaml}'\n"
+                "schema_version: 1\nid: ssh-stress-{i}\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: {user}\n  connect_timeout_seconds: 10\n  auth:\n    method: private_key\n    private_keys:\n      - '{key_yaml}'\n  known_hosts:\n    policy: accept-new\n    path: '{known_yaml}'\n"
             );
             std::fs::write(dir.path().join(format!("ssh-stress-{i}.yaml")), yaml).unwrap();
         }

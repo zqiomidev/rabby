@@ -747,7 +747,7 @@ pub fn ssh_profiles_from_hosts(hosts: &[SshHost]) -> Vec<AutoProfile> {
         yaml.push_str("  auth:\n");
         if let Some(key) = &host.identity_file {
             yaml.push_str("    method: private_key\n");
-            yaml.push_str(&format!("    private_key: {}\n", yaml_str(key)));
+            yaml.push_str(&format!("    private_keys:\n      - {}\n", yaml_str(key)));
         } else {
             yaml.push_str("    method: agent\n");
         }

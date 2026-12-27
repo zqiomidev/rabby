@@ -847,59 +847,37 @@ fn parse_auth(auth: Option<&dotterm_profile::model::SshAuthConfig>) -> Result<Ss
 }
 
 fn has_private_key(auth: &dotterm_profile::model::SshAuthConfig) -> bool {
-    auth.private_key
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-        || auth.private_keys.iter().any(|s| !s.trim().is_empty())
+    auth.private_keys.iter().any(|s| !s.trim().is_empty())
 }
 
 fn parse_private_key_auth(
     auth: &dotterm_profile::model::SshAuthConfig,
 ) -> Result<SshAuthSpec, AdapterError> {
-    let mut raw_paths: Vec<&str> = Vec::new();
-    if let Some(raw) = auth.private_key.as_deref() {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            raw_paths.push(trimmed);
-        }
-    }
+    let mut paths = Vec::with_capacity(auth.private_keys.len());
     for raw in &auth.private_keys {
         let trimmed = raw.trim();
-        if !trimmed.is_empty() && !raw_paths.contains(&trimmed) {
-            raw_paths.push(trimmed);
+        if trimmed.is_empty() {
+            continue;
         }
-    }
-    if raw_paths.is_empty() {
-        return Err(AdapterError::Config(
-            "private_key auth requires private_key or private_keys path".into(),
-        ));
-    }
-    let mut paths = Vec::with_capacity(raw_paths.len());
-    for raw in raw_paths {
-        let path = expand_local_path(raw).ok_or_else(|| {
+        let path = expand_local_path(trimmed).ok_or_else(|| {
             AdapterError::Config(format!(
-                "cannot expand private_keys path '{raw}': home directory is unknown"
+                "cannot expand private_keys path '{trimmed}': home directory is unknown"
             ))
         })?;
         paths.push(path);
     }
-    // Prefer the dedicated passphrase_secret field; keep the legacy generic
-    // password_secret field working for private_key auth.
-    let passphrase_raw = auth
+    if paths.is_empty() {
+        return Err(AdapterError::Config(
+            "private_key auth requires a private_keys path".into(),
+        ));
+    }
+    let passphrase_secret = auth
         .passphrase_secret
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            auth.password_secret
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        });
-    let passphrase_secret = match passphrase_raw {
-        Some(raw) => Some(validate_secret_uri(raw)?),
-        None => None,
-    };
+        .map(validate_secret_uri)
+        .transpose()?;
     Ok(SshAuthSpec::PrivateKey {
         paths,
         passphrase_secret,
@@ -1101,11 +1079,9 @@ mod tests {
     }
 
     #[test]
-    fn parses_private_key_with_passphrase_generic_fields() {
-        // NOTE: dotterm_profile::AuthMethod derives canonical `private_key` and keeps
-        // the legacy `privatekey` alias; both parse through the model.
+    fn parses_private_key_with_passphrase_secret() {
         let profile = ssh_profile(
-            "  host: 10.0.0.5\n  port: 2222\n  username: root\n  cwd: \"~/projects/app\"\n  env:\n    EDITOR: nvim\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: ~/.ssh/id_ed25519\n    password_secret: secret://ssh/dev-server/passphrase\n  known_hosts:\n    policy: strict\n    path: ~/.ssh/known_hosts_custom\n",
+            "  host: 10.0.0.5\n  port: 2222\n  username: root\n  cwd: \"~/projects/app\"\n  env:\n    EDITOR: nvim\n  connect_timeout_seconds: 5\n  auth:\n    method: private_key\n    private_keys:\n      - ~/.ssh/id_ed25519\n    passphrase_secret: secret://ssh/dev-server/passphrase\n  known_hosts:\n    policy: strict\n    path: ~/.ssh/known_hosts_custom\n",
         );
         let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
         assert_eq!(spec.host, "10.0.0.5");
@@ -1125,18 +1101,15 @@ mod tests {
             Some("secret://ssh/dev-server/passphrase")
         );
 
-        // Dedicated passphrase_secret takes precedence.
-        let dedicated = ssh_profile(
-            "  host: 10.0.0.5\n  username: root\n  auth:\n    method: private_key\n    private_key: ~/.ssh/id_ed25519\n    passphrase_secret: secret://ssh/dev-server/new-passphrase\n",
+        // `password_secret` is not a passphrase fallback for private-key auth.
+        let no_fallback = ssh_profile(
+            "  host: 10.0.0.5\n  username: root\n  auth:\n    method: private_key\n    private_keys:\n      - ~/.ssh/id_ed25519\n    password_secret: secret://ssh/dev-server/password\n",
         );
-        let spec = SshSpawnSpec::from_profile(&dedicated, 80, 24).unwrap();
+        let spec = SshSpawnSpec::from_profile(&no_fallback, 80, 24).unwrap();
         let SshAuthSpec::PrivateKey { passphrase_secret, .. } = spec.auth else {
             panic!("expected private key auth");
         };
-        assert_eq!(
-            passphrase_secret.as_deref(),
-            Some("secret://ssh/dev-server/new-passphrase")
-        );
+        assert!(passphrase_secret.is_none());
     }
 
     #[test]
@@ -1177,7 +1150,7 @@ mod tests {
     #[test]
     fn resolves_jump_hosts_through_profile_resolver() {
         let bastion = ssh_profile(
-            "  host: bastion.example.com\n  port: 2200\n  username: jumpuser\n  auth:\n    method: private_key\n    private_key: ~/.ssh/id_bastion\n  known_hosts:\n    policy: strict\n    path: ~/.ssh/known_hosts_bastion\n",
+            "  host: bastion.example.com\n  port: 2200\n  username: jumpuser\n  auth:\n    method: private_key\n    private_keys:\n      - ~/.ssh/id_bastion\n  known_hosts:\n    policy: strict\n    path: ~/.ssh/known_hosts_bastion\n",
         );
         let target = ssh_profile(
             "  host: target.internal\n  port: 22\n  username: dev\n  auth:\n    method: agent\n  jump_hosts:\n    - id: bastion\n  forwards:\n    local:\n      - bind: 127.0.0.1:8080\n        destination: 127.0.0.1:3000\n",
@@ -1265,7 +1238,7 @@ mod tests {
 
         let ki = SshSpawnSpec::from_profile(
             &ssh_profile(
-                "  host: example.com\n  username: dev\n  auth:\n    method: keyboardinteractive\n    password_secret: secret://ssh/dev-server/password\n",
+                "  host: example.com\n  username: dev\n  auth:\n    method: keyboard-interactive\n    password_secret: secret://ssh/dev-server/password\n",
             ),
             80,
             24,
@@ -1337,7 +1310,7 @@ mod tests {
 
         // private_key without a key path.
         let err = SshSpawnSpec::from_profile(
-            &ssh_profile("  host: example.com\n  username: dev\n  auth:\n    method: privatekey\n"),
+            &ssh_profile("  host: example.com\n  username: dev\n  auth:\n    method: private_key\n"),
             80,
             24,
         )
@@ -1359,7 +1332,7 @@ mod tests {
         // Passphrase secret must be secret:// and is never echoed.
         let err = SshSpawnSpec::from_profile(
             &ssh_profile(
-                "  host: example.com\n  username: dev\n  auth:\n    method: private_key\n    private_key: ~/.ssh/id_ed25519\n    passphrase_secret: correct-horse\n",
+                "  host: example.com\n  username: dev\n  auth:\n    method: private_key\n    private_keys:\n      - ~/.ssh/id_ed25519\n    passphrase_secret: correct-horse\n",
             ),
             80,
             24,

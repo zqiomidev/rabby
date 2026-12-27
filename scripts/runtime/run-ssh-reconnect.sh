@@ -86,8 +86,9 @@ connection:
   username: ${PT_SSH_USER}
   connect_timeout_seconds: 8
   auth:
-    method: privatekey
-    private_key: '${WIN_TMP}/id_ed25519'
+    method: private_key
+    private_keys:
+      - '${WIN_TMP}/id_ed25519'
   known_hosts:
     policy: accept-new
     path: '${WIN_TMP}/known_hosts'
