@@ -29,18 +29,6 @@ pub struct GlobalPluginEntryUpdate {
     pub events: Option<Vec<String>>,
 }
 
-/// Legacy builtin plugin ids that are now native Core/GUI features. Entries
-/// for them in `global.yaml` are ignored (no plugin is produced, no permission
-/// validation error) for backward compatibility.
-pub const LEGACY_BUILTIN_IDS: &[&str] = &[
-    "com.dotterm.builtin.logging",
-    "com.dotterm.builtin.command-bar",
-];
-
-pub fn is_legacy_builtin_id(plugin_id: &str) -> bool {
-    LEGACY_BUILTIN_IDS.contains(&plugin_id)
-}
-
 /// Extract and strictly parse the `plugins` section from global YAML text.
 pub fn parse_plugins_yaml(content: &str) -> Result<Option<GlobalPluginsConfig>, String> {
     let value: serde_json::Value =

@@ -220,8 +220,7 @@ pub struct PluginContributions {
     pub profiles: Vec<String>,
     pub themes: Vec<String>,
     pub icons: Vec<String>,
-    /// Optional command-bar contribution (`contributes.command_bar` /
-    /// `gui.command_bar`).
+    /// Optional command-bar contribution (`contributes.command_bar`).
     pub command_bar: Option<PluginCommandBarDecl>,
     /// CLI command metadata (`contributes.cli_commands`).
     pub cli_commands: Vec<PluginCliCommandDecl>,
@@ -474,10 +473,9 @@ pub fn parse_manifest(content: &str) -> ManifestReport {
         }
     };
 
-    // api_version (required; string or number; major must match).
+    // api_version (required; string such as "1"; major must match).
     let api_version = match obj.get("api_version") {
         Some(Value::String(s)) => s.trim().to_string(),
-        Some(Value::Number(n)) => n.to_string(),
         Some(_) => {
             diags.push(err_diag(
                 "plugin.manifest.api_version",
@@ -541,8 +539,7 @@ pub fn parse_manifest(content: &str) -> ManifestReport {
         }
     };
 
-    // kind (optional; default external) and targets (optional for external;
-    // wasm plugins are Core-only).
+    // kind and targets are required; wasm plugins are Core-only.
     let kind = parse_kind(obj.get("kind"), &mut diags);
     let targets = parse_targets(obj.get("targets"), kind, &mut diags);
 
@@ -602,18 +599,17 @@ const TOP_LEVEL_KEYS: &[&str] = &[
 
 fn parse_kind(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginKind {
     match raw {
-        None | Some(Value::Null) => PluginKind::External,
+        None | Some(Value::Null) => {
+            diags.push(err_diag(
+                "plugin.manifest.kind",
+                "kind is required (expected 'external' or 'wasm')",
+                "/kind",
+            ));
+            PluginKind::External
+        }
         Some(Value::String(s)) => match s.trim() {
             dotterm_protocol::PLUGIN_KIND_WASM => PluginKind::Wasm,
             dotterm_protocol::PLUGIN_KIND_EXTERNAL => PluginKind::External,
-            dotterm_protocol::PLUGIN_KIND_BUILTIN_DEPRECATED => {
-                diags.push(err_diag(
-                    "plugin.manifest.kind",
-                    "kind 'builtin' is no longer supported; logging and command-bar are native features",
-                    "/kind",
-                ));
-                PluginKind::External
-            }
             other => {
                 diags.push(err_diag(
                     "plugin.manifest.kind",
@@ -641,13 +637,12 @@ fn parse_targets(
 ) -> Vec<PluginTarget> {
     match raw {
         None | Some(Value::Null) => {
-            if kind == PluginKind::Wasm {
-                vec![PluginTarget::Core]
-            } else {
-                // Legacy external manifests without targets keep working as
-                // Core-hosted declarative contributions for GUI clients.
-                vec![PluginTarget::Core, PluginTarget::Gui]
-            }
+            diags.push(err_diag(
+                "plugin.manifest.targets",
+                "targets is required (a list such as [core, gui])",
+                "/targets",
+            ));
+            Vec::new()
         }
         Some(Value::Array(items)) => {
             let mut out: Vec<PluginTarget> = Vec::new();
@@ -703,11 +698,7 @@ fn parse_targets(
                 "targets must be a list such as [core, gui]",
                 "/targets",
             ));
-            if kind == PluginKind::Wasm {
-                vec![PluginTarget::Core]
-            } else {
-                vec![PluginTarget::Core, PluginTarget::Gui]
-            }
+            Vec::new()
         }
     }
 }
@@ -1349,7 +1340,7 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
         }
     }
 
-    if let Some(value) = effective_contribution(obj, "status_bar", "gui.status_bar", diags) {
+    if let Some(value) = obj.get("status_bar") {
         if let Some(items) = value.as_array() {
             for (i, item) in items.iter().enumerate() {
                 let path = format!("/contributes/status_bar/{i}");
@@ -1519,7 +1510,7 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
         }
     }
 
-    if let Some(value) = effective_contribution(obj, "command_bar", "gui.command_bar", diags) {
+    if let Some(value) = obj.get("command_bar") {
         if let Some(decl) = parse_command_bar(value, &out.actions, diags) {
             out.command_bar = Some(decl);
         }
@@ -1656,32 +1647,6 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
     parse_asset_list(obj.get("themes"), "themes", false, &mut out.themes, diags);
     parse_asset_list(obj.get("icons"), "icons", true, &mut out.icons, diags);
     out
-}
-
-/// Resolve a contribution key with an optional target-qualified alias
-/// (`gui.status_bar` / `gui.command_bar`). Declaring both is an error
-/// diagnostic and the canonical key wins.
-fn effective_contribution<'a>(
-    obj: &'a Map<String, Value>,
-    canonical: &str,
-    alias: &str,
-    diags: &mut Vec<PluginDiagnostic>,
-) -> Option<&'a Value> {
-    match (obj.get(canonical), obj.get(alias)) {
-        (Some(v), Some(_)) => {
-            diags.push(err_diag(
-                "plugin.manifest.duplicate_contribution",
-                format!(
-                    "contributes.{canonical} and contributes.{alias} are aliases; declare only one"
-                ),
-                &format!("/contributes/{alias}"),
-            ));
-            Some(v)
-        }
-        (Some(v), None) => Some(v),
-        (None, Some(v)) => Some(v),
-        (None, None) => None,
-    }
 }
 
 fn parse_command_bar(
@@ -1969,9 +1934,7 @@ const CONTRIBUTION_KEYS: &[&str] = &[
     "toolbar",
     "actions",
     "status_bar",
-    "gui.status_bar",
     "command_bar",
-    "gui.command_bar",
     "quick_commands",
     "profiles",
     "themes",

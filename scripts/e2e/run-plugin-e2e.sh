@@ -9,8 +9,8 @@
 # Covers: CLI plugin validate (local), CLI plugin enable/disable editing user
 # global.yaml, Core plugin discovery/status/contributions, watcher-driven
 # reload starting/stopping the external plugin process, native session logging
-# (independent of plugins), the read-only `logs` CLI command, legacy builtin
-# config entries being ignored, and forbidden grants.
+# (independent of plugins), the read-only `logs` CLI command, absence of
+# builtin plugin IDs, and forbidden grants.
 
 set -u
 
@@ -231,13 +231,13 @@ for _ in $(seq 1 100); do
 done
 [ "$disabled" = "1" ] && pass "disabled plugin stops and reports disabled state" || fail "plugin did not become disabled"
 
-# 7. Legacy builtin plugin ids are not listed (native features now).
+# 7. Builtin plugin ids are not listed (native features now).
 run_cli plugin list
 expect_out_not '"id": "com.dotterm.builtin.logging"' "plugin list omits builtin logging"
 expect_out_not '"id": "com.dotterm.builtin.command-bar"' "plugin list omits builtin command-bar"
 expect_out_not '"kind": "builtin"' "plugin list omits builtin kind"
 run_cli plugin status com.dotterm.builtin.logging
-expect_out '"code": "plugin_not_found"' "legacy builtin status returns plugin_not_found"
+expect_out '"code": "plugin_not_found"' "builtin-style id status returns plugin_not_found"
 
 # 8. Native logging works independently of plugins: live recording writes output.
 run_cli session open builtin-e2e
@@ -264,11 +264,11 @@ else
   fail "native logging did not write output to $LOG_DIR"
 fi
 
-# 9. Legacy builtin config entries are ignored; native logging keeps working.
+# 9. Builtin-style config entries never produce builtin plugins; native logging keeps working.
 run_cli plugin disable com.dotterm.builtin.logging
-expect_rc 0 "plugin disable legacy builtin logging exits 0"
+expect_rc 0 "plugin disable builtin-style id exits 0"
 run_cli session logging "$SID"
-expect_rc 0 "native session logging works even with legacy builtin entry disabled"
+expect_rc 0 "native session logging works independently of plugin config"
 expect_out '"recording": false' "native session logging query still works"
 run_cli logs --dir "$(to_native "$LOG_DIR")"
 expect_rc 0 "native logs command exits 0 (not plugin-gated)"

@@ -15,8 +15,7 @@ pub mod manifest;
 pub mod permissions;
 
 pub use config::{
-    is_legacy_builtin_id, patch_global_plugins, parse_plugins_yaml, set_plugin_enabled,
-    GlobalPluginEntryUpdate, LEGACY_BUILTIN_IDS,
+    patch_global_plugins, parse_plugins_yaml, set_plugin_enabled, GlobalPluginEntryUpdate,
 };
 pub use discover::{
     default_plugin_dirs, discover_plugins, discover_root, system_plugin_dir, user_plugin_dir,

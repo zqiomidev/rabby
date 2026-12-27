@@ -87,6 +87,8 @@ api_version: "1"
 id: com.example.host
 name: Host Test
 version: 1.0.0
+kind: external
+targets: [core]
 runtime:
   type: executable
   command: ["{script}"]

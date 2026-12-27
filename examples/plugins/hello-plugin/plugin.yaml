@@ -5,7 +5,7 @@
 #   演示 docs/10 §6.4 的 v1 插件能力面：声明式工具栏/动作、观察型 Hook、
 #   数据贡献（Profile/Theme 模板、SVG 图标、快速命令）与最小权限授权。
 # 最小必填：
-#   schema_version: 1、api_version: "1"、id、name、version、runtime.type/command
+#   schema_version: 1、api_version: "1"、id、name、version、kind、targets、runtime.type/command
 # 常用示例：
 #   - 仅声明需要的能力：permissions.operations / permissions.events（默认拒绝）
 #   - 工具栏入口：contributes.toolbar[].location: session_toolbar_more
@@ -23,6 +23,8 @@ id: com.dotterm.example.hello
 name: Hello Plugin
 version: 1.0.0
 description: Dotterm 示例插件：声明式工具栏/动作、观察型 Hook 与数据贡献（docs/10 §6.4）
+kind: external
+targets: [core, gui]
 
 # ---------------------------------------------------------------------------
 # runtime：外部进程入口与超时（插件以独立进程运行，不注入 Core/GUI）

@@ -810,17 +810,13 @@ impl PluginManager {
 
 /// Read `plugins` from the resolved `global` Profile (empty when absent or
 /// malformed; malformed sections are already reported by Profile validation).
-/// Legacy entries for `com.dotterm.builtin.*` are ignored because no such
-/// plugin is discovered anymore.
 pub fn plugins_config(store: &ProfileStore) -> GlobalPluginsConfig {
     store
         .entry("global")
         .and_then(|e| e.value)
         .and_then(|v| parse_plugins_strict(&v).ok().flatten())
         .map(|mut cfg| {
-            cfg.entries.retain(|id, _| {
-                !dotterm_plugin::is_legacy_builtin_id(id) && is_valid_plugin_id(id)
-            });
+            cfg.entries.retain(|id, _| is_valid_plugin_id(id));
             cfg
         })
         .unwrap_or_default()

@@ -12,6 +12,8 @@ id: {id}
 name: Example Plugin
 version: 1.2.3
 api_version: "1"
+kind: external
+targets: [core, gui]
 description: Demo plugin
 runtime:
   type: executable
@@ -90,10 +92,12 @@ fn valid_manifest_parses_with_defaults_and_contributions() {
 #[test]
 fn defaults_apply_when_optional_fields_are_omitted() {
     let yaml = r#"schema_version: 1
-api_version: 1
+api_version: "1"
 id: com.example.minimal
 name: Minimal
 version: 0.1.0
+kind: external
+targets: [core]
 runtime:
   command: ["bin/min.sh"]
 "#;
@@ -114,6 +118,8 @@ api_version: "1"
 id: com.example.tolerant
 name: Tolerant
 version: 1.0.0
+kind: external
+targets: [core]
 future_top_level: true
 runtime:
   type: executable
@@ -162,6 +168,8 @@ api_version: "1"
 id: com.example.evil
 name: Evil
 version: 1.0.0
+kind: external
+targets: [core]
 runtime:
   command: ["bin/evil.sh"]
 permissions:
@@ -441,9 +449,9 @@ contributes:
 }
 
 #[test]
-fn legacy_external_defaults_and_wasm_manifest_validation() {
-    // Legacy external manifest: kind defaults to external, targets to [core, gui].
-    let report = parse_manifest(&valid_manifest("com.example.legacy"));
+fn external_and_wasm_manifest_validation() {
+    // External manifest with explicit kind and targets.
+    let report = parse_manifest(&valid_manifest("com.example.external"));
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     let m = report.manifest.unwrap();
     assert_eq!(m.kind, dotterm_protocol::PluginKind::External);
@@ -463,6 +471,7 @@ id: com.example.wasm
 name: WASM Sample
 version: 1.0.0
 kind: wasm
+targets: [core]
 runtime:
   type: wasm
   file: plugin.wasm
@@ -530,18 +539,31 @@ contributes:
         );
     }
 
-    // kind: builtin is rejected; unknown target is a warning and ignored.
+    // Missing kind/targets, kind: builtin, and unknown kinds are all errors;
+    // unknown target is a warning and ignored.
+    let no_kind = valid_manifest("com.example.nokind").replace("kind: external\n", "");
+    let report = parse_manifest(&no_kind);
+    assert!(!report.is_valid());
+    assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.kind"));
+    let no_targets = valid_manifest("com.example.notargets").replace("targets: [core, gui]\n", "");
+    let report = parse_manifest(&no_targets);
+    assert!(!report.is_valid());
+    assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.targets"));
+    let numeric_api = valid_manifest("com.example.numapi").replace("api_version: \"1\"", "api_version: 1");
+    let report = parse_manifest(&numeric_api);
+    assert!(!report.is_valid());
+    assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.api_version"));
     let builtin = valid_manifest("com.example.builtin")
-        .replace("runtime:", "kind: builtin\nruntime:");
+        .replace("kind: external", "kind: builtin");
     let report = parse_manifest(&builtin);
     assert!(!report.is_valid());
     assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.kind"));
-    let bad_kind = valid_manifest("com.example.badkind").replace("runtime:", "kind: native\nruntime:");
+    let bad_kind = valid_manifest("com.example.badkind").replace("kind: external", "kind: native");
     let report = parse_manifest(&bad_kind);
     assert!(!report.is_valid());
     assert!(report.diagnostics.iter().any(|d| d.code == "plugin.manifest.kind"));
     let with_unknown_target = valid_manifest("com.example.targets")
-        .replace("runtime:", "targets: [gui, bogus]\nruntime:");
+        .replace("targets: [core, gui]", "targets: [gui, bogus]");
     let report = parse_manifest(&with_unknown_target);
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     assert_eq!(
@@ -563,6 +585,7 @@ api_version: "1"
 id: com.example.gui
 name: GUI Plugin
 version: 1.0.0
+kind: external
 {extra_top}runtime:
   type: executable
   command: ["bin/x.cmd"]
@@ -610,16 +633,16 @@ contributes:
         );
     }
 
-    // Declaring both canonical key and gui.* alias is an error.
-    let dup = base(
+    // gui.* alias keys are rejected as unknown contribution types.
+    let alias = base(
         "  status_bar:\n    - { id: a, action: toggle }\n  gui.status_bar:\n    - { id: b, action: toggle }\n",
         "targets: [gui]\n",
     );
-    let report = parse_manifest(&dup);
+    let report = parse_manifest(&alias);
     assert!(report
         .diagnostics
         .iter()
-        .any(|d| d.code == "plugin.manifest.duplicate_contribution"));
+        .any(|d| d.code == "plugin.manifest.unknown_contribution"));
 }
 
 #[test]
@@ -655,6 +678,7 @@ id: com.example.nowasm
 name: NoWasm
 version: 1.0.0
 kind: wasm
+targets: [core]
 runtime:
   type: wasm
   file: plugin.wasm
