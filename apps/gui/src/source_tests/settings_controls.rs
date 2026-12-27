@@ -57,14 +57,14 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
     let en = file("locales/en-US.yaml");
 
     // Native command-bar data lives in `<data-root>/state/quick_commands.json`
-    // with a read-only migration from the legacy command-bar plugin dir.
+    // as v2 command groups only; legacy plugin/v1 migration is removed.
     assert!(lib.contains("pub mod quick_commands;"));
     assert!(!lib.contains("pub mod plugin_host;"));
     assert!(qc.contains("QUICK_COMMANDS_FILE"));
     assert!(qc.contains("quick_commands.json"));
     assert!(qc.contains("state_dir"));
-    assert!(qc.contains("legacy_data_file_path"));
-    assert!(qc.contains("LEGACY_COMMAND_BAR_PLUGIN_ID"));
+    assert!(!qc.contains("legacy_data_file_path"));
+    assert!(!qc.contains("LEGACY_COMMAND_BAR_PLUGIN_ID"));
     assert!(qc.contains("toggle_visible"));
 
     // App wiring: native dock state, native session.logging RPC, no plugin
