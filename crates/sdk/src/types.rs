@@ -674,7 +674,7 @@ pub struct CoreMetrics {
     pub hook_events_failed: u64,
 }
 
-/// `system.hello` / `system.negotiate` result (protocol version + capabilities).
+/// `system.hello` result (protocol version + capabilities).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

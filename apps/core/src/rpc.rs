@@ -2509,7 +2509,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn system_hello_advertises_protocol_and_capabilities() {
+    async fn system_hello_validates_protocol_and_advertises_sdk_capabilities() {
         let (_dir, state) = core_state(&[]);
         match call(
             &state,
@@ -2533,9 +2533,25 @@ mod tests {
                 ] {
                     assert!(capabilities.iter().any(|c| c == cap), "missing {cap}: {capabilities:?}");
                 }
+                assert!(!capabilities.iter().any(|c| c.starts_with("mcp.")), "{capabilities:?}");
             }
             other => panic!("unexpected hello response: {other:?}"),
         }
+
+        // Mismatched protocol versions get a structured error, not a panic.
+        let (code, message) = expect_error(
+            call(
+                &state,
+                Request::SystemHello {
+                    client_name: "dotterm-sdk".into(),
+                    client_source: ClientSource::Sdk,
+                    protocol_version: PROTOCOL_VERSION + 1,
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "unsupported_protocol_version");
+        assert!(message.contains("protocol version"), "unexpected message: {message}");
     }
 
     /// Real WSL acceptance through Core's session.open/input/snapshot/resize/

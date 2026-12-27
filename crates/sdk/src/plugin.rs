@@ -663,8 +663,8 @@ impl PluginClient {
     /// then immediately bind via `plugin.hello`.
     ///
     /// Core rejects every request other than `plugin.hello` between
-    /// `system.hello` and plugin binding on a plugin connection, so the
-    /// capability-gated `system.negotiate` step is intentionally skipped here.
+    /// `system.hello` and plugin binding on a plugin connection; `system.hello`
+    /// is the single handshake and no separate negotiation step exists.
     ///
     /// Core is not launched unless [`ClientOptions::auto_start_core`] is
     /// explicitly enabled (plugin processes normally inherit a running Core).

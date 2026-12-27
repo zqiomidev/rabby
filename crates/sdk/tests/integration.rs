@@ -244,9 +244,9 @@ async fn bounded_queue_overflow_reports_lagged_and_keeps_connection_healthy() {
     .await
     .unwrap();
     let mut subscription = client.events().subscribe_all().await.unwrap();
-    // Let the fake Core deliver the post-hello burst before consuming so the
-    // bounded queue overflows deterministically.
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    // Let the reader task receive all five events into the capacity-2 queue
+    // before consuming so the bounded overflow path is deterministic.
+    tokio::time::sleep(Duration::from_millis(50)).await;
 
     let mut revisions = Vec::new();
     let mut lagged = None;
@@ -325,8 +325,11 @@ async fn unknown_error_codes_map_to_internal_error_and_not_found_stays_structure
     let err = client.profiles().list().await.unwrap_err();
     assert_eq!(err.code, ErrorCode::InternalError);
     assert_eq!(err.code_str(), "internal_error");
-    assert!(err.message.contains("future_error_code"));
-    assert_eq!(err.details.as_ref().unwrap()["wire_code"], "future_error_code");
+    assert!(err.message.contains("future_error_code"), "unexpected message: {}", err.message);
+    assert_eq!(
+        err.details.as_ref().and_then(|d| d.get("wire_code")),
+        Some(&serde_json::json!("future_error_code"))
+    );
     assert!(!err.retryable);
 
     let err = client.sessions().focus(Some("missing-session")).await.unwrap_err();

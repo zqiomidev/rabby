@@ -15,7 +15,7 @@ use dotterm_protocol::{
     StyleTableUpdate, Target, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
     PROTOCOL_VERSION,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::task::JoinHandle;
 

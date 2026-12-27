@@ -60,13 +60,6 @@ pub enum Event {
         session_id: SessionId,
         seq: u64,
     },
-    McpRequested {
-        request_id: String,
-    },
-    McpResult {
-        request_id: String,
-        data_json: String,
-    },
     /// Observe-only Hook event delivered on a plugin-bound connection
     /// (`hookEvent`; docs/10 §7). `data` is never printed by `Debug`.
     HookEvent(HookEvent),
@@ -117,18 +110,6 @@ impl std::fmt::Debug for Event {
                 .field("session_id", session_id)
                 .field("seq", seq)
                 .finish(),
-            Self::McpRequested { request_id } => f
-                .debug_struct("McpRequested")
-                .field("request_id", request_id)
-                .finish(),
-            Self::McpResult {
-                request_id,
-                data_json,
-            } => f
-                .debug_struct("McpResult")
-                .field("request_id", request_id)
-                .field("data_len", &data_json.len())
-                .finish(),
             Self::HookEvent(hook) => f.debug_tuple("HookEvent").field(hook).finish(),
             Self::CoreShutdown => f.write_str("CoreShutdown"),
             Self::Lagged { dropped } => f
@@ -152,8 +133,6 @@ impl Event {
             Self::TerminalTitleChanged { .. } => "terminalTitleChanged",
             Self::TerminalBell { .. } => "terminalBell",
             Self::TerminalDeltaShm { .. } => "terminalDeltaShm",
-            Self::McpRequested { .. } => "mcpRequested",
-            Self::McpResult { .. } => "mcpResult",
             Self::HookEvent(_) => "hookEvent",
             Self::CoreShutdown => "coreShutdown",
             Self::Lagged { .. } => "lagged",
@@ -231,14 +210,6 @@ impl From<dotterm_protocol::Event> for Event {
             P::TerminalDeltaShm { session_id, seq } => Self::TerminalDeltaShm {
                 session_id: session_id.into(),
                 seq,
-            },
-            P::McpRequested { request_id } => Self::McpRequested { request_id },
-            P::McpResult {
-                request_id,
-                data_json,
-            } => Self::McpResult {
-                request_id,
-                data_json,
             },
             P::HookEvent(hook) => Self::HookEvent(hook.into()),
             P::CoreShutdown => Self::CoreShutdown,

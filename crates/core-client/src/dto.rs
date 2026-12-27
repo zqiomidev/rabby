@@ -17,7 +17,7 @@ pub struct SystemStatus {
     pub capabilities: Vec<String>,
 }
 
-/// Result of the capability-gated `systemNegotiate` extension.
+/// Result of the `system.hello` handshake.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelloInfo {
     pub protocol_version: u32,

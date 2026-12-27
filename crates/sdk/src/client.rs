@@ -72,7 +72,7 @@ pub struct ClientOptions {
     /// Explicit socket/pipe name; `None` uses `DOTTERM_SOCKET` or the default
     /// per-user local socket.
     pub socket: Option<String>,
-    /// `client_name` reported in `system.hello`/`system.negotiate`.
+    /// `client_name` reported in `system.hello`.
     pub client_name: String,
     /// Per-request IPC timeout (default 60s).
     pub call_timeout: Duration,

@@ -238,7 +238,6 @@ pub struct ProfileSummary {
     pub diagnostic_error_count: usize,
     pub diagnostic_warning_count: usize,
     /// True for dynamically auto-detected Profiles (read-only, not on disk).
-    /// Additive field: older clients ignore it.
     #[serde(default)]
     pub auto: bool,
 }
@@ -550,7 +549,7 @@ pub struct McpHttpConnection {
     pub requests: u64,
 }
 
-/// Per-server MCP status reported by `mcp.status`.
+/// Per-server MCP status reported by `mcp.httpStatus`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerStatus {
     pub id: String,
@@ -809,7 +808,7 @@ pub struct PluginActionResult {
     #[serde(default)]
     pub elapsed_ms: u64,
     /// Optional structured action result data (e.g. `{"recording": true}` or
-    /// `{"visible": false}`). Additive; older Core/plugins omit it.
+    /// `{"visible": false}`); defaults to `None` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
 }
@@ -1115,8 +1114,6 @@ pub enum Event {
     /// Tiny control notification: a `TerminalDelta` with `seq` was published
     /// into the attached shared-memory data-plane segment (payload not in JSON).
     TerminalDeltaShm { session_id: String, seq: u64 },
-    McpRequested { request_id: String },
-    McpResult { request_id: String, data_json: String },
     /// Observe-only hook event delivered to a subscribed connection (docs/10 §7).
     HookEvent(HookEvent),
     CoreShutdown,
@@ -1296,7 +1293,7 @@ mod tests {
             serde_json::json!(true)
         );
 
-        // New CoreMetrics counters default to 0 for older Core payloads.
+        // Optional CoreMetrics counters default to 0 when omitted.
         let metrics: CoreMetrics = serde_json::from_str(r#"{"frames_sent":1}"#).unwrap();
         assert_eq!(metrics.shm_frames_sent, 0);
         assert_eq!(metrics.shm_fallbacks, 0);
@@ -1438,7 +1435,7 @@ mod tests {
         }
     }
     #[test]
-    fn mcp_state_and_tool_info_serde_are_stable_and_lenient() {
+    fn mcp_state_and_tool_info_serde_roundtrip() {
         for (state, wire) in [
             (McpState::Disabled, "disabled"),
             (McpState::Starting, "starting"),
@@ -1452,7 +1449,7 @@ mod tests {
             let back: McpState = serde_json::from_value(serde_json::Value::String(wire.into())).unwrap();
             assert_eq!(back, state);
         }
-        // Forward-compatible: new optional fields may be omitted by older peers.
+        // Optional McpServerStatus fields have defaults when omitted.
         let minimal = r#"{"id":"s","transport":"stdio","enabled":true,"state":"stopped","connected":false}"#;
         let parsed: McpServerStatus = serde_json::from_str(minimal).unwrap();
         assert!(parsed.tools.is_empty());
@@ -1669,8 +1666,8 @@ mod tests {
             let back: ClientSource = serde_json::from_value(serde_json::json!(wire)).unwrap();
             assert_eq!(back, source);
         }
-        // Unknown source values are rejected (closed enum); new sources are additive.
-        assert!(serde_json::from_value::<ClientSource>(serde_json::json!("legacy")).is_err());
+        // Unknown source values are rejected (closed enum).
+        assert!(serde_json::from_value::<ClientSource>(serde_json::json!("unknown")).is_err());
 
         let mut args = std::collections::BTreeMap::new();
         args.insert("k".to_string(), "v".to_string());
@@ -1830,7 +1827,7 @@ mod tests {
             other => panic!("unexpected: {other:?}"),
         }
         let minimal_bar: PluginStatusBarItem = serde_json::from_str(
-            r#"{"id":"legacy","text":"Hi","icon":"terminal","action":"greet"}"#,
+            r#"{"id":"item","text":"Hi","icon":"terminal","action":"greet"}"#,
         )
         .unwrap();
         assert_eq!(minimal_bar.slot, "right");

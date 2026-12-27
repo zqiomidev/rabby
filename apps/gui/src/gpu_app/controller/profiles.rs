@@ -667,7 +667,6 @@ impl GuiApp {
             // Converted to TerminalDelta by the IPC worker after reading the
             // shared-memory ring; never expected directly on the UI thread.
             Event::TerminalDeltaShm { .. } => {}
-            Event::McpRequested { .. } | Event::McpResult { .. } => {}
             Event::HookEvent(_) => {}
             Event::CoreShutdown => {
                 self.notice_warning(t("notices.core_shutting_down"), cx);
