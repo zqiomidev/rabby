@@ -1,0 +1,63 @@
+# Dotterm 优化账本（Optimization Ledger）
+
+> 本文件记录**跨任务的工程/流程/文档/Skill/架构优化项**。每次任务（开发、重构、审查、合并、排障、波次编排）结束后，按项目 Skill `.agents/skills/dotterm-self-improvement/SKILL.md` 做一次简短复盘，自动新增/更新/关闭本账本条目。
+>
+> 关系：`docs/PROGRESS.md` 是产品进度与待办唯一真相源；本账本专注「过程、规范、文档一致性、架构与工具链」等改进项，不记录已完成工作流水账。
+>
+> 状态：`open` / `in-progress` / `done` / `deferred` / `needs-decision`
+> 优先级：`P0` 阻塞或规范冲突（立即修） / `P1` 基础设施与验证（近期修） / `P2` 工程优化（排期修） / `P3` 需产品/架构拍板或长期项
+
+## 1. 当前摘要
+
+- 最后更新：2026-12-27
+- 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
+- 待处理：P2 13 项 + P3 8 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 覆盖，待合并后核对关闭。
+
+## 2. 待处理优化项（P2-P3）
+
+| ID | 优先级 | 分类 | 来源 | 问题与证据 | 建议动作 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| OPT-001 | P2 | 共享组件/Dialog | 回顾 B/C/D | `Dialog` body 有 `max_h` 时滚动不可靠，页面手算高度；`Dialog::top` 与 `top_bar_height()` 疑似重复缩放；缺 trigger-aware backdrop 关闭、右键遮罩关闭、自定义 close id/header actions/error slot、`closable`/busy 保护；默认 `close_on_backdrop=true` 有误关风险 | 在共享层统一提供有界滚动 body/`body_max_height`、统一 top 偏移单位、补齐必要回调/选项并加无头测试；同步 docs/12/Skill | open |
+| OPT-002 | P2 | 共享组件/表单 | 回顾 B/C | `FormRow` 默认 py16 偏高，弹窗 720px 内放不下（SSH 高级设置 9 行），页面自造 `modal_toggle_field/modal_field` | 新增共享紧凑弹窗字段行 / `FormRow::dense()` 与令牌，迁移各编辑弹窗 | open |
+| OPT-003 | P2 | 共享组件上提 | 回顾 B/C/D/MCP | 仍存在页面内重复形态：`menu_panel/menu_row`（4 处菜单）、`status_segment`、`chip`、`section_header_row`、`list_card`、`row_icon_button`、`empty_state_card`、`code_block`/`inline_error_row`、`icon_segmented_control`、`masked_field`（只读+affix）、`anchored_select` 的 `K: Copy` 约束、`icon_button.close_hover` 只变背景、`badge` 圆点/描边变体、`PageShell` 固定 `page-shell-scroll` id、`section_card` 原始子元素/无底边距/header actions 变体 | WT1 重构分支已按计划上提一部分，合并后核对缺口并补齐/迁移剩余页面；保持通用形态 ≥2 处必须上提 | in-progress |
+| OPT-004 | P2 | 令牌/metrics | 回顾 A/B/C/D/MCP | metrics 缺口：`top_bar.height/action_width`、`window_control.width`、`status_bar.height`、`menu.*`、`toast.*`、`control.width_compact/small`、`badge.glyph_size`；现有 109 键有未消费/重复（dialog.title/title heading、badge/key_badge/chip/tooltip font、`radius.full` 未消费）；`icon_button.size_large=42 > TOP_BAR_HEIGHT=38` 矛盾；`BorderWidth` 缺 helper；Shell 徽标字形规则/盒高需明确；状态栏 26/chip 28/快捷行 32 低于 32 命中区的例外需入规范；空态图标从 38/40 缩到 24 需确认；Graphite Dark `border.subtle #1E1E1E` 与 `bg.card #1F1F1F` 对比不足；badge/key_badge 12px 与“默认 ≥13px”需明确例外；`DragGhost::resize` 仍用 `⇔` | 统一补齐/清理 metrics 键与文档；为令牌表建立单一生成源或校验测试；调整暗色 border token 或卡片专用 token；明确命中区/字号/Shell 徽标/空态图标规则并同步 docs/07+docs/12+Skill | open |
+| OPT-005 | P2 | UI 行为一致性 | 回顾 B | 高亮规则/高亮组/快速命令组/命令删除直接执行，无二次确认，违背 docs/12 §3.5 | 接入共享确认 `Dialog`，补测试与 e2e | open |
+| OPT-006 | P2 | 代码清理/死代码 | 回顾 A/B/C/D | `about.rs UpToDate.latest`、`panel_group_name` 等 dead_code/警告；`settings_widgets` 旧常量/旧包装（WT1 处理中）；`connections.rs` 残留 wrapper/`gpu_app.connections` 空字段（WT1 处理中）；`icons.rs` 旧 `icon()/custom_svg()` 包装；`profile_icons::badge` size 参数；`SettingsField::FontFallback` 状态未渲染（保留或删除需拍板）；日志页外部重载后数值输入实体同步不完整；locale 死 key 审计（除本轮已清 `connections_ui.page_title` 外仍需系统审计） | 确认无引用后删除旧兼容/死代码；locale 增加未使用 key 审计；明确备用字体字段去留；补输入实体同步 | open |
+| OPT-007 | P2 | 文档/Skill/流程 | 回顾 A/B/C/D/MCP | 文档示例 API 易再次过时；docs/07 §7 旧 density 表已改但仍需后续检查；`profile-store` 主题模板颜色与真实内置主题不一致；mockup 评审标注（diff-tag/note/emoji/搜索设置）易误用。后续需按新 Skill 每次任务后自动登记漂移 | 任务完成复盘时同步检查 docs/Skill/mockup；按 OPT-008/OPT-011 决策推进；将「文档变动先改文档+docs 工具校验」纳入模板 | open |
+| OPT-008 | P2 | 测试/验证 | 回顾 A/C/D/B | `main.rs` 源码结构测试与实现强耦合（WT1 迁移/重写中）；`--no-default-features` 不跑 `#[cfg(feature="gpu")]` 模块测试；共享 target 跨 worktree 覆盖（已加并发规范与脚本，仍需观察是否彻底解决）；e2e 脚本大量静态坐标（本轮改 UIA 过程中持续验证）；`cargo fmt` 是否强制未定；`gpu-test` 依赖真实 Core 测试耗时/易受环境影响；MCP 状态机缺 headless 测试 | 合并 WT1 后确认 `source_tests` 与文件规模守护测试落地；补 MCP headless 交互测试；评估是否统一 rustfmt；持续维护 e2e UIA id；按需要拆分测试层级 | open |
+| OPT-009 | P3 | 架构/主题校验 | 回顾 A | 主题校验双轨：`crates/theme` 严格校验未知 token/metric、下限/alpha，`profile.validate` 只做 schema 类型检查（未知 metrics key/非法值不被 Core 诊断拒绝） | 让 Core `profile.validate` 对 `kind: theme` 委托/复用 `dotterm-theme` 校验或共享校验函数，补诊断定位与测试 | needs-decision |
+| OPT-010 | P3 | 架构/配置 | 回顾 A | `profile-store` 内置主题模板仅示例部分 token 且颜色与 `crates/theme` 真实内置主题不一致 | 决定模板定位：统一为真实内置主题完整 YAML 或明确标为“精简示例”并避免误导 | needs-decision |
+| OPT-011 | P3 | MCP 架构/安全 | 回顾 MCP | Core `manual_override` 在 `enabled 0→1/auto_start=true` 时不清除，GUI 需 `mcp_start_after_save` 补调 start；默认 Token 未持久化但预览/复制可用；掩码预览复制出完整 Token 的语义不一致；`validate_mcp_data` 与 Core 校验双份漂移且部分 code 无 locale；`mcp_issue_field_for_pointer` transports/auto_start 映射需文档化；`mcp_client_access/token_revealed` 重开状态保持是否重置 | 决定 Core override 清理语义、Token 持久化/复制规范、校验单一入口或 code→locale 测试；补文档与 headless 测试 | needs-decision |
+| OPT-012 | P3 | 数据一致性 | 调研 CLI/GUI | GUI 快捷命令数据存 `<data-root>/state/quick_commands.json` 且由 GUI 本地维护，CLI `command run` 读 Profile `quick_commands`，两套数据源未统一 | 明确快捷命令归属（Core RPC/文件）、提供统一读写与 CLI/命令栏共用 | needs-decision |
+| OPT-013 | P3 | CLI/GUI 对齐 | 调研 CLI/GUI | 阶段 1 已派发（`feat/cli-gui-alignment`: attach 重同步/帮助纠偏、core mcp、profile create/delete、session stats/history/read/snapshot --format/open-dir）；阶段 2 仍缺：GUI 设置类 CLI 命令全覆盖、插件授权编辑、日志/高亮/快捷键等管理命令、CLI attach raw TTY/full-screen、GUI 是否复用 core-client 的架构决策 | 等阶段 1 合并后按 CLI/GUI 对齐报告评估阶段 2 范围与优先级 | needs-decision |
+| OPT-014 | P3 | 兼容清理 | 合规总则 / WT2 审计 | `AGENTS.md` 新总则禁止 `<1.0.0` 兼容；已派发只读审计（`chore/compat-audit`）排查旧数据迁移、旧插件忽略、`local-default`、未知事件宽容、旧动作名、旧 CLI 参数、旧 keyring/路径回退等 | 根据审计报告分批清理（直接删除/全量替换/需决策），清理后同步 docs/tests/e2e | in-progress |
+| OPT-015 | P3 | 文档/Skill 体系 | 回顾全员 | 文档真相源层级、mockup 评审标注、Skill 路径引用与能力清单易漂移；需持续维护“用户最新拍板 > 任务 prompt/mockup > docs/12 > docs/06 架构 > AGENTS/Skill/e2e”优先级 | 每次任务复盘核对冲突并记录；清理 mockup 评审标注或提供干净版本；保持 AGENTS/Skill 入口唯一 | open |
+
+## 3. 需产品/架构拍板清单
+
+- OPT-009 主题校验单一入口
+- OPT-010 profile-store 主题模板定位
+- OPT-011 MCP manual_override / Token 持久化与复制语义 / 校验归属
+- OPT-012 快捷命令数据源统一
+- OPT-013 CLI/GUI 对齐阶段 2 范围
+- OPT-004 中的：状态栏/chip 命中区例外、空态图标档位、badge 12px 例外、暗色卡片边框 token
+- OPT-006 中：`SettingsField::FontFallback` 备用字体字段去留
+
+## 4. 已完成记录（本轮 P0/P1 与之前）
+
+| 日期 | 项 | 处理与证据 |
+| --- | --- | --- |
+| 2026-12-27 | AGENTS.md 文档冲突收敛（P0） | 同步 13 项导航、MCP 3 Tab、移除顶栏 `?` 帮助浮层描述、图标分档规则、`显示配置文件所在文件夹`、Skill 唯一源路径、原生插件/快捷命令按禁兼容总则表述；见 AGENTS.md |
+| 2026-12-27 | docs/12、docs/06、docs/07、docs/03 与 Skill 冲突收敛（P0） | docs/12 清理旧 MCP 保存例外/`modal_dialog`/旧 `icon()` 示例/列表卡片 padding/metrics 说明/mockup 说明/斜体澄清/Shell 徽标与命中区例外；docs/06 GUI 描述改复制配置+HTTP/stdio+地址端口拆分；docs/07 §7 density 说明更新；tabby-reference 更新；Skill 示例与测试命令更新 |
+| 2026-12-27 | locale 死 key（P0） | 删除未使用 `connections_ui.page_title`（中英文同步） |
+| 2026-12-27 | 自我提升 Skill + 优化账本（P0） | 新增 `.agents/skills/dotterm-self-improvement/SKILL.md` 与软链 `.qoder/.workbuddy`，AGENTS.md 总引用；本文件 |
+| 2026-12-27 | 共享 target 并发规范与脚本（P1） | 新增 `scripts/dev/cargo-parallel.sh`（构建锁 + 跨 worktree 源时间戳刷新 + 共享 target 说明）；清理残留 `dotterm-core.exe`；更新 AGENTS/Skill 测试命令（区分 `--lib` 默认 feature 与 `--no-default-features`） |
+| 2026-12-27 | GUI e2e 脚本适配新 UI（P1） | `lib.ps1` UIA helper/新布局、`settings.ps1`/`mcp.ps1` 按新 13 项导航/3 Tab/即时生效流程重写，相关模块按需修正；真实运行结果记录在 PROGRESS/CHANGELOG |
+
+## 5. 新增条目模板
+
+```markdown
+| OPT-XXX | P2/P3 | 分类 | 来源（任务/Agent/评审） | 问题现象 + 文件:行号/证据 | 建议动作/验收 | open |
+```
+
+复盘时同步更新 §1 摘要计数与最后更新日期；关闭条目移入 §4 或标 `done` 并写证据/提交哈希。

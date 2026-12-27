@@ -839,7 +839,6 @@ settings:
     open_config_folder_desc: "Open the folder containing the config file"
 
 connections_ui:
-  page_title: "Configs"
   default_profile_unset: "No default config set"
   tab_profiles: "Configs"
   tab_advanced: "Advanced"

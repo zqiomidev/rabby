@@ -5,7 +5,7 @@ summary: "对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配�
 type: spec
 status: current
 order: 6
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # MCP Server
@@ -56,13 +56,12 @@ dotterm mcp --profile dev-server --background
 # mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: "<64 位随机 base64 Token>" } } }
 ```
 
-- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页默认自动生成 64 位随机 Token（输入框内可重新生成与显隐）、直接输入监听地址 IP:PORT（默认 127.0.0.1:8787）并一键复制安装提示词。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
+- 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页「基本」页包含三张卡片：「MCP 服务」（启用开关与 HTTP 服务状态/启停合并）、「监听与认证」（监听地址与端口拆分输入，默认 127.0.0.1 / 8787，默认生成 64 位随机 Token 并在输入框内提供显隐/重新生成，防抖校验即时写回，无保存按钮）、「客户端接入」（分段切换 HTTP 常驻服务 / stdio 子进程，分别展示 `mcpServers` JSON 配置并提供「复制配置」）；「MCP 服务」启用开关会联动写回 `enabled: true`、`transports` 同时包含 `stdio` 与 `streamable-http`、`auto_start: true` 并在缺失 Token 时生成有效 64 位 Token。临时抑制自动启动可使用 `dotterm-core --no-mcp-autostart` 或环境变量 `DOTTERM_NO_MCP_AUTOSTART=1`。
 - `dotterm mcp --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`。
 - **后台/非聚焦模式**：`dotterm --background mcp --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
 - **Core 启动边界（强约束）**：只有 GUI 与普通 CLI 命令可以在发现 Core 未运行时自动拉起 Core；`dotterm mcp` 与嵌入式 HTTP 监听一律不得 spawn Core（内嵌监听本身随 Core 生命周期）。
 - `dotterm mcp` 退出默认**不关闭**它打开的 Session；传 `--close-on-exit` 才关闭。
-- 人用无 GUI 模式可提供 `dotterm attach <session|profile>`（实时流式输出与键盘输入），与 MCP/CLI 共用共享操作层；与 MCP 协议无关，不是 Agent 入口。
-- 人用无 GUI 模式可提供 `terminal attach <session|profile>`（实时流式输出与键盘输入），与 MCP/CLI 共用共享操作层；它与 MCP 协议无关，不是 Agent 入口。
+- 人用无 GUI 模式可提供 `dotterm attach <session|profile>`（无 GUI 实时终端交互流：snapshot + `terminalDelta` 推送、行输入转发；`--no-input` 只读），与 MCP/CLI 共用共享操作层；与 MCP 协议无关，不是 Agent 入口。
 
 ## 3. 传输
 
@@ -86,7 +85,7 @@ dotterm mcp --profile dev-server --background
 - **Streamable HTTP**：
   - 必须配置 `mcp_server.http.auth.token_secret`：可在 GUI 设置页点击「生成」得到 64 位随机 base64 Token（384 bit CSPRNG，明文写入 `global.yaml`），或使用 `secret://` 引用（如 `secret://mcp/server/token`）；未配置 Token 时 HTTP 传输不可用（拒绝启动）。
   - 客户端请求需携带 `Authorization: Bearer <token>`。
-  - 使用 keychain 方式时可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新；GUI 设置页的「复制安装提示词」会把监听地址与 Token 组装成一段可直接发给 AI Agent 的安装说明。
+  - 使用 keychain 方式时可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新；GUI 设置页「客户端接入」的「复制配置」按当前 HTTP/stdio 分段复制对应 `mcpServers` JSON（HTTP 含监听地址与 Token/掩码语义，stdio 仅 `dotterm mcp` 命令参数）。
   - 认证失败返回 401 且不泄露 token 是否存在等细节。
   - MCP Server 只能读取该 Token 进行校验，绝不通过任何 MCP Tool 返回 Token 或其它密钥值。
 

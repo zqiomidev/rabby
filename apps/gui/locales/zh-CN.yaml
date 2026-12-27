@@ -839,7 +839,6 @@ settings:
     open_config_folder_desc: "打开配置文件所在的配置目录"
 
 connections_ui:
-  page_title: "配置"
   default_profile_unset: "未设置默认配置"
   tab_profiles: "配置"
   tab_advanced: "高级设置"

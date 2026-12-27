@@ -662,20 +662,13 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 ## 7. 密度
 
-  ```yaml
-  app:
-    density: compact
-  ```
+UI 间距、行高、控件高度、圆角与字号由主题 `metrics:` 令牌统一控制（见 §2.7 与 `docs/12-ui-design.md` §2.1/§2.2），不再使用旧版固定密度表（compact 28/34/40px 列表行高等表已废弃）。需要调整界面疏密时，修改 `metrics:` 令牌或 `app.ui_scale`（整体放大模式）即可。
 
-| 密度 | 列表行高 | 控件高度 | 字号 |
-| --- | --- | --- | --- |
-| compact | 28px | 28px | 12–13px |
-| cozy | 34px | 32px | 13–14px |
-| comfortable | 40px | 36px | 14–15px |
+`app.density`（`compact` / `cozy` / `comfortable`）当前仅作为终端内边距的缺省回退：当 Profile `appearance.padding` 未设置时分别使用 `12 / 16 / 20` px，不改变 UI 控件密度。
 
-终端字符密度不受 UI density 影响，由 `font_size` 与 cell padding 决定。
+终端字符密度不受 UI 字号/缩放影响，由终端 `font_size` 与 cell padding 决定。
 
-> 视觉减噪约束：默认 UI 文字 ≥ 13px；12px 仅用于确实必要的次要信息，不得用大量小字堆叠；交互优先用图标 + 正常文字；非必要元数据默认隐藏。
+> 视觉减噪约束：默认 UI 文字 ≥ 13px；12px 仅用于确实必要的次要信息（如紧凑 badge/key_badge），不得用大量小字堆叠；交互优先用图标 + 正常文字；非必要元数据默认隐藏。
 
 ## 8. 终端颜色规则
 
