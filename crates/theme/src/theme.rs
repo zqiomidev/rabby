@@ -414,6 +414,8 @@ pub enum ThemeError {
     MissingToken(TokenKey),
     #[error("missing required ANSI color `{0}`")]
     MissingAnsiColor(AnsiColor),
+    #[error("missing required metric `{0}`")]
+    MissingMetric(MetricsKey),
     #[error("parent theme `{0}` not found")]
     MissingParent(String),
     #[error("theme inheritance cycle detected at `{0}`")]
@@ -636,11 +638,10 @@ pub struct ResolvedTheme {
     pub mode: ThemeMode,
     pub tokens: BTreeMap<TokenKey, Color>,
     pub ansi: AnsiPalette,
-    /// Optional icon palette resolved through the `extends` chain.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Icon palette resolved through the `extends` chain (may be empty; missing
+    /// keys fall back to `IconKey::default_color()`).
     pub icons: BTreeMap<IconKey, Color>,
-    /// Resolved numeric metrics (all keys present after resolution).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Resolved numeric metrics (every key present after resolution).
     pub metrics: BTreeMap<MetricsKey, f32>,
 }
 
@@ -649,10 +650,10 @@ impl ResolvedTheme {
         self.tokens[&key]
     }
 
-    /// Resolved numeric metric value; falls back to the documented default
-    /// when an older serialized theme omits the key.
+    /// Resolved numeric metric value. Resolution fills every key and the
+    /// current serialized format always carries the full map.
     pub fn metric(&self, key: MetricsKey) -> f32 {
-        self.metrics.get(&key).copied().unwrap_or_else(|| key.default_value())
+        self.metrics[&key]
     }
 
     /// Ensures every required token, ANSI color and metric value is present
@@ -669,7 +670,8 @@ impl ResolvedTheme {
             }
         }
         for key in MetricsKey::ALL {
-            key.validate_value(self.metric(key))?;
+            let value = *self.metrics.get(&key).ok_or(ThemeError::MissingMetric(key))?;
+            key.validate_value(value)?;
         }
         Ok(())
     }
@@ -869,7 +871,8 @@ ansi:
     #[test]
     fn icon_palette_is_optional_and_merges_through_extends() {
         let mut registry = ThemeRegistry::with_builtins();
-        // Built-in themes need no `icons` section; old themes stay valid.
+        // Built-in themes declare no `icons:` section; missing keys fall back to
+        // the built-in palette in the GUI.
         assert!(registry.resolve("graphite-dark").unwrap().icons.is_empty());
 
         let base = r##"
@@ -1037,23 +1040,23 @@ extends: a
     #[test]
     fn metrics_parse_merge_and_fall_back_to_defaults() {
         let mut registry = ThemeRegistry::with_builtins();
-        // Old themes without `metrics:` resolve to defaults.
-        let legacy = r##"
+        // A theme Profile without `metrics:` inherits the full default set.
+        let plain = r##"
 schema_version: 1
-id: legacy-theme
+id: plain-theme
 kind: theme
-name: Legacy
+name: Plain
 mode: dark
 extends: graphite-dark
 tokens:
   accent.primary: "#112233"
 "##;
-        registry.register_yaml(legacy).unwrap();
-        let resolved_legacy = registry.resolve("legacy-theme").unwrap();
-        assert_eq!(resolved_legacy.metric(MetricsKey::ControlHeight), 36.0);
-        assert_eq!(resolved_legacy.metric(MetricsKey::RadiusLg), 12.0);
-        assert_eq!(resolved_legacy.metric(MetricsKey::IconSizeNav), 24.0);
-        assert_eq!(resolved_legacy.metric(MetricsKey::IconSizeInline), 16.0);
+        registry.register_yaml(plain).unwrap();
+        let resolved_plain = registry.resolve("plain-theme").unwrap();
+        assert_eq!(resolved_plain.metric(MetricsKey::ControlHeight), 36.0);
+        assert_eq!(resolved_plain.metric(MetricsKey::RadiusLg), 12.0);
+        assert_eq!(resolved_plain.metric(MetricsKey::IconSizeNav), 24.0);
+        assert_eq!(resolved_plain.metric(MetricsKey::IconSizeInline), 16.0);
 
         let parent = r##"
 schema_version: 1
@@ -1176,17 +1179,33 @@ tokens:
     }
 
     #[test]
-    fn serialized_legacy_resolved_theme_without_metrics_validates_with_defaults() {
+    fn resolved_theme_round_trips_current_format_and_requires_full_maps() {
         let registry = ThemeRegistry::with_builtins();
-        let mut resolved = registry.resolve("graphite-dark").unwrap();
-        resolved.metrics.clear();
-        resolved.validate_required().unwrap();
-        assert_eq!(resolved.metric(MetricsKey::ControlHeight), 36.0);
+        let resolved = registry.resolve("graphite-dark").unwrap();
         let encoded = serde_yaml::to_string(&resolved).unwrap();
+        assert!(encoded.contains("metrics:"), "current format serializes the full metrics map");
+        assert!(encoded.contains("icons:"), "current format serializes the icons map even when empty");
         let back: ResolvedTheme = serde_yaml::from_str(&encoded).unwrap();
-        assert_eq!(back.metric(MetricsKey::IconSizeNav), 24.0);
-        assert_eq!(back.metric(MetricsKey::IconSizeInline), 16.0);
-        assert!(back.metrics.is_empty());
+        assert_eq!(back, resolved);
+
+        // Deserialization only accepts the current format: missing `metrics` or
+        // `icons` is a hard error (no defaults/fallback).
+        let mut value = serde_yaml::to_value(&resolved).unwrap();
+        value.as_mapping_mut().unwrap().remove("metrics");
+        assert!(serde_yaml::from_value::<ResolvedTheme>(value).is_err());
+
+        let mut value = serde_yaml::to_value(&resolved).unwrap();
+        value.as_mapping_mut().unwrap().remove("icons");
+        assert!(serde_yaml::from_value::<ResolvedTheme>(value).is_err());
+
+        // A partial metrics map deserializes structurally but fails validation.
+        let mut value = serde_yaml::to_value(&resolved).unwrap();
+        value
+            .as_mapping_mut()
+            .unwrap()
+            .insert("metrics".into(), serde_yaml::Value::Mapping(Default::default()));
+        let partial: ResolvedTheme = serde_yaml::from_value(value).unwrap();
+        assert!(matches!(partial.validate_required(), Err(ThemeError::MissingMetric(_))));
     }
 
     #[test]
