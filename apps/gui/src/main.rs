@@ -2128,16 +2128,22 @@ mod tests {
     fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() {
         let panels = include_str!("gpu_app/config_panels.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
+        let about = include_str!("gpu_app/about.rs");
         let config = include_str!("settings_config.rs");
         let defaults = include_str!("highlight_defaults.rs");
         let workspace = include_str!("workspace_config.rs");
         let profile = include_str!("../../../crates/profile/src/model.rs");
         let mcp_server = include_str!("../../../crates/mcp-server/src/server.rs");
 
-        // Logging: format/timezone are anchored dropdowns, path uses the native
-        // folder picker (read-only field), and session/group defaults are switches.
+        // Logging: format/timezone/schedule are anchored dropdowns, path uses
+        // the native folder picker (read-only field), and session/group
+        // defaults are switches.
         assert!(panels.contains("PanelDropdown::LogFormat"));
         assert!(panels.contains("PanelDropdown::LogTimezone"));
+        assert!(panels.contains("PanelDropdown::LogSchedule"));
+        assert!(!panels.contains("log-sess-sched\",\n                            &[\"hourly\""));
+        assert!(about.contains("PanelDropdown::LogLevel"));
+        assert!(!about.contains("segmented_control("));
         assert!(panels.contains("choose_logging_dir"));
         assert!(panels.contains("prompt_for_paths"));
         assert!(panels.contains("directories: true"));

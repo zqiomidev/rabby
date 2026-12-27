@@ -11,11 +11,10 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _,
 };
 
-use super::config_panels::{panel_card, panel_card_form_row, panel_section_header};
+use super::config_panels::{panel_card, panel_card_form_row, panel_section_header, t_o, PanelDropdown};
 use super::icons::icon;
 use super::settings_widgets::{
-    icon_button, primary_button, secondary_button, segmented_control, toggle_switch,
-    IconButtonOptions,
+    icon_button, primary_button, secondary_button, toggle_switch, IconButtonOptions,
 };
 use super::util::{mono_font, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 use super::GuiApp;
@@ -390,20 +389,18 @@ impl GuiApp {
                 this.commit_logging(cx);
             },
         );
-        let levels = ["trace", "debug", "info", "warn", "error"];
-        let level_control = segmented_control(
+        let level_kind = PanelDropdown::LogLevel;
+        let level_control = self.panel_select(
             p,
             "about-log-level",
-            levels
-                .iter()
-                .map(|level| (level.to_ascii_lowercase(), *level == logging.level.as_str()))
-                .collect(),
+            t_o(&logging.level),
+            level_kind.clone(),
+            self.settings_ui
+                .config_panels
+                .dropdown
+                .as_ref()
+                .is_some_and(|open| open == &level_kind),
             cx,
-            |this, idx, cx| {
-                const V: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
-                this.settings_ui.config_panels.logging.level = V[idx].into();
-                this.commit_logging(cx);
-            },
         );
         let mut diag_card = panel_card(p);
         diag_card = diag_card

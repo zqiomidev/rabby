@@ -126,6 +126,8 @@ impl CommandTab {
 pub(super) enum PanelDropdown {
     LogFormat,
     LogTimezone,
+    LogSchedule,
+    LogLevel,
     HlGroup(String),
     HlSession(String),
     CmdGroup(String),
@@ -624,6 +626,25 @@ impl GuiApp {
                     .map(|value| item(t_o(value), value == current))
                     .collect()
             }
+            PanelDropdown::LogSchedule => {
+                let current = self
+                    .settings_ui
+                    .config_panels
+                    .logging
+                    .sessions_schedule
+                    .as_str();
+                ["hourly", "daily", "weekly", "none"]
+                    .into_iter()
+                    .map(|value| item(t_o(value), value == current))
+                    .collect()
+            }
+            PanelDropdown::LogLevel => {
+                let current = self.settings_ui.config_panels.logging.level.as_str();
+                ["trace", "debug", "info", "warn", "error"]
+                    .into_iter()
+                    .map(|value| item(t_o(value), value == current))
+                    .collect()
+            }
             PanelDropdown::HlGroup(group_id) => {
                 let bound = self
                     .settings
@@ -746,6 +767,21 @@ impl GuiApp {
                 const VALUES: [&str; 2] = ["local", "utc"];
                 if let Some(value) = VALUES.get(index) {
                     self.settings_ui.config_panels.logging.timezone = (*value).to_string();
+                }
+                self.commit_logging(cx);
+            }
+            PanelDropdown::LogSchedule => {
+                const VALUES: [&str; 4] = ["hourly", "daily", "weekly", "none"];
+                if let Some(value) = VALUES.get(index) {
+                    self.settings_ui.config_panels.logging.sessions_schedule =
+                        (*value).to_string();
+                }
+                self.commit_logging(cx);
+            }
+            PanelDropdown::LogLevel => {
+                const VALUES: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
+                if let Some(value) = VALUES.get(index) {
+                    self.settings_ui.config_panels.logging.level = (*value).to_string();
                 }
                 self.commit_logging(cx);
             }
@@ -920,7 +956,7 @@ impl GuiApp {
         )
     }
 
-    fn panel_select(
+    pub(super) fn panel_select(
         &self,
         p: &Palette,
         id: impl Into<SharedString>,
@@ -1260,17 +1296,6 @@ impl GuiApp {
             let e = this.config_input(key, val, false, window, cx);
             input_box(p, Some(e), width, field_err(key).is_some())
         };
-        let segmented = |id: &'static str,
-                         options: &'static [&'static str],
-                         current: &str,
-                         cx: &mut Context<Self>,
-                         update: fn(&mut GuiApp, usize, &mut Context<GuiApp>)| {
-            let opts = options
-                .iter()
-                .map(|o| (t_o(o), *o == current))
-                .collect();
-            super::settings_widgets::segmented_control(p, id, opts, cx, update)
-        };
 
         let tabs = panel_tabs(
             p,
@@ -1477,17 +1502,17 @@ impl GuiApp {
                         true,
                         t("settings.logging.rotation_schedule"),
                         None,
-                        segmented(
-                            "log-sess-sched",
-                            &["hourly", "daily", "weekly", "none"],
-                            &form.sessions_schedule,
-                            cx,
-                            |this, idx, cx| {
-                                const V: [&str; 4] = ["hourly", "daily", "weekly", "none"];
-                                this.settings_ui.config_panels.logging.sessions_schedule = V[idx].into();
-                                this.commit_logging(cx);
-                            },
-                        ),
+                        {
+                            let kind = PanelDropdown::LogSchedule;
+                            self.panel_select(
+                                p,
+                                "log-sess-sched",
+                                t_o(&form.sessions_schedule),
+                                kind.clone(),
+                                open_kind.as_ref() == Some(&kind),
+                                cx,
+                            )
+                        },
                     ))
                     .child(panel_card_form_row(
                         p,
@@ -1755,7 +1780,7 @@ impl GuiApp {
     }
 }
 
-fn t_o(key: &str) -> String {
+pub(super) fn t_o(key: &str) -> String {
     match key {
         "trace" => t("settings.logging.opt.trace"),
         "debug" => t("settings.logging.opt.debug"),

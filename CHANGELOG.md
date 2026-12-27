@@ -4,6 +4,7 @@
 
 ### 2026-12-27（配置和连接 Tabby 对齐、弹窗遮罩防穿透与后端能力补齐）
 
+- **设置页多按钮选择项改为下拉**：会话日志→轮转与保留的「轮转计划」（每小时/每天/每周/不轮转）和关于与帮助→诊断日志的「日志级别」（trace/debug/info/warn/error）由分段按钮改为共享锚定下拉框（`PanelDropdown::LogSchedule`/`LogLevel`），选中后即时写回 `global.yaml logging` 并保留注释；同步更新 UI 规范与静态测试断言。
 - **弹窗遮罩阻断点击穿透**（`b8ce560`）：共享 `overlay_backdrop` 与所有旧/新弹窗及浮层遮罩统一添加 GPUI `.occlude()`，配置和连接弹窗、分组/删除确认、选择器、新建菜单、密码/波特率浮层、命令栏/日志/高亮弹窗、设置/配置下拉与溢出菜单打开时不再穿透点击主界面控件；新增无头回归测试验证点击弹窗后方「新建」不会触发主页面操作。
 - **内置模板与文案对齐 Tabby**（`3a14df3` 等）：移除莫名其妙的「点击新建 Telnet 配置（主机 + 端口 23）」提示，内置分组与顶部选择器补齐四个只读模板（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接，无附加说明文案；端口/用户名及各流处理默认值与 Tabby 一致，原始套接字 Port 1234）；对齐中英文文案（`数据位数`、`一般`、`一次发送一个字节数据`、`Ask every time`、`重新连接`、非疑问句恢复默认提示及输入模式说明等）。
 - **Profile schema 与连接弹窗全部分页控件**：`ConnectionConfig` 扩展 SSH `proxy_command/socks_proxy_host+port/http_proxy_host+port/x11/agent_forward/skip_banner/reuse_session/remember_cwd/scripts/input/algorithms`、Serial `input_mode/input_newlines/output_mode/output_newlines/xoff/xany/scripts/input`、Telnet 流处理字段与登录脚本/输入、Local `run_as_administrator`；校验允许 proxy_command 模式下空 host、代理主机会话成对端口校验。GUI 补齐 SSH 7 Tab（通用含 5 种连接模式条件字段 / 端口 / 高级设置全部开关 / 加密方法 5 组多选 / 色彩主题 / 登录脚本 / 输入退格）、Serial 5 Tab（通用含流处理 4 项 / 高级含 XOFF/Xany/Mark/Space / 色彩 / 登录脚本 / 输入）、Telnet 3 Tab（通用含流处理 / 登录脚本 / 输入）、Local/WSL 色彩 Tab、Local 管理员运行与工作目录系统文件夹选择器；保存/重载/默认值均经 Core 持久化。
