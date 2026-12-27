@@ -112,10 +112,10 @@ fn configured_target_dir() -> Option<PathBuf> {
     None
 }
 
-/// Locate a binary built by this worktree. The shared target directory can be
-/// overwritten by other parallel worktrees, so the shared target path is only
-/// used when `CARGO_TARGET_DIR` / `BIN_DIR` is explicitly set for this run;
-/// the e2e script passes `PT_CORE_BIN` / `PT_CLI_BIN` from its own build.
+/// Locate a binary built by this worktree. Cargo redirects the workspace to
+/// the shared target directory via `.cargo/config.toml`, so the configured
+/// target directory is the authoritative location; `BIN_DIR` / `PT_*_BIN`
+/// still override it, and a local `target/debug` copy is only a fallback.
 fn locate_binary(name: &str) -> Option<PathBuf> {
     let exe = exe_name(name);
     let mut candidates = Vec::new();
@@ -124,12 +124,10 @@ fn locate_binary(name: &str) -> Option<PathBuf> {
             candidates.push(PathBuf::from(dir).join(&exe));
         }
     }
-    candidates.push(workspace_root().join("target").join("debug").join(&exe));
-    if env::var("CARGO_TARGET_DIR").is_ok() {
-        if let Some(target) = configured_target_dir() {
-            candidates.push(target.join("debug").join(&exe));
-        }
+    if let Some(target) = configured_target_dir() {
+        candidates.push(target.join("debug").join(&exe));
     }
+    candidates.push(workspace_root().join("target").join("debug").join(&exe));
     candidates.into_iter().find(|path| path.is_file())
 }
 
