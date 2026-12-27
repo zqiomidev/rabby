@@ -366,6 +366,7 @@ connections:
     delete_failed: "删除配置失败：%{message}"
     core_offline: "Core 离线：无法保存配置"
     unsupported_kind: "不支持的连接类型"
+    show_recent_invalid: "最近配置数量应为 0 或正整数"
     group_parent_cycle: "分组不能成为自己的上级分组"
     forward_invalid: "端口转发需要填写有效的端口和主机"
 
@@ -850,6 +851,7 @@ connections_ui:
   provider_serial: "串口"
   provider_ssh: "SSH"
   provider_telnet: "Telnet"
+  provider_wsl: "WSL"
   defaults_for: "%{type} 的默认值"
   restore_defaults: "要还原为继承的默认设置吗？"
   modal:
@@ -971,8 +973,6 @@ connections_ui:
     parity_none: "无"
     parity_even: "偶校验"
     parity_odd: "奇校验"
-    parity_mark: "Mark"
-    parity_space: "Space"
     newline_keep: "保留"
     newline_strip: "过滤"
     newline_cr: "强制使用 CR"

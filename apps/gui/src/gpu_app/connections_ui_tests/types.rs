@@ -358,12 +358,12 @@ fn serial_advanced_controls_parity_flow_and_reopen(cx: &mut TestAppContext) {
     assert_input(&env, cx, "modal.data_bits", "7");
     assert_input(&env, cx, "modal.stop_bits", "two");
 
-    // Parity dropdown has only none/even/odd (Mark/Space are unreachable).
+    // Parity dropdown only exposes the schema-supported none/even/odd values.
     env.click(cx, "ui-select-Parity");
     env.wait_element(cx, "ui-dropdown-row-0", true, 2500, "parity dropdown open");
     assert_eq!(dropdown_labels(&mut env, cx, 3), vec!["无", "偶校验", "奇校验"]);
-    assert!(!env.exists(cx, "ui-dropdown-row-3"), "Mark parity is not selectable");
-    assert!(!env.exists(cx, "ui-dropdown-row-4"), "Space parity is not selectable");
+    assert!(!env.exists(cx, "ui-dropdown-row-3"));
+    assert!(!env.exists(cx, "ui-dropdown-row-4"));
     env.click(cx, "ui-dropdown-row-0");
     env.wait_element(cx, "ui-dropdown-row-0", false, 2500, "parity dropdown closed");
     assert_field(&env, cx, "parity", "none");
@@ -434,7 +434,7 @@ fn serial_advanced_controls_parity_flow_and_reopen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn serial_frame_fields_accept_unvalidated_values_known_defect(cx: &mut TestAppContext) {
+fn serial_frame_fields_validate_and_normalize_stop_bits(cx: &mut TestAppContext) {
     let mut env = open_env(cx);
 
     env.open_new_template(cx, 2);
@@ -443,20 +443,44 @@ fn serial_frame_fields_accept_unvalidated_values_known_defect(cx: &mut TestAppCo
     env.click(cx, "connection-tab-advanced");
     assert_eq!(env.modal_tab(cx), Some("advanced"));
     env.wait_element(cx, "cu-input:modal.data_bits", true, 2500, "frame inputs");
-    // Known defect: data_bits/stop_bits have no UI validation; invalid values
-    // are written straight into Core YAML.
+
+    // Out-of-range data bits are rejected and keep the modal open.
     env.click_and_type(cx, "cu-input:modal.data_bits", "9");
+    env.click_and_type(cx, "cu-input:modal.stop_bits", "one");
+    env.click_modal_save(cx);
+    let err = env.wait_modal_error(cx);
+    assert!(
+        err.as_deref().is_some_and(|m| !m.is_empty()),
+        "data_bits=9 should produce a validation error"
+    );
+    assert!(env.exists(cx, "connection-modal-save"), "modal stays open on error");
+    assert!(
+        !env.profile_ids().iter().any(|id| id.contains("serial-frame")),
+        "invalid frame must not create a profile"
+    );
+
+    // Invalid stop bits value is rejected as well.
+    env.click_and_type(cx, "cu-input:modal.data_bits", "8");
+    env.click_and_type(cx, "cu-input:modal.stop_bits", "3");
+    env.click_modal_save(cx);
+    let err = env.wait_modal_error(cx);
+    assert!(
+        err.as_deref().is_some_and(|m| !m.is_empty()),
+        "stop_bits=3 should produce a validation error"
+    );
+    assert!(env.exists(cx, "connection-modal-save"));
+
+    // Numeric shorthand "1" normalizes to the schema value "one".
     env.click_and_type(cx, "cu-input:modal.stop_bits", "1");
     env.click_modal_save(cx);
     env.wait_modal_closed(cx);
-
     let id = env.wait_profile(cx, "serial frame profile", |content| {
         content.contains("name: E2E Serial Frame")
     });
     let content = env.profile_content(&id).expect("serial frame content");
     let doc = yaml_doc(&content);
-    assert_eq!(yaml_scalar(&doc, &["connection", "data_bits"]).as_deref(), Some("9"));
-    assert_eq!(yaml_scalar(&doc, &["connection", "stop_bits"]).as_deref(), Some("1"));
+    assert_eq!(yaml_scalar(&doc, &["connection", "data_bits"]).as_deref(), Some("8"));
+    assert_eq!(yaml_scalar(&doc, &["connection", "stop_bits"]).as_deref(), Some("one"));
 }
 
 // ---------------------------------------------------------------------------
@@ -681,10 +705,12 @@ fn local_duplicate_argv_env_save_and_reopen(cx: &mut TestAppContext) {
     env.wait_element(cx, "cu-input:modal.local_program", true, 2500, "argv program");
     env.wait_element(cx, "cu-input:modal.local_arg.0", true, 2500, "argv first arg");
     assert!(!env.exists(cx, "cu-input:modal.local_command"));
-    // Known defect: split_command_line treats backslash as an escape, so the
-    // Windows path is split with its backslashes stripped. Assert the real
-    // behavior of the splitter.
-    assert_input(&env, cx, "modal.local_program", "C:Program FilesGitbinbash.exe");
+    assert_input(
+        &env,
+        cx,
+        "modal.local_program",
+        r#"C:\Program Files\Git\bin\bash.exe"#,
+    );
     assert_input(&env, cx, "modal.local_arg.0", "-l");
 
     env.click_and_type(cx, "cu-input:modal.local_arg.0", "-lc");
@@ -708,13 +734,13 @@ fn local_duplicate_argv_env_save_and_reopen(cx: &mut TestAppContext) {
         &env,
         cx,
         "local_command",
-        r#""C:Program FilesGitbinbash.exe" "echo hi""#,
+        r#""C:\Program Files\Git\bin\bash.exe" "echo hi""#,
     );
     assert_input(
         &env,
         cx,
         "modal.local_command",
-        r#""C:Program FilesGitbinbash.exe" "echo hi""#,
+        r#""C:\Program Files\Git\bin\bash.exe" "echo hi""#,
     );
 
     // Working directory.
@@ -757,7 +783,7 @@ fn local_duplicate_argv_env_save_and_reopen(cx: &mut TestAppContext) {
     assert_eq!(yaml_scalar(&doc, &["connection", "type"]).as_deref(), Some("local"));
     assert_eq!(
         yaml_scalar(&doc, &["connection", "shell", "program"]).as_deref(),
-        Some("C:Program FilesGitbinbash.exe")
+        Some(r#"C:\Program Files\Git\bin\bash.exe"#)
     );
     assert_eq!(
         yaml_list(&doc, &["connection", "shell", "args"]),
@@ -786,7 +812,7 @@ fn local_duplicate_argv_env_save_and_reopen(cx: &mut TestAppContext) {
         &env,
         cx,
         "modal.local_command",
-        r#""C:Program FilesGitbinbash.exe" "echo hi""#,
+        r#""C:\Program Files\Git\bin\bash.exe" "echo hi""#,
     );
     assert_input(&env, cx, "modal.cwd", r"C:\work");
     assert_eq!(
@@ -801,12 +827,17 @@ fn local_duplicate_argv_env_save_and_reopen(cx: &mut TestAppContext) {
     env.click(cx, "ui-local-switch-argv");
     assert!(env.argv_mode(cx));
     env.wait_element(cx, "cu-input:modal.local_program", true, 2500, "reopen argv program");
-    assert_input(&env, cx, "modal.local_program", "C:Program FilesGitbinbash.exe");
+    assert_input(
+        &env,
+        cx,
+        "modal.local_program",
+        r#"C:\Program Files\Git\bin\bash.exe"#,
+    );
     assert_input(&env, cx, "modal.local_arg.0", "echo hi");
 }
 
 #[gpui_kit::test]
-fn local_duplicate_fixture_row_and_argv_defect(cx: &mut TestAppContext) {
+fn local_duplicate_fixture_row_and_argv_roundtrip(cx: &mut TestAppContext) {
     let mut env = open_env(cx);
     env.wait_element(cx, "conn-row-gui-local", true, 5000, "fixture local row");
 
@@ -819,21 +850,20 @@ fn local_duplicate_fixture_row_and_argv_defect(cx: &mut TestAppContext) {
     assert!(!env.exists(cx, "ui-modal-clear-terminal"));
     env.click_and_type(cx, "cu-input:modal.name", "E2E Local Fixture Clone");
 
-    // Known defect: ui-local-switch-argv only splits when local_program is
-    // empty, so editing the command line before switching keeps the old
-    // program/args, and switching back overwrites the typed command.
+    // Editing the command line then switching to argv must re-split from the
+    // current command line instead of keeping the stale prefilled program.
     env.click_and_type(cx, "cu-input:modal.local_command", "pwsh -NoLogo");
     env.click(cx, "ui-local-switch-argv");
     assert!(env.argv_mode(cx));
     env.wait_element(cx, "cu-input:modal.local_program", true, 2500, "argv program");
-    assert_input(&env, cx, "modal.local_program", "cmd.exe");
-    assert_input(&env, cx, "modal.local_arg.0", "/Q");
+    assert_input(&env, cx, "modal.local_program", "pwsh");
+    assert_input(&env, cx, "modal.local_arg.0", "-NoLogo");
 
     env.click(cx, "ui-local-switch-command");
     assert!(!env.argv_mode(cx));
     env.wait_element(cx, "cu-input:modal.local_command", true, 2500, "command input back");
-    assert_field(&env, cx, "local_command", "cmd.exe /Q");
-    assert_input(&env, cx, "modal.local_command", "cmd.exe /Q");
+    assert_field(&env, cx, "local_command", "pwsh -NoLogo");
+    assert_input(&env, cx, "modal.local_command", "pwsh -NoLogo");
 
     env.click_modal_save(cx);
     env.wait_modal_closed(cx);
@@ -847,11 +877,11 @@ fn local_duplicate_fixture_row_and_argv_defect(cx: &mut TestAppContext) {
     assert_eq!(yaml_scalar(&doc, &["connection", "type"]).as_deref(), Some("local"));
     assert_eq!(
         yaml_scalar(&doc, &["connection", "shell", "program"]).as_deref(),
-        Some("cmd.exe")
+        Some("pwsh")
     );
     assert_eq!(
         yaml_list(&doc, &["connection", "shell", "args"]),
-        Some(vec!["/Q".to_string()])
+        Some(vec!["-NoLogo".to_string()])
     );
     assert!(yaml_at(&doc, &["connection", "shell", "preset"]).is_none());
 }
@@ -1025,16 +1055,14 @@ fn wsl_full_fields_save_and_reopen(cx: &mut TestAppContext) {
     });
     env.wait_element(cx, &format!("conn-row-{id}"), true, 5000, "wsl clone row");
 
-    // Reopen and echo all WSL fields.
+    // Reopen and echo all WSL fields (quoted arguments round-trip intact).
     env.click(cx, &format!("conn-row-{id}"));
     env.wait_element(cx, "cu-input:modal.wsl_distro", true, 5000, "wsl edit modal");
     assert_input(&env, cx, "modal.name", "E2E WSL Clone");
     assert_input(&env, cx, "modal.wsl_distro", "Ubuntu-24.04");
     assert_input(&env, cx, "modal.wsl_user", "dev");
     assert_input(&env, cx, "modal.wsl_program", "/bin/bash");
-    // Known defect: reopened modal joins shell.args with spaces, so the quoted
-    // multi-word argument displays without quotes. Assert actual echo.
-    assert_input(&env, cx, "modal.wsl_args", "-l -c echo hi");
+    assert_input(&env, cx, "modal.wsl_args", r#"-l -c "echo hi""#);
     assert_input(&env, cx, "modal.cwd", "/home/dev/proj");
     assert_field(&env, cx, "wsl_shell", "zsh");
     assert_eq!(
@@ -1064,8 +1092,10 @@ fn serial_defaults_modal_writes_global_and_restores(cx: &mut TestAppContext) {
 
     env.click(cx, "connections-tab-advanced");
     env.wait_element(cx, "ui-default-row-serial", true, 5000, "advanced defaults rows");
-    // Known defect: WSL has no global defaults row.
-    assert!(!env.exists(cx, "ui-default-row-wsl"));
+    assert!(
+        env.exists(cx, "ui-default-row-wsl"),
+        "WSL should expose a global defaults row like the other types"
+    );
 
     env.click(cx, "ui-default-row-serial");
     env.wait_element(cx, "cu-input:modal.device", true, 5000, "serial defaults modal");
@@ -1103,6 +1133,66 @@ fn serial_defaults_modal_writes_global_and_restores(cx: &mut TestAppContext) {
     env.hover_and_click(cx, "ui-default-row-serial", "ui-default-restore-serial");
     let global = env.wait_global_matches(cx, "serial defaults restored", |content| {
         yaml_at(&yaml_doc(content), &["profiles", "defaults", "serial"]).is_none()
+    });
+    assert!(
+        global.contains("# headless-e2e-comment"),
+        "global.yaml comments must survive restore:\n{global}"
+    );
+}
+
+#[gpui_kit::test]
+fn wsl_defaults_modal_writes_global_and_restores(cx: &mut TestAppContext) {
+    let mut env = open_env(cx);
+    let initial = env.global_content();
+    assert!(
+        initial.contains("# headless-e2e-comment"),
+        "fixture global comment must be loaded"
+    );
+
+    env.click(cx, "connections-tab-advanced");
+    env.wait_element(cx, "ui-default-row-wsl", true, 5000, "WSL defaults row");
+    env.click(cx, "ui-default-row-wsl");
+    env.wait_element(cx, "cu-input:modal.wsl_distro", true, 5000, "WSL defaults modal");
+    assert!(env.defaults_mode(cx));
+    assert_eq!(env.modal_kind(cx), Some("wsl"));
+    assert!(!env.exists(cx, "cu-input:modal.name"));
+    env.click_and_type(cx, "cu-input:modal.wsl_distro", "Ubuntu-24.04");
+    env.click_and_type(cx, "cu-input:modal.wsl_user", "dev");
+    env.select_dropdown(cx, "ui-select-WslShell", 2);
+    env.click_modal_save(cx);
+    env.wait_modal_closed(cx);
+
+    let global = env.wait_global_matches(cx, "WSL defaults saved", |content| {
+        let doc = yaml_doc(content);
+        yaml_scalar(&doc, &["profiles", "defaults", "wsl", "connection", "distro"]).as_deref()
+            == Some("Ubuntu-24.04")
+            && yaml_scalar(&doc, &["profiles", "defaults", "wsl", "connection", "username"])
+                .as_deref()
+                == Some("dev")
+            && yaml_scalar(
+                &doc,
+                &["profiles", "defaults", "wsl", "connection", "shell", "preset"],
+            )
+            .as_deref()
+                == Some("zsh")
+    });
+    assert!(
+        global.contains("# headless-e2e-comment"),
+        "global.yaml comments must be preserved:\n{global}"
+    );
+
+    // Reopen and verify echo.
+    env.click(cx, "ui-default-row-wsl");
+    env.wait_element(cx, "cu-input:modal.wsl_distro", true, 5000, "WSL defaults echo");
+    assert_input(&env, cx, "modal.wsl_distro", "Ubuntu-24.04");
+    assert_input(&env, cx, "modal.wsl_user", "dev");
+    assert_field(&env, cx, "wsl_shell", "zsh");
+    env.click(cx, "connection-modal-cancel");
+    env.wait_modal_closed(cx);
+
+    env.hover_and_click(cx, "ui-default-row-wsl", "ui-default-restore-wsl");
+    let global = env.wait_global_matches(cx, "WSL defaults restored", |content| {
+        yaml_at(&yaml_doc(content), &["profiles", "defaults", "wsl"]).is_none()
     });
     assert!(
         global.contains("# headless-e2e-comment"),

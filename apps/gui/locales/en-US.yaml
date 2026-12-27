@@ -366,6 +366,7 @@ connections:
     delete_failed: "Failed to delete config: %{message}"
     core_offline: "Core offline: cannot save config"
     unsupported_kind: "Unsupported connection type"
+    show_recent_invalid: "Recent config count must be 0 or a positive integer"
     group_parent_cycle: "A group cannot be its own parent or descendant"
     forward_invalid: "Port forwarding requires valid ports and hosts"
 
@@ -850,6 +851,7 @@ connections_ui:
   provider_serial: "Serial"
   provider_ssh: "SSH"
   provider_telnet: "Telnet"
+  provider_wsl: "WSL"
   defaults_for: "Defaults for %{type}"
   restore_defaults: "Restore settings to inherited defaults?"
   modal:
@@ -971,8 +973,6 @@ connections_ui:
     parity_none: "None"
     parity_even: "Even"
     parity_odd: "Odd"
-    parity_mark: "Mark"
-    parity_space: "Space"
     newline_keep: "Keep"
     newline_strip: "Strip"
     newline_cr: "Force CR"

@@ -95,7 +95,7 @@ impl UiKind {
             Self::Ssh => "connections_ui.provider_ssh",
             Self::Serial => "connections_ui.provider_serial",
             Self::Telnet => "connections_ui.provider_telnet",
-            Self::Wsl => "connections_ui.provider_local",
+            Self::Wsl => "connections_ui.provider_wsl",
         }
     }
 }
@@ -290,8 +290,6 @@ enum UiParity {
     None,
     Even,
     Odd,
-    Mark,
-    Space,
 }
 
 impl UiParity {
@@ -300,8 +298,6 @@ impl UiParity {
             Self::None => "connections_ui.serial_options.parity_none",
             Self::Even => "connections_ui.serial_options.parity_even",
             Self::Odd => "connections_ui.serial_options.parity_odd",
-            Self::Mark => "connections_ui.serial_options.parity_mark",
-            Self::Space => "connections_ui.serial_options.parity_space",
         }
     }
 }
@@ -533,6 +529,7 @@ struct UiDeleteGroup {
     name: String,
     has_profiles: bool,
     profile_ids: Vec<String>,
+    group_ids: Vec<String>,
 }
 
 pub(super) struct ConnectionsUi {
@@ -546,6 +543,7 @@ pub(super) struct ConnectionsUi {
     group_modal: Option<UiGroupModal>,
     delete_profile: Option<UiDeleteProfile>,
     delete_group: Option<UiDeleteGroup>,
+    advanced_recent_error: Option<String>,
     collapsed: HashSet<String>,
     dropdown: Option<DropdownKind>,
     anchors: Rc<RefCell<HashMap<DropdownKind, Bounds<Pixels>>>>,
@@ -570,6 +568,7 @@ impl Default for ConnectionsUi {
             group_modal: None,
             delete_profile: None,
             delete_group: None,
+            advanced_recent_error: None,
             collapsed: HashSet::new(),
             dropdown: None,
             anchors: Rc::new(RefCell::new(HashMap::new())),
@@ -884,6 +883,10 @@ impl GuiApp {
             }
             DropdownKind::DefaultProfile => {
                 let _ = label;
+                // Option layout: 0 = custom header, 1..=custom_count = custom
+                // profiles, custom_count+1 = builtin header, custom_count+2..
+                // = auto/builtin profiles. Keep this in sync with
+                // `dropdown_options(DefaultProfile)`.
                 let custom_count = self
                     .profile_summaries
                     .iter()
@@ -895,11 +898,11 @@ impl GuiApp {
                         .filter(|s| !s.auto && !super::hidden_compat_profile(&s.id))
                         .nth(idx - 1)
                         .map(|p| p.id.clone())
-                } else if idx > custom_count + 2 {
+                } else if idx >= custom_count + 2 {
                     self.profile_summaries
                         .iter()
                         .filter(|s| s.auto && !super::hidden_compat_profile(&s.id))
-                        .nth(idx - custom_count - 3)
+                        .nth(idx - custom_count - 2)
                         .map(|p| p.id.clone())
                 } else {
                     None
@@ -1177,6 +1180,7 @@ impl GuiApp {
                         this.connections_ui.page_tab = UiPageTab::Configs;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
+                        this.connections_ui.advanced_recent_error = None;
                         this.connections_ui.sync_inputs = true;
                         cx.notify();
                     },
@@ -1189,6 +1193,7 @@ impl GuiApp {
                         this.connections_ui.page_tab = UiPageTab::Advanced;
                         this.connections_ui.new_menu_open = false;
                         this.connections_ui.dropdown = None;
+                        this.connections_ui.advanced_recent_error = None;
                         this.connections_ui.sync_inputs = true;
                         cx.notify();
                     },
@@ -1503,46 +1508,45 @@ impl GuiApp {
             );
         }
         let has_profiles = confirm.has_profiles;
-        let actions = div()
+        let mut actions = div()
             .flex()
             .items_center()
             .justify_end()
             .gap(rp(10.))
             .mt(rp(4.))
-            .child(if has_profiles {
-                primary_button(
-                    p,
-                    "group-delete-move",
-                    t("connections_ui.remove.move_ungrouped"),
-                    None,
-                    true,
-                    cx,
-                    |this, _, cx| {
-                        this.ui_confirm_delete_group(true, cx);
-                    },
-                )
-            } else {
-                secondary_button(
-                    p,
-                    "group-delete-keep",
-                    t("connections_ui.remove.keep"),
-                    None,
-                    cx,
-                    |this, _, cx| {
-                        this.connections_ui.delete_group = None;
-                        cx.notify();
-                    },
-                )
-            })
-            .child(danger_button(
+            .child(secondary_button(
                 p,
-                "group-delete-confirm",
-                t("connections_ui.remove.delete"),
+                "group-delete-keep",
+                t("connections_ui.remove.keep"),
+                None,
                 cx,
                 |this, _, cx| {
-                    this.ui_confirm_delete_group(false, cx);
+                    this.connections_ui.delete_group = None;
+                    cx.notify();
                 },
             ));
+        if has_profiles {
+            actions = actions.child(primary_button(
+                p,
+                "group-delete-move",
+                t("connections_ui.remove.move_ungrouped"),
+                None,
+                true,
+                cx,
+                |this, _, cx| {
+                    this.ui_confirm_delete_group(true, cx);
+                },
+            ));
+        }
+        let actions = actions.child(danger_button(
+            p,
+            "group-delete-confirm",
+            t("connections_ui.remove.delete"),
+            cx,
+            |this, _, cx| {
+                this.ui_confirm_delete_group(false, cx);
+            },
+        ));
         let card = elevated_panel(p)
             .id("group-delete-dialog")
             .absolute()
@@ -2677,9 +2681,10 @@ impl GuiApp {
                 "conn-grp-def-telnet",
                 "connections_ui.provider_telnet",
             ),
+            (UiKind::Wsl, "conn-grp-def-wsl", "connections_ui.provider_wsl"),
         ];
         let mut provider_rows: Vec<AnyElement> = Vec::new();
-        for (kind, group_name, key) in providers.into_iter().take(if group.is_new { 0 } else { 4 }) {
+        for (kind, group_name, key) in providers.into_iter().take(if group.is_new { 0 } else { 5 }) {
             let label = t(key);
             let gd_id = SharedString::from(format!("ui-group-default-{}", kind.id()));
             provider_rows.push(
@@ -2994,8 +2999,6 @@ fn ui_parity_from_str(raw: &str) -> UiParity {
     match raw.trim().to_ascii_lowercase().as_str() {
         "even" => UiParity::Even,
         "odd" => UiParity::Odd,
-        "mark" => UiParity::Mark,
-        "space" => UiParity::Space,
         _ => UiParity::None,
     }
 }
@@ -3005,8 +3008,6 @@ fn ui_parity_str(parity: UiParity) -> &'static str {
         UiParity::None => "none",
         UiParity::Even => "even",
         UiParity::Odd => "odd",
-        UiParity::Mark => "mark",
-        UiParity::Space => "space",
     }
 }
 
@@ -3068,31 +3069,39 @@ fn split_command_line(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
-    let mut escape = false;
     let mut has = false;
-    for ch in raw.chars() {
-        if escape {
-            cur.push(ch);
-            escape = false;
-            has = true;
-            continue;
-        }
-        if ch == '\\' && quote != Some('\'') {
-            escape = true;
-            continue;
-        }
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
         if let Some(q) = quote {
             if ch == q {
                 quote = None;
-            } else {
-                cur.push(ch);
+                continue;
             }
+            if q == '"' && ch == '\\' && chars.peek() == Some(&'"') {
+                chars.next();
+                cur.push('"');
+                has = true;
+                continue;
+            }
+            cur.push(ch);
             has = true;
             continue;
         }
         match ch {
             '"' | '\'' => {
                 quote = Some(ch);
+                has = true;
+            }
+            '\\' => {
+                if let Some(&next) = chars.peek() {
+                    if next.is_whitespace() || matches!(next, '"' | '\'' | '\\') {
+                        chars.next();
+                        cur.push(next);
+                        has = true;
+                        continue;
+                    }
+                }
+                cur.push('\\');
                 has = true;
             }
             c if c.is_whitespace() => {
@@ -3113,8 +3122,12 @@ fn split_command_line(raw: &str) -> Vec<String> {
     out
 }
 
-fn quote_command_token(token: &str) -> String {
-    if token.is_empty() {
+fn is_valid_group_icon_name(raw: &str) -> bool {
+    matches!(raw.trim(), "far fa-folder" | "fas fa-folder")
+        || crate::config_file_edit::is_valid_icon_name(raw.trim())
+}
+
+fn quote_command_token(token: &str) -> String {    if token.is_empty() {
         return "\"\"".to_string();
     }
     if token.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'')) {
@@ -3335,11 +3348,12 @@ fn modal_from_yaml(
                     .get("args")
                     .and_then(YamlValue::as_sequence)
                     .map(|seq| {
-                        seq.iter()
+                        let args: Vec<String> = seq
+                            .iter()
                             .filter_map(YamlValue::as_str)
                             .map(str::to_string)
-                            .collect::<Vec<_>>()
-                            .join(" ")
+                            .collect();
+                        join_command_line("", &args)
                     })
                     .unwrap_or_default();
             }
@@ -3790,6 +3804,16 @@ impl GuiApp {
             self.notice_warning(t("connections.error.group_parent_cycle"), cx);
             return;
         }
+        let icon = group.icon.trim();
+        if !icon.is_empty() && !is_valid_group_icon_name(icon) {
+            self.notice_warning(t("connections.error.icon_invalid"), cx);
+            return;
+        }
+        let color = group.color.trim();
+        if !color.is_empty() && !crate::config_file_edit::is_valid_hex_color(color) {
+            self.notice_warning(t("connections.error.color_invalid"), cx);
+            return;
+        }
         let prefix = format!("profiles.groups.{id}");
         let mut patches = vec![FieldPatch::scalar(format!("{prefix}.name"), name)];
         if group.parent.trim().is_empty() {
@@ -3797,15 +3821,15 @@ impl GuiApp {
         } else {
             patches.push(FieldPatch::scalar(format!("{prefix}.parent"), group.parent.trim()));
         }
-        if group.icon.trim().is_empty() {
+        if icon.is_empty() {
             patches.push(FieldPatch::remove(format!("{prefix}.icon")));
         } else {
-            patches.push(FieldPatch::scalar(format!("{prefix}.icon"), group.icon.trim()));
+            patches.push(FieldPatch::scalar(format!("{prefix}.icon"), icon));
         }
-        if group.color.trim().is_empty() {
+        if color.is_empty() {
             patches.push(FieldPatch::remove(format!("{prefix}.color")));
         } else {
-            patches.push(FieldPatch::scalar(format!("{prefix}.color"), group.color.trim()));
+            patches.push(FieldPatch::scalar(format!("{prefix}.color"), color));
         }
         self.connections_ui.group_modal = None;
         self.connections_ui.dropdown = None;
@@ -3824,7 +3848,15 @@ impl GuiApp {
         let Some(confirm) = self.connections_ui.delete_group.take() else {
             return;
         };
-        let mut patches = vec![FieldPatch::remove(format!("profiles.groups.{}", confirm.id))];
+        let mut patches: Vec<FieldPatch> = if confirm.group_ids.is_empty() {
+            vec![FieldPatch::remove(format!("profiles.groups.{}", confirm.id))]
+        } else {
+            confirm
+                .group_ids
+                .iter()
+                .map(|gid| FieldPatch::remove(format!("profiles.groups.{gid}")))
+                .collect()
+        };
         let ui = self.ui_global_profiles_ui();
         if ui.blacklist.iter().any(|x| confirm.profile_ids.contains(x)) {
             let remaining: Vec<String> = ui
@@ -4280,12 +4312,16 @@ impl GuiApp {
             }
             "advanced.show_recent" => {
                 if let Ok(n) = value.trim().parse::<u32>() {
+                    self.connections_ui.advanced_recent_error = None;
                     self.settings_apply_patch(cx, false, |base| {
                         patch_yaml_fields(
                             base,
                             &[FieldPatch::number("profiles.show_recent", n.to_string())],
                         )
                     });
+                } else {
+                    self.connections_ui.advanced_recent_error =
+                        Some(t("connections.error.show_recent_invalid"));
                 }
             }
             "modal.password" => {}
@@ -4774,8 +4810,31 @@ impl GuiApp {
                     .filter(|v| *v > 0)
                     .ok_or_else(|| t("connections.error.baud_invalid"))?;
                 out.push(FieldPatch::number(path("connection.baud_rate"), baud.to_string()));
-                push_number(&mut out, "connection.data_bits", &modal.data_bits);
-                push_scalar(&mut out, "connection.stop_bits", &modal.stop_bits);
+                let data_bits_raw = modal.data_bits.trim();
+                if data_bits_raw.is_empty() {
+                    out.push(FieldPatch::remove(path("connection.data_bits")));
+                } else {
+                    let bits: u8 = data_bits_raw
+                        .parse()
+                        .ok()
+                        .filter(|v| (5..=8).contains(v))
+                        .ok_or_else(|| t("connections.error.data_bits_invalid"))?;
+                    out.push(FieldPatch::number(
+                        path("connection.data_bits"),
+                        bits.to_string(),
+                    ));
+                }
+                let stop_bits = match modal.stop_bits.trim().to_ascii_lowercase().as_str() {
+                    "" => None,
+                    "one" | "1" => Some("one"),
+                    "two" | "2" => Some("two"),
+                    _ => return Err(t("connections.error.stop_bits_invalid")),
+                };
+                if let Some(stop_bits) = stop_bits {
+                    out.push(FieldPatch::scalar(path("connection.stop_bits"), stop_bits));
+                } else {
+                    out.push(FieldPatch::remove(path("connection.stop_bits")));
+                }
                 let parity = ui_parity_str(modal.parity);
                 out.push(FieldPatch::scalar(path("connection.parity"), parity));
                 out.push(FieldPatch::scalar(
@@ -5315,6 +5374,7 @@ impl GuiApp {
             });
         }
         let global = self.ui_global_profiles_ui();
+        let show_builtin = global.show_builtin;
         let groups = self.ui_groups_map();
         for summary in &self.profile_summaries {
             if super::hidden_compat_profile(&summary.id)
@@ -5323,12 +5383,21 @@ impl GuiApp {
                 continue;
             }
             let meta = self.profile_meta.get(&summary.id);
-            let kind = connection_kind_from_meta(meta);
             let origin = profile_origin(
                 &summary.id,
                 summary.auto,
                 meta.and_then(|m| m.path.as_deref()),
             );
+            let is_builtin = summary.auto
+                || meta
+                    .and_then(|m| m.path.as_deref())
+                    .is_some_and(|path| {
+                        path.starts_with("builtin://") || path.starts_with("auto://")
+                    });
+            if !show_builtin && is_builtin {
+                continue;
+            }
+            let kind = connection_kind_from_meta(meta);
             let badge = match kind {
                 Some(ConnectionKind::Ssh) => Some(UiBadge::Ssh),
                 Some(ConnectionKind::Serial) => Some(UiBadge::Serial),
@@ -5925,11 +5994,14 @@ impl GuiApp {
                         .filter(|g| target_ids.contains(&g.id))
                         .flat_map(|g| g.profiles.into_iter().map(|p| p.id))
                         .collect();
+                    let mut group_ids: Vec<String> = target_ids.into_iter().collect();
+                    group_ids.sort();
                     this.connections_ui.delete_group = Some(UiDeleteGroup {
                         id: del_id.clone(),
                         name: del_name.clone(),
                         has_profiles: !profile_ids.is_empty(),
                         profile_ids,
+                        group_ids,
                     });
                     cx.notify();
                 },
@@ -6138,11 +6210,14 @@ impl GuiApp {
     fn render_ui_advanced_tab_real(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let global = self.ui_global_profiles_ui();
         let recent_input = self.ui_text_input(p, "advanced.show_recent", 36., false);
-        let row_recent = FormRow::new(t("connections_ui.advanced_recent"))
+        let mut row_recent = FormRow::new(t("connections_ui.advanced_recent"))
             .description(t("connections_ui.advanced_recent_desc"))
             .width(MODAL_CONTROL_W)
-            .control(div().w(rp(MODAL_CONTROL_W)).child(recent_input))
-            .render(p);
+            .control(div().w(rp(MODAL_CONTROL_W)).child(recent_input));
+        if let Some(error) = self.connections_ui.advanced_recent_error.clone() {
+            row_recent = row_recent.errors(vec![(error, true)]);
+        }
+        let row_recent = row_recent.render(p);
 
         let show_builtin = global.show_builtin;
         let builtin_toggle = toggle_switch(
@@ -6243,6 +6318,7 @@ impl GuiApp {
                 "conn-def-telnet",
                 "connections_ui.provider_telnet",
             ),
+            (UiKind::Wsl, "conn-def-wsl", "connections_ui.provider_wsl"),
         ];
         let mut rows: Vec<AnyElement> = Vec::new();
         for (kind, group_name, key) in providers {
@@ -7424,7 +7500,7 @@ impl GuiApp {
                     .child(SharedString::from(t("connections_ui.local.example")))
                     .child(
                         div()
-                            .text_color(p.text_link)
+                            .text_color(p.text_muted)
                             .child(SharedString::from(t("connections_ui.local.extend_path"))),
                     ),
             );
@@ -7453,13 +7529,12 @@ impl GuiApp {
                 },
                 cx,
                 |this, _window, cx| {
+                    this.ui_collect_inputs_into_modal(cx);
                     if let Some(m) = this.connections_ui.modal.as_mut() {
-                        if m.local_program.trim().is_empty() {
-                            let tokens = split_command_line(m.local_command.trim());
-                            if !tokens.is_empty() {
-                                m.local_program = tokens[0].clone();
-                                m.local_args = tokens[1..].to_vec();
-                            }
+                        let tokens = split_command_line(m.local_command.trim());
+                        if !tokens.is_empty() {
+                            m.local_program = tokens[0].clone();
+                            m.local_args = tokens[1..].to_vec();
                         }
                         m.local_argv_mode = true;
                     }
@@ -7696,6 +7771,33 @@ impl GuiApp {
 
     pub(super) fn test_connections_filter(&self) -> &str {
         &self.connections_ui.filter
+    }
+
+    pub(super) fn test_connections_advanced_recent_error(&self) -> Option<String> {
+        self.connections_ui.advanced_recent_error.clone()
+    }
+
+    pub(super) fn test_connections_picker_profile_ids(&self) -> Vec<String> {
+        self.ui_picker_entries()
+            .into_iter()
+            .filter_map(|entry| entry.profile_id)
+            .collect()
+    }
+
+    pub(super) fn test_connections_default_profile_option_ids(&self) -> (Vec<String>, Vec<String>) {
+        let custom = self
+            .profile_summaries
+            .iter()
+            .filter(|s| !s.auto && !super::hidden_compat_profile(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        let builtin = self
+            .profile_summaries
+            .iter()
+            .filter(|s| s.auto && !super::hidden_compat_profile(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        (custom, builtin)
     }
 
     pub(super) fn test_connections_picker_query(&self) -> &str {

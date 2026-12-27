@@ -533,6 +533,37 @@ fn default_profile_dropdown_persists_to_workspace(cx: &mut TestAppContext) {
         "default label A GUI Local",
         |env, cx| env.find(cx, "connections-default-profile").label() == Some("A GUI Local"),
     );
+
+    // Builtin entries: option layout puts the first builtin at
+    // custom_count + 2 (indices 0 / custom_count+1 are section headers).
+    let (custom, builtin) = env.app_read(cx, |app, _| {
+        app.test_connections_default_profile_option_ids()
+    });
+    assert!(!builtin.is_empty(), "environment should expose builtin profiles");
+    env.click(cx, "connections-default-profile");
+    wait_dropdown_open(&mut env, cx, "default profile dropdown builtin");
+    let first_builtin_idx = custom.len() + 2;
+    env.click(cx, &format!("ui-dropdown-row-{first_builtin_idx}"));
+    wait_dropdown_closed(&mut env, cx, "default profile dropdown builtin closed");
+    wait_global(&mut env, cx, "workspace.default_profile = first builtin", |y| {
+        yaml_str(y, &["workspace", "default_profile"]) == Some(builtin[0].as_str())
+    });
+    // The following builtin entry must map to the second builtin (guards
+    // against off-by-one in both directions for visible rows).
+    if builtin.len() > 1 {
+        env.click(cx, "connections-default-profile");
+        wait_dropdown_open(&mut env, cx, "default profile dropdown second builtin");
+        let second_builtin_idx = custom.len() + 3;
+        env.click(cx, &format!("ui-dropdown-row-{second_builtin_idx}"));
+        wait_dropdown_closed(&mut env, cx, "default profile dropdown second builtin closed");
+        wait_global(&mut env, cx, "workspace.default_profile = second builtin", |y| {
+            yaml_str(y, &["workspace", "default_profile"]) == Some(builtin[1].as_str())
+        });
+    }
+    select_dropdown_label(&mut env, cx, "connections-default-profile", "A GUI Local");
+    wait_global(&mut env, cx, "workspace.default_profile restored", |y| {
+        yaml_str(y, &["workspace", "default_profile"]) == Some("gui-local")
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -882,7 +913,7 @@ fn new_menu_picker_keyboard_and_search(cx: &mut TestAppContext) {
     assert_eq!(icon, "far fa-folder");
     assert_eq!(color, "#000000");
     assert!(is_new);
-    for kind in ["local", "ssh", "serial", "telnet"] {
+    for kind in ["local", "ssh", "serial", "telnet", "wsl"] {
         assert!(
             !env.exists(cx, &format!("ui-group-default-{kind}")),
             "new group modal must not render defaults row {kind}"
@@ -1188,7 +1219,7 @@ fn group_create_edit_parent_and_validation(cx: &mut TestAppContext) {
     assert_eq!(icon, "far fa-folder");
     assert_eq!(color, "#000000");
     assert!(!is_new);
-    for kind in ["local", "ssh", "serial", "telnet"] {
+    for kind in ["local", "ssh", "serial", "telnet", "wsl"] {
         assert!(
             env.exists(cx, &format!("ui-group-default-{kind}")),
             "existing group modal should show defaults row {kind}"
@@ -1297,7 +1328,7 @@ fn group_defaults_modal_save_and_restore(cx: &mut TestAppContext) {
         &format!("conn-edit-group-{gid}"),
     );
     wait_group_modal(&mut env, cx);
-    for kind in ["local", "ssh", "serial", "telnet"] {
+    for kind in ["local", "ssh", "serial", "telnet", "wsl"] {
         assert!(
             env.exists(cx, &format!("ui-group-default-{kind}")),
             "group modal should expose defaults row {kind}"
@@ -1500,11 +1531,26 @@ fn group_delete_empty_and_nonempty(cx: &mut TestAppContext) {
     assert!(env.exists(cx, "group-delete-move"));
     assert!(env.exists(cx, "group-delete-confirm"));
     assert!(
-        !env.exists(cx, "group-delete-keep"),
-        "non-empty group confirmation has no keep button (known behavior)"
+        env.exists(cx, "group-delete-keep"),
+        "non-empty group confirmation must offer an explicit keep/cancel button"
     );
+    env.click(cx, "group-delete-keep");
+    env.wait_app(cx, 3000, "nonempty delete kept", |app, _| {
+        app.test_connections_delete_group().is_none()
+    });
+    let still = parse_yaml(&env.profile_content("gui-local").unwrap());
+    assert_eq!(yaml_str(&still, &["group"]), Some(busy.as_str()));
+    assert!(yaml_get(
+        &parse_yaml(&env.global_content()),
+        &["profiles", "groups", busy.as_str()]
+    )
+    .is_some());
 
     // Backdrop cancels without changing the profile.
+    env.hover_and_click(cx, &busy_header, &busy_del);
+    env.wait_app(cx, 3000, "group delete dialog", |app, _| {
+        app.test_connections_delete_group().is_some()
+    });
     env.click_point(cx, 50.0, 50.0);
     env.wait_app(
         cx,
@@ -1556,25 +1602,41 @@ fn advanced_settings_fields_and_global_defaults(cx: &mut TestAppContext) {
         "show_recent input",
     );
 
-    // show_recent: initial 3, valid 5 persisted, non-numeric ignored, 7 persisted.
+    // show_recent: initial 3, valid 5 persisted, non-numeric shows inline error
+    // and is not persisted, 7 persisted and clears the error.
     env.click_and_type(cx, "cu-input:advanced.show_recent", "5");
     wait_global(&mut env, cx, "show_recent = 5", |y| {
         yaml_u64(y, &["profiles", "show_recent"]) == Some(5)
     });
+    assert!(env.app_read(cx, |app, _| app
+        .test_connections_advanced_recent_error()
+        .is_none()));
     env.click_and_type(cx, "cu-input:advanced.show_recent", "abc");
-    settle(&mut env, cx, 600);
+    settle(&mut env, cx, 400);
     assert_eq!(
         yaml_u64(
             &parse_yaml(&env.global_content()),
             &["profiles", "show_recent"]
         ),
         Some(5),
-        "non-numeric show_recent should be ignored"
+        "non-numeric show_recent must not be persisted"
+    );
+    assert!(
+        env.app_read(cx, |app, _| app
+            .test_connections_advanced_recent_error())
+            .is_some(),
+        "non-numeric show_recent must surface an inline validation error"
     );
     env.click_and_type(cx, "cu-input:advanced.show_recent", "7");
     wait_global(&mut env, cx, "show_recent = 7", |y| {
         yaml_u64(y, &["profiles", "show_recent"]) == Some(7)
     });
+    assert!(
+        env.app_read(cx, |app, _| app
+            .test_connections_advanced_recent_error())
+            .is_none(),
+        "valid show_recent clears the validation error"
+    );
 
     // show_builtin toggle persists false then true.
     env.click(cx, "ui-advanced-builtin");
@@ -1966,4 +2028,230 @@ fn local_profile_modal_session_end_and_clear_terminal_visibility(cx: &mut TestAp
         env.press(cx, "escape");
         wait_modal_closed(&mut env, cx);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Added regression coverage: group validation, nested group delete, picker
+// show_builtin filtering.
+// ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn group_icon_and_color_validation(cx: &mut TestAppContext) {
+    let mut env = PageEnv::new(cx);
+    env.open_settings_connections(cx);
+
+    let group_count = |env: &HeadlessConnectionsEnv| -> usize {
+        yaml_get(&parse_yaml(&env.global_content()), &["profiles", "groups"])
+            .and_then(Yaml::as_mapping)
+            .map(|m| m.len())
+            .unwrap_or(0)
+    };
+    let before = group_count(&env);
+
+    open_new_menu(&mut env, cx);
+    env.click(cx, "connections-new-group");
+    wait_group_modal(&mut env, cx);
+    env.click_and_type(cx, "cu-input:group.name", "Validated");
+    env.click_and_type(cx, "cu-input:group.icon", "not-an-icon");
+    env.click_and_type(cx, "cu-input:group.color", "#123456");
+    env.click(cx, "group-modal-save");
+    settle(&mut env, cx, 300);
+    assert!(
+        env.app_read(cx, |app, _| app.test_connections_group_modal())
+            .is_some(),
+        "invalid group icon must keep the modal open"
+    );
+    assert_eq!(group_count(&env), before, "invalid icon must not write a group");
+
+    env.click_and_type(cx, "cu-input:group.icon", "ssh");
+    env.click_and_type(cx, "cu-input:group.color", "#zzzzzz");
+    env.click(cx, "group-modal-save");
+    settle(&mut env, cx, 300);
+    assert!(
+        env.app_read(cx, |app, _| app.test_connections_group_modal())
+            .is_some(),
+        "invalid group color must keep the modal open"
+    );
+    assert_eq!(group_count(&env), before, "invalid color must not write a group");
+
+    env.click_and_type(cx, "cu-input:group.color", "#A1B2C3");
+    env.click(cx, "group-modal-save");
+    env.wait_app(cx, 5000, "valid group saved", |app, _| {
+        app.test_connections_group_modal().is_none()
+    });
+    let gid = wait_group_id_by_name(&mut env, cx, "Validated");
+    let yaml = parse_yaml(&env.global_content());
+    assert_eq!(
+        yaml_str(&yaml, &["profiles", "groups", gid.as_str(), "name"]),
+        Some("Validated")
+    );
+    assert_eq!(
+        yaml_str(&yaml, &["profiles", "groups", gid.as_str(), "icon"]),
+        Some("ssh")
+    );
+    assert_eq!(
+        yaml_str(&yaml, &["profiles", "groups", gid.as_str(), "color"]),
+        Some("#A1B2C3")
+    );
+
+    // Editing an existing group also rejects junk but accepts the legacy
+    // default folder icon.
+    env.hover_and_click(
+        cx,
+        &format!("conn-ui-group-{gid}"),
+        &format!("conn-edit-group-{gid}"),
+    );
+    wait_group_modal(&mut env, cx);
+    env.click_and_type(cx, "cu-input:group.icon", "bad icon");
+    env.click(cx, "group-modal-save");
+    settle(&mut env, cx, 300);
+    assert!(
+        env.app_read(cx, |app, _| app.test_connections_group_modal())
+            .is_some(),
+        "invalid edited icon must keep the modal open"
+    );
+    let unchanged = parse_yaml(&env.global_content());
+    assert_eq!(
+        yaml_str(&unchanged, &["profiles", "groups", gid.as_str(), "icon"]),
+        Some("ssh"),
+        "invalid edited icon must not overwrite the stored icon"
+    );
+    env.click_and_type(cx, "cu-input:group.icon", "far fa-folder");
+    env.click(cx, "group-modal-save");
+    env.wait_app(cx, 5000, "edited group saved", |app, _| {
+        app.test_connections_group_modal().is_none()
+    });
+    let yaml = parse_yaml(&env.global_content());
+    assert_eq!(
+        yaml_str(&yaml, &["profiles", "groups", gid.as_str(), "icon"]),
+        Some("far fa-folder")
+    );
+}
+
+#[gpui_kit::test]
+fn group_delete_removes_nested_descendants(cx: &mut TestAppContext) {
+    let mut env = PageEnv::new(cx);
+    env.open_settings_connections(cx);
+
+    let outer = create_group(&mut env, cx, "Outer");
+    open_new_menu(&mut env, cx);
+    env.click(cx, "connections-new-group");
+    wait_group_modal(&mut env, cx);
+    env.click_and_type(cx, "cu-input:group.name", "Inner");
+    select_dropdown_label(&mut env, cx, "ui-select-ParentGroup", "Outer");
+    env.click(cx, "group-modal-save");
+    env.wait_app(cx, 5000, "nested group saved", |app, _| {
+        app.test_connections_group_modal().is_none()
+    });
+    let inner = wait_group_id_by_name(&mut env, cx, "Inner");
+    assert_eq!(
+        yaml_str(
+            &parse_yaml(&env.global_content()),
+            &["profiles", "groups", inner.as_str(), "parent"]
+        ),
+        Some(outer.as_str())
+    );
+
+    env.wait_element(cx, &format!("conn-ui-group-{outer}"), true, 5000, "outer header");
+    env.hover_and_click(
+        cx,
+        &format!("conn-ui-group-{outer}"),
+        &format!("conn-del-group-{outer}"),
+    );
+    env.wait_app(cx, 3000, "nested group delete dialog", |app, _| {
+        app.test_connections_delete_group().is_some()
+    });
+    let (id, _name, has_profiles) = env
+        .app_read(cx, |app, _| app.test_connections_delete_group())
+        .expect("delete group state");
+    assert_eq!(id, outer);
+    assert!(!has_profiles);
+    assert!(env.exists(cx, "group-delete-keep"));
+    assert!(env.exists(cx, "group-delete-confirm"));
+    env.click(cx, "group-delete-confirm");
+    wait_poll(&mut env, cx, 8000, "outer and inner groups removed", |env, _| {
+        let yaml = parse_yaml(&env.global_content());
+        yaml_get(&yaml, &["profiles", "groups", outer.as_str()]).is_none()
+            && yaml_get(&yaml, &["profiles", "groups", inner.as_str()]).is_none()
+    });
+    wait_poll(&mut env, cx, 5000, "nested headers removed", |env, cx| {
+        !env.exists(cx, &format!("conn-ui-group-{outer}"))
+            && !env.exists(cx, &format!("conn-ui-group-{inner}"))
+    });
+}
+
+#[gpui_kit::test]
+fn picker_respects_show_builtin_toggle(cx: &mut TestAppContext) {
+    let mut env = PageEnv::new(cx);
+    env.open_settings_connections(cx);
+
+    let (custom_ids, builtin_ids) = env.app_read(cx, |app, _| {
+        app.test_connections_default_profile_option_ids()
+    });
+    assert!(!builtin_ids.is_empty(), "environment should expose builtin profiles");
+    assert!(custom_ids.contains(&"gui-local".to_string()));
+
+    // Default (show_builtin = true): picker duplicate list contains custom and
+    // builtin/auto profiles.
+    open_picker(&mut env, cx);
+    let ids_before = env.app_read(cx, |app, _| app.test_connections_picker_profile_ids());
+    assert!(ids_before.contains(&"gui-local".to_string()));
+    assert!(
+        builtin_ids.iter().any(|id| ids_before.contains(id)),
+        "picker should list builtin profiles by default: {ids_before:?}"
+    );
+    env.press(cx, "escape");
+    env.wait_app(cx, 3000, "picker closed after default check", |app, _| {
+        !app.test_connections_picker_open()
+    });
+
+    // Disable "show builtin" in Advanced settings.
+    env.click(cx, "connections-tab-advanced");
+    env.wait_element(cx, "ui-advanced-builtin", true, 4000, "advanced builtin toggle");
+    env.click(cx, "ui-advanced-builtin");
+    wait_global(&mut env, cx, "show_builtin = false", |y| {
+        yaml_bool(y, &["profiles", "show_builtin"]) == Some(false)
+    });
+    env.click(cx, "connections-tab-configs");
+    env.wait_element(cx, "connections-new", true, 4000, "configs tab after toggle");
+    open_picker(&mut env, cx);
+    let ids_without_builtin =
+        env.app_read(cx, |app, _| app.test_connections_picker_profile_ids());
+    assert!(ids_without_builtin.contains(&"gui-local".to_string()));
+    assert!(
+        ids_without_builtin
+            .iter()
+            .all(|id| custom_ids.contains(id)),
+        "picker must only list custom profiles when show_builtin=false: {ids_without_builtin:?}"
+    );
+    assert!(
+        !ids_without_builtin
+            .iter()
+            .any(|id| builtin_ids.contains(id)),
+        "builtin profiles must be hidden in picker when show_builtin=false"
+    );
+    env.press(cx, "escape");
+    env.wait_app(cx, 3000, "picker closed after hidden check", |app, _| {
+        !app.test_connections_picker_open()
+    });
+
+    // Re-enable and confirm builtin entries return.
+    env.click(cx, "connections-tab-advanced");
+    env.wait_element(cx, "ui-advanced-builtin", true, 4000, "advanced builtin toggle 2");
+    env.click(cx, "ui-advanced-builtin");
+    wait_global(&mut env, cx, "show_builtin = true", |y| {
+        yaml_bool(y, &["profiles", "show_builtin"]) == Some(true)
+    });
+    env.click(cx, "connections-tab-configs");
+    env.wait_element(cx, "connections-new", true, 4000, "configs tab after re-enable");
+    open_picker(&mut env, cx);
+    let ids_again = env.app_read(cx, |app, _| app.test_connections_picker_profile_ids());
+    assert!(
+        builtin_ids.iter().any(|id| ids_again.contains(id)),
+        "builtin profiles should return after show_builtin=true: {ids_again:?}"
+    );
+    env.press(cx, "escape");
+    env.wait_app(cx, 3000, "picker closed after re-enable check", |app, _| {
+        !app.test_connections_picker_open()
+    });
 }
