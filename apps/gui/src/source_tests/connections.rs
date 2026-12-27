@@ -3,17 +3,19 @@
 use super::*;
 
 #[test]
-fn local_default_compat_profile_hidden_and_default_uses_concrete_shell() {
+fn platform_duplicate_bash_hidden_and_default_uses_concrete_shell() {
     let app = source("gpu_app");
     let connections = source("gpu_app/connections");
     let core = file("../../apps/core/src/rpc.rs");
-    assert!(app.contains("pub(super) fn hidden_compat_profile"));
+    assert!(app.contains("pub(super) fn is_platform_duplicate_bash"));
     assert!(app.contains("preferred_concrete_shell_profile"));
     assert!(app.contains("\"auto-shell-powershell\""));
-    assert!(app.contains("!hidden_compat_profile(id)"));
-    assert!(connections.contains("hidden_compat_profile(&summary.id)"));
-    assert!(connections.contains("hidden_compat_profile(&s.id)"));
-    assert!(core.contains("id != \"local-default\""));
+    assert!(connections.contains("is_platform_duplicate_bash(&summary.id)"));
+    assert!(connections.contains("is_platform_duplicate_bash(&s.id)"));
+    assert!(core.contains("\"auto-shell-powershell\""));
+    // `local-default` and its hidden compat profile are gone entirely.
+    assert!(!app.contains("hidden_compat_profile"));
+    assert!(!core.contains("local-default"));
     // Bash / Git Bash resolve to the same shell per platform: keep one
     // visible (Windows: git-bash; POSIX: local-bash), hide the duplicate.
     assert!(app.contains("\"local-bash\" => cfg!(windows)"));
