@@ -344,6 +344,70 @@ pub fn render_highlight_groups_yaml(
 pub const DEFAULT_MCP_BIND: &str = "127.0.0.1:8787";
 pub const DEFAULT_MCP_HTTP_ALLOW: &[&str] = &["127.0.0.1/32", "::1/128"];
 
+/// Split an `IP:PORT` bind string into editable host and port fields.
+pub fn split_mcp_bind(raw: &str) -> (String, String) {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix('[') {
+        if let Some((host, tail)) = rest.split_once("]:") {
+            return (format!("[{host}]"), tail.to_string());
+        }
+    }
+    if let Some((host, port)) = raw.rsplit_once(':') {
+        if !host.contains(':') {
+            return (host.to_string(), port.to_string());
+        }
+    }
+    (raw.to_string(), String::new())
+}
+
+/// Combine edited host/port fields into the `mcp_server.http.bind` value.
+pub fn join_mcp_bind(ip: &str, port: &str) -> String {
+    let ip = ip.trim();
+    let port = port.trim();
+    if ip.is_empty() && port.is_empty() {
+        return String::new();
+    }
+    if ip.contains(':') && !ip.starts_with('[') {
+        format!("[{ip}]:{port}")
+    } else if port.is_empty() {
+        ip.to_string()
+    } else {
+        format!("{ip}:{port}")
+    }
+}
+
+/// Mask an MCP token showing only the first/last 4 characters.
+pub fn masked_mcp_token(token: &str) -> String {
+    let trimmed = token.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= 8 {
+        return "••••••••".to_string();
+    }
+    let head: String = chars.iter().take(4).collect();
+    let tail: String = chars.iter().rev().take(4).collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{head}••••••••{tail}")
+}
+
+/// Build the copy-ready MCP client JSON configuration (`mcpServers` format).
+pub fn mcp_install_config_json(bind: &str, token: &str) -> String {
+    let url = format!("http://{}/mcp", bind.trim());
+    let value = serde_json::json!({
+        "mcpServers": {
+            "dotterm": {
+                "type": "http",
+                "url": url,
+                "headers": {
+                    "Authorization": format!("Bearer {}", token.trim()),
+                }
+            }
+        }
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
+}
+
 /// Tool permission groups, covering all 16 canonical MCP operations
 /// (`crates/profile/src/operations.rs`). Each group is toggled as a single
 /// switch in the GUI instead of per-tool allow/deny lists.
@@ -1265,8 +1329,8 @@ fn parse_bind_addr(raw: &str) -> Option<std::net::SocketAddr> {
 /// Tab ids match `McpTab::id()` in `gpu_app/settings.rs` and the locale keys.
 pub fn mcp_tab_for_issue_field(field: &str) -> &'static str {
     match field {
-        "enabled" | "transports" | "auto_start" => "basic",
-        "bind" | "allow_non_loopback" | "token_secret" => "connect",
+        "enabled" | "transports" | "auto_start" | "bind" | "allow_non_loopback"
+        | "token_secret" => "basic",
         "access.allow"
         | "access.deny"
         | "access.allowed_hosts"
@@ -3253,6 +3317,34 @@ mcp_server:
     }
 
     #[test]
+    fn mcp_bind_split_mask_and_json_helpers() {
+        assert_eq!(
+            split_mcp_bind("127.0.0.1:8787"),
+            ("127.0.0.1".to_string(), "8787".to_string())
+        );
+        assert_eq!(
+            join_mcp_bind("127.0.0.1", "8787"),
+            "127.0.0.1:8787"
+        );
+        assert_eq!(
+            split_mcp_bind("[::1]:9000"),
+            ("[::1]".to_string(), "9000".to_string())
+        );
+        assert_eq!(masked_mcp_token("abcdefghijklmnopqrstuvwxyz"), "abcd••••••••wxyz");
+        assert_eq!(masked_mcp_token("short"), "••••••••");
+        let json = mcp_install_config_json("127.0.0.1:8787", "token123");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value["mcpServers"]["dotterm"]["url"].as_str(),
+            Some("http://127.0.0.1:8787/mcp")
+        );
+        assert_eq!(
+            value["mcpServers"]["dotterm"]["headers"]["Authorization"].as_str(),
+            Some("Bearer token123")
+        );
+    }
+
+    #[test]
     fn mcp_form_round_trips_and_validates() {
         let data = parse_mcp_settings(
             "mcp_server:\n  transports: [streamable-http]\n  http:\n    auth:\n      token_secret: secret://mcp/server/token\n",
@@ -3458,9 +3550,9 @@ logging:
             ("enabled", "basic"),
             ("transports", "basic"),
             ("auto_start", "basic"),
-            ("bind", "connect"),
-            ("allow_non_loopback", "connect"),
-            ("token_secret", "connect"),
+            ("bind", "basic"),
+            ("allow_non_loopback", "basic"),
+            ("token_secret", "basic"),
             ("access.allow", "access"),
             ("access.deny", "access"),
             ("access.allowed_hosts", "access"),

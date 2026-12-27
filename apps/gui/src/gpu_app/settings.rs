@@ -34,6 +34,7 @@ use crate::settings_config::{
     patch_terminal_cursor_blink, patch_terminal_cursor_shape,
     patch_terminal_paste_on_middle_click, patch_terminal_right_click,
     patch_terminal_scroll_on_input, patch_terminal_scroll_on_output, patch_wasm_default_max_fuel,
+    join_mcp_bind, masked_mcp_token, mcp_install_config_json, split_mcp_bind,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
     patch_workspace_restore_layout, remove_binding, remove_disabled_binding,
     strip_yaml_comments, text_to_list, CursorShapePref, ExtraSettings, McpForm, McpIssue,
@@ -173,29 +174,22 @@ impl AppearanceTab {
     }
 }
 
-/// Top-level tabs of the MCP settings page (4 tabs: basic / connect /
-/// access control / session binding).
+/// Top-level tabs of the MCP settings page (3 tabs: basic / access control /
+/// session binding). The former connect tab is merged into Basic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum McpTab {
     #[default]
     Basic,
-    Connect,
     Access,
     Sessions,
 }
 
 impl McpTab {
-    pub const ALL: [McpTab; 4] = [
-        McpTab::Basic,
-        McpTab::Connect,
-        McpTab::Access,
-        McpTab::Sessions,
-    ];
+    pub const ALL: [McpTab; 3] = [McpTab::Basic, McpTab::Access, McpTab::Sessions];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Basic => "basic",
-            Self::Connect => "connect",
             Self::Access => "access",
             Self::Sessions => "sessions",
         }
@@ -204,7 +198,6 @@ impl McpTab {
     pub fn title_key(self) -> &'static str {
         match self {
             Self::Basic => "settings.mcp.tab.basic",
-            Self::Connect => "settings.mcp.tab.connect",
             Self::Access => "settings.mcp.tab.access",
             Self::Sessions => "settings.mcp.tab.sessions",
         }
@@ -212,8 +205,7 @@ impl McpTab {
 
     pub fn from_id(id: &str) -> Self {
         match id {
-            "connect" => Self::Connect,
-            "access" | "listen-auth" | "limits" | "permissions" | "tools"
+            "access" | "connect" | "listen-auth" | "limits" | "permissions" | "tools"
             | "tool-permissions" => Self::Access,
             "sessions" | "session-access" | "session_access" | "session-permissions" => {
                 Self::Sessions
@@ -463,6 +455,7 @@ pub(super) enum SettingsField {
     UiFont,
     UiSize,
     McpBind,
+    McpBindPort,
     McpTokenSecret,
     McpAccessAllow,
     McpAccessDeny,
@@ -479,7 +472,7 @@ pub(super) enum SettingsField {
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 22] = [
+    pub const ALL: [SettingsField; 23] = [
         SettingsField::HotkeySearch,
         SettingsField::ColorSearch,
         SettingsField::FontFamily,
@@ -489,6 +482,7 @@ impl SettingsField {
         SettingsField::UiFont,
         SettingsField::UiSize,
         SettingsField::McpBind,
+        SettingsField::McpBindPort,
         SettingsField::McpTokenSecret,
         SettingsField::McpAccessAllow,
         SettingsField::McpAccessDeny,
@@ -515,7 +509,8 @@ impl SettingsField {
             Self::LineHeight => literal("1.25"),
             Self::UiFont => t("settings.window.ui_font_placeholder"),
             Self::UiSize => literal("13"),
-            Self::McpBind => literal(crate::settings_config::DEFAULT_MCP_BIND),
+            Self::McpBind => literal("127.0.0.1"),
+            Self::McpBindPort => literal("8787"),
             Self::McpTokenSecret => literal("secret://mcp/server/token 或自动生成的 Token"),
             Self::McpAccessAllow => literal("127.0.0.1/32, ::1/128"),
             Self::McpAccessDeny => String::new(),
@@ -556,6 +551,12 @@ pub(super) struct SettingsUi {
     pub mcp_issues: Vec<McpIssue>,
     /// Whether the MCP bearer token is shown in plaintext (eye toggle).
     pub mcp_token_revealed: bool,
+    /// Latest Core embedded MCP HTTP listener status (never contains secrets).
+    pub mcp_status: Option<dotterm_protocol::McpServerStatus>,
+    /// Whether the MCP active-connections popup is open.
+    pub mcp_connections_open: bool,
+    /// A start/stop/restart request is in flight.
+    pub mcp_control_in_flight: bool,
     pub config_text: String,
     pub config_dirty: bool,
     pub diagnostics: Vec<dotterm_protocol::Diagnostic>,
@@ -595,6 +596,9 @@ impl SettingsUi {
             mcp_tab: McpTab::Basic,
             mcp_issues: Vec::new(),
             mcp_token_revealed: false,
+            mcp_status: None,
+            mcp_connections_open: false,
+            mcp_control_in_flight: false,
             config_text: String::new(),
             config_dirty: false,
             diagnostics: Vec::new(),
@@ -740,7 +744,8 @@ impl GuiApp {
         ];
         let form = self.settings_ui.mcp_form.clone();
         values.extend([
-            (SettingsField::McpBind, form.bind),
+            (SettingsField::McpBind, split_mcp_bind(&form.bind).0),
+            (SettingsField::McpBindPort, split_mcp_bind(&form.bind).1),
             (SettingsField::McpTokenSecret, form.token_secret),
             (SettingsField::McpAccessAllow, form.access_allow),
             (SettingsField::McpAccessDeny, form.access_deny),
@@ -811,6 +816,9 @@ impl GuiApp {
             if self.settings_ui.page == SettingsPage::Plugins {
                 self.request_plugin_list();
             }
+            if self.settings_ui.page == SettingsPage::Mcp {
+                self.request_mcp_status();
+            }
         }
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
@@ -826,8 +834,10 @@ impl GuiApp {
         self.settings_ui.open = false;
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
+        self.settings_ui.mcp_connections_open = false;
         self.settings_ui.hotkey_capture_error = None;
         self.focus_terminal(window, cx);
+        self.settings_ui.mcp_connections_open = false;
         cx.notify();
     }
 
@@ -862,6 +872,7 @@ impl GuiApp {
             self.settings_ui.page = page;
             self.settings_ui.dropdown = None;
             self.settings_ui.hotkey_capture = None;
+            self.settings_ui.mcp_connections_open = false;
             self.settings_ui.hotkey_capture_error = None;
         }
         if page == SettingsPage::Mcp && !self.settings_ui.mcp_dirty {
@@ -889,6 +900,9 @@ impl GuiApp {
         ) {
             let yaml = self.ui_global_yaml();
             self.sync_config_panels(&yaml, cx);
+        }
+        if page == SettingsPage::Mcp {
+            self.request_mcp_status();
         }
         self.settings_ui.pending_input_sync = true;
         if let Some(handle) = &self.root_focus {
@@ -1331,7 +1345,14 @@ impl GuiApp {
             other => {
                 let form = &mut self.settings_ui.mcp_form;
                 match other {
-                    SettingsField::McpBind => form.bind = value,
+                    SettingsField::McpBind => {
+                        let (_, port) = split_mcp_bind(&form.bind);
+                        form.bind = join_mcp_bind(&value, &port);
+                    }
+                    SettingsField::McpBindPort => {
+                        let (ip, _) = split_mcp_bind(&form.bind);
+                        form.bind = join_mcp_bind(&ip, &value);
+                    }
                     SettingsField::McpTokenSecret => form.token_secret = value,
                     SettingsField::McpAccessAllow => form.access_allow = value,
                     SettingsField::McpAccessDeny => form.access_deny = value,
@@ -1953,17 +1974,107 @@ impl GuiApp {
             return;
         }
         let bind = form.bind.trim();
-        if bind.is_empty() || !bind.contains(':') {
+        let (_, port) = split_mcp_bind(bind);
+        if bind.is_empty() || port.trim().is_empty() {
             self.notice_warning(t("settings.mcp.install_prompt_need_bind"), cx);
             return;
         }
-        let url = format!("http://{bind}/mcp");
-        let prompt = t_args(
-            "settings.mcp.install_prompt",
-            &[("url", url), ("token", token.to_string())],
-        );
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
+        let config = mcp_install_config_json(bind, token);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(config));
         self.notice_success(t("settings.mcp.install_prompt_copied"), cx);
+    }
+
+    pub(super) fn mcp_install_preview(&self) -> String {
+        let form = &self.settings_ui.mcp_form;
+        let token = if self.settings_ui.mcp_token_revealed {
+            form.token_secret.trim().to_string()
+        } else {
+            masked_mcp_token(&form.token_secret)
+        };
+        mcp_install_config_json(&form.bind, &token)
+    }
+
+    pub(super) fn request_mcp_status(&mut self) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            return;
+        }
+        let rid = self.ipc.mcp_http_status();
+        self.track(rid, Pending::McpHttpStatus);
+    }
+
+    pub(super) fn schedule_mcp_status_refresh(
+        &mut self,
+        delay_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(delay_ms))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.request_mcp_status();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn control_mcp_service(
+        &mut self,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_warning(t("settings.core_offline"), cx);
+            return;
+        }
+        if self.settings_ui.mcp_control_in_flight {
+            return;
+        }
+        self.settings_ui.mcp_control_in_flight = true;
+        let rid = self.ipc.mcp_http_control(action);
+        self.track(
+            rid,
+            Pending::McpHttpControl {
+                action: action.to_string(),
+            },
+        );
+        cx.notify();
+    }
+
+    pub(super) fn apply_mcp_status_response(
+        &mut self,
+        mut servers: Vec<dotterm_protocol::McpServerStatus>,
+        pending: Pending,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.mcp_control_in_flight = false;
+        let Some(status) = servers.pop() else {
+            return;
+        };
+        let failed = status.state == dotterm_protocol::McpState::Failed
+            || status.error.is_some();
+        let error = status.error.clone();
+        self.settings_ui.mcp_status = Some(status);
+        match pending {
+            Pending::McpHttpControl { action } => {
+                if failed {
+                    let text = error
+                        .map(|raw| super::settings_view::mcp_service_error_text(&raw))
+                        .unwrap_or_else(|| t("settings.mcp.control.failed"));
+                    self.notice_error(text, cx);
+                } else {
+                    let key = match action.as_str() {
+                        "stop" => "settings.mcp.control.stopped",
+                        "restart" => "settings.mcp.control.restarted",
+                        _ => "settings.mcp.control.started",
+                    };
+                    self.notice_success(t(key), cx);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
     }
 
     pub(super) fn save_mcp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2001,6 +2112,7 @@ impl GuiApp {
                 self.apply_global_content_locally(&next, cx);
                 self.flush_global_save(cx);
                 self.notice_success(t("settings.mcp.saved_toast"), cx);
+                self.schedule_mcp_status_refresh(700, cx);
             }
             Err(issues) => {
                 self.clear_mcp_diagnostics();
@@ -2019,6 +2131,7 @@ impl GuiApp {
                 self.settings_ui.mcp_issues = issues;
                 self.settings_ui.save_status = SaveStatus::Error;
                 self.settings_ui.save_error = Some(t("settings.mcp.validation_failed"));
+                self.notice_warning(t("settings.mcp.validation_failed"), cx);
                 cx.notify();
             }
         }
@@ -2323,22 +2436,22 @@ mod tests {
 
     #[test]
     fn mcp_tab_ids_titles_and_issue_mapping_are_complete() {
-        assert_eq!(McpTab::ALL.len(), 4);
+        assert_eq!(McpTab::ALL.len(), 3);
         let mut ids: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 4);
+        assert_eq!(ids.len(), 3);
         let mut titles: Vec<&str> = McpTab::ALL.iter().map(|tab| tab.title_key()).collect();
         titles.sort();
         titles.dedup();
-        assert_eq!(titles.len(), 4);
+        assert_eq!(titles.len(), 3);
         for tab in McpTab::ALL {
             assert_eq!(McpTab::from_id(tab.id()), tab);
         }
         assert_eq!(McpTab::for_issue_field("transports"), McpTab::Basic);
         assert_eq!(McpTab::for_issue_field("auto_start"), McpTab::Basic);
-        assert_eq!(McpTab::for_issue_field("bind"), McpTab::Connect);
-        assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::Connect);
+        assert_eq!(McpTab::for_issue_field("bind"), McpTab::Basic);
+        assert_eq!(McpTab::for_issue_field("token_secret"), McpTab::Basic);
         assert_eq!(McpTab::for_issue_field("access.allow"), McpTab::Access);
         assert_eq!(McpTab::for_issue_field("access.allowed_origins"), McpTab::Access);
         assert_eq!(McpTab::for_issue_field("limits.rate_limit_per_minute"), McpTab::Access);

@@ -32,7 +32,7 @@ MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`dotterm-mcp
   ```
 
 - **唯一身份：MCP Server。** 对外暴露 Tools（可选 Resources/Notifications），把调用转成与 CLI 完全一致的 Core 操作。
-- **无 UI 面板。** GUI 不显示/管理 MCP 状态，也不展示 Tool 列表或聊天界面；`dotterm core status` 提供只读 `mcp_http` 状态（§4.4），不修改 GUI。
+- **GUI 设置页**：设置→MCP 提供 3 个 Tab（基本 / 访问控制 / 会话绑定），可查看服务状态并执行启动/停止/重启、查看当前认证连接（IP/时长/最近活动/请求数）与复制 JSON 配置；`dotterm core status` 同样提供 `mcp_http` 状态（§4.4）。
 - **不持有运行状态。** `dotterm mcp` stdio 子进程崩溃或退出不影响 Core、Session 与终端输出；嵌入式监听异常/超时/取消/超大请求被限制隔离，不得拖垮 Core 或影响终端 I/O。
 - **不直接读盘。** Profile 解析、校验、继承、秘密解析全部由 Core 负责；MCP Server 只经 IPC 调用 Core；嵌入式监听同样自连 IPC（settings 由 Core 按同一 YAML 解析逻辑读取，Tool 调用仍全部经 Core RPC）。HTTP Token 与 keychain 读取除外（§4）。
 
@@ -116,15 +116,17 @@ dotterm mcp --profile dev-server --background
 - **启动**：软件启动时读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `DOTTERM_NO_MCP_AUTOSTART=1` 强制 `disabled`。
 - **Token 解析**：明文高熵 Token 直接载入内存；`secret://` 引用复用 `dotterm-secrets` 从 keychain 解析；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且软件继续正常运行。
 - **启动失败**：配置非法（`mcp_http_config_invalid`）、非 loopback 未显式允许（`mcp_http_non_loopback_not_allowed`）、端口占用/绑定失败（`http_bind_failed`）均不崩溃 Core，记录结构化日志与状态 `failed` + `error`（绝不含 Token）。
-- **热更新**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。
+- **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。
 - **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
 - **优雅退出**：Core shutdown 先停止 HTTP 监听（释放端口、等待/中止在途请求），再停止插件、保存状态并关闭会话；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
 - **与 stdio 关系**：嵌入式 HTTP 与 `dotterm mcp` stdio 共用 `crates/mcp-server` 的工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`crates/mcp-server/src/security.rs`），不存在第二套工具逻辑。
 
-### 4.4 只读状态（`dotterm core status` / `mcp.httpStatus`）
+### 4.4 状态、控制与当前连接（`dotterm core status` / `mcp.httpStatus` / `mcp.httpControl`）
 
-- 协议新增 additive 请求 `mcp.httpStatus`，返回 `Response::McpStatus` 中的一条只读状态（`id: "embedded"`, `transport: "streamable-http"`, `enabled`, `auto_start`, `state`(disabled/starting/connected/failed/stopped), `connected`, `bind`, `error`），新增字段均向后兼容；旧 `mcp.status`/`mcp.invoke` 仍返回 `unsupported_capability`。
-- `dotterm core status` 输出新增 `"mcp_http"` 对象（投影上述字段），**绝不含 Token**；不做 GUI 管理面板、不修改 GUI。
+- `mcp.httpStatus` 返回 `Response::McpStatus` 中的一条状态（`id: "embedded"`, `transport: "streamable-http"`, `enabled`, `auto_start`, `state`(disabled/starting/connected/failed/stopped), `connected`, `bind`, `error`, `connections`），新增字段均向后兼容；旧 `mcp.status`/`mcp.invoke` 仍返回 `unsupported_capability`。
+- `connections` 由认证后中间件按客户端 IP + User-Agent 汇总（`remote_addr`, `duration_seconds`, `idle_seconds`, `requests`），仅内存保存、监听停止即清空，**绝不含 Token/请求体或除 User-Agent 外的请求头**。
+- `mcp.httpControl`（`action: start/stop/restart`）操作嵌入式监听并返回最新 `Response::McpStatus`；绑定失败（如端口占用 `http_bind_failed`）返回 `state: failed` + 脱敏错误，由 GUI 转为可操作提示，不崩溃 Core。
+- `dotterm core status` 输出 `"mcp_http"` 对象（含 `connections`），**绝不含 Token**。
 
 ### 4.5 实现与代码复用（分层）
 

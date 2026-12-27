@@ -295,7 +295,7 @@ mod tests {
         assert!(view.contains(".width(SELECT_CONTROL_WIDTH)"));
         assert!(view.contains("t(\"settings.plugins.empty\")"));
         assert!(!view.contains(".children(status),"));
-        assert_eq!(view.matches("render_save_status(").count(), 1);
+        assert_eq!(view.matches("render_save_status(").count(), 0);
         assert!(connections.contains("let on_trigger = anchors.borrow().get(&kind)"));
         assert!(connections.contains(".mt(rp(12.))"));
         // All other toggle-trigger overlays share the same trigger-aware
@@ -1439,16 +1439,27 @@ mod tests {
         }
         assert!(settings_view.contains("settings.mcp.token_secret"));
         assert!(settings_view.contains("render_connections_page"));
-        // MCP page: 4 compact tabs, unified control width, direct bind input,
-        // default-generated token with in-field refresh/eye icons, merged
-        // access-control tab (network + tool groups + limits), install prompt.
+        // MCP page: 3 compact tabs, service status/controls + active-connection
+        // popup, split bind IP/port, default-generated token (masked head/tail,
+        // eye inside field, regenerate outside), constant JSON config preview,
+        // merged access-control tab (network + tool groups + limits).
         assert!(settings_view.contains("mcp_form_row"));
         assert!(!settings_view.contains("settings-mcp-bind-ip"));
         assert!(!settings.contains("McpBindIp"));
         assert!(!settings.contains("mcp_bind_ip_presets"));
         assert!(!settings.contains("set_mcp_bind_ip"));
         assert!(settings_view.contains("InputBoxStyle {"));
-        assert!(settings_view.contains("end_slot: Some(token_slot.into_any_element())"));
+        assert!(settings_view.contains("end_slot: Some(token_eye.into_any_element())"));
+        assert!(settings_view.contains("masked_mcp_token(&form.token_secret)"));
+        assert!(settings_view.contains("render_mcp_connections_overlay"));
+        assert!(settings_view.contains("mcp_section_card"));
+        assert!(settings_view.contains("control_mcp_service"));
+        assert!(settings.contains("apply_mcp_status_response"));
+        assert!(settings.contains("request_mcp_status"));
+        assert!(settings.contains("mcp_install_preview"));
+        assert!(settings_view.contains("mcp_install_preview()"));
+        assert!(!settings_view.contains("收起预览"));
+        assert!(!settings_view.contains("复制给外部 Agent 使用"));
         assert!(settings_view.contains("settings-mcp-token-eye"));
         assert!(settings_view.contains("settings-mcp-token-generate"));
         assert!(settings_view.contains("settings-mcp-install-prompt"));
@@ -1479,9 +1490,11 @@ mod tests {
         assert!(settings.contains("settings.mcp.tab.basic"));
         assert!(settings.contains("settings.mcp.tab.access"));
         assert!(settings.contains("settings.mcp.tab.sessions"));
+        assert!(!settings.contains("settings.mcp.tab.connect"));
         assert!(settings_view.contains("settings.mcp.section.access"));
         assert!(settings_view.contains("McpTab::Access"));
         assert!(settings_view.contains("McpTab::Sessions"));
+        assert!(!settings_view.contains("McpTab::Connect"));
         assert!(!settings_view.contains("McpTab::Permissions"));
         assert!(!settings_view.contains("McpTab::Limits"));
         assert!(!settings_view.contains("settings-mcp-reset"));
@@ -1511,12 +1524,11 @@ mod tests {
             assert!(zh_locale.contains(key), "missing zh locale key {key}");
             assert!(en_locale.contains(key), "missing en locale key {key}");
         }
-        for label in ["基本", "连接", "访问控制", "会话绑定"] {
+        for label in ["基本", "访问控制", "会话绑定"] {
             assert!(zh_locale.contains(label), "missing zh MCP tab label {label}");
         }
         for label in [
             "Basic",
-            "Connect",
             "Access control",
             "Session binding",
         ] {

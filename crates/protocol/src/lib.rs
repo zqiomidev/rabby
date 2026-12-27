@@ -550,6 +550,25 @@ pub struct McpToolInfo {
     pub input_schema: Option<serde_json::Value>,
 }
 
+/// One authenticated client currently seen by Core's embedded Streamable HTTP
+/// MCP listener (`mcp.httpStatus`). Never contains tokens or request bodies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpHttpConnection {
+    /// Stable opaque id (derived from client address/User-Agent).
+    pub id: String,
+    /// Remote peer address (IP:port as observed by the listener).
+    pub remote_addr: String,
+    /// User-Agent reported by the client, or empty when absent.
+    #[serde(default)]
+    pub user_agent: String,
+    /// Seconds since this client was first seen.
+    pub duration_seconds: u64,
+    /// Seconds since this client's most recent request.
+    pub idle_seconds: u64,
+    /// Number of HTTP requests authenticated from this client.
+    pub requests: u64,
+}
+
 /// Per-server MCP status reported by `mcp.status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerStatus {
@@ -574,6 +593,9 @@ pub struct McpServerStatus {
     /// Whether Core auto-starts this listener from `mcp_server.http.auto_start`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_start: Option<bool>,
+    /// Active authenticated MCP clients (embedded HTTP listener only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<McpHttpConnection>,
 }
 
 /// Result of a successful `mcp.invoke` round trip. Tool-level errors are
@@ -993,6 +1015,11 @@ pub enum Request {
     /// Read-only status of Core's embedded Streamable HTTP MCP listener
     /// (docs/06 §4.4). Returns `Response::McpStatus` with one entry.
     McpHttpStatus,
+    /// Operate Core's embedded Streamable HTTP MCP listener: `action` is
+    /// `start`, `stop` or `restart`. Returns the updated `Response::McpStatus`.
+    McpHttpControl {
+        action: String,
+    },
 
     /// Plugin identity handshake on a `ClientSource::Plugin` connection
     /// (docs/10 §6.2): validates the discovered manifest digest / api_version
@@ -1433,6 +1460,7 @@ mod tests {
                     source_profile: Some("mcp-work".into()),
                     bind: None,
                     auto_start: None,
+                    connections: vec![],
                 },
                 McpServerStatus {
                     id: "docs".into(),
@@ -1445,6 +1473,7 @@ mod tests {
                     source_profile: None,
                     bind: Some("127.0.0.1:8787".into()),
                     auto_start: Some(true),
+                    connections: vec![],
                 },
             ],
         };

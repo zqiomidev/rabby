@@ -319,6 +319,17 @@ impl AsyncClient {
         }
     }
 
+    /// Operate Core's embedded Streamable HTTP MCP listener (start/stop/restart).
+    pub async fn mcp_http_control(&self, action: &str) -> Result<McpServerStatus, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::McpHttpControl { action: action.to_string() }).await? {
+            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+                ClientError::new("unexpected_response", "Core returned an empty mcp.httpControl entry")
+            }),
+            other => Err(unexpected_response("mcpHttpControl", &other)),
+        }
+    }
+
     /// Aggregate Core performance/transport counters (`system.metrics`).
     pub async fn system_metrics(&self) -> Result<CoreMetrics, ClientError> {
         let mut conn = self.connect().await?;

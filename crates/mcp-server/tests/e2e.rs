@@ -2124,7 +2124,7 @@ async fn wait_raw_status(
 
 fn embedded_global_yaml(port: u16, token_uri: &str, extra_http: &str) -> String {
     format!(
-        "schema_version: 1\nid: global\nkind: global\nname: Global\nmcp_server:\n  enabled: true\n  transports: [stdio, streamable-http]\n  http:\n    auto_start: true\n    bind: 127.0.0.1:{port}\n    auth:\n      token_secret: {token_uri}\n{extra_http}"
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nmcp_server:\n  enabled: true\n  transports: [stdio, streamable-http]\n  session_access:\n    allow_temporary: true\n  http:\n    auto_start: true\n    bind: 127.0.0.1:{port}\n    auth:\n      token_secret: {token_uri}\n{extra_http}"
     )
 }
 

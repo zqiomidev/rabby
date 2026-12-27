@@ -917,6 +917,14 @@ fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
             "connected": mcp.connected,
             "bind": mcp.bind,
             "error": mcp.error,
+            "connections": mcp.connections.iter().map(|c| json!({
+                "id": c.id,
+                "remote_addr": c.remote_addr,
+                "user_agent": c.user_agent,
+                "duration_seconds": c.duration_seconds,
+                "idle_seconds": c.idle_seconds,
+                "requests": c.requests,
+            })).collect::<Vec<_>>(),
         }),
         Err(error) => json!({
             "available": false,

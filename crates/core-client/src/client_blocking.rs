@@ -119,6 +119,16 @@ impl BlockingClient {
         }
     }
 
+    /// Operate Core's embedded Streamable HTTP MCP listener (start/stop/restart).
+    pub fn mcp_http_control(&mut self, action: &str) -> Result<McpServerStatus, ClientError> {
+        match self.call(Request::McpHttpControl { action: action.to_string() })? {
+            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+                ClientError::new("unexpected_response", "Core returned an empty mcp.httpControl entry")
+            }),
+            other => Err(unexpected_response("mcpHttpControl", &other)),
+        }
+    }
+
     /// Aggregate Core performance/transport counters (`system.metrics`).
     pub fn system_metrics(&mut self) -> Result<CoreMetrics, ClientError> {
         match self.call(Request::SystemMetrics)? {

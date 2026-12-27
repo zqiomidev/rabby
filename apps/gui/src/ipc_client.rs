@@ -170,6 +170,16 @@ impl IpcClient {
         self.send_request(Request::ProfileRead { id: id.to_string() })
     }
 
+    pub fn mcp_http_status(&self) -> u64 {
+        self.send_request(Request::McpHttpStatus)
+    }
+
+    pub fn mcp_http_control(&self, action: &str) -> u64 {
+        self.send_request(Request::McpHttpControl {
+            action: action.to_string(),
+        })
+    }
+
     pub fn profile_validate(&self, id: &str) -> u64 {
         self.send_request(Request::ProfileValidate { id: id.to_string() })
     }

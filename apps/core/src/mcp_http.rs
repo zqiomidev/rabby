@@ -20,7 +20,7 @@ use dotterm_mcp_server::{
 };
 use dotterm_profile::McpServerSettings;
 use dotterm_profile_store::{ProfileStore, StoreError};
-use dotterm_protocol::{McpServerStatus, McpState};
+use dotterm_protocol::{McpHttpConnection, McpServerStatus, McpState};
 
 /// Identifier used for the embedded listener in `Response::McpStatus`.
 pub const EMBEDDED_MCP_HTTP_ID: &str = "embedded";
@@ -35,6 +35,10 @@ pub struct McpHttpManager {
     socket: Option<String>,
     disabled_by_override: bool,
     reload_lock: tokio::sync::Mutex<()>,
+    /// Manual service control override: `Some(true)` keeps the listener
+    /// running even when `auto_start` is false, `Some(false)` keeps it stopped
+    /// until an explicit start/restart, `None` follows `auto_start`.
+    manual_override: Mutex<Option<bool>>,
     running: Mutex<Option<Running>>,
     status: Mutex<McpServerStatus>,
 }
@@ -60,6 +64,7 @@ fn base_status() -> McpServerStatus {
         source_profile: Some("global".to_string()),
         bind: None,
         auto_start: Some(false),
+        connections: Vec::new(),
     }
 }
 
@@ -73,6 +78,7 @@ impl McpHttpManager {
             socket,
             disabled_by_override,
             reload_lock: tokio::sync::Mutex::new(()),
+            manual_override: Mutex::new(None),
             running: Mutex::new(None),
             status: Mutex::new(base_status()),
         }
@@ -81,6 +87,7 @@ impl McpHttpManager {
     /// Read-only current status (never contains token values).
     pub fn status(&self) -> McpServerStatus {
         let running = self.running.lock().expect("mcp http running lock");
+        let mut connections = Vec::new();
         if let Some(running) = running.as_ref() {
             if running.handle.is_finished() {
                 let mut status = self.status.lock().expect("mcp http status lock");
@@ -96,14 +103,86 @@ impl McpHttpManager {
                             }),
                     );
                 }
+            } else {
+                connections = running
+                    .handle
+                    .connections()
+                    .into_iter()
+                    .map(|c| McpHttpConnection {
+                        id: c.id,
+                        remote_addr: c.remote_addr,
+                        user_agent: c.user_agent,
+                        duration_seconds: c.duration_seconds,
+                        idle_seconds: c.idle_seconds,
+                        requests: c.requests,
+                    })
+                    .collect();
             }
         }
-        self.status.lock().expect("mcp http status lock").clone()
+        let mut status = self.status.lock().expect("mcp http status lock").clone();
+        status.connections = connections;
+        status
+    }
+
+    /// Explicit operator service control (`start`/`stop`/`restart`).
+    pub async fn control(
+        self: &Arc<Self>,
+        store: &ProfileStore,
+        action: &str,
+    ) -> Result<McpServerStatus, (&'static str, String)> {
+        let action = action.trim().to_ascii_lowercase();
+        match action.as_str() {
+            "start" | "restart" => {
+                *self.manual_override.lock().expect("mcp http override lock") = Some(true);
+                let force = action == "restart";
+                self.apply_reload(store, force).await;
+                Ok(self.status())
+            }
+            "stop" => {
+                *self.manual_override.lock().expect("mcp http override lock") = Some(false);
+                let _guard = self.reload_lock.lock().await;
+                self.stop_running().await;
+                let (enabled, auto_start, bind, error) = match load_settings(store) {
+                    Ok(settings) => {
+                        let http_enabled = settings.http_enabled();
+                        (
+                            settings.enabled,
+                            settings.auto_start(),
+                            http_enabled.then(|| settings.bind().to_string()),
+                            None,
+                        )
+                    }
+                    Err((code, message)) => (
+                        true,
+                        false,
+                        None,
+                        Some(format!("{code}: {message}")),
+                    ),
+                };
+                self.set_status(McpStatusUpdate {
+                    enabled,
+                    auto_start: Some(auto_start),
+                    state: McpState::Stopped,
+                    connected: false,
+                    bind,
+                    error,
+                });
+                Ok(self.status())
+            }
+            other => Err((
+                "invalid_action",
+                format!("unsupported MCP HTTP control action '{other}' (expected start, stop or restart)"),
+            )),
+        }
     }
 
     /// Re-evaluate `global.mcp_server` and start/stop/restart the listener.
     /// Serialized so concurrent watcher events cannot race bind/unbind.
     pub async fn reload(self: &Arc<Self>, store: &ProfileStore) {
+        self.apply_reload(store, false).await;
+    }
+
+    async fn apply_reload(self: &Arc<Self>, store: &ProfileStore, force_restart: bool) {
         let _guard = self.reload_lock.lock().await;
         let settings = match load_settings(store) {
             Ok(settings) => settings,
@@ -143,7 +222,12 @@ impl McpHttpManager {
             });
             return;
         }
-        if !auto_start {
+        let manual = *self.manual_override.lock().expect("mcp http override lock");
+        let should_run = match manual {
+            Some(value) => value,
+            None => auto_start,
+        };
+        if !should_run {
             self.stop_running().await;
             self.set_status(McpStatusUpdate {
                 enabled,
@@ -205,9 +289,10 @@ impl McpHttpManager {
         // Unchanged, healthy listener: keep it (permissions are re-read per call).
         let reuse = {
             let running = self.running.lock().expect("mcp http running lock");
-            running.as_ref().map_or(false, |current| {
-                current.config == config && !current.handle.is_finished()
-            })
+            !force_restart
+                && running.as_ref().map_or(false, |current| {
+                    current.config == config && !current.handle.is_finished()
+                })
         };
         if reuse {
             let local_bind = self

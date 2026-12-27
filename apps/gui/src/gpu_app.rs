@@ -137,6 +137,8 @@ pub(super) enum Pending {
     DataPlaneAttach { session_id: String },
     PluginList,
     PluginAction { plugin_id: String, action_id: String },
+    McpHttpStatus,
+    McpHttpControl { action: String },
     /// Builtin logging `toggle-recording` action (executed by Core, fixed
     /// `source=gui`); response data carries `{recording: bool}`.
     LoggingToggle { session_id: String },
@@ -4242,7 +4244,10 @@ impl GuiApp {
                 self.apply_snapshot(&snapshot);
             }
             Response::History(history) => self.apply_history(history),
-            Response::McpStatus { .. } | Response::McpResult(_) => {}
+            Response::McpStatus { servers } => {
+                self.apply_mcp_status_response(servers, pending, cx);
+            }
+            Response::McpResult(_) => {}
             Response::DataPlane(_) => {}
             Response::PluginList { plugins } => {
                 self.apply_plugin_list(plugins);
@@ -4278,6 +4283,17 @@ impl GuiApp {
     ) {
         match pending {
             Pending::Ignore | Pending::SettingsValidate => {}
+            Pending::McpHttpStatus => {}
+            Pending::McpHttpControl { action } => {
+                self.settings_ui.mcp_control_in_flight = false;
+                self.notice_error(
+                    t_args(
+                        "notices.mcp_control_failed_code",
+                        &[("action", action), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+            }
             // Plugin list is optional (older Core without plugin capability) and
             // must never surface an error notice in the terminal UI.
             Pending::PluginList => {}

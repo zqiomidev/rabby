@@ -30,6 +30,8 @@ use dotterm_profile::{
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use crate::connections::ConnectionTracker;
+
 /// Resolved HTTP access policy (IP/CIDR, Host/Origin, trusted proxies).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessPolicy {
@@ -467,6 +469,33 @@ pub fn error_response(status: StatusCode, code: &str, message: &str) -> Response
         .expect("static error response is valid");
     response.headers_mut().remove(header::SET_COOKIE);
     response
+}
+
+/// Attach authenticated-client tracking middleware to a router. Intended to be
+/// layered inside bearer authentication so only authenticated requests are
+/// recorded (never unauthenticated probes or rejected peers).
+pub fn with_connection_tracker(router: Router, tracker: Arc<ConnectionTracker>) -> Router {
+    router.layer(middleware::from_fn_with_state(tracker, connection_tracker_middleware))
+}
+
+async fn connection_tracker_middleware(
+    State(tracker): State<Arc<ConnectionTracker>>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    if let Some(peer) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0)
+    {
+        let user_agent = request
+            .headers()
+            .get(header::USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        tracker.record(&peer.ip().to_string(), &peer.to_string(), user_agent);
+    }
+    next.run(request).await
 }
 
 /// Serve `router` on `listener` until `shutdown` is cancelled, exposing real

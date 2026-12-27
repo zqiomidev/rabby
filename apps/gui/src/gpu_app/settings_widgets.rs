@@ -1587,34 +1587,6 @@ pub(super) fn info_card(
         .into_any_element()
 }
 
-pub(super) fn render_save_status(
-    p: &Palette,
-    status: super::settings::SaveStatus,
-    error: Option<&str>,
-) -> Option<AnyElement> {
-    use super::settings::SaveStatus;
-    let (text, color) = match status {
-        SaveStatus::Idle => return None,
-        SaveStatus::Dirty => (t("settings.status.unsaved"), p.text_muted),
-        SaveStatus::Saving => (t("settings.status.saving"), p.text_secondary),
-        SaveStatus::Saved => (t("settings.status.saved"), p.success),
-        SaveStatus::Error => (
-            error
-                .map(str::to_string)
-                .unwrap_or_else(|| t("settings.status.error")),
-            p.danger,
-        ),
-    };
-    Some(
-        div()
-            .text_size(p.text(13.0))
-            .line_height(p.text(18.0))
-            .text_color(color)
-            .child(SharedString::from(text))
-            .into_any_element(),
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Overlays / floating panels
 // ---------------------------------------------------------------------------

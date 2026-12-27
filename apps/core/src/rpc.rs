@@ -215,7 +215,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
         Request::McpInvoke { .. } => PluginDecision::Denied("mcp.invoke"),
         Request::McpStatus => PluginDecision::Denied("mcp.status"),
-        Request::McpHttpStatus => PluginDecision::Denied("mcp.httpStatus"),
+        Request::McpHttpStatus | Request::McpHttpControl { .. } => PluginDecision::Denied("mcp.httpStatus"),
         Request::PluginList => PluginDecision::Denied("plugin.list"),
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
         Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
@@ -257,6 +257,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::McpInvoke { .. } => "mcp.invoke",
         Request::McpStatus => "mcp.status",
         Request::McpHttpStatus => "mcp.httpStatus",
+        Request::McpHttpControl { .. } => "mcp.httpControl",
         Request::PluginHello { .. } => "plugin.hello",
         Request::PluginList => "plugin.list",
         Request::PluginStatus { .. } => "plugin.status",
@@ -1299,6 +1300,12 @@ impl CoreState {
             ),
             Request::McpHttpStatus => Response::McpStatus {
                 servers: vec![self.mcp_http.status()],
+            },
+            Request::McpHttpControl { action } => match self.mcp_http.control(&self.store, &action).await {
+                Ok(status) => Response::McpStatus {
+                    servers: vec![status],
+                },
+                Err((code, message)) => error(code, message),
             },
         }
     }

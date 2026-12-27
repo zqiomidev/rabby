@@ -13,8 +13,8 @@ use gpui_kit::TestSupportExt as _;
 
 use super::icons::icon;
 use super::config_panels::{
-    panel_binding_list, panel_binding_setting_row, panel_group_dot, PanelBindingChild,
-    PanelBindingGroup,
+    panel_binding_list, panel_binding_setting_row, panel_card, panel_group_dot,
+    PanelBindingChild, PanelBindingGroup,
 };
 use super::settings::{
     cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
@@ -26,7 +26,7 @@ use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::keymap::parse_key_combo;
 use crate::settings_config::{
-    format_float, hotkey_action_label, CursorShapePref, McpIssue, RightClickMode, ThemeModePref,
+    format_float, hotkey_action_label, masked_mcp_token, CursorShapePref, McpIssue, RightClickMode, ThemeModePref,
     UiDensity, HOTKEY_ACTIONS,
 };
 use crate::terminal_layout::cursor_rect;
@@ -1122,129 +1122,292 @@ impl GuiApp {
         let mut rows: Vec<AnyElement> = Vec::new();
         match active_tab {
             McpTab::Basic => {
-                let enabled = form.enabled;
-                rows.push(mcp_form_row(
-                    p,
-                    t("settings.mcp.enabled"),
-                    None,
-                    toggle_switch(
-                        "settings-mcp-enabled",
+                // ---- 服务状态 ----
+                let mcp_status = self.settings_ui.mcp_status.clone();
+                let state = mcp_status
+                    .as_ref()
+                    .map(|s| s.state)
+                    .unwrap_or(dotterm_protocol::McpState::Stopped);
+                let connected = state == dotterm_protocol::McpState::Connected;
+                let failed = state == dotterm_protocol::McpState::Failed;
+                let disabled = state == dotterm_protocol::McpState::Disabled;
+                let (badge_label, badge_color) = match state {
+                    dotterm_protocol::McpState::Connected => {
+                        (t("settings.mcp.state.running"), p.success)
+                    }
+                    dotterm_protocol::McpState::Starting => {
+                        (t("settings.mcp.state.starting"), p.warning)
+                    }
+                    dotterm_protocol::McpState::Failed => {
+                        (t("settings.mcp.state.failed"), p.danger)
+                    }
+                    dotterm_protocol::McpState::Disabled => {
+                        (t("settings.mcp.state.disabled"), p.text_muted)
+                    }
+                    _ => (t("settings.mcp.state.stopped"), p.text_secondary),
+                };
+                let status_badge = div()
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(6.0 / 13.0))
+                    .h(gpui::rems(24.0 / 13.0))
+                    .px(gpui::rems(9.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_MD / 13.0))
+                    .border_1()
+                    .border_color(p.border_default)
+                    .bg(p.bg_active)
+                    .child(
+                        div()
+                            .w(gpui::rems(7.0 / 13.0))
+                            .h(gpui::rems(7.0 / 13.0))
+                            .rounded_full()
+                            .bg(badge_color),
+                    )
+                    .child(
+                        div()
+                            .text_size(p.text(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(badge_color)
+                            .child(SharedString::from(badge_label)),
+                    )
+                    .into_any_element();
+                let bind_display = mcp_status
+                    .as_ref()
+                    .and_then(|s| s.bind.clone())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        if form.bind.trim().is_empty() {
+                            "127.0.0.1:8787".to_string()
+                        } else {
+                            form.bind.clone()
+                        }
+                    });
+                let endpoint = format!("http://{bind_display}/mcp");
+                let busy = self.settings_ui.mcp_control_in_flight;
+                let mut action_row = div().flex().items_center().gap(gpui::rems(6.0 / 13.0));
+                if connected {
+                    action_row = action_row
+                        .child(button(
+                            p,
+                            "settings-mcp-service-restart",
+                            t("settings.mcp.control.restart"),
+                            ButtonOptions {
+                                variant: ButtonVariant::Secondary,
+                                icon: Some("refresh"),
+                                enabled: !busy,
+                                ..Default::default()
+                            },
+                            cx,
+                            |this, _window, cx| this.control_mcp_service("restart", cx),
+                        ))
+                        .child(button(
+                            p,
+                            "settings-mcp-service-stop",
+                            t("settings.mcp.control.stop"),
+                            ButtonOptions {
+                                variant: ButtonVariant::Danger,
+                                icon: Some("pause"),
+                                enabled: !busy,
+                                ..Default::default()
+                            },
+                            cx,
+                            |this, _window, cx| this.control_mcp_service("stop", cx),
+                        ));
+                } else {
+                    action_row = action_row.child(button(
                         p,
-                        enabled,
-                        cx,
-                        move |this, cx| {
-                            this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx)
+                        "settings-mcp-service-start",
+                        t("settings.mcp.control.start"),
+                        ButtonOptions {
+                            variant: ButtonVariant::Primary,
+                            icon: Some("play"),
+                            enabled: !busy && !disabled,
+                            ..Default::default()
                         },
-                    ),
-                    mcp_errors_for(&inline_errors, "enabled"),
-                ));
-
-                let stdio = form.stdio;
-                rows.push(mcp_form_row(
-                    p,
-                    t("settings.mcp.transport.stdio"),
-                    None,
-                    toggle_switch(
-                        "settings-mcp-stdio",
-                        p,
-                        stdio,
                         cx,
-                        move |this, cx| {
-                            this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx)
-                        },
+                        |this, _window, cx| this.control_mcp_service("start", cx),
+                    ));
+                }
+                let status_stack = div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(gpui::rems(8.0 / 13.0))
+                    .child(status_badge)
+                    .child(action_row);
+                let conn_count = mcp_status
+                    .as_ref()
+                    .map(|s| s.connections.len())
+                    .unwrap_or(0);
+                let connections_button = button(
+                    p,
+                    "settings-mcp-connections",
+                    t_args(
+                        "settings.mcp.connections.button",
+                        &[("count", conn_count.to_string())],
                     ),
-                    Vec::new(),
-                ));
-
-                let http = form.streamable_http;
-                rows.push(mcp_form_row(
-                    p,
-                    t("settings.mcp.transport.http"),
-                    None,
-                    toggle_switch(
-                        "settings-mcp-http",
-                        p,
-                        http,
-                        cx,
-                        move |this, cx| {
-                            this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx)
-                        },
-                    ),
-                    mcp_errors_for(&inline_errors, "transports"),
-                ));
-
-                let auto_start = form.auto_start;
-                rows.push(mcp_form_row(
-                    p,
-                    t("settings.mcp.auto_start"),
-                    None,
-                    toggle_switch(
-                        "settings-mcp-auto-start",
-                        p,
-                        auto_start,
-                        cx,
-                        move |this, cx| {
-                            this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx)
-                        },
-                    ),
-                    mcp_errors_for(&inline_errors, "auto_start"),
-                ));
-            }
-            McpTab::Connect => {
-                // ---- 监听与认证 -------------------------------------------------
-                let bind_errors = mcp_errors_for(&inline_errors, "bind");
-                let bind_invalid = mcp_has_error(&bind_errors);
-                let bind_control = input_box(
-                    p,
-                    self.settings_input(SettingsField::McpBind),
-                    MCP_CONTROL_WIDTH,
-                    bind_invalid,
-                );
-                rows.push(mcp_form_row(
-                    p,
-                    t("settings.mcp.bind"),
-                    None,
-                    bind_control,
-                    bind_errors,
-                ));
-
-                let allow_non_loopback = form.allow_non_loopback;
-                rows.push(mcp_form_row(
-                    p,
-                    t("settings.mcp.allow_non_loopback"),
-                    None,
-                    toggle_switch(
-                        "settings-mcp-allow-non-loopback",
-                        p,
-                        allow_non_loopback,
-                        cx,
-                        move |this, cx| {
-                            this.set_mcp_form_bool(
-                                move |f| f.allow_non_loopback = !allow_non_loopback,
-                                cx,
-                            )
-                        },
-                    ),
-                    mcp_errors_for(&inline_errors, "allow_non_loopback"),
-                ));
-
-                let token_errors = mcp_errors_for(&inline_errors, "token_secret");
-                let token_invalid = mcp_has_error(&token_errors);
-                let token_generate = icon_button(
-                    p,
-                    "settings-mcp-token-generate",
-                    "refresh",
-                    IconButtonOptions {
-                        width: 28.0,
-                        height: 28.0,
-                        icon_size: 14.0,
-                        tooltip: Some(t("settings.mcp.token.generate")),
-                        aria_label: Some(t("settings.mcp.token.generate")),
+                    ButtonOptions {
+                        variant: ButtonVariant::Secondary,
+                        icon: Some("list"),
                         ..Default::default()
                     },
                     cx,
-                    |this, window, cx| this.generate_mcp_token(window, cx),
+                    |this, _window, cx| {
+                        this.settings_ui.mcp_connections_open = true;
+                        this.request_mcp_status();
+                        cx.notify();
+                    },
                 );
+                let mut service_inner = div()
+                    .flex()
+                    .flex_col()
+                    .gap(gpui::rems(8.0 / 13.0))
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(gpui::rems(12.0 / 13.0))
+                            .w_full()
+                            .child(
+                                div()
+                                    .min_w(gpui::rems(0.0 / 13.0))
+                                    .font_family(mono_font())
+                                    .text_size(p.text(13.0))
+                                    .text_color(p.text_secondary)
+                                    .child(SharedString::from(endpoint)),
+                            )
+                            .child(status_stack),
+                    );
+                if failed || state == dotterm_protocol::McpState::Stopped && mcp_status.as_ref().and_then(|s| s.error.as_ref()).is_some() {
+                    let raw = mcp_status
+                        .as_ref()
+                        .and_then(|s| s.error.clone())
+                        .unwrap_or_default();
+                    if !raw.is_empty() {
+                        service_inner = service_inner.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(gpui::rems(8.0 / 13.0))
+                                .w_full()
+                                .text_size(p.text(13.0))
+                                .text_color(p.danger)
+                                .child(icon("alert", 15.0, p.danger))
+                                .child(SharedString::from(mcp_service_error_text(&raw))),
+                        );
+                    }
+                }
+                let service_card = panel_card(p)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(gpui::rems(10.0 / 13.0))
+                            .w_full()
+                            .h(gpui::rems(44.0 / 13.0))
+                            .px(gpui::rems(14.0 / 13.0))
+                            .border_b_1()
+                            .border_color(p.border_subtle)
+                            .bg(p.bg_canvas)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text_primary)
+                                    .child(SharedString::from(t("settings.mcp.section.service"))),
+                            )
+                            .child(connections_button),
+                    )
+                    .child(
+                        div()
+                            .px(gpui::rems(14.0 / 13.0))
+                            .py(gpui::rems(12.0 / 13.0))
+                            .w_full()
+                            .child(service_inner),
+                    );
+                rows.push(service_card.into_any_element());
+
+                // ---- 服务选项 ----
+                let enabled = form.enabled;
+                let stdio = form.stdio;
+                let http = form.streamable_http;
+                let auto_start = form.auto_start;
+                let option_rows = vec![
+                    mcp_form_row(
+                        p,
+                        t("settings.mcp.enabled"),
+                        Some(t("settings.mcp.enabled_desc")),
+                        toggle_switch(
+                            "settings-mcp-enabled",
+                            p,
+                            enabled,
+                            cx,
+                            move |this, cx| {
+                                this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx)
+                            },
+                        ),
+                        mcp_errors_for(&inline_errors, "enabled"),
+                    ),
+                    mcp_form_row(
+                        p,
+                        t("settings.mcp.transport.stdio"),
+                        Some(t("settings.mcp.transport.stdio_desc")),
+                        toggle_switch(
+                            "settings-mcp-stdio",
+                            p,
+                            stdio,
+                            cx,
+                            move |this, cx| {
+                                this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx)
+                            },
+                        ),
+                        Vec::new(),
+                    ),
+                    mcp_form_row(
+                        p,
+                        t("settings.mcp.transport.http"),
+                        Some(t("settings.mcp.transport.http_desc")),
+                        toggle_switch(
+                            "settings-mcp-http",
+                            p,
+                            http,
+                            cx,
+                            move |this, cx| {
+                                this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx)
+                            },
+                        ),
+                        mcp_errors_for(&inline_errors, "transports"),
+                    ),
+                    mcp_form_row(
+                        p,
+                        t("settings.mcp.auto_start"),
+                        Some(t("settings.mcp.auto_start_desc")),
+                        toggle_switch(
+                            "settings-mcp-auto-start",
+                            p,
+                            auto_start,
+                            cx,
+                            move |this, cx| {
+                                this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx)
+                            },
+                        ),
+                        mcp_errors_for(&inline_errors, "auto_start"),
+                    ),
+                ];
+                rows.push(mcp_section_card(
+                    p,
+                    Some(t("settings.mcp.section.options")),
+                    option_rows,
+                ));
+
+                // ---- 监听与认证 ----
+                let bind_errors = mcp_errors_for(&inline_errors, "bind");
+                let bind_invalid = mcp_has_error(&bind_errors);
+                let allow_non_loopback = form.allow_non_loopback;
+                let token_errors = mcp_errors_for(&inline_errors, "token_secret");
+                let token_invalid = mcp_has_error(&token_errors);
                 let token_eye = icon_button(
                     p,
                     "settings-mcp-token-eye",
@@ -1260,43 +1423,25 @@ impl GuiApp {
                     cx,
                     |this, _window, cx| this.toggle_mcp_token_reveal(cx),
                 );
-                let token_slot = div()
-                    .flex()
-                    .items_center()
-                    .gap(gpui::rems(2.0 / 13.0))
-                    .flex_shrink_0()
-                    .child(token_generate)
-                    .child(token_eye);
-                let token_control: AnyElement = if token_revealed {
+                let token_field_width = MCP_CONTROL_WIDTH - 112.0;
+                let token_field: AnyElement = if token_revealed {
                     input_box_styled(
                         p,
                         self.settings_input(SettingsField::McpTokenSecret),
                         InputBoxStyle {
-                            width: Some(MCP_CONTROL_WIDTH),
+                            width: Some(token_field_width),
                             invalid: token_invalid,
-                            end_slot: Some(token_slot.into_any_element()),
+                            end_slot: Some(token_eye.into_any_element()),
                             ..Default::default()
                         },
                     )
                 } else {
-                    let dots = form
-                        .token_secret
-                        .trim()
-                        .chars()
-                        .take(24)
-                        .map(|_| '•')
-                        .collect::<String>();
-                    let masked = if dots.is_empty() {
-                        "••••••••••••••••".to_string()
-                    } else {
-                        dots
-                    };
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
                         .gap(gpui::rems(6.0 / 13.0))
-                        .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
+                        .w(gpui::rems(token_field_width / 13.0))
                         .h(gpui::rems(CONTROL_HEIGHT / 13.0))
                         .pl(gpui::rems(10.0 / 13.0))
                         .pr(gpui::rems(4.0 / 13.0))
@@ -1318,62 +1463,186 @@ impl GuiApp {
                                 .text_color(p.text_primary)
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(SharedString::from(masked)),
+                                .child(SharedString::from(masked_mcp_token(&form.token_secret))),
                         )
-                        .child(token_slot)
+                        .child(token_eye)
                         .into_any_element()
                 };
-                rows.push(mcp_form_row(
+                let token_generate = secondary_button(
                     p,
-                    t("settings.mcp.token_secret"),
-                    None,
-                    token_control,
-                    token_errors,
+                    "settings-mcp-token-generate",
+                    t("settings.mcp.token.generate"),
+                    Some("refresh"),
+                    cx,
+                    |this, window, cx| this.generate_mcp_token(window, cx),
+                );
+                let token_control = div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(gpui::rems(6.0 / 13.0))
+                    .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
+                    .child(token_field)
+                    .child(token_generate)
+                    .into_any_element();
+                let listen_rows = vec![
+                    FormRow::new(t("settings.mcp.bind_ip"))
+                        .description(t("settings.mcp.bind_ip_desc"))
+                        .width(MCP_CONTROL_WIDTH)
+                        .min_height(MCP_ROW_HEIGHT)
+                        .align_start()
+                        .control(input_box(
+                            p,
+                            self.settings_input(SettingsField::McpBind),
+                            MCP_CONTROL_WIDTH,
+                            bind_invalid,
+                        ))
+                        .errors(bind_errors)
+                        .render(p),
+                    FormRow::new(t("settings.mcp.bind_port"))
+                        .width(MCP_CONTROL_WIDTH)
+                        .min_height(MCP_ROW_HEIGHT)
+                        .align_start()
+                        .control(input_box(
+                            p,
+                            self.settings_input(SettingsField::McpBindPort),
+                            MCP_CONTROL_WIDTH,
+                            false,
+                        ))
+                        .render(p),
+                    mcp_form_row(
+                        p,
+                        t("settings.mcp.allow_non_loopback"),
+                        Some(t("settings.mcp.allow_non_loopback_desc")),
+                        toggle_switch(
+                            "settings-mcp-allow-non-loopback",
+                            p,
+                            allow_non_loopback,
+                            cx,
+                            move |this, cx| {
+                                this.set_mcp_form_bool(
+                                    move |f| f.allow_non_loopback = !allow_non_loopback,
+                                    cx,
+                                )
+                            },
+                        ),
+                        mcp_errors_for(&inline_errors, "allow_non_loopback"),
+                    ),
+                    FormRow::new(t("settings.mcp.token_secret"))
+                        .description(t("settings.mcp.token.desc"))
+                        .width(MCP_CONTROL_WIDTH)
+                        .min_height(MCP_ROW_HEIGHT)
+                        .align_start()
+                        .control(token_control)
+                        .errors(token_errors)
+                        .render(p),
+                ];
+                rows.push(mcp_section_card(
+                    p,
+                    Some(t("settings.mcp.section.listen_auth")),
+                    listen_rows,
                 ));
 
-                rows.push(mcp_form_row(
+                // ---- 客户端接入（常驻 JSON 配置） ----
+                let preview = self.mcp_install_preview();
+                let mut preview_lines = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .font_family(mono_font())
+                    .text_size(p.text(12.5))
+                    .line_height(p.text(18.0))
+                    .text_color(p.text_secondary)
+                    .overflow_hidden();
+                for line in preview.lines() {
+                    preview_lines = preview_lines.child(
+                        div()
+                            .whitespace_nowrap()
+                            .child(SharedString::from(line.to_string())),
+                    );
+                }
+                let preview_box = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .p(gpui::rems(12.0 / 13.0))
+                    .rounded(gpui::rems(RADIUS_MD / 13.0))
+                    .bg(p.bg_canvas)
+                    .border_1()
+                    .border_color(p.border_subtle)
+                    .child(preview_lines);
+                let copy_button = secondary_button(
                     p,
-                    t("settings.mcp.install_prompt_title"),
-                    None,
-                    secondary_button(
-                        p,
-                        "settings-mcp-install-prompt",
-                        t("settings.mcp.install_prompt_button"),
-                        Some("copy"),
-                        cx,
-                        |this, _window, cx| this.copy_mcp_install_prompt(cx),
-                    ),
-                    Vec::new(),
-                ));
+                    "settings-mcp-install-prompt",
+                    t("settings.mcp.install_prompt_button"),
+                    Some("copy"),
+                    cx,
+                    |this, _window, cx| this.copy_mcp_install_prompt(cx),
+                );
+                let client_card = panel_card(p)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .h(gpui::rems(44.0 / 13.0))
+                            .px(gpui::rems(14.0 / 13.0))
+                            .border_b_1()
+                            .border_color(p.border_subtle)
+                            .bg(p.bg_canvas)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text_primary)
+                                    .child(SharedString::from(t("settings.mcp.section.client_access"))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(gpui::rems(10.0 / 13.0))
+                            .w_full()
+                            .px(gpui::rems(14.0 / 13.0))
+                            .py(gpui::rems(12.0 / 13.0))
+                            .child(preview_box)
+                            .child(div().flex().justify_end().child(copy_button)),
+                    );
+                rows.push(client_card.into_any_element());
             }
             McpTab::Access => {
                 // 访问控制：网络访问限制 + 工具权限 + 限额
                 rows.push(mcp_section_row(p, t("settings.mcp.section.access")));
-                for (field, settings_field, title_key) in [
+                for (field, settings_field, title_key, desc_key) in [
                     (
                         "access.allow",
                         SettingsField::McpAccessAllow,
                         "settings.mcp.access.allow",
+                        "settings.mcp.access.allow_desc",
                     ),
                     (
                         "access.deny",
                         SettingsField::McpAccessDeny,
                         "settings.mcp.access.deny",
+                        "settings.mcp.access.deny_desc",
                     ),
                     (
                         "access.allowed_hosts",
                         SettingsField::McpAllowedHosts,
                         "settings.mcp.access.allowed_hosts",
+                        "settings.mcp.access.allowed_hosts_desc",
                     ),
                     (
                         "access.allowed_origins",
                         SettingsField::McpAllowedOrigins,
                         "settings.mcp.access.allowed_origins",
+                        "settings.mcp.access.allowed_origins_desc",
                     ),
                     (
                         "access.trusted_proxies",
                         SettingsField::McpTrustedProxies,
                         "settings.mcp.access.trusted_proxies",
+                        "settings.mcp.access.trusted_proxies_desc",
                     ),
                 ] {
                     let errors = mcp_errors_for(&inline_errors, field);
@@ -1381,7 +1650,7 @@ impl GuiApp {
                     rows.push(mcp_form_row(
                         p,
                         t(title_key),
-                        None,
+                        Some(t(desc_key)),
                         input_box(
                             p,
                             self.settings_input(settings_field),
@@ -1405,30 +1674,40 @@ impl GuiApp {
                         cx,
                         move |this, cx| this.set_mcp_tool_group(idx, cx),
                     );
-                    rows.push(mcp_form_row(p, t(group.label_key), None, toggle, Vec::new()));
+                    rows.push(mcp_form_row(
+                        p,
+                        t(group.label_key),
+                        Some(t(group.desc_key)),
+                        toggle,
+                        Vec::new(),
+                    ));
                 }
 
                 rows.push(mcp_section_row(p, t("settings.mcp.section.limits")));
-                for (field, settings_field, title_key) in [
+                for (field, settings_field, title_key, desc_key) in [
                     (
                         "limits.max_body_bytes",
                         SettingsField::McpMaxBodyBytes,
                         "settings.mcp.limits.max_body_bytes",
+                        "settings.mcp.limits.max_body_bytes_desc",
                     ),
                     (
                         "limits.max_concurrent_requests",
                         SettingsField::McpMaxConcurrent,
                         "settings.mcp.limits.max_concurrent",
+                        "settings.mcp.limits.max_concurrent_desc",
                     ),
                     (
                         "limits.request_timeout_ms",
                         SettingsField::McpRequestTimeout,
                         "settings.mcp.limits.request_timeout",
+                        "settings.mcp.limits.request_timeout_desc",
                     ),
                     (
                         "limits.rate_limit_per_minute",
                         SettingsField::McpRateLimit,
                         "settings.mcp.limits.rate_limit",
+                        "settings.mcp.limits.rate_limit_desc",
                     ),
                 ] {
                     let errors = mcp_errors_for(&inline_errors, field);
@@ -1445,7 +1724,13 @@ impl GuiApp {
                         .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
                         .child(input)
                         .into_any_element();
-                    rows.push(mcp_form_row(p, t(title_key), None, control, errors));
+                    rows.push(mcp_form_row(
+                        p,
+                        t(title_key),
+                        Some(t(desc_key)),
+                        control,
+                        errors,
+                    ));
                 }
             }
             McpTab::Sessions => {
@@ -1556,11 +1841,6 @@ impl GuiApp {
             }
         }
 
-        let status = render_save_status(
-            p,
-            self.settings_ui.save_status,
-            self.settings_ui.save_error.as_deref(),
-        );
         let save_button = primary_button(
             p,
             "settings-mcp-save",
@@ -1645,7 +1925,6 @@ impl GuiApp {
                     .h(gpui::rems(52.0 / 13.0))
                     .border_t_1()
                     .border_color(p.border_subtle)
-                    .children(status)
                     .child(save_button),
             )
             .into_any_element()
@@ -2081,6 +2360,225 @@ impl GuiApp {
     // Anchored dropdown overlay (language / right click)
     // ------------------------------------------------------------------
 
+    /// Modal popup listing authenticated MCP clients from Core's embedded
+    /// Streamable HTTP listener (never contains tokens or request bodies).
+    pub(super) fn render_mcp_connections_overlay(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.settings_ui.open || !self.settings_ui.mcp_connections_open {
+            return None;
+        }
+        let p = self.palette();
+        let (vw, vh) = self.viewport;
+        let scale = self.ui_scale_factor();
+        let status = self.settings_ui.mcp_status.clone();
+        let connections = status
+            .as_ref()
+            .map(|s| s.connections.clone())
+            .unwrap_or_default();
+        let width = (760.0 * scale).min((vw - 32.0 * scale).max(420.0 * scale));
+        let max_h = (vh - 96.0 * scale).max(300.0 * scale);
+        let left = ((vw - width) / 2.0).max(8.0);
+        let top = ((vh - max_h) / 2.0).max(12.0);
+
+        let refresh = icon_button(
+            &p,
+            "settings-mcp-connections-refresh",
+            "refresh",
+            IconButtonOptions {
+                width: 30.0,
+                height: 30.0,
+                icon_size: 14.0,
+                tooltip: Some(t("settings.mcp.connections.refresh")),
+                aria_label: Some(t("settings.mcp.connections.refresh")),
+                ..Default::default()
+            },
+            cx,
+            |this, _window, cx| {
+                this.request_mcp_status();
+                cx.notify();
+            },
+        );
+        let close = icon_button(
+            &p,
+            "settings-mcp-connections-close",
+            "close",
+            IconButtonOptions {
+                width: 30.0,
+                height: 30.0,
+                icon_size: 14.0,
+                tooltip: Some(t("connection.cancel")),
+                aria_label: Some(t("connection.cancel")),
+                ..Default::default()
+            },
+            cx,
+            |this, _window, cx| {
+                this.settings_ui.mcp_connections_open = false;
+                cx.notify();
+            },
+        );
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(gpui::rems(10.0 / 13.0))
+            .w_full()
+            .h(gpui::rems(50.0 / 13.0))
+            .px(gpui::rems(18.0 / 13.0))
+            .border_b_1()
+            .border_color(p.border_subtle)
+            .child(
+                div()
+                    .text_size(p.text(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(t("settings.mcp.connections.title"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(4.0 / 13.0))
+                    .child(refresh)
+                    .child(close),
+            );
+
+        let col_header = div()
+            .flex()
+            .items_center()
+            .gap(gpui::rems(10.0 / 13.0))
+            .w_full()
+            .h(gpui::rems(34.0 / 13.0))
+            .px(gpui::rems(18.0 / 13.0))
+            .bg(p.bg_canvas)
+            .border_b_1()
+            .border_color(p.border_subtle)
+            .text_size(p.text(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.text_muted)
+            .child(div().flex_1().child(SharedString::from(t("settings.mcp.connections.client"))))
+            .child(div().w(gpui::rems(150.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.remote"))))
+            .child(div().w(gpui::rems(84.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.duration"))))
+            .child(div().w(gpui::rems(84.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.last_activity"))))
+            .child(div().w(gpui::rems(56.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.requests"))));
+
+        let mut body = div()
+            .id("mcp-connections-list")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h(gpui::rems(0.0 / 13.0))
+            .overflow_y_scroll();
+        if connections.is_empty() {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .min_h(gpui::rems(110.0 / 13.0))
+                    .text_size(p.text(13.0))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.mcp.connections.empty"))),
+            );
+        } else {
+            for conn in connections {
+                let client = if conn.user_agent.trim().is_empty() {
+                    t("settings.mcp.connections.unknown_client")
+                } else {
+                    conn.user_agent.clone()
+                };
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(gpui::rems(10.0 / 13.0))
+                        .w_full()
+                        .min_h(gpui::rems(44.0 / 13.0))
+                        .px(gpui::rems(18.0 / 13.0))
+                        .border_b_1()
+                        .border_color(p.border_subtle)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(gpui::rems(0.0 / 13.0))
+                                .truncate()
+                                .text_size(p.text(13.0))
+                                .text_color(p.text_primary)
+                                .child(SharedString::from(client)),
+                        )
+                        .child(
+                            div()
+                                .w(gpui::rems(150.0 / 13.0))
+                                .flex_shrink_0()
+                                .truncate()
+                                .font_family(mono_font())
+                                .text_size(p.text(12.5))
+                                .text_color(p.text_secondary)
+                                .child(SharedString::from(conn.remote_addr)),
+                        )
+                        .child(
+                            div()
+                                .w(gpui::rems(84.0 / 13.0))
+                                .flex_shrink_0()
+                                .font_family(mono_font())
+                                .text_size(p.text(12.5))
+                                .text_color(p.text_secondary)
+                                .child(SharedString::from(format_mcp_duration(
+                                    conn.duration_seconds,
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .w(gpui::rems(84.0 / 13.0))
+                                .flex_shrink_0()
+                                .text_size(p.text(12.5))
+                                .text_color(p.text_secondary)
+                                .child(SharedString::from(format_mcp_idle(conn.idle_seconds))),
+                        )
+                        .child(
+                            div()
+                                .w(gpui::rems(56.0 / 13.0))
+                                .flex_shrink_0()
+                                .font_family(mono_font())
+                                .text_size(p.text(12.5))
+                                .text_color(p.text_secondary)
+                                .child(SharedString::from(conn.requests.to_string())),
+                        ),
+                );
+            }
+        }
+
+        let card = elevated_panel(&p)
+            .id("mcp-connections-dialog")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .max_h(px(max_h))
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(header)
+            .child(col_header)
+            .child(body);
+        Some(
+            overlay_backdrop(vw, vh, true)
+                .id("mcp-connections-backdrop")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
+                        this.settings_ui.mcp_connections_open = false;
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn render_settings_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.settings_ui.open {
             return None;
@@ -2283,6 +2781,101 @@ fn mcp_section_row(p: &Palette, title: String) -> AnyElement {
         .text_color(p.text_secondary)
         .child(SharedString::from(title))
         .into_any_element()
+}
+
+/// Card wrapper for a titled MCP section with FormRow children.
+fn mcp_section_card(p: &Palette, title: Option<String>, rows: Vec<AnyElement>) -> AnyElement {
+    let mut card = panel_card(p);
+    if let Some(title) = title {
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .h(gpui::rems(44.0 / 13.0))
+                .px(gpui::rems(14.0 / 13.0))
+                .border_b_1()
+                .border_color(p.border_subtle)
+                .bg(p.bg_canvas)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(title)),
+                ),
+        );
+    }
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .px(gpui::rems(14.0 / 13.0))
+        .py(gpui::rems(4.0 / 13.0));
+    for (idx, row) in rows.into_iter().enumerate() {
+        let mut wrap = div().w_full();
+        if idx > 0 {
+            wrap = wrap
+                .border_t_1()
+                .border_color(p.border_subtle);
+        }
+        body = body.child(wrap.child(row));
+    }
+    card.child(body).into_any_element()
+}
+
+/// Translate raw Core MCP listener errors into concise, actionable UI text.
+pub(super) fn mcp_service_error_text(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if raw.contains("mcp_transport_disabled") {
+        return t("settings.mcp.error.transport_disabled");
+    }
+    if raw.contains("mcp_server_disabled") {
+        return t("settings.mcp.error.server_disabled");
+    }
+    if raw.contains("http_bind_failed") && (lower.contains("in use") || lower.contains("10048")) {
+        return t("settings.mcp.error.port_in_use");
+    }
+    if raw.contains("mcp_http_token_unavailable") {
+        return t("settings.mcp.error.token_unavailable");
+    }
+    if raw.contains("mcp_http_non_loopback_not_allowed") {
+        return t("settings.mcp.error.non_loopback");
+    }
+    raw.strip_prefix("http_bind_failed: ")
+        .unwrap_or(raw)
+        .to_string()
+}
+
+fn format_mcp_duration(seconds: u64) -> String {
+    let h = seconds / 3600;
+    let m = (seconds % 3600) / 60;
+    let s = seconds % 60;
+    if h > 0 {
+        format!("{h:02}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn format_mcp_idle(seconds: u64) -> String {
+    if seconds < 5 {
+        t("settings.mcp.connections.just_now")
+    } else if seconds < 60 {
+        t_args(
+            "settings.mcp.connections.seconds_ago",
+            &[("n", seconds.to_string())],
+        )
+    } else if seconds < 3600 {
+        t_args(
+            "settings.mcp.connections.minutes_ago",
+            &[("n", (seconds / 60).to_string())],
+        )
+    } else {
+        t_args(
+            "settings.mcp.connections.hours_ago",
+            &[("n", (seconds / 3600).to_string())],
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------

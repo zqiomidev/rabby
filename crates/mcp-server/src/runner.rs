@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::auth;
 use crate::config::fetch_global_settings;
+use crate::connections::{ConnectionInfo, ConnectionTracker};
 use crate::security::{self, HttpRuntimeConfig};
 use crate::server::{McpServer, ServerContext, TransportMode};
 
@@ -164,6 +165,17 @@ pub fn build_http_router_with_config(
     token: dotterm_secrets::SecretValue,
     config: &HttpRuntimeConfig,
 ) -> Router {
+    build_http_router_with_tracker(ctx, token, config, None)
+}
+
+/// Build the Streamable HTTP router with an optional authenticated-client
+/// tracker layered inside bearer authentication.
+pub fn build_http_router_with_tracker(
+    ctx: Arc<ServerContext>,
+    token: dotterm_secrets::SecretValue,
+    config: &HttpRuntimeConfig,
+    tracker: Option<Arc<ConnectionTracker>>,
+) -> Router {
     let service: StreamableHttpService<McpServer, LocalSessionManager> = StreamableHttpService::new(
         move || Ok(McpServer::from_context(Arc::clone(&ctx))),
         Default::default(),
@@ -173,6 +185,10 @@ pub fn build_http_router_with_config(
     );
     let router = Router::new().route_service("/mcp", service);
     let router = security::apply_body_limit(router, config);
+    let router = match tracker {
+        Some(tracker) => security::with_connection_tracker(router, tracker),
+        None => router,
+    };
     let router = auth::with_bearer_auth(router, token);
     security::apply_guard(router, config)
 }
@@ -190,12 +206,18 @@ pub struct HttpListenerHandle {
     shutdown: CancellationToken,
     task: tokio::task::JoinHandle<()>,
     last_error: Arc<Mutex<Option<String>>>,
+    connections: Arc<ConnectionTracker>,
 }
 
 impl HttpListenerHandle {
     /// Actual bound local address.
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Active authenticated client connections snapshot.
+    pub fn connections(&self) -> Vec<ConnectionInfo> {
+        self.connections.snapshot()
     }
 
     /// True once the serve task has exited (shutdown or failure).
@@ -213,6 +235,7 @@ impl HttpListenerHandle {
     /// finish, then abort and release the listening socket.
     pub async fn shutdown(mut self) {
         self.shutdown.cancel();
+        self.connections.clear();
         if tokio::time::timeout(std::time::Duration::from_secs(3), &mut self.task)
             .await
             .is_err()
@@ -241,7 +264,8 @@ pub async fn start_http_listener(
     let local = listener.local_addr().map_err(|e| {
         ClientError::new("http_bind_failed", format!("cannot read local address: {e}"))
     })?;
-    let router = build_http_router_with_config(ctx, token, &config);
+    let tracker = Arc::new(ConnectionTracker::new());
+    let router = build_http_router_with_tracker(ctx, token, &config, Some(Arc::clone(&tracker)));
     let shutdown = CancellationToken::new();
     let last_error = Arc::new(Mutex::new(None));
     let task = {
@@ -267,6 +291,7 @@ pub async fn start_http_listener(
         shutdown,
         task,
         last_error,
+        connections: tracker,
     })
 }
 

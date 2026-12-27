@@ -12,13 +12,15 @@
 
 pub mod auth;
 pub mod config;
+pub mod connections;
 pub mod runner;
 pub mod security;
 pub mod server;
 pub mod util;
 
+pub use connections::{ConnectionInfo, ConnectionTracker};
 pub use runner::{
-    build_http_router, build_http_router_with_config, prepare_context, resolve_http_settings, run,
+    build_http_router, build_http_router_with_config, build_http_router_with_tracker, prepare_context, resolve_http_settings, run,
     run_http, run_stdio, run_stdio_blocking, start_http_listener, HttpListenerHandle,
     ServerOptions, TransportKind, MAX_HTTP_REQUEST_BYTES,
 };
