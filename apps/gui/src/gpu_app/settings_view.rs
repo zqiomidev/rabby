@@ -13,8 +13,7 @@ use gpui_kit::TestSupportExt as _;
 
 use super::icons::icon;
 use super::config_panels::{
-    panel_card, panel_group_dot, panel_table_child_row, panel_table_group_row,
-    panel_table_header,
+    panel_binding_list, panel_group_dot, PanelBindingChild, PanelBindingGroup,
 };
 use super::settings::{
     cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
@@ -1411,13 +1410,7 @@ impl GuiApp {
                 // 会话权限：按用户分组 / 会话允许 MCP 控制（独立 Tab）
                 let groups = self.panel_profile_groups();
                 let ungrouped = self.panel_group_sessions(None);
-                let mut table = panel_card(p);
-                table = table.child(panel_table_header(
-                    p,
-                    t("settings.mcp.column.scope"),
-                    t("settings.mcp.column.access"),
-                ));
-                let mut first = true;
+                let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for group in groups {
                     let group_allowed = form.session_groups.get(&group.id).copied().unwrap_or(true);
                     let group_id = group.id.clone();
@@ -1430,14 +1423,7 @@ impl GuiApp {
                             this.set_mcp_session_group(group_id.clone(), !group_allowed, cx);
                         },
                     );
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        Some(panel_group_dot(p, &group.color)),
-                        group.name.clone(),
-                        Some(group_toggle),
-                    ));
-                    first = false;
+                    let mut children = Vec::new();
                     let sessions = self.panel_group_sessions(Some(&group.id));
                     for (id, name) in sessions {
                         let inherited = form
@@ -1460,52 +1446,55 @@ impl GuiApp {
                                 this.set_mcp_session_profile(profile_id.clone(), !allowed, cx);
                             },
                         );
-                        table = table.child(panel_table_child_row(p, name, toggle));
+                        children.push(PanelBindingChild {
+                            name,
+                            control: toggle,
+                        });
                     }
+                    binding_groups.push(PanelBindingGroup {
+                        dot: Some(panel_group_dot(p, &group.color)),
+                        name: group.name.clone(),
+                        control: Some(group_toggle),
+                        children,
+                    });
                 }
                 if !ungrouped.is_empty() {
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        None,
-                        t("settings.common.ungrouped"),
-                        None,
-                    ));
-                    first = false;
+                    let mut children = Vec::new();
+                    for (id, name) in ungrouped {
+                        let allowed = form
+                            .session_profiles
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(form.allow_temporary_sessions);
+                        let profile_id = id.clone();
+                        let toggle = toggle_switch(
+                            SharedString::from(format!("settings-mcp-session-profile-{id}")),
+                            p,
+                            allowed,
+                            cx,
+                            move |this, cx| {
+                                this.set_mcp_session_profile(profile_id.clone(), !allowed, cx);
+                            },
+                        );
+                        children.push(PanelBindingChild {
+                            name,
+                            control: toggle,
+                        });
+                    }
+                    binding_groups.push(PanelBindingGroup {
+                        dot: None,
+                        name: t("settings.common.ungrouped"),
+                        control: None,
+                        children,
+                    });
                 }
-                for (id, name) in ungrouped {
-                    let allowed = form
-                        .session_profiles
-                        .get(&id)
-                        .copied()
-                        .unwrap_or(form.allow_temporary_sessions);
-                    let profile_id = id.clone();
-                    let toggle = toggle_switch(
-                        SharedString::from(format!("settings-mcp-session-profile-{id}")),
-                        p,
-                        allowed,
-                        cx,
-                        move |this, cx| {
-                            this.set_mcp_session_profile(profile_id.clone(), !allowed, cx);
-                        },
-                    );
-                    table = table.child(panel_table_child_row(p, name, toggle));
-                }
-                if first {
-                    table = table.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w_full()
-                            .h(gpui::rems(56.0 / 13.0))
-                            .text_size(p.text(13.0))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(t("settings.mcp.empty_sessions")))
-                            .into_any_element(),
-                    );
-                }
-                rows.push(table.into_any_element());
+                rows.push(panel_binding_list(
+                    p,
+                    t("settings.mcp.column.scope"),
+                    t("settings.mcp.column.access"),
+                    binding_groups,
+                    Some(t("settings.mcp.empty_sessions")),
+                ));
                 let allow_temp = form.allow_temporary_sessions;
                 rows.push(mcp_form_row(
                     p,

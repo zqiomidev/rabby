@@ -2144,6 +2144,14 @@ mod tests {
         assert!(!panels.contains("log-sess-sched\",\n                            &[\"hourly\""));
         assert!(about.contains("PanelDropdown::LogLevel"));
         assert!(!about.contains("segmented_control("));
+        // All four session binding/permission pages share one card-style list.
+        assert!(panels.contains("panel_binding_list("));
+        assert!(settings_view.contains("panel_binding_list("));
+        assert!(!panels.contains("panel_table_group_row"));
+        assert!(!panels.contains("panel_table_child_row"));
+        // Quick-command rows show name + command on one line.
+        assert!(panels.contains("cmd-edit-"));
+        assert!(!panels.contains(".flex_col()\n                                    .flex_1\n                                    .min_w(rp(0.))\n                                    .gap(gpui::rems(1.0 / 13.0))"));
         assert!(panels.contains("choose_logging_dir"));
         assert!(panels.contains("prompt_for_paths"));
         assert!(panels.contains("directories: true"));

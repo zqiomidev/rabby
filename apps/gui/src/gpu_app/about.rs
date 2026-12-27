@@ -623,7 +623,7 @@ impl GuiApp {
             "folder",
             t("settings.about.open_config_folder"),
             t("settings.about.open_config_folder_desc"),
-            "chevron-down",
+            "external-link",
             cx,
             Box::new(|this, cx| this.open_profiles_folder(cx)),
         ));

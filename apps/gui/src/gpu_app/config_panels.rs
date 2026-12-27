@@ -44,7 +44,7 @@ use crate::settings_config::{
 
 const PANEL_CONTROL_WIDTH: f32 = 300.0;
 const PANEL_NUMERIC_WIDTH: f32 = 140.0;
-const PANEL_SELECT_WIDTH: f32 = 150.0;
+const PANEL_SELECT_WIDTH: f32 = 200.0;
 
 /// Tabs on the session-logging page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1089,29 +1089,6 @@ pub(super) fn panel_row_container(p: &Palette, first: bool) -> gpui::Div {
     row
 }
 
-pub(super) fn panel_table_header(p: &Palette, left: String, right: String) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(gpui::rems(10.0 / 13.0))
-        .w_full()
-        .h(rp(PANEL_TREE_ROW_H))
-        .px(gpui::rems(14.0 / 13.0))
-        .border_b_1()
-        .border_color(p.border_subtle)
-        .bg(p.bg_canvas)
-        .text_size(p.text(12.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text_muted)
-        .child(SharedString::from(left))
-        .child(SharedString::from(right))
-        .into_any_element()
-}
-
-const PANEL_TREE_ROW_H: f32 = 46.0;
-const PANEL_TREE_GUTTER_W: f32 = 34.0;
-
 fn panel_control_col(control: AnyElement) -> AnyElement {
     div()
         .flex()
@@ -1123,118 +1100,157 @@ fn panel_control_col(control: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-/// Group header row for the session-group trees (logging / highlights /
-/// quick commands / MCP session access). Uses a distinct tinted band, group
-/// color dot and semibold title so the parent/child hierarchy is obvious.
-pub(super) fn panel_table_group_row(
+pub(super) struct PanelBindingChild {
+    pub name: String,
+    pub control: AnyElement,
+}
+
+pub(super) struct PanelBindingGroup {
+    pub dot: Option<gpui::Rgba>,
+    pub name: String,
+    pub control: Option<AnyElement>,
+    pub children: Vec<PanelBindingChild>,
+}
+
+/// Unified "scope → binding/permission" list used by session logging, highlight
+/// binding, quick-command binding and MCP session access. Single column header
+/// plus one rounded card per profile group: tinted group header (color dot +
+/// semibold name + right-aligned control), indented child session rows with the
+/// same fixed-width control column. No tree connector lines.
+pub(super) fn panel_binding_list(
     p: &Palette,
-    first: bool,
-    dot: Option<gpui::Rgba>,
-    name: String,
-    control: Option<AnyElement>,
+    left_header: String,
+    right_header: String,
+    groups: Vec<PanelBindingGroup>,
+    empty_text: Option<String>,
 ) -> AnyElement {
-    let mut row = div()
+    let header = div()
         .flex()
         .items_center()
+        .justify_between()
         .gap(gpui::rems(10.0 / 13.0))
         .w_full()
-        .h(rp(PANEL_TREE_ROW_H))
-        .px(gpui::rems(14.0 / 13.0))
-        .bg(p.bg_canvas);
-    if !first {
-        row = row.border_t_1().border_color(p.border_default);
-    }
-    let mut label = div()
-        .flex()
-        .items_center()
-        .gap(gpui::rems(8.0 / 13.0))
-        .flex_1()
-        .min_w(gpui::rems(0.0 / 13.0));
-    if let Some(color) = dot {
-        label = label.child(
+        .h(rp(30.0))
+        .px(rp(4.0))
+        .text_size(p.text(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.text_muted)
+        .child(SharedString::from(left_header))
+        .child(
             div()
-                .w(rp(10.))
-                .h(rp(10.))
+                .w(rp(PANEL_SELECT_WIDTH))
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .child(SharedString::from(right_header)),
+        );
+
+    let mut list = div().flex().flex_col().gap(rp(10.0)).w_full();
+    if groups.is_empty() {
+        if let Some(text) = empty_text {
+            list = list.child(
+                panel_card(p).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w_full()
+                        .min_h(rp(64.0))
+                        .text_size(p.text(13.0))
+                        .text_color(p.text_muted)
+                        .child(SharedString::from(text)),
+                ),
+            );
+        }
+    }
+    for group in groups {
+        let mut card = panel_card(p);
+        let dot = match group.dot {
+            Some(color) => div()
+                .w(rp(10.0))
+                .h(rp(10.0))
                 .rounded_full()
                 .flex_shrink_0()
                 .bg(color)
                 .border_1()
-                .border_color(p.border_strong),
-        );
+                .border_color(p.border_strong)
+                .into_any_element(),
+            None => div()
+                .w(rp(10.0))
+                .h(rp(10.0))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(p.bg_active)
+                .border_1()
+                .border_color(p.border_default)
+                .into_any_element(),
+        };
+        let mut head = div()
+            .flex()
+            .items_center()
+            .gap(gpui::rems(10.0 / 13.0))
+            .w_full()
+            .min_h(rp(46.0))
+            .px(rp(14.0))
+            .py(rp(6.0))
+            .bg(p.bg_canvas)
+            .child(dot)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(rp(0.0))
+                    .text_size(p.text(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text_primary)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(SharedString::from(group.name)),
+            );
+        if let Some(control) = group.control {
+            head = head.child(panel_control_col(control));
+        } else {
+            head = head.child(div().w(rp(PANEL_SELECT_WIDTH)).flex_shrink_0());
+        }
+        card = card.child(head);
+        for child in group.children {
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(gpui::rems(10.0 / 13.0))
+                    .w_full()
+                    .min_h(rp(42.0))
+                    .pl(rp(34.0))
+                    .pr(rp(14.0))
+                    .py(rp(4.0))
+                    .border_t_1()
+                    .border_color(p.border_subtle)
+                    .bg(p.bg_surface)
+                    .hover(|style| style.bg(p.bg_hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(rp(0.0))
+                            .text_size(p.text(13.0))
+                            .text_color(p.text_primary)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(SharedString::from(child.name)),
+                    )
+                    .child(panel_control_col(child.control)),
+            );
+        }
+        list = list.child(card.into_any_element());
     }
-    label = label.child(
-        div()
-            .min_w(gpui::rems(0.0 / 13.0))
-            .text_size(p.text(13.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.text_primary)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis()
-            .child(SharedString::from(name)),
-    );
-    row = row.child(label);
-    if let Some(control) = control {
-        row = row.child(panel_control_col(control));
-    }
-    row.into_any_element()
-}
-
-/// Child session row under a group header: tree guide + branch connector in
-/// the gutter, normal-weight name, right-aligned control.
-pub(super) fn panel_table_child_row(
-    p: &Palette,
-    name: String,
-    control: AnyElement,
-) -> AnyElement {
-    let gutter = div()
-        .relative()
-        .w(rp(PANEL_TREE_GUTTER_W))
-        .h(rp(PANEL_TREE_ROW_H))
-        .flex_shrink_0()
-        .child(
-            div()
-                .absolute()
-                .left(rp(7.))
-                .top(rp(0.))
-                .bottom(rp(0.))
-                .w(rp(1.))
-                .bg(p.border_strong),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(rp(7.))
-                .top(rp(PANEL_TREE_ROW_H / 2.0))
-                .w(rp(11.))
-                .h(rp(1.))
-                .bg(p.border_strong),
-        );
     div()
         .flex()
-        .items_center()
-        .gap(gpui::rems(8.0 / 13.0))
+        .flex_col()
+        .gap(rp(8.0))
         .w_full()
-        .h(rp(PANEL_TREE_ROW_H))
-        .pr(gpui::rems(14.0 / 13.0))
-        .border_t_1()
-        .border_color(p.border_subtle)
-        .bg(p.bg_surface)
-        .child(gutter)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_1()
-                .min_w(gpui::rems(0.0 / 13.0))
-                .text_size(p.text(13.0))
-                .text_color(p.text_primary)
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(SharedString::from(name)),
-        )
-        .child(panel_control_col(control))
+        .child(header)
+        .child(list)
         .into_any_element()
 }
 
@@ -1557,13 +1573,7 @@ impl GuiApp {
                     })
                     .collect();
                 let ungrouped = self.panel_group_sessions(None);
-                let mut table = panel_card(p);
-                table = table.child(panel_table_header(
-                    p,
-                    t("settings.logging.column.scope"),
-                    t("settings.logging.column.default_record"),
-                ));
-                let mut first = true;
+                let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for (group, sessions) in group_sessions {
                     let group_enabled = form
                         .sessions_group_defaults
@@ -1580,14 +1590,7 @@ impl GuiApp {
                             this.set_logging_group_default(&gid, !group_enabled, cx);
                         },
                     );
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        Some(panel_group_dot(p, &group.color)),
-                        group.name,
-                        Some(group_toggle),
-                    ));
-                    first = false;
+                    let mut children = Vec::new();
                     for (id, name) in sessions {
                         let inherited = form
                             .sessions_group_defaults
@@ -1609,18 +1612,19 @@ impl GuiApp {
                                 this.set_logging_profile_default(&pid, !enabled, cx);
                             },
                         );
-                        table = table.child(panel_table_child_row(p, name, toggle));
+                        children.push(PanelBindingChild {
+                            name,
+                            control: toggle,
+                        });
                     }
+                    binding_groups.push(PanelBindingGroup {
+                        dot: Some(panel_group_dot(p, &group.color)),
+                        name: group.name,
+                        control: Some(group_toggle),
+                        children,
+                    });
                 }
-                if !ungrouped.is_empty() {
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        None,
-                        t("settings.common.ungrouped"),
-                        None,
-                    ));
-                }
+                let mut ungrouped_children = Vec::new();
                 for (id, name) in ungrouped {
                     let enabled = form
                         .sessions_profile_defaults
@@ -1637,9 +1641,26 @@ impl GuiApp {
                             this.set_logging_profile_default(&pid, !enabled, cx);
                         },
                     );
-                    table = table.child(panel_table_child_row(p, name, toggle));
+                    ungrouped_children.push(PanelBindingChild {
+                        name,
+                        control: toggle,
+                    });
                 }
-                body.push(table.into_any_element());
+                if !ungrouped_children.is_empty() {
+                    binding_groups.push(PanelBindingGroup {
+                        dot: None,
+                        name: t("settings.common.ungrouped"),
+                        control: None,
+                        children: ungrouped_children,
+                    });
+                }
+                body.push(panel_binding_list(
+                    p,
+                    t("settings.logging.column.scope"),
+                    t("settings.logging.column.default_record"),
+                    binding_groups,
+                    None,
+                ));
             }
         }
 
@@ -2158,13 +2179,7 @@ impl GuiApp {
                     })
                     .collect();
                 let ungrouped = self.panel_group_sessions(None);
-                let mut table = panel_card(p);
-                table = table.child(panel_table_header(
-                    p,
-                    t("settings.highlights.column.scope"),
-                    t("settings.highlights.column.group"),
-                ));
-                let mut first = true;
+                let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for (group, sessions) in group_rows {
                     let label = if let Some((id, cfg)) = self
                         .settings
@@ -2196,14 +2211,7 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        Some(panel_group_dot(p, &group.color)),
-                        group.name,
-                        Some(select),
-                    ));
-                    first = false;
+                    let mut children = Vec::new();
                     for (id, name) in sessions {
                         let label = if let Some((gid, cfg)) = self
                             .settings
@@ -2235,18 +2243,19 @@ impl GuiApp {
                             open_kind.as_ref() == Some(&kind),
                             cx,
                         );
-                        table = table.child(panel_table_child_row(p, name, select));
+                        children.push(PanelBindingChild {
+                            name,
+                            control: select,
+                        });
                     }
+                    binding_groups.push(PanelBindingGroup {
+                        dot: Some(panel_group_dot(p, &group.color)),
+                        name: group.name,
+                        control: Some(select),
+                        children,
+                    });
                 }
-                if !ungrouped.is_empty() {
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        None,
-                        t("settings.common.ungrouped"),
-                        None,
-                    ));
-                }
+                let mut ungrouped_children = Vec::new();
                 for (id, name) in ungrouped {
                     let label = if let Some((gid, cfg)) = self
                         .settings
@@ -2278,9 +2287,26 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_child_row(p, name, select));
+                    ungrouped_children.push(PanelBindingChild {
+                        name,
+                        control: select,
+                    });
                 }
-                body.push(table.into_any_element());
+                if !ungrouped_children.is_empty() {
+                    binding_groups.push(PanelBindingGroup {
+                        dot: None,
+                        name: t("settings.common.ungrouped"),
+                        control: None,
+                        children: ungrouped_children,
+                    });
+                }
+                body.push(panel_binding_list(
+                    p,
+                    t("settings.highlights.column.scope"),
+                    t("settings.highlights.column.group"),
+                    binding_groups,
+                    None,
+                ));
             }
         }
 
@@ -2563,12 +2589,14 @@ impl GuiApp {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
+                                    .items_center()
+                                    .gap(rp(10.))
                                     .flex_1()
                                     .min_w(rp(0.))
-                                    .gap(gpui::rems(1.0 / 13.0))
                                     .child(
                                         div()
+                                            .flex_shrink_0()
+                                            .max_w(rp(200.))
                                             .text_size(p.text(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(p.text_primary)
@@ -2579,6 +2607,15 @@ impl GuiApp {
                                     )
                                     .child(
                                         div()
+                                            .w(rp(1.))
+                                            .h(rp(14.))
+                                            .flex_shrink_0()
+                                            .bg(p.border_subtle),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(rp(0.))
                                             .font_family(mono_font())
                                             .text_size(p.text(12.0))
                                             .text_color(p.text_muted)
@@ -2626,13 +2663,7 @@ impl GuiApp {
                     })
                     .collect();
                 let ungrouped = self.panel_group_sessions(None);
-                let mut table = panel_card(p);
-                table = table.child(panel_table_header(
-                    p,
-                    t("settings.quick_commands.column.scope"),
-                    t("settings.quick_commands.column.group"),
-                ));
-                let mut first = true;
+                let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for (group, sessions) in group_rows {
                     let label = file_groups
                         .iter()
@@ -2650,14 +2681,7 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        Some(panel_group_dot(p, &group.color)),
-                        group.name,
-                        Some(select),
-                    ));
-                    first = false;
+                    let mut children = Vec::new();
                     for (id, name) in sessions {
                         let label = file_groups
                             .iter()
@@ -2675,18 +2699,19 @@ impl GuiApp {
                             open_kind.as_ref() == Some(&kind),
                             cx,
                         );
-                        table = table.child(panel_table_child_row(p, name, select));
+                        children.push(PanelBindingChild {
+                            name,
+                            control: select,
+                        });
                     }
+                    binding_groups.push(PanelBindingGroup {
+                        dot: Some(panel_group_dot(p, &group.color)),
+                        name: group.name,
+                        control: Some(select),
+                        children,
+                    });
                 }
-                if !ungrouped.is_empty() {
-                    table = table.child(panel_table_group_row(
-                        p,
-                        first,
-                        None,
-                        t("settings.common.ungrouped"),
-                        None,
-                    ));
-                }
+                let mut ungrouped_children = Vec::new();
                 for (id, name) in ungrouped {
                     let label = file_groups
                         .iter()
@@ -2704,9 +2729,26 @@ impl GuiApp {
                         open_kind.as_ref() == Some(&kind),
                         cx,
                     );
-                    table = table.child(panel_table_child_row(p, name, select));
+                    ungrouped_children.push(PanelBindingChild {
+                        name,
+                        control: select,
+                    });
                 }
-                body.push(table.into_any_element());
+                if !ungrouped_children.is_empty() {
+                    binding_groups.push(PanelBindingGroup {
+                        dot: None,
+                        name: t("settings.common.ungrouped"),
+                        control: None,
+                        children: ungrouped_children,
+                    });
+                }
+                body.push(panel_binding_list(
+                    p,
+                    t("settings.quick_commands.column.scope"),
+                    t("settings.quick_commands.column.group"),
+                    binding_groups,
+                    None,
+                ));
             }
         }
 
