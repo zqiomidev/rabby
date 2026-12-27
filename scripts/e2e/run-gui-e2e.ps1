@@ -90,7 +90,7 @@ $Modules = @(
     File = "connections.ps1"
     Function = "Invoke-GuiE2EConnections"
     Enabled = $true
-    Desc = "settings -> connections: group/filter, new/edit/duplicate/delete modals, read-only item"
+    Desc = "real GPU window (UIA): settings -> connections edit/create SSH/Serial/Telnet/WSL via real modal, open real Local/WSL/SSH/Serial/Telnet sessions"
   },
   @{
     Name = "quick-connect"
@@ -119,13 +119,6 @@ $Modules = @(
     Function = "Invoke-GuiE2EPlugins"
     Enabled = $true
     Desc = "native logging/command-bar (no builtin plugins), settings plugins page, audit/source=gui"
-  },
-  @{
-    Name = "connections-real"
-    File = "connections-real.ps1"
-    Function = "Invoke-GuiE2EConnectionsReal"
-    Enabled = $true
-    Desc = "real GPU window: settings -> connections via UIA, create/edit saved connections and open real Local/WSL/SSH/Telnet/Serial sessions"
   }
 )
 

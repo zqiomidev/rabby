@@ -37,7 +37,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module settings,connections
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module quick-connect
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module plugins
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module connections-real
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module all
 ```
 
@@ -89,12 +88,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `workspace` | `+` 新建默认终端、选择器打开第二会话、`Ctrl+1/2` 与 `Alt+1/2` 焦点同步、活动标签输入隔离、`Ctrl+W` 关闭/回退/清空、`Ctrl+Shift+T` 使用配置的默认终端 |
 | `settings` | 齿轮打开设置页、所有分类页面遍历截图（插件页不展示内置插件）、应用页动画开关持久化到 `global.yaml` 且保留注释、配置文件页基础（不改 raw editor）、Esc 返回终端并可继续输入 |
 | `mcp` | 设置→MCP：5 个顶部 Tab（基本/监听与认证/访问控制/限额/工具权限）内容与草稿保留；逐项操作全部 `mcp_server` 控件并经 Core `profile.show`/`profile.validate` 验证保存与回显（enabled、transports、auto_start、bind、allow_non_loopback、token_secret 只写 `secret://` 且拒绝明文、access 5 列表、limits 4 数值、permissions.default、tools allow/deny）；校验错误拦截、Reset 恢复；`core status` 验证 `auto_start` 触发的嵌入式 HTTP 热启停与 bind 绑定；Core 语义警告展示；离开/重开页面回显保存值 |
-| `connections` | 设置→配置和连接：分组/筛选、新建弹窗保存（Core `profile.create`）、编辑弹窗与 Esc、复制（并通过删除确认清理副本）、删除确认取消/确认、只读内置项不可编辑、默认终端按钮（`conn-default-<id>`，断言 `workspace.default_profile` 更新/恢复且保留注释） |
+| `connections` | 真实 GPU 窗口 + Windows UIA AutomationId：配置和连接页定位、Local 编辑、SSH（密钥）/Serial（COM3 9600）/Telnet/WSL 通过真实弹窗新建或克隆并验证 Core YAML；通过行内启动按钮打开五类真实会话并验证输出（WSL sshd 2222 / telnetd 2323 自动拉起，临时 SSH 公钥测试后清理）。逐控件覆盖由 gpui-kit 无头测试承担 |
 | `quick-connect` | 连接选择器分组/筛选/Esc、打开配置文件夹（空查询满高面板底部 footer，真实唤起资源管理器）、单击连接已有配置、SSH 快速连接顶部密码浮层（顶部探测 + 窗口中心保持空白，取消无会话且已创建配置）、串口 `COM3` 顶部波特率浮层（取消无会话不新建；默认 115200 持久化验证） |
 | `reconnect` | 断开后状态栏 `status-reconnect`（最右）原地重连（保留 session id 与历史）、关闭 GUI 后重启附着现有会话、重启 Core 后恢复会话、自定义关闭按钮与最终进程状态 |
 | `status-bar` | 状态栏右下操作段顺序/位置断言与行为验证：`[插件更多（有外部插件工具栏动作时）] → [命令栏显隐 72] → [日志录制 64] → [重连 64 最右]`；无 dock-toggle 顶栏按钮；录制开关、dock-toggle 显隐 dock、重连 |
 | `plugins` | 原生功能与插件列表：Core `plugin.list` 不含 `com.dotterm.builtin.*`、设置→插件页无内置插件行、原生状态栏录制段调用 `session.logging`（`source=gui`）、原生命令栏显隐段与快速命令 chip 经 `session.input source=gui` 提交 |
-| `connections-real` | 真实 GPU 窗口 + Windows UIA AutomationId：配置和连接页定位、Local 编辑、SSH（密钥）/Serial（COM3 9600）/Telnet/WSL 通过真实弹窗新建或克隆并验证 Core YAML；通过行内启动按钮打开五类真实会话并验证输出（WSL sshd 2222 / telnetd 2323 自动拉起，临时 SSH 公钥测试后清理） |
 | `all` | 按注册顺序运行全部模块（每个模块独立环境） |
 
 每个模块输出自己的汇总行：`GUI E2E MODULE <name> PASSED (N checks)`；失败时输出诊断日志尾部、Core 日志尾部与非 0 退出码，并清理进程与临时目录。截图和诊断日志在 `target/gui-e2e/<module>/`（或 `-ArtifactDir` 对应子目录）。
@@ -123,6 +121,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 
 ## 已移除/不再测试的旧用例
 
-- 连接选择器右键菜单（编辑 Profile 文件、设为默认终端）已随产品移除；对应测试已删除。默认终端设置入口在「设置 → 配置和连接」行内 `conn-default-<id>`，已由 `connections` 模块覆盖。
+- 连接选择器右键菜单（编辑 Profile 文件、设为默认终端）已随产品移除；默认配置入口为「设置 → 配置和连接」顶部的默认配置下拉，由 `connections_ui_tests::pages` 覆盖。
 - 齿轮右键外部编辑器、选择器右键编辑 Profile YAML、外部写文件热重载测试已移除；`lib.ps1` 保留 `Wait-EditorMarker` helper 供未来「设置 → 配置文件 → 显示配置文件」按钮按需使用（不强制测试外部编辑器）。
 - 旧内置编辑器/侧边栏/Built-in 模板/editors 相关旧断言不再存在。
