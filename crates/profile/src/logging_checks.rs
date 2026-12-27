@@ -112,15 +112,6 @@ pub(crate) fn validate_logging(
     );
     check_enum(
         value,
-        "/logging/app/rotation/schedule",
-        &["logging", "app", "rotation", "schedule"],
-        &["hourly", "daily", "weekly", "none"],
-        spans,
-        file,
-        out,
-    );
-    check_enum(
-        value,
         "/logging/sessions/rotation/schedule",
         &["logging", "sessions", "rotation", "schedule"],
         &["hourly", "daily", "weekly", "none"],
@@ -156,7 +147,6 @@ pub(crate) fn validate_logging(
         return;
     };
     if let Some(l) = &p.logging {
-        validate_rotation(&l.app.rotation, "/logging/app/rotation", spans, file, out);
         validate_rotation(
             &l.sessions.rotation,
             "/logging/sessions/rotation",
@@ -476,12 +466,6 @@ logging:
     enabled: true
     dir: ~/.local/state/dotterm/logs
     format: jsonl
-    rotation:
-      schedule: hourly
-      max_size_mb: 5
-      max_files: 4
-      max_age_days: 7
-      compress: true
   sessions:
     enabled: false
     dir: logs/sessions
@@ -512,7 +496,6 @@ logging:
         assert_eq!(l.level, Some(dotterm_logging::LogLevel::Debug));
         assert_eq!(l.timezone, dotterm_logging::Timezone::Utc);
         assert_eq!(l.app.format, dotterm_logging::AppLogFormat::Jsonl);
-        assert_eq!(l.app.rotation.max_size_mb, Some(5));
         assert_eq!(l.sessions.format, dotterm_logging::SessionLogFormat::Text);
         assert_eq!(l.sessions.timestamps, false);
         assert_eq!(l.sessions.rotation.schedule, Some(dotterm_logging::RotationSchedule::Weekly));
@@ -595,33 +578,44 @@ runtime:
 
     #[test]
     fn invalid_rotation_values_report_clear_diagnostics_with_pointer() {
-        let yaml = r#"schema_version: 1
+        // `logging.app.rotation` no longer exists and is rejected by schema.
+        let yaml_app = r#"schema_version: 1
 id: global
 kind: global
 logging:
   app:
     rotation:
       max_size_mb: 0
+"#;
+        let report = validate_text(yaml_app, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.deserialize"
+                && d.message.contains("unknown field `rotation`")));
+        assert!(!report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.logging_rotation_size"));
+
+        let yaml = r#"schema_version: 1
+id: global
+kind: global
+logging:
   sessions:
     rotation:
       max_files: 0
 "#;
         let report = validate_text(yaml, Format::Yaml, "global.yaml", &ctx());
         assert!(report.has_errors());
-        let size = report
-            .diagnostics
-            .iter()
-            .find(|d| d.code == "profile.semantic.logging_rotation_size")
-            .expect("max_size_mb diagnostic");
-        assert_eq!(size.pointer, "/logging/app/rotation/max_size_mb");
-        assert_eq!(size.start_line, 7);
         let files = report
             .diagnostics
             .iter()
             .find(|d| d.code == "profile.semantic.logging_rotation_files")
             .expect("max_files diagnostic");
         assert_eq!(files.pointer, "/logging/sessions/rotation/max_files");
-        assert_eq!(files.start_line, 10);
+        assert_eq!(files.start_line, 7);
 
         let yaml_term = r#"schema_version: 1
 id: term
@@ -759,10 +753,7 @@ logging:
   timezone: utc
   app:
     format: jsonl
-    rotation:
-      schedule: hourly
-      max_size_mb: 5
-      max_files: 4
+    enabled: true
   sessions:
     format: jsonl
 "#;
@@ -773,9 +764,7 @@ extends:
   - base-global
 logging:
   app:
-    rotation:
-      max_size_mb: 1
-      compress: true
+    format: text
   sessions:
     enabled: true
     rotation:
@@ -804,13 +793,9 @@ logging:
         // Scalar overrides from base/child.
         assert_eq!(merged.level, Some(dotterm_logging::LogLevel::Warn));
         assert_eq!(merged.timezone, dotterm_logging::Timezone::Utc);
-        // Deep-merged app section: child overrides max_size_mb/compress,
-        // base values for format/schedule/max_files survive.
-        assert_eq!(merged.app.format, dotterm_logging::AppLogFormat::Jsonl);
-        assert_eq!(merged.app.rotation.schedule, Some(dotterm_logging::RotationSchedule::Hourly));
-        assert_eq!(merged.app.rotation.max_size_mb, Some(1));
-        assert_eq!(merged.app.rotation.max_files, Some(4));
-        assert_eq!(merged.app.rotation.compress, Some(true));
+        // Deep-merged app section: child overrides format, base enabled survives.
+        assert_eq!(merged.app.format, dotterm_logging::AppLogFormat::Text);
+        assert!(merged.app.enabled);
         // Sessions: child fields overlay base format; rotation defaults apply at resolve.
         assert!(merged.sessions.enabled);
         assert_eq!(merged.sessions.format, dotterm_logging::SessionLogFormat::Jsonl);

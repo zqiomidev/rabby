@@ -3,7 +3,7 @@ use serde_yaml::Value;
 
     #[test]
     fn logging_form_parse_patch_preserves_comments_and_groups() {
-        let base = "# keep global comment\nlogging:\n  # keep level comment\n  level: debug\n  highlights_enabled: true\n  highlights:\n    - id: errors\n      pattern: '(?i)error'\n      match_mode: regex\n  app:\n    # keep app comment\n    rotation:\n      max_size_mb: 20\n";
+        let base = "# keep global comment\nlogging:\n  # keep level comment\n  level: debug\n  highlights_enabled: true\n  highlights:\n    - id: errors\n      pattern: '(?i)error'\n      match_mode: regex\n  app:\n    # keep app comment\n    enabled: true\n";
         let mut form = parse_logging_form(base);
         assert_eq!(form.level, "debug");
         assert!(form.highlights_enabled);

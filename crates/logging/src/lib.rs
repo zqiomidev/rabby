@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn app_log_resolution_uses_configured_dir_and_rotation() {
+    fn app_log_resolution_uses_configured_dir_and_fixed_rotation() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("custom-logs");
         let dir_json = serde_json::to_string(&dir.to_string_lossy()).unwrap();
@@ -279,8 +279,7 @@ mod tests {
                 "app": {{
                     "enabled": true,
                     "dir": {dir_json},
-                    "format": "jsonl",
-                    "rotation": {{"schedule": "none", "max_size_mb": 1, "max_files": 3, "max_age_days": 0, "compress": true}}
+                    "format": "jsonl"
                 }}
             }}"#
         ))
@@ -290,13 +289,18 @@ mod tests {
         assert_eq!(res.level, LogLevel::Warn);
         assert_eq!(res.timezone, Timezone::Utc);
         assert_eq!(res.format, AppLogFormat::Jsonl);
-        // App log rotation is fixed at 5 × 1 MiB (legacy rotation ignored).
+        // App log rotation is fixed at 5 × 1 MiB.
         assert_eq!(res.rotation.schedule, RotationSchedule::None);
         assert_eq!(res.rotation.max_size_mb, 1);
         assert_eq!(res.rotation.max_files, 5);
         assert_eq!(res.rotation.max_age_days, 0);
         assert!(!res.rotation.compress);
         assert_eq!(res.dir, dir);
+        // `logging.app.rotation` is rejected by `deny_unknown_fields`.
+        assert!(serde_json::from_str::<LoggingConfig>(
+            r#"{"app":{"rotation":{"max_size_mb":1}}}"#
+        )
+        .is_err());
     }
 
     #[test]

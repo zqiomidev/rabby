@@ -38,8 +38,7 @@ fn init_app_logging_writes_text_file_and_respects_level_filter() {
         "app": {
             "enabled": true,
             "dir": dir.to_string_lossy(),
-            "format": "text",
-            "rotation": {"schedule": "none", "max_size_mb": 5, "max_files": 3, "max_age_days": 0, "compress": false}
+            "format": "text"
         }
     }))
     .unwrap();

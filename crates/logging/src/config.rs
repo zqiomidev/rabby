@@ -214,8 +214,6 @@ pub struct AppLogConfig {
     pub dir: Option<String>,
     #[serde(default)]
     pub format: AppLogFormat,
-    #[serde(default)]
-    pub rotation: RotationConfig,
 }
 
 impl Default for AppLogConfig {
@@ -224,15 +222,12 @@ impl Default for AppLogConfig {
             enabled: true,
             dir: None,
             format: AppLogFormat::Text,
-            rotation: RotationConfig::default(),
         }
     }
 }
 
 impl AppLogConfig {
-    /// App logs always use the fixed 5 × 1 MiB size-rotation policy; legacy
-    /// rotation fields remain parseable for configuration compatibility but are
-    /// ignored at runtime.
+    /// App logs always use the fixed 5 × 1 MiB size-rotation policy.
     pub fn resolved_rotation(&self) -> ResolvedRotation {
         ResolvedRotation::app_default()
     }
