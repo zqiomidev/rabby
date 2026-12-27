@@ -1,0 +1,327 @@
+//! Appearance, font, density and UI-scale settings plus their YAML patches.
+
+use serde_yaml::Value;
+
+use super::terminal::{CursorShapePref, RightClickMode, TerminalUiSettings};
+use super::wasm::{parse_wasm_defaults, WasmDefaults};
+use super::yaml_patch::{patch_yaml_path, PatchValue};
+
+/// `app.theme_mode` selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeModePref {
+    /// Key absent: keep using `app.theme` directly (legacy behaviour).
+    #[default]
+    Unset,
+    Auto,
+    Dark,
+    Light,
+}
+
+impl ThemeModePref {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> Option<&'static str> {
+        match self {
+            Self::Unset => None,
+            Self::Auto => Some("auto"),
+            Self::Dark => Some("dark"),
+            Self::Light => Some("light"),
+        }
+    }
+}
+
+/// `app.density`: UI spacing preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiDensity {
+    #[default]
+    Compact,
+    Cozy,
+    Comfortable,
+}
+
+impl UiDensity {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "compact" => Some(Self::Compact),
+            "cozy" => Some(Self::Cozy),
+            "comfortable" => Some(Self::Comfortable),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Cozy => "cozy",
+            Self::Comfortable => "comfortable",
+        }
+    }
+
+    /// Default terminal inner padding (logical px) when a Profile does not set
+    /// `appearance.padding`. `compact` keeps the historical 12px default.
+    pub fn terminal_padding(self) -> f32 {
+        match self {
+            Self::Compact => 12.0,
+            Self::Cozy => 16.0,
+            Self::Comfortable => 20.0,
+        }
+    }
+
+    /// Vertical spacing used by the settings pages.
+    pub fn settings_gap(self) -> f32 {
+        match self {
+            Self::Compact => 12.0,
+            Self::Cozy => 16.0,
+            Self::Comfortable => 20.0,
+        }
+    }
+
+    /// Height of a settings navigation item.
+    pub fn nav_item_height(self) -> f32 {
+        match self {
+            Self::Compact => 34.0,
+            Self::Cozy => 38.0,
+            Self::Comfortable => 42.0,
+        }
+    }
+}
+
+/// Default overall UI zoom (`app.ui_scale`, 115%). Missing/invalid values
+/// fall back to this default.
+pub const DEFAULT_UI_SCALE: f32 = 1.15;
+
+/// Extra global settings not covered by `workspace_config::GuiSettings`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtraSettings {
+    pub theme_light: Option<String>,
+    pub theme_mode: ThemeModePref,
+    pub reduce_motion: bool,
+    pub density: UiDensity,
+    /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.15).
+    pub ui_scale: f32,
+    pub terminal: TerminalUiSettings,
+    pub wasm_defaults: WasmDefaults,
+}
+
+impl Default for ExtraSettings {
+    fn default() -> Self {
+        Self {
+            theme_light: None,
+            theme_mode: ThemeModePref::Unset,
+            reduce_motion: false,
+            density: UiDensity::Compact,
+            ui_scale: DEFAULT_UI_SCALE,
+            terminal: TerminalUiSettings::default(),
+            wasm_defaults: WasmDefaults::default(),
+        }
+    }
+}
+
+
+/// Parse the additive app/terminal fields from a `global.yaml` document.
+pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
+    let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
+        return ExtraSettings::default();
+    };
+    let mut extra = ExtraSettings::default();
+    if let Some(app) = value.get("app") {
+        extra.theme_light = app
+            .get("theme_light")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        extra.theme_mode = app
+            .get("theme_mode")
+            .and_then(Value::as_str)
+            .and_then(ThemeModePref::parse)
+            .unwrap_or_default();
+        extra.reduce_motion = app
+            .get("reduce_motion")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.density = app
+            .get("density")
+            .and_then(Value::as_str)
+            .and_then(UiDensity::parse)
+            .unwrap_or_default();
+        extra.ui_scale = app
+            .get("ui_scale")
+            .and_then(Value::as_f64)
+            .filter(|scale| (1.0..=1.5).contains(scale))
+            .map(|scale| scale as f32)
+            .unwrap_or(DEFAULT_UI_SCALE);
+    }
+    if let Some(terminal) = value.get("terminal") {
+        extra.terminal.copy_on_select = terminal
+            .get("copy_on_select")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.terminal.right_click = terminal
+            .get("right_click")
+            .and_then(Value::as_str)
+            .and_then(RightClickMode::parse)
+            .unwrap_or_default();
+        extra.terminal.paste_on_middle_click = terminal
+            .get("paste_on_middle_click")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.terminal.scroll_on_input = terminal
+            .get("scroll_on_input")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        extra.terminal.scroll_on_output = terminal
+            .get("scroll_on_output")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        extra.terminal.cursor_shape = terminal
+            .get("cursor_shape")
+            .and_then(Value::as_str)
+            .and_then(CursorShapePref::parse)
+            .unwrap_or_default();
+        extra.terminal.cursor_blink = terminal
+            .get("cursor_blink")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+    }
+    extra.wasm_defaults = parse_wasm_defaults(yaml);
+    extra
+}
+
+pub fn patch_app_locale(yaml: &str, locale: Option<&str>) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "locale"],
+        match locale.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(value) => PatchValue::Str(value.to_string()),
+            None => PatchValue::Null,
+        },
+    )
+}
+
+pub fn patch_app_theme(yaml: &str, theme: &str) -> String {
+    patch_yaml_path(yaml, &["app", "theme"], PatchValue::Str(theme.to_string()))
+}
+
+pub fn patch_app_theme_light(yaml: &str, theme: &str) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "theme_light"],
+        PatchValue::Str(theme.to_string()),
+    )
+}
+
+pub fn patch_app_theme_mode(yaml: &str, mode: ThemeModePref) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "theme_mode"],
+        match mode.as_yaml() {
+            Some(value) => PatchValue::Str(value.to_string()),
+            None => PatchValue::Null,
+        },
+    )
+}
+
+pub fn patch_app_reduce_motion(yaml: &str, reduce: bool) -> String {
+    patch_yaml_path(yaml, &["app", "reduce_motion"], PatchValue::Bool(reduce))
+}
+
+pub fn patch_app_density(yaml: &str, density: UiDensity) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "density"],
+        PatchValue::Str(density.as_yaml().to_string()),
+    )
+}
+
+pub fn patch_app_ui_scale(yaml: &str, scale: f32) -> String {
+    patch_yaml_path(yaml, &["app", "ui_scale"], PatchValue::Float(scale))
+}
+
+pub fn patch_font_mono(yaml: &str, family: &str) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "mono"],
+        PatchValue::Str(family.trim().to_string()),
+    )
+}
+
+pub fn patch_font_mono_size(yaml: &str, size: f32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "mono_size"],
+        PatchValue::Float(size),
+    )
+}
+
+pub fn patch_font_ligatures(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "ligatures"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_font_weight(yaml: &str, weight: u32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "font_weight"],
+        PatchValue::Int(i64::from(weight)),
+    )
+}
+
+pub fn patch_font_weight_bold(yaml: &str, weight: u32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "font_weight_bold"],
+        PatchValue::Int(i64::from(weight)),
+    )
+}
+
+pub fn patch_font_line_height(yaml: &str, line_height: f32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "line_height"],
+        PatchValue::Float(line_height),
+    )
+}
+
+pub fn patch_font_cjk_fallback(yaml: &str, fallbacks: &[String]) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "cjk_fallback"],
+        PatchValue::List(fallbacks.to_vec()),
+    )
+}
+
+pub fn patch_font_ui(yaml: &str, family: &str) -> String {
+    let trimmed = family.trim();
+    patch_yaml_path(
+        yaml,
+        &["app", "font", "ui"],
+        if trimmed.is_empty() {
+            PatchValue::Null
+        } else {
+            PatchValue::Str(trimmed.to_string())
+        },
+    )
+}
+
+pub fn patch_font_ui_size(yaml: &str, size: f32) -> String {
+    patch_yaml_path(yaml, &["app", "font", "ui_size"], PatchValue::Float(size))
+}
+
+pub fn patch_workspace_restore_layout(yaml: &str, restore: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["workspace", "restore_layout"],
+        PatchValue::Bool(restore),
+    )
+}

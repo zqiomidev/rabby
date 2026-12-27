@@ -159,7 +159,7 @@ mod tests {
         let util = include_str!("gpu_app/util.rs");
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let settings = include_str!("gpu_app/settings.rs");
-        let config = include_str!("settings_config.rs");
+        let config = include_str!("settings_config/mod.rs");
         // Default zoom is 115% for missing/invalid/Default values.
         assert!(config.contains("pub const DEFAULT_UI_SCALE: f32 = 1.15"));
         assert!(config.contains("ui_scale: DEFAULT_UI_SCALE"));
@@ -609,7 +609,7 @@ mod tests {
     fn connections_management_page_and_modal_are_wired_to_core() {
         let app = include_str!("gpu_app.rs");
         let connections = include_str!("gpu_app/connections.rs");
-        let config_edit = include_str!("config_file_edit.rs");
+        let config_edit = include_str!("config_file_edit/mod.rs");
         let icons = include_str!("gpu_app/icons.rs");
 
         // Self-contained module declaration + state field + pending responses.
@@ -1071,7 +1071,7 @@ mod tests {
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
         let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
-        let config = include_str!("settings_config.rs");
+        let config = include_str!("settings_config/mod.rs");
         let dialogs = include_str!("gpu_app/connection_dialogs.rs");
         let picker = include_str!("gpu_app/picker.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
@@ -1226,7 +1226,7 @@ mod tests {
         let settings_view = include_str!("gpu_app/settings_view.rs");
         let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
         let about = include_str!("gpu_app/about.rs");
-        let config = include_str!("settings_config.rs");
+        let config = include_str!("settings_config/mod.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
 
@@ -1585,7 +1585,7 @@ mod tests {
     fn regular_settings_controls_are_wired_and_inert_ones_removed() {
         let settings = include_str!("gpu_app/settings.rs");
         let view = include_str!("gpu_app/settings_view.rs");
-        let config = include_str!("settings_config.rs");
+        let config = include_str!("settings_config/mod.rs");
         let topbar = include_str!("gpu_app/topbar.rs");
         let about = include_str!("gpu_app/about.rs");
 
@@ -1768,7 +1768,7 @@ mod tests {
         let app = include_str!("gpu_app.rs");
         let view = include_str!("gpu_app/settings_view.rs");
         let settings = include_str!("gpu_app/settings.rs");
-        let config = include_str!("settings_config.rs");
+        let config = include_str!("settings_config/mod.rs");
         let shell = include_str!("shell_integration.rs");
         let terminal = include_str!("terminal_element.rs");
         let layout = include_str!("terminal_layout.rs");
@@ -2158,7 +2158,7 @@ mod tests {
         let panels = include_str!("gpu_app/config_panels.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
         let about = include_str!("gpu_app/about.rs");
-        let config = include_str!("settings_config.rs");
+        let config = include_str!("settings_config/mod.rs");
         let defaults = include_str!("highlight_defaults.rs");
         let workspace = include_str!("workspace_config.rs");
         let profile = include_str!("../../../crates/profile/src/model.rs");
