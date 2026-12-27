@@ -28,6 +28,9 @@ pub const DEFAULT_KEEPALIVE_INTERVAL_SECONDS: u32 = 30;
 pub const DEFAULT_KEEPALIVE_COUNT: u32 = 3;
 /// Maximum ProxyJump chain depth (guards against cycles and runaway configs).
 pub const MAX_JUMP_DEPTH: usize = 5;
+/// Logical host used for known_hosts and error messages when `proxy_command`
+/// is configured without a destination `host`.
+pub const PROXY_COMMAND_FALLBACK_HOST: &str = "proxy-command";
 
 /// Authentication method with `secret://` references validated but unresolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +166,39 @@ fn parse_reconnect(profile: &Profile) -> Option<ReconnectPolicy> {
     })
 }
 
+/// Transport proxy used to reach the SSH endpoint (mutually exclusive with
+/// ProxyJump/other proxy modes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SshProxySpec {
+    /// Run a local command through a shell and speak SSH over its stdin/stdout.
+    Command { command: String },
+    /// SOCKS5 proxy (no authentication) with a CONNECT request to `host:port`.
+    Socks5 { host: String, port: u16 },
+    /// HTTP proxy using a `CONNECT host:port HTTP/1.1` tunnel.
+    Http { host: String, port: u16 },
+}
+
+/// Validated SSH algorithm preferences. Empty lists leave russh defaults
+/// untouched; non-empty lists replace that algorithm family in the given order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SshAlgorithmsSpec {
+    pub ciphers: Vec<String>,
+    pub kex: Vec<String>,
+    pub hmac: Vec<String>,
+    pub host_keys: Vec<String>,
+    pub compression: Vec<String>,
+}
+
+impl SshAlgorithmsSpec {
+    fn is_empty(&self) -> bool {
+        self.ciphers.is_empty()
+            && self.kex.is_empty()
+            && self.hmac.is_empty()
+            && self.host_keys.is_empty()
+            && self.compression.is_empty()
+    }
+}
+
 /// Resolved parameters for opening an SSH terminal session.
 #[derive(Debug, Clone)]
 pub struct SshSpawnSpec {
@@ -183,6 +219,24 @@ pub struct SshSpawnSpec {
     pub jump_hosts: Vec<SshJumpSpec>,
     pub forwards: SshForwardsSpec,
     pub reconnect: Option<ReconnectPolicy>,
+    /// Proxy transport for the first hop (`proxy_command` / SOCKS5 / HTTP).
+    pub proxy: Option<SshProxySpec>,
+    /// Request X11 forwarding (`x11-req` + local X server relay).
+    pub x11: bool,
+    /// Forward the local ssh-agent to the remote host.
+    pub agent_forward: bool,
+    /// Suppress the server's authentication banner (handled by consumers).
+    pub skip_banner: bool,
+    /// Prefer reusing an existing transport (handled by callers/session layer).
+    pub reuse_session: bool,
+    /// Remember the remote cwd across reconnects (handled by callers/session layer).
+    pub remember_cwd: bool,
+    /// Login script entries (executed by consumers after the shell starts).
+    pub scripts: Vec<dotterm_profile::model::LoginScriptConfig>,
+    /// Input processing options (backspace translation; applied by consumers).
+    pub input: Option<dotterm_profile::model::InputProcessingConfig>,
+    /// Preferred SSH algorithms; `None` keeps russh defaults.
+    pub algorithms: Option<SshAlgorithmsSpec>,
 }
 
 /// Source of Profiles for resolving `jump_hosts[].id` references.
@@ -242,11 +296,37 @@ impl SshSpawnSpec {
             env,
             connect_timeout_seconds,
             term,
-            ..
+            proxy_command,
+            socks_proxy_host,
+            socks_proxy_port,
+            http_proxy_host,
+            http_proxy_port,
+            x11,
+            agent_forward,
+            skip_banner,
+            reuse_session,
+            remember_cwd,
+            scripts,
+            input,
+            algorithms,
         }) = &profile.connection
         else {
             return Err(AdapterError::NotSsh);
         };
+
+        let proxy = parse_proxy(
+            proxy_command.as_deref(),
+            socks_proxy_host.as_deref(),
+            *socks_proxy_port,
+            http_proxy_host.as_deref(),
+            *http_proxy_port,
+        )?;
+        if proxy.is_some() && !jump_hosts.is_empty() {
+            return Err(AdapterError::Config(
+                "SSH proxy (proxy_command/socks_proxy/http_proxy) cannot be combined with jump_hosts (ProxyJump); configure only one".into(),
+            ));
+        }
+        let proxy_command_mode = matches!(proxy, Some(SshProxySpec::Command { .. }));
 
         let endpoint = parse_endpoint(
             host,
@@ -256,6 +336,7 @@ impl SshSpawnSpec {
             known_hosts.as_ref(),
             *connect_timeout_seconds,
             keepalive.as_ref(),
+            proxy_command_mode,
         )?;
 
         let mut jumps = Vec::new();
@@ -277,6 +358,7 @@ impl SshSpawnSpec {
         }
 
         let forwards = parse_forwards(forwards.as_ref())?;
+        let algorithms = parse_algorithms(algorithms.as_ref())?;
 
         Ok(Self {
             host: endpoint.host,
@@ -299,6 +381,15 @@ impl SshSpawnSpec {
             jump_hosts: jumps,
             forwards,
             reconnect: parse_reconnect(profile),
+            proxy,
+            x11: *x11,
+            agent_forward: *agent_forward,
+            skip_banner: *skip_banner,
+            reuse_session: *reuse_session,
+            remember_cwd: *remember_cwd,
+            scripts: scripts.clone(),
+            input: input.clone(),
+            algorithms,
         })
     }
 }
@@ -354,6 +445,7 @@ fn resolve_jump_hosts<R: ProfileResolver + ?Sized>(
             known_hosts.as_ref(),
             *connect_timeout_seconds,
             keepalive.as_ref(),
+            false,
         )
         .map_err(|e| {
             AdapterError::Config(format!("invalid jump host Profile '{id}': {e}"))
@@ -378,9 +470,15 @@ fn parse_endpoint(
     known_hosts: Option<&dotterm_profile::KnownHostsConfig>,
     connect_timeout_seconds: Option<u32>,
     keepalive: Option<&dotterm_profile::model::KeepaliveConfig>,
+    allow_empty_host: bool,
 ) -> Result<SshEndpointSpec, AdapterError> {
     let host = host.trim();
-    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if host.is_empty() && !allow_empty_host {
+        return Err(AdapterError::Config(
+            "SSH host must be a non-empty hostname or address".into(),
+        ));
+    }
+    if !host.is_empty() && host.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(AdapterError::Config(
             "SSH host must be a non-empty hostname or address".into(),
         ));
@@ -459,6 +557,154 @@ fn parse_endpoint(
         connect_timeout: Duration::from_secs(u64::from(connect_timeout_seconds)),
         keepalive,
     })
+}
+
+fn parse_proxy(
+    proxy_command: Option<&str>,
+    socks_host: Option<&str>,
+    socks_port: Option<u16>,
+    http_host: Option<&str>,
+    http_port: Option<u16>,
+) -> Result<Option<SshProxySpec>, AdapterError> {
+    let command = match proxy_command.map(str::trim) {
+        Some("") | None => None,
+        Some(cmd) => {
+            if cmd.contains('\0') {
+                return Err(AdapterError::Config(
+                    "proxy_command must not contain NUL characters".into(),
+                ));
+            }
+            Some(SshProxySpec::Command {
+                command: cmd.to_string(),
+            })
+        }
+    };
+    let socks = parse_proxy_host_port("socks", socks_host, socks_port)?;
+    let http = parse_proxy_host_port("http", http_host, http_port)?;
+
+    let mut configured: Vec<&str> = Vec::new();
+    if command.is_some() {
+        configured.push("proxy_command");
+    }
+    if socks.is_some() {
+        configured.push("socks_proxy");
+    }
+    if http.is_some() {
+        configured.push("http_proxy");
+    }
+    if configured.len() > 1 {
+        return Err(AdapterError::Config(format!(
+            "{} are mutually exclusive; configure only one SSH proxy",
+            configured.join(", ")
+        )));
+    }
+    Ok(command.or(socks).or(http))
+}
+
+fn parse_proxy_host_port(
+    kind: &str,
+    host: Option<&str>,
+    port: Option<u16>,
+) -> Result<Option<SshProxySpec>, AdapterError> {
+    let (host, port) = match (host, port) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => {
+            return Err(AdapterError::Config(format!(
+                "{kind}_proxy_host requires {kind}_proxy_port"
+            )))
+        }
+        (None, Some(_)) => {
+            return Err(AdapterError::Config(format!(
+                "{kind}_proxy_port requires {kind}_proxy_host"
+            )))
+        }
+        (Some(host), Some(port)) => (host.trim(), port),
+    };
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AdapterError::Config(format!(
+            "{kind}_proxy_host must be a non-empty hostname or address"
+        )));
+    }
+    if host.len() > 255 || host.starts_with('-') {
+        return Err(AdapterError::Config(format!(
+            "{kind}_proxy_host is not a valid hostname or address"
+        )));
+    }
+    if port == 0 {
+        return Err(AdapterError::Config(format!(
+            "{kind}_proxy_port must be between 1 and 65535"
+        )));
+    }
+    let spec = if kind == "socks" {
+        SshProxySpec::Socks5 {
+            host: host.to_string(),
+            port,
+        }
+    } else {
+        SshProxySpec::Http {
+            host: host.to_string(),
+            port,
+        }
+    };
+    Ok(Some(spec))
+}
+
+fn parse_algorithms(
+    config: Option<&dotterm_profile::model::SshAlgorithmsConfig>,
+) -> Result<Option<SshAlgorithmsSpec>, AdapterError> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let spec = SshAlgorithmsSpec {
+        ciphers: validate_algorithm_list("ciphers", &config.ciphers, |name| {
+            russh::cipher::Name::try_from(name).is_ok()
+        })?,
+        kex: validate_algorithm_list("kex", &config.kex, |name| {
+            russh::kex::Name::try_from(name).is_ok()
+        })?,
+        hmac: validate_algorithm_list("hmac", &config.hmac, |name| {
+            russh::mac::Name::try_from(name).is_ok()
+        })?,
+        host_keys: validate_algorithm_list("host_keys", &config.host_keys, |name| {
+            name.parse::<russh::keys::Algorithm>().is_ok_and(|algo| {
+                russh::Preferred::DEFAULT
+                    .key
+                    .iter()
+                    .any(|supported| *supported == algo)
+            })
+        })?,
+        compression: validate_algorithm_list("compression", &config.compression, |name| {
+            russh::compression::Name::try_from(name).is_ok()
+        })?,
+    };
+    if spec.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(spec))
+    }
+}
+
+fn validate_algorithm_list(
+    kind: &str,
+    list: &[String],
+    supported: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, AdapterError> {
+    let mut out = Vec::with_capacity(list.len());
+    for raw in list {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err(AdapterError::Config(format!(
+                "algorithms.{kind} contains an empty algorithm name"
+            )));
+        }
+        if !supported(name) {
+            return Err(AdapterError::Config(format!(
+                "unsupported SSH {kind} algorithm '{name}'"
+            )));
+        }
+        out.push(name.to_string());
+    }
+    Ok(out)
 }
 
 fn parse_forwards(
@@ -1172,5 +1418,185 @@ mod tests {
         assert!(parse_host_port("host:65536").is_err());
         assert!(parse_host_port("[::1]").is_err());
         assert!(parse_host_port("").is_err());
+    }
+
+    #[test]
+    fn parses_proxy_command_with_empty_host_and_proxy_modes() {
+        // proxy_command permits an empty host.
+        let profile = ssh_profile(
+            "  host: \"\"\n  username: dev\n  auth:\n    method: agent\n  proxy_command: \"ssh -W target:22 bastion\"\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        assert_eq!(spec.host, "");
+        assert_eq!(
+            spec.proxy,
+            Some(SshProxySpec::Command {
+                command: "ssh -W target:22 bastion".into()
+            })
+        );
+
+        // proxy_command with a host keeps the host for known_hosts.
+        let with_host = ssh_profile(
+            "  host: target.internal\n  username: dev\n  auth:\n    method: agent\n  proxy_command: \"nc target.internal 22\"\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&with_host, 80, 24).unwrap();
+        assert_eq!(spec.host, "target.internal");
+        assert!(matches!(spec.proxy, Some(SshProxySpec::Command { .. })));
+
+        // SOCKS5 proxy mode.
+        let socks = ssh_profile(
+            "  host: target.internal\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: 1080\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&socks, 80, 24).unwrap();
+        assert_eq!(
+            spec.proxy,
+            Some(SshProxySpec::Socks5 {
+                host: "127.0.0.1".into(),
+                port: 1080,
+            })
+        );
+
+        // HTTP proxy mode.
+        let http = ssh_profile(
+            "  host: target.internal\n  username: dev\n  auth:\n    method: agent\n  http_proxy_host: proxy.local\n  http_proxy_port: 3128\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&http, 80, 24).unwrap();
+        assert_eq!(
+            spec.proxy,
+            Some(SshProxySpec::Http {
+                host: "proxy.local".into(),
+                port: 3128,
+            })
+        );
+
+        // Blank proxy_command is treated as unset.
+        let blank = ssh_profile(
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  proxy_command: \"   \"\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&blank, 80, 24).unwrap();
+        assert_eq!(spec.proxy, None);
+    }
+
+    #[test]
+    fn proxy_validation_rejects_invalid_combinations() {
+        let cases = [
+            // empty host without proxy_command
+            "  host: \"\"\n  username: dev\n  auth:\n    method: agent\n",
+            // proxy host/port must be paired
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: 127.0.0.1\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_port: 1080\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  http_proxy_host: proxy.local\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  http_proxy_port: 8080\n",
+            // port 0
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: 0\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  http_proxy_host: 127.0.0.1\n  http_proxy_port: 0\n",
+            // blank/invalid proxy host
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: \"  \"\n  socks_proxy_port: 1080\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  http_proxy_host: \"bad host\"\n  http_proxy_port: 8080\n",
+            // empty host with socks/http is still rejected
+            "  host: \"\"\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: 1080\n",
+            // mutually exclusive proxies
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  proxy_command: \"cat\"\n  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: 1080\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: 1080\n  http_proxy_host: 127.0.0.1\n  http_proxy_port: 8080\n",
+            // proxy cannot be combined with ProxyJump
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  proxy_command: \"cat\"\n  jump_hosts:\n    - id: bastion\n",
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: 1080\n  jump_hosts:\n    - id: bastion\n",
+            // NUL in proxy command
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  proxy_command: \"cat\\u0000x\"\n",
+        ];
+        for bad in cases {
+            let err = SshSpawnSpec::from_profile(&ssh_profile(bad), 80, 24).unwrap_err();
+            assert_eq!(err.code(), "ssh_config_error", "input: {bad}");
+        }
+    }
+
+    #[test]
+    fn parses_algorithms_in_order_and_rejects_unknown_names() {
+        let profile = ssh_profile(
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  algorithms:\n    ciphers: [aes256-gcm@openssh.com, aes128-ctr]\n    kex: [curve25519-sha256, ecdh-sha2-nistp256]\n    hmac: [hmac-sha2-512, hmac-sha2-256]\n    host_keys: [ssh-ed25519, rsa-sha2-512]\n    compression: [zlib, none]\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        assert_eq!(
+            spec.algorithms,
+            Some(SshAlgorithmsSpec {
+                ciphers: vec!["aes256-gcm@openssh.com".into(), "aes128-ctr".into()],
+                kex: vec!["curve25519-sha256".into(), "ecdh-sha2-nistp256".into()],
+                hmac: vec!["hmac-sha2-512".into(), "hmac-sha2-256".into()],
+                host_keys: vec!["ssh-ed25519".into(), "rsa-sha2-512".into()],
+                compression: vec!["zlib".into(), "none".into()],
+            })
+        );
+
+        // Empty lists keep defaults (normalized to None).
+        let empty = ssh_profile(
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  algorithms:\n    ciphers: []\n    kex: []\n    hmac: []\n    host_keys: []\n    compression: []\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&empty, 80, 24).unwrap();
+        assert_eq!(spec.algorithms, None);
+
+        // Unknown algorithm names are configuration errors, never silently ignored.
+        for (field, value) in [
+            ("ciphers", "bogus-cipher"),
+            ("kex", "bogus-kex"),
+            ("hmac", "bogus-hmac"),
+            ("host_keys", "ssh-dss"),
+            ("compression", "bogus-compression"),
+        ] {
+            let bad = format!(
+                "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  algorithms:\n    {field}: [{value}]\n"
+            );
+            let err = SshSpawnSpec::from_profile(&ssh_profile(&bad), 80, 24).unwrap_err();
+            assert_eq!(err.code(), "ssh_config_error", "field: {field}");
+            assert!(
+                err.to_string().contains(value),
+                "error should name the unsupported algorithm: {err}"
+            );
+        }
+
+        // Unknown name alongside known names also fails.
+        let mixed = ssh_profile(
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  algorithms:\n    ciphers: [aes128-ctr, nope]\n",
+        );
+        assert_eq!(
+            SshSpawnSpec::from_profile(&mixed, 80, 24).unwrap_err().code(),
+            "ssh_config_error"
+        );
+    }
+
+    #[test]
+    fn parses_advanced_ssh_fields_and_defaults() {
+        let defaults = SshSpawnSpec::from_profile(
+            &ssh_profile("  host: example.com\n  username: dev\n  auth:\n    method: agent\n"),
+            80,
+            24,
+        )
+        .unwrap();
+        assert!(!defaults.x11);
+        assert!(!defaults.agent_forward);
+        assert!(!defaults.skip_banner);
+        assert!(defaults.reuse_session);
+        assert!(!defaults.remember_cwd);
+        assert!(defaults.scripts.is_empty());
+        assert!(defaults.input.is_none());
+
+        let profile = ssh_profile(
+            "  host: example.com\n  username: dev\n  auth:\n    method: agent\n  x11: true\n  agent_forward: true\n  skip_banner: true\n  reuse_session: false\n  remember_cwd: true\n  scripts:\n    - expect: \"$ \"\n      send: \"cd /srv\\n\"\n      is_regex: false\n      optional: true\n  input:\n    backspace: ctrl-h\n",
+        );
+        let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        assert!(spec.x11);
+        assert!(spec.agent_forward);
+        assert!(spec.skip_banner);
+        assert!(!spec.reuse_session);
+        assert!(spec.remember_cwd);
+        assert_eq!(spec.scripts.len(), 1);
+        assert_eq!(spec.scripts[0].expect, "$ ");
+        assert_eq!(spec.scripts[0].send, "cd /srv\n");
+        assert!(spec.scripts[0].optional);
+        assert_eq!(
+            spec.input,
+            Some(dotterm_profile::model::InputProcessingConfig {
+                backspace: dotterm_profile::model::BackspaceMode::CtrlH,
+            })
+        );
     }
 }

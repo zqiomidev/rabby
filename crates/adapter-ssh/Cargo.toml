@@ -12,7 +12,7 @@ dotterm-profile.workspace = true
 dotterm-session.workspace = true
 dotterm-secrets.workspace = true
 async-trait.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 thiserror.workspace = true
 tracing.workspace = true
 # already in the dependency graph via russh (locked versions)

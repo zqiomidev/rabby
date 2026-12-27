@@ -13,6 +13,8 @@
 mod config;
 mod forward;
 mod known_hosts;
+mod proxy;
+mod x11;
 
 use std::{
     borrow::Cow,
@@ -47,9 +49,10 @@ use tokio::{
 pub use config::{
     default_known_hosts_path, expand_local_path, home_dir, parse_host_port, remote_cd_command,
     DynamicForwardSpec, KeepaliveSpec, KnownHostsSpec, PortForwardSpec, ProfileResolver,
-    ReconnectPolicy, SshAuthSpec, SshEndpointSpec, SshForwardsSpec, SshJumpSpec, SshSpawnSpec,
-    DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_KEEPALIVE_COUNT, DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
-    DEFAULT_SSH_PORT, DEFAULT_TERM, MAX_JUMP_DEPTH,
+    ReconnectPolicy, SshAlgorithmsSpec, SshAuthSpec, SshEndpointSpec, SshForwardsSpec, SshJumpSpec,
+    SshProxySpec, SshSpawnSpec, DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_KEEPALIVE_COUNT,
+    DEFAULT_KEEPALIVE_INTERVAL_SECONDS, DEFAULT_SSH_PORT, DEFAULT_TERM, MAX_JUMP_DEPTH,
+    PROXY_COMMAND_FALLBACK_HOST,
 };
 pub use known_hosts::{
     decide, evaluate, evaluate_certificate, has_cert_authority_for, learn, learn_host_key,
@@ -255,7 +258,13 @@ pub(crate) struct ClientHandler {
     policy: KnownHostsPolicy,
     entries: Vec<HostEntry>,
     remote_forwards: forward::RemoteForwardMap,
+    /// Accept server-opened `auth-agent@openssh.com` channels and relay to the local agent.
+    agent_forward: bool,
+    /// Accept server-opened `x11` channels and relay to the local X server.
+    x11: Option<x11::X11Target>,
 }
+
+
 
 impl client::Handler for ClientHandler {
     type Error = HandlerError;
@@ -358,6 +367,63 @@ impl client::Handler for ClientHandler {
         }
     }
 
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        reply: ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> Result<(), Self::Error> {
+        if !self.agent_forward {
+            reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        }
+        match connect_agent().await {
+            Ok(agent) => {
+                reply.accept().await;
+                let mut agent_stream = agent.into_inner();
+                tokio::spawn(async move {
+                    let mut channel_stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut channel_stream, &mut agent_stream)
+                        .await;
+                });
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "SSH agent forwarding: cannot connect to local ssh-agent");
+                reply.reject(ChannelOpenFailure::ConnectFailed).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(target) = self.x11.clone() else {
+            reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        };
+        match x11::connect(&target).await {
+            Ok(stream) => {
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut stream = stream;
+                    let mut channel_stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut channel_stream).await;
+                });
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "X11 forwarding: cannot connect to local X server");
+                reply.reject(ChannelOpenFailure::ConnectFailed).await;
+            }
+        }
+        Ok(())
+    }
+
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
         channel: russh::Channel<Msg>,
@@ -441,6 +507,7 @@ type DynAgent<'a> = russh::keys::agent::client::AgentClient<
 enum Transport {
     Tcp(TcpStream),
     Channel(ChannelStream<Msg>),
+    Proxy(proxy::ProxyCommandStream),
 }
 
 impl AsyncRead for Transport {
@@ -452,6 +519,7 @@ impl AsyncRead for Transport {
         match self.get_mut() {
             Self::Tcp(s) => Pin::new(s).poll_read(cx, buf),
             Self::Channel(s) => Pin::new(s).poll_read(cx, buf),
+            Self::Proxy(s) => Pin::new(s).poll_read(cx, buf),
         }
     }
 }
@@ -465,6 +533,7 @@ impl AsyncWrite for Transport {
         match self.get_mut() {
             Self::Tcp(s) => Pin::new(s).poll_write(cx, buf),
             Self::Channel(s) => Pin::new(s).poll_write(cx, buf),
+            Self::Proxy(s) => Pin::new(s).poll_write(cx, buf),
         }
     }
 
@@ -472,6 +541,7 @@ impl AsyncWrite for Transport {
         match self.get_mut() {
             Self::Tcp(s) => Pin::new(s).poll_flush(cx),
             Self::Channel(s) => Pin::new(s).poll_flush(cx),
+            Self::Proxy(s) => Pin::new(s).poll_flush(cx),
         }
     }
 
@@ -479,6 +549,7 @@ impl AsyncWrite for Transport {
         match self.get_mut() {
             Self::Tcp(s) => Pin::new(s).poll_shutdown(cx),
             Self::Channel(s) => Pin::new(s).poll_shutdown(cx),
+            Self::Proxy(s) => Pin::new(s).poll_shutdown(cx),
         }
     }
 }
@@ -767,6 +838,11 @@ async fn establish(
     remote_registry: forward::RemoteForwardMap,
 ) -> Result<Established, AdapterError> {
     let target_endpoint = endpoint_from_spec(spec);
+    let x11_spec = if spec.x11 {
+        Some(x11::resolve().map_err(AdapterError::Config)?)
+    } else {
+        None
+    };
 
     // 1. Load all known_hosts files and resolve all authentication material
     //    before any network activity so corrupt files / missing secrets fail
@@ -807,23 +883,40 @@ async fn establish(
     for (index, hop) in hops.into_iter().enumerate() {
         let is_target = index + 1 == total;
         let label = hop.jump_id.as_deref();
-        let host = hop.endpoint.host.clone();
         let port = hop.endpoint.port;
+        let host = if hop.endpoint.host.is_empty() {
+            match &spec.proxy {
+                Some(SshProxySpec::Command { .. }) if is_target => {
+                    PROXY_COMMAND_FALLBACK_HOST.to_string()
+                }
+                _ => hop.endpoint.host.clone(),
+            }
+        } else {
+            hop.endpoint.host.clone()
+        };
 
         // 2a. Transport to this hop: direct TCP for the first hop, otherwise a
-        //     direct-tcpip channel through the previous jump host.
+        //     direct-tcpip channel through the previous jump host. A configured
+        //     proxy replaces the direct TCP connect of the first hop.
         let transport = if index == 0 {
-            let stream = TcpStream::connect((hop.endpoint.host.as_str(), hop.endpoint.port))
-                .await
-                .map_err(|e| AdapterError::Connect {
-                    host: host.clone(),
-                    port,
-                    detail: match label {
-                        Some(id) => format!("via jump host '{id}': {e}"),
-                        None => e.to_string(),
-                    },
-                })?;
-            Transport::Tcp(stream)
+            match &spec.proxy {
+                Some(proxy_spec) => {
+                    open_proxy_transport(proxy_spec, &hop.endpoint.host, port, &host).await?
+                }
+                None => {
+                    let stream = TcpStream::connect((hop.endpoint.host.as_str(), hop.endpoint.port))
+                        .await
+                        .map_err(|e| AdapterError::Connect {
+                            host: host.clone(),
+                            port,
+                            detail: match label {
+                                Some(id) => format!("via jump host '{id}': {e}"),
+                                None => e.to_string(),
+                            },
+                        })?;
+                    Transport::Tcp(stream)
+                }
+            }
         } else {
             let Some(previous) = jumps.last() else {
                 return Err(AdapterError::Jump {
@@ -861,6 +954,12 @@ async fn establish(
             } else {
                 Arc::new(Mutex::new(HashMap::new()))
             },
+            agent_forward: is_target && spec.agent_forward,
+            x11: if is_target {
+                x11_spec.as_ref().map(|x11| x11.target.clone())
+            } else {
+                None
+            },
         };
         let mut config = client::Config::default();
         config.keepalive_interval = hop.endpoint.keepalive.interval;
@@ -868,6 +967,9 @@ async fn establish(
         config.nodelay = true;
         if known_hosts::has_cert_authority_for(&handler.entries, &host, port) {
             config.preferred.host_key_certificates = Cow::Owned(certificate_algorithms());
+        }
+        if is_target {
+            apply_algorithms(&mut config, spec.algorithms.as_ref())?;
         }
         let config = Arc::new(config);
         let mut session = client::connect_stream(config, transport, handler)
@@ -915,6 +1017,24 @@ async fn establish(
         )
         .await
         .map_err(|e| AdapterError::SessionSetup(format!("PTY request failed: {e}")))?;
+    if let Some(x11_spec) = &x11_spec {
+        channel
+            .request_x11(
+                false,
+                false,
+                x11_spec.protocol.as_str(),
+                x11_spec.cookie.as_str(),
+                x11_spec.screen,
+            )
+            .await
+            .map_err(|e| AdapterError::SessionSetup(format!("X11 request failed: {e}")))?;
+    }
+    if spec.agent_forward {
+        channel
+            .agent_forward(false)
+            .await
+            .map_err(|e| AdapterError::SessionSetup(format!("agent forwarding request failed: {e}")))?;
+    }
     for (name, value) in &spec.env {
         // Servers reject unknown env names unless AcceptEnv allows them;
         // failures are not fatal and want_reply is false.
@@ -940,6 +1060,122 @@ async fn establish(
         read_half,
         write_half,
     })
+}
+
+/// Open the first-hop transport through the configured proxy. Runtime failures
+/// map to the same connect error as a direct TCP failure.
+async fn open_proxy_transport(
+    proxy: &SshProxySpec,
+    target_host: &str,
+    target_port: u16,
+    label_host: &str,
+) -> Result<Transport, AdapterError> {
+    let connect_err = |detail: String| AdapterError::Connect {
+        host: label_host.to_string(),
+        port: target_port,
+        detail,
+    };
+    match proxy {
+        SshProxySpec::Command { command } => {
+            let stream = proxy::ProxyCommandStream::spawn(command).map_err(|e| {
+                connect_err(format!("cannot start proxy_command: {e}"))
+            })?;
+            Ok(Transport::Proxy(stream))
+        }
+        SshProxySpec::Socks5 { host, port } => {
+            let mut stream = TcpStream::connect((host.as_str(), *port))
+                .await
+                .map_err(|e| {
+                    connect_err(format!("cannot connect to SOCKS5 proxy {host}:{port}: {e}"))
+                })?;
+            proxy::socks5_handshake(&mut stream, target_host, target_port)
+                .await
+                .map_err(|e| connect_err(format!("SOCKS5 proxy {host}:{port}: {e}")))?;
+            Ok(Transport::Tcp(stream))
+        }
+        SshProxySpec::Http { host, port } => {
+            let mut stream = TcpStream::connect((host.as_str(), *port))
+                .await
+                .map_err(|e| {
+                    connect_err(format!("cannot connect to HTTP proxy {host}:{port}: {e}"))
+                })?;
+            proxy::http_connect_handshake(&mut stream, target_host, target_port)
+                .await
+                .map_err(|e| connect_err(format!("HTTP proxy {host}:{port}: {e}")))?;
+            Ok(Transport::Tcp(stream))
+        }
+    }
+}
+
+/// Apply validated algorithm preferences onto the russh client config.
+/// Non-empty lists replace that family in order; empty lists keep defaults.
+fn apply_algorithms(
+    config: &mut client::Config,
+    algorithms: Option<&SshAlgorithmsSpec>,
+) -> Result<(), AdapterError> {
+    let Some(algorithms) = algorithms else {
+        return Ok(());
+    };
+    if !algorithms.ciphers.is_empty() {
+        let mut list = Vec::with_capacity(algorithms.ciphers.len());
+        for name in &algorithms.ciphers {
+            let parsed = russh::cipher::Name::try_from(name.as_str()).map_err(|_| {
+                AdapterError::Config(format!("unsupported SSH ciphers algorithm '{name}'"))
+            })?;
+            list.push(parsed);
+        }
+        config.preferred.cipher = Cow::Owned(list);
+    }
+    if !algorithms.kex.is_empty() {
+        let mut list = Vec::with_capacity(algorithms.kex.len());
+        for name in &algorithms.kex {
+            let parsed = russh::kex::Name::try_from(name.as_str()).map_err(|_| {
+                AdapterError::Config(format!("unsupported SSH kex algorithm '{name}'"))
+            })?;
+            list.push(parsed);
+        }
+        config.preferred.kex = Cow::Owned(list);
+    }
+    if !algorithms.hmac.is_empty() {
+        let mut list = Vec::with_capacity(algorithms.hmac.len());
+        for name in &algorithms.hmac {
+            let parsed = russh::mac::Name::try_from(name.as_str()).map_err(|_| {
+                AdapterError::Config(format!("unsupported SSH hmac algorithm '{name}'"))
+            })?;
+            list.push(parsed);
+        }
+        config.preferred.mac = Cow::Owned(list);
+    }
+    if !algorithms.host_keys.is_empty() {
+        let mut list = Vec::with_capacity(algorithms.host_keys.len());
+        for name in &algorithms.host_keys {
+            let parsed = name
+                .parse::<Algorithm>()
+                .ok()
+                .filter(|algo| {
+                    russh::Preferred::DEFAULT
+                        .key
+                        .iter()
+                        .any(|supported| supported == algo)
+                })
+                .ok_or_else(|| {
+                    AdapterError::Config(format!("unsupported SSH host_keys algorithm '{name}'"))
+                })?;
+            list.push(parsed);
+        }
+        config.preferred.key = Cow::Owned(list);
+    }
+    if !algorithms.compression.is_empty() {
+        let mut list = Vec::with_capacity(algorithms.compression.len());
+        for name in &algorithms.compression {
+            let parsed = russh::compression::Name::try_from(name.as_str()).map_err(|_| {
+                AdapterError::Config(format!("unsupported SSH compression algorithm '{name}'"))
+            })?;
+            list.push(parsed);
+        }
+        config.preferred.compression = Cow::Owned(list);
+    }
+    Ok(())
 }
 
 fn map_connect_error(
@@ -1494,6 +1730,8 @@ mod tests {
             policy,
             entries,
             remote_forwards: Arc::new(Mutex::new(HashMap::new())),
+            agent_forward: false,
+            x11: None,
         }
     }
 
@@ -1541,6 +1779,8 @@ mod tests {
             policy: KnownHostsPolicy::AcceptNew,
             entries,
             remote_forwards: Arc::new(Mutex::new(HashMap::new())),
+            agent_forward: false,
+            x11: None,
         };
         assert!(h
             .check_server_key(&PublicKeyOrCertificate::from(key_a()))
@@ -2659,6 +2899,8 @@ mod tests {
             policy: KnownHostsPolicy::Strict,
             entries,
             remote_forwards: Arc::new(Mutex::new(HashMap::new())),
+            agent_forward: false,
+            x11: None,
         };
         let config = Arc::new(client::Config::default());
         client::connect(config, ("127.0.0.1", port), handler)
@@ -3259,6 +3501,231 @@ mod tests {
         assert!(String::from_utf8_lossy(&second).contains("welcome-1"));
         assert_eq!(adapter.status(), TransportStatus::Connected);
         adapter.close().await.unwrap();
+        server_task.abort();
+    }
+
+    #[test]
+    fn algorithms_apply_to_russh_preferences_in_order() {
+        let mut config = client::Config::default();
+        let spec = SshAlgorithmsSpec {
+            ciphers: vec!["aes256-gcm@openssh.com".into(), "aes128-ctr".into()],
+            kex: vec!["curve25519-sha256".into(), "ecdh-sha2-nistp256".into()],
+            hmac: vec!["hmac-sha2-512".into(), "hmac-sha2-256".into()],
+            host_keys: vec!["ssh-ed25519".into(), "rsa-sha2-512".into()],
+            compression: vec!["zlib".into(), "none".into()],
+        };
+        apply_algorithms(&mut config, Some(&spec)).unwrap();
+        assert_eq!(
+            config
+                .preferred
+                .cipher
+                .iter()
+                .map(|name| name.as_ref().to_string())
+                .collect::<Vec<_>>(),
+            vec!["aes256-gcm@openssh.com", "aes128-ctr"]
+        );
+        assert_eq!(
+            config
+                .preferred
+                .kex
+                .iter()
+                .map(|name| name.as_ref().to_string())
+                .collect::<Vec<_>>(),
+            vec!["curve25519-sha256", "ecdh-sha2-nistp256"]
+        );
+        assert_eq!(
+            config
+                .preferred
+                .mac
+                .iter()
+                .map(|name| name.as_ref().to_string())
+                .collect::<Vec<_>>(),
+            vec!["hmac-sha2-512", "hmac-sha2-256"]
+        );
+        assert_eq!(
+            config
+                .preferred
+                .key
+                .iter()
+                .map(|algo| algo.to_string())
+                .collect::<Vec<_>>(),
+            vec!["ssh-ed25519", "rsa-sha2-512"]
+        );
+        assert_eq!(
+            config
+                .preferred
+                .compression
+                .iter()
+                .map(|name| name.as_ref().to_string())
+                .collect::<Vec<_>>(),
+            vec!["zlib", "none"]
+        );
+
+        // Empty lists leave the corresponding defaults untouched.
+        let mut defaults = client::Config::default();
+        let defaults_snapshot = defaults.preferred.clone();
+        apply_algorithms(
+            &mut defaults,
+            Some(&SshAlgorithmsSpec::default()),
+        )
+        .unwrap();
+        assert_eq!(defaults.preferred.cipher, defaults_snapshot.cipher);
+        assert_eq!(defaults.preferred.kex, defaults_snapshot.kex);
+        assert_eq!(defaults.preferred.mac, defaults_snapshot.mac);
+        assert_eq!(defaults.preferred.key, defaults_snapshot.key);
+        assert_eq!(defaults.preferred.compression, defaults_snapshot.compression);
+
+        // Unknown names are rejected explicitly.
+        for (field, bad) in [
+            ("ciphers", "no-such-cipher"),
+            ("kex", "no-such-kex"),
+            ("hmac", "no-such-hmac"),
+            ("host_keys", "ssh-dss"),
+            ("compression", "no-such-compression"),
+        ] {
+            let mut spec = SshAlgorithmsSpec::default();
+            match field {
+                "ciphers" => spec.ciphers = vec![bad.into()],
+                "kex" => spec.kex = vec![bad.into()],
+                "hmac" => spec.hmac = vec![bad.into()],
+                "host_keys" => spec.host_keys = vec![bad.into()],
+                _ => spec.compression = vec![bad.into()],
+            }
+            let mut config = client::Config::default();
+            let err = apply_algorithms(&mut config, Some(&spec)).unwrap_err();
+            assert_eq!(err.code(), "ssh_config_error", "field: {field}");
+        }
+    }
+
+    async fn ssh_key_profile(
+        host: &str,
+        port: u16,
+        extra: &str,
+    ) -> (SshSpawnSpec, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("id_ed25519");
+        std::fs::write(&key_path, CLIENT_KEY_PEM).unwrap();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(
+            &known,
+            format!("[{host}]:{port} ssh-ed25519 {SERVER_PUB_B64}\n"),
+        )
+        .unwrap();
+        let yaml = format!(
+            "schema_version: 1\nid: ssh-proxy-test\nkind: terminal\nconnection:\n  type: ssh\n  host: {host}\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 5\n  auth:\n    method: privatekey\n    private_key: '{}'\n  known_hosts:\n    policy: strict\n    path: '{}'\n{extra}",
+            key_path.display(),
+            known.display()
+        );
+        let profile = dotterm_profile::from_value(
+            dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-proxy.yaml")
+                .unwrap()
+                .value,
+        )
+        .unwrap();
+        // Keep the temp dir alive for the duration of the test.
+        let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        (spec, dir)
+    }
+
+    #[tokio::test]
+    async fn socks5_proxy_connect_reaches_ssh_server() {
+        let (ssh_port, _state, server_task) = start_test_server().await;
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let proxy_task = tokio::spawn(async move {
+            let (mut client, _) = proxy_listener.accept().await.unwrap();
+            // Act as a SOCKS5 server: no-auth greeting and IPv4 CONNECT.
+            let mut greeting = [0u8; 3];
+            tokio::io::AsyncReadExt::read_exact(&mut client, &mut greeting)
+                .await
+                .unwrap();
+            assert_eq!(greeting, [0x05, 0x01, 0x00]);
+            tokio::io::AsyncWriteExt::write_all(&mut client, &[0x05, 0x00])
+                .await
+                .unwrap();
+            let mut req = [0u8; 10];
+            tokio::io::AsyncReadExt::read_exact(&mut client, &mut req)
+                .await
+                .unwrap();
+            assert_eq!(req[0], 0x05);
+            assert_eq!(req[1], 0x01);
+            assert_eq!(req[3], 0x01);
+            let port = u16::from_be_bytes([req[8], req[9]]);
+            let upstream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            tokio::io::AsyncWriteExt::write_all(
+                &mut client,
+                &[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0],
+            )
+            .await
+            .unwrap();
+            let mut upstream = upstream;
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        });
+
+        let (spec, _dir) = ssh_key_profile(
+            "127.0.0.1",
+            ssh_port,
+            &format!(
+                "  socks_proxy_host: 127.0.0.1\n  socks_proxy_port: {proxy_port}\n"
+            ),
+        )
+        .await;
+        let mut adapter = SshAdapter::connect(&spec).await.unwrap();
+        let welcome = read_until(&mut adapter, b"welcome").await;
+        assert!(String::from_utf8_lossy(&welcome).contains("welcome"));
+        adapter.close().await.unwrap();
+        proxy_task.abort();
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn http_proxy_connect_reaches_ssh_server() {
+        let (ssh_port, _state, server_task) = start_test_server().await;
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let proxy_task = tokio::spawn(async move {
+            let (mut client, _) = proxy_listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut byte = [0u8; 1];
+            loop {
+                tokio::io::AsyncReadExt::read_exact(&mut client, &mut byte)
+                    .await
+                    .unwrap();
+                buf.push(byte[0]);
+                if buf.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&buf).to_string();
+            assert!(request.contains(&format!(":{ssh_port} ")), "{request}");
+            tokio::io::AsyncWriteExt::write_all(
+                &mut client,
+                b"HTTP/1.1 200 Connection Established\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            let upstream = tokio::net::TcpStream::connect(("127.0.0.1", ssh_port))
+                .await
+                .unwrap();
+            let mut upstream = upstream;
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        });
+
+        let (spec, _dir) = ssh_key_profile(
+            "127.0.0.1",
+            ssh_port,
+            &format!(
+                "  http_proxy_host: 127.0.0.1\n  http_proxy_port: {proxy_port}\n"
+            ),
+        )
+        .await;
+        let mut adapter = SshAdapter::connect(&spec).await.unwrap();
+        let welcome = read_until(&mut adapter, b"welcome").await;
+        assert!(String::from_utf8_lossy(&welcome).contains("welcome"));
+        adapter.close().await.unwrap();
+        proxy_task.abort();
         server_task.abort();
     }
 }
