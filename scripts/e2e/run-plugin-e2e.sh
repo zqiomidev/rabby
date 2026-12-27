@@ -212,6 +212,12 @@ for _ in $(seq 1 100); do
 done
 [ "$ready" = "1" ] && pass "Core started" || fail "Core did not become ready"
 
+# The line-patched user global.yaml must still be valid YAML after enable.
+run_cli profile validate global
+expect_rc 0 "global.yaml validates after plugin enable patch"
+expect_out '"result": "diagnostics"' "profile validate returns diagnostics"
+expect_out_not '"severity": "error"' "global.yaml has no validation errors after plugin enable"
+
 # 5. Plugin is discovered, enabled, starts and exposes contributions.
 running=0
 for _ in $(seq 1 150); do
@@ -240,6 +246,14 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [ "$disabled" = "1" ] && pass "disabled plugin stops and reports disabled state" || fail "plugin did not become disabled"
+if grep -q "# user global profile comment" "$GLOBAL_YAML" && grep -q "theme: graphite-dark" "$GLOBAL_YAML"; then
+  pass "plugin disable preserved existing user global.yaml comments"
+else
+  fail "plugin disable dropped existing user global.yaml comments"
+fi
+run_cli profile validate global
+expect_rc 0 "global.yaml validates after plugin disable patch"
+expect_out_not '"severity": "error"' "global.yaml has no validation errors after plugin disable"
 
 # 7. Builtin plugin ids are not listed (native features now).
 run_cli plugin list
