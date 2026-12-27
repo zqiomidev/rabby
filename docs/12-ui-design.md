@@ -37,7 +37,7 @@ tags: [ui, design, tabby, tokens]
 
 所有颜色与尺寸均为 `kind: theme` / `global.yaml` 配置文件中的令牌，UI 源码只消费令牌，不写死数值：
 
-- **颜色 token（`tokens:` / `icons:`）**：`crates/theme` 现有 29 个语义 token + 可选 `icons:` 图标色板，经 `Palette` 消费；建议新增 `bg.card` 语义 token 控制分组卡片底色（默认映射 `bg.elevated`）。禁止 `rgb()`/`#RRGGBB` 裸色值。
+- **颜色 token（`tokens:` / `icons:`）**：`crates/theme` 现有 30 个语义 token（含分组卡片底色 `bg.card`）+ 可选 `icons:` 图标色板，经 `Palette` 消费。禁止 `rgb()`/`#RRGGBB` 裸色值。
 - **尺寸令牌（`metrics:`）**：与颜色 token 并列的一组数值令牌，控制图标、间距、圆角、控件与行高、内容宽度、导航宽度与字号。新增/调整令牌须同步 `crates/theme`（解析/校验/默认值）、`docs/07-theme-design.md`、本规范与项目 Skill。
 
 | metrics 令牌 | 默认值 | 用途 |
