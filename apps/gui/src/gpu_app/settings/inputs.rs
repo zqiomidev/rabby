@@ -67,7 +67,6 @@ impl GuiApp {
                     field,
                     SettingsField::FontFamily
                         | SettingsField::FontSize
-                        | SettingsField::FontFallback
                         | SettingsField::LineHeight
                         | SettingsField::UiFont
                         | SettingsField::UiSize
@@ -130,10 +129,6 @@ impl GuiApp {
             (SettingsField::HotkeySearch, self.settings_ui.hotkey_filter.clone()),
             (SettingsField::FontFamily, self.settings.mono_font.clone()),
             (SettingsField::FontSize, format_float(self.settings.mono_size)),
-            (
-                SettingsField::FontFallback,
-                list_to_text(&self.settings.cjk_fallback),
-            ),
             (SettingsField::LineHeight, format_float(self.settings.line_height)),
             (SettingsField::UiFont, self.settings.ui_font.clone()),
             (SettingsField::UiSize, format_float(self.settings.ui_size)),

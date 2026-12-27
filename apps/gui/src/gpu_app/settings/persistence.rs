@@ -522,13 +522,6 @@ impl GuiApp {
                     cx.notify();
                 }
             },
-            SettingsField::FontFallback => {
-                let list = text_to_list(&value);
-                self.set_field_error("font_fallback", None);
-                self.settings_apply_patch(cx, false, move |yaml| {
-                    patch_font_cjk_fallback(yaml, &list)
-                });
-            }
             SettingsField::LineHeight => match parse_range_f32(&value, 0.8, 2.5) {
                 Some(line_height) => {
                     self.set_field_error("line_height", None);

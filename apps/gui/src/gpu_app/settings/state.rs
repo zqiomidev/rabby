@@ -21,7 +21,6 @@ pub(in crate::gpu_app) enum SettingsField {
     HotkeySearch,
     FontFamily,
     FontSize,
-    FontFallback,
     LineHeight,
     UiFont,
     UiSize,
@@ -43,11 +42,10 @@ pub(in crate::gpu_app) enum SettingsField {
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 22] = [
+    pub const ALL: [SettingsField; 21] = [
         SettingsField::HotkeySearch,
         SettingsField::FontFamily,
         SettingsField::FontSize,
-        SettingsField::FontFallback,
         SettingsField::LineHeight,
         SettingsField::UiFont,
         SettingsField::UiSize,
@@ -74,7 +72,6 @@ impl SettingsField {
             Self::HotkeySearch => t("settings.hotkeys.search_placeholder"),
             Self::FontFamily => literal("JetBrains Mono"),
             Self::FontSize => literal("13"),
-            Self::FontFallback => literal("Microsoft YaHei UI, Microsoft YaHei"),
             Self::LineHeight => literal("1.25"),
             Self::UiFont => t("settings.window.ui_font_placeholder"),
             Self::UiSize => literal("13"),

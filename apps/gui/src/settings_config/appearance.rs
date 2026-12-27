@@ -287,14 +287,6 @@ pub fn patch_font_line_height(yaml: &str, line_height: f32) -> String {
     )
 }
 
-pub fn patch_font_cjk_fallback(yaml: &str, fallbacks: &[String]) -> String {
-    patch_yaml_path(
-        yaml,
-        &["app", "font", "cjk_fallback"],
-        PatchValue::List(fallbacks.to_vec()),
-    )
-}
-
 pub fn patch_font_ui(yaml: &str, family: &str) -> String {
     let trimmed = family.trim();
     patch_yaml_path(

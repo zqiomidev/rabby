@@ -68,7 +68,6 @@ terminal:
         yaml = patch_font_mono_size(&yaml, 16.0);
         yaml = patch_font_line_height(&yaml, 1.25);
         yaml = patch_font_ligatures(&yaml, false);
-        yaml = patch_font_cjk_fallback(&yaml, &["Microsoft YaHei".into()]);
         yaml = patch_font_ui(&yaml, "Segoe UI");
         yaml = patch_font_ui_size(&yaml, 15.0);
         yaml = patch_workspace_restore_layout(&yaml, false);

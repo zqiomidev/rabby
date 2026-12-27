@@ -32,22 +32,6 @@ use serde_yaml::Value;
         let parsed: Value = serde_yaml::from_str(&patched).unwrap();
         assert_eq!(parsed["app"]["font"]["ligatures"].as_bool(), Some(false));
 
-        // Replaces an existing block sequence with an inline list.
-        let patched = patch_font_cjk_fallback(GLOBAL, &["PingFang SC".into(), "Noto Sans CJK SC".into()]);
-        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
-        assert_eq!(parsed["app"]["font"]["cjk_fallback"][0].as_str(), Some("PingFang SC"));
-        assert_eq!(parsed["app"]["font"]["cjk_fallback"][1].as_str(), Some("Noto Sans CJK SC"));
-        assert!(!patched.contains("- Microsoft YaHei"));
-        assert!(patched.contains("workspace:"));
-
-        // Block sequences with comments/blanks between items are fully replaced.
-        let commented = "app:\n  font:\n    cjk_fallback:\n      # item comment\n      - A\n\n      - B\n\nother:\n  x: 1\n";
-        let patched = patch_font_cjk_fallback(commented, &["C".into()]);
-        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
-        assert_eq!(parsed["app"]["font"]["cjk_fallback"][0].as_str(), Some("C"));
-        assert_eq!(parsed["other"]["x"].as_u64(), Some(1));
-        assert!(!patched.contains("- A"));
-
         // Null expresses "reset to default" for optional keys.
         let patched = patch_app_locale(GLOBAL, None);
         let parsed: Value = serde_yaml::from_str(&patched).unwrap();
