@@ -242,7 +242,7 @@ expect_out '"code": "plugin_not_found"' "legacy builtin status returns plugin_no
 # 8. Native logging works independently of plugins: live recording writes output.
 run_cli session open builtin-e2e
 expect_rc 0 "session open with native logging exits 0"
-SID="$(json_str id)"
+SID="$(json_str session_id)"
 if [ -n "$SID" ]; then pass "captured builtin-e2e session id $SID"; else fail "could not parse session id"; fi
 run_cli session logging "$SID"
 expect_rc 0 "session logging query works natively"

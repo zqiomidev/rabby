@@ -7,7 +7,7 @@
 # Prerequisites: `cargo build -p dotterm-core -p dotterm-cli` (or set BIN_DIR=...).
 # Uses an isolated temp directory (--profile-dir + HOME override), a unique
 # Core socket name and always cleans up the Core process and temp files.
-# Covers: core status, profile list/validate/show/save/watch/import/migrate,
+# Covers: core status, profile list/validate/show/save/watch/import,
 # session lifecycle + command.run, secret commands, mcp_server diagnostics,
 # CLI auto-start of Core, `cli mcp` never starting Core, and `cli attach`.
 # Set KEEP_TMP=1 to keep the temp directory (logs + profiles) for inspection.
@@ -185,16 +185,6 @@ kind = "terminal"
 name = "Ignored TOML"
 EOF
 
-cat > "$PROFILES/old-schema.yaml" <<EOF
-schema_version: 0
-id: old-schema
-kind: terminal
-name: Old Schema
-connection:
-  type: local
-${LOCAL_SHELL_YAML}
-EOF
-
 LOGS="$TMP/logs"
 mkdir -p "$LOGS"
 LOGS_NATIVE="$(to_native "$LOGS")"
@@ -368,7 +358,7 @@ echo "[3] session lifecycle + command.run"
 run_cli session open local-e2e
 expect_rc 0 "session open exits 0"
 expect_out '"result": "session"' "session open returns session info"
-SID="$(json_str id)"
+SID="$(json_str session_id)"
 if [ -n "$SID" ]; then pass "captured session id $SID"; else fail "could not parse session id"; fi
 
 run_cli session list
@@ -476,7 +466,7 @@ expect_out '"code": "unknown_parameter"' "unknown parameter error code"
 # routes to the focused session even when another session id is passed as hint.
 run_cli session open local-e2e
 expect_rc 0 "second session open exits 0"
-SID2="$(json_str id)"
+SID2="$(json_str session_id)"
 if [ -n "$SID2" ]; then pass "captured second session id $SID2"; else fail "could not parse second session id"; fi
 run_cli session list
 expect_out "\"focused_session_id\": \"$SID2\"" "opening a second session moves focus to it"
@@ -507,7 +497,7 @@ expect_rc 0 "command run defaulted to focused session"
 # must leave Core's focused session (SID) untouched.
 run_cli --background session open local-e2e
 expect_rc 0 "background session open exits 0"
-SIDBG="$(json_str id)"
+SIDBG="$(json_str session_id)"
 if [ -n "$SIDBG" ]; then pass "captured background session id $SIDBG"; else fail "could not parse background session id"; fi
 if [ "$SIDBG" != "$SID" ]; then pass "background session is distinct from focused session"; else fail "background session id equals focused"; fi
 run_cli session list
@@ -568,7 +558,7 @@ expect_out '"focused": false' "session focus query reports no focus after last c
 echo "[3b] session reconnect in place"
 run_cli session open local-e2e
 expect_rc 0 "session open for reconnect exits 0"
-SID_R="$(json_str id)"
+SID_R="$(json_str session_id)"
 if [ -n "$SID_R" ]; then pass "captured reconnect session id $SID_R"; else fail "could not parse reconnect session id"; fi
 RECONNECT_A="RECONNECT_A_2f4d"
 RECONNECT_B="RECONNECT_B_8a10"
@@ -633,7 +623,7 @@ expect_rc 0 "reconnect session close exits 0"
 echo "[4] attach"
 run_cli session open local-e2e
 expect_rc 0 "session open for attach exits 0"
-SID_ATTACH="$(json_str id)"
+SID_ATTACH="$(json_str session_id)"
 if [ -n "$SID_ATTACH" ]; then pass "captured attach session id $SID_ATTACH"; else fail "could not parse attach session id"; fi
 printf 'echo ATTACH_MARK_77\r\n' | HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" attach "$SID_ATTACH" --timeout-ms 5000 \
   >"$TMP/attach.out" 2>"$TMP/attach.err"
@@ -695,9 +685,9 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. profile import / migrate
+# 6. profile import
 # ---------------------------------------------------------------------------
-echo "[6] profile import / migrate"
+echo "[6] profile import"
 IMPORT_SRC="$TMP/import-src.yaml"
 cat > "$IMPORT_SRC" <<EOF
 schema_version: 1
@@ -804,35 +794,6 @@ EOF
 run_cli profile import "$TMP/import-src.json"
 [ "$CLI_RC" != "0" ] && pass "profile import .json exits non-zero" || fail "profile import .json must fail"
 expect_out '"code": "unsupported_format"' "profile import .json returns unsupported_format"
-
-# migrate: schema_version 0 -> 1 via Core optimistic save
-run_cli profile validate old-schema
-expect_rc 0 "validate old-schema exits 0"
-expect_out 'profile.semantic.schema_version' "old schema reports schema_version diagnostic"
-
-run_cli profile migrate old-schema --dry-run
-expect_rc 0 "profile migrate --dry-run exits 0"
-expect_out '"result": "profileMigrated"' "migrate returns profileMigrated"
-expect_out '"changed": true' "migrate dry-run reports change"
-expect_out '"dry_run": true' "migrate dry-run flag"
-
-run_cli profile show old-schema
-expect_out 'schema_version: 0' "dry-run did not modify the profile"
-
-run_cli profile migrate old-schema
-expect_rc 0 "profile migrate exits 0"
-expect_out '"from_version": 0' "migrate reports from_version 0"
-expect_out '"to_version": 1' "migrate reports to_version 1"
-expect_out '"changed": true' "migrate reports changed"
-run_cli profile show old-schema
-expect_out 'schema_version: 1' "migrated profile content updated"
-expect_out '"revision": 2' "migrate bumps revision"
-run_cli profile validate old-schema
-expect_out '"data": []' "migrated profile validates cleanly"
-
-run_cli profile migrate old-schema
-expect_rc 0 "migrate on current version exits 0"
-expect_out '"changed": false' "migrate reports no change for current schema"
 
 # ---------------------------------------------------------------------------
 # 7. mcp_server diagnostics (invalid global configuration)

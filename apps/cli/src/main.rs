@@ -62,7 +62,7 @@ enum Commands {
         #[command(subcommand)]
         command: CoreCommands,
     },
-    /// Manage Profile documents (list / validate / show / create / delete / save / watch / import / migrate)
+    /// Manage Profile documents (list / validate / show / create / delete / save / watch / import)
     Profile {
         #[command(subcommand)]
         command: ProfileCommands,
@@ -204,8 +204,6 @@ enum ProfileCommands {
     Watch(WatchArgs),
     /// Import a YAML Profile file as a user Profile (validated + atomic write, no Core needed)
     Import(ImportArgs),
-    /// Check / upgrade a Profile's schema_version (saved through Core with optimistic locking)
-    Migrate(MigrateArgs),
 }
 
 #[derive(Debug, Args)]
@@ -249,15 +247,6 @@ struct ImportArgs {
     /// Overwrite an existing imported Profile with the same id
     #[arg(long)]
     force: bool,
-}
-
-#[derive(Debug, Args)]
-struct MigrateArgs {
-    /// Profile id to inspect / upgrade
-    id: String,
-    /// Only report what would change; do not write through Core
-    #[arg(long)]
-    dry_run: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -372,19 +361,9 @@ struct InputArgs {
     /// Routing target: session (default) | active | all-splits | session:<id>
     #[arg(long, default_value = "session")]
     target: String,
-    /// Deprecated and ignored: audit source is always `cli` (CLI cannot forge it)
-    #[arg(long, hide = true, value_enum)]
-    source: Option<LegacySourceArg>,
     /// Do not append a trailing carriage return to --data
     #[arg(long)]
     no_newline: bool,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum LegacySourceArg {
-    Gui,
-    Cli,
-    Mcp,
 }
 
 #[derive(Debug, Args)]
@@ -448,9 +427,6 @@ struct RunArgs {
     /// Routing target: active (default) | all-splits | session | session:<id>
     #[arg(long)]
     target: Option<String>,
-    /// Deprecated and ignored: audit source is always `cli`
-    #[arg(long, hide = true, value_enum)]
-    source: Option<LegacySourceArg>,
     /// Preferred session id when --target is omitted (routes to session:<id>)
     #[arg(long, default_value = "")]
     session: String,
@@ -678,7 +654,6 @@ fn execute(
                 }))
             }
             ProfileCommands::Watch(args) => run_profile_watch(client, args),
-            ProfileCommands::Migrate(args) => run_profile_migrate(&mut client, args),
             ProfileCommands::Import(_) => unreachable!("import is handled before connecting to Core"),
         },
         Commands::Session { command } => match command {
@@ -831,8 +806,6 @@ const DEFAULT_LOGS_LIMIT: usize = 100;
 const MAX_LOGS_LIMIT: usize = 1000;
 
 fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
-    // Local commands must not miss data migrated from the legacy `~/.config/dotterm`.
-    let _ = dotterm_paths::migrate_legacy_data();
     let resolved = match &args.dir {
         Some(dir) => dir.clone(),
         None => dotterm_logging::default_log_root().join("sessions"),
@@ -965,8 +938,6 @@ fn run_plugin_toggle(
     operations: Vec<String>,
     events: Vec<String>,
 ) -> Result<(), ClientError> {
-    // Local edits must not miss data migrated from the legacy `~/.config/dotterm`.
-    let _ = dotterm_paths::migrate_legacy_data();
     let path = user_global_profile_path()?;
     let content = read_global_profile_text(&path)?;
     let ops = if enabled && !operations.is_empty() {
@@ -1071,15 +1042,8 @@ fn mcp_http_status_json(mcp: &McpServerStatus) -> Value {
 
 fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
     let status = client.system_status()?;
-    // Read-only embedded MCP HTTP status (never contains secrets). Older Cores
-    // without `mcp.httpStatus` still return the rest of the status.
-    let mcp_http = match client.mcp_http_status() {
-        Ok(mcp) => mcp_http_status_json(&mcp),
-        Err(error) => json!({
-            "available": false,
-            "code": error.code,
-        }),
-    };
+    // Read-only embedded MCP HTTP status (never contains secrets).
+    let mcp_http = mcp_http_status_json(&client.mcp_http_status()?);
     let out = json!({
         "result": "coreStatus",
         "protocol_version": status.protocol_version,
@@ -1362,9 +1326,6 @@ fn run_session_input(
     args: InputArgs,
     background: bool,
 ) -> Result<(), ClientError> {
-    // `args.source` is accepted for backwards compatibility but ignored: the
-    // audit source is fixed to `cli` by the shared operation layer.
-    let _ = args.source;
     let (data, base64, append_cr) = if let Some(data) = args.data {
         (Some(data), None, Some(!args.no_newline))
     } else if let Some(base64) = args.base64 {
@@ -1412,45 +1373,6 @@ fn run_session_wait(
         "text": result.text,
     });
     print_json(&out)
-}
-
-// ---------------------------------------------------------------------------
-// profile migrate (schema_version upgrade through Core optimistic save)
-// ---------------------------------------------------------------------------
-
-/// Rewrite the top-level `schema_version` literal in YAML text.
-pub fn migrate_schema_version_text(text: &str, target: u32) -> Option<String> {
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
-    for line in &mut lines {
-        let trimmed = line.trim_start();
-        let new_line = if trimmed.starts_with("schema_version:") {
-            let indent = &line[..line.len() - trimmed.len()];
-            let ending = if line.ends_with("\r\n") {
-                "\r\n"
-            } else if line.ends_with('\n') {
-                "\n"
-            } else {
-                ""
-            };
-            let rest = trimmed
-                .trim_end_matches(['\r', '\n'])
-                .trim_start_matches("schema_version:");
-            let comment = trailing_yaml_comment(rest);
-            let suffix = if comment.is_empty() {
-                String::new()
-            } else {
-                format!(" {comment}")
-            };
-            Some(format!("{indent}schema_version: {target}{suffix}{ending}"))
-        } else {
-            None
-        };
-        if let Some(new_line) = new_line {
-            *line = new_line;
-            return Some(lines.concat());
-        }
-    }
-    None
 }
 
 /// Trailing YAML comment (`# ...`) on a single line, outside quotes. Returns an
@@ -1532,113 +1454,6 @@ pub fn rewrite_profile_id_text(text: &str, new_id: &str) -> String {
     }
     lines.insert(insert_at, format!("id: {new_id}{newline}"));
     lines.concat()
-}
-
-fn run_profile_migrate(
-    client: &mut BlockingClient,
-    args: MigrateArgs,
-) -> Result<(), ClientError> {
-    let shown = client.profile_show(ProfileIdParams {
-        id: args.id.clone(),
-    })?;
-    let doc = shown.profile;
-    // Profiles are YAML-only: reject any non-YAML format reported by Core.
-    match doc.format.to_ascii_lowercase().as_str() {
-        "yaml" | "yml" => {}
-        other => {
-            return Err(ClientError::with_extra(
-                "unsupported_format",
-                format!(
-                    "Profile '{}' has unsupported format '{}': only YAML (.yaml/.yml) Profiles are supported",
-                    args.id, other
-                ),
-                json!({"id": args.id, "format": other}),
-            ))
-        }
-    }
-    let format = dotterm_profile::Format::Yaml;
-    let parsed = dotterm_profile::parse::parse(&doc.content, format, &doc.path).map_err(|diags| {
-        ClientError::with_extra(
-            "profile_migrate_invalid",
-            "Profile cannot be parsed",
-            json!({"diagnostics": diags}),
-        )
-    })?;
-    let from_version = parsed
-        .value
-        .get("schema_version")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| {
-            ClientError::new(
-                "profile_migrate_invalid",
-                "Profile has no integer schema_version field",
-            )
-        })? as u32;
-    let target = dotterm_profile::SUPPORTED_SCHEMA_VERSION;
-    if from_version > target {
-        return Err(ClientError::new(
-            "profile_schema_unsupported",
-            format!(
-                "Profile '{}' uses schema_version {} which is newer than supported version {}",
-                args.id, from_version, target
-            ),
-        ));
-    }
-    if from_version == target {
-        return print_json(&json!({
-            "result": "profileMigrated",
-            "id": args.id,
-            "from_version": from_version,
-            "to_version": target,
-            "changed": false,
-            "path": doc.path,
-            "revision": doc.revision,
-        }));
-    }
-    let Some(updated) = migrate_schema_version_text(&doc.content, target) else {
-        return Err(ClientError::new(
-            "profile_migrate_invalid",
-            format!(
-                "could not locate a top-level schema_version field in '{}'",
-                doc.path
-            ),
-        ));
-    };
-    let report = dotterm_profile::validate_text(&updated, format, &doc.path, &dotterm_profile::SemanticContext::default());
-    if report.has_errors() {
-        return Err(ClientError::with_extra(
-            "profile_migrate_invalid",
-            "migrated Profile failed validation",
-            json!({"diagnostics": report.diagnostics}),
-        ));
-    }
-    if args.dry_run {
-        return print_json(&json!({
-            "result": "profileMigrated",
-            "id": args.id,
-            "from_version": from_version,
-            "to_version": target,
-            "changed": true,
-            "dry_run": true,
-            "path": doc.path,
-            "revision": doc.revision,
-        }));
-    }
-    let saved = client.profile_save(ProfileSaveParams {
-        id: args.id.clone(),
-        expected_revision: doc.revision,
-        content: updated,
-    })?;
-    print_json(&json!({
-        "result": "profileMigrated",
-        "id": args.id,
-        "from_version": from_version,
-        "to_version": target,
-        "changed": true,
-        "dry_run": false,
-        "path": doc.path,
-        "revision": saved.revision,
-    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1813,8 +1628,6 @@ fn import_profile_into(
 }
 
 fn run_profile_import(args: ImportArgs) -> Result<(), ClientError> {
-    // First import on an upgraded install: copy legacy user Profiles before writing.
-    let _ = dotterm_paths::migrate_legacy_data();
     let text = std::fs::read_to_string(&args.file).map_err(|e| {
         ClientError::new(
             "io_error",
@@ -2026,16 +1839,8 @@ fn run_session_open(
     print_session_open(&retry)
 }
 
-/// Legacy CLI envelope: `session open` keeps the protocol `id` field.
 fn print_session_open(result: &dotterm_core_client::SessionOpenResult) -> Result<(), ClientError> {
-    let data = json!({
-        "id": result.session_id,
-        "profile_id": result.profile_id,
-        "state": result.state,
-        "connection_type": result.connection_type,
-        "profile_revision": result.profile_revision,
-    });
-    print_json(&json!({"result": "session", "data": data}))
+    print_json(&json!({"result": "session", "data": result}))
 }
 
 // ---------------------------------------------------------------------------
@@ -2437,13 +2242,6 @@ fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
     }
 }
 
-/// Reject `--source` values that are not `cli`? Kept as a helper so tests can
-/// assert the CLI never maps a user-supplied source to an audit origin.
-#[allow(dead_code)]
-fn fixed_cli_source(_legacy: Option<LegacySourceArg>) -> ClientSource {
-    ClientSource::Cli
-}
-
 /// Used by tests to assert the legacy target parser stays the shared one.
 #[allow(dead_code)]
 fn cli_parse_target(raw: &str, default_session: &str) -> Result<dotterm_protocol::Target, ClientError> {
@@ -2522,9 +2320,10 @@ mod tests {
             .unwrap()
             .render_help()
             .to_string();
-        for needle in ["import", "migrate", "list", "validate", "show", "save", "watch", "create", "delete"] {
+        for needle in ["import", "list", "validate", "show", "save", "watch", "create", "delete"] {
             assert!(profile_help.contains(needle), "profile help missing {needle}: {profile_help}");
         }
+        assert!(!profile_help.contains("migrate"), "profile help should not list migrate: {profile_help}");
         let mut cmd = Cli::command();
         let session_help = cmd
             .find_subcommand_mut("session")
@@ -2667,7 +2466,7 @@ mod tests {
             "--force"
         ])
         .is_ok());
-        assert!(Cli::try_parse_from(["cli", "profile", "migrate", "old", "--dry-run"]).is_ok());
+        assert!(Cli::try_parse_from(["cli", "profile", "migrate", "old", "--dry-run"]).is_err());
         assert!(Cli::try_parse_from(["cli", "profile", "watch", "--max-events", "2", "--timeout-ms", "0"]).is_ok());
         assert!(Cli::try_parse_from(["cli", "session", "stream", "s-1", "--last-seq", "4", "--max-events", "3"]).is_ok());
         assert!(Cli::try_parse_from(["cli", "session", "focus", "s-1"]).is_ok());
@@ -2897,45 +2696,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_source_flag_is_accepted_but_never_changes_audit_source() {
-        let cli = Cli::try_parse_from([
-            "cli",
-            "session",
-            "input",
-            "s-1",
-            "--data",
-            "x",
-            "--source",
-            "mcp",
+    fn source_flag_is_rejected_by_clap() {
+        assert!(Cli::try_parse_from([
+            "cli", "session", "input", "s-1", "--data", "x", "--source", "mcp",
         ])
-        .unwrap();
-        match cli.command {
-            Commands::Session {
-                command: SessionCommands::Input(args),
-            } => {
-                assert!(args.source.is_some());
-                assert_eq!(fixed_cli_source(args.source), ClientSource::Cli);
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
-        let cli = Cli::try_parse_from([
-            "cli",
-            "command",
-            "run",
-            "p",
-            "c",
-            "--source",
-            "gui",
-        ])
-        .unwrap();
-        match cli.command {
-            Commands::Command {
-                command: CommandCommands::Run(args),
-            } => {
-                assert_eq!(fixed_cli_source(args.source), ClientSource::Cli);
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        .is_err());
+        assert!(Cli::try_parse_from(["cli", "command", "run", "p", "c", "--source", "gui"]).is_err());
     }
 
     #[test]
@@ -2991,24 +2757,6 @@ mod tests {
         );
         // Bare session ids are rejected by the shared strict parser.
         assert_eq!(cli_parse_target("s-3", "s-1").unwrap_err().code, "invalid_argument");
-    }
-
-    #[test]
-    fn migrate_schema_version_text_rewrites_yaml() {
-        let yaml = "schema_version: 0\nid: old\nkind: terminal\n";
-        let out = migrate_schema_version_text(yaml, 1).unwrap();
-        assert_eq!(out, "schema_version: 1\nid: old\nkind: terminal\n");
-
-        assert!(migrate_schema_version_text("id: x\n", 1).is_none());
-        // TOML syntax is no longer rewritten (YAML-only).
-        assert!(migrate_schema_version_text("schema_version = 0\nid = \"old\"\n", 1).is_none());
-        // Comments and the rest of the document survive the line-based rewrite.
-        let commented = "# man header\nschema_version: 0 # keep schema comment\nid: old # keep id comment\nkind: terminal\n# tail\n";
-        let out = migrate_schema_version_text(commented, 1).unwrap();
-        assert!(out.contains("# man header"));
-        assert!(out.contains("schema_version: 1 # keep schema comment"));
-        assert!(out.contains("id: old # keep id comment"));
-        assert!(out.contains("# tail"));
     }
 
     #[test]
