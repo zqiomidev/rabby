@@ -124,6 +124,7 @@ main:
   open_folder: "打开配置文件夹"
   open_local_terminal: "打开本地终端"
   no_open_sessions: "未打开会话"
+  starting: "正在启动…"
   open_connection: "打开连接"
   connect_or_new: "连接 / 新建"
   new_terminal: "新建终端"

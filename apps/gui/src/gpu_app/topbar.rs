@@ -147,7 +147,7 @@ impl GuiApp {
             };
             let click_id = session_id.clone();
             let close_button_id = format!("overflow-close-{session_id}");
-            let close_id = close_button_id.clone();
+            let close_id = session_id.clone();
             let trailing = div()
                 .flex()
                 .items_center()
@@ -274,7 +274,7 @@ impl GuiApp {
             let click_id = session_id.clone();
             let middle_id = session_id.clone();
             let close_button_id = format!("tab-close-{session_id}");
-            let close_id = close_button_id.clone();
+            let close_id = session_id.clone();
             let drop_id = session_id.clone();
             let drag_id = session_id.clone();
             let drag_label = name.clone();

@@ -501,7 +501,33 @@ impl GuiApp {
                 return self.render_terminal(&session_id, window, cx);
             }
         }
+        // Wait for the initial Core bootstrap (settings/profiles/session list)
+        // to decide whether a default/restored session should open before
+        // rendering the no-session empty state; otherwise startup flashes the
+        // "No open sessions" screen before auto-opening the default terminal.
+        if !self.startup_open_checked && self.failed_open.is_none() {
+            return self.render_startup_loading();
+        }
         self.render_empty_state(cx)
+    }
+
+    fn render_startup_loading(&self) -> AnyElement {
+        let p = self.palette();
+        div()
+            .flex_1()
+            .min_w(rp(0.0))
+            .min_h(rp(0.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("main.starting"))),
+            )
+            .into_any_element()
     }
 
     /// Connecting / failed placeholder tab content: a new session tab opens

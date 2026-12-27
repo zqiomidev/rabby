@@ -124,6 +124,7 @@ main:
   open_folder: "Open config folder"
   open_local_terminal: "Open local terminal"
   no_open_sessions: "No open sessions"
+  starting: "Starting…"
   open_connection: "Open connection"
   connect_or_new: "Connect / New"
   new_terminal: "New terminal"
