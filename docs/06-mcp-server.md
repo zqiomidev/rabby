@@ -166,6 +166,8 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `session.wait` | `session_wait` | `session wait` | 读 |
 | `command.run` | `command_run` | `command run` | 写 |
 
+上表 16 项为 CLI 与 MCP 一致的 canonical operations；CLI 另有管理/本地命令（`core mcp <status|start|stop|restart>`、`profile create/delete/import/migrate`、`session stats/history/read/open-dir/snapshot --format/stream`、`attach`、`plugin ...`、`logs`、`gui`、`secret ...`）不属于 MCP canonical 工具目录，其中 Core 相关命令同样经 `core-client` 固定 `source=cli`，不改变上述 16 项一致的表述。
+
 公共参数约定（CLI/ MCP 相同语义）：
 
 - `session_id`：目标会话；MCP 省略时按 §5.4.1 的焦点规则解析

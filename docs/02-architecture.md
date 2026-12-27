@@ -5,7 +5,7 @@ summary: "Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全�
 type: spec
 status: current
 order: 2
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 架构与核心契约
@@ -146,21 +146,27 @@ GUI **不持有**：
 
 `clap` 进程，薄客户端，负责：
 
-- `core status`。
+- `core status` / `core metrics` / `core mcp <status|start|stop|restart>`：查询 Core 状态与性能计数、查询或控制内嵌 MCP HTTP 监听（状态结构与 `core status` 的 `mcp_http` 一致，绝不含 Token）。
 
-- `profile list/validate/show/save/watch`。
+- `profile list/validate/show/create/delete/save/watch/import/migrate`：`create/delete` 经 Core `profile.create/delete`；`import` 为本地 YAML 导入（校验 + 原子写，不连接 Core）；`migrate` 经 Core 乐观锁保存。
 
-- `secret set/delete/status`。
+- `secret set/delete/status`：本地操作 OS keychain（不连接/不启动 Core，绝不打印秘密值）。
 
-- `session open/list/close/input/resize/snapshot/wait/stream`。
+- `session open/open-dir/list/close/focus/reconnect/logging/stats/history/read/input/resize/snapshot/wait/stream`：
+  - `open-dir <directory>` 对应 `session.openDirectory`（Shell 集成语义，按 Core 默认聚焦行为处理；该请求没有 `background` 字段）。
+  - `stats/history/read` 对应 `session.stats/history/read`，参数默认与边界由 `core-client` 共享校验（`session.read` 非法值返回 `invalid_argument`）。
+  - `snapshot <id> [--format text|json]` 对应 `session.snapshot`（默认 `text` 保持原输出结构，`json` 额外含 `lines`/`styles`）。
+  - `stream` 声明可见会话（`session.setVisible`），追踪 `seq`；遇到 `terminal.resync` 或 seq gap 时输出 `Event::TerminalResync` 对应 JSON 行并跳过缺帧，不静默输出不完整 delta 流。
 
-- `attach <session|profile>`：无 GUI 的实时终端交互流（可选，人用）。
+- `attach <session|profile> [--timeout-ms N] [--no-input]`：无 GUI 的实时终端视图（快照 + 推送 delta + 行输入转发；默认转发行输入，`--no-input` 为只读；不做 raw TTY/方向键/全屏 ANSI 渲染）。`attach` 在订阅后通过 `session.setVisible` 声明可见会话、追踪已应用 `seq`，遇到 `terminal.resync` 或 seq gap 时用独立控制连接重新取完整 `TerminalSnapshot` 恢复画面并重置 `Screen`/`last_seq`（有界重试，不阻塞事件流）。Core 对未声明可见性的旧客户端仍保持兼容（§5.6）。
+
+- `command run`。
+
+- `plugin list/status/action`（经 Core）与 `plugin validate/enable/disable`（本地配置，不连接 Core）；`logs` 原生只读日志元数据；`gui` 启动 GUI。
 
 - `mcp --profile <id>`：以 stdio MCP Server 运行并自动打开指定 Profile（复用 `mcp-server` 库；**不启动 Core**，Core 未运行返回 `core_unavailable`）。
 
-- 自动启动 Core：普通 CLI 命令与 GUI 启动/连接时，若 Core 未运行则拉起 detached Core（单实例锁 + 等待 socket 就绪）后连接；已运行则直连。MCP Server 与 CLI `mcp` 模式不参与 Core 启动。
-
-- `command run`。
+- 自动启动 Core：普通 CLI 命令（含 `attach`）与 GUI 启动/连接时，若 Core 未运行则拉起 detached Core（单实例锁 + 等待 socket 就绪）后连接；已运行则直连。`mcp` 与 `secret` 保持 client-only（不启动 Core）；`profile import`、`plugin validate/enable/disable`、`logs`、`gui` 为本地命令（既不连接也不启动 Core）。MCP Server 与 CLI `mcp` 模式不参与 Core 启动。
 
 - 统一输出 JSON 与结构化错误 `{code, message}`；与 MCP 共用共享操作层（§2.5），不自研参数校验/等待/快照逻辑。
 
