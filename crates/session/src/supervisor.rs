@@ -603,7 +603,7 @@ mod tests {
         let sup = SessionSupervisor::new();
         let info = sup
             .create(
-                "local-default",
+                "windows-pwsh",
                 ConnectionType::Local,
                 3,
                 || Ok(Box::new(MockIo::new(vec![]))),
@@ -630,7 +630,7 @@ mod tests {
         let sup = SessionSupervisor::new();
         for _ in 0..2 {
             sup.create(
-                "local-default",
+                "windows-pwsh",
                 ConnectionType::Local,
                 1,
                 || Ok(Box::new(MockIo::new(vec![]))),
@@ -660,7 +660,7 @@ mod tests {
         let sup = SessionSupervisor::new();
         for _ in 0..3 {
             sup.create(
-                "local-default",
+                "windows-pwsh",
                 ConnectionType::Local,
                 1,
                 || Ok(Box::new(MockIo::new(vec![]))),
@@ -821,7 +821,7 @@ mod tests {
         let sup = SessionSupervisor::new();
         for _ in 0..3 {
             sup.create(
-                "local-default",
+                "windows-pwsh",
                 ConnectionType::Local,
                 1,
                 || Ok(Box::new(MockIo::new(vec![]))),

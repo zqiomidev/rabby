@@ -101,6 +101,7 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(super) fn render_color_scheme_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let base_id = self.resolve_base_theme_id();
         let active_mode_idx = match self.theme_mode {
             ThemeModePref::Auto => 0,
             ThemeModePref::Dark => 1,

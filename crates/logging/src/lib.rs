@@ -112,7 +112,7 @@ mod tests {
         )
         .unwrap();
         // Unbound session (including built-in ones) -> default group.
-        let r = cfg.resolve_highlight_rules("local-default");
+        let r = cfg.resolve_highlight_rules("windows-pwsh");
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].id, "default");
         // Session bound to "prod".
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn safe_prefixes_sanitize_unsafe_characters() {
-        assert_eq!(safe_file_prefix("local-default", "s-1"), "local-default-s-1");
+        assert_eq!(safe_file_prefix("windows-pwsh", "s-1"), "windows-pwsh-s-1");
         assert_eq!(safe_file_prefix("my profile/x", "s:1"), "my_profile_x-s_1");
         assert_eq!(sanitize_prefix(""), "app");
     }

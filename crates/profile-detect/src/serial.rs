@@ -3,8 +3,8 @@
 //! - Windows: COM ports from `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` (falling back
 //!   to the SetupAPI `Ports` class) with friendly names such as
 //!   `USB-SERIAL CH340 (COM3)` from `SPDRP_FRIENDLYNAME`.
-//! - Linux: `/dev/ttyUSB*` and `/dev/ttyACM*` character devices (legacy
-//!   `/dev/ttyS*` ports are intentionally excluded to avoid clutter).
+//! - Linux: `/dev/ttyUSB*` and `/dev/ttyACM*` character devices (`/dev/ttyS*`
+//!   ports are intentionally excluded to avoid clutter).
 //! - macOS: `/dev/cu.*` character devices.
 //!
 //! Each device becomes a read-only Profile with 115200 8N1, no flow control,

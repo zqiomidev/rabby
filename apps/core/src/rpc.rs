@@ -1319,8 +1319,8 @@ impl CoreState {
 
     /// Select the local shell profile for Shell integration folder launches:
     /// use `workspace.default_profile` when it is a local terminal profile;
-    /// otherwise fall back to a detected local PowerShell/CMD (then
-    /// `local-default` / first valid local profile).
+    /// otherwise fall back to a detected concrete local shell (PowerShell/CMD,
+    /// PowerShell 7, Git Bash, Bash), then the first valid local profile.
     fn shell_integration_profile(&self) -> Option<(String, dotterm_profile::Profile)> {
         let mut candidates: Vec<String> = Vec::new();
         if let Some(id) = self
@@ -1330,18 +1330,23 @@ impl CoreState {
             .and_then(|resolved| resolved.profile.workspace)
             .and_then(|workspace| workspace.default_profile)
             .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty() && id != "local-default")
+            .filter(|id| !id.is_empty())
         {
             candidates.push(id);
         }
-        for id in [
+        let auto_shells = [
             "auto-shell-powershell",
             "auto-shell-cmd",
-            "windows-pwsh",
-            "local-default",
-        ] {
-            if !candidates.iter().any(|existing| existing == id) {
-                candidates.push(id.to_string());
+            "auto-shell-zsh",
+            "auto-shell-fish",
+        ];
+        #[cfg(windows)]
+        let concrete_shells: &[&str] = &["windows-pwsh", "git-bash", "local-bash"];
+        #[cfg(not(windows))]
+        let concrete_shells: &[&str] = &["local-bash", "git-bash", "windows-pwsh"];
+        for id in auto_shells.iter().chain(concrete_shells.iter()) {
+            if !candidates.iter().any(|existing| existing.as_str() == *id) {
+                candidates.push((*id).to_string());
             }
         }
         for id in &candidates {
@@ -2406,7 +2411,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_open_directory_prefers_local_default_profile() {
+    async fn session_open_directory_prefers_configured_local_profile() {
         let base = tempfile::tempdir().unwrap();
         let target = base.path().join("target");
         std::fs::create_dir_all(&target).unwrap();
@@ -2488,7 +2493,7 @@ mod tests {
         let (_dir, state) = core_state(&[]);
         let response = call(&state, Request::McpHttpStatus).await;
         match response {
-            Response::McpStatus { servers } => {
+            Response::McpHttpStatus { servers } => {
                 assert_eq!(servers.len(), 1);
                 let entry = &servers[0];
                 assert_eq!(entry.id, "embedded");
@@ -2505,44 +2510,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_mcp_requests_return_unsupported_capability() {
+    async fn system_hello_advertises_protocol_and_capabilities() {
         let (_dir, state) = core_state(&[]);
-        let (code, message) = expect_error(call(&state, Request::McpStatus).await);
-        assert_eq!(code, "unsupported_capability");
-        assert!(message.contains("dotterm mcp"), "unexpected message: {message}");
-        let (code, _) = expect_error(
-            call(
-                &state,
-                Request::McpInvoke {
-                    server_id: "docs".into(),
-                    tool: "echo".into(),
-                    args_json: "{}".into(),
-                },
-            )
-            .await,
-        );
-        assert_eq!(code, "unsupported_capability");
-        let hello = call(
-            &state,
-            Request::SystemHello {
-                client_name: "test".into(),
-                client_source: ClientSource::Cli,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
-            },
-        )
-        .await;
-        match hello {
-            Response::Hello { capabilities, .. } => {
-                assert!(!capabilities.iter().any(|c| c.starts_with("mcp.")), "{capabilities:?}");
-            }
-            other => panic!("unexpected hello response: {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn system_negotiate_validates_protocol_and_advertises_sdk_capabilities() {
-        let (_dir, state) = core_state(&[]);
-        // New capabilities are advertised alongside the legacy ones.
         match call(
             &state,
             Request::SystemHello {
@@ -2568,43 +2537,6 @@ mod tests {
             }
             other => panic!("unexpected hello response: {other:?}"),
         }
-
-        // Matching protocol version succeeds and returns Hello.
-        match call(
-            &state,
-            Request::SystemNegotiate {
-                client_name: "dotterm-sdk".into(),
-                client_source: ClientSource::Sdk,
-                client_version: "1.0.0".into(),
-                protocol_version: PROTOCOL_VERSION,
-                capabilities: vec!["sdk.source".into()],
-            },
-        )
-        .await
-        {
-            Response::Hello { protocol_version, capabilities } => {
-                assert_eq!(protocol_version, PROTOCOL_VERSION);
-                assert!(capabilities.iter().any(|c| c == "sdk.source"));
-            }
-            other => panic!("unexpected negotiate response: {other:?}"),
-        }
-
-        // Mismatched protocol versions get a structured error, not a panic.
-        let (code, message) = expect_error(
-            call(
-                &state,
-                Request::SystemNegotiate {
-                    client_name: "dotterm-sdk".into(),
-                    client_source: ClientSource::Sdk,
-                    client_version: "9.0.0".into(),
-                    protocol_version: PROTOCOL_VERSION + 1,
-                    capabilities: vec![],
-                },
-            )
-            .await,
-        );
-        assert_eq!(code, "unsupported_protocol_version");
-        assert!(message.contains("protocol version"), "unexpected message: {message}");
     }
 
     /// Real WSL acceptance through Core's session.open/input/snapshot/resize/

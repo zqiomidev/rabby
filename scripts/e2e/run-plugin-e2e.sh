@@ -90,6 +90,16 @@ connection:
   type: local
 ${LOCAL_SHELL_YAML}
 EOF
+# Seed a user global.yaml containing a comment so plugin enable/disable checks
+# that the line-based patch preserves existing user comments.
+cat > "$PROFILES_DIR/global.yaml" <<'EOF'
+# user global profile comment
+schema_version: 1
+id: global
+kind: global
+app:
+  theme: graphite-dark
+EOF
 # Isolate the shared data layout (profiles/logs/state/plugins) for the CLI and
 # Core processes launched by this script.
 export DOTTERM_DATA_DIR="$DATA_NATIVE"
@@ -181,10 +191,10 @@ if [ -f "$GLOBAL_YAML" ] && grep -q "com.dotterm.example.hello:" "$GLOBAL_YAML";
 else
   fail "user global.yaml missing plugins entry"
 fi
-if grep -q "Dotterm Global Profile" "$GLOBAL_YAML" && grep -q "# 安全提醒" "$GLOBAL_YAML"; then
-  pass "plugin enable preserved built-in global.yaml man-style comments"
+if grep -q "# user global profile comment" "$GLOBAL_YAML" && grep -q "theme: graphite-dark" "$GLOBAL_YAML"; then
+  pass "plugin enable preserved existing user global.yaml comments"
 else
-  fail "plugin enable dropped built-in global.yaml comments"
+  fail "plugin enable dropped existing user global.yaml comments"
 fi
 
 # 4. Start Core with the isolated plugin directory.

@@ -763,7 +763,7 @@ mod tests {
                             capabilities: vec!["profile.list".into(), "session.input".into()],
                         },
                         Request::ProfileList => Response::Profiles(vec![ProfileSummary {
-                            id: "local-default".into(),
+                            id: "windows-pwsh".into(),
                             name: "Local Shell (Auto)".into(),
                             kind: "terminal".into(),
                             favorite: true,
@@ -787,7 +787,7 @@ mod tests {
                             push_event = true;
                             Response::Sessions(vec![SessionInfo {
                                 id: "s-1".into(),
-                                profile_id: "local-default".into(),
+                                profile_id: "windows-pwsh".into(),
                                 state: SessionState::Connected,
                                 connection_type: ConnectionType::Local,
                                 profile_revision: 1,
@@ -866,7 +866,7 @@ mod tests {
             ClientEvent::Response { id, body: Response::Profiles(profiles) } => {
                 assert_eq!(id, profile_id);
                 assert_eq!(profiles.len(), 1);
-                assert_eq!(profiles[0].id, "local-default");
+                assert_eq!(profiles[0].id, "windows-pwsh");
             }
             other => panic!("unexpected: {other:?}"),
         }

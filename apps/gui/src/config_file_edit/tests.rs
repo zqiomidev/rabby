@@ -35,7 +35,7 @@ mod tests {
             summary("auto-shell-cmd", "Command Prompt", "terminal", true),
             summary("auto-ssh-bastion", "bastion", "terminal", true),
             summary("auto-serial-com3", "CH340 (COM3)", "terminal", true),
-            summary("local-default", "Local Shell (Auto)", "terminal", false),
+            summary("windows-pwsh", "PowerShell 7", "terminal", false),
             summary("graphite-dark", "Graphite Dark", "theme", false),
             summary("global", "Global", "global", false),
         ];
@@ -71,9 +71,9 @@ mod tests {
                 m
             },
         );
-        let mut local_meta = parse_profile_meta("name: Local Shell (Auto)\nconnection:\n  type: local\n  shell:\n    preset: auto\n");
-        local_meta.path = Some("builtin://local-default.yaml".to_string());
-        meta.insert("local-default".to_string(), local_meta);
+        let mut pwsh_meta = parse_profile_meta("name: PowerShell 7\nconnection:\n  type: local\n  shell:\n    preset: pwsh\n");
+        pwsh_meta.path = Some("builtin://windows-pwsh.yaml".to_string());
+        meta.insert("windows-pwsh".to_string(), pwsh_meta);
 
         let groups = build_connection_groups(&summaries, &meta, "");
         let kinds: Vec<ConnectionGroupKind> = groups.iter().map(|g| g.kind).collect();
@@ -102,17 +102,17 @@ mod tests {
 
     #[test]
     fn user_override_of_builtin_id_stays_editable() {
-        let summaries = vec![summary("local-default", "My Local", "terminal", false)];
+        let summaries = vec![summary("windows-pwsh", "My PowerShell", "terminal", false)];
         let mut meta = HashMap::new();
         meta.insert(
-            "local-default".to_string(),
-            meta_of("local-default", "name: My Local\nconnection:\n  type: local\n  shell:\n    preset: bash\n"),
+            "windows-pwsh".to_string(),
+            meta_of("windows-pwsh", "name: My PowerShell\nconnection:\n  type: local\n  shell:\n    preset: pwsh\n"),
         );
         let groups = build_connection_groups(&summaries, &meta, "");
         assert_eq!(groups[0].kind, ConnectionGroupKind::User);
         assert!(!groups[0].items[0].is_read_only());
         // Without a document path fallback still recognizes the builtin id.
-        assert_eq!(profile_origin("local-default", false, None), ConnectionOrigin::Builtin);
+        assert_eq!(profile_origin("windows-pwsh", false, None), ConnectionOrigin::Builtin);
         assert_eq!(profile_origin("dev", false, Some("C:/profiles/dev.yaml")), ConnectionOrigin::User);
         assert_eq!(profile_origin("auto-ssh-dev", true, Some("auto://auto-ssh-dev")), ConnectionOrigin::AutoSsh);
         assert_eq!(profile_origin("x", true, None), ConnectionOrigin::AutoOther);
@@ -226,9 +226,9 @@ mod tests {
     }
 
     #[test]
-    fn patches_update_scalars_and_keep_man_style_comments() {
+    fn patches_update_scalars_and_keep_existing_comments() {
         let yaml = r#"# ============================================================================
-# Dotterm Profile — SSH 远程连接
+# SSH profile
 # ============================================================================
 schema_version: 1
 id: dev
@@ -238,7 +238,7 @@ name: SSH
 connection:
   type: ssh
   host: example.com
-  # 目标端口（默认 22；范围 1–65535）
+  # port note
   port: 22 # inline port note
   username: user
   auth:
@@ -268,8 +268,8 @@ connection:
             ..ConnectionForm::from_template(ConnectionKind::Ssh)
         };
         let out = form.apply_to_existing(yaml);
-        assert!(out.contains("# Dotterm Profile — SSH 远程连接"));
-        assert!(out.contains("# 目标端口（默认 22；范围 1–65535）"));
+        assert!(out.contains("# SSH profile"));
+        assert!(out.contains("# port note"));
         assert!(out.contains("port: 2222 # inline port note"));
         assert!(out.contains("name: 开发服务器"));
         assert!(out.contains("  host: dev.example.com"));
@@ -363,7 +363,7 @@ connection:
     }
 
     #[test]
-    fn new_connection_yaml_is_schema_valid_and_keeps_template_comments() {
+    fn new_connection_yaml_is_schema_valid_and_comment_free() {
         // `dotterm-profile` is a dev-dependency; validate through Core's real
         // validator so every kind saved by the modal passes schema checks.
         for kind in ConnectionKind::ALL {
@@ -403,7 +403,10 @@ connection:
             let id = suggest_connection_id(kind, &form.name, form.id_hint_endpoint(), &HashSet::new());
             assert!(validate_profile_id_full(&id), "{id}");
             let yaml = form.to_yaml_new(&id);
-            assert!(yaml.contains("# ===="), "template header kept for {kind:?}");
+            assert!(
+                !yaml.lines().any(|line| line.trim_start().starts_with('#')),
+                "template must stay comment-free for {kind:?}:\n{yaml}"
+            );
             let report = dotterm_profile::validate_text(
                 &yaml,
                 dotterm_profile::Format::Yaml,
@@ -953,11 +956,14 @@ connection:
             assert_eq!(parsed, expected, "{kind:?} new-config roundtrip");
             assert_eq!(parsed.field_text(FormField::Id), id);
 
-            // Edit path: applying the form to the documented template preserves
-            // comments and round-trips every retained field through from_yaml.
+            // Edit path: applying the form to the generated template keeps it
+            // comment-free and round-trips every retained field through from_yaml.
             let template = new_connection_template(&id, kind.as_str());
             let edited = form.apply_to_existing(&template);
-            assert!(edited.contains("# ===="), "{kind:?} template header kept");
+            assert!(
+                !edited.lines().any(|line| line.trim_start().starts_with('#')),
+                "{kind:?} template must stay comment-free"
+            );
             assert_schema_valid(&edited, &format!("{id}-edited.yaml"));
             let parsed_edit = ConnectionForm::from_yaml(kind, &edited);
             assert_eq!(parsed_edit, expected, "{kind:?} edit roundtrip");

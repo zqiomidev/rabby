@@ -640,131 +640,19 @@ pub fn patch_global_theme(yaml: &str, theme: &str) -> String {
     patch_block_value(yaml, "app", "theme", theme, 2)
 }
 
-/// Update `app.theme` to `theme`, falling back to a self-documenting skeleton
-/// when the `global` Profile does not exist yet. Comments follow the man-style
-/// template convention (purpose, required keys, examples, security notes).
+/// Update `app.theme` to `theme`, falling back to a minimal global
+/// skeleton when the `global` Profile does not exist yet.
 pub fn global_template_with_theme(theme: &str) -> String {
     format!(
-        r#"# ============================================================================
-# Dotterm Global Profile — 全局应用配置（kind: global）
-# ============================================================================
-# 用途：
-#   控制 GUI 语言/主题/字体、工作区布局、快捷键、日志与高亮、对外 MCP Server
-#   以及插件授权。保存或热更新后立即生效，无需重启。
-# 最小必填：
-#   schema_version: 1、id: global、kind: global
-# 常用示例：
-#   - 切换主题：app.theme（引用 kind: theme 的 Profile id，内置 graphite-dark / paper-light）
-#   - 新终端默认 Profile：workspace.default_profile
-#   - 终端输出高亮：logging.highlights（正则规则，详见 docs/08-logging.md）
-# 安全提醒：
-#   密码、Token、passphrase 只能写 secret://<namespace>/<id>/<field>，不要写明文；
-#   MCP HTTP Token 通过 mcp_server.http.auth.token_secret 引用，密钥值不写入日志。
-# 文档：docs/03-profile-spec.md §5、docs/08-logging.md、docs/06-mcp-server.md
-# ============================================================================
-schema_version: 1
+        r#"schema_version: 1
 id: global
 kind: global
-
-# ---------------------------------------------------------------------------
-# app：界面语言、主题与字体
-# ---------------------------------------------------------------------------
 app:
-  # 界面语言：zh-CN | en-US（缺失时回退系统 locale，再回退 zh-CN）
-  # locale: zh-CN
-  # 主题 Profile id（kind: theme）；内置：graphite-dark / paper-light
   theme: {theme}
-  # 放大模式（默认 1.15 = 115%；整体缩放界面/控件/间距/操作栏，不影响终端字体）
-  # 可选：1.0 | 1.1 | 1.15 | 1.25 | 1.5
-  # ui_scale: 1.15
-  # 终端字体与外观（可选；以下为默认值）：
-  # font:
-  #   ui_size: 13              # 界面字号（8–20；仅缩放 UI 文字与行高）
-  #   mono: JetBrains Mono
-  #   mono_size: 13
-  #   line_height: 1.25
-  #   ligatures: true
-  #   font_weight: 400
-  #   font_weight_bold: 700
-  # terminal:
-  #   scroll_on_input: true
-  #   scroll_on_output: true
-  #   cursor_shape: block
-  #   cursor_blink: true
-
-# ---------------------------------------------------------------------------
-# workspace：GUI 布局持久化（底部命令栏 / 默认终端 / 打开会话）
-# ---------------------------------------------------------------------------
 workspace:
-  # 启动时是否恢复上次底栏尺寸；false 时保留默认终端与打开会话列表
   restore_layout: true
-  # 底部命令栏高度（96–320）与隐藏/折叠状态
   bottom_bar_height: {bottom}
   bottom_bar_hidden: false
-  # 默认终端 Profile id：启动自动打开，顶部 + 也新建它（缺省回退 local-default）
-  # default_profile: local-default
-  # 当前打开的会话 Profile 列表（按标签顺序；重启后附着/重连恢复）
-  # open_profiles: [local-default]
-
-# ---------------------------------------------------------------------------
-# 其他可选配置段（未写时继承内置默认；按需在下方追加）
-# ---------------------------------------------------------------------------
-# keymap：覆盖/禁用内置快捷键（动作名见 docs/03 §5 与 keymap.rs）
-#   keymap:
-#     preset: default
-#     bindings:
-#       - action: profile.open
-#         keys: Ctrl+Shift+P
-#       - action: terminal.copy
-#         keys: Alt+C
-#     disabled_bindings:          # 禁用内置默认键位（与 bindings 同结构）
-#       - action: surface.switch_1
-#         keys: Alt+1
-#
-# logging：日志轮转与正则高亮（详见 docs/08-logging.md）
-#   logging:
-#     level: info               # trace | debug | info | warn | error
-#     terminal_input: false     # 记录终端输入（可能包含密码，默认 false）
-#     environment: false
-#     timezone: local           # local | utc
-#     app:
-#       enabled: true
-#       format: text            # text | jsonl
-#     sessions:
-#       enabled: false          # 会话录制（可能记录敏感输出，默认关闭）
-#       format: raw             # raw | text | jsonl
-#     highlights:
-#       - id: errors
-#         pattern: '(?i)\b(ERROR|FATAL|panic)\b'
-#         scope: terminal_output  # terminal_output | app_log | both
-#         style: {{ fg: '#FF6B6B', bold: true }}
-#         priority: 100
-#
-# mcp_server：对外 MCP Server 传输/认证/工具权限（详见 docs/06-mcp-server.md）
-#   mcp_server:
-#     enabled: true
-#     transports: [stdio]       # stdio | streamable-http
-#     http:
-#       bind: 127.0.0.1:8787    # 默认仅 loopback；非 loopback 必须配置 token
-#       auth:
-#         token_secret: secret://mcp/server/token
-#     permissions:
-#       default: allow          # allow | deny
-#       tools:
-#         allow: []             # 非空时仅允许列出的工具
-#         deny: []              # 永远拒绝，优先级高于 allow；密钥读取硬禁止
-#
-# plugins：WASM 默认资源限制与插件启用授权（默认关闭、默认拒绝；详见 docs/10-plugin-sdk.md）
-#   plugins:
-#     wasm:
-#       timeout_ms: 5000
-#       max_memory_bytes: 16777216
-#       max_fuel: 500000000
-#     entries:
-#       com.example.notifier:
-#         enabled: true
-#         operations: [session.list, session.read, hooks.subscribe]
-#         events: [session.opened, session.state_changed]
 "#,
         theme = theme,
         bottom = layout::BOTTOM_BAR_DEFAULT_HEIGHT
@@ -1015,8 +903,8 @@ logging:
         let layout = WorkspaceLayout {
             bottom_bar_height: 140,
             bottom_bar_hidden: true,
-            default_profile: Some("local-default".into()),
-            open_profiles: vec!["local-default".into()],
+            default_profile: Some("gui-local".into()),
+            open_profiles: vec!["gui-local".into()],
         };
         let patched = patch_global_workspace(yaml, &layout);
         // Every original comment (header, trailing and section header) survives.
@@ -1035,8 +923,8 @@ logging:
         // Inserted keys stay inside `workspace:` before the blank line/comment
         // that precedes `keymap:` (not after the section comment).
         let keymap_comment_idx = patched.find("# keymap section comment").unwrap();
-        let default_profile_idx = patched.find("default_profile: local-default").unwrap();
-        let open_profiles_idx = patched.find("open_profiles: [\"local-default\"]").unwrap();
+        let default_profile_idx = patched.find("default_profile: gui-local").unwrap();
+        let open_profiles_idx = patched.find("open_profiles: [\"gui-local\"]").unwrap();
         let keymap_idx = patched.find("keymap:").unwrap();
         assert!(default_profile_idx < keymap_comment_idx, "{patched}");
         assert!(open_profiles_idx < keymap_comment_idx, "{patched}");
@@ -1045,8 +933,8 @@ logging:
         let parsed = parse_global_settings(&patched);
         assert_eq!(parsed.layout.bottom_bar_height, 140);
         assert!(parsed.layout.bottom_bar_hidden);
-        assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
-        assert_eq!(parsed.layout.open_profiles, vec!["local-default".to_string()]);
+        assert_eq!(parsed.layout.default_profile.as_deref(), Some("gui-local"));
+        assert_eq!(parsed.layout.open_profiles, vec!["gui-local".to_string()]);
         assert_eq!(parsed.theme.as_deref(), Some("graphite-dark"));
 
         // Theme patch keeps the trailing comment on the replaced line.
@@ -1057,11 +945,12 @@ logging:
     }
 
     #[test]
-    fn theme_and_global_templates_are_self_documenting_and_valid() {
+    fn theme_and_global_templates_are_comment_free_and_valid() {
         let template = global_template_with_theme("graphite-dark");
-        assert!(template.contains("# 用途："));
-        assert!(template.contains("# 最小必填："));
-        assert!(template.contains("# 安全提醒："));
+        assert!(
+            !template.lines().any(|line| line.trim_start().starts_with('#')),
+            "global template must not contain YAML comment lines:\n{template}"
+        );
         assert!(template.contains("theme: graphite-dark"));
         let parsed = parse_global_settings(&template);
         assert_eq!(parsed.theme.as_deref(), Some("graphite-dark"));
@@ -1072,23 +961,20 @@ logging:
             &dotterm_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
-        // Patching the template keeps all documentation comments intact.
+        // Patching the template updates workspace/theme fields and stays valid.
         let layout = WorkspaceLayout {
             bottom_bar_height: 160,
             bottom_bar_hidden: true,
-            default_profile: Some("local-default".into()),
-            open_profiles: vec!["local-default".into()],
+            default_profile: Some("gui-local".into()),
+            open_profiles: vec!["gui-local".into()],
         };
         let patched = patch_global_workspace(&template, &layout);
         let patched = patch_global_theme(&patched, "paper-light");
-        assert!(patched.contains("# 用途："));
-        assert!(patched.contains("# 安全提醒："));
-        assert!(patched.contains("# 其他可选配置段"));
+        assert!(!patched.lines().any(|line| line.trim_start().starts_with('#')));
         let reparsed = parse_global_settings(&patched);
         assert_eq!(reparsed.theme.as_deref(), Some("paper-light"));
         assert_eq!(reparsed.layout, layout);
     }
-
     #[test]
     fn parses_highlight_rules_from_logging_and_skips_malformed_entries() {
         let yaml = r##"schema_version: 1

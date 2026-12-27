@@ -1122,6 +1122,7 @@ impl<'a> CommandOps<'a> {
             args: Some(options.args),
             target: options.target.map(|target| target.to_wire()),
             session_id: options.session_id.map(|id| id.into_string()),
+            background: options.background,
         };
         let result = self
             .client

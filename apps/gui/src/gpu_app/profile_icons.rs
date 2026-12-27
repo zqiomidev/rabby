@@ -299,7 +299,7 @@ mod tests {
             ShellIconKind::Bash
         );
         assert_eq!(
-            kind_for("local-default", "Local Shell (Auto)", "LOCAL", None, Some("terminal")),
+            kind_for("my-shell", "Custom Shell", "LOCAL", None, Some("terminal")),
             ShellIconKind::Local
         );
         assert_eq!(

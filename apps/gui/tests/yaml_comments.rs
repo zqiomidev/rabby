@@ -25,28 +25,21 @@ fn validate(yaml: &str, file: &str) {
     );
 }
 
+fn assert_comment_free(yaml: &str, label: &str) {
+    assert!(
+        !yaml.lines().any(|line| line.trim_start().starts_with('#')),
+        "{label} must not contain YAML comment lines:\n{yaml}"
+    );
+}
+
 #[test]
-fn profile_templates_are_man_style_commented_and_valid() {
-    assert!(new_profile_template("demo").contains("# Dotterm Profile"));
+fn profile_templates_are_comment_free_and_valid() {
+    let local = new_profile_template("demo");
+    assert_comment_free(&local, "local template");
+    assert!(local.contains("schema_version: 1"));
     for (kind, _, _) in CONNECTION_TEMPLATES {
         let template = new_connection_template("demo", kind);
-        for required in [
-            "# 用途：",
-            "# 最小必填：",
-            "# 常用示例：",
-            "# 安全提醒：",
-            "# 文档：",
-            "# connection：",
-            "# terminal：",
-            "# appearance：",
-            "# quick_commands：",
-            "# runtime：",
-        ] {
-            assert!(
-                template.contains(required),
-                "template {kind} missing section {required}:\n{template}"
-            );
-        }
+        assert_comment_free(&template, &format!("{kind} template"));
         // Parse + full dotterm_profile validation (L1/L2/L3).
         let parsed = dotterm_profile::parse::parse(
             &template,
@@ -60,18 +53,9 @@ fn profile_templates_are_man_style_commented_and_valid() {
 }
 
 #[test]
-fn global_template_is_man_style_commented_and_valid() {
+fn global_template_is_comment_free_and_valid() {
     let template = global_template_with_theme("graphite-dark");
-    for required in [
-        "# 用途：",
-        "# 最小必填：",
-        "# 安全提醒：",
-        "# 文档：",
-        "# app：",
-        "# workspace：",
-    ] {
-        assert!(template.contains(required), "global template missing {required}");
-    }
+    assert_comment_free(&template, "global template");
     validate(&template, "global.yaml");
     assert_eq!(
         parse_global_settings(&template).theme.as_deref(),
@@ -80,32 +64,23 @@ fn global_template_is_man_style_commented_and_valid() {
 }
 
 #[test]
-fn workspace_and_theme_patches_preserve_man_comments() {
+fn workspace_and_theme_patches_keep_template_comment_free_and_valid() {
     let template = global_template_with_theme("graphite-dark");
     let layout = WorkspaceLayout {
         bottom_bar_height: 150,
         bottom_bar_hidden: true,
-        default_profile: Some("local-default".into()),
-        open_profiles: vec!["local-default".into()],
+        default_profile: Some("gui-local".into()),
+        open_profiles: vec!["gui-local".into()],
     };
     let patched = patch_global_theme(&patch_global_workspace(&template, &layout), "paper-light");
-    for comment in [
-        "# 用途：",
-        "# 最小必填：",
-        "# 安全提醒：",
-        "# 其他可选配置段",
-        "# mcp_server：",
-        "# plugins：",
-    ] {
-        assert!(patched.contains(comment), "lost comment {comment}:\n{patched}");
-    }
+    assert_comment_free(&patched, "patched global template");
     validate(&patched, "global.yaml");
     let parsed = parse_global_settings(&patched);
     assert_eq!(parsed.theme.as_deref(), Some("paper-light"));
     assert_eq!(parsed.layout.bottom_bar_height, 150);
     assert!(parsed.layout.bottom_bar_hidden);
-    assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
-    assert_eq!(parsed.layout.open_profiles, vec!["local-default".to_string()]);
+    assert_eq!(parsed.layout.default_profile.as_deref(), Some("gui-local"));
+    assert_eq!(parsed.layout.open_profiles, vec!["gui-local".to_string()]);
 }
 
 #[test]
@@ -131,8 +106,8 @@ logging:
     let layout = WorkspaceLayout {
         bottom_bar_height: 160,
         bottom_bar_hidden: true,
-        default_profile: Some("local-default".into()),
-        open_profiles: vec!["local-default".into()],
+        default_profile: Some("gui-local".into()),
+        open_profiles: vec!["gui-local".into()],
     };
     let patched = patch_global_workspace(yaml, &layout);
     let patched = patch_global_theme(&patched, "paper-light");
@@ -156,7 +131,7 @@ logging:
     let parsed = parse_global_settings(&patched);
     assert_eq!(parsed.theme.as_deref(), Some("paper-light"));
     assert_eq!(parsed.layout.bottom_bar_height, 160);
-    assert_eq!(parsed.layout.default_profile.as_deref(), Some("local-default"));
+    assert_eq!(parsed.layout.default_profile.as_deref(), Some("gui-local"));
 }
 
 #[test]

@@ -244,6 +244,9 @@ async fn bounded_queue_overflow_reports_lagged_and_keeps_connection_healthy() {
     .await
     .unwrap();
     let mut subscription = client.events().subscribe_all().await.unwrap();
+    // Let the fake Core deliver the post-hello burst before consuming so the
+    // bounded queue overflows deterministically.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     let mut revisions = Vec::new();
     let mut lagged = None;
@@ -312,7 +315,7 @@ async fn session_subscribe_returns_initial_snapshot_and_replayed_live_events() {
 }
 
 #[tokio::test]
-async fn unknown_error_codes_map_to_other_and_not_found_stays_structured() {
+async fn unknown_error_codes_map_to_internal_error_and_not_found_stays_structured() {
     let mut config = FakeConfig::default();
     config.profile_list_error = Some(("future_error_code".into(), "not known yet".into()));
     config.profile_list_failures = Arc::new(AtomicUsize::new(1));
@@ -320,9 +323,10 @@ async fn unknown_error_codes_map_to_other_and_not_found_stays_structured() {
     let client = Client::connect(socket_options(&core)).await.unwrap();
 
     let err = client.profiles().list().await.unwrap_err();
-    assert_eq!(err.code, ErrorCode::Other("future_error_code".into()));
-    assert_eq!(err.code_str(), "future_error_code");
-    assert_eq!(err.message, "not known yet");
+    assert_eq!(err.code, ErrorCode::InternalError);
+    assert_eq!(err.code_str(), "internal_error");
+    assert!(err.message.contains("future_error_code"));
+    assert_eq!(err.details.as_ref().unwrap()["wire_code"], "future_error_code");
     assert!(!err.retryable);
 
     let err = client.sessions().focus(Some("missing-session")).await.unwrap_err();

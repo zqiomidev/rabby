@@ -35,7 +35,7 @@ pub const LINE_ENDINGS: &[&str] = &["auto", "lf", "crlf", "cr"];
 /// Static built-in terminal Profile ids (`profile-store` `BUILTIN_PROFILES`).
 /// Only used as a fallback before `ProfileDocument.path` arrives; a user
 /// override of a built-in id has a real file path and is therefore editable.
-pub const BUILTIN_TERMINAL_IDS: &[&str] = &["local-default", "windows-pwsh", "git-bash", "local-bash"];
+pub const BUILTIN_TERMINAL_IDS: &[&str] = &["windows-pwsh", "git-bash", "local-bash"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConnectionKind {

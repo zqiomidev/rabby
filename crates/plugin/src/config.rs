@@ -201,7 +201,7 @@ pub fn patch_global_plugins(
     plugins_map.insert(entries_key, serde_yaml::Value::Mapping(entries_map));
     root_map.insert(plugins_key, serde_yaml::Value::Mapping(plugins_map));
 
-    // Prefer the line-based patch so man-style comments in user global.yaml
+    // Prefer the line-based patch so comments in user global.yaml
     // survive `dotterm plugin enable/disable`. Fall back to re-serializing only
     // for uncommon flow-style documents that cannot be patched safely.
     if let Some(patched) = patch_plugins_text(content, id, &expected) {
@@ -658,7 +658,7 @@ app:
     #[test]
     fn plugin_patch_preserves_comments_unrelated_sections_and_existing_entries() {
         let commented = r#"# ============================================================================
-# man header comment
+# user header comment
 # ============================================================================
 schema_version: 1
 id: global
@@ -691,7 +691,7 @@ logging:
         )
         .unwrap();
         for comment in [
-            "# man header comment",
+            "# user header comment",
             "# app section comment",
             "# keep theme comment",
             "# plugins section comment",
@@ -715,7 +715,7 @@ logging:
         // Disabling keeps every comment and the existing grants.
         let disabled = set_plugin_enabled(&enabled, "com.example.notifier", false, None, None).unwrap();
         for comment in [
-            "# man header comment",
+            "# user header comment",
             "# plugins section comment",
             "# trailing section comment",
         ] {

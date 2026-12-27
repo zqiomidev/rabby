@@ -763,6 +763,7 @@ fn execute(
                     args: Some(params),
                     target: args.target,
                     session_id,
+                    background,
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
@@ -1565,7 +1566,7 @@ fn prepare_import(
         ));
     }
     let content = if id_changed {
-        // Line-based rewrite keeps man-style comments and formatting intact
+        // Line-based rewrite keeps comments and formatting intact
         // (re-serializing through serde_yaml would drop every comment).
         rewrite_profile_id_text(text, &id)
     } else {
@@ -2751,9 +2752,9 @@ mod tests {
 
     #[test]
     fn rewrite_profile_id_text_preserves_comments_and_formatting() {
-        let commented = "# man header\nschema_version: 1\nid: demo # keep id comment\nkind: terminal\nname: Demo\n# tail comment\n";
+        let commented = "# user header\nschema_version: 1\nid: demo # keep id comment\nkind: terminal\nname: Demo\n# tail comment\n";
         let out = rewrite_profile_id_text(commented, "renamed");
-        assert!(out.contains("# man header"), "{out}");
+        assert!(out.contains("# user header"), "{out}");
         assert!(out.contains("id: renamed # keep id comment"), "{out}");
         assert!(out.contains("# tail comment"), "{out}");
         assert!(!out.contains("id: demo"));
@@ -2786,9 +2787,9 @@ mod tests {
         assert!(!overridden.content.contains("id: demo"));
 
         // Comments in the imported source file survive `--id` rewriting.
-        let commented = "# man header\nschema_version: 1 # schema\nid: demo # id comment\nkind: terminal\nname: Demo\n# footer\n";
+        let commented = "# user header\nschema_version: 1 # schema\nid: demo # id comment\nkind: terminal\nname: Demo\n# footer\n";
         let overridden = prepare_import(src, commented, Some("renamed")).unwrap();
-        assert!(overridden.content.contains("# man header"), "{}", overridden.content);
+        assert!(overridden.content.contains("# user header"), "{}", overridden.content);
         assert!(overridden.content.contains("id: renamed # id comment"), "{}", overridden.content);
         assert!(overridden.content.contains("# footer"), "{}", overridden.content);
         assert!(!overridden.content.contains("id: demo"));

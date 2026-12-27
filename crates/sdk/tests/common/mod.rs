@@ -269,7 +269,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                         .unwrap_or_else(|| {
                             ("core_unavailable".into(), "transient profile list failure".into())
                         });
-                    Response::Error { code, message, .. }
+                    Response::Error { code, message, details: None }
                 } else {
                     Response::Profiles(vec![ProfileSummary {
                         id: "demo".into(),
@@ -540,7 +540,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     details: None,
                     }
                 } else if let Some((code, message)) = state.config.plugin_hello_error.clone() {
-                    Response::Error { code, message, .. }
+                    Response::Error { code, message, details: None }
                 } else {
                     plugin_bound = true;
                     after_response = state.config.hook_events_after_plugin_hello.clone();

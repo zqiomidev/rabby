@@ -277,7 +277,6 @@ impl GuiApp {
             Response::McpHttpStatus { servers } => {
                 self.apply_mcp_status_response(servers, pending, cx);
             }
-            Response::McpResult(_) => {}
             Response::DataPlane(_) => {}
             Response::PluginList { plugins } => {
                 self.apply_plugin_list(plugins);

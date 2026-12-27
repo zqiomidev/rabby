@@ -62,13 +62,13 @@ impl GuiApp {
         let custom = self
             .profile_summaries
             .iter()
-            .filter(|s| !s.auto && !super::super::hidden_compat_profile(&s.id))
+            .filter(|s| !s.auto && !super::super::is_platform_duplicate_bash(&s.id))
             .map(|s| s.id.clone())
             .collect();
         let builtin = self
             .profile_summaries
             .iter()
-            .filter(|s| s.auto && !super::super::hidden_compat_profile(&s.id))
+            .filter(|s| s.auto && !super::super::is_platform_duplicate_bash(&s.id))
             .map(|s| s.id.clone())
             .collect();
         (custom, builtin)

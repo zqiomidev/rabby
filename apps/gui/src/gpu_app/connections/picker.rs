@@ -78,7 +78,7 @@ impl GuiApp {
         let show_builtin = global.show_builtin;
         let groups = self.ui_groups_map();
         for summary in &self.profile_summaries {
-            if super::super::hidden_compat_profile(&summary.id)
+            if super::super::is_platform_duplicate_bash(&summary.id)
                 || global.blacklist.iter().any(|id| id == &summary.id)
             {
                 continue;

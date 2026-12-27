@@ -97,7 +97,7 @@ fn write_plugin(
         ""
     };
     let yaml = format!(
-        "schema_version: 1\napi_version: \"1\"\nid: {id}\nname: Test {id}\nversion: 1.0.0\ndescription: test plugin\nkind: external\ntargets: [core]\nruntime:\n  type: executable\n  command: [\"{}\"]\n  timeout_ms: {timeout_ms}\npermissions:\n  operations: [{}]\n  events: [{}]\ncontributes:\n{actions_section}{toolbar_yaml}",
+        "schema_version: 1\napi_version: \"1\"\nid: {id}\nname: Test {id}\nversion: 1.0.0\ndescription: test plugin\nkind: external\ntargets: [core, gui]\nruntime:\n  type: executable\n  command: [\"{}\"]\n  timeout_ms: {timeout_ms}\npermissions:\n  operations: [{}]\n  events: [{}]\ncontributes:\n{actions_section}{toolbar_yaml}",
         test_script_rel(),
         ops.join(", "),
         events.join(", "),

@@ -142,8 +142,8 @@ fn first_non_empty(text: &str) -> Option<String> {
         .map(|line| line.chars().take(200).collect())
 }
 
-/// Decode `wsl.exe --list` output: UTF-8 (with `WSL_UTF8=1` or BOM) or the
-/// legacy UTF-16LE encoding.
+/// Decode `wsl.exe --list` output: UTF-8 (with `WSL_UTF8=1` or BOM) or
+/// UTF-16LE encoding.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn decode_wsl_output(bytes: &[u8]) -> String {
     if !bytes.contains(&0) {

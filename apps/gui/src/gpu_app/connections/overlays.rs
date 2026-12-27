@@ -214,18 +214,18 @@ impl GuiApp {
                 let custom_count = self
                     .profile_summaries
                     .iter()
-                    .filter(|s| !s.auto && !super::super::hidden_compat_profile(&s.id))
+                    .filter(|s| !s.auto && !super::super::is_platform_duplicate_bash(&s.id))
                     .count();
                 let id = if idx >= 1 && idx <= custom_count {
                     self.profile_summaries
                         .iter()
-                        .filter(|s| !s.auto && !super::super::hidden_compat_profile(&s.id))
+                        .filter(|s| !s.auto && !super::super::is_platform_duplicate_bash(&s.id))
                         .nth(idx - 1)
                         .map(|p| p.id.clone())
                 } else if idx >= custom_count + 2 {
                     self.profile_summaries
                         .iter()
-                        .filter(|s| s.auto && !super::super::hidden_compat_profile(&s.id))
+                        .filter(|s| s.auto && !super::super::is_platform_duplicate_bash(&s.id))
                         .nth(idx - custom_count - 2)
                         .map(|p| p.id.clone())
                 } else {
@@ -901,7 +901,7 @@ impl GuiApp {
                     .layout
                     .default_profile
                     .clone()
-                    .filter(|id| !super::super::hidden_compat_profile(id))
+                    .filter(|id| !super::super::is_platform_duplicate_bash(id))
                     .or_else(|| self.resolve_default_profile())
                     .unwrap_or_default();
                 let mut options = vec![DropdownItem {
@@ -913,7 +913,7 @@ impl GuiApp {
                 for summary in self
                     .profile_summaries
                     .iter()
-                    .filter(|s| !s.auto && !super::super::hidden_compat_profile(&s.id))
+                    .filter(|s| !s.auto && !super::super::is_platform_duplicate_bash(&s.id))
                 {
                     options.push(DropdownItem {
                         label: summary.name.clone(),
@@ -931,7 +931,7 @@ impl GuiApp {
                 for summary in self
                     .profile_summaries
                     .iter()
-                    .filter(|s| s.auto && !super::super::hidden_compat_profile(&s.id))
+                    .filter(|s| s.auto && !super::super::is_platform_duplicate_bash(&s.id))
                 {
                     options.push(DropdownItem {
                         label: summary.name.clone(),

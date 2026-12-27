@@ -30,7 +30,7 @@ async fn main() {
 
 fn hook_timeout() -> SdkError {
     SdkError::new(
-        ErrorCode::Other("hook_timeout".into()),
+        ErrorCode::InternalError,
         "timed out waiting for a hook event",
     )
 }

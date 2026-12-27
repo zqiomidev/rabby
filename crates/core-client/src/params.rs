@@ -545,6 +545,10 @@ pub struct CommandRunParams {
     /// Session id hint; when `target` is omitted it routes to `session:<session_id>`.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Background / non-focusing mode (default false): command execution never
+    /// moves Core focus or activates a GUI tab.
+    #[serde(default)]
+    pub background: bool,
 }
 
 impl CommandRunParams {
@@ -583,7 +587,7 @@ mod tests {
         assert!(ProfileIdParams { id: "demo".into() }.validate().is_ok());
         let err = ProfileIdParams { id: "  ".into() }.validate().unwrap_err();
         assert_eq!(err.code, "invalid_argument");
-        let err = SessionOpenParams { profile_id: String::new() }.validate().unwrap_err();
+        let err = SessionOpenParams { profile_id: String::new(), background: false }.validate().unwrap_err();
         assert_eq!(err.code, "invalid_argument");
     }
 

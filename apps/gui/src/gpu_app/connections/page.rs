@@ -86,7 +86,7 @@ impl GuiApp {
         let blacklist: HashSet<String> = global.blacklist.into_iter().collect();
         let mut buckets: HashMap<String, Vec<UiProfileRender>> = HashMap::new();
         for summary in &self.profile_summaries {
-            if super::super::hidden_compat_profile(&summary.id) {
+            if super::super::is_platform_duplicate_bash(&summary.id) {
                 continue;
             }
             let meta = self.profile_meta.get(&summary.id);
@@ -261,7 +261,7 @@ impl GuiApp {
             .layout
             .default_profile
             .clone()
-            .filter(|id| !super::super::hidden_compat_profile(id))
+            .filter(|id| !super::super::is_platform_duplicate_bash(id))
             .or_else(|| self.resolve_default_profile());
         let default_name = default_id
             .as_deref()

@@ -521,8 +521,8 @@ impl GuiApp {
         modal.name.clear();
         modal.original_content.clear();
         modal.connection_mode = UiConnMode::Direct;
-        // The bundled templates carry commented sample values; start a new
-        // config modal with empty endpoints so placeholders guide the user.
+        // Start a new config modal with empty endpoints so placeholders guide
+        // the user instead of prefilled sample values.
         match kind {
             UiKind::Ssh => {
                 modal.host.clear();

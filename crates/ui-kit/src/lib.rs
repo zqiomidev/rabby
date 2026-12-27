@@ -1040,8 +1040,8 @@ mod tests {
         let mut picker = ProfilePickerState::default();
         picker.set_items(vec![
             PickerItem {
-                id: "local-default".into(),
-                name: "Local Shell".into(),
+                id: "windows-pwsh".into(),
+                name: "PowerShell 7".into(),
                 badge: "LOCAL".into(),
                 group: PickerGroup::Local,
                 group_label: String::new(),
@@ -1082,7 +1082,7 @@ mod tests {
         assert_eq!(groups[0].0, PickerGroup::Recent);
         assert_eq!(picker.selected_item().unwrap().id, "recent1");
         picker.move_selection(1);
-        assert_eq!(picker.selected_item().unwrap().id, "local-default");
+        assert_eq!(picker.selected_item().unwrap().id, "windows-pwsh");
         picker.move_selection(-1);
         assert_eq!(picker.selected_id().as_deref(), Some("recent1"));
         picker.move_selection(-1);

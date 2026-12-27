@@ -518,7 +518,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(file.resolve_commands("local-default")[0].id, "d");
+        assert_eq!(file.resolve_commands("windows-pwsh")[0].id, "d");
         assert_eq!(file.resolve_commands("prod-ssh")[0].id, "p");
         assert_eq!(file.resolve_commands("prod-db")[0].id, "p");
         assert_eq!(file.resolve_commands("web-app")[0].id, "w");

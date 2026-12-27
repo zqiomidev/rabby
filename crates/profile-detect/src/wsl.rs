@@ -1,8 +1,8 @@
 //! WSL distribution auto-detection (Windows only).
 //!
 //! Runs `wsl.exe --list --quiet` (with `WSL_UTF8=1`) and decodes either UTF-8
-//! or the legacy UTF-16LE output; falls back to `wsl.exe --list --verbose` when
-//! the quiet command yields nothing. Each installed distribution becomes a
+//! or UTF-16LE output; falls back to `wsl.exe --list --verbose` when the quiet
+//! command yields nothing. Each installed distribution becomes a
 //! read-only Profile with `connection.type: wsl`, `distro: <name>` and
 //! `shell.preset: auto`.
 //!

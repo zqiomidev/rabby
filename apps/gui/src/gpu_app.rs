@@ -423,17 +423,11 @@ pub struct GuiApp {
     pub(super) data_plane_attached: HashSet<String>,
 }
 
-/// Compatibility built-ins kept for Core fallback/tests but hidden from every
-/// user-facing profile list (Tabby exposes concrete shells only).
-///
-/// `git-bash` and `local-bash` resolve to the same shell on each platform
-/// (`Git Bash` on Windows, `bash` on POSIX), so only the platform-native one
-/// stays visible. Both ids remain registered for legacy configs, hidden
-/// fallbacks and default-shell candidates.
-pub(super) fn hidden_compat_profile(id: &str) -> bool {
-    let id = id.trim();
-    match id {
-        "local-default" => true,
+/// Whether `id` is the platform-duplicate Bash built-in hidden from
+/// user-facing shell lists: Windows exposes `git-bash`, while POSIX exposes
+/// `local-bash` (both map to the same shell on their native platform).
+pub(super) fn is_platform_duplicate_bash(id: &str) -> bool {
+    match id.trim() {
         "local-bash" => cfg!(windows),
         "git-bash" => !cfg!(windows),
         _ => false,
@@ -811,19 +805,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hidden_compat_profile_hides_platform_duplicate_bash() {
-        assert!(hidden_compat_profile("local-default"));
-        assert!(hidden_compat_profile(" local-default "));
+    fn platform_duplicate_bash_hides_duplicate_shell() {
         if cfg!(windows) {
-            assert!(!hidden_compat_profile("git-bash"));
-            assert!(hidden_compat_profile("local-bash"));
+            assert!(!is_platform_duplicate_bash("git-bash"));
+            assert!(is_platform_duplicate_bash("local-bash"));
         } else {
-            assert!(hidden_compat_profile("git-bash"));
-            assert!(!hidden_compat_profile("local-bash"));
+            assert!(is_platform_duplicate_bash("git-bash"));
+            assert!(!is_platform_duplicate_bash("local-bash"));
         }
-        assert!(!hidden_compat_profile("auto-shell-powershell"));
-        assert!(!hidden_compat_profile("windows-pwsh"));
-        assert!(!hidden_compat_profile("my-profile"));
+        assert!(!is_platform_duplicate_bash("auto-shell-powershell"));
+        assert!(!is_platform_duplicate_bash("windows-pwsh"));
+        assert!(!is_platform_duplicate_bash("my-profile"));
     }
 
     #[test]

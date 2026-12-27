@@ -861,7 +861,7 @@ mod tests {
                 id,
                 body: Response::Session(SessionInfo {
                     id: "s-async-dir".into(),
-                    profile_id: "local-default".into(),
+                    profile_id: "windows-pwsh".into(),
                     state: SessionState::Connected,
                     connection_type: ConnectionType::Local,
                     profile_revision: 2,
@@ -876,7 +876,7 @@ mod tests {
         assert_eq!(err.code, "invalid_argument");
         let result = client.session_open_directory("/tmp/work").await.unwrap();
         assert_eq!(result.session_id, "s-async-dir");
-        assert_eq!(result.profile_id, "local-default");
+        assert_eq!(result.profile_id, "windows-pwsh");
         server.await.unwrap();
     }
 

@@ -5,8 +5,8 @@
 //! Profiles without writing anything to disk:
 //!
 //! - Local shells (`auto-shell-*`): Windows PowerShell / cmd on Windows,
-//!   zsh / fish on Unix (existing built-ins `local-default`, `windows-pwsh`,
-//!   `git-bash`, `local-bash` stay untouched).
+//!   zsh / fish on Unix (the static built-ins `windows-pwsh`, `git-bash`,
+//!   `local-bash` remain available as concrete shell Profiles).
 //! - `~/.ssh/config` (`auto-ssh-*`): concrete `Host` aliases with HostName /
 //!   User / Port / IdentityFile (path only, existence check, never contents) /
 //!   ProxyJump mapped to another auto-detected SSH Profile when resolvable.

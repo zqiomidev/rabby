@@ -34,7 +34,6 @@
 //!     match event? {
 //!         dotterm_sdk::Event::SessionStateChanged { state, .. }
 //!             if state == dotterm_sdk::SessionState::Closed => break,
-//!         dotterm_sdk::Event::Unknown { name, .. } => eprintln!("ignored unknown event {name}"),
 //!         _ => {}
 //!     }
 //! }

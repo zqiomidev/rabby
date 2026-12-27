@@ -96,11 +96,10 @@ impl GuiApp {
 
     /// Profile opened on startup and by the top-bar `+` button: the configured
     /// `workspace.default_profile` when it still exists, otherwise a concrete
-    /// detected local shell (Tabby-style; never the hidden compatibility
-    /// `local-default` placeholder), otherwise the first discovered terminal.
+    /// detected local shell, otherwise the first discovered terminal.
     pub(crate) fn resolve_default_profile(&self) -> Option<String> {
         if let Some(id) = self.settings.layout.default_profile.as_deref() {
-            if !hidden_compat_profile(id)
+            if !is_platform_duplicate_bash(id)
                 && self.profile_summaries.iter().any(|p| p.id == id)
             {
                 return Some(id.to_string());
@@ -109,14 +108,10 @@ impl GuiApp {
         if let Some(id) = self.preferred_concrete_shell_profile() {
             return Some(id);
         }
-        if self.profile_summaries.iter().any(|p| p.id == "local-default") {
-            return Some("local-default".to_string());
-        }
         self.profile_summaries.first().map(|p| p.id.clone())
     }
 
-    /// Concrete shell profile used when no default terminal is configured
-    /// (and to migrate legacy `local-default` selections / tabs).
+    /// Concrete shell profile used when no default terminal is configured.
     pub(crate) fn preferred_concrete_shell_profile(&self) -> Option<String> {
         let has = |id: &str| self.profile_summaries.iter().any(|p| p.id == id);
         #[cfg(windows)]
@@ -212,14 +207,9 @@ impl GuiApp {
         }
         let existing: HashSet<String> =
             self.profile_summaries.iter().map(|p| p.id.clone()).collect();
-        let fallback_shell = self.preferred_concrete_shell_profile();
         let mut desired: Vec<String> = Vec::new();
         for id in &self.settings.layout.open_profiles {
-            if hidden_compat_profile(id) {
-                if let Some(fallback) = &fallback_shell {
-                    desired.push(fallback.clone());
-                }
-            } else if existing.contains(id) {
+            if existing.contains(id) {
                 desired.push(id.clone());
             }
         }

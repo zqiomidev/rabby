@@ -76,7 +76,7 @@ impl GuiApp {
             let Some(summary) = self.profile_summaries.iter().find(|p| p.id == *id) else {
                 continue;
             };
-            if hidden_compat_profile(&summary.id) {
+            if is_platform_duplicate_bash(&summary.id) {
                 continue;
             }
             if !ui.show_builtin && self.summary_is_builtin(summary) {
@@ -91,7 +91,7 @@ impl GuiApp {
             items.push(item);
         }
         for summary in &self.profile_summaries {
-            if hidden_compat_profile(&summary.id) || blacklist.contains(summary.id.as_str()) {
+            if is_platform_duplicate_bash(&summary.id) || blacklist.contains(summary.id.as_str()) {
                 continue;
             }
             if !ui.show_builtin && self.summary_is_builtin(summary) {

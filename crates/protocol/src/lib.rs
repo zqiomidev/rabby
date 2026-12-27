@@ -1387,7 +1387,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_status_and_result_responses_roundtrip() {
+    fn mcp_http_status_response_roundtrips() {
         let status = Response::McpHttpStatus {
             servers: vec![
                 McpServerStatus {
@@ -1436,27 +1436,7 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
-
-        let result = Response::McpResult(McpCallResult {
-            server_id: "filesystem".into(),
-            tool: "read_file".into(),
-            request_id: "req-1".into(),
-            is_error: false,
-            result_json: r#"{"content":[{"type":"text","text":"hi"}]}"#.into(),
-        });
-        let text = serde_json::to_string(&result).unwrap();
-        assert!(text.contains(r#""result":"mcpResult""#));
-        let back: Response = serde_json::from_str(&text).unwrap();
-        match back {
-            Response::McpResult(r) => {
-                assert_eq!(r.server_id, "filesystem");
-                assert!(!r.is_error);
-                assert!(r.result_json.contains("hi"));
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
     }
-
     #[test]
     fn mcp_state_and_tool_info_serde_are_stable_and_lenient() {
         for (state, wire) in [
@@ -1481,35 +1461,6 @@ mod tests {
 
         let empty_profiles = r#"{"result":"profiles","data":[]}"#;
         let _: Response = serde_json::from_str(empty_profiles).unwrap();
-    }
-
-    #[test]
-    fn mcp_invoke_and_status_requests_roundtrip_with_existing_shape() {
-        let msgs = [
-            Message::Request { id: 1, body: Request::McpStatus },
-            Message::Request {
-                id: 2,
-                body: Request::McpInvoke {
-                    server_id: "filesystem".into(),
-                    tool: "read_file".into(),
-                    args_json: r#"{"path":"."}"#.into(),
-                },
-            },
-        ];
-        for msg in msgs {
-            let json = serde_json::to_string(&msg).unwrap();
-            let back: Message = serde_json::from_str(&json).unwrap();
-            assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&msg).unwrap());
-        }
-        // Existing wire names are unchanged (backward compatibility).
-        let json = serde_json::to_string(&Request::McpInvoke {
-            server_id: "s".into(),
-            tool: "t".into(),
-            args_json: "{}".into(),
-        })
-        .unwrap();
-        assert!(json.contains(r#""method":"mcpInvoke""#));
-        assert!(serde_json::to_string(&Request::McpStatus).unwrap().contains(r#""method":"mcpStatus""#));
     }
 
     #[test]

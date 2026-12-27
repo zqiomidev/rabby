@@ -362,7 +362,7 @@ pub struct ConnectionForm {
 }
 
 impl ConnectionForm {
-    /// Form initialized from the self-documenting template for a new config.
+    /// Form initialized from the template for a new config.
     pub fn from_template(kind: ConnectionKind) -> Self {
         let template = new_connection_template("new-config", kind.as_str());
         let mut form = Self::from_yaml(kind, &template);
@@ -704,8 +704,7 @@ impl ConnectionForm {
         }
     }
 
-    /// Generate a new config from the man-style template + field patches so
-    /// comments survive creation.
+    /// Generate a new config from the template + field patches.
     pub fn to_yaml_new(&self, id: &str) -> String {
         let template = new_connection_template(id, self.kind.as_str());
         let mut content = patch_yaml_fields(&template, &self.patches());

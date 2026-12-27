@@ -1,8 +1,8 @@
 //! Local shell auto-detection.
 //!
-//! The static built-ins (`local-default`, `windows-pwsh`, `git-bash`,
-//! `local-bash`) remain unchanged for compatibility; this module only adds
-//! *extra* shells that are actually present on the machine:
+//! The static built-ins (`windows-pwsh`, `git-bash`, `local-bash`) cover the
+//! primary shells; this module adds *extra* shells that are actually present
+//! on the machine:
 //!
 //! - Windows: Windows PowerShell (`powershell.exe`) and Command Prompt
 //!   (`cmd.exe`).
