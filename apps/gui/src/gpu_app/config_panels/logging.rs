@@ -473,3 +473,93 @@ impl GuiApp {
     }
 }
 
+/// Panel input keys backed by numeric logging rotation fields, paired with
+/// the parsed form value that should be displayed for them.
+fn logging_numeric_panel_fields(form: &LoggingForm) -> [(&'static str, &str); 3] {
+    [
+        ("log-sess-size", form.sessions_max_size_mb.as_str()),
+        ("log-sess-files", form.sessions_max_files.as_str()),
+        ("log-sess-age", form.sessions_max_age_days.as_str()),
+    ]
+}
+
+/// True when a panel input's current text must be replaced with the freshly
+/// parsed value. Numerically equivalent text (e.g. an in-progress `01` vs
+/// `1`) is kept so typing does not lose its caret; any other mismatch (an
+/// external `global.yaml` reload) is replaced.
+pub(super) fn panel_value_needs_sync(current: &str, target: &str) -> bool {
+    if current == target {
+        return false;
+    }
+    !matches!(
+        (current.trim().parse::<u64>(), target.trim().parse::<u64>()),
+        (Ok(a), Ok(b)) if a == b
+    )
+}
+
+/// After `global.logging` is re-parsed from `global.yaml`, refresh the cached
+/// values of the numeric logging inputs so a later render (or commit) does
+/// not keep displaying stale text. Existing `InputState` entities are synced
+/// from these values in [`GuiApp::config_input`].
+pub(super) fn sync_logging_numeric_panel_values(panels: &mut ConfigPanelsUi) {
+    let form = panels.logging.clone();
+    for (key, parsed) in logging_numeric_panel_fields(&form) {
+        if panels
+            .values
+            .get(key)
+            .is_some_and(|current| !panel_value_needs_sync(current, parsed))
+        {
+            continue;
+        }
+        panels.values.insert(key.to_string(), parsed.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_value_needs_sync_only_replaces_non_equivalent_text() {
+        assert!(!panel_value_needs_sync("50", "50"));
+        assert!(!panel_value_needs_sync("05", "5"));
+        assert!(!panel_value_needs_sync(" 10 ", "10"));
+        assert!(panel_value_needs_sync("50", "100"));
+        assert!(panel_value_needs_sync("abc", "50"));
+        assert!(panel_value_needs_sync("", "50"));
+        assert!(panel_value_needs_sync("50", ""));
+    }
+
+    #[test]
+    fn sync_logging_numeric_panel_values_refreshes_cached_and_equivalent_text() {
+        let mut panels = ConfigPanelsUi::new();
+        panels.logging.sessions_max_size_mb = "100".into();
+        panels.logging.sessions_max_files = "20".into();
+        panels.logging.sessions_max_age_days = "0".into();
+        panels.values.insert("log-sess-size".into(), "50".into());
+        panels.values.insert("log-sess-files".into(), "020".into());
+        panels.values.insert("log-sess-age".into(), "7".into());
+
+        sync_logging_numeric_panel_values(&mut panels);
+
+        assert_eq!(panels.values.get("log-sess-size").map(String::as_str), Some("100"));
+        // Numerically equivalent in-progress text is preserved.
+        assert_eq!(panels.values.get("log-sess-files").map(String::as_str), Some("020"));
+        assert_eq!(panels.values.get("log-sess-age").map(String::as_str), Some("0"));
+    }
+
+    #[test]
+    fn sync_logging_numeric_panel_values_seeds_missing_keys() {
+        let mut panels = ConfigPanelsUi::new();
+        panels.logging.sessions_max_size_mb = "4096".into();
+        panels.logging.sessions_max_files = "10000".into();
+        panels.logging.sessions_max_age_days = "3650".into();
+
+        sync_logging_numeric_panel_values(&mut panels);
+
+        assert_eq!(panels.values.get("log-sess-size").map(String::as_str), Some("4096"));
+        assert_eq!(panels.values.get("log-sess-files").map(String::as_str), Some("10000"));
+        assert_eq!(panels.values.get("log-sess-age").map(String::as_str), Some("3650"));
+    }
+}
+

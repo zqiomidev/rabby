@@ -21,7 +21,7 @@ use crate::settings_config::PatchValue;
 /// Result of a background GitHub Releases check.
 #[derive(Debug, Clone)]
 pub(super) enum UpdateStatus {
-    UpToDate { latest: String },
+    UpToDate,
     Available { latest: String, url: String },
     Failed { message: String },
 }
@@ -66,7 +66,7 @@ fn fetch_latest_release() -> UpdateStatus {
     } else {
         &["curl"]
     };
-    let mut last_error = String::new();
+    let mut last_error: Option<String> = None;
     for program in candidates {
         let output = std::process::Command::new(program)
             .args([
@@ -104,19 +104,19 @@ fn fetch_latest_release() -> UpdateStatus {
                         url,
                     };
                 }
-                return UpdateStatus::UpToDate {
-                    latest: tag.to_string(),
-                };
+                return UpdateStatus::UpToDate;
             }
             Ok(output) => {
-                last_error = format!("exit {}", output.status.code().unwrap_or(-1));
+                last_error = Some(format!("exit {}", output.status.code().unwrap_or(-1)));
             }
             Err(error) => {
-                last_error = error.to_string();
+                last_error = Some(error.to_string());
             }
         }
     }
-    let _ = last_error;
+    if let Some(error) = last_error {
+        tracing::debug!(%error, "update check failed");
+    }
     UpdateStatus::Failed {
         message: t("settings.about.update_failed"),
     }
@@ -228,7 +228,7 @@ impl GuiApp {
             );
         } else if let Some(status) = &update_status {
             match status {
-                UpdateStatus::UpToDate { .. } => checks.push(
+                UpdateStatus::UpToDate => checks.push(
                     div()
                         .flex()
                         .items_center()

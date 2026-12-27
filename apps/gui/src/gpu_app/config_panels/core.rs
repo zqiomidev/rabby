@@ -19,6 +19,15 @@ impl GuiApp {
             self.settings_ui.config_panels.inputs.remove(key);
         }
         if let Some(entity) = self.settings_ui.config_panels.inputs.get(key).cloned() {
+            // Reconcile the persistent entity with the latest model value
+            // (e.g. after an external `global.yaml` reload refreshed `values`).
+            // Equivalent text is left untouched so typing keeps its caret.
+            if let Some(target) = self.settings_ui.config_panels.values.get(key).cloned() {
+                let current = entity.read(cx).value().to_string();
+                if panel_value_needs_sync(&current, &target) {
+                    entity.update(cx, |state, cx| state.set_value(target, window, cx));
+                }
+            }
             return entity;
         }
         let value = self
@@ -114,6 +123,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn sync_config_panels(&mut self, yaml: &str, cx: &mut Context<Self>) {
         let panels = &mut self.settings_ui.config_panels;
         panels.logging = parse_logging_form(yaml);
+        sync_logging_numeric_panel_values(panels);
         if !panels.hl_group.is_empty()
             && panels.hl_group != DEFAULT_GROUP_ID
             && !self.settings.highlight_groups.contains_key(&panels.hl_group)
