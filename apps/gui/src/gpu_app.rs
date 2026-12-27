@@ -9,6 +9,8 @@ mod config_panels;
 mod connection_dialogs;
 mod connections;
 mod connections_ui;
+#[cfg(all(test, feature = "gpu-test"))]
+mod connections_ui_tests;
 mod about;
 mod icons;
 mod main_panel;
@@ -574,10 +576,28 @@ impl GuiApp {
     pub(super) fn new_in(
         window: &mut Window,
         cx: &mut Context<Self>,
-        mut handoff_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+        handoff_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
         initial_open_dir: Option<String>,
     ) -> Self {
-        let mut app = Self::new_with_ipc(IpcClient::default());
+        Self::new_in_with_ipc(
+            window,
+            cx,
+            handoff_rx,
+            initial_open_dir,
+            IpcClient::default(),
+            true,
+        )
+    }
+
+    pub(super) fn new_in_with_ipc(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        mut handoff_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+        initial_open_dir: Option<String>,
+        ipc: IpcClient,
+        pump_ipc_events: bool,
+    ) -> Self {
+        let mut app = Self::new_with_ipc(ipc);
         app.root_focus = Some(cx.focus_handle());
         app.terminal_focus = Some(cx.focus_handle());
         app.window_handle = Some(window.window_handle());
@@ -685,18 +705,20 @@ impl GuiApp {
         }));
         app.ensure_stats_timer(cx);
 
-        if let Some(mut rx) = app.ipc.take_event_receiver() {
-            cx.spawn(async move |this, cx| {
-                while let Some(ev) = rx.recv().await {
-                    if this
-                        .update(cx, |app, cx| app.on_client_event(ev, cx))
-                        .is_err()
-                    {
-                        break;
+        if pump_ipc_events {
+            if let Some(mut rx) = app.ipc.take_event_receiver() {
+                cx.spawn(async move |this, cx| {
+                    while let Some(ev) = rx.recv().await {
+                        if this
+                            .update(cx, |app, cx| app.on_client_event(ev, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
-                }
-            })
-            .detach();
+                })
+                .detach();
+            }
         }
         util::sync_gpui_base_theme(&app.theme, cx);
         // Terminal cursor blink phase timer (~530 ms, xterm-like cadence).
@@ -4042,11 +4064,16 @@ impl GuiApp {
                 self.settings_save_in_flight = false;
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
-                crate::core_launch::fatal_error_dialog(
-                    "Dotterm",
-                    &t_args("notices.core_connect_failed_exit", &[("reason", reason)]),
-                );
-                std::process::exit(1);
+                #[cfg(not(all(test, feature = "gpu-test")))]
+                {
+                    crate::core_launch::fatal_error_dialog(
+                        "Dotterm",
+                        &t_args("notices.core_connect_failed_exit", &[("reason", reason)]),
+                    );
+                    std::process::exit(1);
+                }
+                #[cfg(all(test, feature = "gpu-test"))]
+                let _ = reason;
             }
             ConnectionStatus::Connecting => {
                 self.data_plane_supported = false;

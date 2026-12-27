@@ -19,6 +19,7 @@ use gpui::{
     Subscription, Window,
 };
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
+use gpui_kit::TestSupportExt as _;
 use serde_yaml::Value as YamlValue;
 
 use super::icons::icon;
@@ -1284,6 +1285,7 @@ impl GuiApp {
             .child(
                 div()
                     .id("connections-new-profile")
+                    .test_support()
                     .role(Role::Button)
                     .aria_label(t("connections_ui.new_config"))
                     .flex()
@@ -1310,6 +1312,7 @@ impl GuiApp {
             .child(
                 div()
                     .id("connections-new-group")
+                    .test_support()
                     .role(Role::Button)
                     .aria_label(t("connections_ui.new_group"))
                     .flex()
@@ -2679,6 +2682,7 @@ impl GuiApp {
             provider_rows.push(
                 div()
                     .id(SharedString::from(format!("ui-group-default-{}", kind.id())))
+                    .test_support()
                     .group(group_name)
                     .role(Role::Button)
                     .aria_label(label.clone())
@@ -4319,6 +4323,7 @@ impl GuiApp {
             p,
             self.ui_input(key),
             InputBoxStyle {
+                id: Some(SharedString::from(format!("cu-input:{key}"))),
                 height,
                 mono,
                 ..Default::default()
@@ -5821,6 +5826,7 @@ impl GuiApp {
         let indent = 12.0 + group.depth * 18.0;
         let mut row = div()
             .id(SharedString::from(format!("conn-ui-group-{}", group.id)))
+            .test_support()
             .group("conn-group-hover")
             .role(Role::Button)
             .aria_label(group.name.clone())
@@ -5932,6 +5938,7 @@ impl GuiApp {
         let id = profile.id.clone();
         let mut row = div()
             .id(SharedString::from(format!("conn-row-{}", profile.id)))
+            .test_support()
             .group("conn-row")
             .role(Role::Button)
             .aria_label(name.clone())
@@ -6253,6 +6260,7 @@ impl GuiApp {
             rows.push(
                 div()
                     .id(SharedString::from(format!("ui-default-row-{}", kind_id)))
+                    .test_support()
                     .group(group_name)
                     .role(Role::Button)
                     .aria_label(label.clone())
@@ -6332,6 +6340,7 @@ impl GuiApp {
             p,
             search_input,
             InputBoxStyle {
+                id: Some(SharedString::from("cu-input:picker.search")),
                 height: 46.0,
                 text_size: 15.0 / 13.0,
                 accent: true,
@@ -6375,6 +6384,7 @@ impl GuiApp {
             };
             let mut row = div()
                 .id(SharedString::from(format!("connections-picker-row-{idx}")))
+                .test_support()
                 .role(Role::Button)
                 .aria_label(entry.title.clone())
                 .aria_selected(is_selected)
@@ -6638,6 +6648,7 @@ impl GuiApp {
             let selected = modal.auth == auth;
             let mut btn = div()
                 .id(SharedString::from(format!("ui-auth-{id}")))
+                .test_support()
                 .role(Role::Button)
                 .aria_label(t(key))
                 .aria_selected(selected)

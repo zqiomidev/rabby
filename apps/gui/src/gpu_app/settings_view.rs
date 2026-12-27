@@ -9,6 +9,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use dotterm_theme::{ThemeMode, TokenKey};
+use gpui_kit::TestSupportExt as _;
 
 use super::icons::icon;
 use super::config_panels::{
@@ -146,6 +147,7 @@ impl GuiApp {
             let icon_color = if active { p.text_inverse } else { p.text_secondary };
             let row = div()
                 .id(SharedString::from(format!("settings-nav-{}", page.id())))
+                .test_support()
                 .role(Role::Button)
                 .aria_label(title.clone())
                 .aria_selected(active)

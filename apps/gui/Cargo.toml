@@ -17,6 +17,9 @@ gpu = [
     "dep:gpui-kit",
     "dep:accesskit",
 ]
+# Headless gpui-kit integration tests for the connections UI. Kept opt-in so
+# normal GPU builds and the non-GPU test build do not pull test-support.
+gpu-test = ["gpu", "gpui-kit/test-support"]
 
 [dependencies]
 dotterm-paths = { workspace = true }

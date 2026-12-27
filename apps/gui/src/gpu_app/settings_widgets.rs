@@ -17,6 +17,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea,
 };
 use gpui_kit::base::input::{InputState, TextareaState};
+use gpui_kit::TestSupportExt as _;
 
 use super::icons::icon;
 use super::settings::SettingsDropdownKind;
@@ -281,6 +282,7 @@ pub(super) fn tab_strip(
         let on_click = item.on_click;
         let mut tab = div()
             .id(SharedString::from(item.id))
+            .test_support()
             .role(Role::Button)
             .aria_label(item.label.clone())
             .aria_selected(item.active)
@@ -431,7 +433,7 @@ pub(super) fn input_box_styled(
         .overflow_hidden()
         .children(entity.map(|input| super::util::input_widget(&input)));
     match id {
-        Some(id) => el.id(id).child(content).into_any_element(),
+        Some(id) => el.id(id).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
 }
@@ -510,7 +512,7 @@ pub(super) fn textarea_box(
         .items_start()
         .children(entity.map(|input| super::util::textarea_widget(&input)));
     match id {
-        Some(id) => el.id(id).child(content).into_any_element(),
+        Some(id) => el.id(id).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
 }
@@ -610,7 +612,7 @@ fn search_input_box_inner(
             .children(entity.map(|input| super::util::input_widget(&input))),
     );
     match id {
-        Some(id) => el.id(id).child(content.0).child(content.1).into_any_element(),
+        Some(id) => el.id(id).test_support().child(content.0).child(content.1).into_any_element(),
         None => el.child(content.0).child(content.1).into_any_element(),
     }
 }
@@ -662,6 +664,7 @@ pub(super) fn toggle_switch(
     };
     div()
         .id(id.into())
+        .test_support()
         .role(Role::Button)
         .aria_selected(checked)
         .relative()
@@ -695,6 +698,7 @@ pub(super) fn checkbox(
 ) -> AnyElement {
     div()
         .id(id.into())
+        .test_support()
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_selected(checked)
@@ -749,6 +753,7 @@ pub(super) fn segmented_control(
         children.push(
             div()
                 .id(SharedString::from(format!("{id_prefix}-{idx}")))
+                .test_support()
                 .role(Role::Button)
                 .aria_label(label.clone())
                 .aria_selected(selected)
@@ -865,6 +870,7 @@ pub(super) fn button(
     let label_for_aria = label.clone();
     let mut el = div()
         .id(id.into())
+        .test_support()
         .role(Role::Button)
         .aria_label(label_for_aria)
         .flex()
@@ -1063,6 +1069,7 @@ pub(super) fn icon_button(
     let hover_bg = if close_hover { p.danger } else { p.bg_hover };
     let mut el = div()
         .id(id)
+        .test_support()
         .role(Role::Button)
         .aria_label(aria)
         .flex()
@@ -1179,6 +1186,7 @@ where
     let label: String = label.into();
     let trigger = div()
         .id(id.into())
+        .test_support()
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_expanded(open)
@@ -1289,6 +1297,7 @@ pub(super) fn dropdown_panel(
         let callback = Rc::clone(&on_select);
         let mut row = div()
             .id(SharedString::from(format!("{row_id_prefix}-{idx}")))
+            .test_support()
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_selected(is_selected)
@@ -1465,6 +1474,7 @@ pub(super) fn link_card(
 ) -> AnyElement {
     div()
         .id(id)
+        .test_support()
         .role(Role::Button)
         .aria_label(title.clone())
         .flex()
