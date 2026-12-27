@@ -535,7 +535,7 @@ GUI **不持有**：
 
 - Core 只关心 Session，不关心 GUI 标签排列。
 
-- Workspace 布局（标签顺序、底部 dock 高度/显隐、恢复策略）属于 GUI 的本地运行状态，其**持久化配置统一落在 `global.yaml` 的 `workspace` 段**（遵循 P1：一切配置皆 Profile），由 GUI 读写、Core 不解释其语义。不引入独立的 `workspace profile` 或 `kind: workspace`；`global.yaml` 即唯一布局配置来源。旧 `sidebar_*` 字段仅在 Profile schema 保留解析兼容，GUI 不读写。
+- Workspace 布局（标签顺序、底部 dock 高度/显隐、恢复策略）属于 GUI 的本地运行状态，其**持久化配置统一落在 `global.yaml` 的 `workspace` 段**（遵循 P1：一切配置皆 Profile），由 GUI 读写、Core 不解释其语义。不引入独立的 `workspace profile` 或 `kind: workspace`；`global.yaml` 即唯一布局配置来源。GUI 无侧栏，旧 `sidebar_*` 字段已从 `workspace` schema 移除，配置出现时按未知字段拒绝。
 
 - GUI 将当前打开的 Profile 列表按标签顺序记录在 `global.yaml` 的 `workspace.open_profiles`；重启 GUI 时：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；

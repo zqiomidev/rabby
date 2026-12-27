@@ -143,7 +143,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | --- | --- | --- | --- |
 | `schema_version` | integer | 是 | 当前为 `1` |
 | `id` | string | 是 | 稳定 ID，建议 kebab-case |
-| `kind` | enum | 是 | `global` / `terminal` / `theme` / `mcp` |
+| `kind` | enum | 是 | `global` / `terminal` / `theme` |
 | `name` | string | 否 | 显示名称，默认使用 `id` |
 | `description` | string | 否 | 说明 |
 | `extends` | list | 否 | 按顺序继承，后者覆盖前者 |
@@ -275,16 +275,6 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       #   enabled: true
       # 原 com.dotterm.builtin.logging / command-bar 已为 Core/GUI 原生功能；entries 中同名项不会匹配到插件
 
-  status_bar:                 # 旧状态栏字段：保留解析但不再渲染（状态栏见 AGENTS.md §3）
-    fields:
-      - profile
-      - session_state
-      - transport
-      - shell
-      - encoding
-      - cwd
-      - latency
-
   keymap:
     preset: default
     bindings:
@@ -344,7 +334,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `workspace` 字段说明：
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
-- `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。`sidebar_width` / `sidebar_collapsed` 仅作为旧配置字段在 Profile schema 中保留解析兼容，GUI 已无侧栏，不读取也不写入（默认模板不再生成）。
+- `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器底部「打开配置文件夹」打开用户 Profile 目录；不再提供选择器右键菜单或齿轮右键外部编辑入口。
@@ -365,15 +355,15 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组，按非内置会话绑定，首次加载只读迁移旧插件私有数据文件或旧版扁平格式）。
+- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组，按非内置会话绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
 - 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
 - 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
 `keymap` 规则：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
-- `bindings[].action` 必须是规范动作名（旧编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 仍被 schema 接受以兼容旧配置，但 GUI 已无内置编辑器/侧栏，不再响应；`editor.format` 已随内置编辑器一并移除，出现会报未知动作）：`profile.open`、`session.new_local`、`profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`view.toggle_sidebar`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`）。
-- `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键为 `Ctrl`/`Alt`/`Shift`/`Super`（兼容 `Control`/`Option`/`Cmd`/`Meta`/`Platform`），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
+- `bindings[].action` 必须是规范动作名：`profile.open`、`session.new_local`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`；已移除的编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 与 `editor.format` 同样按未知动作拒绝）。
+- `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键接受 `Ctrl`/`Alt`/`Shift`/`Super` 及等价写法 `Control`/`Option`/`Opt`/`Cmd`/`Command`/`Meta`/`Win`/`Platform`（归一化为 ctrl/alt/shift/super），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - `disabled_bindings[]` 与 `bindings[]` 同结构（`action` + `keys`），用于禁用内置默认键位；`action`/`keys` 校验规则相同（未知动作报 `profile.semantic.keymap_unknown_action`，非法组合报 `profile.semantic.keymap_invalid_keys`，重复禁用的同一组合报 `profile.semantic.keymap_duplicate_keys`，指针为 `/keymap/disabled_bindings/<i>/...`）。
 - GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效），`keymap.disabled_bindings` 抑制对应的内置默认 action+组合（只抑制该动作的该默认键，不影响其它默认键）。解析优先级：自定义 `keymap.bindings` > 启用的内置默认 > 被 `disabled_bindings` 禁用的默认不响应；Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑两段（自定义 chip 删除写回 `keymap.bindings`；内置默认 chip 删除写入 `keymap.disabled_bindings` 并隐藏；添加…重新捕获被禁用的同一默认键时从 `disabled_bindings` 移除以恢复默认；写回保留注释）。
 
@@ -457,9 +447,9 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
     port: 22
     username: deploy
     auth:
-      method: auto            # auto: 依次优先 private_key(s)、password_secret，否则 agent
-      private_key: ~/.ssh/id_ed25519
-      private_keys:           # Tabby 风格有序私钥列表（与旧 private_key 合并去重，依次尝试）
+      method: auto            # auto: 依次优先 private_keys、password_secret，否则 agent
+      private_keys:           # Tabby 风格有序私钥列表，依次尝试
+        - ~/.ssh/id_ed25519
         - ~/.ssh/id_ed25519_work
       password_secret: secret://ssh/dev-server/password
       passphrase_secret: secret://ssh/dev-server/passphrase
@@ -505,7 +495,7 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
       compression: [none]
   ```
 
-`auth.method`：`auto`（默认自动选择：已配置私钥优先，其次密码引用，否则 agent）/ `agent` / `private_key` / `password` / `keyboard-interactive`。私钥支持 `private_key`（兼容旧值）与 `private_keys` 列表，均按顺序尝试；加密私钥口令只通过 `passphrase_secret`（或旧通用字段 `password_secret` 用于 private_key 时）引用，绝不写明文。`forwards.local/remote/dynamic` 支持可选 `description`，IPv6 绑定/目标使用 `[addr]:port` 形式。
+`auth.method`：`auto`（默认自动选择：已配置私钥优先，其次密码引用，否则 agent）/ `agent` / `private_key` / `password` / `keyboard-interactive`。私钥仅通过 `private_keys` 列表配置并依次尝试（单值 `private_key` 字段已移除，出现时按未知字段拒绝）；加密私钥口令只通过 `passphrase_secret` 引用（`password_secret` 仅用于 `password`/`keyboard-interactive` 认证，不作为私钥口令回退），绝不写明文。`forwards.local/remote/dynamic` 支持可选 `description`，IPv6 绑定/目标使用 `[addr]:port` 形式。
 
 `proxy_command`（子进程 stdin/stdout 传输，设置后允许 `host` 为空）、`socks_proxy_host/port`（SOCKS5 无认证 CONNECT）与 `http_proxy_host/port`（HTTP CONNECT）互斥生效，优先按配置选择传输；代理主机需与端口成对且端口 1–65535。`scripts`/`input` 由 Core 会话中间件在会话启动/输出/输入路径执行（见 §6.8 与 docs/05）；`x11`/`agent_forward` 通过请求 X11/Agent 通道并转发到本机实现；`ciphers/kex/hmac/host_keys/compression` 映射为 SSH 客户端算法偏好顺序。
 
@@ -600,7 +590,7 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
 
 ### 6.7 自动检测的内置 Profile（只读）
 
-Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题、`mcp-default`）并存；`local-default` 已删除，不再作为内置 Profile、兼容兜底或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题）并存；`local-default` 已删除，不再是内置 Profile 或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。
 
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
@@ -621,7 +611,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 - 支持 `Host`（一行多个别名，每个别名生成一个 Profile）、`HostName`、`User`、`Port`、`IdentityFile`（可多次出现）、`ProxyJump`；关键字大小写不敏感，支持 `Key value` / `Key=value`、单/双引号、行首与空白后的 `#` 注释，未知/畸形行忽略。
 - 含 `*`、`?`、`!`、`[`、`]` 的通配 `Host` 不会生成 Profile；匹配别名的通配块（如 `Host *`）作为未显式指定字段的回退默认值（优先级：具体 Host 块 > 匹配的通配块 > 全局段）；`Match` 条件块忽略到下一个 `Host`。
-- `IdentityFile` 只做路径存在性检查（`metadata`，**绝不打开/读取私钥内容或 passphrase**）：首个存在的文件生成 `auth.method: private_key` 与 `private_key: <解析后的本地绝对路径>`（`~`/`%d` 展开为本地主目录）；否则回退 `auth.method: agent`。`known_hosts.policy` 固定 `accept-new`。
+- `IdentityFile` 只做路径存在性检查（`metadata`，**绝不打开/读取私钥内容或 passphrase**）：首个存在的文件生成 `auth.method: private_key` 与 `private_keys: [<解析后的本地绝对路径>]`（`~`/`%d` 展开为本地主目录）；否则回退 `auth.method: agent`。`known_hosts.policy` 固定 `accept-new`。
 - `ProxyJump`：按逗号拆分的目标若（去除 `user@` / `:port` 后）匹配配置中另一个可连接别名，则映射为该自动 Profile 的 `jump_hosts: [{id: auto-ssh-<slug>}]`；自引用/环会被丢弃，无法映射的目标忽略。schema 仅支持 Profile id 引用，因此不会为未声明的堡垒机动态合成 Profile。
 - `Include`（可选）：支持递归包含，相对路径按 `~/.ssh` 解析，文件名末尾支持简单 `*`/`?` 通配；深度上限 8、最多 64 个文件、忽略循环包含与不可读/超大（>512 KiB）文件。`Include` 位于 `Host` 块内时延续当前块上下文。
 - 文件不存在或无具体 `Host` 时无结果；解析过程不输出配置内容。
@@ -810,9 +800,9 @@ Profile 可以覆盖全局外观：
     radius.lg: 12
   ```
 
-## 12. `kind: mcp`（已废弃）与 MCP Server 配置
+## 12. MCP Server 配置
 
-旧设计中 `kind: mcp` 用于声明外部 **MCP Client** 连接的外部 MCP Server 列表，已废弃。本产品改为 **MCP Server**（供外部 Agent 调用本终端，见 `06-mcp-server.md`），配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5），避免多份配置冲突：
+本产品是 **MCP Server**（供外部 Agent 调用本终端，见 `06-mcp-server.md`），不做 MCP Client；配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5）。旧 `kind: mcp` Profile 与 `mcp.servers` 已从 schema 移除：`kind` 仅接受 `global`/`terminal`/`theme`，出现旧结构按无效 kind/未知字段报错拒绝：
 
   ```yaml
   schema_version: 1
@@ -853,7 +843,7 @@ Profile 可以覆盖全局外观：
 
 规则：
 
-- 旧 `kind: mcp` 与 `mcp.servers` 字段仅为兼容保留，不产生新功能，后续版本移除；新配置不再使用。
+- `kind: mcp` 与 `mcp.servers` 已移除且当前不支持；配置文件出现时校验报错，不产生任何 MCP Client 行为。
 
 - MCP Server 默认允许全部读写工具；通过 `permissions.tools.allow`（非空白名单）/`deny` 与 `default` 进一步限制，`deny` 优先。
 

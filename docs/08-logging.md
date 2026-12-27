@@ -37,6 +37,7 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 - 时间轮转 `hourly | daily | weekly | none`，大小轮转 `max_size_mb`（先触发者生效）；切分不拆断 UTF-8 字符/逻辑行。
 - 保留策略 `max_files` 与 `max_age_days`；只清理本应用命名的归档文件。
 - 归档命名 `<prefix>.<timestamp>[.<seq>].log`（可选 `.log.gz`）；轮转顺序为关闭旧文件 → 重命名 → 新建活跃文件；忽略损坏的临时文件。
+- 调试日志（app log）始终使用固定策略：按 1 MiB 大小轮转、最多保留 5 个归档、不按时间/年龄清理、不压缩；`global.logging.app.rotation` 已移除，配置中出现按未知字段拒绝。
 - 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `DOTTERM_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
 - 不读取/不迁移旧版 `~/.config/dotterm` 的配置/插件/日志数据。
 
@@ -51,8 +52,7 @@ logging:
   app:
     enabled: true
     # dir: <data-root>/logs
-    format: text              # text | jsonl
-    rotation: { schedule: daily, max_size_mb: 20, max_files: 10, max_age_days: 14, compress: false }
+    format: text              # text | jsonl（轮转固定 5 × 1 MiB，不可配置）
   sessions:
     enabled: false            # 新建会话默认是否录制
     # dir: <data-root>/logs/sessions
@@ -64,7 +64,7 @@ logging:
   highlight_groups: {}        # 命名高亮组（按非内置会话绑定），见 §6
 ```
 
-terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.enabled: true` 是新会话默认录制开关：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
+`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.enabled: true` 是新会话默认录制开关：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
 
 ## 5. Core 原生日志架构落点
 
