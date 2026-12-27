@@ -1,11 +1,11 @@
 ---
 id: 07-theme-design
 title: "主题与设计令牌"
-summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、密度与可访问性"
+summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性"
 type: spec
 status: current
 order: 7
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 主题与设计令牌
@@ -25,6 +25,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `bg.canvas` | 应用最底层背景 |
 | `bg.surface` | TabBar、底部 dock、设置页表面 |
 | `bg.elevated` | 弹出层、菜单、悬浮层 |
+| `bg.card` | 分组卡片底色（方案 A 的 `section_card` 使用，默认等价 `bg.elevated`） |
 | `bg.terminal` | 终端默认背景 |
 | `bg.selection` | 文本选区 |
 | `bg.hover` | 列表 hover |
@@ -74,23 +75,23 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 ### 2.6 图标调色板（可选）
 
-`kind: theme` 可声明可选 `icons:` 调色板，统一控制 Shell/Profile 徽标颜色；缺失的 key 回退 GUI 内置默认色，旧主题无需补写。继承规则与 `tokens`/`ansi` 相同：沿 `extends` 链深合并（子主题覆盖同名 key）。
+`kind: theme` 可声明可选 `icons:` 调色板，统一控制 Shell/Profile 徽标颜色；缺失的 key 回退由 `crates/theme` 提供的默认色（`IconKey::default_color()`），旧主题无需补写。继承规则与 `tokens`/`ansi` 相同：沿 `extends` 链深合并（子主题覆盖同名 key）。
 
-| Key | 用途 |
-| --- | --- |
-| `shell.git_bash` | Git Bash 徽标背景 |
-| `shell.bash` | Bash 徽标背景 |
-| `shell.cmd` | CMD 徽标背景 |
-| `shell.powershell` | Windows PowerShell 徽标背景 |
-| `shell.pwsh` | PowerShell 7（pwsh）徽标背景 |
-| `shell.local` | 通用本地终端徽标背景 |
-| `shell.wsl` | WSL 徽标背景 |
-| `shell.ubuntu` | Ubuntu 徽标背景 |
-| `shell.debian` | Debian 徽标背景 |
-| `shell.ssh` | SSH 徽标背景 |
-| `shell.serial` | 串口徽标背景 |
-| `shell.telnet` | Telnet 徽标背景 |
-| `icon.foreground` | 徽标内字形/自定义图标前景色（默认白色） |
+| Key | 默认回退色 | 用途 |
+| --- | --- | --- |
+| `shell.git_bash` | `#F05032` | Git Bash 徽标背景 |
+| `shell.bash` | `#3F9B42` | Bash 徽标背景 |
+| `shell.cmd` | `#2E6BD6` | CMD 徽标背景 |
+| `shell.powershell` | `#3F7FD6` | Windows PowerShell 徽标背景 |
+| `shell.pwsh` | `#2459A6` | PowerShell 7（pwsh）徽标背景 |
+| `shell.local` | `#4B5563` | 通用本地终端徽标背景 |
+| `shell.wsl` | `#6C7A89` | WSL 徽标背景 |
+| `shell.ubuntu` | `#E95420` | Ubuntu 徽标背景 |
+| `shell.debian` | `#A80030` | Debian 徽标背景 |
+| `shell.ssh` | `#2F855A` | SSH 徽标背景 |
+| `shell.serial` | `#7C5CD6` | 串口徽标背景 |
+| `shell.telnet` | `#0E8FB3` | Telnet 徽标背景 |
+| `icon.foreground` | `#FFFFFF` | 徽标内字形/自定义图标前景色（默认白色） |
 
 示例：
 
@@ -107,7 +108,146 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     icon.foreground: "#FFFFFF"
   ```
 
-颜色优先级（docs/03 §4）：Profile 显式 `icon_color` > 主题 `icons.shell.*` > 内置默认色。自定义 SVG 图标（`icon: custom:<name>`）本身由 Core 从 `<profile_dir>/icons/<name>.svg` 安全加载后经 `ProfileDocument.icon_svg` 下发，GUI 以单色 alpha mask 绘制，前景色取 `icon_color` > `icons.icon.foreground` > `text.secondary`。
+颜色优先级（docs/03 §4）：Profile 显式 `icon_color` > 主题 `icons.shell.*` > `IconKey::default_color()`（theme crate 内置回退表）。自定义 SVG 图标（`icon: custom:<name>`）本身由 Core 从 `<profile_dir>/icons/<name>.svg` 安全加载后经 `ProfileDocument.icon_svg` 下发，GUI 以单色 alpha mask 绘制，前景色取 `icon_color` > `icons.icon.foreground` > `text.secondary`。
+
+### 2.7 尺寸令牌（metrics）
+
+`kind: theme` 可选声明顶层 `metrics:` map（键为点分小写字符串，值为正数，可整数或小数），与颜色 `tokens:` 并列，控制图标、间距、圆角、控件/列表/弹窗/浮层尺寸与字号。GUI 只消费解析后的 `metrics`（通过 `Palette::metric` / `metric_rem` / `text_metric`），源码不写死视觉尺寸；**修改主题配置文件里的 `metrics:` 即可整体换肤并调整界面疏密**，无需改代码。
+
+- **继承与缺省**：`extends` 链上 `metrics` 深合并（子覆盖父）；未声明 `metrics:` 的旧主题、内置主题缺失键一律回退 `MetricsKey::default_value()`，保证旧主题与只写颜色的子主题仍可解析。解析后的 `ResolvedTheme.metrics` 始终包含全部键。
+- **校验**：未知键报 `ThemeError::UnknownMetric`；值必须是有限正数（非数字、NaN、无穷、`<= 0` 报 `ThemeError::InvalidMetricValue`）；`metrics.icon.size.nav` 低于 `24` 或 `metrics.icon.size.inline` 低于 `16` 报 `ThemeError::MetricBelowMinimum`；`metrics.overlay.dim_alpha` 大于 `1` 报 `ThemeError::MetricAboveMaximum`。
+- **消费规则**：布局/控件尺寸走 `Palette::metric_rem(key)`（按 `app.ui_scale` 缩放 rem，不受界面字号影响）；字号与行高走 `Palette::text_metric(key)`（按界面字号与缩放共同换算 px）；图标按角色分档：导航/一级图标/独立操作主图标用 `metrics.icon.size.nav`（≥24），输入框 affix/按钮内/行内操作/下拉 chevron 用 `metrics.icon.size.inline`（≥16，命中区 ≥32，affix 区 36 高）；圆角只用 `radius.sm/md/lg`（胶囊/圆点用 `radius.full` 语义）。
+
+| metrics 令牌 | 默认值 | 用途 |
+| --- | --- | --- |
+| `metrics.icon.size.nav` | `24` | 导航 / 一级图标 / 独立操作主图标（强校验下限 24） |
+| `metrics.icon.size.inline` | `16` | 输入框 affix / 按钮内 / 行内操作 / 下拉 chevron（强校验下限 16，命中区 ≥32） |
+| `metrics.space.xxs` | `2` | 极小间距（标签行内、徽标内元素） |
+| `metrics.space.xs` | `4` | 紧凑间距（图标与文字、控件内小间隔） |
+| `metrics.space.sm` | `8` | 小间距（按钮内元素、控件组、卡片标题下方） |
+| `metrics.space.md` | `16` | 中等间距（表单列内、分组内容） |
+| `metrics.space.lg` | `24` | 大间距（表单列间距、区块标题上间距、页面标题下方） |
+| `metrics.space.xl` | `32` | 页面边距与居中内容列左右留白 |
+| `metrics.radius.sm` | `6` | 输入框/下拉/小徽标圆角 |
+| `metrics.radius.md` | `8` | 按钮/列表项/下拉面板圆角 |
+| `metrics.radius.lg` | `12` | 卡片/弹窗/顶部浮层圆角 |
+| `metrics.radius.full` | `999` | 胶囊/圆形控件（开关、状态点、色点） |
+| `metrics.border.width` | `1` | 细边框与分隔线宽度 |
+| `metrics.content.max_width` | `680` | 设置/配置页居中内容列最大宽度 |
+| `metrics.nav.width` | `236` | 设置导航侧边栏宽度 |
+| `metrics.nav.item_height` | `42` | 导航项高度（含 24 图标留白） |
+| `metrics.nav.padding_x` | `12` | 导航项水平内边距 |
+| `metrics.nav.gap` | `4` | 导航项之间的垂直间距 |
+| `metrics.row.min_height` | `54` | 表单行最小高度 |
+| `metrics.row.padding_y` | `16` | 表单行上下内边距 |
+| `metrics.card.padding_x` | `20` | 分组卡片左右内边距 |
+| `metrics.card.padding_y` | `8` | 分组卡片上下内边距 |
+| `metrics.card.gap` | `20` | 分组卡片（含标题）之间的间距 |
+| `metrics.control.height` | `36` | 输入框/下拉/按钮/分段控件高度 |
+| `metrics.control.width` | `320` | 表单行标准控件列宽度 |
+| `metrics.control.width_wide` | `400` | 宽输入列宽度（字体/路径/地址） |
+| `metrics.control.width_numeric` | `160` | 紧凑数值/枚举列宽度 |
+| `metrics.select.width` | `200` | 下拉选择器统一触发宽度 |
+| `metrics.input.padding_x` | `12` | 输入框/选择框水平内边距 |
+| `metrics.input.padding_y` | `8` | 多行输入框垂直内边距 |
+| `metrics.input.gap` | `8` | 输入框内图标/尾部控件与文本间距 |
+| `metrics.textarea.min_height` | `120` | 多行输入框最小高度 |
+| `metrics.button.padding_x` | `12` | 按钮/分段控件项水平内边距 |
+| `metrics.icon_button.size` | `36` | 标准图标按钮命中区（内含 inline 16 图标，affix 区 36 高） |
+| `metrics.icon_button.size_small` | `32` | 紧凑图标按钮命中区（列表行内，≥32） |
+| `metrics.icon_button.size_large` | `42` | 大图标按钮命中区（导航/顶栏一级操作） |
+| `metrics.toggle.width` | `44` | 开关宽度 |
+| `metrics.toggle.height` | `26` | 开关高度 |
+| `metrics.toggle.knob` | `20` | 开关滑块直径 |
+| `metrics.toggle.inset` | `3` | 开关滑块与轨道内边距 |
+| `metrics.checkbox.size` | `24` | 复选框方框尺寸 |
+| `metrics.checkbox.gap` | `8` | 复选框与标签间距 |
+| `metrics.checkbox.row_height` | `32` | 复选框行高度 |
+| `metrics.dropdown.row_height` | `36` | 下拉选项单行高度 |
+| `metrics.dropdown.row_height_description` | `44` | 下拉选项双行（含说明）高度 |
+| `metrics.dropdown.row_padding_x` | `8` | 下拉选项水平内边距 |
+| `metrics.dropdown.row_padding_y` | `4` | 下拉选项垂直内边距 |
+| `metrics.dropdown.padding` | `4` | 下拉面板内边距 |
+| `metrics.dropdown.offset_y` | `4` | 下拉面板与触发控件的垂直偏移 |
+| `metrics.dropdown.max_height` | `240` | 下拉面板选项列表最大高度 |
+| `metrics.tab.height` | `40` | Tab 行高 |
+| `metrics.tab.font_size` | `14` | Tab 标签字号 |
+| `metrics.tab.gap` | `20` | Tab 项之间的间距 |
+| `metrics.tab.padding_x` | `4` | Tab 项水平内边距 |
+| `metrics.tab.underline_height` | `2` | 当前 Tab 下划线高度 |
+| `metrics.tab.dot` | `6` | Tab 错误状态点直径 |
+| `metrics.badge.height` | `20` | 状态徽标高度 |
+| `metrics.badge.padding_x` | `6` | 状态徽标水平内边距 |
+| `metrics.badge.font_size` | `12` | 状态徽标字号（紧凑标签） |
+| `metrics.key_badge.height` | `26` | 键位徽标高度 |
+| `metrics.key_badge.padding_x` | `8` | 键位徽标水平内边距 |
+| `metrics.key_badge.gap` | `4` | 键位徽标内图标与文字间距 |
+| `metrics.key_badge.font_size` | `12` | 键位徽标字号 |
+| `metrics.chip.height` | `28` | 快速命令/标签 chip 高度 |
+| `metrics.chip.padding_x` | `10` | chip 水平内边距 |
+| `metrics.chip.gap` | `6` | chip 内元素间距 |
+| `metrics.chip.font_size` | `13` | chip 字号 |
+| `metrics.list.row_height` | `44` | 配置/绑定列表行高度 |
+| `metrics.list.group_height` | `44` | 列表分组标题行高度 |
+| `metrics.list.row_padding_x` | `12` | 列表行水平内边距 |
+| `metrics.list.card_padding` | `10` | 列表卡片内边距 |
+| `metrics.list.action_size` | `30` | 列表行悬停操作按钮命中区 |
+| `metrics.list.action_gap` | `4` | 列表行操作按钮间距 |
+| `metrics.dialog.width_small` | `420` | 小弹窗宽度（确认/密码/波特率） |
+| `metrics.dialog.width_medium` | `640` | 中弹窗宽度（分组/命令表单） |
+| `metrics.dialog.width_large` | `800` | 大弹窗宽度（编辑配置） |
+| `metrics.dialog.max_height` | `720` | 弹窗最大高度（超出时内容区滚动） |
+| `metrics.dialog.padding_x` | `24` | 弹窗头/体/底水平内边距 |
+| `metrics.dialog.padding_y` | `20` | 弹窗内容区垂直内边距 |
+| `metrics.dialog.header_height` | `56` | 弹窗标题栏高度 |
+| `metrics.dialog.footer_height` | `64` | 弹窗底部操作栏高度 |
+| `metrics.dialog.gap` | `16` | 弹窗内容区块间距 |
+| `metrics.dialog.title_size` | `18` | 弹窗标题字号 |
+| `metrics.overlay.width` | `520` | 顶部居中浮层（选择器）宽度 |
+| `metrics.overlay.dim_alpha` | `0.48` | 模态弹窗遮罩不透明度（0–1） |
+| `metrics.tooltip.padding_x` | `8` | 提示气泡水平内边距 |
+| `metrics.tooltip.padding_y` | `4` | 提示气泡垂直内边距 |
+| `metrics.tooltip.font_size` | `13` | 提示气泡字号 |
+| `metrics.preview.height` | `180` | 终端字体/配色预览区高度 |
+| `metrics.preview.padding` | `16` | 预览区内容内边距 |
+| `metrics.link_card.height` | `56` | 链接卡片行高度 |
+| `metrics.link_card.padding_x` | `12` | 链接卡片水平内边距 |
+| `metrics.link_card.gap` | `12` | 链接卡片图标与文字间距 |
+| `metrics.empty_state.max_width` | `520` | 空状态说明最大宽度 |
+| `metrics.empty_state.padding_x` | `24` | 空状态卡片水平内边距 |
+| `metrics.empty_state.padding_y` | `32` | 空状态卡片垂直内边距 |
+| `metrics.empty_state.gap` | `10` | 空状态元素间距 |
+| `metrics.text.body` | `14` | 正文/控件/Tab 默认字号 |
+| `metrics.text.desc` | `13` | 说明/错误/辅助文字字号 |
+| `metrics.text.title` | `24` | 页面标题字号 |
+| `metrics.text.section` | `16` | 分区标题字号 |
+| `metrics.text.heading` | `18` | 弹窗/空状态标题字号 |
+| `metrics.text.small` | `12` | 紧凑徽标/键位字号 |
+| `metrics.line_height.body` | `20` | 正文字行高 |
+| `metrics.line_height.desc` | `18` | 说明文字行高 |
+| `metrics.line_height.title` | `32` | 页面标题行高 |
+| `metrics.line_height.section` | `22` | 分区标题行高 |
+| `metrics.line_height.heading` | `24` | 弹窗/空状态标题行高 |
+| `metrics.line_height.small` | `16` | 紧凑徽标行高 |
+
+完整 YAML 示例（仅列常用键；未写出的键使用默认值）：
+
+  ```yaml
+  schema_version: 1
+  id: my-density
+  kind: theme
+  name: My Density
+  mode: dark
+  extends: graphite-dark
+  metrics:
+    control.height: 38
+    row.min_height: 58
+    card.padding_x: 24
+    radius.lg: 14
+    text.body: 14
+  ```
+
+`Palette` 提供 `metric(key) -> f32`（逻辑 px 基准）、`metric_rem(key) -> Rems`（按 rem 缩放）、`text_metric(key) -> Pixels`（按文字缩放）三个访问方法。
 
 ## 3. 内置主题：Graphite Dark
 
@@ -122,6 +262,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     bg.canvas: "#0D0D0D"
     bg.surface: "#121212"
     bg.elevated: "#1F1F1F"
+    bg.card: "#1F1F1F"
     bg.terminal: "#171717"
     bg.selection: "#0954A0"
     bg.hover: "#242424"
@@ -170,6 +311,118 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     bright_magenta: "#C7A9FF"
     bright_cyan: "#9ABDFF"
     bright_white: "#C0CAF5"
+
+
+  metrics:
+    icon.size.nav: 24
+    icon.size.inline: 16
+    space.xxs: 2
+    space.xs: 4
+    space.sm: 8
+    space.md: 16
+    space.lg: 24
+    space.xl: 32
+    radius.sm: 6
+    radius.md: 8
+    radius.lg: 12
+    radius.full: 999
+    border.width: 1
+    content.max_width: 680
+    nav.width: 236
+    nav.item_height: 42
+    nav.padding_x: 12
+    nav.gap: 4
+    row.min_height: 54
+    row.padding_y: 16
+    card.padding_x: 20
+    card.padding_y: 8
+    card.gap: 20
+    control.height: 36
+    control.width: 320
+    control.width_wide: 400
+    control.width_numeric: 160
+    select.width: 200
+    input.padding_x: 12
+    input.padding_y: 8
+    input.gap: 8
+    textarea.min_height: 120
+    button.padding_x: 12
+    icon_button.size: 36
+    icon_button.size_small: 32
+    icon_button.size_large: 42
+    toggle.width: 44
+    toggle.height: 26
+    toggle.knob: 20
+    toggle.inset: 3
+    checkbox.size: 24
+    checkbox.gap: 8
+    checkbox.row_height: 32
+    dropdown.row_height: 36
+    dropdown.row_height_description: 44
+    dropdown.row_padding_x: 8
+    dropdown.row_padding_y: 4
+    dropdown.padding: 4
+    dropdown.offset_y: 4
+    dropdown.max_height: 240
+    tab.height: 40
+    tab.font_size: 14
+    tab.gap: 20
+    tab.padding_x: 4
+    tab.underline_height: 2
+    tab.dot: 6
+    badge.height: 20
+    badge.padding_x: 6
+    badge.font_size: 12
+    key_badge.height: 26
+    key_badge.padding_x: 8
+    key_badge.gap: 4
+    key_badge.font_size: 12
+    chip.height: 28
+    chip.padding_x: 10
+    chip.gap: 6
+    chip.font_size: 13
+    list.row_height: 44
+    list.group_height: 44
+    list.row_padding_x: 12
+    list.card_padding: 10
+    list.action_size: 30
+    list.action_gap: 4
+    dialog.width_small: 420
+    dialog.width_medium: 640
+    dialog.width_large: 800
+    dialog.max_height: 720
+    dialog.padding_x: 24
+    dialog.padding_y: 20
+    dialog.header_height: 56
+    dialog.footer_height: 64
+    dialog.gap: 16
+    dialog.title_size: 18
+    overlay.width: 520
+    overlay.dim_alpha: 0.48
+    tooltip.padding_x: 8
+    tooltip.padding_y: 4
+    tooltip.font_size: 13
+    preview.height: 180
+    preview.padding: 16
+    link_card.height: 56
+    link_card.padding_x: 12
+    link_card.gap: 12
+    empty_state.max_width: 520
+    empty_state.padding_x: 24
+    empty_state.padding_y: 32
+    empty_state.gap: 10
+    text.body: 14
+    text.desc: 13
+    text.title: 24
+    text.section: 16
+    text.heading: 18
+    text.small: 12
+    line_height.body: 20
+    line_height.desc: 18
+    line_height.title: 32
+    line_height.section: 22
+    line_height.heading: 24
+    line_height.small: 16
   ```
 
 ## 4. 内置主题：Paper Light
@@ -185,6 +438,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     bg.canvas: "#F4F3EF"
     bg.surface: "#FBFAF7"
     bg.elevated: "#FFFFFF"
+    bg.card: "#FFFFFF"
     bg.terminal: "#FCFBF8"
     bg.selection: "#D6E4FF"
     bg.hover: "#F0EFEA"
@@ -233,6 +487,118 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     bright_magenta: "#946FCB"
     bright_cyan: "#2A8AB8"
     bright_white: "#F4F3EF"
+
+
+  metrics:
+    icon.size.nav: 24
+    icon.size.inline: 16
+    space.xxs: 2
+    space.xs: 4
+    space.sm: 8
+    space.md: 16
+    space.lg: 24
+    space.xl: 32
+    radius.sm: 6
+    radius.md: 8
+    radius.lg: 12
+    radius.full: 999
+    border.width: 1
+    content.max_width: 680
+    nav.width: 236
+    nav.item_height: 42
+    nav.padding_x: 12
+    nav.gap: 4
+    row.min_height: 54
+    row.padding_y: 16
+    card.padding_x: 20
+    card.padding_y: 8
+    card.gap: 20
+    control.height: 36
+    control.width: 320
+    control.width_wide: 400
+    control.width_numeric: 160
+    select.width: 200
+    input.padding_x: 12
+    input.padding_y: 8
+    input.gap: 8
+    textarea.min_height: 120
+    button.padding_x: 12
+    icon_button.size: 36
+    icon_button.size_small: 32
+    icon_button.size_large: 42
+    toggle.width: 44
+    toggle.height: 26
+    toggle.knob: 20
+    toggle.inset: 3
+    checkbox.size: 24
+    checkbox.gap: 8
+    checkbox.row_height: 32
+    dropdown.row_height: 36
+    dropdown.row_height_description: 44
+    dropdown.row_padding_x: 8
+    dropdown.row_padding_y: 4
+    dropdown.padding: 4
+    dropdown.offset_y: 4
+    dropdown.max_height: 240
+    tab.height: 40
+    tab.font_size: 14
+    tab.gap: 20
+    tab.padding_x: 4
+    tab.underline_height: 2
+    tab.dot: 6
+    badge.height: 20
+    badge.padding_x: 6
+    badge.font_size: 12
+    key_badge.height: 26
+    key_badge.padding_x: 8
+    key_badge.gap: 4
+    key_badge.font_size: 12
+    chip.height: 28
+    chip.padding_x: 10
+    chip.gap: 6
+    chip.font_size: 13
+    list.row_height: 44
+    list.group_height: 44
+    list.row_padding_x: 12
+    list.card_padding: 10
+    list.action_size: 30
+    list.action_gap: 4
+    dialog.width_small: 420
+    dialog.width_medium: 640
+    dialog.width_large: 800
+    dialog.max_height: 720
+    dialog.padding_x: 24
+    dialog.padding_y: 20
+    dialog.header_height: 56
+    dialog.footer_height: 64
+    dialog.gap: 16
+    dialog.title_size: 18
+    overlay.width: 520
+    overlay.dim_alpha: 0.48
+    tooltip.padding_x: 8
+    tooltip.padding_y: 4
+    tooltip.font_size: 13
+    preview.height: 180
+    preview.padding: 16
+    link_card.height: 56
+    link_card.padding_x: 12
+    link_card.gap: 12
+    empty_state.max_width: 520
+    empty_state.padding_x: 24
+    empty_state.padding_y: 32
+    empty_state.gap: 10
+    text.body: 14
+    text.desc: 13
+    text.title: 24
+    text.section: 16
+    text.heading: 18
+    text.small: 12
+    line_height.body: 20
+    line_height.desc: 18
+    line_height.title: 32
+    line_height.section: 22
+    line_height.heading: 24
+    line_height.small: 16
   ```
 
 ## 5. 字体
@@ -275,24 +641,24 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 ## 6. 间距与圆角
 
+间距、圆角与边框宽度统一由 §2.7 的 `metrics:` 令牌驱动（`space.*`、`radius.*`、`border.width`、`card.*`、`row.*`）：
+
   ```yaml
-  layout:
-    space:
-      1: 4
-      2: 8
-      3: 12
-      4: 16
-      6: 24
-      8: 32
-    radius:
-      sm: 4
-      md: 6
-      lg: 8
-      full: 999
-    border_width: 1
+  metrics:
+    space.xxs: 2
+    space.xs: 4
+    space.sm: 8
+    space.md: 16
+    space.lg: 24
+    space.xl: 32
+    radius.sm: 6
+    radius.md: 8
+    radius.lg: 12
+    radius.full: 999
+    border.width: 1
   ```
 
-  > 圆角统一遵循 `docs/12-ui-design.md` §2：输入/小徽标 `4`、按钮/列表项 `6`、卡片/弹窗/浮层 `8`；界面各处不得写死其他圆角值。
+  > 圆角统一遵循 `docs/12-ui-design.md` §2：输入/下拉/小徽标 `radius.sm`（默认 6）、按钮/列表项/下拉面板 `radius.md`（默认 8）、卡片/弹窗/顶部浮层 `radius.lg`（默认 12）；界面各处不得写死其他圆角值。旧文档中的 `layout:` 草稿已被 `metrics:` 取代，不再作为配置字段解析。
 
 ## 7. 密度
 
@@ -343,13 +709,13 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 - 主题可以继承另一个主题。
 
-- `tokens` 与 `ansi` 都支持深度合并。
+- `tokens`、`ansi`、`icons` 与 `metrics` 都支持深度合并（`metrics` 子覆盖父，缺失键回退默认值）。
 
-- 未知 Token 报错，避免拼写错误静默失效。
+- 未知 Token / ANSI / 图标键 / metrics 键报错，避免拼写错误静默失效；metrics 非法值（非数字、NaN/无穷、`<= 0`）与越界值（`icon.size.nav < 24`、`icon.size.inline < 16`、`overlay.dim_alpha > 1`）报明确错误。
 
-- GUI 启动时验证所有必需 Token。
+- GUI 启动时验证所有必需 Token 与 metrics 范围（`ResolvedTheme::validate_required`）。
 
-- 主题切换通过修改 Global Profile 的 `app.theme`，不通过设置窗口。
+- 主题切换通过修改 Global Profile 的 `app.theme`，不通过设置窗口；修改配置文件中的 `tokens:` / `icons:` / `metrics:` 即可换肤与调整疏密。
 
 ## 11. 与 GPUI Kit 的映射
 
