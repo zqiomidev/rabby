@@ -2,6 +2,13 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-27（兼容清理收尾：插件/协议/主题/文档与三方整合）
+
+- **插件与 Manifest**：`PluginKind` 严格为 `external`/`wasm`（未知值反序列化失败），`kind` 与 `targets` 必填，`api_version` 仅接受字符串；删除贡献别名 `gui.status_bar`/`gui.command_bar` 与旧内置插件 ID 兼容过滤；删除 `run-compat-matrix.sh` 与旧/未来协议夹具，插件 e2e 改为校验用户已有 `global.yaml` 注释经行级 patch 保留且 YAML 合法（48 checks 通过）。
+- **协议/IPC/Core/SDK/CLI**：统一 `protocol_version` 单一严格握手并删除 `system.negotiate`/能力门控旧路径；严格事件解码与严格 `ErrorCode` 模型；客户端必须声明可见集；删除旧 MCP Client 请求/响应 DTO；SSH host-key confirmation 改用结构化错误 `details`（删除 `ssh_confirmation=` 文本 trailer）；清理旧线格式冗余字段与兼容措辞；保留 `plugin_api_incompatible` API major 拒绝与 keymap 跨平台键名规范化。
+- **主题与行为**：`theme_mode` 缺省统一按 `auto` 处理并删除 `ThemeModePref::Unset` 旧路径；MCP `session_access.groups` 未列出分组默认拒绝（`profiles` 覆盖优先、`allow_temporary` 默认拒绝）；删除 `local-default`/`hidden_compat_profile` 兼容链路并统一解析到检测到的具体本地 Shell（保留 `git-bash`/`local-bash` 平台展示去重）；移除主题旧序列化回退；所有内置/生成的 Profile 与 `global.yaml` 模板改为无注释最小 YAML（保存/写回路径仍保留用户已有注释）；WSL UTF-16LE 平台适配保留并清理兼容措辞。
+- **文档/脚本/断言**：同步 `docs/02`/`03`/`06`/`07`/`08`/`10`/`12`、ADR、README 与 `scripts/e2e/README.md` 至当前版本契约；更新 `apps/gui/source_tests` 旧源码断言、mcp-server e2e 定位共享 target 二进制；验证非 GUI 全量测试、GUI lib/源码断言/`yaml_comments`/`connections_ui_tests`、`dotterm-docs --check`、core e2e 236 断言、plugin e2e 48 checks 通过；未推送。
+
 ### 2026-12-27（CLI/GUI 对齐阶段 1、关于页精简与兼容清理阶段 1）
 
 - **CLI/GUI 对齐阶段 1**（`8ac43a3`、`8a629d9`）：新增 `core mcp <status|start|stop|restart>`、`profile create/delete`、`session stats/history/read/open-dir`、`session snapshot --format text|json`；`attach` 与 `session stream` 声明可见会话、追踪 `seq`，遇 `terminal.resync` 或 seq gap 自动重同步并输出结构化重同步标记；修正 CLI 帮助与 `scripts/e2e`；同步 docs/02、docs/06。

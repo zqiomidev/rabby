@@ -22,8 +22,8 @@ tags: [process, ledger, improvement]
 
 - 最后更新：2026-12-27
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
-- 兼容清理阶段 1 已合并并同步文档（见 §4 与 OPT-014）；剩余协议/配置/插件/GUI 批与需拍板项按后续波次推进。
-- 待处理：P2 13 项 + P3 8 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 覆盖，待合并后核对关闭。
+- 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
+- 待处理：P2 13 项 + P3 7 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 覆盖，待合并后核对关闭。
 
 ## 2. 待处理优化项（P2-P3）
 
@@ -42,7 +42,7 @@ tags: [process, ledger, improvement]
 | OPT-011 | P3 | MCP 架构/安全 | 回顾 MCP | Core `manual_override` 在 `enabled 0→1/auto_start=true` 时不清除，GUI 需 `mcp_start_after_save` 补调 start；默认 Token 未持久化但预览/复制可用；掩码预览复制出完整 Token 的语义不一致；`validate_mcp_data` 与 Core 校验双份漂移且部分 code 无 locale；`mcp_issue_field_for_pointer` transports/auto_start 映射需文档化；`mcp_client_access/token_revealed` 重开状态保持是否重置 | 决定 Core override 清理语义、Token 持久化/复制规范、校验单一入口或 code→locale 测试；补文档与 headless 测试 | needs-decision |
 | OPT-012 | P3 | 数据一致性 | 调研 CLI/GUI | GUI 快捷命令数据存 `<data-root>/state/quick_commands.json` 且由 GUI 本地维护，CLI `command run` 读 Profile `quick_commands`，两套数据源未统一 | 明确快捷命令归属（Core RPC/文件）、提供统一读写与 CLI/命令栏共用 | needs-decision |
 | OPT-013 | P3 | CLI/GUI 对齐 | 调研 CLI/GUI | 阶段 1 已派发（`feat/cli-gui-alignment`: attach 重同步/帮助纠偏、core mcp、profile create/delete、session stats/history/read/snapshot --format/open-dir）；阶段 2 仍缺：GUI 设置类 CLI 命令全覆盖、插件授权编辑、日志/高亮/快捷键等管理命令、CLI attach raw TTY/full-screen、GUI 是否复用 core-client 的架构决策 | 等阶段 1 合并后按 CLI/GUI 对齐报告评估阶段 2 范围与优先级 | needs-decision |
-| OPT-014 | P3 | 兼容清理 | 合规总则 / WT2 审计 | `AGENTS.md` 新总则禁止 `<1.0.0` 兼容；只读审计完成；阶段 1（A01/A02/A04/A06/A07/A08/A31/A35/A36/A37/A38/C02/C05/C06/C11）已合并 `8146423`/`39b382c`；剩余协议/配置/插件/GUI 批与需拍板项待做 | 按审计分批清理（阶段 2/3 需拍板后推进），清理后同步 docs/tests/e2e | in-progress |
+| OPT-014 | P3 | 兼容清理 | 合规总则 / WT2 审计 | `AGENTS.md` 新总则禁止 `<1.0.0` 兼容；只读审计完成；阶段 1（A01/A02/A04/A06/A07/A08/A31/A35/A36/A37/A38/C02/C05/C06/C11）已合并 `8146423`/`39b382c`；阶段 2/3 与收尾整合完成（插件/协议/IPC/Core/SDK/主题/文档/e2e，删除 `local-default` 兼容链路与全部 Profile 模板注释） | 已按审计分批清理并同步 docs/tests/e2e；后续新增功能继续遵循禁兼容总则 | done |
 | OPT-015 | P3 | 文档/Skill 体系 | 回顾全员 | 文档真相源层级、mockup 评审标注、Skill 路径引用与能力清单易漂移；需持续维护“用户最新拍板 > 任务 prompt/mockup > docs/12 > docs/06 架构 > AGENTS/Skill/e2e”优先级 | 每次任务复盘核对冲突并记录；清理 mockup 评审标注或提供干净版本；保持 AGENTS/Skill 入口唯一 | open |
 
 ## 3. 需产品/架构拍板清单
@@ -65,6 +65,7 @@ tags: [process, ledger, improvement]
 | 2026-12-27 | 自我提升 Skill + 优化账本（P0） | 新增 `.agents/skills/self-improvement/SKILL.md` 与软链 `.qoder/.workbuddy`，AGENTS.md 总引用；账本迁入 `docs/13-optimization-ledger.md` 并纳入文档索引；Skill 去前缀（`ui-design` / `self-improvement`）并提交到 git |
 | 2026-12-27 | 共享 target 并发规范与脚本（P1） | 新增 `scripts/dev/cargo-parallel.sh`（构建锁 + 跨 worktree 源时间戳刷新 + 共享 target 说明）；清理残留 `dotterm-core.exe`；更新 AGENTS/Skill 测试命令（区分 `--lib` 默认 feature 与 `--no-default-features`） |
 | 2026-12-27 | 兼容清理阶段 1（WT2/P3 部分） | 合并 `8146423`/`39b382c`：删除旧数据目录迁移层、CLI `profile migrate`/`--source`/旧 `data.id`、低风险别名与 SDK 死错误码，`runtime-state.json` 严格反序列化；同步 docs/02、03、06、08、09、10 与 README；验证非 GUI 全量测试、core e2e 236 断言、plugin e2e 42 checks |
+| 2026-12-27 | 兼容清理阶段 2/3 与三方整合（P3 OPT-014） | 整合 `chore/compat-cleanup-a23-local-default`（`b6b3266`）与 `chore/compat-cleanup-docs-theme`（`d2ad695`、`f7d6029`）：插件/manifest 严格化、协议/IPC/Core/SDK 严格握手与可见集/结构化错误、主题回退移除、`theme_mode` 默认 auto、MCP 会话组默认拒绝、删除 `local-default`/`hidden_compat_profile`、全部内置/生成 Profile 模板无注释；整合修复 `c68e05c`/`f2a60bb`/`93564a8`/`35cf74d`（GUI 源码断言、plugin e2e 用户注释与 YAML 校验、mcp-server e2e 共享 target 定位、死代码清理）；验证非 GUI 全量测试、GUI lib/源码断言/`yaml_comments`/`connections_ui_tests`、docs 校验、core e2e 236 断言、plugin e2e 48 checks 通过 |
 | 2026-12-27 | GUI e2e 脚本适配新 UI（P1） | `lib.ps1` UIA helper/新布局、`settings.ps1`/`mcp.ps1` 按新 13 项导航/3 Tab/即时生效流程重写，相关模块按需修正；`settings` 真机模块已通过 84 checks（`mcp` 模块脚本已迁移，按用户要求暂缓后续真机测试）；真实结果记录在 PROGRESS/CHANGELOG |
 
 ## 5. 新增条目模板
