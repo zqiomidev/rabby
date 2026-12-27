@@ -149,10 +149,6 @@ impl<'a> BlockingSystemOps<'a> {
     pub fn hello(&self) -> Result<HelloInfo, SdkError> {
         self.client.block_on(self.client.inner.system().hello())
     }
-
-    pub fn negotiate(&self) -> Result<HelloInfo, SdkError> {
-        self.client.block_on(self.client.inner.system().negotiate())
-    }
 }
 
 /// Blocking bounded event subscription.

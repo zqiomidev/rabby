@@ -151,62 +151,9 @@ pub fn decode_frame_payload(payload: &[u8]) -> Result<Message, IpcError> {
     Ok(serde_json::from_str(text)?)
 }
 
-/// Result of lenient frame decoding: an event name that this build does not
-/// know (or whose payload evolved incompatibly) is preserved instead of
-/// tearing down the connection (docs/10 §3.2 rule 3).
-#[derive(Debug, Clone)]
-pub enum LenientFrame {
-    /// A well-known request/response/event frame.
-    Known(Message),
-    /// A well-formed `{"kind":"event","event":name,"data":...}` frame whose
-    /// event name is unknown. `raw` is the raw `data` payload.
-    UnknownEvent { name: String, raw: serde_json::Value },
-}
-
-/// Decode one JSON payload without failing on unknown event names. Unknown
-/// request/response frames still surface as JSON errors (SDK capability gating
-/// prevents sending them to older Cores).
-pub fn decode_frame_payload_lenient(payload: &[u8]) -> Result<LenientFrame, IpcError> {
-    let text = std::str::from_utf8(payload)?;
-    let value: serde_json::Value = serde_json::from_str(text)?;
-    match serde_json::from_value::<Message>(value.clone()) {
-        Ok(message) => Ok(LenientFrame::Known(message)),
-        Err(err) => {
-            let is_event = value.get("kind").and_then(serde_json::Value::as_str) == Some("event");
-            if is_event {
-                if let Some(name) = value.get("event").and_then(serde_json::Value::as_str) {
-                    return Ok(LenientFrame::UnknownEvent {
-                        name: name.to_string(),
-                        raw: value.get("data").cloned().unwrap_or(serde_json::Value::Null),
-                    });
-                }
-            }
-            Err(err.into())
-        }
-    }
-}
-
 /// Encode a [`Message`] into a length-prefixed frame.
 pub fn encode_message(msg: &Message) -> Result<Vec<u8>, IpcError> {
     encode_frame(msg)
-}
-
-/// Read one frame leniently from a blocking reader (unknown events preserved).
-pub fn read_frame_lenient_sync<R: Read>(reader: &mut R) -> Result<LenientFrame, IpcError> {
-    let mut len_buf = [0u8; 4];
-    read_exact_or_eof(reader, &mut len_buf)?;
-    let len = u32::from_le_bytes(len_buf) as usize;
-    if len > MAX_FRAME_BYTES {
-        return Err(IpcError::FrameTooLarge {
-            len: len as u32,
-            max: MAX_FRAME_BYTES,
-        });
-    }
-    let mut payload = vec![0u8; len];
-    if len > 0 {
-        read_exact_or_eof(reader, &mut payload)?;
-    }
-    decode_frame_payload_lenient(&payload)
 }
 
 /// Read one frame from a blocking reader.
@@ -239,11 +186,10 @@ pub fn write_frame_sync<W: Write>(writer: &mut W, msg: &Message) -> Result<(), I
 /// subcommands such as `profile watch` and `session stream`).
 pub fn read_event_sync<R: Read>(reader: &mut R) -> Result<dotterm_protocol::Event, IpcError> {
     loop {
-        match read_frame_lenient_sync(reader)? {
-            LenientFrame::UnknownEvent { .. } => continue,
-            LenientFrame::Known(Message::Event(event)) => return Ok(event),
-            LenientFrame::Known(Message::Response { .. }) => continue,
-            LenientFrame::Known(Message::Request { .. }) => {
+        match read_frame_sync(reader)? {
+            Message::Event(event) => return Ok(event),
+            Message::Response { .. } => continue,
+            Message::Request { .. } => {
                 return Err(IpcError::Protocol("unexpected request from server".into()));
             }
         }
@@ -289,14 +235,6 @@ async fn read_payload_async<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(Vec
 pub async fn read_frame_async<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Message, IpcError> {
     let (payload, _) = read_payload_async(reader).await?;
     decode_frame_payload(&payload)
-}
-
-/// Read one frame leniently from a Tokio async reader (unknown events preserved).
-pub async fn read_frame_lenient_async<R: AsyncRead + Unpin>(
-    reader: &mut R,
-) -> Result<LenientFrame, IpcError> {
-    let (payload, _) = read_payload_async(reader).await?;
-    decode_frame_payload_lenient(&payload)
 }
 
 /// Read one frame and report wire bytes + JSON decode time.
@@ -449,28 +387,20 @@ impl IpcConnection {
         write_frame_async(self, msg).await
     }
 
-    /// Read the next framed message leniently (unknown events are preserved).
-    pub async fn read_message_lenient(&mut self) -> Result<LenientFrame, IpcError> {
-        read_frame_lenient_async(self).await
-    }
-
     /// Send a single request and await its matching response, skipping async
-    /// events (including unknown future event names).
+    /// events.
     pub async fn request(&mut self, id: u64, body: Request) -> Result<Response, IpcError> {
         self.write_message(&Message::Request { id, body }).await?;
         loop {
-            match self.read_message_lenient().await? {
-                LenientFrame::Known(Message::Response { id: rid, body }) if rid == id => {
-                    return Ok(body);
-                }
-                LenientFrame::Known(Message::Event(_))
-                | LenientFrame::UnknownEvent { .. } => continue,
-                LenientFrame::Known(Message::Response { id: rid, .. }) => {
+            match self.read_message().await? {
+                Message::Response { id: rid, body } if rid == id => return Ok(body),
+                Message::Event(_) => continue,
+                Message::Response { id: rid, .. } => {
                     return Err(IpcError::Protocol(format!(
                         "mismatched response id: expected {id}, got {rid}"
                     )));
                 }
-                LenientFrame::Known(Message::Request { .. }) => {
+                Message::Request { .. } => {
                     return Err(IpcError::Protocol("unexpected request from server".into()));
                 }
             }
@@ -578,11 +508,6 @@ impl BlockingConnection {
         read_frame_sync(&mut self.stream)
     }
 
-    /// Read the next framed message leniently (unknown events are preserved).
-    pub fn read_message_lenient(&mut self) -> Result<LenientFrame, IpcError> {
-        read_frame_lenient_sync(&mut self.stream)
-    }
-
     /// Write one framed message.
     pub fn write_message(&mut self, msg: &Message) -> Result<(), IpcError> {
         write_frame_sync(&mut self.stream, msg)
@@ -595,25 +520,21 @@ impl BlockingConnection {
         read_event_sync(&mut self.stream)
     }
 
-    /// Perform one request/response round trip; events (including unknown
-    /// future event names) are skipped.
+    /// Perform one request/response round trip; async events are skipped.
     pub fn call(&mut self, body: Request) -> Result<Response, IpcError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         self.write_message(&Message::Request { id, body })?;
         loop {
-            match self.read_message_lenient()? {
-                LenientFrame::Known(Message::Response { id: rid, body }) if rid == id => {
-                    return Ok(body);
-                }
-                LenientFrame::Known(Message::Event(_))
-                | LenientFrame::UnknownEvent { .. } => continue,
-                LenientFrame::Known(Message::Response { id: rid, .. }) => {
+            match self.read_message()? {
+                Message::Response { id: rid, body } if rid == id => return Ok(body),
+                Message::Event(_) => continue,
+                Message::Response { id: rid, .. } => {
                     return Err(IpcError::Protocol(format!(
                         "mismatched response id: expected {id}, got {rid}"
                     )));
                 }
-                LenientFrame::Known(Message::Request { .. }) => {
+                Message::Request { .. } => {
                     return Err(IpcError::Protocol("unexpected request from server".into()));
                 }
             }
@@ -632,6 +553,7 @@ mod tests {
             body: Request::SystemHello {
                 client_name: "cli-test".into(),
                 client_source: ClientSource::Cli,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             },
         }
     }
@@ -819,72 +741,20 @@ mod tests {
     }
 
     #[test]
-    fn lenient_decode_preserves_unknown_events_and_known_events_stay_strict() {
+    fn unknown_event_and_malformed_frames_are_rejected() {
         let unknown = br#"{"kind":"event","event":"futureEvent","data":{"value":7}}"#;
-        match decode_frame_payload_lenient(unknown).unwrap() {
-            LenientFrame::UnknownEvent { name, raw } => {
-                assert_eq!(name, "futureEvent");
-                assert_eq!(raw["value"], 7);
-            }
-            other => panic!("expected unknown event, got {other:?}"),
-        }
-        // Unknown event with no data payload still decodes with null raw data.
+        assert!(matches!(decode_frame_payload(unknown), Err(IpcError::Json(_))));
         let bare = br#"{"kind":"event","event":"futureBare"}"#;
-        match decode_frame_payload_lenient(bare).unwrap() {
-            LenientFrame::UnknownEvent { name, raw } => {
-                assert_eq!(name, "futureBare");
-                assert!(raw.is_null());
-            }
-            other => panic!("expected unknown event, got {other:?}"),
-        }
-        // Known events and extra unknown fields still decode as Known.
-        let known = br#"{"kind":"event","event":"profileChanged","data":{"id":"p","revision":2,"future":1}}"#;
+        assert!(matches!(decode_frame_payload(bare), Err(IpcError::Json(_))));
         assert!(matches!(
-            decode_frame_payload_lenient(known).unwrap(),
-            LenientFrame::Known(Message::Event(Event::ProfileChanged { id, revision: 2 })) if id == "p"
-        ));
-        // Non-event malformed frames are still errors.
-        assert!(matches!(
-            decode_frame_payload_lenient(br#"{"kind":"response","id":1,"result":"future"}"#),
+            decode_frame_payload(br#"{"kind":"response","id":1,"result":"future"}"#),
             Err(IpcError::Json(_))
         ));
+        assert!(matches!(decode_frame_payload(b"{broken"), Err(IpcError::Json(_))));
+        let known = br#"{"kind":"event","event":"profileChanged","data":{"id":"p","revision":2}}"#;
         assert!(matches!(
-            decode_frame_payload_lenient(b"{broken"),
-            Err(IpcError::Json(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn lenient_async_and_blocking_readers_skip_unknown_events_cleanly() {
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&build_frame(
-            br#"{"kind":"event","event":"futureEvent","data":{"x":1}}"#,
-        ));
-        buf.extend_from_slice(
-            &encode_message(&Message::Event(Event::CoreShutdown)).unwrap(),
-        );
-        let mut cursor = io::Cursor::new(buf.clone());
-        match read_frame_lenient_sync(&mut cursor).unwrap() {
-            LenientFrame::UnknownEvent { name, raw } => {
-                assert_eq!(name, "futureEvent");
-                assert_eq!(raw["x"], 1);
-            }
-            other => panic!("expected unknown event, got {other:?}"),
-        }
-        assert!(matches!(
-            read_frame_lenient_sync(&mut cursor).unwrap(),
-            LenientFrame::Known(Message::Event(Event::CoreShutdown))
-        ));
-
-        let (mut a, mut b) = tokio::io::duplex(64 * 1024);
-        a.write_all(&buf).await.unwrap();
-        match read_frame_lenient_async(&mut b).await.unwrap() {
-            LenientFrame::UnknownEvent { name, .. } => assert_eq!(name, "futureEvent"),
-            other => panic!("expected unknown event, got {other:?}"),
-        }
-        assert!(matches!(
-            read_frame_lenient_async(&mut b).await.unwrap(),
-            LenientFrame::Known(Message::Event(Event::CoreShutdown))
+            decode_frame_payload(known).unwrap(),
+            Message::Event(Event::ProfileChanged { id, revision: 2 }) if id == "p"
         ));
     }
 }

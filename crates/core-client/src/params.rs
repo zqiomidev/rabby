@@ -96,8 +96,7 @@ pub struct SessionOpenParams {
     /// Profile id declaring the connection (local PTY / SSH / Telnet / Serial).
     pub profile_id: String,
     /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
+    /// focused session or activate a GUI tab.
     #[serde(default)]
     pub background: bool,
 }
@@ -114,11 +113,6 @@ impl SessionOpenParams {
 pub struct SessionCloseParams {
     /// Session id returned by `session_open` / `session_list`.
     pub session_id: String,
-    /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
-    #[serde(default)]
-    pub background: bool,
 }
 
 impl SessionCloseParams {
@@ -391,11 +385,6 @@ pub struct SessionInputParams {
     /// Append a trailing CR to `data` (default true). Ignored for `base64`.
     #[serde(default)]
     pub append_cr: Option<bool>,
-    /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
-    #[serde(default)]
-    pub background: bool,
 }
 
 /// Validated `session_input` parameters ready for the Core RPC.
@@ -440,11 +429,6 @@ pub struct SessionResizeParams {
     /// Optional pixel height (default 0).
     #[serde(default)]
     pub pixel_height: Option<u16>,
-    /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
-    #[serde(default)]
-    pub background: bool,
 }
 
 impl SessionResizeParams {
@@ -487,11 +471,6 @@ pub struct SessionSnapshotParams {
     /// `text` (default) or `json` (also returns raw `lines` / `styles`).
     #[serde(default)]
     pub format: Option<SnapshotFormat>,
-    /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
-    #[serde(default)]
-    pub background: bool,
 }
 
 impl SessionSnapshotParams {
@@ -520,11 +499,6 @@ pub struct SessionWaitParams {
     /// Poll interval in milliseconds (default 100, minimum 1).
     #[serde(default)]
     pub interval_ms: Option<u64>,
-    /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
-    #[serde(default)]
-    pub background: bool,
 }
 
 /// Resolved wait parameters (defaults applied and validated).
@@ -571,11 +545,6 @@ pub struct CommandRunParams {
     /// Session id hint; when `target` is omitted it routes to `session:<session_id>`.
     #[serde(default)]
     pub session_id: Option<String>,
-    /// Non-focusing/background mode (default false): must not change Core's
-    /// focused session or activate a GUI tab. Read-only operations never change
-    /// focus; `session_open` uses this to skip automatic focusing.
-    #[serde(default)]
-    pub background: bool,
 }
 
 impl CommandRunParams {
@@ -600,56 +569,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn background_defaults_false_and_parses_on_all_session_params() {
+    fn session_open_background_defaults_false_and_parses() {
         let open: SessionOpenParams =
             serde_json::from_value(serde_json::json!({"profile_id": "p"})).unwrap();
         assert!(!open.background);
         let open: SessionOpenParams =
             serde_json::from_value(serde_json::json!({"profile_id": "p", "background": true})).unwrap();
         assert!(open.background);
-
-        let input: SessionInputParams =
-            serde_json::from_value(serde_json::json!({"session_id": "s", "data": "x"})).unwrap();
-        assert!(!input.background);
-        let input: SessionInputParams = serde_json::from_value(
-            serde_json::json!({"session_id": "s", "data": "x", "background": true}),
-        )
-        .unwrap();
-        assert!(input.background);
-
-        let cmd: CommandRunParams = serde_json::from_value(
-            serde_json::json!({"profile_id": "p", "command_id": "c", "background": true}),
-        )
-        .unwrap();
-        assert!(cmd.background);
-
-        let snapshot: SessionSnapshotParams = serde_json::from_value(serde_json::json!({
-            "session_id": "s",
-            "background": true
-        }))
-        .unwrap();
-        assert!(snapshot.background);
-        let wait: SessionWaitParams = serde_json::from_value(serde_json::json!({
-            "session_id": "s",
-            "text": "x",
-            "background": true
-        }))
-        .unwrap();
-        assert!(wait.background);
-        let resize: SessionResizeParams = serde_json::from_value(serde_json::json!({
-            "session_id": "s",
-            "cols": 80,
-            "rows": 24,
-            "background": true
-        }))
-        .unwrap();
-        assert!(resize.background);
-        let close: SessionCloseParams = serde_json::from_value(serde_json::json!({
-            "session_id": "s",
-            "background": true
-        }))
-        .unwrap();
-        assert!(close.background);
     }
 
     #[test]
@@ -657,7 +583,7 @@ mod tests {
         assert!(ProfileIdParams { id: "demo".into() }.validate().is_ok());
         let err = ProfileIdParams { id: "  ".into() }.validate().unwrap_err();
         assert_eq!(err.code, "invalid_argument");
-        let err = SessionOpenParams { profile_id: String::new(), background: false }.validate().unwrap_err();
+        let err = SessionOpenParams { profile_id: String::new() }.validate().unwrap_err();
         assert_eq!(err.code, "invalid_argument");
     }
 
@@ -669,7 +595,6 @@ mod tests {
             base64: None,
             target: None,
             append_cr: None,
-            background: false,
         };
         let prepared = params.prepare().unwrap();
         assert_eq!(prepared.bytes, b"echo hi\r");
@@ -681,7 +606,6 @@ mod tests {
             base64: Some("ZWNobyBoaQ==".into()),
             target: Some("active".into()),
             append_cr: Some(true),
-            background: false,
         };
         let prepared = params.prepare().unwrap();
         assert_eq!(prepared.bytes, b"echo hi");
@@ -695,7 +619,6 @@ mod tests {
                 base64: b64.map(str::to_string),
                 target: target.map(str::to_string),
                 append_cr: None,
-                background: false,
             }
             .prepare()
             .unwrap_err()
@@ -716,7 +639,6 @@ mod tests {
             rows: 24,
             pixel_width: Some(800),
             pixel_height: None,
-            background: false,
         };
         ok.validate().unwrap();
         assert_eq!(ok.pixel_width(), 800);
@@ -727,7 +649,6 @@ mod tests {
             rows: 24,
             pixel_width: None,
             pixel_height: None,
-            background: false,
         };
         assert_eq!(zero.validate().unwrap_err().code, "invalid_argument");
         let mut empty = zero.clone();
@@ -743,7 +664,6 @@ mod tests {
             text: "READY".into(),
             timeout_ms: None,
             interval_ms: None,
-            background: false,
         };
         assert_eq!(
             params.resolve().unwrap(),
@@ -757,7 +677,6 @@ mod tests {
             text: "READY".into(),
             timeout_ms: Some(500),
             interval_ms: Some(0),
-            background: false,
         };
         assert_eq!(
             params.resolve().unwrap(),
@@ -767,9 +686,9 @@ mod tests {
             }
         );
         for bad in [
-            SessionWaitParams { session_id: "s1".into(), text: "".into(), timeout_ms: None, interval_ms: None, background: false },
-            SessionWaitParams { session_id: "".into(), text: "x".into(), timeout_ms: None, interval_ms: None, background: false },
-            SessionWaitParams { session_id: "s1".into(), text: "x".into(), timeout_ms: Some(3_600_001), interval_ms: None, background: false },
+            SessionWaitParams { session_id: "s1".into(), text: "".into(), timeout_ms: None, interval_ms: None },
+            SessionWaitParams { session_id: "".into(), text: "x".into(), timeout_ms: None, interval_ms: None },
+            SessionWaitParams { session_id: "s1".into(), text: "x".into(), timeout_ms: Some(3_600_001), interval_ms: None },
         ] {
             assert_eq!(bad.resolve().unwrap_err().code, "invalid_argument");
         }

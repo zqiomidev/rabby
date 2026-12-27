@@ -318,7 +318,6 @@ impl ServerContext {
                 .client
                 .session_close(dotterm_core_client::SessionCloseParams {
                     session_id: session_id.clone(),
-                    background: true,
                 })
                 .await
             {
@@ -738,13 +737,11 @@ impl McpServer {
         let params: SessionCloseParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
         self.enforce_session_allowed(&settings, &session_id).await?;
-        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
             .session_close(dotterm_core_client::SessionCloseParams {
                 session_id: session_id.clone(),
-                background,
             })
             .await?;
         self.ctx.forget_session(&session_id);
@@ -770,7 +767,6 @@ impl McpServer {
         } else {
             self.enforce_session_allowed(&settings, &session_id).await?;
         }
-        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
@@ -780,7 +776,6 @@ impl McpServer {
                 base64: params.base64,
                 target: params.target,
                 append_cr: params.append_cr,
-                background,
             })
             .await?;
         dto_value(&result)
@@ -791,7 +786,6 @@ impl McpServer {
         let params: SessionResizeParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
         self.enforce_session_allowed(&settings, &session_id).await?;
-        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
@@ -801,7 +795,6 @@ impl McpServer {
                 rows: params.rows,
                 pixel_width: params.pixel_width,
                 pixel_height: params.pixel_height,
-                background,
             })
             .await?;
         dto_value(&result)
@@ -815,14 +808,12 @@ impl McpServer {
         let params: SessionSnapshotParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
         self.enforce_session_allowed(&settings, &session_id).await?;
-        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
             .session_snapshot(dotterm_core_client::SessionSnapshotParams {
                 session_id,
                 format: params.format,
-                background,
             })
             .await?;
         let text = result.text.clone();
@@ -835,7 +826,6 @@ impl McpServer {
         let params: SessionWaitParams = parse_args(args)?;
         let session_id = self.resolve_session_id(params.session_id.as_deref()).await?;
         self.enforce_session_allowed(&settings, &session_id).await?;
-        let background = self.ctx.effective_background(params.background);
         let result = self
             .ctx
             .client()
@@ -844,7 +834,6 @@ impl McpServer {
                 text: params.text,
                 timeout_ms: params.timeout_ms,
                 interval_ms: params.interval_ms,
-                background,
             })
             .await?;
         dto_value(&result)
@@ -853,7 +842,6 @@ impl McpServer {
     async fn do_command_run(&self, args: JsonObject) -> Result<Value, ToolError> {
         let settings = self.authorize("command_run").await?;
         let mut params: dotterm_core_client::CommandRunParams = parse_args(args)?;
-        params.background = self.ctx.effective_background(params.background);
         // In --profile mode, a missing session hint defaults to the profile's
         // default session instead of Core's `active`.
         if params.session_id.is_none() && params.target.is_none() {

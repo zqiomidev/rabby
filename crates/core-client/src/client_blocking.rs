@@ -66,7 +66,9 @@ impl BlockingClient {
 
     fn call(&mut self, body: Request) -> Result<Response, ClientError> {
         match self.conn.call(body).map_err(ClientError::ipc_error)? {
-            Response::Error { code, message } => Err(ClientError::from_core(code, message)),
+            Response::Error { code, message, details } => {
+                Err(ClientError::from_core_details(code, message, details))
+            }
             other => Ok(other),
         }
     }
@@ -90,11 +92,12 @@ impl BlockingClient {
         }
     }
 
-    /// `system.hello` without negotiation.
+    /// Single strict `system.hello` handshake.
     pub fn system_hello(&mut self) -> Result<HelloInfo, ClientError> {
         let hello = self.call(Request::SystemHello {
             client_name: source_name(self.source).to_string(),
             client_source: self.source,
+            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
         })?;
         match hello {
             Response::Hello {
@@ -112,7 +115,7 @@ impl BlockingClient {
     /// (`mcp.httpStatus`; never contains secret values).
     pub fn mcp_http_status(&mut self) -> Result<McpServerStatus, ClientError> {
         match self.call(Request::McpHttpStatus)? {
-            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+            Response::McpHttpStatus { mut servers } => servers.pop().ok_or_else(|| {
                 ClientError::new("unexpected_response", "Core returned an empty mcp.httpStatus entry")
             }),
             other => Err(unexpected_response("mcpHttpStatus", &other)),
@@ -122,7 +125,7 @@ impl BlockingClient {
     /// Operate Core's embedded Streamable HTTP MCP listener (start/stop/restart).
     pub fn mcp_http_control(&mut self, action: &str) -> Result<McpServerStatus, ClientError> {
         match self.call(Request::McpHttpControl { action: action.to_string() })? {
-            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+            Response::McpHttpStatus { mut servers } => servers.pop().ok_or_else(|| {
                 ClientError::new("unexpected_response", "Core returned an empty mcp.httpControl entry")
             }),
             other => Err(unexpected_response("mcpHttpControl", &other)),
@@ -678,6 +681,7 @@ mod tests {
                 body: Response::Error {
                     code: "invalid_argument".into(),
                     message: "directory is not a directory".into(),
+                details: None,
                 },
             })
             .await

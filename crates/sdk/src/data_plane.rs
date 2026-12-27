@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use dotterm_core_client::{AsyncEventConnection, AsyncEventItem};
+use dotterm_core_client::AsyncEventConnection;
 use dotterm_ipc::data_plane::{ReadError, ShmReader};
 
 use crate::error::{ErrorCode, SdkError};
@@ -58,13 +58,9 @@ impl DataPlaneSession {
         self.reader.is_some()
     }
 
-    /// Read the next event on the data-plane connection (unknown events become
-    /// [`Event::Unknown`]).
+    /// Read the next event on the data-plane connection.
     pub async fn next_event(&mut self) -> Result<Event, SdkError> {
-        match self.conn.next_event().await.map_err(SdkError::from)? {
-            AsyncEventItem::Event(event) => Ok(event.into()),
-            AsyncEventItem::Unknown { name, raw } => Ok(Event::Unknown { name, raw }),
-        }
+        Ok(self.conn.next_event().await.map_err(SdkError::from)?.into())
     }
 
     /// Read the payload of a `terminalDeltaShm { seq }` notification from the

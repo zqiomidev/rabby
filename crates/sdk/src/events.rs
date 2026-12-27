@@ -1,4 +1,4 @@
-//! Event subscription with bounded queues, filters and unknown-event tolerance.
+//! Event subscription with bounded queues and filters.
 //!
 //! A [`Subscription`] reads from a dedicated long-lived Core connection in a
 //! background task and forwards events through a bounded channel. If the
@@ -9,7 +9,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -22,12 +21,11 @@ use crate::types::{
 
 /// SDK public API major version (`docs/10 §3.1` manifest `api_version`).
 pub const SDK_API_VERSION: &str = "1";
-/// SDK crate version reported in `system.negotiate`.
+/// SDK crate version reported by the SDK.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Stable SDK event enum. Unknown future event names map to [`Event::Unknown`].
-/// `Debug` never prints terminal contents, titles, hook payloads or unknown
-/// raw payloads (only sizes/summaries).
+/// Stable SDK event enum.
+/// `Debug` never prints terminal contents, titles or hook payloads.
 #[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
@@ -75,8 +73,6 @@ pub enum Event {
     CoreShutdown,
     /// The SDK subscription queue overflowed and dropped `dropped` events.
     Lagged { dropped: u64 },
-    /// Event name this SDK build does not know; `raw` is the raw `data` payload.
-    Unknown { name: String, raw: Value },
 }
 
 impl std::fmt::Debug for Event {
@@ -139,11 +135,6 @@ impl std::fmt::Debug for Event {
                 .debug_struct("Lagged")
                 .field("dropped", dropped)
                 .finish(),
-            Self::Unknown { name, raw } => f
-                .debug_struct("Unknown")
-                .field("name", name)
-                .field("raw_len", &raw.to_string().len())
-                .finish(),
         }
     }
 }
@@ -166,7 +157,6 @@ impl Event {
             Self::HookEvent(_) => "hookEvent",
             Self::CoreShutdown => "coreShutdown",
             Self::Lagged { .. } => "lagged",
-            Self::Unknown { name, .. } => name,
         }
     }
 
@@ -504,19 +494,14 @@ impl Subscription {
         let task_shared = Arc::clone(&shared);
         let task = tokio::spawn(async move {
             loop {
-                let item = match conn.next_event().await {
-                    Ok(item) => item,
+                let proto_event = match conn.next_event().await {
+                    Ok(event) => event,
                     Err(error) => {
                         task_shared.finish(Some(SdkError::from(error)));
                         break;
                     }
                 };
-                let event = match item {
-                    dotterm_core_client::AsyncEventItem::Event(event) => Event::from(event),
-                    dotterm_core_client::AsyncEventItem::Unknown { name, raw } => {
-                        Event::Unknown { name, raw }
-                    }
-                };
+                let event = Event::from(proto_event);
                 let is_shutdown = matches!(event, Event::CoreShutdown);
                 if filter.matches(&event) {
                     task_shared.push_event(event);

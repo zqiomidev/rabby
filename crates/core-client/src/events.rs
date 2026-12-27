@@ -3,18 +3,16 @@
 //! Unlike [`crate::AsyncClient`] (which opens one request connection per
 //! operation so concurrent calls cannot interleave frames), this type reads
 //! asynchronous events interleaved with request/response frames on a single
-//! connection. Unknown future event names are preserved as
-//! [`AsyncEventItem::Unknown`] instead of closing the connection.
+//! connection. Frames are decoded strictly.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use dotterm_ipc::{read_frame_lenient_async, write_frame_async, IpcConnection, LenientFrame};
+use dotterm_ipc::{read_frame_async, write_frame_async, IpcConnection};
 use dotterm_protocol::{
-    ClientSource, DataPlaneInfo, Message, Request, Response, SessionReadResult, TerminalSnapshot,
-    TerminalSnapshotSlice, CAP_SDK_HANDSHAKE, PROTOCOL_VERSION,
+    ClientSource, DataPlaneInfo, Event, Message, Request, Response, SessionReadResult,
+    TerminalSnapshot, TerminalSnapshotSlice, PROTOCOL_VERSION,
 };
-use serde_json::Value;
 
 use crate::client_async::{DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT};
 use crate::dto::{
@@ -41,15 +39,6 @@ fn check_protocol_version(info: HelloInfo) -> Result<HelloInfo, ClientError> {
     Ok(info)
 }
 
-/// One item delivered on an [`AsyncEventConnection`].
-#[derive(Debug, Clone)]
-pub enum AsyncEventItem {
-    /// A known protocol event.
-    Event(dotterm_protocol::Event),
-    /// A future/unknown event name; `raw` is the event's `data` payload.
-    Unknown { name: String, raw: Value },
-}
-
 /// Async event-capable connection with a fixed audit `source`.
 pub struct AsyncEventConnection {
     conn: IpcConnection,
@@ -58,7 +47,7 @@ pub struct AsyncEventConnection {
     client_name: String,
     next_id: u64,
     call_timeout: Duration,
-    pending: VecDeque<AsyncEventItem>,
+    pending: VecDeque<Event>,
 }
 
 impl AsyncEventConnection {
@@ -122,22 +111,15 @@ impl AsyncEventConnection {
                 .await
                 .map_err(ClientError::ipc_error)?;
             loop {
-                match read_frame_lenient_async(&mut self.conn).await {
-                    Ok(LenientFrame::Known(Message::Response { id: rid, body })) if rid == id => {
-                        return Ok(body);
-                    }
-                    Ok(LenientFrame::Known(Message::Response { id: rid, .. })) => {
+                match read_frame_async(&mut self.conn).await {
+                    Ok(Message::Response { id: rid, body }) if rid == id => return Ok(body),
+                    Ok(Message::Response { id: rid, .. }) => {
                         return Err(ClientError::ipc_error(format!(
                             "mismatched response id: expected {id}, got {rid}"
                         )));
                     }
-                    Ok(LenientFrame::Known(Message::Event(event))) => {
-                        self.pending.push_back(AsyncEventItem::Event(event));
-                    }
-                    Ok(LenientFrame::UnknownEvent { name, raw }) => {
-                        self.pending.push_back(AsyncEventItem::Unknown { name, raw });
-                    }
-                    Ok(LenientFrame::Known(Message::Request { .. })) => {
+                    Ok(Message::Event(event)) => self.pending.push_back(event),
+                    Ok(Message::Request { .. }) => {
                         return Err(ClientError::ipc_error("unexpected request from server"));
                     }
                     Err(e) if e_is_eof(&e) => {
@@ -156,59 +138,20 @@ impl AsyncEventConnection {
             )
         })??;
         match response {
-            Response::Error { code, message } => Err(ClientError::from_core(code, message)),
+            Response::Error { code, message, details } => {
+                Err(ClientError::from_core_details(code, message, details))
+            }
             other => Ok(other),
         }
     }
 
-    /// Capability-gated handshake for an event connection.
-    ///
-    /// Plugin connections are an exception to the `system.negotiate` step:
-    /// Core requires `plugin.hello` immediately after `system.hello` for
-    /// `client_source: "plugin"` connections, so no other request may be sent
-    /// before binding. Use [`Self::handshake_hello_only`] followed by
-    /// [`Self::plugin_hello`] in that case.
-    pub async fn handshake(&mut self, client_version: &str) -> Result<HelloInfo, ClientError> {
-        let mut info = self.send_hello().await?;
-        if info.capabilities.iter().any(|c| c == CAP_SDK_HANDSHAKE) {
-            let negotiated = self
-                .call(Request::SystemNegotiate {
-                    client_name: self.client_name.clone(),
-                    client_source: self.source,
-                    client_version: client_version.to_string(),
-                    protocol_version: PROTOCOL_VERSION,
-                    capabilities: Vec::new(),
-                })
-                .await?;
-            info = match negotiated {
-                Response::Hello {
-                    protocol_version,
-                    capabilities,
-                } => HelloInfo {
-                    protocol_version,
-                    capabilities,
-                },
-                other => return Err(unexpected_response("negotiate", &other)),
-            };
-        }
-        check_protocol_version(info)
-    }
-
-    /// Send only `system.hello` (no `system.negotiate`).
-    ///
-    /// Required for plugin connections, where Core rejects any request other
-    /// than `plugin.hello` between `system.hello` and binding. Callers that
-    /// are not binding a plugin identity should prefer [`Self::handshake`].
-    pub async fn handshake_hello_only(&mut self) -> Result<HelloInfo, ClientError> {
-        let info = self.send_hello().await?;
-        check_protocol_version(info)
-    }
-
-    async fn send_hello(&mut self) -> Result<HelloInfo, ClientError> {
+    /// Single strict `system.hello` handshake for an event connection.
+    pub async fn handshake(&mut self) -> Result<HelloInfo, ClientError> {
         let hello = self
             .call(Request::SystemHello {
                 client_name: self.client_name.clone(),
                 client_source: self.source,
+                protocol_version: PROTOCOL_VERSION,
             })
             .await?;
         match hello {
@@ -455,21 +398,16 @@ impl AsyncEventConnection {
     }
 
     /// Wait for the next event (queued during a call or freshly read). Never
-    /// blocks Core and preserves unknown event names.
-    pub async fn next_event(&mut self) -> Result<AsyncEventItem, ClientError> {
+    /// blocks Core.
+    pub async fn next_event(&mut self) -> Result<Event, ClientError> {
         if let Some(item) = self.pending.pop_front() {
             return Ok(item);
         }
         loop {
-            match read_frame_lenient_async(&mut self.conn).await {
-                Ok(LenientFrame::Known(Message::Event(event))) => {
-                    return Ok(AsyncEventItem::Event(event));
-                }
-                Ok(LenientFrame::UnknownEvent { name, raw }) => {
-                    return Ok(AsyncEventItem::Unknown { name, raw });
-                }
-                Ok(LenientFrame::Known(Message::Response { .. })) => continue,
-                Ok(LenientFrame::Known(Message::Request { .. })) => {
+            match read_frame_async(&mut self.conn).await {
+                Ok(Message::Event(event)) => return Ok(event),
+                Ok(Message::Response { .. }) => continue,
+                Ok(Message::Request { .. }) => {
                     return Err(ClientError::ipc_error("unexpected request from server"));
                 }
                 Err(dotterm_ipc::IpcError::UnexpectedEof) => {
@@ -501,7 +439,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn event_connection_queues_interleaved_and_unknown_events() {
+    async fn event_connection_queues_interleaved_events() {
         let socket = unique_socket("dotterm-cc-events");
         let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
         let server = tokio::spawn(async move {
@@ -510,7 +448,7 @@ mod tests {
                 panic!("expected request");
             };
             assert!(matches!(body, Request::SystemHello { .. }));
-            conn.write_message(&Message::Event(dotterm_protocol::Event::CoreShutdown))
+            conn.write_message(&Message::Event(Event::CoreShutdown))
                 .await
                 .unwrap();
             conn.write_message(&Message::Response {
@@ -522,33 +460,25 @@ mod tests {
             })
             .await
             .unwrap();
-            // Send raw unknown event frame, then EOF.
-            let frame = dotterm_ipc::build_frame(
-                br#"{"kind":"event","event":"futureEvent","data":{"k":1}}"#,
-            );
-            use tokio::io::AsyncWriteExt;
-            conn.write_all(&frame).await.unwrap();
-            conn.flush().await.unwrap();
+            conn.write_message(&Message::Event(Event::ProfileChanged {
+                id: "p".into(),
+                revision: 1,
+            }))
+            .await
+            .unwrap();
         });
 
         let mut conn = AsyncEventConnection::connect(&socket, ClientSource::Sdk)
             .await
             .unwrap();
-        let hello = conn.handshake("1.0.0").await.unwrap();
+        let hello = conn.handshake().await.unwrap();
         assert_eq!(hello.protocol_version, PROTOCOL_VERSION);
-        assert!(!hello.capabilities.iter().any(|c| c == CAP_SDK_HANDSHAKE));
         // The event interleaved before the response was queued, not lost.
-        match conn.next_event().await.unwrap() {
-            AsyncEventItem::Event(dotterm_protocol::Event::CoreShutdown) => {}
-            other => panic!("unexpected: {other:?}"),
-        }
-        match conn.next_event().await.unwrap() {
-            AsyncEventItem::Unknown { name, raw } => {
-                assert_eq!(name, "futureEvent");
-                assert_eq!(raw["k"], 1);
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        assert!(matches!(conn.next_event().await.unwrap(), Event::CoreShutdown));
+        assert!(matches!(
+            conn.next_event().await.unwrap(),
+            Event::ProfileChanged { .. }
+        ));
         let err = conn.next_event().await.unwrap_err();
         assert_eq!(err.code, "ipc_error");
         server.await.unwrap();

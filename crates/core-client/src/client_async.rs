@@ -94,7 +94,9 @@ impl AsyncConnection {
             })?
             .map_err(ClientError::ipc_error)?;
         match response {
-            Response::Error { code, message } => Err(ClientError::from_core(code, message)),
+            Response::Error { code, message, details } => {
+                Err(ClientError::from_core_details(code, message, details))
+            }
             other => Ok(other),
         }
     }
@@ -164,12 +166,12 @@ impl AsyncClient {
             .await
     }
 
-    /// Perform the full handshake (`system.hello`, optional capability-gated
-    /// `system.negotiate`, then `system.status`). Rejects protocol versions
-    /// this build cannot speak instead of sending incompatible requests.
-    pub async fn handshake(&self, client_version: &str) -> Result<SystemStatus, ClientError> {
+    /// Perform the single strict handshake (`system.hello` then `system.status`).
+    /// Rejects protocol versions this build cannot speak instead of sending
+    /// incompatible requests.
+    pub async fn handshake(&self) -> Result<SystemStatus, ClientError> {
         let mut conn = self.connect().await?;
-        let hello = self.hello_on(&mut conn, client_version).await?;
+        let hello = self.hello_on(&mut conn).await?;
         match conn.call(Request::SystemStatus).await? {
             Response::Status {
                 version,
@@ -186,20 +188,15 @@ impl AsyncClient {
         }
     }
 
-    /// Legacy handshake without negotiation; used by existing
-    /// `system_status()` callers to preserve their exact behavior.
-    async fn hello_on(
-        &self,
-        conn: &mut AsyncConnection,
-        client_version: &str,
-    ) -> Result<HelloInfo, ClientError> {
+    async fn hello_on(&self, conn: &mut AsyncConnection) -> Result<HelloInfo, ClientError> {
         let hello = conn
             .call(Request::SystemHello {
                 client_name: self.client_name.clone(),
                 client_source: self.source,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             })
             .await?;
-        let mut info = match hello {
+        let info = match hello {
             Response::Hello {
                 protocol_version,
                 capabilities,
@@ -209,31 +206,6 @@ impl AsyncClient {
             },
             other => return Err(unexpected_response("hello", &other)),
         };
-        if info
-            .capabilities
-            .iter()
-            .any(|c| c == dotterm_protocol::CAP_SDK_HANDSHAKE)
-        {
-            let negotiated = conn
-                .call(Request::SystemNegotiate {
-                    client_name: self.client_name.clone(),
-                    client_source: self.source,
-                    client_version: client_version.to_string(),
-                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
-                    capabilities: Vec::new(),
-                })
-                .await?;
-            info = match negotiated {
-                Response::Hello {
-                    protocol_version,
-                    capabilities,
-                } => HelloInfo {
-                    protocol_version,
-                    capabilities,
-                },
-                other => return Err(unexpected_response("hello", &other)),
-            };
-        }
         if info.protocol_version != dotterm_protocol::PROTOCOL_VERSION {
             return Err(ClientError::new(
                 "unsupported_protocol_version",
@@ -247,50 +219,15 @@ impl AsyncClient {
         Ok(info)
     }
 
-    /// Legacy `system.hello` handshake without negotiation (`HelloInfo`).
+    /// Single strict `system.hello` handshake (`HelloInfo`).
     pub async fn system_hello(&self) -> Result<HelloInfo, ClientError> {
         let mut conn = self.connect().await?;
-        let response = conn
-            .call(Request::SystemHello {
-                client_name: self.client_name.clone(),
-                client_source: self.source,
-            })
-            .await?;
-        match response {
-            Response::Hello {
-                protocol_version,
-                capabilities,
-            } => Ok(HelloInfo {
-                protocol_version,
-                capabilities,
-            }),
-            other => Err(unexpected_response("hello", &other)),
-        }
-    }
-
-    /// `system.hello` + capability-gated `system.negotiate` with explicit
-    /// client version. Rejects incompatible protocol versions with
-    /// `unsupported_protocol_version`.
-    pub async fn system_negotiate(&self, client_version: &str) -> Result<HelloInfo, ClientError> {
-        let mut conn = self.connect().await?;
-        self.hello_on(&mut conn, client_version).await
+        self.hello_on(&mut conn).await
     }
 
     pub async fn system_status(&self) -> Result<SystemStatus, ClientError> {
         let mut conn = self.connect().await?;
-        let hello = conn
-            .call(Request::SystemHello {
-                client_name: self.client_name.clone(),
-                client_source: self.source,
-            })
-            .await?;
-        let (protocol_version, capabilities) = match hello {
-            Response::Hello {
-                protocol_version,
-                capabilities,
-            } => (protocol_version, capabilities),
-            other => return Err(unexpected_response("hello", &other)),
-        };
+        let hello = self.hello_on(&mut conn).await?;
         match conn.call(Request::SystemStatus).await? {
             Response::Status {
                 version,
@@ -300,8 +237,8 @@ impl AsyncClient {
                 version,
                 uptime_seconds,
                 session_count,
-                protocol_version,
-                capabilities,
+                protocol_version: hello.protocol_version,
+                capabilities: hello.capabilities,
             }),
             other => Err(unexpected_response("status", &other)),
         }
@@ -312,7 +249,7 @@ impl AsyncClient {
     pub async fn mcp_http_status(&self) -> Result<McpServerStatus, ClientError> {
         let mut conn = self.connect().await?;
         match conn.call(Request::McpHttpStatus).await? {
-            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+            Response::McpHttpStatus { mut servers } => servers.pop().ok_or_else(|| {
                 ClientError::new("unexpected_response", "Core returned an empty mcp.httpStatus entry")
             }),
             other => Err(unexpected_response("mcpHttpStatus", &other)),
@@ -323,7 +260,7 @@ impl AsyncClient {
     pub async fn mcp_http_control(&self, action: &str) -> Result<McpServerStatus, ClientError> {
         let mut conn = self.connect().await?;
         match conn.call(Request::McpHttpControl { action: action.to_string() }).await? {
-            Response::McpStatus { mut servers } => servers.pop().ok_or_else(|| {
+            Response::McpHttpStatus { mut servers } => servers.pop().ok_or_else(|| {
                 ClientError::new("unexpected_response", "Core returned an empty mcp.httpControl entry")
             }),
             other => Err(unexpected_response("mcpHttpControl", &other)),

@@ -1,1 +1,0 @@
-{"kind":"response","id":1,"body":{"result":"hello","data":{"protocol_version":1,"capabilities":["profile.list","session.focus","session.reconnect","session.subscribe"]}}}

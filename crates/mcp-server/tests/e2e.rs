@@ -203,6 +203,7 @@ fn core_ready(socket: &str) -> bool {
         conn.call(Request::SystemHello {
             client_name: "mcp-e2e-probe".into(),
             client_source: ClientSource::Cli,
+            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
         }),
         Ok(Response::Hello { .. })
     )
@@ -2048,7 +2049,7 @@ async fn cli_mcp_runs_stdio_mcp_without_core_and_tools_report_core_unavailable()
 
 fn mcp_http_status(socket: &str) -> Result<dotterm_protocol::McpServerStatus> {
     match core_request(socket, Request::McpHttpStatus)? {
-        Response::McpStatus { servers } => servers
+        Response::McpHttpStatus { servers } => servers
             .into_iter()
             .next()
             .ok_or_else(|| anyhow!("mcp.httpStatus returned no entry")),

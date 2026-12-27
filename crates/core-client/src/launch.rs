@@ -115,6 +115,7 @@ pub fn probe_core(socket: &str) -> bool {
         conn.call(Request::SystemHello {
             client_name: "core-probe".into(),
             client_source: ClientSource::Cli,
+            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
         }),
         Ok(Response::Hello { .. })
     )

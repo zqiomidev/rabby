@@ -21,7 +21,6 @@ use tokio::task::JoinHandle;
 
 pub fn new_capabilities() -> Vec<String> {
     [
-        "sdk.handshake",
         "sdk.source",
         "profile.list",
         "profile.read",
@@ -43,7 +42,6 @@ pub fn new_capabilities() -> Vec<String> {
         "plugins.manifest-v1",
         "plugins.actions",
         "plugins.targets",
-        "plugins.builtin",
         "plugins.command-bar",
         "plugins.action-data",
         "session.read",
@@ -54,13 +52,6 @@ pub fn new_capabilities() -> Vec<String> {
     .into_iter()
     .map(str::to_string)
     .collect()
-}
-
-pub fn legacy_capabilities() -> Vec<String> {
-    new_capabilities()
-        .into_iter()
-        .filter(|cap| cap != "sdk.handshake" && cap != "session.background")
-        .collect()
 }
 
 pub fn unique_socket(prefix: &str) -> String {
@@ -219,7 +210,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
 
         let mut after_response: Vec<Value> = Vec::new();
         // Mirror Core: a plugin connection must bind via plugin.hello before
-        // any other request (including system.negotiate).
+        // any other request.
         if conn_source == Some(ClientSource::Plugin)
             && !plugin_bound
             && !matches!(
@@ -231,26 +222,16 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                 code: "permission_denied".into(),
                 message: "plugin connection must complete plugin.hello before calling other operations"
                     .into(),
+            details: None,
             };
             write_message(&mut conn, &Message::Response { id, body: response }).await;
             continue;
         }
         let response = match body {
             Request::SystemHello {
-                client_source, ..
-            } => {
-                conn_source = Some(client_source);
-                if !hello_events_sent {
-                    hello_events_sent = true;
-                    after_response = state.config.events_after_hello.clone();
-                }
-                Response::Hello {
-                    protocol_version: state.config.protocol_version,
-                    capabilities: state.config.capabilities.clone(),
-                }
-            }
-            Request::SystemNegotiate {
-                protocol_version, ..
+                client_source,
+                protocol_version,
+                ..
             } => {
                 if protocol_version != state.config.protocol_version {
                     Response::Error {
@@ -259,8 +240,14 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                             "Core supports protocol version {}, client requested {protocol_version}",
                             state.config.protocol_version
                         ),
+                    details: None,
                     }
                 } else {
+                    conn_source = Some(client_source);
+                    if !hello_events_sent {
+                        hello_events_sent = true;
+                        after_response = state.config.events_after_hello.clone();
+                    }
                     Response::Hello {
                         protocol_version: state.config.protocol_version,
                         capabilities: state.config.capabilities.clone(),
@@ -282,7 +269,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                         .unwrap_or_else(|| {
                             ("core_unavailable".into(), "transient profile list failure".into())
                         });
-                    Response::Error { code, message }
+                    Response::Error { code, message, .. }
                 } else {
                     Response::Profiles(vec![ProfileSummary {
                         id: "demo".into(),
@@ -325,6 +312,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "core_unavailable".into(),
                         message: "transient profile save failure".into(),
+                    details: None,
                     }
                 } else {
                     Response::Saved {
@@ -365,6 +353,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                         None => Response::Error {
                             code: "not_found".into(),
                             message: format!("session '{id}' does not exist"),
+                        details: None,
                         },
                     },
                     None => Response::SessionFocus {
@@ -382,6 +371,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "not_found".into(),
                         message: format!("session '{session_id}' does not exist"),
+                    details: None,
                     }
                 } else {
                     Response::Ok
@@ -397,6 +387,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     None => Response::Error {
                         code: "not_found".into(),
                         message: format!("session '{session_id}' does not exist"),
+                    details: None,
                     },
                 }
             }
@@ -507,6 +498,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "plugin_not_found".into(),
                         message: format!("plugin '{plugin_id}' is not installed or discovered"),
+                    details: None,
                     }
                 } else {
                     Response::PluginStatus(sample_plugin_status(&plugin_id))
@@ -521,6 +513,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "plugin_action_unknown".into(),
                         message: format!("plugin '{plugin_id}' does not declare action '{action_id}'"),
+                    details: None,
                     }
                 } else {
                     Response::PluginAction(PluginActionResult {
@@ -544,9 +537,10 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "permission_denied".into(),
                         message: "plugin.hello requires client_source=plugin".into(),
+                    details: None,
                     }
                 } else if let Some((code, message)) = state.config.plugin_hello_error.clone() {
-                    Response::Error { code, message }
+                    Response::Error { code, message, .. }
                 } else {
                     plugin_bound = true;
                     after_response = state.config.hook_events_after_plugin_hello.clone();
@@ -576,6 +570,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "permission_denied".into(),
                         message: "hooks.subscribe requires a plugin connection bound with plugin.hello".into(),
+                    details: None,
                     }
                 } else {
                     after_response = state.config.hook_events_after_subscribe.clone();
@@ -614,6 +609,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     Response::Error {
                         code: "data_plane_unavailable".into(),
                         message: "shared-memory data plane is disabled on fake Core".into(),
+                    details: None,
                     }
                 }
             }
@@ -621,6 +617,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
             _ => Response::Error {
                 code: "unsupported_capability".into(),
                 message: "fake core does not implement this request".into(),
+            details: None,
             },
         };
         write_message(&mut conn, &Message::Response { id, body: response }).await;
@@ -712,10 +709,6 @@ fn snapshot_for(session_id: &str, text: &str) -> TerminalSnapshot {
 }
 
 // Helpers for building raw event JSON fixtures.
-pub fn raw_event(name: &str, data: Value) -> Value {
-    json!({"kind": "event", "event": name, "data": data})
-}
-
 pub fn known_event(event: ProtoEvent) -> Value {
     serde_json::to_value(Message::Event(event)).unwrap()
 }

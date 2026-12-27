@@ -29,11 +29,10 @@ async fn run() -> Result<(), SdkError> {
     let client = Client::connect(ClientOptions::default()).await?;
 
     println!(
-        "connected: core={} protocol={} source={} negotiated={}",
+        "connected: core={} protocol={} source={}",
         client.handshake().core_version,
         client.handshake().protocol_version,
         client.source(),
-        client.handshake().negotiated
     );
 
     let hello = client.system().hello().await?;

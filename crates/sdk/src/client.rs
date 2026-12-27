@@ -9,7 +9,7 @@ use dotterm_core_client::{
     AsyncClient, AsyncEventConnection, ClientError, HelloInfo, DEFAULT_CALL_TIMEOUT,
     DEFAULT_CONNECT_TIMEOUT,
 };
-use dotterm_protocol::{ClientSource, CAP_SDK_HANDSHAKE, CAP_SDK_SOURCE};
+use dotterm_protocol::{ClientSource, CAP_SDK_SOURCE};
 use tokio::sync::watch;
 
 use crate::error::{ErrorCode, SdkError};
@@ -154,8 +154,6 @@ pub struct Handshake {
     pub core_version: String,
     /// SDK crate version reported to Core.
     pub client_version: String,
-    /// Whether the capability-gated `system.negotiate` extension was used.
-    pub negotiated: bool,
 }
 
 impl Handshake {
@@ -239,13 +237,8 @@ pub(crate) async fn maybe_auto_start_core(
         .map(|_| ())
 }
 
-/// Open a long-lived event connection, run the SDK handshake and verify the
-/// Core speaks a compatible protocol version.
-///
-/// For `ClientSource::Plugin`, only `system.hello` is sent: Core requires
-/// `plugin.hello` to be the very next request on a plugin connection, so the
-/// capability-gated `system.negotiate` step is skipped (the hello response
-/// already carries capabilities).
+/// Open a long-lived event connection, run the single strict `system.hello`
+/// handshake and verify the Core speaks a compatible protocol version.
 pub(crate) async fn connect_event_connection(
     socket: &str,
     options: &ClientOptions,
@@ -260,12 +253,7 @@ pub(crate) async fn connect_event_connection(
     .await
     .map_err(SdkError::from)?;
     conn = conn.with_client_name(options.client_name.clone());
-    let hello = if source == ClientSource::Plugin {
-        conn.handshake_hello_only().await
-    } else {
-        conn.handshake(SDK_VERSION).await
-    }
-    .map_err(SdkError::from)?;
+    let hello = conn.handshake().await.map_err(SdkError::from)?;
     Ok((conn, hello))
 }
 
@@ -297,7 +285,7 @@ impl Client {
         let inner_for_retry = inner.clone();
         let status = retry_policy_read(options.retry, move || {
             let inner = inner_for_retry.clone();
-            async move { inner.handshake(SDK_VERSION).await.map_err(SdkError::from) }
+            async move { inner.handshake().await.map_err(SdkError::from) }
         })
         .await?;
 
@@ -308,16 +296,11 @@ impl Client {
         {
             return Err(SdkError::unsupported_capability(CAP_SDK_SOURCE));
         }
-        let negotiated = status
-            .capabilities
-            .iter()
-            .any(|cap| cap == CAP_SDK_HANDSHAKE);
         let handshake = Handshake {
             protocol_version: status.protocol_version,
             capabilities: status.capabilities,
             core_version: status.version,
             client_version: SDK_VERSION.to_string(),
-            negotiated,
         };
         Ok(Self {
             inner,

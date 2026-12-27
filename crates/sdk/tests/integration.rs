@@ -1,18 +1,16 @@
 //! Integration tests against a fake Core over a real local IPC socket.
 //!
-//! These cover protocol compatibility fixtures (old/new Core handshake),
-//! shared-operation semantics (fixed `sdk` source, background gating),
-//! unknown events/errors, bounded-queue lag, read-only retry vs no write
-//! retry, and secret redaction in `Debug` output.
+//! These cover the single strict handshake, shared-operation semantics
+//! (fixed `sdk` source, background gating), strict event decoding,
+//! bounded-queue lag, read-only retry vs no write retry, and secret redaction
+//! in `Debug` output.
 
 mod common;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
-use common::{
-    known_event, legacy_capabilities, new_capabilities, raw_event, spawn_fake_core, FakeConfig,
-};
+use common::{known_event, spawn_fake_core, FakeConfig};
 use dotterm_protocol::{
     ClientSource, Event as ProtoEvent, HookEvent as ProtoHookEvent, Request,
     SessionState as ProtoSessionState, Target as ProtoTarget, PROTOCOL_VERSION,
@@ -39,7 +37,6 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     assert_eq!(client.handshake().protocol_version, 1);
     assert_eq!(client.handshake().core_version, "0.1.0-fake");
     assert_eq!(client.handshake().client_version, SDK_VERSION);
-    assert!(client.handshake().negotiated);
     assert_eq!(client.source(), "sdk");
     assert!(client.supports("sdk.source"));
     assert!(client.supports("session.background"));
@@ -139,16 +136,11 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     assert_eq!(closed.session_id.as_str(), "s-1");
 
     let requests = core.request_log();
-    // Handshake used the SDK source and capability-gated negotiation.
+    // Handshake used the SDK source and single strict protocol version.
     assert!(requests.iter().any(|request| matches!(
         request,
-        Request::SystemHello { client_name, client_source: ClientSource::Sdk }
+        Request::SystemHello { client_name, client_source: ClientSource::Sdk, protocol_version: 1 }
             if client_name == "dotterm-sdk"
-    )));
-    assert!(requests.iter().any(|request| matches!(
-        request,
-        Request::SystemNegotiate { client_source: ClientSource::Sdk, client_version, protocol_version: 1, .. }
-            if client_version == SDK_VERSION
     )));
     assert!(requests.iter().any(|request| matches!(
         request,
@@ -172,8 +164,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     // No caller-forged source can appear: every request with a source says sdk.
     for request in &requests {
         match request {
-            Request::SystemHello { client_source, .. }
-            | Request::SystemNegotiate { client_source, .. } => {
+            Request::SystemHello { client_source, .. } => {
                 assert_eq!(*client_source, ClientSource::Sdk);
             }
             Request::SessionInput { source, .. } | Request::CommandRun { source, .. } => {
@@ -186,42 +177,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
 }
 
 #[tokio::test]
-async fn old_core_without_negotiation_connect_and_gate_background() {
-    let mut config = FakeConfig::default();
-    config.capabilities = legacy_capabilities();
-    let core = spawn_fake_core(config).await;
-    let client = Client::connect(socket_options(&core)).await.unwrap();
-    assert!(!client.handshake().negotiated);
-    assert!(client.supports("sdk.source"));
-    assert!(!client.supports("session.background"));
-
-    // Default foreground open works.
-    let opened = client.sessions().open("demo", SessionOpenOptions::default()).await.unwrap();
-    assert_eq!(opened.session_id.as_str(), "s-1");
-    // Background option requires capability and returns unsupported_capability
-    // WITHOUT sending the request to the old Core.
-    let err = client
-        .sessions()
-        .open("demo", SessionOpenOptions::default().background(true))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::UnsupportedCapability);
-    assert_eq!(err.code_str(), "unsupported_capability");
-    assert_eq!(err.details.unwrap()["capability"], "session.background");
-    assert!(!err.retryable);
-
-    let requests = core.request_log();
-    assert!(!requests.iter().any(|r| matches!(r, Request::SystemNegotiate { .. })));
-    assert_eq!(
-        requests.iter().filter(|r| matches!(r, Request::SessionOpen { .. })).count(),
-        1
-    );
-    core.shutdown();
-}
-
-#[tokio::test]
 async fn protocol_version_mismatch_is_a_structured_error() {
-    // New-style Core advertising handshake but speaking protocol 2.
     let mut config = FakeConfig::default();
     config.protocol_version = 2;
     let core = spawn_fake_core(config).await;
@@ -229,55 +185,12 @@ async fn protocol_version_mismatch_is_a_structured_error() {
     assert_eq!(err.code, ErrorCode::UnsupportedProtocolVersion);
     assert_eq!(err.code_str(), "unsupported_protocol_version");
     core.shutdown();
-
-    // Legacy-style Core speaking protocol 2 (client-side version check).
-    let mut config = FakeConfig::default();
-    config.protocol_version = 2;
-    config.capabilities = legacy_capabilities();
-    let core = spawn_fake_core(config).await;
-    let err = Client::connect(socket_options(&core)).await.unwrap_err();
-    assert_eq!(err.code, ErrorCode::UnsupportedProtocolVersion);
-    core.shutdown();
-}
-
-#[tokio::test]
-async fn unknown_event_maps_to_event_unknown_and_stream_continues() {
-    let mut config = FakeConfig::default();
-    config.events_after_hello = vec![
-        raw_event("futureEvent", serde_json::json!({"value": 42})),
-        known_event(ProtoEvent::ProfileChanged {
-            id: "demo".into(),
-            revision: 7,
-        }),
-    ];
-    let core = spawn_fake_core(config).await;
-    let client = Client::connect(socket_options(&core)).await.unwrap();
-    let mut subscription = client.events().subscribe_all().await.unwrap();
-
-    let first = subscription.next().await.unwrap().unwrap();
-    match first {
-        Event::Unknown { name, raw } => {
-            assert_eq!(name, "futureEvent");
-            assert_eq!(raw["value"], 42);
-        }
-        other => panic!("expected unknown event, got {other:?}"),
-    }
-    let second = subscription.next().await.unwrap().unwrap();
-    match second {
-        Event::ProfileChanged { id, revision } => {
-            assert_eq!(id.as_str(), "demo");
-            assert_eq!(revision, 7);
-        }
-        other => panic!("expected profileChanged, got {other:?}"),
-    }
-    core.shutdown();
 }
 
 #[tokio::test]
 async fn event_filter_restricts_names_and_terminal_output() {
     let mut config = FakeConfig::default();
     config.events_after_hello = vec![
-        raw_event("futureEvent", serde_json::json!({"value": 1})),
         known_event(ProtoEvent::ProfileChanged {
             id: "demo".into(),
             revision: 3,
@@ -543,8 +456,6 @@ async fn extended_system_profile_and_session_operations_roundtrip() {
     let hello = client.system().hello().await.unwrap();
     assert_eq!(hello.protocol_version, PROTOCOL_VERSION);
     assert!(hello.capabilities.contains(&"sdk.source".to_string()));
-    let negotiated = client.system().negotiate().await.unwrap();
-    assert_eq!(negotiated.protocol_version, PROTOCOL_VERSION);
     let metrics = client.system().metrics().await.unwrap();
     assert_eq!(metrics.hook_subscriptions, 0);
 
@@ -674,7 +585,8 @@ async fn extended_operations_are_capability_gated_before_sending() {
         "session.dataplane.shm",
     ];
     let mut config = FakeConfig::default();
-    config.capabilities = new_capabilities()
+    config.capabilities = FakeConfig::default()
+        .capabilities
         .into_iter()
         .filter(|cap| !gated.contains(&cap.as_str()))
         .collect();
@@ -935,8 +847,7 @@ async fn plugin_management_operations_map_results_and_errors() {
                 && args.get("name").map(String::as_str) == Some("world")
     )));
     assert!(requests.iter().all(|r| match r {
-        Request::SystemHello { client_source, .. }
-        | Request::SystemNegotiate { client_source, .. } => *client_source == ClientSource::Sdk,
+        Request::SystemHello { client_source, .. } => *client_source == ClientSource::Sdk,
         _ => true,
     }));
     core.shutdown();
@@ -974,7 +885,6 @@ async fn plugin_client_binds_identity_and_receives_typed_hooks() {
                 "text": SECRET_HOOK_TEXT,
             }),
         })),
-        raw_event("futureEvent", serde_json::json!({"k": 1})),
     ];
     let core = spawn_fake_core(config).await;
     let sdk = Client::connect(socket_options(&core)).await.unwrap();
@@ -1026,7 +936,6 @@ async fn plugin_client_binds_identity_and_receives_typed_hooks() {
     let debug = format!("{dropped:?}");
     assert!(!debug.contains(SECRET_HOOK_TEXT), "{debug}");
 
-    // Unknown events are skipped by next_hook_event and preserved by next_event.
     let list = plugin.session_list().await.unwrap();
     assert_eq!(list.sessions.len(), 1);
     assert!(list.focused_session_id.is_none());
@@ -1098,11 +1007,7 @@ async fn plugin_client_binds_identity_and_receives_typed_hooks() {
     )));
     assert!(requests.iter().any(|r| matches!(r, Request::SessionRead { .. })));
     // Core requires plugin.hello immediately after system.hello on plugin
-    // connections; no system.negotiate may be sent before binding.
-    assert!(!requests.iter().any(|r| matches!(
-        r,
-        Request::SystemNegotiate { client_source: ClientSource::Plugin, .. }
-    )));
+    // connections.
     let plugin_hello_index = requests
         .iter()
         .position(|r| matches!(r, Request::PluginHello { .. }))
@@ -1130,7 +1035,8 @@ async fn plugin_client_maps_bind_errors_and_gates_capabilities() {
     core.shutdown();
 
     let mut config = FakeConfig::default();
-    config.capabilities = legacy_capabilities()
+    config.capabilities = FakeConfig::default()
+        .capabilities
         .into_iter()
         .filter(|cap| cap != "plugins.manifest-v1")
         .collect();

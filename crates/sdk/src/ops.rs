@@ -33,7 +33,7 @@ use crate::types::{
 };
 
 // ---------------------------------------------------------------------------
-// Option structs (builder style; `#[non_exhaustive]` for forward compatibility)
+// Option structs (builder style)
 // ---------------------------------------------------------------------------
 
 /// Options for `session.open`. `background = true` requires Core capability
@@ -448,24 +448,12 @@ impl<'a> SystemOps<'a> {
         Ok(result.into())
     }
 
-    /// `system.hello`: legacy handshake (protocol version + capabilities) with
-    /// the fixed `sdk` source and configured client name.
+    /// `system.hello`: single strict handshake (protocol version + capabilities)
+    /// with the fixed `sdk` source and configured client name.
     pub async fn hello(&self) -> Result<HelloInfo, SdkError> {
         let result = self
             .client
             .read_call(|inner| Box::pin(async move { inner.system_hello().await }))
-            .await?;
-        Ok(result.into())
-    }
-
-    /// `system.hello` + capability-gated `system.negotiate` reporting
-    /// [`crate::SDK_VERSION`] and the protocol version this SDK targets.
-    pub async fn negotiate(&self) -> Result<HelloInfo, SdkError> {
-        let result = self
-            .client
-            .read_call(|inner| {
-                Box::pin(async move { inner.system_negotiate(crate::events::SDK_VERSION).await })
-            })
             .await?;
         Ok(result.into())
     }
@@ -649,7 +637,6 @@ impl<'a> SessionOps<'a> {
         let inner = self.client.async_client().clone();
         let params = SessionCloseParams {
             session_id: session_id.as_ref().to_string(),
-            background: options.background,
         };
         let result = self
             .client
@@ -900,7 +887,6 @@ impl<'a> SessionOps<'a> {
             base64: input.base64,
             target: options.target.map(|target| target.to_wire()),
             append_cr: input.append_cr,
-            background: options.background,
         };
         let result = self
             .client
@@ -933,7 +919,6 @@ impl<'a> SessionOps<'a> {
             rows: options.rows,
             pixel_width: options.pixel_width,
             pixel_height: options.pixel_height,
-            background: options.background,
         };
         let result = self
             .client
@@ -961,7 +946,6 @@ impl<'a> SessionOps<'a> {
         let params = SessionSnapshotParams {
             session_id: session_id.as_ref().to_string(),
             format: Some(format),
-            background: options.background,
         };
         let result = self
             .client
@@ -996,7 +980,6 @@ impl<'a> SessionOps<'a> {
             text: text.as_ref().to_string(),
             timeout_ms: options.timeout_ms,
             interval_ms: options.interval_ms,
-            background: options.background,
         };
         let wait = self.client.read_call(move |inner| {
             let params = params.clone();
@@ -1139,7 +1122,6 @@ impl<'a> CommandOps<'a> {
             args: Some(options.args),
             target: options.target.map(|target| target.to_wire()),
             session_id: options.session_id.map(|id| id.into_string()),
-            background: options.background,
         };
         let result = self
             .client

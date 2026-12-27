@@ -70,6 +70,21 @@ impl ClientError {
         Self::new(code, message)
     }
 
+    /// Convert a Core `Response::Error` payload with structured details.
+    /// `details` is flattened into `extra` (never overriding `code`/`message`).
+    pub fn from_core_details(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        details: Option<Value>,
+    ) -> Self {
+        let extra = details.and_then(|d| d.as_object().cloned());
+        Self {
+            code: code.into(),
+            message: message.into(),
+            extra,
+        }
+    }
+
     /// Canonical `{code, message, ...extra}` JSON object.
     pub fn to_value(&self) -> Value {
         let mut object = Map::new();
@@ -121,8 +136,7 @@ pub fn response_name(resp: &dotterm_protocol::Response) -> &'static str {
         Response::SnapshotSlice(_) => "snapshotSlice",
         Response::History(_) => "history",
         Response::Metrics(_) => "metrics",
-        Response::McpStatus { .. } => "mcpStatus",
-        Response::McpResult(_) => "mcpResult",
+        Response::McpHttpStatus { .. } => "mcpHttpStatus",
         Response::DataPlane(_) => "dataPlane",
         Response::PluginHello { .. } => "pluginHello",
         Response::PluginList { .. } => "pluginList",
@@ -189,9 +203,9 @@ mod tests {
     fn response_name_covers_all_variants() {
         use dotterm_protocol::Response;
         assert_eq!(response_name(&Response::Ok), "ok");
-        assert_eq!(response_name(&Response::McpStatus { servers: vec![] }), "mcpStatus");
+        assert_eq!(response_name(&Response::McpHttpStatus { servers: vec![] }), "mcpHttpStatus");
         assert_eq!(
-            response_name(&Response::Error { code: "x".into(), message: "y".into() }),
+            response_name(&Response::Error { code: "x".into(), message: "y".into(), details: None }),
             "error"
         );
         let err = unexpected_response("profiles", &Response::Ok);

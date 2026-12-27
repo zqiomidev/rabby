@@ -1,1 +1,0 @@
-{"kind":"request","id":2,"body":{"method":"systemNegotiate","params":{"client_name":"dotterm-sdk","client_source":"sdk","client_version":"1.0.0","protocol_version":1,"capabilities":["sdk.source"]}}}

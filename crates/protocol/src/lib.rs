@@ -12,9 +12,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Maximum single frame payload size (bytes).
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
-/// Capability names advertised by `system.hello` (docs/10 §3, §5). Existing
-/// names are stable; new capabilities are only appended.
-pub const CAP_SDK_HANDSHAKE: &str = "sdk.handshake";
+/// Capability names advertised by `system.hello` (docs/10 §3, §5) for current
+/// version runtime feature checks.
 pub const CAP_SDK_SOURCE: &str = "sdk.source";
 pub const CAP_SESSION_BACKGROUND: &str = "session.background";
 pub const CAP_SESSION_FOCUS: &str = "session.focus";
@@ -55,12 +54,9 @@ pub const PLUGIN_OPERATIONS: &[&str] = &[
 /// Plugin build kinds (docs/10 §6): `external` plugins run as isolated
 /// processes managed by the Core Plugin Host; `wasm` plugins are single
 /// `.wasm` modules compiled into the Core process via the embedded Wasmtime
-/// runtime. The two former builtin features (logging, command-bar) are now
-/// native Core/GUI functionality, not plugins.
+/// runtime. Logging and the command bar are native Core/GUI functionality.
 pub const PLUGIN_KIND_WASM: &str = "wasm";
 pub const PLUGIN_KIND_EXTERNAL: &str = "external";
-/// Deprecated: only tolerated when reading legacy wire payloads/config entries.
-pub const PLUGIN_KIND_BUILTIN_DEPRECATED: &str = "builtin";
 
 /// Plugin target registries (`core` / `gui` / `cli`).
 pub const PLUGIN_TARGET_CORE: &str = "core";
@@ -118,28 +114,13 @@ pub fn is_known_plugin_event(name: &str) -> bool {
     PLUGIN_EVENTS.contains(&name.trim())
 }
 
-/// Plugin build kind (`external` or `wasm`). Older manifests/statuses
-/// without `kind` default to `external`. Legacy `"builtin"` strings on the
-/// wire are tolerated as `External` for forward compatibility, but Core never
-/// produces them and manifest parsing rejects `kind: builtin` explicitly.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+/// Plugin build kind (`external` or `wasm`). Any other value fails to deserialize.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PluginKind {
     #[default]
     External,
     Wasm,
-}
-
-impl<'de> Deserialize<'de> for PluginKind {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        Ok(match raw.trim() {
-            PLUGIN_KIND_WASM => Self::Wasm,
-            PLUGIN_KIND_EXTERNAL => Self::External,
-            // Legacy builtin statuses have no runtime representation anymore.
-            _ => Self::External,
-        })
-    }
 }
 
 impl PluginKind {
@@ -587,7 +568,7 @@ pub struct McpServerStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_profile: Option<String>,
     /// Active or configured bind address for Core's embedded Streamable HTTP
-    /// listener (`mcp.httpStatus`; docs/06 §4). Absent for legacy entries.
+    /// listener (`mcp.httpStatus`; docs/06 §4). Absent for non-HTTP entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bind: Option<String>,
     /// Whether Core auto-starts this listener from `mcp_server.http.auto_start`.
@@ -596,20 +577,6 @@ pub struct McpServerStatus {
     /// Active authenticated MCP clients (embedded HTTP listener only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<McpHttpConnection>,
-}
-
-/// Result of a successful `mcp.invoke` round trip. Tool-level errors are
-/// reported with `is_error == true` and the raw `CallToolResult` in
-/// `result_json`; protocol/permission failures use `Response::Error`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpCallResult {
-    pub server_id: String,
-    pub tool: String,
-    /// Core-generated request id for tracing/cancellation.
-    pub request_id: String,
-    pub is_error: bool,
-    /// MCP `CallToolResult` serialized as JSON.
-    pub result_json: String,
 }
 
 /// Plugin validation/runtime diagnostic surfaced by `plugin.list`/`plugin.status`
@@ -664,9 +631,8 @@ fn default_status_bar_slot() -> String {
 
 /// Declarative status-bar item (text/icon + optional action trigger).
 ///
-/// Target-aware additive fields (`slot`, `order`, `kind`, `toggle`) let GUI
-/// render builtin/plugin status segments beyond the legacy toolbar "more"
-/// entry. Older payloads without them default to `slot: "right"`, `order: 0`.
+/// Optional placement fields (`slot`, `order`, `kind`, `toggle`) default to
+/// `slot: "right"`, `order: 0` when omitted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginStatusBarItem {
     pub id: String,
@@ -750,7 +716,7 @@ pub struct PluginContributions {
     pub themes: Vec<String>,
     #[serde(default)]
     pub icons: Vec<String>,
-    /// Command-bar contribution (`contributes.command_bar` / `gui.command_bar`).
+    /// Command-bar contribution (`contributes.command_bar`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_bar: Option<PluginCommandBarContribution>,
     /// CLI command metadata (`contributes.cli_commands`).
@@ -794,7 +760,7 @@ pub struct PluginStatus {
     pub description: Option<String>,
     #[serde(default)]
     pub manifest_digest: String,
-    /// `external` (default for old payloads) or `builtin`.
+    /// Plugin build kind (`external` or `wasm`).
     #[serde(default)]
     pub kind: PluginKind,
     /// Target registries that host this plugin (`core`/`gui`/`cli`).
@@ -890,25 +856,14 @@ pub struct HookEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
 pub enum Request {
-    SystemHello { client_name: String, client_source: ClientSource },
-    /// Capability-gated extension of `system.hello` (capability
-    /// [`CAP_SDK_HANDSHAKE`]): the client reports its SDK/API version and the
-    /// protocol version it targets, and Core responds with the same
-    /// [`Response::Hello`] envelope (or `unsupported_protocol_version`).
-    ///
-    /// Legacy clients never send this request; new clients only send it after
-    /// `system.hello` advertised [`CAP_SDK_HANDSHAKE`], so older Cores never
-    /// receive a method they cannot deserialize.
-    SystemNegotiate {
+    /// Single strict handshake: the client reports its name, source and target
+    /// protocol version; Core validates `protocol_version` (returning
+    /// `unsupported_protocol_version` on mismatch) and advertises runtime
+    /// capabilities.
+    SystemHello {
         client_name: String,
         client_source: ClientSource,
-        client_version: String,
-        /// Wire protocol version the client targets (see [`PROTOCOL_VERSION`]).
         protocol_version: u32,
-        /// Optional capability names the client supports; ignored by Core
-        /// except for diagnostics/forward compatibility.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        capabilities: Vec<String>,
     },
     SystemStatus,
 
@@ -990,8 +945,7 @@ pub enum Request {
         max_rows: u16,
     },
     /// Declare which sessions are visible/active for delta push filtering.
-    /// Clients that never call this keep the legacy behavior of receiving
-    /// deltas for every session.
+    /// Core only pushes deltas for sessions declared here.
     SessionSetVisible { session_ids: Vec<String> },
     /// Aggregate transport/performance counters (never session contents).
     SystemMetrics,
@@ -1010,13 +964,11 @@ pub enum Request {
         source: ClientSource,
     },
 
-    McpInvoke { server_id: String, tool: String, args_json: String },
-    McpStatus,
     /// Read-only status of Core's embedded Streamable HTTP MCP listener
-    /// (docs/06 §4.4). Returns `Response::McpStatus` with one entry.
+    /// (docs/06 §4.4). Returns `Response::McpHttpStatus` with one entry.
     McpHttpStatus,
     /// Operate Core's embedded Streamable HTTP MCP listener: `action` is
-    /// `start`, `stop` or `restart`. Returns the updated `Response::McpStatus`.
+    /// `start`, `stop` or `restart`. Returns the updated `Response::McpHttpStatus`.
     McpHttpControl {
         action: String,
     },
@@ -1076,7 +1028,14 @@ pub enum Request {
 #[serde(tag = "result", content = "data", rename_all = "camelCase")]
 pub enum Response {
     Ok,
-    Error { code: String, message: String },
+    Error {
+        code: String,
+        message: String,
+        /// Optional structured error details (e.g. SSH host-key confirmation
+        /// fields). Never contains secrets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<serde_json::Value>,
+    },
     Hello { protocol_version: u32, capabilities: Vec<String> },
     Status { version: String, uptime_seconds: u64, session_count: usize },
     Profiles(Vec<ProfileSummary>),
@@ -1114,11 +1073,8 @@ pub enum Response {
     /// Result of `Request::SessionHistory`.
     History(TerminalHistory),
     Metrics(CoreMetrics),
-    /// Per-server MCP status (docs/06 §9); replaces the former
-    /// `unsupported_capability` error for `Request::McpStatus`.
-    McpStatus { servers: Vec<McpServerStatus> },
-    /// Result of `Request::McpInvoke`.
-    McpResult(McpCallResult),
+    /// Result of `Request::McpHttpStatus` / `Request::McpHttpControl` (docs/06 §9).
+    McpHttpStatus { servers: Vec<McpServerStatus> },
     /// Result of `Request::DataPlaneAttach`.
     DataPlane(DataPlaneInfo),
     /// Result of `Request::PluginHello`: granted effective permissions.
@@ -1208,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    fn new_perf_p0_messages_roundtrip_and_legacy_defaults_hold() {
+    fn new_perf_p0_messages_roundtrip() {
         let slice = Response::SnapshotSlice(TerminalSnapshotSlice {
             session_id: "s1".into(),
             seq: 9,
@@ -1301,7 +1257,7 @@ mod tests {
     }
 
     #[test]
-    fn data_plane_messages_roundtrip_and_legacy_session_open_defaults_to_focused() {
+    fn data_plane_messages_roundtrip_and_session_open_background() {
         let info = DataPlaneInfo {
             session_id: "s1".into(),
             segment_name: "Local\\dotterm-shm-1-2-3".into(),
@@ -1330,17 +1286,6 @@ mod tests {
         let back: Event = serde_json::from_str(&json).unwrap();
         assert!(matches!(back, Event::TerminalDeltaShm { session_id, seq } if session_id == "s1" && seq == 9));
 
-        // Legacy SessionOpen without background still parses (default false) and
-        // serialization omits the field for unchanged wire compatibility.
-        let legacy: Request = serde_json::from_str(
-            r#"{"method":"sessionOpen","params":{"profile_id":"p"}}"#,
-        )
-        .unwrap();
-        assert!(matches!(legacy, Request::SessionOpen { ref profile_id, background: false } if profile_id == "p"));
-        assert_eq!(
-            serde_json::to_value(&legacy).unwrap(),
-            serde_json::json!({"method":"sessionOpen","params":{"profile_id":"p"}})
-        );
         let bg: Request = serde_json::from_str(
             r#"{"method":"sessionOpen","params":{"profile_id":"p","background":true}}"#,
         )
@@ -1377,8 +1322,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_terminal_payloads_without_styles_still_parse() {
-        let legacy_delta = r#"{
+    fn terminal_payloads_without_styles_use_defaults() {
+        let plain_delta = r#"{
             "event": "terminalDelta",
             "data": {
                 "session_id": "s1",
@@ -1389,13 +1334,13 @@ mod tests {
                 "cursor_column": 0
             }
         }"#;
-        let parsed: Event = serde_json::from_str(legacy_delta).unwrap();
+        let parsed: Event = serde_json::from_str(plain_delta).unwrap();
         match parsed {
             Event::TerminalDelta(d) => assert!(d.styles.is_empty()),
             other => panic!("unexpected: {other:?}"),
         }
 
-        let legacy_snapshot = r#"{
+        let plain_snapshot = r#"{
             "session_id": "s1",
             "seq": 4,
             "revision": 1,
@@ -1405,7 +1350,7 @@ mod tests {
             "cursor_row": 0,
             "cursor_column": 0
         }"#;
-        let snapshot: TerminalSnapshot = serde_json::from_str(legacy_snapshot).unwrap();
+        let snapshot: TerminalSnapshot = serde_json::from_str(plain_snapshot).unwrap();
         assert!(snapshot.styles.is_empty());
     }
 
@@ -1443,7 +1388,7 @@ mod tests {
 
     #[test]
     fn mcp_status_and_result_responses_roundtrip() {
-        let status = Response::McpStatus {
+        let status = Response::McpHttpStatus {
             servers: vec![
                 McpServerStatus {
                     id: "filesystem".into(),
@@ -1480,7 +1425,7 @@ mod tests {
         let text = serde_json::to_string(&status).unwrap();
         let back: Response = serde_json::from_str(&text).unwrap();
         match back {
-            Response::McpStatus { servers } => {
+            Response::McpHttpStatus { servers } => {
                 assert_eq!(servers.len(), 2);
                 assert_eq!(servers[0].state, McpState::Connected);
                 assert!(servers[0].connected);
@@ -1534,8 +1479,8 @@ mod tests {
         assert!(parsed.error.is_none());
         assert!(parsed.source_profile.is_none());
 
-        let minimal_legacy = r#"{"result":"profiles","data":[]}"#;
-        let _: Response = serde_json::from_str(minimal_legacy).unwrap();
+        let empty_profiles = r#"{"result":"profiles","data":[]}"#;
+        let _: Response = serde_json::from_str(empty_profiles).unwrap();
     }
 
     #[test]
@@ -1631,9 +1576,9 @@ mod tests {
         let back: Response = serde_json::from_str(&json).unwrap();
         assert!(matches!(back, Response::SessionLogging { recording: true, .. }));
 
-        // Legacy SessionInfo without `recording` still parses.
-        let legacy = r#"{"id":"s1","profile_id":"p","state":"Connected","connection_type":"local","profile_revision":1}"#;
-        let parsed: SessionInfo = serde_json::from_str(legacy).unwrap();
+        // Optional `recording` field defaults to false.
+        let minimal = r#"{"id":"s1","profile_id":"p","state":"Connected","connection_type":"local","profile_revision":1}"#;
+        let parsed: SessionInfo = serde_json::from_str(minimal).unwrap();
         assert!(!parsed.recording);
     }
 
@@ -1691,7 +1636,7 @@ mod tests {
             assert_eq!(back, source);
         }
 
-        // Source travels through input/command.run envelopes and survives legacy
+        // Source travels through input/command.run envelopes and survives
         // parsing when unknown extra fields are present.
         let input = Request::SessionInput {
             session_id: "s1".into(),
@@ -1718,95 +1663,46 @@ mod tests {
     }
 
     #[test]
-    fn system_negotiate_is_capability_gated_and_legacy_hello_is_unchanged() {
-        // The legacy hello wire shape stays byte-compatible (GUI/old clients).
-        let legacy = serde_json::json!({
-            "method": "systemHello",
-            "params": {"client_name": "gui", "client_source": "gui"}
-        });
-        let req: Request = serde_json::from_value(legacy.clone()).unwrap();
-        assert!(matches!(req, Request::SystemHello { client_source: ClientSource::Gui, .. }));
-        assert_eq!(serde_json::to_value(&req).unwrap(), legacy);
-
-        // Unknown fields sent by future clients are ignored (forward-compatible).
-        let future = serde_json::json!({
-            "method": "systemHello",
-            "params": {
-                "client_name": "sdk",
-                "client_source": "sdk",
-                "client_version": "9.9.9",
-                "future_field": {"capabilities": ["x"]}
-            }
-        });
-        let req: Request = serde_json::from_value(future).unwrap();
-        assert!(matches!(req, Request::SystemHello { client_source: ClientSource::Sdk, .. }));
-
-        let negotiate = Request::SystemNegotiate {
-            client_name: "dotterm-sdk".into(),
-            client_source: ClientSource::Sdk,
-            client_version: "1.0.0".into(),
+    fn system_hello_is_the_single_strict_handshake() {
+        let hello = Request::SystemHello {
+            client_name: "gui".into(),
+            client_source: ClientSource::Gui,
             protocol_version: PROTOCOL_VERSION,
-            capabilities: vec![CAP_SDK_SOURCE.into()],
         };
-        let json = serde_json::to_string(&negotiate).unwrap();
-        assert!(json.contains(r#""method":"systemNegotiate""#), "{json}");
+        let json = serde_json::to_string(&hello).unwrap();
+        assert!(json.contains(r#""method":"systemHello""#), "{json}");
         let back: Request = serde_json::from_str(&json).unwrap();
-        match back {
-            Request::SystemNegotiate { client_source, protocol_version, capabilities, .. } => {
-                assert_eq!(client_source, ClientSource::Sdk);
-                assert_eq!(protocol_version, PROTOCOL_VERSION);
-                assert_eq!(capabilities, vec![CAP_SDK_SOURCE.to_string()]);
+        assert!(matches!(
+            back,
+            Request::SystemHello {
+                client_source: ClientSource::Gui,
+                protocol_version: PROTOCOL_VERSION,
+                ..
             }
-            other => panic!("unexpected: {other:?}"),
-        }
-        // Optional capabilities default to empty for older/minimal senders.
-        let minimal: Request = serde_json::from_str(
-            r#"{"method":"systemNegotiate","params":{"client_name":"x","client_source":"sdk","client_version":"1.0.0","protocol_version":1}}"#,
+        ));
+        // protocol_version is mandatory; removed negotiate method is rejected.
+        assert!(serde_json::from_str::<Request>(
+            r#"{"method":"systemHello","params":{"client_name":"gui","client_source":"gui"}}"#
         )
-        .unwrap();
-        assert!(matches!(minimal, Request::SystemNegotiate { ref capabilities, .. } if capabilities.is_empty()));
-        assert_eq!(
-            serde_json::to_value(&minimal).unwrap()["params"].get("capabilities"),
-            None
-        );
+        .is_err());
+        assert!(serde_json::from_str::<Request>(
+            r#"{"method":"systemNegotiate","params":{"client_name":"sdk","client_source":"sdk","protocol_version":1}}"#
+        )
+        .is_err());
     }
 
     #[test]
-    fn unknown_fields_extra_event_fields_and_unknown_error_codes_are_tolerated() {
-        // Unknown fields on responses/events are ignored by serde.
-        let status: Response = serde_json::from_str(
-            r#"{"result":"status","data":{"version":"0.1.0","uptime_seconds":3,"session_count":2,"future_field":true}}"#,
+    fn unknown_methods_and_events_are_rejected() {
+        assert!(serde_json::from_str::<Request>(
+            r#"{"method":"mcpInvoke","params":{"server_id":"s","tool":"t","args_json":"{}"}}"#
         )
-        .unwrap();
-        assert!(matches!(status, Response::Status { session_count: 2, .. }));
-
-        let hello: Response = serde_json::from_str(
-            r#"{"result":"hello","data":{"protocol_version":1,"capabilities":["sdk.source"],"future":{"x":1}}}"#,
+        .is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"method":"mcpStatus"}"#).is_err());
+        assert!(serde_json::from_str::<Event>(
+            r#"{"event":"futureEvent","data":{"x":1}}"#
         )
-        .unwrap();
-        assert!(matches!(hello, Response::Hello { protocol_version: 1, .. }));
-
-        let event: Event = serde_json::from_str(
-            r#"{"event":"sessionStateChanged","data":{"session_id":"s1","state":"Connected","future_field":1}}"#,
-        )
-        .unwrap();
-        assert!(matches!(
-            event,
-            Event::SessionStateChanged { ref session_id, state: SessionState::Connected } if session_id == "s1"
-        ));
-
-        // Unknown error codes are preserved verbatim as strings for SDK mapping.
-        let err: Response = serde_json::from_str(
-            r#"{"result":"error","data":{"code":"future_error_code","message":"not known yet","extra":1}}"#,
-        )
-        .unwrap();
-        match err {
-            Response::Error { code, message } => {
-                assert_eq!(code, "future_error_code");
-                assert_eq!(message, "not known yet");
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        .is_err());
+        assert!(serde_json::from_str::<PluginKind>("\"builtin\"").is_err());
     }
 
     #[test]
@@ -1946,7 +1842,7 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
-        // Older/partial status payloads default new fields.
+        // Optional status fields use defaults.
         let minimal = r#"{"id":"p","name":"P","version":"1.0.0"}"#;
         let parsed: PluginStatus = serde_json::from_str(minimal).unwrap();
         assert!(!parsed.enabled);
@@ -1959,7 +1855,7 @@ mod tests {
         assert_eq!(parsed.kind, PluginKind::External);
         assert!(parsed.targets.is_empty());
 
-        // New additive contribution fields round-trip; legacy status_bar items
+        // Contribution fields round-trip; status_bar items
         // default slot/order/kind/toggle.
         let extended: Response = serde_json::from_str(
             r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"wasm","targets":["core"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"quick_commands.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
@@ -1982,13 +1878,13 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
-        let legacy_bar: PluginStatusBarItem = serde_json::from_str(
+        let minimal_bar: PluginStatusBarItem = serde_json::from_str(
             r#"{"id":"legacy","text":"Hi","icon":"terminal","action":"greet"}"#,
         )
         .unwrap();
-        assert_eq!(legacy_bar.slot, "right");
-        assert_eq!(legacy_bar.order, 0);
-        assert!(legacy_bar.kind.is_none() && legacy_bar.toggle.is_none());
+        assert_eq!(minimal_bar.slot, "right");
+        assert_eq!(minimal_bar.order, 0);
+        assert!(minimal_bar.kind.is_none() && minimal_bar.toggle.is_none());
 
         let action = Response::PluginAction(PluginActionResult {
             plugin_id: "com.example.notifier".into(),
@@ -2003,11 +1899,11 @@ mod tests {
         assert!(json.contains(r#""result":"pluginAction""#), "{json}");
         assert!(json.contains(r#""data":{"recording":true}"#), "{json}");
         let _: Response = serde_json::from_str(&json).unwrap();
-        let legacy_action: PluginActionResult = serde_json::from_str(
+        let minimal_action: PluginActionResult = serde_json::from_str(
             r#"{"plugin_id":"p","action_id":"a","request_id":"r","ok":true,"elapsed_ms":1}"#,
         )
         .unwrap();
-        assert!(legacy_action.data.is_none());
+        assert!(minimal_action.data.is_none());
 
         let read = Response::SessionRead(SessionReadResult {
             session_id: "s1".into(),

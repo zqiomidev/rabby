@@ -34,7 +34,7 @@ pub use error::{
     response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
     IPC_TIMEOUT, MCP_TOOL_NOT_ALLOWED,
 };
-pub use events::{AsyncEventConnection, AsyncEventItem};
+pub use events::AsyncEventConnection;
 pub use input::{encode_base64, encode_session_input};
 pub use launch::{
     ensure_core_running, ensure_core_running_with, locate_core_binary, probe_core,

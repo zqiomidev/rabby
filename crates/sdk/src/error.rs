@@ -1,14 +1,16 @@
-//! Stable SDK error model (`SdkError { code, message, details?, retryable? }`).
+//! Strict SDK error model (`SdkError { code, message, details?, retryable? }`).
 //!
-//! Codes match CLI/MCP semantics (docs/06 §5.4.5); unknown future codes are
-//! preserved as [`ErrorCode::Other`] instead of panicking (docs/10 §3.2).
+//! Codes match CLI/MCP semantics (docs/06 §5.4.5). Only the known error codes
+//! of this protocol version are accepted; unknown codes are rejected as a
+//! structured `InternalError` with the original wire code preserved in
+//! `details.wire_code`.
 
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-/// Stable operation/transport error codes.
+/// Known error codes of the current protocol version.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
@@ -20,20 +22,32 @@ pub enum ErrorCode {
     Cancelled,
     SessionNotConnected,
     CoreUnavailable,
+    CoreNotFound,
+    CoreStartFailed,
+    CoreStartTimeout,
     IpcTimeout,
     IpcError,
+    IpcStreamError,
     UnexpectedResponse,
     UnsupportedCapability,
     UnsupportedProtocolVersion,
     UnsupportedConnection,
     PermissionDenied,
     UnknownCommand,
+    MissingParameter,
+    UnknownParameter,
     DataPlaneUnavailable,
     DataPlaneError,
     SessionLogError,
     BuiltinReadOnly,
     ExtendsError,
     InternalError,
+    IoError,
+    RuntimeError,
+    SerializationError,
+    HttpBindFailed,
+    McpConfigInvalid,
+    McpHttpConfigInvalid,
     PluginNotFound,
     PluginInvalid,
     PluginDisabled,
@@ -51,14 +65,27 @@ pub enum ErrorCode {
     PluginWasmTrap,
     /// WASM resource limit exceeded (memory / stack).
     PluginWasmLimit,
-    /// Any code this SDK build does not know yet (original string preserved).
-    Other(String),
+    SshConfigError,
+    SshKnownHostsError,
+    SshConnectFailed,
+    SshHostKeyMismatch,
+    SshHostKeyRevoked,
+    SshHostKeyUnknown,
+    SshHostKeyConfirmationRequired,
+    SshHostKeyCertificateRejected,
+    SshHostKeyUnsupported,
+    SshJumpFailed,
+    SshForwardFailed,
+    SshSecretError,
+    SshAuthFailed,
+    SshSessionFailed,
+    SshIoError,
 }
 
 impl ErrorCode {
-    /// Parse a wire error code; unknown values become [`ErrorCode::Other`].
-    pub fn parse(code: &str) -> Self {
-        match code {
+    /// Parse a wire error code; returns `None` for unknown codes.
+    pub fn parse(code: &str) -> Option<Self> {
+        Some(match code {
             "invalid_argument" => Self::InvalidArgument,
             "invalid_base64" => Self::InvalidBase64,
             "not_found" => Self::NotFound,
@@ -67,20 +94,32 @@ impl ErrorCode {
             "cancelled" => Self::Cancelled,
             "session_not_connected" => Self::SessionNotConnected,
             "core_unavailable" => Self::CoreUnavailable,
+            "core_not_found" => Self::CoreNotFound,
+            "core_start_failed" => Self::CoreStartFailed,
+            "core_start_timeout" => Self::CoreStartTimeout,
             "ipc_timeout" => Self::IpcTimeout,
             "ipc_error" => Self::IpcError,
+            "ipc_stream_error" => Self::IpcStreamError,
             "unexpected_response" => Self::UnexpectedResponse,
             "unsupported_capability" => Self::UnsupportedCapability,
             "unsupported_protocol_version" => Self::UnsupportedProtocolVersion,
             "unsupported_connection" => Self::UnsupportedConnection,
             "permission_denied" => Self::PermissionDenied,
             "unknown_command" => Self::UnknownCommand,
+            "missing_parameter" => Self::MissingParameter,
+            "unknown_parameter" => Self::UnknownParameter,
             "data_plane_unavailable" => Self::DataPlaneUnavailable,
             "data_plane_error" => Self::DataPlaneError,
             "session_log_error" => Self::SessionLogError,
             "builtin_read_only" => Self::BuiltinReadOnly,
             "extends_error" => Self::ExtendsError,
             "internal_error" => Self::InternalError,
+            "io_error" => Self::IoError,
+            "runtime_error" => Self::RuntimeError,
+            "serialization_error" => Self::SerializationError,
+            "http_bind_failed" => Self::HttpBindFailed,
+            "mcp_config_invalid" => Self::McpConfigInvalid,
+            "mcp_http_config_invalid" => Self::McpHttpConfigInvalid,
             "plugin_not_found" => Self::PluginNotFound,
             "plugin_invalid" => Self::PluginInvalid,
             "plugin_disabled" => Self::PluginDisabled,
@@ -95,12 +134,27 @@ impl ErrorCode {
             "plugin_wasm_load_failed" => Self::PluginWasmLoadFailed,
             "plugin_wasm_trap" => Self::PluginWasmTrap,
             "plugin_wasm_limit" => Self::PluginWasmLimit,
-            other => Self::Other(other.to_string()),
-        }
+            "ssh_config_error" => Self::SshConfigError,
+            "ssh_known_hosts_error" => Self::SshKnownHostsError,
+            "ssh_connect_failed" => Self::SshConnectFailed,
+            "ssh_host_key_mismatch" => Self::SshHostKeyMismatch,
+            "ssh_host_key_revoked" => Self::SshHostKeyRevoked,
+            "ssh_host_key_unknown" => Self::SshHostKeyUnknown,
+            "ssh_host_key_confirmation_required" => Self::SshHostKeyConfirmationRequired,
+            "ssh_host_key_certificate_rejected" => Self::SshHostKeyCertificateRejected,
+            "ssh_host_key_unsupported" => Self::SshHostKeyUnsupported,
+            "ssh_jump_failed" => Self::SshJumpFailed,
+            "ssh_forward_failed" => Self::SshForwardFailed,
+            "ssh_secret_error" => Self::SshSecretError,
+            "ssh_auth_failed" => Self::SshAuthFailed,
+            "ssh_session_failed" => Self::SshSessionFailed,
+            "ssh_io_error" => Self::SshIoError,
+            _ => return None,
+        })
     }
 
-    /// Stable string form (unknown codes keep their original wording).
-    pub fn as_str(&self) -> &str {
+    /// Stable string form.
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::InvalidArgument => "invalid_argument",
             Self::InvalidBase64 => "invalid_base64",
@@ -110,20 +164,32 @@ impl ErrorCode {
             Self::Cancelled => "cancelled",
             Self::SessionNotConnected => "session_not_connected",
             Self::CoreUnavailable => "core_unavailable",
+            Self::CoreNotFound => "core_not_found",
+            Self::CoreStartFailed => "core_start_failed",
+            Self::CoreStartTimeout => "core_start_timeout",
             Self::IpcTimeout => "ipc_timeout",
             Self::IpcError => "ipc_error",
+            Self::IpcStreamError => "ipc_stream_error",
             Self::UnexpectedResponse => "unexpected_response",
             Self::UnsupportedCapability => "unsupported_capability",
             Self::UnsupportedProtocolVersion => "unsupported_protocol_version",
             Self::UnsupportedConnection => "unsupported_connection",
             Self::PermissionDenied => "permission_denied",
             Self::UnknownCommand => "unknown_command",
+            Self::MissingParameter => "missing_parameter",
+            Self::UnknownParameter => "unknown_parameter",
             Self::DataPlaneUnavailable => "data_plane_unavailable",
             Self::DataPlaneError => "data_plane_error",
             Self::SessionLogError => "session_log_error",
             Self::BuiltinReadOnly => "builtin_read_only",
             Self::ExtendsError => "extends_error",
             Self::InternalError => "internal_error",
+            Self::IoError => "io_error",
+            Self::RuntimeError => "runtime_error",
+            Self::SerializationError => "serialization_error",
+            Self::HttpBindFailed => "http_bind_failed",
+            Self::McpConfigInvalid => "mcp_config_invalid",
+            Self::McpHttpConfigInvalid => "mcp_http_config_invalid",
             Self::PluginNotFound => "plugin_not_found",
             Self::PluginInvalid => "plugin_invalid",
             Self::PluginDisabled => "plugin_disabled",
@@ -138,7 +204,21 @@ impl ErrorCode {
             Self::PluginWasmLoadFailed => "plugin_wasm_load_failed",
             Self::PluginWasmTrap => "plugin_wasm_trap",
             Self::PluginWasmLimit => "plugin_wasm_limit",
-            Self::Other(code) => code,
+            Self::SshConfigError => "ssh_config_error",
+            Self::SshKnownHostsError => "ssh_known_hosts_error",
+            Self::SshConnectFailed => "ssh_connect_failed",
+            Self::SshHostKeyMismatch => "ssh_host_key_mismatch",
+            Self::SshHostKeyRevoked => "ssh_host_key_revoked",
+            Self::SshHostKeyUnknown => "ssh_host_key_unknown",
+            Self::SshHostKeyConfirmationRequired => "ssh_host_key_confirmation_required",
+            Self::SshHostKeyCertificateRejected => "ssh_host_key_certificate_rejected",
+            Self::SshHostKeyUnsupported => "ssh_host_key_unsupported",
+            Self::SshJumpFailed => "ssh_jump_failed",
+            Self::SshForwardFailed => "ssh_forward_failed",
+            Self::SshSecretError => "ssh_secret_error",
+            Self::SshAuthFailed => "ssh_auth_failed",
+            Self::SshSessionFailed => "ssh_session_failed",
+            Self::SshIoError => "ssh_io_error",
         }
     }
 
@@ -164,7 +244,7 @@ impl Serialize for ErrorCode {
 impl<'de> Deserialize<'de> for ErrorCode {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
-        Ok(Self::parse(&raw))
+        Self::parse(&raw).ok_or_else(|| serde::de::Error::custom(format!("unknown error code '{raw}'")))
     }
 }
 
@@ -216,7 +296,7 @@ impl SdkError {
         Self {
             code: ErrorCode::UnsupportedCapability,
             message: format!(
-                "Core does not advertise required capability '{capability}' (upgrade Core or avoid this option)"
+                "Core does not advertise required capability '{capability}'"
             ),
             details: Some(serde_json::json!({"capability": capability})),
             retryable: false,
@@ -238,17 +318,26 @@ impl std::error::Error for SdkError {}
 
 impl From<dotterm_core_client::ClientError> for SdkError {
     fn from(error: dotterm_core_client::ClientError) -> Self {
-        let code = ErrorCode::parse(&error.code);
-        let retryable = code.is_transient();
-        let details = error
-            .extra
-            .map(Value::Object)
-            .filter(|value| value.as_object().map(|m| !m.is_empty()).unwrap_or(false));
-        Self {
-            code,
-            message: error.message,
-            details,
-            retryable,
+        match ErrorCode::parse(&error.code) {
+            Some(code) => {
+                let retryable = code.is_transient();
+                let details = error
+                    .extra
+                    .map(Value::Object)
+                    .filter(|value| value.as_object().map(|m| !m.is_empty()).unwrap_or(false));
+                Self {
+                    code,
+                    message: error.message,
+                    details,
+                    retryable,
+                }
+            }
+            None => Self {
+                code: ErrorCode::InternalError,
+                message: format!("unknown error code '{}': {}", error.code, error.message),
+                details: Some(serde_json::json!({"wire_code": error.code})),
+                retryable: false,
+            },
         }
     }
 }
@@ -259,17 +348,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn known_and_unknown_codes_map_without_panicking() {
-        assert_eq!(ErrorCode::parse("invalid_argument"), ErrorCode::InvalidArgument);
-        assert_eq!(ErrorCode::parse("core_unavailable"), ErrorCode::CoreUnavailable);
-        assert_eq!(
-            ErrorCode::parse("future_code"),
-            ErrorCode::Other("future_code".into())
-        );
-        assert_eq!(ErrorCode::parse("future_code").as_str(), "future_code");
+    fn known_codes_map_strictly_and_unknown_codes_are_rejected() {
+        assert_eq!(ErrorCode::parse("invalid_argument"), Some(ErrorCode::InvalidArgument));
+        assert_eq!(ErrorCode::parse("core_unavailable"), Some(ErrorCode::CoreUnavailable));
+        assert_eq!(ErrorCode::parse("future_code"), None);
         assert_eq!(serde_json::to_value(ErrorCode::NotFound).unwrap(), json!("not_found"));
-        let parsed: ErrorCode = serde_json::from_value(json!("future_code")).unwrap();
-        assert_eq!(parsed, ErrorCode::Other("future_code".into()));
+        assert!(serde_json::from_value::<ErrorCode>(json!("future_code")).is_err());
     }
 
     #[test]
@@ -293,16 +377,16 @@ mod tests {
 
         let unknown: SdkError =
             dotterm_core_client::ClientError::new("future_code", "later").into();
-        assert_eq!(unknown.code, ErrorCode::Other("future_code".into()));
-        assert_eq!(unknown.code_str(), "future_code");
+        assert_eq!(unknown.code, ErrorCode::InternalError);
+        assert_eq!(unknown.details.as_ref().unwrap()["wire_code"], "future_code");
         assert!(!unknown.retryable);
 
         let value = sdk_value(&unknown);
-        assert_eq!(value["code"], "future_code");
+        assert_eq!(value["code"], "internal_error");
     }
 
     #[test]
-    fn extended_codes_map_stably_and_unknown_ones_are_preserved() {
+    fn extended_codes_map_stably() {
         for (wire, expected) in [
             ("permission_denied", ErrorCode::PermissionDenied),
             ("plugin_not_found", ErrorCode::PluginNotFound),
@@ -327,18 +411,13 @@ mod tests {
             ("extends_error", ErrorCode::ExtendsError),
             ("internal_error", ErrorCode::InternalError),
             ("unsupported_connection", ErrorCode::UnsupportedConnection),
+            ("ssh_host_key_mismatch", ErrorCode::SshHostKeyMismatch),
+            ("ssh_host_key_confirmation_required", ErrorCode::SshHostKeyConfirmationRequired),
         ] {
-            assert_eq!(ErrorCode::parse(wire), expected, "{wire}");
+            assert_eq!(ErrorCode::parse(wire), Some(expected.clone()), "{wire}");
             assert_eq!(expected.as_str(), wire);
             assert_eq!(serde_json::to_value(&expected).unwrap(), json!(wire));
         }
-        // Adapter-specific codes stay verbatim through Other and are not
-        // marked retryable.
-        let err: SdkError =
-            dotterm_core_client::ClientError::new("ssh_host_key_mismatch", "mismatch").into();
-        assert_eq!(err.code, ErrorCode::Other("ssh_host_key_mismatch".into()));
-        assert_eq!(err.code_str(), "ssh_host_key_mismatch");
-        assert!(!err.retryable);
     }
 
     fn sdk_value(error: &SdkError) -> Value {

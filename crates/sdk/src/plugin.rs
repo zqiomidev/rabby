@@ -928,7 +928,6 @@ impl PluginClient {
             base64,
             target: options.target.map(|target| target.to_wire()),
             append_cr,
-            background: options.background,
         };
         let result = self
             .conn
@@ -959,16 +958,10 @@ impl PluginClient {
         self.conn.hooks_unsubscribe().await.map_err(SdkError::from)
     }
 
-    /// Read the next event pushed on this connection (unknown events become
-    /// [`Event::Unknown`]). Sequential: do not race this with another request
-    /// on the same client.
+    /// Read the next event pushed on this connection. Sequential: do not race
+    /// this with another request on the same client.
     pub async fn next_event(&mut self) -> Result<Event, SdkError> {
-        match self.conn.next_event().await.map_err(SdkError::from)? {
-            dotterm_core_client::AsyncEventItem::Event(event) => Ok(event.into()),
-            dotterm_core_client::AsyncEventItem::Unknown { name, raw } => {
-                Ok(Event::Unknown { name, raw })
-            }
-        }
+        Ok(self.conn.next_event().await.map_err(SdkError::from)?.into())
     }
 
     /// Wait for the next [`HookEvent`] envelope, skipping non-hook protocol

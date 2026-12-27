@@ -1,1 +1,0 @@
-{"kind":"request","id":3,"body":{"method":"systemHello","params":{"client_name":"future-client","client_source":"plugin","future_field":[1,2,3]}}}
