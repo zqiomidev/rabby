@@ -37,7 +37,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module settings,connections
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module quick-connect
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module plugins
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module connections-real
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module all
+```
+
+gpui-kit 无头集成测试（真实 GuiApp 组件 + 隔离真实 Core，不开 GPU 窗口）：
+
+```bash
+bash scripts/e2e/run-gui-headless-connections.sh
 ```
 
 列出模块与状态（不启动 GUI/Core，退出码 0）：
