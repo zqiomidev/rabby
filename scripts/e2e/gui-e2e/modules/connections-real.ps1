@@ -251,6 +251,7 @@ function Ensure-E2EWslServices {
     $scriptText = @'
 set -e
 mkdir -p /run/sshd /tmp/dotterm-e2e-svc
+echo 'pttest:pttest-e2e-pass-7731' | chpasswd
 if ! ss -ltn | grep -q ':2222 '; then
   cat > /tmp/dotterm-e2e-svc/sshd_config <<'CFG'
 Port 2222
