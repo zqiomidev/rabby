@@ -1070,12 +1070,44 @@ function Get-E2EUiaRect {
   }
 }
 
+function Wheel-ScrollContent {
+  param([int]$Notches = 3)
+  $e = $script:E2E
+  Ensure-Foreground
+  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [DottermGuiE2E]::SetCursorPos($e.Left + [int]($e.Width / 2), $e.Top + [int]($e.Height / 2)) | Out-Null
+  Start-Sleep -Milliseconds 90
+  $count = [Math]::Abs($Notches)
+  $delta = if ($Notches -gt 0) { -240 } else { 240 }
+  $u = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$delta), 0)
+  for ($i = 0; $i -lt $count; $i++) {
+    [DottermGuiE2E]::mouse_event(0x0800, 0, 0, $u, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 70
+  }
+  Start-Sleep -Milliseconds 160
+}
+
 function Get-E2EUiaPoint {
   param([string]$Id, [int]$TimeoutMs = 5000)
   $el = Wait-E2EUiaId -Id $Id -TimeoutMs $TimeoutMs
   if ($null -eq $el) { Fail "UIA element not found: $Id" }
+  $e = $script:E2E
+  for ($attempt = 0; $attempt -le 10; $attempt++) {
+    $el = Find-E2EUiaId -Id $Id -TimeoutMs 200
+    if ($null -eq $el) { Fail "UIA element not found: $Id" }
+    $r = Get-E2EUiaRect $el
+    if ($null -eq $r) { Fail "UIA element has invalid bounds: $Id" }
+    $cy = $r.Y + $r.H / 2
+    if ($cy -ge 42 -and $cy -le ($e.Height - 34)) {
+      return @{ X = [int]($r.X + $r.W / 2); Y = [int]$cy }
+    }
+    if ($attempt -eq 10) { break }
+    # Scroll the centered page content toward the offscreen element.
+    if ($cy -gt ($e.Height - 34)) { Wheel-ScrollContent 2 } else { Wheel-ScrollContent -2 }
+  }
+  $el = Find-E2EUiaId -Id $Id -TimeoutMs 300
   $r = Get-E2EUiaRect $el
-  if ($null -eq $r) { Fail "UIA element has invalid bounds: $Id" }
+  if ($null -eq $r) { Fail "UIA element offscreen or invalid bounds: $Id" }
   return @{ X = [int]($r.X + $r.W / 2); Y = [int]($r.Y + $r.H / 2) }
 }
 
@@ -1195,6 +1227,22 @@ function Select-E2EUiaDropdownByName {
   Start-Sleep -Milliseconds 180
 }
 
+# Keyboard-select a dropdown option by moving the highlighted row down N
+# times from the currently selected row (first row = current value). This works
+# for long scrollable option lists whose target rows are offscreen for UIA clicks.
+function Select-E2EUiaDropdownByDown {
+  param([string]$TriggerId, [int]$DownCount, [int]$TimeoutMs = 5000)
+  Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
+  $row = Wait-E2EUiaId -Id "settings-dropdown-0" -TimeoutMs $TimeoutMs
+  if ($null -eq $row) { Fail "dropdown did not open for $TriggerId" }
+  for ($i = 0; $i -lt $DownCount; $i++) {
+    KeyExt $VK.Down
+    Start-Sleep -Milliseconds 70
+  }
+  Key $VK.Enter
+  Start-Sleep -Milliseconds 220
+}
+
 # ---------------------------------------------------------------------------
 # Misc helpers
 # ---------------------------------------------------------------------------
@@ -1228,7 +1276,12 @@ function Open-Settings {
     }
     Click-Rel $pt.X $pt.Y
     Start-Sleep -Milliseconds 700
-    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 300)) { return }
+    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 300)) {
+      if ($null -eq $script:E2ESettingsActivePage -or $script:E2ESettingsActivePage -eq "") {
+        $script:E2ESettingsActivePage = "general"
+      }
+      return
+    }
     $e.FocusRetries++
     Write-Diag "Open-Settings click did not open settings (attempt $attempt); retrying"
   }
@@ -1240,6 +1293,7 @@ function Open-Settings {
 function Open-SettingsPage {
   param([string]$PageKey, [int]$Attempts = 3)
   $e = $script:E2E
+  if ($script:E2ESettingsActivePage -eq $PageKey) { return }
   $navId = "settings-nav-$PageKey"
   $probeX = 360
   $probeY = 55
@@ -1253,7 +1307,10 @@ function Open-SettingsPage {
     Click-Rel $pt.X $pt.Y
     Start-Sleep -Milliseconds 420
     $after = Get-RegionHash $probeX $probeY $probeW $probeH
-    if ($after -ne $before) { return }
+    if ($after -ne $before) {
+      $script:E2ESettingsActivePage = $PageKey
+      return
+    }
     $e.FocusRetries++
     Write-Diag "settings page click '$PageKey' did not change content (attempt $attempt); retrying"
     Ensure-Foreground

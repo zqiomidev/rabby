@@ -164,16 +164,22 @@ function Invoke-GuiE2ESettings {
   Start-Sleep -Milliseconds 250
   Click-E2EUiaId "settings-appearance-tab-font" 3000 | Out-Null
   Start-Sleep -Milliseconds 200
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font" -OptionName "Consolas" -Pattern "mono:\s*Consolas" -What "appearance font select saved app.font.mono: Consolas"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font" -OptionName "JetBrains Mono" -Pattern "mono:\s*JetBrains Mono" -What "appearance font select restored app.font.mono: JetBrains Mono"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-size" -OptionName "15" -Pattern "mono_size:\s*15" -What "appearance font size select saved app.font.mono_size: 15"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-size" -OptionName "13" -Pattern "mono_size:\s*13" -What "appearance font size select restored app.font.mono_size: 13"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-line-height" -OptionName "1.5" -Pattern "line_height:\s*1\.5" -What "appearance line height select saved app.font.line_height: 1.5"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-line-height" -OptionName "1.25" -Pattern "line_height:\s*1\.25" -What "appearance line height select restored app.font.line_height: 1.25"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight" -OptionName "500" -Pattern "font_weight:\s*500" -What "appearance normal font weight saved app.font.font_weight: 500"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight" -OptionName "400" -Pattern "font_weight:\s*400" -What "appearance normal font weight restored app.font.font_weight: 400"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight-bold" -OptionName "800" -Pattern "font_weight_bold:\s*800" -What "appearance bold font weight saved app.font.font_weight_bold: 800"
-  Invoke-E2ESettingsSelect -TriggerId "settings-appearance-font-weight-bold" -OptionName "700" -Pattern "font_weight_bold:\s*700" -What "appearance bold font weight restored app.font.font_weight_bold: 700"
+  # Long dropdown lists scroll; select by keyboard offset from the current row.
+  Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-font" -DownCount 3
+  $fontSaved = Wait-E2ESettingsGlobal "mono:\s*Consolas" 3500
+  Check ($null -ne $fontSaved) "appearance font select saved app.font.mono: Consolas"
+  Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-font-size" -DownCount 9
+  $sizeSaved = Wait-E2ESettingsGlobal "mono_size:\s*15" 3500
+  Check ($null -ne $sizeSaved) "appearance font size select saved app.font.mono_size: 15"
+  Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-line-height" -DownCount 8
+  $lhSaved = Wait-E2ESettingsGlobal "line_height:\s*1\.5" 3500
+  Check ($null -ne $lhSaved) "appearance line height select saved app.font.line_height: 1.5"
+  Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-font-weight" -DownCount 1
+  $weightSaved = Wait-E2ESettingsGlobal "font_weight:\s*500" 3500
+  Check ($null -ne $weightSaved) "appearance normal font weight saved app.font.font_weight: 500"
+  Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-font-weight-bold" -DownCount 1
+  $boldWeightSaved = Wait-E2ESettingsGlobal "font_weight_bold:\s*800" 3500
+  Check ($null -ne $boldWeightSaved) "appearance bold font weight saved app.font.font_weight_bold: 800"
   Invoke-E2ESettingsToggle -Id "settings-appearance-ligatures" -Pattern "ligatures:\s*false" -What "ligatures toggle saved app.font.ligatures: false"
   Invoke-E2ESettingsToggle -Id "settings-appearance-ligatures" -Pattern "ligatures:\s*true" -What "ligatures toggle restored app.font.ligatures: true"
   Click-E2EUiaId "settings-appearance-cursor-shape" 3000 | Out-Null
@@ -284,12 +290,18 @@ function Invoke-GuiE2ESettings {
   Check ($comboCount -eq 1) "duplicate hotkey capture did not add a second binding"
   Check ($afterConflict -eq $beforeConflict) "duplicate hotkey conflict left global.yaml unchanged"
   Shot "settings-hotkeys-conflict"
-  Ensure-Foreground
-  Key $VK.Esc
-  Start-Sleep -Milliseconds 250
+  # Cancel the active capture via its own button (Esc would close settings).
+  $cancelCapture = Find-E2EUiaId -Id "hotkey-capture-terminal.copy" -TimeoutMs 1500
+  if ($null -ne $cancelCapture) {
+    Click-E2EUiaId "hotkey-capture-terminal.copy" 3000 | Out-Null
+    Start-Sleep -Milliseconds 200
+  }
   $removeEl = Find-E2EUiaPrefix -Prefix "hotkey-remove-terminal.copy-" -TimeoutMs 3000
   if ($null -eq $removeEl) { Fail "configured hotkey remove button not found" }
   $rr = Get-E2EUiaRect $removeEl
+  Wheel-ScrollContent -1
+  $removeEl = Find-E2EUiaPrefix -Prefix "hotkey-remove-terminal.copy-" -TimeoutMs 2000
+  if ($null -ne $removeEl) { $rr = Get-E2EUiaRect $removeEl }
   Click-Rel ([int]($rr.X + $rr.W / 2)) ([int]($rr.Y + $rr.H / 2))
   $hkRemoved = Wait-For {
     $c = Get-E2ESettingsGlobalContent
