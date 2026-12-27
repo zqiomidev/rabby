@@ -15,27 +15,22 @@
 //! connection picker (transparent backdrop without a dark scrim, `bg.elevated`,
 //! 8px radius, thin border and shadow).
 
+use dotterm_theme::MetricsKey;
 use gpui::{
-    div, px, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    div, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use super::quick_connect::{
     default_baud_index, ProfileDraft, QuickConnect, BAUD_RATES,
 };
 use super::settings_widgets::{
-    checkbox, elevated_panel, input_box_styled, key_badge, primary_button, secondary_button,
+    checkbox, input_box_styled, key_badge, primary_button, secondary_button, Dialog, DialogWidth,
     InputBoxStyle,
 };
-use super::util::RADIUS_MD;
+use super::util::rp;
 use super::{FocusTarget, GuiApp};
 use crate::i18n::{t, t_args};
-
-const PASSWORD_DIALOG_WIDTH: f32 = 420.0;
-const BAUD_DIALOG_WIDTH: f32 = 340.0;
-const BAUD_ROW_HEIGHT: f32 = 34.0;
-const BAUD_LIST_MAX_HEIGHT: f32 = 420.0;
 
 /// State of the SSH password modal.
 #[derive(Clone)]
@@ -354,11 +349,6 @@ impl GuiApp {
         let dialog = self.password_dialog.clone()?;
         let p = self.palette();
         let (vw, vh) = self.viewport;
-        // Tabby-style top floating card (same chrome as the selector/baud
-        // panel: no full-screen dark scrim, centered below the top bar).
-        let factor = self.ui_scale_factor();
-        let width = (PASSWORD_DIALOG_WIDTH * factor).min((vw - 16.0).max(280.0));
-        let left = ((vw - width) / 2.0).clamp(8.0, (vw - width - 8.0).max(8.0));
         let top_bar_h = self.top_bar_height();
         let title = dialog.title();
         let password_input = self.password_input.clone();
@@ -366,129 +356,74 @@ impl GuiApp {
         let remember = dialog.remember;
         let busy = dialog.busy;
 
+        let input = div().id("password-dialog-input").w_full().child(input_box_styled(
+            &p,
+            password_input,
+            InputBoxStyle {
+                invalid: error.is_some(),
+                accent: error.is_none(),
+                ..Default::default()
+            },
+        ));
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
+            .w_full()
+            .child(input);
+        if let Some(message) = error {
+            body = body.child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.danger)
+                    .child(SharedString::from(message)),
+            );
+        }
+        body = body.child(checkbox(
+            &p,
+            "password-dialog-remember",
+            t("connection.password_remember"),
+            remember,
+            cx,
+            |this, window, cx| {
+                if let Some(dialog) = this.password_dialog.as_mut() {
+                    dialog.remember = !dialog.remember;
+                }
+                this.focus_password_input(window, cx);
+            },
+        ));
+
+        let cancel = secondary_button(
+            &p,
+            "password-dialog-cancel",
+            t("connection.cancel"),
+            None,
+            cx,
+            |this, window, cx| {
+                this.cancel_password_dialog(window, cx);
+            },
+        );
+        let ok = primary_button(
+            &p,
+            "password-dialog-ok",
+            t("connection.ok"),
+            None,
+            !busy,
+            cx,
+            |this, window, cx| {
+                this.submit_password_dialog(window, cx);
+            },
+        );
         Some(
-            div()
-                .id("password-dialog-backdrop")
-                .absolute()
-                .left(gpui::rems(0.0 / 13.0))
-                .top(gpui::rems(0.0 / 13.0))
-                .w(px(vw))
-                .h(px(vh))
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                        this.cancel_password_dialog(window, cx);
-                    }),
-                )
-                .child(
-                    elevated_panel(&p)
-                        .id("password-dialog")
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top_bar_h))
-                        .w(px(width))
-                        .overflow_hidden()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(gpui::rems(2.0 / 13.0))
-                                .px(gpui::rems(14.0 / 13.0))
-                                .pt(gpui::rems(12.0 / 13.0))
-                                .pb(gpui::rems(8.0 / 13.0))
-                                .border_b_1()
-                                .border_color(p.border_subtle)
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .text_size(p.text(15.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text_primary)
-                                        .child(SharedString::from(title)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(gpui::rems(10.0 / 13.0))
-                                .p(gpui::rems(14.0 / 13.0))
-                                .child(
-                                    div().id("password-dialog-input").w_full().child(
-                                        input_box_styled(
-                                            &p,
-                                            password_input,
-                                            InputBoxStyle {
-                                                height: 40.0,
-                                                text_size: 14.0 / 13.0,
-                                                invalid: error.is_some(),
-                                                accent: error.is_none(),
-                                                ..Default::default()
-                                            },
-                                        ),
-                                    ),
-                                )
-                                .children(error.map(|message| {
-                                    div()
-                                        .text_size(p.text(13.0))
-                                        .text_color(p.danger)
-                                        .child(SharedString::from(message))
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(gpui::rems(8.0 / 13.0))
-                                        .child(checkbox(
-                                            &p,
-                                            "password-dialog-remember",
-                                            t("connection.password_remember"),
-                                            remember,
-                                            cx,
-                                            |this, window, cx| {
-                                                if let Some(dialog) =
-                                                    this.password_dialog.as_mut()
-                                                {
-                                                    dialog.remember = !dialog.remember;
-                                                }
-                                                this.focus_password_input(window, cx);
-                                            },
-                                        ))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(gpui::rems(8.0 / 13.0))
-                                                .child(secondary_button(
-                                                    &p,
-                                                    "password-dialog-cancel",
-                                                    t("connection.cancel"),
-                                                    None,
-                                                    cx,
-                                                    |this, window, cx| {
-                                                        this.cancel_password_dialog(window, cx);
-                                                    },
-                                                ))
-                                                .child(primary_button(
-                                                    &p,
-                                                    "password-dialog-ok",
-                                                    t("connection.ok"),
-                                                    None,
-                                                    !busy,
-                                                    cx,
-                                                    |this, window, cx| {
-                                                        this.submit_password_dialog(window, cx);
-                                                    },
-                                                )),
-                                        ),
-                                ),
-                        ),
-                )
-                .into_any_element(),
+            Dialog::new("password-dialog")
+                .title(title)
+                .top(top_bar_h)
+                .width(DialogWidth::Small)
+                .body(body)
+                .footer_items([cancel, ok])
+                .on_close(|this, window, cx| this.cancel_password_dialog(window, cx))
+                .render(&p, vw, vh, cx),
         )
     }
 
@@ -496,30 +431,26 @@ impl GuiApp {
         let dialog = self.baud_dialog.clone()?;
         let p = self.palette();
         let (vw, vh) = self.viewport;
-        let factor = self.ui_scale_factor();
-        let width = (BAUD_DIALOG_WIDTH * factor).min((vw - 16.0).max(240.0));
-        let left = ((vw - width) / 2.0).clamp(8.0, (vw - width - 8.0).max(8.0));
         let top_bar_h = self.top_bar_height();
-        let max_h = (vh - top_bar_h - 24.0 * factor)
-            .clamp(180.0, (BAUD_LIST_MAX_HEIGHT + 72.0) * factor);
         let selected = dialog.selected.min(BAUD_RATES.len().saturating_sub(1));
         let error = dialog.error.clone();
         let device = dialog.device.clone();
 
-        let rows = BAUD_RATES
+        let rows: Vec<AnyElement> = BAUD_RATES
             .iter()
             .enumerate()
             .map(|(index, rate)| {
                 let is_selected = index == selected;
                 div()
                     .id(SharedString::from(format!("baud-row-{rate}")))
+                    .accessibility_id(format!("baud-row-{rate}"))
                     .flex()
                     .items_center()
-                    .gap(gpui::rems(8.0 / 13.0))
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
                     .w_full()
-                    .h(gpui::rems(BAUD_ROW_HEIGHT / 13.0))
-                    .px(gpui::rems(14.0 / 13.0))
-                    .rounded(gpui::rems(RADIUS_MD / 13.0))
+                    .h(p.metric_rem(MetricsKey::ListRowHeight))
+                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                    .rounded(p.metric_rem(MetricsKey::RadiusMd))
                     .bg(if is_selected { p.bg_selection } else { p.bg_elevated })
                     .hover(move |s| {
                         if is_selected {
@@ -538,90 +469,58 @@ impl GuiApp {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(gpui::rems(0.0 / 13.0))
+                            .min_w(rp(0.0))
                             .truncate()
-                            .text_size(p.text(13.0))
+                            .text_size(p.text_metric(MetricsKey::TextBody))
                             .text_color(p.text_primary)
                             .child(SharedString::from(rate.to_string())),
                     )
                     .children(is_selected.then(|| key_badge(&p, "ENTER →", None)))
+                    .into_any_element()
             })
-            .collect::<Vec<_>>();
+            .collect();
 
-        Some(
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
+            .w_full()
+            .child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(t_args(
+                        "connection.baud_for_device",
+                        &[("device", device)],
+                    ))),
+            );
+        if let Some(message) = error {
+            body = body.child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.danger)
+                    .child(SharedString::from(message)),
+            );
+        }
+        body = body.child(
             div()
-                .id("baud-dialog-backdrop")
-                .absolute()
-                .left(gpui::rems(0.0 / 13.0))
-                .top(gpui::rems(0.0 / 13.0))
-                .w(px(vw))
-                .h(px(vh))
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                        this.cancel_baud_dialog(window, cx);
-                    }),
-                )
-                .child(
-                    elevated_panel(&p)
-                        .id("baud-dialog")
-                        .absolute()
-                        .top(px(top_bar_h))
-                        .left(px(left))
-                        .w(px(width))
-                        .max_h(px(max_h))
-                        .overflow_hidden()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(gpui::rems(2.0 / 13.0))
-                                .px(gpui::rems(14.0 / 13.0))
-                                .pt(gpui::rems(12.0 / 13.0))
-                                .pb(gpui::rems(8.0 / 13.0))
-                                .border_b_1()
-                                .border_color(p.border_subtle)
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .text_size(p.text(15.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text_primary)
-                                        .child(SharedString::from(t("connection.baud_title"))),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(p.text(13.0))
-                                        .text_color(p.text_secondary)
-                                        .child(SharedString::from(t_args(
-                                            "connection.baud_for_device",
-                                            &[("device", device)],
-                                        ))),
-                                ),
-                        )
-                        .children(error.map(|message| {
-                            div()
-                                .px(gpui::rems(14.0 / 13.0))
-                                .pt(gpui::rems(8.0 / 13.0))
-                                .text_size(p.text(13.0))
-                                .text_color(p.danger)
-                                .child(SharedString::from(message))
-                        }))
-                        .child(
-                            div()
-                                .id("baud-dialog-list")
-                                .flex_1()
-                                .min_h(gpui::rems(0.0 / 13.0))
-                                .overflow_y_scroll()
-                                .px(gpui::rems(6.0 / 13.0))
-                                .py(gpui::rems(6.0 / 13.0))
-                                .children(rows),
-                        ),
-                )
-                .into_any_element(),
+                .id("baud-dialog-list")
+                .flex()
+                .flex_col()
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
+                .w_full()
+                .children(rows),
+        );
+        Some(
+            Dialog::new("baud-dialog")
+                .title(t("connection.baud_title"))
+                .top(top_bar_h)
+                .width(DialogWidth::Small)
+                .body(body)
+                .on_close(|this, window, cx| this.cancel_baud_dialog(window, cx))
+                .render(&p, vw, vh, cx),
         )
     }
 }

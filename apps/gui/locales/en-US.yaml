@@ -411,6 +411,11 @@ settings:
     highlights: "Highlights"
     quick_commands: "Quick commands"
     about: "About & Help"
+  general:
+    section:
+      integration: "Language & integration"
+      appearance: "Interface & typography"
+      window: "Window behavior"
   language:
     title: "Language"
     description: "Interface language; applies immediately"
@@ -419,6 +424,10 @@ settings:
     tab:
       font: "Font"
       colors: "Color scheme"
+    section:
+      terminal_font: "Terminal font"
+      style: "Font style"
+      cursor: "Cursor"
     font: "Font"
     font_size: "Font size"
     ligatures: "Enable font ligatures"
@@ -465,7 +474,8 @@ settings:
     tab:
       dark: "Dark mode"
       light: "Light mode"
-    search_placeholder: "Search color schemes"
+    section:
+      mode: "Theme mode"
     no_matches: "No matching color schemes"
   hotkeys:
     search_placeholder: "Search hotkeys"
@@ -738,9 +748,9 @@ settings:
       text: "text"
       jsonl: "jsonl"
       raw: "raw"
-    save: "Save"
     saved: "Logging settings saved"
     range_hint: "Value out of range (%{range})"
+    dir_invalid: "Invalid log directory"
   highlights:
     description: "Color terminal output with rules; choose the highlight group per config group or session."
     tab:
@@ -777,6 +787,10 @@ settings:
     invalid_color: "Invalid color (e.g. #FF6B6B or token:fg)"
     invalid_group_id: "Group id cannot be empty or 'default' and must be <= 128 characters"
     duplicate_group_id: "Group id already exists"
+    style:
+      bold: "Bold"
+      italic: "Italic"
+      underline: "Underline"
     field:
       id: "Rule id"
       name: "Name"

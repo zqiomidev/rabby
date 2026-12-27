@@ -1,45 +1,38 @@
-//! Tabby-style settings surface: left category navigation + right content pane. Every control maps to a real configuration
-//! field persisted in Core's `global` Profile; unsupported Tabby options are
-//! intentionally cropped instead of rendered as inert switches.
+//! Tabby-style settings surface: left category navigation + centered scheme A
+//! content pages (`PageShell` + `section_card`). Every control maps to a real
+//! configuration field persisted in Core's `global` Profile; unsupported Tabby
+//! options are intentionally cropped instead of rendered as inert switches.
 
 use std::collections::HashMap;
+use dotterm_theme::{MetricsKey, ThemeMode, TokenKey};
 use gpui::{
     anchored, deferred, div, point, px, AnyElement, Anchor, ClickEvent, Context, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
-use dotterm_theme::{ThemeMode, TokenKey};
 use gpui_kit::TestSupportExt as _;
 
-use super::icons::icon;
 use super::config_panels::{
-    panel_binding_list, panel_binding_setting_row, panel_card, panel_group_dot,
+    panel_binding_list, panel_binding_setting_row, panel_group_dot, panel_section_header,
     PanelBindingChild, PanelBindingGroup,
 };
+use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings::{
     cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
     ColorSchemeTab, McpTab, SaveStatus, SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::settings_widgets::*;
-use super::util::{mono_font, tip, to_gpui, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::{mono_font, rp, tip, to_gpui, Palette};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::keymap::parse_key_combo;
 use crate::settings_config::{
-    format_float, hotkey_action_label, masked_mcp_token, CursorShapePref, McpIssue, RightClickMode, ThemeModePref,
-    UiDensity, HOTKEY_ACTIONS,
+    format_float, hotkey_action_label, masked_mcp_token, CursorShapePref, McpIssue, RightClickMode,
+    ThemeModePref, HOTKEY_ACTIONS,
 };
 use crate::terminal_layout::cursor_rect;
 use crate::workspace_config::GuiSettings;
 
-/// Fixed MCP tab geometry: 5 tabs × 104px, 40px strip, 64px form rows.
-/// Keep in sync with `scripts/e2e/gui-e2e/modules/mcp.ps1`.
-const MCP_TAB_WIDTH: f32 = 104.0;
-const MCP_TAB_HEIGHT: f32 = 40.0;
-const MCP_ROW_HEIGHT: f32 = 56.0;
-const MCP_CONTROL_WIDTH: f32 = 320.0;
-const MCP_NUMERIC_WIDTH: f32 = 180.0;
-const MCP_BODY_MIN_HEIGHT: f32 = 332.0;
 impl GuiApp {
     pub(super) fn render_settings_view(
         &mut self,
@@ -47,69 +40,55 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette();
-        let density = self.density;
         let page = self.settings_ui.page;
-        let nav = self.render_settings_nav(&p, density, cx);
+        let nav = self.render_settings_nav(&p, cx);
         let right = if page == SettingsPage::Connections {
-            // Preview UI: the previous Core-backed render_connections_page in
-            // connections.rs stays compiled for the follow-up logic phase.
+            // Connections page: Agent C owns the centered PageShell layout
+            // inside render_connections_ui_page (the previous Core-backed
+            // render_connections_page in connections.rs stays compiled for the
+            // follow-up logic phase).
             div()
                 .id("settings-content")
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(gpui::rems(0.0 / 13.0))
-                .min_h(gpui::rems(0.0 / 13.0))
+                .min_w(rp(0.0))
+                .min_h(rp(0.0))
                 .child(self.render_connections_ui_page(window, cx))
                 .into_any_element()
         } else {
             let content = match page {
-                SettingsPage::General => self.render_settings_general(&p, density, cx),
-                SettingsPage::Appearance => self.render_settings_appearance(&p, density, cx),
+                SettingsPage::General => self.render_settings_general(&p, cx),
+                SettingsPage::Appearance => self.render_settings_appearance(&p, cx),
                 SettingsPage::Connections => unreachable!("handled above"),
-                SettingsPage::Terminal => self.render_settings_terminal(&p, density, cx),
-                SettingsPage::ConfigSync => self.render_settings_config_sync(&p, density, cx),
-                SettingsPage::Hotkeys => self.render_settings_hotkeys(&p, density, cx),
-                SettingsPage::Mcp => self.render_settings_mcp(&p, density, cx),
-                SettingsPage::Plugins => self.render_settings_plugins(&p, density, cx),
-                SettingsPage::ConfigFile => self.render_settings_config_file(&p, density, cx),
+                SettingsPage::Terminal => self.render_settings_terminal(&p, cx),
+                SettingsPage::ConfigSync => self.render_settings_config_sync(&p, cx),
+                SettingsPage::Hotkeys => self.render_settings_hotkeys(&p, cx),
+                SettingsPage::Mcp => self.render_settings_mcp(&p, cx),
+                SettingsPage::Plugins => self.render_settings_plugins(&p, cx),
+                SettingsPage::ConfigFile => self.render_settings_config_file(&p, cx),
                 SettingsPage::Logging => self.render_config_logging(&p, window, cx),
                 SettingsPage::Highlights => self.render_config_highlights(&p, window, cx),
                 SettingsPage::QuickCommands => self.render_config_quick_commands(&p, window, cx),
                 SettingsPage::About => self.render_settings_about(&p, cx),
             };
-            let fills_height = page == SettingsPage::ConfigFile;
-            let column = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .max_w(gpui::rems(CONTENT_MAX_WIDTH / 13.0))
-                .px(gpui::rems(CONTENT_PADDING_X / 13.0))
-                .pt(gpui::rems(20.0 / 13.0))
-                .pb(gpui::rems((if fills_height { 20.0 } else { 40.0 }) / 13.0))
-                .child(content);
-            let column = if fills_height { column.h_full() } else { column };
-            let scroll = div()
-                .id("settings-content-scroll")
+            div()
+                .id("settings-content")
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(gpui::rems(0.0 / 13.0))
-                .min_h(gpui::rems(0.0 / 13.0));
-            let scroll = if fills_height {
-                scroll.overflow_hidden()
-            } else {
-                scroll.overflow_y_scroll()
-            };
-            scroll.child(column).into_any_element()
+                .min_w(rp(0.0))
+                .min_h(rp(0.0))
+                .child(content)
+                .into_any_element()
         };
         div()
             .id("settings-view")
             .flex()
             .flex_1()
             .w_full()
-            .min_w(gpui::rems(0.0 / 13.0))
-            .min_h(gpui::rems(0.0 / 13.0))
+            .min_w(rp(0.0))
+            .min_h(rp(0.0))
             .overflow_hidden()
             .bg(p.bg_canvas)
             .child(nav)
@@ -117,18 +96,13 @@ impl GuiApp {
             .into_any_element()
     }
 
-    fn render_settings_nav(
-        &mut self,
-        p: &Palette,
-        density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_nav(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut items: Vec<AnyElement> = Vec::new();
         for page in SettingsPage::ALL {
             if page == SettingsPage::Logging {
                 items.push(
                     div()
-                        .h(gpui::rems(16.0 / 13.0))
+                        .h(p.metric_rem(MetricsKey::SpaceLg))
                         .w_full()
                         .flex_shrink_0()
                         .into_any_element(),
@@ -137,14 +111,18 @@ impl GuiApp {
                 items.push(
                     div()
                         .flex_1()
-                        .min_h(gpui::rems(8.0 / 13.0))
+                        .min_h(p.metric_rem(MetricsKey::SpaceSm))
                         .w_full()
                         .into_any_element(),
                 );
             }
             let active = self.settings_ui.page == page;
             let title = t(page.title_key());
-            let icon_color = if active { p.text_inverse } else { p.text_secondary };
+            let icon_color = if active {
+                p.text_primary
+            } else {
+                p.text_secondary
+            };
             let nav_id = SharedString::from(format!("settings-nav-{}", page.id()));
             let row = div()
                 .id(nav_id.clone())
@@ -155,24 +133,29 @@ impl GuiApp {
                 .aria_selected(active)
                 .flex()
                 .items_center()
-                .gap(gpui::rems(10.0 / 13.0))
+                .gap(p.metric_rem(MetricsKey::SpaceMd))
                 .w_full()
-                .h(gpui::rems(density.nav_item_height() / 13.0))
-                .px(gpui::rems(12.0 / 13.0))
+                .h(p.metric_rem(MetricsKey::NavItemHeight))
+                .px(p.metric_rem(MetricsKey::NavPaddingX))
                 .flex_shrink_0()
-                .rounded(gpui::rems(RADIUS_MD / 13.0))
+                .rounded(p.metric_rem(MetricsKey::RadiusMd))
                 .cursor_pointer()
-                .text_size(p.text(14.0))
+                .text_size(p.text_metric(MetricsKey::TextBody))
+                .line_height(p.text_metric(MetricsKey::LineHeightBody))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
                     FontWeight::NORMAL
                 })
-                .text_color(if active { p.text_inverse } else { p.text_secondary })
-                .bg(if active { p.accent } else { p.bg_canvas })
+                .text_color(if active {
+                    p.text_primary
+                } else {
+                    p.text_secondary
+                })
+                .bg(if active { p.bg_active } else { p.bg_surface })
                 .hover(|style| {
                     if active {
-                        style.bg(p.accent)
+                        style.bg(p.bg_active)
                     } else {
                         style.bg(p.bg_hover).text_color(p.text_primary)
                     }
@@ -180,7 +163,7 @@ impl GuiApp {
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.set_settings_page(page, window, cx);
                 }))
-                .child(icon(page.icon(), 16.0, icon_color))
+                .child(ui_icon_nav(page.icon(), p, icon_color))
                 .child(SharedString::from(title));
             items.push(row.into_any_element());
         }
@@ -188,12 +171,15 @@ impl GuiApp {
             .id("settings-nav")
             .flex()
             .flex_col()
-            .gap(gpui::rems(1.0 / 13.0))
-            .w(gpui::rems(222.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::NavGap))
+            .w(p.metric_rem(MetricsKey::NavWidth))
             .h_full()
             .flex_shrink_0()
-            .py(gpui::rems(20.0 / 13.0))
-            .px(gpui::rems(10.0 / 13.0))
+            .py(p.metric_rem(MetricsKey::SpaceMd))
+            .px(p.metric_rem(MetricsKey::SpaceSm))
+            .bg(p.bg_surface)
+            .border_r(p.metric_rem(MetricsKey::BorderWidth))
+            .border_color(p.border_subtle)
             .overflow_hidden()
             .children(items)
             .into_any_element()
@@ -203,12 +189,7 @@ impl GuiApp {
     // General (former Application + Window pages)
     // ------------------------------------------------------------------
 
-    fn render_settings_general(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_general(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let locale_label = match self.settings.locale.as_deref() {
             None => t("settings.language.auto"),
             Some(locale) => match crate::i18n::normalize_locale(locale) {
@@ -231,7 +212,7 @@ impl GuiApp {
         );
         let language_row = FormRow::new(t("settings.language.title"))
             .description(t("settings.language.description"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(language_select)
             .render(p);
 
@@ -258,11 +239,10 @@ impl GuiApp {
         let ui_size_error = self.settings_field_error("ui_size");
         let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
 
-        let density_label = density_label(self.density);
         let density_select = self.select_dropdown(
             p,
             "settings-window-density",
-            density_label,
+            density_label(self.density),
             SettingsDropdownKind::Density,
             open_kind == Some(SettingsDropdownKind::Density),
             false,
@@ -270,15 +250,14 @@ impl GuiApp {
         );
         let density_row = FormRow::new(t("settings.window.density"))
             .description(t("settings.window.density_desc"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(density_select)
             .render(p);
 
-        let ui_font_label = ui_font_label(&self.settings.ui_font);
         let ui_font_select = self.select_dropdown(
             p,
             "settings-window-ui-font",
-            ui_font_label,
+            ui_font_label(&self.settings.ui_font),
             SettingsDropdownKind::UiFont,
             open_kind == Some(SettingsDropdownKind::UiFont),
             false,
@@ -286,16 +265,15 @@ impl GuiApp {
         );
         let ui_font_row = FormRow::new(t("settings.window.ui_font"))
             .description(t("settings.window.ui_font_desc"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(ui_font_select)
             .errors(ui_font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
-        let ui_size_label = pixel_label(self.settings.ui_size);
         let ui_size_select = self.select_dropdown(
             p,
             "settings-window-ui-size",
-            ui_size_label,
+            pixel_label(self.settings.ui_size),
             SettingsDropdownKind::UiSize,
             open_kind == Some(SettingsDropdownKind::UiSize),
             false,
@@ -303,7 +281,7 @@ impl GuiApp {
         );
         let ui_size_row = FormRow::new(t("settings.window.ui_size"))
             .description(t("settings.window.ui_size_desc"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(ui_size_select)
             .errors(ui_size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -320,48 +298,50 @@ impl GuiApp {
         );
         let ui_scale_row = FormRow::new(t("settings.window.ui_scale"))
             .description(t("settings.window.ui_scale_desc"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(ui_scale_select)
             .render(p);
 
         let restore = self.settings.restore_layout;
-        let restore_toggle = toggle_switch(
-            "settings-window-restore-layout",
-            p,
-            restore,
-            cx,
-            move |this, cx| this.set_restore_layout(!restore, cx),
-        );
         let restore_row = FormRow::new(t("settings.window.restore_layout"))
             .description(t("settings.window.restore_layout_desc"))
-            .control(restore_toggle)
+            .control(toggle_switch(
+                "settings-window-restore-layout",
+                p,
+                restore,
+                cx,
+                move |this, cx| this.set_restore_layout(!restore, cx),
+            ))
             .render(p);
 
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.general"), p))
-            .child(language_row)
-            .children(shell_integration_row)
-            .child(density_row)
-            .child(ui_font_row)
-            .child(ui_size_row)
-            .child(ui_scale_row)
-            .child(restore_row)
-            .into_any_element()
+        let mut integration_rows = vec![language_row];
+        if let Some(row) = shell_integration_row {
+            integration_rows.push(row);
+        }
+        PageShell::new(t("settings.nav.general"))
+            .child(section_card(
+                p,
+                Some(&t("settings.general.section.integration")),
+                integration_rows,
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.general.section.appearance")),
+                vec![density_row, ui_font_row, ui_size_row, ui_scale_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.general.section.window")),
+                vec![restore_row],
+            ))
+            .render(p)
     }
 
     // ------------------------------------------------------------------
     // Appearance
     // ------------------------------------------------------------------
 
-    fn render_settings_appearance(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_appearance(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let active_tab = self.settings_ui.appearance_tab;
         let tabs = tab_strip(
             p,
@@ -382,14 +362,10 @@ impl GuiApp {
             AppearanceTab::Font => self.render_appearance_font_tab(p, cx),
             AppearanceTab::Colors => self.render_color_scheme_tab(p, cx),
         };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.appearance"), p))
-            .child(div().mb(gpui::rems(16.0 / 13.0)).child(tabs))
+        PageShell::new(t("settings.nav.appearance"))
+            .child(div().mb(p.metric_rem(MetricsKey::SpaceLg)).child(tabs))
             .child(body)
-            .into_any_element()
+            .render(p)
     }
 
     fn render_appearance_font_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -412,7 +388,7 @@ impl GuiApp {
             cx,
         );
         let font_row = FormRow::new(t("settings.appearance.font"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(font_select)
             .errors(font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
@@ -427,21 +403,36 @@ impl GuiApp {
             cx,
         );
         let size_row = FormRow::new(t("settings.appearance.font_size"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(size_select)
             .errors(size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
-        let ligatures = self.settings.ligatures;
-        let ligature_toggle = toggle_switch(
-            "settings-appearance-ligatures",
+        let line_select = self.select_dropdown(
             p,
-            ligatures,
+            "settings-appearance-line-height",
+            line_label,
+            SettingsDropdownKind::LineHeight,
+            open_kind == Some(SettingsDropdownKind::LineHeight),
+            false,
             cx,
-            move |this, cx| this.set_font_ligatures(!ligatures, cx),
         );
+        let line_row = FormRow::new(t("settings.appearance.line_height"))
+            .description(t("settings.appearance.line_height_desc"))
+            .width(p.metric(MetricsKey::SelectWidth))
+            .control(line_select)
+            .errors(line_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+            .render(p);
+
+        let ligatures = self.settings.ligatures;
         let ligature_row = FormRow::new(t("settings.appearance.ligatures"))
-            .control(ligature_toggle)
+            .control(toggle_switch(
+                "settings-appearance-ligatures",
+                p,
+                ligatures,
+                cx,
+                move |this, cx| this.set_font_ligatures(!ligatures, cx),
+            ))
             .render(p);
 
         let weight_label = self.settings.font_weight.clamp(100, 900).to_string();
@@ -455,7 +446,7 @@ impl GuiApp {
             cx,
         );
         let weight_row = FormRow::new(t("settings.appearance.font_weight"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(weight_select)
             .render(p);
 
@@ -470,24 +461,8 @@ impl GuiApp {
             cx,
         );
         let bold_weight_row = FormRow::new(t("settings.appearance.font_weight_bold"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(bold_weight_select)
-            .render(p);
-
-        let line_select = self.select_dropdown(
-            p,
-            "settings-appearance-line-height",
-            line_label,
-            SettingsDropdownKind::LineHeight,
-            open_kind == Some(SettingsDropdownKind::LineHeight),
-            false,
-            cx,
-        );
-        let line_row = FormRow::new(t("settings.appearance.line_height"))
-            .description(t("settings.appearance.line_height_desc"))
-            .width(SELECT_CONTROL_WIDTH)
-            .control(line_select)
-            .errors(line_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
             .render(p);
 
         let cursor_shape = self.terminal_ui.cursor_shape;
@@ -501,20 +476,19 @@ impl GuiApp {
             cx,
         );
         let cursor_shape_row = FormRow::new(t("settings.appearance.cursor_shape"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(cursor_shape_select)
             .render(p);
 
         let cursor_blink = self.terminal_ui.cursor_blink;
-        let cursor_blink_toggle = toggle_switch(
-            "settings-appearance-cursor-blink",
-            p,
-            cursor_blink,
-            cx,
-            move |this, cx| this.set_terminal_cursor_blink(!cursor_blink, cx),
-        );
         let cursor_blink_row = FormRow::new(t("settings.appearance.cursor_blink"))
-            .control(cursor_blink_toggle)
+            .control(toggle_switch(
+                "settings-appearance-cursor-blink",
+                p,
+                cursor_blink,
+                cx,
+                move |this, cx| this.set_terminal_cursor_blink(!cursor_blink, cx),
+            ))
             .render(p);
 
         let preview = render_font_preview(
@@ -526,57 +500,58 @@ impl GuiApp {
             p,
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(font_row)
-            .child(size_row)
-            .child(ligature_row)
-            .child(weight_row)
-            .child(bold_weight_row)
-            .child(line_row)
-            .child(cursor_shape_row)
-            .child(cursor_blink_row)
-            .child(section_title(&t("settings.appearance.preview"), p))
-            .child(preview)
-            .into_any_element()
+        let mut out = div().flex().flex_col().w_full();
+        out = out
+            .child(section_card(
+                p,
+                Some(&t("settings.appearance.section.terminal_font")),
+                vec![font_row, size_row, line_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.appearance.section.style")),
+                vec![ligature_row, weight_row, bold_weight_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.appearance.section.cursor")),
+                vec![cursor_shape_row, cursor_blink_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.appearance.preview")),
+                vec![preview],
+            ));
+        out.into_any_element()
     }
 
     // ------------------------------------------------------------------
     // Terminal
     // ------------------------------------------------------------------
 
-    fn render_settings_terminal(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_terminal(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let scroll = self.terminal_ui.scroll_on_input;
-        let scroll_toggle = toggle_switch(
-            "settings-terminal-scroll-on-input",
-            p,
-            scroll,
-            cx,
-            move |this, cx| this.set_terminal_scroll_on_input(!scroll, cx),
-        );
         let scroll_row = FormRow::new(t("settings.terminal.scroll_on_input"))
             .description(t("settings.terminal.scroll_on_input_desc"))
-            .control(scroll_toggle)
+            .control(toggle_switch(
+                "settings-terminal-scroll-on-input",
+                p,
+                scroll,
+                cx,
+                move |this, cx| this.set_terminal_scroll_on_input(!scroll, cx),
+            ))
             .render(p);
 
         let scroll_output = self.terminal_ui.scroll_on_output;
-        let scroll_output_toggle = toggle_switch(
-            "settings-terminal-scroll-on-output",
-            p,
-            scroll_output,
-            cx,
-            move |this, cx| this.set_terminal_scroll_on_output(!scroll_output, cx),
-        );
         let scroll_output_row = FormRow::new(t("settings.terminal.scroll_on_output"))
             .description(t("settings.terminal.scroll_on_output_desc"))
-            .control(scroll_output_toggle)
+            .control(toggle_switch(
+                "settings-terminal-scroll-on-output",
+                p,
+                scroll_output,
+                cx,
+                move |this, cx| this.set_terminal_scroll_on_output(!scroll_output, cx),
+            ))
             .render(p);
 
         let right_click = self.terminal_ui.right_click;
@@ -600,48 +575,49 @@ impl GuiApp {
             cx,
         );
         let right_click_row = FormRow::new(t("settings.terminal.right_click_label"))
-            .width(SELECT_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::SelectWidth))
             .control(right_click_select)
             .render(p);
 
         let middle = self.terminal_ui.paste_on_middle_click;
-        let middle_toggle = toggle_switch(
-            "settings-terminal-middle-paste",
-            p,
-            middle,
-            cx,
-            move |this, cx| this.set_terminal_paste_on_middle_click(!middle, cx),
-        );
         let middle_row = FormRow::new(t("settings.terminal.paste_on_middle_click"))
-            .control(middle_toggle)
+            .control(toggle_switch(
+                "settings-terminal-middle-paste",
+                p,
+                middle,
+                cx,
+                move |this, cx| this.set_terminal_paste_on_middle_click(!middle, cx),
+            ))
             .render(p);
 
         let cos = self.terminal_ui.copy_on_select;
-        let cos_toggle = toggle_switch(
-            "settings-terminal-copy-on-select",
-            p,
-            cos,
-            cx,
-            move |this, cx| this.set_terminal_copy_on_select(!cos, cx),
-        );
         let cos_row = FormRow::new(t("settings.terminal.copy_on_select"))
-            .control(cos_toggle)
+            .control(toggle_switch(
+                "settings-terminal-copy-on-select",
+                p,
+                cos,
+                cx,
+                move |this, cx| this.set_terminal_copy_on_select(!cos, cx),
+            ))
             .render(p);
 
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.terminal"), p))
-            .child(section_title(&t("settings.terminal.group.keyboard"), p))
-            .child(scroll_row)
-            .child(scroll_output_row)
-            .child(section_title(&t("settings.terminal.group.mouse"), p))
-            .child(right_click_row)
-            .child(middle_row)
-            .child(section_title(&t("settings.terminal.group.clipboard"), p))
-            .child(cos_row)
-            .into_any_element()
+        PageShell::new(t("settings.nav.terminal"))
+            .child(section_card(
+                p,
+                Some(&t("settings.terminal.group.keyboard")),
+                vec![scroll_row, scroll_output_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.terminal.group.mouse")),
+                vec![right_click_row, middle_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.terminal.group.clipboard")),
+                vec![cos_row],
+            ))
+            .render(p)
     }
 
     // ------------------------------------------------------------------
@@ -686,11 +662,16 @@ impl GuiApp {
             },
         );
         let mode_row = FormRow::new(t("settings.colors.switch"))
-            .width(WIDE_CONTROL_WIDTH)
+            .width(p.metric(MetricsKey::ControlWidthWide))
             .control(mode_control)
             .render(p);
+        let mode_card = section_card(
+            p,
+            Some(&t("settings.colors.section.mode")),
+            vec![mode_row],
+        );
 
-        // Current scheme card.
+        // Current scheme preview.
         let current_name = self
             .theme_registry
             .resolve(&base_id)
@@ -703,32 +684,25 @@ impl GuiApp {
             .ok()
             .map(|resolved| render_theme_preview(&resolved, &self.settings, cursor_shape, p))
             .unwrap_or_else(|| div().into_any_element());
-        let current_card = div()
+        let current_body = div()
             .flex()
             .flex_col()
-            .gap(gpui::rems(8.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .w_full()
-            .mb(gpui::rems(16.0 / 13.0))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(gpui::rems(8.0 / 13.0))
-                    .child(
-                        div()
-                            .text_size(p.text(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t("settings.colors.current"))),
-                    )
-                    .child(
-                        div()
-                            .text_size(p.text(13.0))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(current_name)),
-                    ),
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(current_name)),
             )
-            .child(current_preview);
+            .child(current_preview)
+            .into_any_element();
+        let current_card = section_card(
+            p,
+            Some(&t("settings.colors.current")),
+            vec![current_body],
+        );
 
         let tab = self.settings_ui.color_tab;
         let tab_strip = tab_strip(
@@ -780,22 +754,24 @@ impl GuiApp {
                 .unwrap_or_else(|| div().into_any_element());
             let swatches = resolved
                 .as_ref()
-                .map(render_theme_swatches)
+                .map(|theme| render_theme_swatches(theme, p))
                 .unwrap_or_else(|| div().into_any_element());
             let click_id = id.clone();
             let card = div()
                 .id(SharedString::from(format!("settings-theme-{}", id)))
+                .accessibility_id(SharedString::from(format!("settings-theme-{}", id)))
+                .test_support()
                 .role(Role::Button)
                 .aria_label(name.clone())
                 .aria_selected(selected)
                 .flex()
                 .flex_col()
-                .gap(gpui::rems(6.0 / 13.0))
+                .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .w_full()
-                .p(gpui::rems(12.0 / 13.0))
-                .rounded(gpui::rems(RADIUS_LG / 13.0))
-                .bg(p.bg_surface)
-                .border_1()
+                .p(p.metric_rem(MetricsKey::SpaceMd))
+                .rounded(p.metric_rem(MetricsKey::RadiusLg))
+                .bg(p.bg_card)
+                .border(p.metric_rem(MetricsKey::BorderWidth))
                 .border_color(if selected { p.accent } else { p.border_subtle })
                 .cursor_pointer()
                 .hover(|style| style.border_color(if selected { p.accent } else { p.border_strong }))
@@ -807,11 +783,13 @@ impl GuiApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(gpui::rems(10.0 / 13.0))
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
                         .w_full()
                         .child(
                             div()
-                                .text_size(p.text(14.0))
+                                .text_size(p.text_metric(MetricsKey::TextBody))
+                                .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(name)),
                         )
@@ -823,8 +801,8 @@ impl GuiApp {
         if rows.is_empty() {
             rows.push(
                 div()
-                    .py(gpui::rems(16.0 / 13.0))
-                    .text_size(p.text(13.0))
+                    .py(p.metric_rem(MetricsKey::SpaceMd))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.colors.no_matches")))
                     .into_any_element(),
@@ -835,14 +813,14 @@ impl GuiApp {
             .flex()
             .flex_col()
             .w_full()
-            .child(mode_row)
+            .child(mode_card)
             .child(current_card)
-            .child(div().mb(gpui::rems(16.0 / 13.0)).child(tab_strip))
+            .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tab_strip))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(gpui::rems(12.0 / 13.0))
+                    .gap(p.metric_rem(MetricsKey::SpaceMd))
                     .w_full()
                     .children(rows),
             )
@@ -853,14 +831,9 @@ impl GuiApp {
     // Hotkeys
     // ------------------------------------------------------------------
 
-    fn render_settings_hotkeys(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_hotkeys(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let search_entity = self.settings_input(SettingsField::HotkeySearch);
-        let search_box = search_input_box(p, search_entity);
+        let search_box = search_input_box_with_id(p, "settings-hotkeys-search", search_entity);
         let filter = self.settings_ui.hotkey_filter.trim().to_ascii_lowercase();
         let capture_action = self.settings_ui.hotkey_capture.clone();
         let capture_error = self.settings_ui.hotkey_capture_error.clone();
@@ -882,52 +855,34 @@ impl GuiApp {
             for keys in &configured {
                 let action = spec.action.to_string();
                 let keys_value = keys.clone();
-                let danger = p.danger;
+                let remove_id = SharedString::from(format!(
+                    "hotkey-remove-{}-{}",
+                    spec.action, keys
+                ));
+                let remove = icon_button(
+                    p,
+                    remove_id,
+                    "close",
+                    IconButtonOptions {
+                        width: p.metric(MetricsKey::IconButtonSizeSmall),
+                        height: p.metric(MetricsKey::IconButtonSizeSmall),
+                        tooltip: Some(t("settings.hotkeys.remove")),
+                        aria_label: Some(t("settings.hotkeys.remove")),
+                        close_hover: true,
+                        ..Default::default()
+                    },
+                    cx,
+                    move |this, _window, cx| {
+                        this.remove_hotkey_binding(&action, &keys_value, cx);
+                    },
+                );
                 chips.push(
                     div()
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(4.0 / 13.0))
-                        .h(gpui::rems(32.0 / 13.0))
-                        .pl(gpui::rems(10.0 / 13.0))
-                        .pr(gpui::rems(4.0 / 13.0))
-                        .rounded(gpui::rems(RADIUS_SM / 13.0))
-                        .bg(p.bg_surface)
-                        .border_1()
-                        .border_color(p.accent)
-                        .child(
-                            div()
-                                .text_size(p.text(13.0))
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(keys.clone())),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!(
-                                    "hotkey-remove-{}-{}",
-                                    spec.action, keys
-                                )))
-                                .role(Role::Button)
-                                .aria_label(t("settings.hotkeys.remove"))
-                                .group("hotkey-remove")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(gpui::rems(24.0 / 13.0))
-                                .h(gpui::rems(24.0 / 13.0))
-                                .rounded(gpui::rems(RADIUS_SM / 13.0))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(p.danger_tint))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.remove_hotkey_binding(&action, &keys_value, cx);
-                                }))
-                                .child(
-                                    icon("close", 14.0, p.text_secondary).group_hover(
-                                        "hotkey-remove",
-                                        move |style| style.text_color(danger),
-                                    ),
-                                ),
-                        )
+                        .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                        .child(key_badge(p, keys.clone(), None))
+                        .child(remove)
                         .into_any_element(),
                 );
             }
@@ -943,167 +898,132 @@ impl GuiApp {
                 }
                 let default_action = spec.action.to_string();
                 let default_keys = (*default_key).to_string();
-                let danger = p.danger;
-                let chip = div()
+                let default_id = SharedString::from(format!(
+                    "hotkey-remove-default-{}-{}",
+                    spec.action, idx
+                ));
+                let remove = icon_button(
+                    p,
+                    default_id,
+                    "close",
+                    IconButtonOptions {
+                        width: p.metric(MetricsKey::IconButtonSizeSmall),
+                        height: p.metric(MetricsKey::IconButtonSizeSmall),
+                        tooltip: Some(t("settings.hotkeys.remove")),
+                        aria_label: Some(t("settings.hotkeys.remove")),
+                        close_hover: true,
+                        ..Default::default()
+                    },
+                    cx,
+                    move |this, _window, cx| {
+                        this.disable_default_hotkey(&default_action, &default_keys, cx);
+                    },
+                );
+                let badge = div()
                     .id(SharedString::from(format!(
                         "hotkey-default-{}-{idx}",
                         spec.action
                     )))
+                    .accessibility_id(format!("hotkey-default-{}-{idx}", spec.action))
                     .flex()
                     .items_center()
-                    .gap(gpui::rems(4.0 / 13.0))
-                    .h(gpui::rems(32.0 / 13.0))
-                    .pl(gpui::rems(10.0 / 13.0))
-                    .pr(gpui::rems(4.0 / 13.0))
-                    .rounded(gpui::rems(RADIUS_SM / 13.0))
-                    .bg(p.bg_surface)
-                    .border_1()
-                    .border_color(p.border_subtle)
-                    .child(
-                        div()
-                            .text_size(p.text(13.0))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from((*default_key).to_string())),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "hotkey-remove-default-{}-{}",
-                                spec.action, idx
-                            )))
-                            .role(Role::Button)
-                            .aria_label(t("settings.hotkeys.remove"))
-                            .group("hotkey-remove-default")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(gpui::rems(24.0 / 13.0))
-                            .h(gpui::rems(24.0 / 13.0))
-                            .rounded(gpui::rems(RADIUS_SM / 13.0))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(p.danger_tint))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.disable_default_hotkey(
-                                    &default_action,
-                                    &default_keys,
-                                    cx,
-                                );
-                            }))
-                            .child(
-                                icon("close", 14.0, p.text_secondary).group_hover(
-                                    "hotkey-remove-default",
-                                    move |style| style.text_color(danger),
-                                ),
-                            ),
-                    );
-                chips.push(tip(chip, t("settings.hotkeys.default_hint"), p).into_any_element());
+                    .child(key_badge(p, (*default_key).to_string(), None));
+                chips.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                        .child(tip(badge, t("settings.hotkeys.default_hint"), p))
+                        .child(remove)
+                        .into_any_element(),
+                );
             }
             if capture_action.as_deref() == Some(spec.action) {
-                chips.push(
-                    div()
-                        .id(SharedString::from(format!("hotkey-capture-{}", spec.action)))
-                        .role(Role::Button)
-                        .aria_label(t("settings.hotkeys.capture_hint"))
-                        .flex()
-                        .items_center()
-                        .h(gpui::rems(28.0 / 13.0))
-                        .px(gpui::rems(10.0 / 13.0))
-                        .rounded(gpui::rems(RADIUS_SM / 13.0))
-                        .bg(p.accent_tint)
-                        .border_1()
-                        .border_color(p.accent)
-                        .text_size(p.text(13.0))
-                        .text_color(p.accent)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(p.bg_hover))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.cancel_hotkey_capture(cx);
-                        }))
-                        .child(SharedString::from(t("settings.hotkeys.capture_hint")))
-                        .into_any_element(),
-                );
+                chips.push(button(
+                    p,
+                    format!("hotkey-capture-{}", spec.action),
+                    t("settings.hotkeys.capture_hint"),
+                    ButtonOptions {
+                        variant: ButtonVariant::Secondary,
+                        tooltip: Some(t("settings.hotkeys.capture_hint")),
+                        ..Default::default()
+                    },
+                    cx,
+                    |this, _window, cx| {
+                        this.cancel_hotkey_capture(cx);
+                    },
+                ));
             } else {
                 let action = spec.action.to_string();
-                chips.push(
-                    div()
-                        .id(SharedString::from(format!("hotkey-add-{}", spec.action)))
-                        .role(Role::Button)
-                        .aria_label(t("settings.hotkeys.add"))
-                        .flex()
-                        .items_center()
-                        .h(gpui::rems(28.0 / 13.0))
-                        .px(gpui::rems(6.0 / 13.0))
-                        .rounded(gpui::rems(RADIUS_SM / 13.0))
-                        .text_size(p.text(13.0))
-                        .text_color(p.text_muted)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(p.bg_hover).text_color(p.text_primary))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.begin_hotkey_capture(&action, cx);
-                        }))
-                        .child(SharedString::from(t("settings.hotkeys.add")))
-                        .into_any_element(),
-                );
+                chips.push(button(
+                    p,
+                    format!("hotkey-add-{}", spec.action),
+                    t("settings.hotkeys.add"),
+                    ButtonOptions {
+                        variant: ButtonVariant::Secondary,
+                        ..Default::default()
+                    },
+                    cx,
+                    move |this, _window, cx| {
+                        this.begin_hotkey_capture(&action, cx);
+                    },
+                ));
             }
             let chips_box = div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_end()
-                .gap(gpui::rems(6.0 / 13.0))
+                .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .w_full()
                 .children(chips);
-            let row = div()
-                .w_full()
-                .border_b_1()
-                .border_color(p.border_subtle)
-                .child(
-                    FormRow::new(label)
-                        .width(WIDE_CONTROL_WIDTH)
-                        .control(chips_box)
-                        .render(p),
-                );
-            rows.push(row.into_any_element());
-        }
-        if rows.is_empty() {
             rows.push(
-                div()
-                    .py(gpui::rems(20.0 / 13.0))
-                    .text_size(p.text(13.0))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(t("settings.hotkeys.no_matches")))
-                    .into_any_element(),
+                FormRow::new(label)
+                    .width(p.metric(MetricsKey::ControlWidthWide))
+                    .control(chips_box)
+                    .render(p),
             );
         }
+        let list = if rows.is_empty() {
+            section_card(
+                p,
+                None,
+                vec![div()
+                    .py(p.metric_rem(MetricsKey::SpaceMd))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("settings.hotkeys.no_matches")))
+                    .into_any_element()],
+            )
+        } else {
+            section_card(p, None, rows)
+        };
 
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.hotkeys"), p))
-            .child(div().w_full().max_w(gpui::rems(600.0 / 13.0)).child(search_box))
-            .children(capture_error.map(|message| {
+        let mut shell = PageShell::new(t("settings.nav.hotkeys"));
+        shell = shell.child(
+            div()
+                .mb(p.metric_rem(MetricsKey::SpaceMd))
+                .w_full()
+                .child(search_box),
+        );
+        if let Some(message) = capture_error {
+            shell = shell.child(
                 div()
-                    .mt(gpui::rems(8.0 / 13.0))
-                    .text_size(p.text(13.0))
-                    .line_height(p.text(18.0))
+                    .mb(p.metric_rem(MetricsKey::SpaceSm))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                     .text_color(p.danger)
-                    .child(SharedString::from(message))
-            }))
-            .child(div().flex().flex_col().w_full().mt(gpui::rems(12.0 / 13.0)).children(rows))
-            .into_any_element()
+                    .child(SharedString::from(message)),
+            );
+        }
+        shell.child(list).render(p)
     }
 
     // ------------------------------------------------------------------
     // MCP Server
     // ------------------------------------------------------------------
 
-    fn render_settings_mcp(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_mcp(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let form = self.settings_ui.mcp_form.clone();
         let active_tab = self.settings_ui.mcp_tab;
         let token_revealed = self.settings_ui.mcp_token_revealed;
@@ -1112,7 +1032,7 @@ impl GuiApp {
             &self.settings_ui.mcp_issues,
             &self.settings_ui.diagnostics,
         );
-        let mut issue_tabs = [false; 4];
+        let mut issue_tabs = [false; McpTab::ALL.len()];
         for field in inline_errors.keys() {
             let tab_id = crate::settings_config::mcp_tab_for_issue_field(field);
             if let Some(idx) = McpTab::ALL.iter().position(|tab| tab.id() == tab_id) {
@@ -1147,31 +1067,7 @@ impl GuiApp {
                     }
                     _ => (t("settings.mcp.state.stopped"), p.text_secondary),
                 };
-                let status_badge = div()
-                    .flex()
-                    .items_center()
-                    .gap(gpui::rems(6.0 / 13.0))
-                    .h(gpui::rems(24.0 / 13.0))
-                    .px(gpui::rems(9.0 / 13.0))
-                    .rounded(gpui::rems(RADIUS_MD / 13.0))
-                    .border_1()
-                    .border_color(p.border_default)
-                    .bg(p.bg_active)
-                    .child(
-                        div()
-                            .w(gpui::rems(7.0 / 13.0))
-                            .h(gpui::rems(7.0 / 13.0))
-                            .rounded_full()
-                            .bg(badge_color),
-                    )
-                    .child(
-                        div()
-                            .text_size(p.text(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(badge_color)
-                            .child(SharedString::from(badge_label)),
-                    )
-                    .into_any_element();
+                let status_badge = badge(badge_label, p.bg_active, badge_color, p);
                 let bind_display = mcp_status
                     .as_ref()
                     .and_then(|s| s.bind.clone())
@@ -1185,7 +1081,7 @@ impl GuiApp {
                     });
                 let endpoint = format!("http://{bind_display}/mcp");
                 let busy = self.settings_ui.mcp_control_in_flight;
-                let mut action_row = div().flex().items_center().gap(gpui::rems(6.0 / 13.0));
+                let mut action_row = div().flex().items_center().gap(p.metric_rem(MetricsKey::SpaceSm));
                 if connected {
                     action_row = action_row
                         .child(button(
@@ -1229,13 +1125,6 @@ impl GuiApp {
                         |this, _window, cx| this.control_mcp_service("start", cx),
                     ));
                 }
-                let status_stack = div()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(gpui::rems(8.0 / 13.0))
-                    .child(status_badge)
-                    .child(action_row);
                 let conn_count = mcp_status
                     .as_ref()
                     .map(|s| s.connections.len())
@@ -1259,78 +1148,76 @@ impl GuiApp {
                         cx.notify();
                     },
                 );
-                let mut service_inner = div()
+                let status_stack = div()
                     .flex()
                     .flex_col()
-                    .gap(gpui::rems(8.0 / 13.0))
+                    .items_end()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .flex_shrink_0()
+                    .child(status_badge)
+                    .child(action_row);
+                let mut service_body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
                     .w_full()
+                    .py(p.metric_rem(MetricsKey::RowPaddingY))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(gpui::rems(12.0 / 13.0))
+                            .gap(p.metric_rem(MetricsKey::SpaceLg))
                             .w_full()
                             .child(
                                 div()
-                                    .min_w(gpui::rems(0.0 / 13.0))
-                                    .font_family(mono_font())
-                                    .text_size(p.text(13.0))
-                                    .text_color(p.text_secondary)
-                                    .child(SharedString::from(endpoint)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                                    .flex_1()
+                                    .min_w(rp(0.0))
+                                    .child(
+                                        div()
+                                            .font_family(mono_font())
+                                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                                            .text_color(p.text_secondary)
+                                            .child(SharedString::from(endpoint)),
+                                    )
+                                    .child(connections_button),
                             )
                             .child(status_stack),
                     );
-                if failed || state == dotterm_protocol::McpState::Stopped && mcp_status.as_ref().and_then(|s| s.error.as_ref()).is_some() {
+                if failed
+                    || state == dotterm_protocol::McpState::Stopped
+                        && mcp_status.as_ref().and_then(|s| s.error.as_ref()).is_some()
+                {
                     let raw = mcp_status
                         .as_ref()
                         .and_then(|s| s.error.clone())
                         .unwrap_or_default();
                     if !raw.is_empty() {
-                        service_inner = service_inner.child(
+                        service_body = service_body.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(gpui::rems(8.0 / 13.0))
+                                .gap(p.metric_rem(MetricsKey::SpaceSm))
                                 .w_full()
-                                .text_size(p.text(13.0))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
+                                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                                 .text_color(p.danger)
-                                .child(icon("alert", 15.0, p.danger))
+                                .child(ui_icon_inline("alert", p, p.danger))
                                 .child(SharedString::from(mcp_service_error_text(&raw))),
                         );
                     }
                 }
-                let service_card = panel_card(p)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(gpui::rems(10.0 / 13.0))
-                            .w_full()
-                            .h(gpui::rems(44.0 / 13.0))
-                            .px(gpui::rems(14.0 / 13.0))
-                            .border_b_1()
-                            .border_color(p.border_subtle)
-                            .bg(p.bg_canvas)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from(t("settings.mcp.section.service"))),
-                            )
-                            .child(connections_button),
-                    )
-                    .child(
-                        div()
-                            .px(gpui::rems(14.0 / 13.0))
-                            .py(gpui::rems(12.0 / 13.0))
-                            .w_full()
-                            .child(service_inner),
-                    );
-                rows.push(service_card.into_any_element());
+                rows.push(section_card(
+                    p,
+                    Some(&t("settings.mcp.section.service")),
+                    vec![service_body.into_any_element()],
+                ));
 
-                // ---- 服务选项 ----
+                // ---- 服务选项（即时写回） ----
                 let enabled = form.enabled;
                 let stdio = form.stdio;
                 let http = form.streamable_http;
@@ -1345,9 +1232,7 @@ impl GuiApp {
                             p,
                             enabled,
                             cx,
-                            move |this, cx| {
-                                this.set_mcp_form_bool(move |f| f.enabled = !enabled, cx)
-                            },
+                            move |this, cx| this.set_mcp_bool_field("enabled", !enabled, cx),
                         ),
                         mcp_errors_for(&inline_errors, "enabled"),
                     ),
@@ -1360,9 +1245,7 @@ impl GuiApp {
                             p,
                             stdio,
                             cx,
-                            move |this, cx| {
-                                this.set_mcp_form_bool(move |f| f.stdio = !stdio, cx)
-                            },
+                            move |this, cx| this.set_mcp_bool_field("stdio", !stdio, cx),
                         ),
                         Vec::new(),
                     ),
@@ -1376,7 +1259,7 @@ impl GuiApp {
                             http,
                             cx,
                             move |this, cx| {
-                                this.set_mcp_form_bool(move |f| f.streamable_http = !http, cx)
+                                this.set_mcp_bool_field("streamable_http", !http, cx)
                             },
                         ),
                         mcp_errors_for(&inline_errors, "transports"),
@@ -1390,33 +1273,29 @@ impl GuiApp {
                             p,
                             auto_start,
                             cx,
-                            move |this, cx| {
-                                this.set_mcp_form_bool(move |f| f.auto_start = !auto_start, cx)
-                            },
+                            move |this, cx| this.set_mcp_bool_field("auto_start", !auto_start, cx),
                         ),
                         mcp_errors_for(&inline_errors, "auto_start"),
                     ),
                 ];
-                rows.push(mcp_section_card(
+                rows.push(section_card(
                     p,
-                    Some(t("settings.mcp.section.options")),
+                    Some(&t("settings.mcp.section.options")),
                     option_rows,
                 ));
 
-                // ---- 监听与认证 ----
+                // ---- 监听与认证（成组校验后一次性生效） ----
                 let bind_errors = mcp_errors_for(&inline_errors, "bind");
                 let bind_invalid = mcp_has_error(&bind_errors);
                 let allow_non_loopback = form.allow_non_loopback;
                 let token_errors = mcp_errors_for(&inline_errors, "token_secret");
                 let token_invalid = mcp_has_error(&token_errors);
+
                 let token_eye = icon_button(
                     p,
                     "settings-mcp-token-eye",
                     if token_revealed { "eye-off" } else { "eye" },
                     IconButtonOptions {
-                        width: 28.0,
-                        height: 28.0,
-                        icon_size: 15.0,
                         tooltip: Some(t("settings.mcp.token.eye")),
                         aria_label: Some(t("settings.mcp.token.eye")),
                         ..Default::default()
@@ -1424,15 +1303,13 @@ impl GuiApp {
                     cx,
                     |this, _window, cx| this.toggle_mcp_token_reveal(cx),
                 );
-                let token_field_width = MCP_CONTROL_WIDTH - 112.0;
                 let token_field: AnyElement = if token_revealed {
                     input_box_styled(
                         p,
                         self.settings_input(SettingsField::McpTokenSecret),
                         InputBoxStyle {
-                            width: Some(token_field_width),
                             invalid: token_invalid,
-                            end_slot: Some(token_eye.into_any_element()),
+                            end_slot: Some(token_eye),
                             ..Default::default()
                         },
                     )
@@ -1441,14 +1318,14 @@ impl GuiApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(gpui::rems(6.0 / 13.0))
-                        .w(gpui::rems(token_field_width / 13.0))
-                        .h(gpui::rems(CONTROL_HEIGHT / 13.0))
-                        .pl(gpui::rems(10.0 / 13.0))
-                        .pr(gpui::rems(4.0 / 13.0))
-                        .rounded(gpui::rems(RADIUS_SM / 13.0))
+                        .w_full()
+                        .min_w(rp(0.0))
+                        .h(p.metric_rem(MetricsKey::ControlHeight))
+                        .pl(p.metric_rem(MetricsKey::InputPaddingX))
+                        .pr(p.metric_rem(MetricsKey::SpaceXs))
+                        .rounded(p.metric_rem(MetricsKey::RadiusSm))
                         .bg(p.bg_surface)
-                        .border_1()
+                        .border(p.metric_rem(MetricsKey::BorderWidth))
                         .border_color(if token_invalid {
                             p.danger
                         } else {
@@ -1457,10 +1334,10 @@ impl GuiApp {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(gpui::rems(0.0 / 13.0))
+                                .min_w(rp(0.0))
                                 .overflow_hidden()
                                 .font_family(mono_font())
-                                .text_size(p.text(13.0))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
                                 .text_color(p.text_primary)
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1480,34 +1357,38 @@ impl GuiApp {
                 let token_control = div()
                     .flex()
                     .items_center()
-                    .justify_end()
-                    .gap(gpui::rems(6.0 / 13.0))
-                    .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
-                    .child(token_field)
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .w_full()
+                    .child(div().flex_1().min_w(rp(0.0)).child(token_field))
                     .child(token_generate)
                     .into_any_element();
+                let save_button = primary_button(
+                    p,
+                    "settings-mcp-save",
+                    t("settings.mcp.save"),
+                    Some("check"),
+                    self.settings_ui.save_status != SaveStatus::Saving,
+                    cx,
+                    |this, window, cx| this.save_mcp_form(window, cx),
+                );
                 let listen_rows = vec![
                     FormRow::new(t("settings.mcp.bind_ip"))
                         .description(t("settings.mcp.bind_ip_desc"))
-                        .width(MCP_CONTROL_WIDTH)
-                        .min_height(MCP_ROW_HEIGHT)
-                        .align_start()
+                        .width(p.metric(MetricsKey::ControlWidth))
                         .control(input_box(
                             p,
                             self.settings_input(SettingsField::McpBind),
-                            MCP_CONTROL_WIDTH,
+                            p.metric(MetricsKey::ControlWidth),
                             bind_invalid,
                         ))
                         .errors(bind_errors)
                         .render(p),
                     FormRow::new(t("settings.mcp.bind_port"))
-                        .width(MCP_CONTROL_WIDTH)
-                        .min_height(MCP_ROW_HEIGHT)
-                        .align_start()
+                        .width(p.metric(MetricsKey::ControlWidth))
                         .control(input_box(
                             p,
                             self.settings_input(SettingsField::McpBindPort),
-                            MCP_CONTROL_WIDTH,
+                            p.metric(MetricsKey::ControlWidth),
                             false,
                         ))
                         .render(p),
@@ -1521,26 +1402,30 @@ impl GuiApp {
                             allow_non_loopback,
                             cx,
                             move |this, cx| {
-                                this.set_mcp_form_bool(
-                                    move |f| f.allow_non_loopback = !allow_non_loopback,
-                                    cx,
-                                )
+                                this.set_mcp_allow_non_loopback(!allow_non_loopback, cx)
                             },
                         ),
-                        mcp_errors_for(&inline_errors, "allow_non_loopback"),
+                        Vec::new(),
                     ),
                     FormRow::new(t("settings.mcp.token_secret"))
                         .description(t("settings.mcp.token.desc"))
-                        .width(MCP_CONTROL_WIDTH)
-                        .min_height(MCP_ROW_HEIGHT)
+                        .width(p.metric(MetricsKey::ControlWidth))
                         .align_start()
                         .control(token_control)
                         .errors(token_errors)
                         .render(p),
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .w_full()
+                        .py(p.metric_rem(MetricsKey::SpaceSm))
+                        .child(save_button)
+                        .into_any_element(),
                 ];
-                rows.push(mcp_section_card(
+                rows.push(section_card(
                     p,
-                    Some(t("settings.mcp.section.listen_auth")),
+                    Some(&t("settings.mcp.section.listen_auth")),
                     listen_rows,
                 ));
 
@@ -1551,8 +1436,8 @@ impl GuiApp {
                     .flex_col()
                     .w_full()
                     .font_family(mono_font())
-                    .text_size(p.text(12.5))
-                    .line_height(p.text(18.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                     .text_color(p.text_secondary)
                     .overflow_hidden();
                 for line in preview.lines() {
@@ -1566,10 +1451,10 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .p(gpui::rems(12.0 / 13.0))
-                    .rounded(gpui::rems(RADIUS_MD / 13.0))
+                    .p(p.metric_rem(MetricsKey::SpaceMd))
+                    .rounded(p.metric_rem(MetricsKey::RadiusMd))
                     .bg(p.bg_canvas)
-                    .border_1()
+                    .border(p.metric_rem(MetricsKey::BorderWidth))
                     .border_color(p.border_subtle)
                     .child(preview_lines);
                 let copy_button = secondary_button(
@@ -1580,40 +1465,23 @@ impl GuiApp {
                     cx,
                     |this, _window, cx| this.copy_mcp_install_prompt(cx),
                 );
-                let client_card = panel_card(p)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .w_full()
-                            .h(gpui::rems(44.0 / 13.0))
-                            .px(gpui::rems(14.0 / 13.0))
-                            .border_b_1()
-                            .border_color(p.border_subtle)
-                            .bg(p.bg_canvas)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from(t("settings.mcp.section.client_access"))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(gpui::rems(10.0 / 13.0))
-                            .w_full()
-                            .px(gpui::rems(14.0 / 13.0))
-                            .py(gpui::rems(12.0 / 13.0))
-                            .child(preview_box)
-                            .child(div().flex().justify_end().child(copy_button)),
-                    );
-                rows.push(client_card.into_any_element());
+                let client_body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .w_full()
+                    .py(p.metric_rem(MetricsKey::RowPaddingY))
+                    .child(preview_box)
+                    .child(div().flex().justify_end().child(copy_button))
+                    .into_any_element();
+                rows.push(section_card(
+                    p,
+                    Some(&t("settings.mcp.section.client_access")),
+                    vec![client_body],
+                ));
             }
             McpTab::Access => {
-                // 访问控制：网络访问限制 + 工具权限 + 限额
-                rows.push(mcp_section_row(p, t("settings.mcp.section.access")));
+                let mut access_rows = Vec::new();
                 for (field, settings_field, title_key, desc_key) in [
                     (
                         "access.allow",
@@ -1648,21 +1516,26 @@ impl GuiApp {
                 ] {
                     let errors = mcp_errors_for(&inline_errors, field);
                     let invalid = mcp_has_error(&errors);
-                    rows.push(mcp_form_row(
+                    access_rows.push(mcp_form_row(
                         p,
                         t(title_key),
                         Some(t(desc_key)),
                         input_box(
                             p,
                             self.settings_input(settings_field),
-                            MCP_CONTROL_WIDTH,
+                            p.metric(MetricsKey::ControlWidth),
                             invalid,
                         ),
                         errors,
                     ));
                 }
+                rows.push(section_card(
+                    p,
+                    Some(&t("settings.mcp.section.access")),
+                    access_rows,
+                ));
 
-                rows.push(mcp_section_row(p, t("settings.mcp.section.tools")));
+                let mut tool_rows = Vec::new();
                 for (idx, group) in crate::settings_config::MCP_TOOL_GROUPS
                     .iter()
                     .enumerate()
@@ -1675,7 +1548,7 @@ impl GuiApp {
                         cx,
                         move |this, cx| this.set_mcp_tool_group(idx, cx),
                     );
-                    rows.push(mcp_form_row(
+                    tool_rows.push(mcp_form_row(
                         p,
                         t(group.label_key),
                         Some(t(group.desc_key)),
@@ -1683,8 +1556,13 @@ impl GuiApp {
                         Vec::new(),
                     ));
                 }
+                rows.push(section_card(
+                    p,
+                    Some(&t("settings.mcp.section.tools")),
+                    tool_rows,
+                ));
 
-                rows.push(mcp_section_row(p, t("settings.mcp.section.limits")));
+                let mut limit_rows = Vec::new();
                 for (field, settings_field, title_key, desc_key) in [
                     (
                         "limits.max_body_bytes",
@@ -1716,26 +1594,24 @@ impl GuiApp {
                     let input = input_box(
                         p,
                         self.settings_input(settings_field),
-                        MCP_NUMERIC_WIDTH,
+                        p.metric(MetricsKey::ControlWidthNumeric),
                         invalid,
                     );
-                    let control = div()
-                        .flex()
-                        .justify_end()
-                        .w(gpui::rems(MCP_CONTROL_WIDTH / 13.0))
-                        .child(input)
-                        .into_any_element();
-                    rows.push(mcp_form_row(
+                    limit_rows.push(mcp_form_row(
                         p,
                         t(title_key),
                         Some(t(desc_key)),
-                        control,
+                        input,
                         errors,
                     ));
                 }
+                rows.push(section_card(
+                    p,
+                    Some(&t("settings.mcp.section.limits")),
+                    limit_rows,
+                ));
             }
             McpTab::Sessions => {
-                // 会话权限：按用户分组 / 会话允许 MCP 控制（独立 Tab）
                 let groups = self.panel_profile_groups();
                 let ungrouped = self.panel_group_sessions(None);
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
@@ -1846,105 +1722,46 @@ impl GuiApp {
             }
         }
 
-        let save_button = primary_button(
-            p,
-            "settings-mcp-save",
-            t("settings.mcp.save"),
-            Some("check"),
-            self.settings_ui.save_status != SaveStatus::Saving,
-            cx,
-            |this, window, cx| this.save_mcp_form(window, cx),
-        );
-
         let mut diagnostic_rows: Vec<AnyElement> = Vec::new();
         for (message, is_error) in unmapped_diagnostics {
             diagnostic_rows.push(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                     .text_color(if is_error { p.danger } else { p.warning })
                     .child(SharedString::from(message))
                     .into_any_element(),
             );
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
+        let mut shell = PageShell::new(t("settings.nav.mcp"))
+            .description(t("settings.mcp.description"))
             .child(
                 div()
-                    .h(gpui::rems(36.0 / 13.0))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(p.text(24.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t("settings.nav.mcp"))),
-                    ),
-            )
-            .child(
-                div()
-                    .h(gpui::rems(20.0 / 13.0))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(p.text(13.0))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(t("settings.mcp.description"))),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(gpui::rems(10.0 / 13.0))
+                    .mb(p.metric_rem(MetricsKey::SpaceMd))
+                    .w_full()
                     .child(mcp_tab_strip(p, active_tab, issue_tabs, cx)),
             )
-            .child(
+            .children(rows);
+        if !diagnostic_rows.is_empty() {
+            shell = shell.child(
                 div()
                     .flex()
                     .flex_col()
+                    .gap(p.metric_rem(MetricsKey::SpaceXs))
                     .w_full()
-                    .min_h(gpui::rems(MCP_BODY_MIN_HEIGHT / 13.0))
-                    .pt(gpui::rems(12.0 / 13.0))
-                    .children(rows),
-            )
-            .children((!diagnostic_rows.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(gpui::rems(4.0 / 13.0))
-                    .w_full()
-                    .mt(gpui::rems(8.0 / 13.0))
-                    .children(diagnostic_rows)
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(gpui::rems(10.0 / 13.0))
-                    .w_full()
-                    .mt(gpui::rems(16.0 / 13.0))
-                    .h(gpui::rems(52.0 / 13.0))
-                    .border_t_1()
-                    .border_color(p.border_subtle)
-                    .child(save_button),
-            )
-            .into_any_element()
+                    .mb(p.metric_rem(MetricsKey::SpaceMd))
+                    .children(diagnostic_rows),
+            );
+        }
+        shell.render(p)
     }
 
     // ------------------------------------------------------------------
     // Plugins
     // ------------------------------------------------------------------
 
-    fn render_settings_plugins(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_plugins(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let plugins = self.plugins.clone();
         let folder_button = secondary_button(
             p,
@@ -1954,168 +1771,151 @@ impl GuiApp {
             cx,
             |this, _window, cx| this.open_plugins_folder(cx),
         );
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(gpui::rems(24.0 / 13.0))
-            .w_full()
-            .child(
-                div()
-                    .h(gpui::rems(36.0 / 13.0))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(p.text(24.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t("settings.nav.plugins"))),
-                    ),
-            )
-            .child(folder_button);
 
-        let mut installed_rows: Vec<AnyElement> = {
-            let mut rows: Vec<AnyElement> = Vec::new();
-            for plugin in &plugins {
-                let plugin_id = plugin.id.clone();
-                let toggle_id = plugin_id.clone();
-                let enabled = plugin.enabled;
-                let valid = plugin.valid;
-                let state_label = if !valid {
-                    t("settings.plugins.state.invalid")
-                } else if enabled {
-                    t("settings.plugins.state.enabled")
-                } else {
-                    t("settings.plugins.state.disabled")
-                };
-                let state_color = if !valid {
-                    p.danger
-                } else if enabled {
-                    p.success
-                } else {
-                    p.text_muted
-                };
-                let kind_label = if plugin.kind == dotterm_protocol::PluginKind::Wasm {
-                    t("settings.plugins.kind.wasm")
-                } else {
-                    t("settings.plugins.kind.external")
-                };
-                let diagnostics: Vec<(String, bool)> = plugin
-                    .diagnostics
-                    .iter()
-                    .filter(|diag| diag.severity == "error" || diag.severity == "warning")
-                    .map(|diag| {
-                        let severity = if diag.severity == "error" {
-                            t("settings.plugins.diagnostic.error")
-                        } else {
-                            t("settings.plugins.diagnostic.warning")
-                        };
-                        (
-                            format!("{severity}  {}: {}", diag.code, diag.message),
-                            diag.severity == "error",
-                        )
-                    })
-                    .collect();
-                let toggle = toggle_switch(
-                    SharedString::from(format!("settings-plugin-toggle-{}", plugin_id)),
-                    p,
-                    enabled,
-                    cx,
-                    move |this, cx| this.set_plugin_enabled(&toggle_id, !enabled, cx),
-                );
-
-                let mut info = div()
-                    .flex()
-                    .flex_col()
-                    .gap(gpui::rems(2.0 / 13.0))
-                    .flex_1()
-                    .min_w(gpui::rems(0.0 / 13.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(gpui::rems(8.0 / 13.0))
-                            .child(
-                                div()
-                                    .text_size(p.text(14.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from(plugin.name.clone())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(p.text(13.0))
-                                    .text_color(p.text_muted)
-                                    .child(SharedString::from(plugin.version.clone())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(p.text(13.0))
-                                    .text_color(p.text_secondary)
-                                    .child(SharedString::from(kind_label)),
-                            ),
+        let mut installed_rows: Vec<AnyElement> = Vec::new();
+        for plugin in &plugins {
+            let plugin_id = plugin.id.clone();
+            let toggle_id = plugin_id.clone();
+            let enabled = plugin.enabled;
+            let valid = plugin.valid;
+            let state_label = if !valid {
+                t("settings.plugins.state.invalid")
+            } else if enabled {
+                t("settings.plugins.state.enabled")
+            } else {
+                t("settings.plugins.state.disabled")
+            };
+            let state_color = if !valid {
+                p.danger
+            } else if enabled {
+                p.success
+            } else {
+                p.text_muted
+            };
+            let kind_label = if plugin.kind == dotterm_protocol::PluginKind::Wasm {
+                t("settings.plugins.kind.wasm")
+            } else {
+                t("settings.plugins.kind.external")
+            };
+            let diagnostics: Vec<(String, bool)> = plugin
+                .diagnostics
+                .iter()
+                .filter(|diag| diag.severity == "error" || diag.severity == "warning")
+                .map(|diag| {
+                    let severity = if diag.severity == "error" {
+                        t("settings.plugins.diagnostic.error")
+                    } else {
+                        t("settings.plugins.diagnostic.warning")
+                    };
+                    (
+                        format!("{severity}  {}: {}", diag.code, diag.message),
+                        diag.severity == "error",
                     )
-                    .children(plugin.description.clone().map(|desc| {
-                        div()
-                            .text_size(p.text(13.0))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(desc))
-                    }));
-                for (message, is_error) in diagnostics {
-                    info = info.child(
-                        div()
-                            .text_size(p.text(13.0))
-                            .text_color(if is_error { p.danger } else { p.warning })
-                            .child(SharedString::from(message)),
-                    );
-                }
-                if let Some(error) = plugin.last_error.clone() {
-                    info = info.child(
-                        div()
-                            .text_size(p.text(13.0))
-                            .text_color(p.danger)
-                            .child(SharedString::from(t_args(
-                                "settings.plugins.last_error",
-                                &[("message", error)],
-                            ))),
-                    );
-                }
+                })
+                .collect();
+            let toggle = toggle_switch(
+                SharedString::from(format!("settings-plugin-toggle-{}", plugin_id)),
+                p,
+                enabled,
+                cx,
+                move |this, cx| this.set_plugin_enabled(&toggle_id, !enabled, cx),
+            );
 
-                let row = div()
-                    .flex()
-                    .items_start()
-                    .gap(gpui::rems(12.0 / 13.0))
-                    .w_full()
-                    .min_h(gpui::rems(92.0 / 13.0))
-                    .px(gpui::rems(14.0 / 13.0))
-                    .py(gpui::rems(12.0 / 13.0))
-                    .rounded(gpui::rems(RADIUS_LG / 13.0))
-                    .bg(p.bg_surface)
-                    .border_1()
-                    .border_color(p.border_subtle)
-                    .child(icon("puzzle", 18.0, p.text_secondary))
-                    .child(info)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap(gpui::rems(6.0 / 13.0))
-                            .w(gpui::rems(96.0 / 13.0))
-                            .flex_shrink_0()
-                            .child(toggle)
-                            .child(
-                                div()
-                                    .text_size(p.text(13.0))
-                                    .text_color(state_color)
-                                    .child(SharedString::from(state_label)),
-                            ),
-                    );
-                rows.push(row.into_any_element());
+            let mut info = div()
+                .flex()
+                .flex_col()
+                .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                .flex_1()
+                .min_w(rp(0.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .child(
+                            div()
+                                .text_size(p.text_metric(MetricsKey::TextBody))
+                                .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text_primary)
+                                .child(SharedString::from(plugin.name.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
+                                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                                .text_color(p.text_muted)
+                                .child(SharedString::from(plugin.version.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
+                                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                                .text_color(p.text_secondary)
+                                .child(SharedString::from(kind_label)),
+                        ),
+                )
+                .children(plugin.description.clone().map(|desc| {
+                    div()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                        .text_color(p.text_muted)
+                        .child(SharedString::from(desc))
+                }));
+            for (message, is_error) in diagnostics {
+                info = info.child(
+                    div()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                        .text_color(if is_error { p.danger } else { p.warning })
+                        .child(SharedString::from(message)),
+                );
             }
-            rows
-        };
+            if let Some(error) = plugin.last_error.clone() {
+                info = info.child(
+                    div()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                        .text_color(p.danger)
+                        .child(SharedString::from(t_args(
+                            "settings.plugins.last_error",
+                            &[("message", error)],
+                        ))),
+                );
+            }
+
+            let row = div()
+                .flex()
+                .items_start()
+                .gap(p.metric_rem(MetricsKey::SpaceMd))
+                .w_full()
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                .py(p.metric_rem(MetricsKey::SpaceSm))
+                .rounded(p.metric_rem(MetricsKey::RadiusLg))
+                .bg(p.bg_card)
+                .border(p.metric_rem(MetricsKey::BorderWidth))
+                .border_color(p.border_subtle)
+                .child(ui_icon_nav("puzzle", p, p.text_secondary))
+                .child(info)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .flex_shrink_0()
+                        .child(toggle)
+                        .child(
+                            div()
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
+                                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                                .text_color(state_color)
+                                .child(SharedString::from(state_label)),
+                        ),
+                );
+            installed_rows.push(row.into_any_element());
+        }
         if installed_rows.is_empty() {
             installed_rows.push(
                 div()
@@ -2123,9 +1923,9 @@ impl GuiApp {
                     .items_center()
                     .justify_center()
                     .w_full()
-                    .py(gpui::rems(14.0 / 13.0))
-                    .text_size(p.text(13.0))
-                    .line_height(p.text(18.0))
+                    .py(p.metric_rem(MetricsKey::SpaceMd))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.plugins.empty")))
                     .into_any_element(),
@@ -2135,91 +1935,89 @@ impl GuiApp {
             .id("settings-plugins-installed-list")
             .flex()
             .flex_col()
-            .gap(gpui::rems(8.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .w_full()
-            .min_h(gpui::rems(84.0 / 13.0))
-            .p(gpui::rems(12.0 / 13.0))
-            .rounded(gpui::rems(RADIUS_LG / 13.0))
+            .min_h(p.metric_rem(MetricsKey::RowMinHeight))
+            .p(p.metric_rem(MetricsKey::ListCardPadding))
+            .rounded(p.metric_rem(MetricsKey::RadiusLg))
             .bg(p.bg_canvas)
-            .border_1()
+            .border(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_default)
             .children(installed_rows)
             .into_any_element();
 
-        let memory_input = self.settings_input(SettingsField::WasmDefaultMemory);
         let memory_error = self.settings_field_error("wasm_memory");
-        let fuel_input = self.settings_input(SettingsField::WasmDefaultFuel);
         let fuel_error = self.settings_field_error("wasm_fuel");
-        let timeout_input = self.settings_input(SettingsField::WasmDefaultTimeout);
         let timeout_error = self.settings_field_error("wasm_timeout");
+        let numeric_width = p.metric(MetricsKey::ControlWidthNumeric);
         let memory_row = FormRow::new(t("settings.plugins.wasm.memory"))
             .description(t("settings.plugins.wasm.memory_desc"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(numeric_width)
             .control(text_input_control(
                 p,
-                memory_input,
-                NUMERIC_CONTROL_WIDTH,
+                self.settings_input(SettingsField::WasmDefaultMemory),
+                numeric_width,
                 memory_error,
             ))
             .render(p);
         let fuel_row = FormRow::new(t("settings.plugins.wasm.fuel"))
             .description(t("settings.plugins.wasm.fuel_desc"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(numeric_width)
             .control(text_input_control(
                 p,
-                fuel_input,
-                NUMERIC_CONTROL_WIDTH,
+                self.settings_input(SettingsField::WasmDefaultFuel),
+                numeric_width,
                 fuel_error,
             ))
             .render(p);
         let timeout_row = FormRow::new(t("settings.plugins.wasm.timeout"))
             .description(t("settings.plugins.wasm.timeout_desc"))
-            .width(NUMERIC_CONTROL_WIDTH)
+            .width(numeric_width)
             .control(text_input_control(
                 p,
-                timeout_input,
-                NUMERIC_CONTROL_WIDTH,
+                self.settings_input(SettingsField::WasmDefaultTimeout),
+                numeric_width,
                 timeout_error,
             ))
             .render(p);
-        let wasm_section = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(section_title(&t("settings.plugins.wasm.title"), p))
-            .child(memory_row)
-            .child(fuel_row)
-            .child(timeout_row);
+        let wasm_section = section_card(
+            p,
+            Some(&t("settings.plugins.wasm.title")),
+            vec![memory_row, fuel_row, timeout_row],
+        );
         let installed_section = div()
             .flex()
             .flex_col()
             .w_full()
-            .child(section_title(&t("settings.plugins.installed"), p))
-            .child(plugin_rows);
+            .mb(p.metric_rem(MetricsKey::CardGap))
+            .child(panel_section_header(
+                p,
+                t("settings.plugins.installed"),
+                None,
+                false,
+            ))
+            .child(plugin_rows)
+            .into_any_element();
 
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(header)
+        PageShell::new(t("settings.nav.plugins"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .w_full()
+                    .mb(p.metric_rem(MetricsKey::SpaceMd))
+                    .child(folder_button),
+            )
             .child(wasm_section)
             .child(installed_section)
-            .into_any_element()
+            .render(p)
     }
 
-    fn render_settings_config_sync(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_config_sync(&mut self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
         // Config sync has no backend yet: keep the info card only. The config
-        // folder entry lives in the top-bar help overlay.
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(page_title(&t("settings.nav.config_sync"), p))
+        // folder entry lives in the About page and config-file page.
+        PageShell::new(t("settings.nav.config_sync"))
             .child(info_card(
                 p,
                 "cloud",
@@ -2227,19 +2025,14 @@ impl GuiApp {
                 t("settings.config_sync.desc"),
                 None,
             ))
-            .into_any_element()
+            .render(p)
     }
 
     // ------------------------------------------------------------------
     // Raw config file
     // ------------------------------------------------------------------
 
-    fn render_settings_config_file(
-        &mut self,
-        p: &Palette,
-        _density: UiDensity,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_config_file(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let text = self.settings_ui.config_text.clone();
         let valid = crate::settings_config::config_text_is_valid(&text);
         let config_input = self.settings_ui.config_input.clone();
@@ -2259,22 +2052,22 @@ impl GuiApp {
             .flex_col()
             .flex_1()
             .w_full()
-            .min_w(gpui::rems(0.0 / 13.0))
-            .min_h(gpui::rems(0.0 / 13.0))
-            .rounded(gpui::rems(RADIUS_SM / 13.0))
-            .bg(p.bg_surface)
-            .border_1()
+            .min_w(rp(0.0))
+            .min_h(rp(0.0))
+            .rounded(p.metric_rem(MetricsKey::RadiusSm))
+            .bg(p.bg_card)
+            .border(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(if valid { p.border_default } else { p.danger })
-            .p(gpui::rems(10.0 / 13.0))
+            .p(p.metric_rem(MetricsKey::InputPaddingX))
             .overflow_hidden()
             .font_family(mono_font())
-            .text_size(p.text(13.0))
+            .text_size(p.text_metric(MetricsKey::TextDesc))
             .text_color(p.text_primary)
             .child(
                 div()
                     .flex()
                     .flex_1()
-                    .min_h(gpui::rems(0.0 / 13.0))
+                    .min_h(rp(0.0))
                     .items_start()
                     .children(config_input.map(|input| super::util::textarea_widget(&input))),
             );
@@ -2314,7 +2107,8 @@ impl GuiApp {
             let color = if severity == "warning" { p.warning } else { p.danger };
             diagnostic_rows.push(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                     .text_color(color)
                     .child(SharedString::from(message))
                     .into_any_element(),
@@ -2326,37 +2120,46 @@ impl GuiApp {
             .flex_col()
             .flex_1()
             .w_full()
-            .min_h(gpui::rems(0.0 / 13.0))
-            .child(page_title(&t("settings.nav.config_file"), p))
-            .child(editor_box)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(gpui::rems(12.0 / 13.0))
-                    .w_full()
-                    .mt(gpui::rems(12.0 / 13.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap(gpui::rems(8.0 / 13.0))
-                            .flex_shrink_0()
-                            .child(open_folder_button)
-                            .child(save_button),
-                    ),
-            )
+            .h_full()
+            .min_w(rp(0.0))
+            .min_h(rp(0.0))
+            .items_center()
+            .px(p.metric_rem(MetricsKey::SpaceXl))
+            .pt(p.metric_rem(MetricsKey::SpaceXl))
+            .pb(p.metric_rem(MetricsKey::SpaceXl))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(gpui::rems(4.0 / 13.0))
+                    .flex_1()
                     .w_full()
-                    .mt(gpui::rems(8.0 / 13.0))
-                    .children(diagnostic_rows),
+                    .max_w(p.metric_rem(MetricsKey::ContentMaxWidth))
+                    .min_w(rp(0.0))
+                    .min_h(rp(0.0))
+                    .child(page_title(&t("settings.nav.config_file"), p))
+                    .child(editor_box)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(p.metric_rem(MetricsKey::SpaceSm))
+                            .w_full()
+                            .mt(p.metric_rem(MetricsKey::SpaceMd))
+                            .flex_shrink_0()
+                            .child(open_folder_button)
+                            .child(save_button),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(p.metric_rem(MetricsKey::SpaceXs))
+                            .w_full()
+                            .mt(p.metric_rem(MetricsKey::SpaceSm))
+                            .flex_shrink_0()
+                            .children(diagnostic_rows),
+                    ),
             )
             .into_any_element()
     }
@@ -2376,25 +2179,17 @@ impl GuiApp {
         }
         let p = self.palette();
         let (vw, vh) = self.viewport;
-        let scale = self.ui_scale_factor();
         let status = self.settings_ui.mcp_status.clone();
         let connections = status
             .as_ref()
             .map(|s| s.connections.clone())
             .unwrap_or_default();
-        let width = (760.0 * scale).min((vw - 32.0 * scale).max(420.0 * scale));
-        let max_h = (vh - 96.0 * scale).max(300.0 * scale);
-        let left = ((vw - width) / 2.0).max(8.0);
-        let top = ((vh - max_h) / 2.0).max(12.0);
 
         let refresh = icon_button(
             &p,
             "settings-mcp-connections-refresh",
             "refresh",
             IconButtonOptions {
-                width: 30.0,
-                height: 30.0,
-                icon_size: 14.0,
                 tooltip: Some(t("settings.mcp.connections.refresh")),
                 aria_label: Some(t("settings.mcp.connections.refresh")),
                 ..Default::default()
@@ -2405,77 +2200,57 @@ impl GuiApp {
                 cx.notify();
             },
         );
-        let close = icon_button(
-            &p,
-            "settings-mcp-connections-close",
-            "close",
-            IconButtonOptions {
-                width: 30.0,
-                height: 30.0,
-                icon_size: 14.0,
-                tooltip: Some(t("connection.cancel")),
-                aria_label: Some(t("connection.cancel")),
-                ..Default::default()
-            },
-            cx,
-            |this, _window, cx| {
-                this.settings_ui.mcp_connections_open = false;
-                cx.notify();
-            },
-        );
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(gpui::rems(10.0 / 13.0))
-            .w_full()
-            .h(gpui::rems(50.0 / 13.0))
-            .px(gpui::rems(18.0 / 13.0))
-            .border_b_1()
-            .border_color(p.border_subtle)
-            .child(
-                div()
-                    .text_size(p.text(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("settings.mcp.connections.title"))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(gpui::rems(4.0 / 13.0))
-                    .child(refresh)
-                    .child(close),
-            );
+
+        let remote_w = p.metric(MetricsKey::ControlWidthNumeric);
+        let duration_w =
+            p.metric(MetricsKey::SpaceXl) + p.metric(MetricsKey::SpaceXl) + p.metric(MetricsKey::SpaceMd);
+        let activity_w = duration_w;
+        let requests_w = p.metric(MetricsKey::SpaceXl) + p.metric(MetricsKey::SpaceSm);
 
         let col_header = div()
             .flex()
             .items_center()
-            .gap(gpui::rems(10.0 / 13.0))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .w_full()
-            .h(gpui::rems(34.0 / 13.0))
-            .px(gpui::rems(18.0 / 13.0))
+            .h(p.metric_rem(MetricsKey::ListGroupHeight))
+            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .bg(p.bg_canvas)
-            .border_b_1()
+            .border_b(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
-            .text_size(p.text(12.5))
+            .text_size(p.text_metric(MetricsKey::TextDesc))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.text_muted)
             .child(div().flex_1().child(SharedString::from(t("settings.mcp.connections.client"))))
-            .child(div().w(gpui::rems(150.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.remote"))))
-            .child(div().w(gpui::rems(84.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.duration"))))
-            .child(div().w(gpui::rems(84.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.last_activity"))))
-            .child(div().w(gpui::rems(56.0 / 13.0)).flex_shrink_0().child(SharedString::from(t("settings.mcp.connections.requests"))));
+            .child(
+                div()
+                    .w(rp(remote_w))
+                    .flex_shrink_0()
+                    .child(SharedString::from(t("settings.mcp.connections.remote"))),
+            )
+            .child(
+                div()
+                    .w(rp(duration_w))
+                    .flex_shrink_0()
+                    .child(SharedString::from(t("settings.mcp.connections.duration"))),
+            )
+            .child(
+                div()
+                    .w(rp(activity_w))
+                    .flex_shrink_0()
+                    .child(SharedString::from(t("settings.mcp.connections.last_activity"))),
+            )
+            .child(
+                div()
+                    .w(rp(requests_w))
+                    .flex_shrink_0()
+                    .child(SharedString::from(t("settings.mcp.connections.requests"))),
+            );
 
         let mut body = div()
             .id("mcp-connections-list")
             .flex()
             .flex_col()
-            .w_full()
-            .flex_1()
-            .min_h(gpui::rems(0.0 / 13.0))
-            .overflow_y_scroll();
+            .w_full();
         if connections.is_empty() {
             body = body.child(
                 div()
@@ -2483,8 +2258,8 @@ impl GuiApp {
                     .items_center()
                     .justify_center()
                     .w_full()
-                    .min_h(gpui::rems(110.0 / 13.0))
-                    .text_size(p.text(13.0))
+                    .py(p.metric_rem(MetricsKey::EmptyStatePaddingY))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.mcp.connections.empty"))),
             );
@@ -2499,37 +2274,37 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(10.0 / 13.0))
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
                         .w_full()
-                        .min_h(gpui::rems(44.0 / 13.0))
-                        .px(gpui::rems(18.0 / 13.0))
-                        .border_b_1()
+                        .min_h(p.metric_rem(MetricsKey::ListRowHeight))
+                        .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                        .border_b(p.metric_rem(MetricsKey::BorderWidth))
                         .border_color(p.border_subtle)
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(gpui::rems(0.0 / 13.0))
+                                .min_w(rp(0.0))
                                 .truncate()
-                                .text_size(p.text(13.0))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(client)),
                         )
                         .child(
                             div()
-                                .w(gpui::rems(150.0 / 13.0))
+                                .w(rp(remote_w))
                                 .flex_shrink_0()
                                 .truncate()
                                 .font_family(mono_font())
-                                .text_size(p.text(12.5))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
                                 .text_color(p.text_secondary)
                                 .child(SharedString::from(conn.remote_addr)),
                         )
                         .child(
                             div()
-                                .w(gpui::rems(84.0 / 13.0))
+                                .w(rp(duration_w))
                                 .flex_shrink_0()
                                 .font_family(mono_font())
-                                .text_size(p.text(12.5))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
                                 .text_color(p.text_secondary)
                                 .child(SharedString::from(format_mcp_duration(
                                     conn.duration_seconds,
@@ -2537,50 +2312,46 @@ impl GuiApp {
                         )
                         .child(
                             div()
-                                .w(gpui::rems(84.0 / 13.0))
+                                .w(rp(activity_w))
                                 .flex_shrink_0()
-                                .text_size(p.text(12.5))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
                                 .text_color(p.text_secondary)
                                 .child(SharedString::from(format_mcp_idle(conn.idle_seconds))),
                         )
                         .child(
                             div()
-                                .w(gpui::rems(56.0 / 13.0))
+                                .w(rp(requests_w))
                                 .flex_shrink_0()
                                 .font_family(mono_font())
-                                .text_size(p.text(12.5))
+                                .text_size(p.text_metric(MetricsKey::TextDesc))
                                 .text_color(p.text_secondary)
                                 .child(SharedString::from(conn.requests.to_string())),
                         ),
                 );
             }
         }
-
-        let card = elevated_panel(&p)
-            .id("mcp-connections-dialog")
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(width))
-            .max_h(px(max_h))
+        let table = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .rounded(p.metric_rem(MetricsKey::RadiusMd))
+            .border(p.metric_rem(MetricsKey::BorderWidth))
+            .border_color(p.border_subtle)
             .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(header)
             .child(col_header)
             .child(body);
+
         Some(
-            overlay_backdrop(vw, vh, true)
-                .id("mcp-connections-backdrop")
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _window, cx| {
-                        this.settings_ui.mcp_connections_open = false;
-                        cx.notify();
-                    }),
-                )
-                .child(card)
-                .into_any_element(),
+            Dialog::new("mcp-connections-dialog")
+                .title(t("settings.mcp.connections.title"))
+                .width(DialogWidth::Large)
+                .body(table)
+                .footer_items([refresh])
+                .on_close(|this, _window, cx| {
+                    this.settings_ui.mcp_connections_open = false;
+                    cx.notify();
+                })
+                .render(&p, vw, vh, cx),
         )
     }
 
@@ -2600,24 +2371,31 @@ impl GuiApp {
             .copied();
         let width = anchor
             .map(|bounds| f32::from(bounds.size.width))
-            .unwrap_or(SELECT_CONTROL_WIDTH)
-            .clamp(160.0, 520.0);
+            .unwrap_or(p.metric(MetricsKey::SelectWidth))
+            .clamp(
+                p.metric(MetricsKey::SelectWidth),
+                p.metric(MetricsKey::OverlayWidth),
+            );
         let panel = self.select_dropdown_panel(&p, dd.kind, width, options, dd.highlighted, cx);
+        let offset_y = p.metric(MetricsKey::DropdownOffsetY);
+        let snap_margin = p.metric(MetricsKey::SpaceSm);
+        let fallback_left = p.metric(MetricsKey::NavWidth) + p.metric(MetricsKey::SpaceSm);
+        let fallback_top = self.top_bar_height() + p.metric(MetricsKey::SpaceMd);
         let menu = match anchor {
             Some(target) => deferred(
                 anchored()
                     .attach(target, Anchor::BottomLeft)
                     .anchor(Anchor::TopLeft)
-                    .offset(point(px(0.), px(DROPDOWN_OFFSET_Y)))
-                    .snap_to_window_with_margin(px(8.))
+                    .offset(point(px(0.), px(offset_y)))
+                    .snap_to_window_with_margin(px(snap_margin))
                     .child(panel),
             )
             .with_priority(10)
             .into_any_element(),
             None => deferred(
                 anchored()
-                    .position(point(px(254.), px(120.)))
-                    .snap_to_window_with_margin(px(8.))
+                    .position(point(px(fallback_left), px(fallback_top)))
+                    .snap_to_window_with_margin(px(snap_margin))
                     .child(panel),
             )
             .with_priority(10)
@@ -2655,8 +2433,8 @@ impl GuiApp {
             div()
                 .id("settings-dropdown-backdrop")
                 .absolute()
-                .left(gpui::rems(0.0 / 13.0))
-                .top(gpui::rems(0.0 / 13.0))
+                .left(rp(0.0))
+                .top(rp(0.0))
                 .w(px(vw))
                 .h(px(vh))
                 .occlude()
@@ -2728,7 +2506,7 @@ fn mcp_inline_errors(
 fn mcp_tab_strip(
     p: &Palette,
     active: McpTab,
-    issue_tabs: [bool; 4],
+    issue_tabs: [bool; McpTab::ALL.len()],
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
     let items = McpTab::ALL
@@ -2743,19 +2521,14 @@ fn mcp_tab_strip(
                     this.set_mcp_tab(tab, window, cx);
                 },
             )
-            .width(MCP_TAB_WIDTH)
             .error(issue_tabs[idx])
         })
         .collect();
-    div()
-        .min_h(gpui::rems(MCP_TAB_HEIGHT / 13.0))
-        .w_full()
-        .child(tab_strip(p, items, cx))
-        .into_any_element()
+    tab_strip(p, items, cx)
 }
 
-/// Tabby form row for the MCP form: fixed 320px control column aligned across
-/// all tabs, with inline 13px validation messages under the control.
+/// Form row for the MCP form: fixed control column aligned across all tabs,
+/// with inline validation messages under the control.
 fn mcp_form_row(
     p: &Palette,
     title: String,
@@ -2763,69 +2536,16 @@ fn mcp_form_row(
     control: AnyElement,
     errors: Vec<(String, bool)>,
 ) -> AnyElement {
-    FormRow::new(title)
+    let align_start = !errors.is_empty();
+    let mut row = FormRow::new(title)
         .description(description.unwrap_or_default())
-        .width(MCP_CONTROL_WIDTH)
-        .min_height(MCP_ROW_HEIGHT)
-        .align_start()
+        .width(p.metric(MetricsKey::ControlWidth))
         .control(control)
-        .errors(errors)
-        .render(p)
-}
-
-/// Section heading row inside the MCP form (13px semibold secondary).
-fn mcp_section_row(p: &Palette, title: String) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .w_full()
-        .pt(gpui::rems(10.0 / 13.0))
-        .pb(gpui::rems(2.0 / 13.0))
-        .text_size(p.text(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_secondary)
-        .child(SharedString::from(title))
-        .into_any_element()
-}
-
-/// Card wrapper for a titled MCP section with FormRow children.
-fn mcp_section_card(p: &Palette, title: Option<String>, rows: Vec<AnyElement>) -> AnyElement {
-    let mut card = panel_card(p);
-    if let Some(title) = title {
-        card = card.child(
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .h(gpui::rems(44.0 / 13.0))
-                .px(gpui::rems(14.0 / 13.0))
-                .border_b_1()
-                .border_color(p.border_subtle)
-                .bg(p.bg_canvas)
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(title)),
-                ),
-        );
+        .errors(errors);
+    if align_start {
+        row = row.align_start();
     }
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .px(gpui::rems(14.0 / 13.0))
-        .py(gpui::rems(4.0 / 13.0));
-    for (idx, row) in rows.into_iter().enumerate() {
-        let mut wrap = div().w_full();
-        if idx > 0 {
-            wrap = wrap
-                .border_t_1()
-                .border_color(p.border_subtle);
-        }
-        body = body.child(wrap.child(row));
-    }
-    card.child(body).into_any_element()
+    row.render(p)
 }
 
 /// Translate raw Core MCP listener errors into concise, actionable UI text.
@@ -2906,7 +2626,7 @@ struct PreviewStyle {
     magenta: gpui::Rgba,
 }
 
-fn render_preview(style: &PreviewStyle) -> AnyElement {
+fn render_preview(style: &PreviewStyle, p: &Palette) -> AnyElement {
     let line_h = (style.font_size * style.line_height).max(style.font_size + 3.0);
     let cell_w = (style.font_size * 0.6).max(2.0);
     let (cursor_dx, cursor_dy, cursor_w, cursor_h) =
@@ -2940,8 +2660,8 @@ fn render_preview(style: &PreviewStyle) -> AnyElement {
         .flex()
         .flex_col()
         .w_full()
-        .rounded(gpui::rems(RADIUS_MD / 13.0))
-        .p(gpui::rems(10.0 / 13.0))
+        .rounded(p.metric_rem(MetricsKey::RadiusMd))
+        .p(p.metric_rem(MetricsKey::PreviewPadding))
         .bg(style.bg)
         .font_family(style.font_family.clone())
         .font_weight(FontWeight(style.font_weight.clamp(100, 900) as f32))
@@ -3016,7 +2736,6 @@ fn render_font_preview(
     theme: &dotterm_theme::ResolvedTheme,
     p: &Palette,
 ) -> AnyElement {
-    let _ = p;
     let style = PreviewStyle {
         font_family: settings.mono_font,
         font_size: settings.mono_size,
@@ -3035,14 +2754,14 @@ fn render_font_preview(
         cyan: to_gpui(theme.ansi.cyan),
         magenta: to_gpui(theme.ansi.magenta),
     };
-    render_preview(&style)
+    render_preview(&style, p)
 }
 
 fn render_theme_preview(
     theme: &dotterm_theme::ResolvedTheme,
     settings: &GuiSettings,
     cursor_shape: CursorShapePref,
-    _p: &Palette,
+    p: &Palette,
 ) -> AnyElement {
     let style = PreviewStyle {
         font_family: settings.mono_font.clone(),
@@ -3062,10 +2781,10 @@ fn render_theme_preview(
         cyan: to_gpui(theme.ansi.cyan),
         magenta: to_gpui(theme.ansi.magenta),
     };
-    render_preview(&style)
+    render_preview(&style, p)
 }
 
-fn render_theme_swatches(theme: &dotterm_theme::ResolvedTheme) -> AnyElement {
+fn render_theme_swatches(theme: &dotterm_theme::ResolvedTheme, p: &Palette) -> AnyElement {
     let colors = [
         theme.ansi.black,
         theme.ansi.red,
@@ -3087,12 +2806,12 @@ fn render_theme_swatches(theme: &dotterm_theme::ResolvedTheme) -> AnyElement {
     div()
         .flex()
         .flex_wrap()
-        .gap(gpui::rems(3.0 / 13.0))
-        .w(gpui::rems(118.0 / 13.0))
+        .gap(p.metric_rem(MetricsKey::SpaceXxs))
+        .w(p.metric_rem(MetricsKey::ControlWidthNumeric))
         .children(colors.into_iter().map(|color| {
             div()
-                .w(gpui::rems(9.0 / 13.0))
-                .h(gpui::rems(9.0 / 13.0))
+                .w(p.metric_rem(MetricsKey::SpaceSm))
+                .h(p.metric_rem(MetricsKey::SpaceSm))
                 .rounded_full()
                 .bg(to_gpui(color))
                 .into_any_element()

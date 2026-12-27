@@ -24,13 +24,17 @@ use crate::keymap::KeymapBindings;
 use crate::settings_config::{
     binding_disabled, bindings_for_action, capture_restores_disabled_default, combo_conflicts,
     config_text_is_valid, format_float, format_hotkey_combo, format_wasm_memory_mib,
-    list_to_text, mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form,
-    parse_mcp_settings, parse_wasm_memory_mib, patch_app_density, patch_app_locale,
-    patch_app_theme, patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale,
-    patch_font_cjk_fallback, patch_font_ligatures, patch_font_line_height, patch_font_mono,
-    patch_font_mono_size, patch_font_ui, patch_font_ui_size, patch_font_weight,
-    patch_font_weight_bold, patch_keymap_bindings, patch_keymap_disabled_bindings,
-    patch_mcp_settings, patch_plugin_enabled, patch_terminal_copy_on_select,
+    list_to_text, mcp_field_candidate, mcp_listen_auth_candidate, mcp_switch_candidate,
+    mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_form, parse_mcp_settings,
+    parse_wasm_memory_mib, patch_app_density, patch_app_locale, patch_app_theme,
+    patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale, patch_font_cjk_fallback,
+    patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
+    patch_font_ui, patch_font_ui_size, patch_font_weight, patch_font_weight_bold,
+    patch_keymap_bindings, patch_keymap_disabled_bindings, patch_mcp_access_list,
+    patch_mcp_allow_temporary_sessions, patch_mcp_auto_start, patch_mcp_enabled, patch_mcp_limit,
+    patch_mcp_listen_auth, patch_mcp_session_groups, patch_mcp_session_profiles,
+    patch_mcp_token_secret, patch_mcp_tool_groups, patch_mcp_transports,
+    patch_plugin_enabled, patch_terminal_copy_on_select,
     patch_terminal_cursor_blink, patch_terminal_cursor_shape,
     patch_terminal_paste_on_middle_click, patch_terminal_right_click,
     patch_terminal_scroll_on_input, patch_terminal_scroll_on_output, patch_wasm_default_max_fuel,
@@ -447,7 +451,6 @@ pub(super) type DropdownAnchors =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum SettingsField {
     HotkeySearch,
-    ColorSearch,
     FontFamily,
     FontSize,
     FontFallback,
@@ -472,9 +475,8 @@ pub(super) enum SettingsField {
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 23] = [
+    pub const ALL: [SettingsField; 22] = [
         SettingsField::HotkeySearch,
-        SettingsField::ColorSearch,
         SettingsField::FontFamily,
         SettingsField::FontSize,
         SettingsField::FontFallback,
@@ -502,7 +504,6 @@ impl SettingsField {
         let literal = |s: &str| s.to_string();
         match self {
             Self::HotkeySearch => t("settings.hotkeys.search_placeholder"),
-            Self::ColorSearch => t("settings.colors.search_placeholder"),
             Self::FontFamily => literal("JetBrains Mono"),
             Self::FontSize => literal("13"),
             Self::FontFallback => literal("Microsoft YaHei UI, Microsoft YaHei"),
@@ -541,11 +542,13 @@ pub(super) struct SettingsUi {
     pub appearance_tab: AppearanceTab,
     pub color_tab: ColorSchemeTab,
     pub hotkey_filter: String,
-    pub color_search: String,
     /// Action id whose next key combo is being captured.
     pub hotkey_capture: Option<String>,
     pub hotkey_capture_error: Option<String>,
     pub mcp_form: McpForm,
+    /// True while the grouped listen/auth draft (bind / allow_non_loopback /
+    /// token) has unsaved edits; other MCP switches and limits apply
+    /// immediately.
     pub mcp_dirty: bool,
     pub mcp_tab: McpTab,
     pub mcp_issues: Vec<McpIssue>,
@@ -588,7 +591,6 @@ impl SettingsUi {
             appearance_tab: AppearanceTab::Font,
             color_tab: ColorSchemeTab::Dark,
             hotkey_filter: String::new(),
-            color_search: String::new(),
             hotkey_capture: None,
             hotkey_capture_error: None,
             mcp_form: McpForm::default(),
@@ -690,6 +692,15 @@ impl GuiApp {
                         | SettingsField::LineHeight
                         | SettingsField::UiFont
                         | SettingsField::UiSize
+                        | SettingsField::McpAccessAllow
+                        | SettingsField::McpAccessDeny
+                        | SettingsField::McpAllowedHosts
+                        | SettingsField::McpAllowedOrigins
+                        | SettingsField::McpTrustedProxies
+                        | SettingsField::McpMaxBodyBytes
+                        | SettingsField::McpMaxConcurrent
+                        | SettingsField::McpRequestTimeout
+                        | SettingsField::McpRateLimit
                         | SettingsField::WasmDefaultMemory
                         | SettingsField::WasmDefaultFuel
                         | SettingsField::WasmDefaultTimeout
@@ -731,7 +742,6 @@ impl GuiApp {
         self.settings_ui.pending_input_sync = false;
         let mut values: Vec<(SettingsField, String)> = vec![
             (SettingsField::HotkeySearch, self.settings_ui.hotkey_filter.clone()),
-            (SettingsField::ColorSearch, self.settings_ui.color_search.clone()),
             (SettingsField::FontFamily, self.settings.mono_font.clone()),
             (SettingsField::FontSize, format_float(self.settings.mono_size)),
             (
@@ -1221,10 +1231,6 @@ impl GuiApp {
                 self.settings_ui.hotkey_filter = value;
                 cx.notify();
             }
-            SettingsField::ColorSearch => {
-                self.settings_ui.color_search = value;
-                cx.notify();
-            }
             SettingsField::FontFamily => {
                 let trimmed = value.trim().to_string();
                 if trimmed.is_empty() {
@@ -1343,34 +1349,54 @@ impl GuiApp {
                 }
             },
             other => {
-                let form = &mut self.settings_ui.mcp_form;
-                match other {
-                    SettingsField::McpBind => {
-                        let (_, port) = split_mcp_bind(&form.bind);
-                        form.bind = join_mcp_bind(&value, &port);
+                let mut draft = false;
+                {
+                    let form = &mut self.settings_ui.mcp_form;
+                    match other {
+                        SettingsField::McpBind => {
+                            let (_, port) = split_mcp_bind(&form.bind);
+                            form.bind = join_mcp_bind(&value, &port);
+                            draft = true;
+                        }
+                        SettingsField::McpBindPort => {
+                            let (ip, _) = split_mcp_bind(&form.bind);
+                            form.bind = join_mcp_bind(&ip, &value);
+                            draft = true;
+                        }
+                        SettingsField::McpTokenSecret => {
+                            form.token_secret = value;
+                            draft = true;
+                        }
+                        SettingsField::McpAccessAllow => form.access_allow = value,
+                        SettingsField::McpAccessDeny => form.access_deny = value,
+                        SettingsField::McpAllowedHosts => form.allowed_hosts = value,
+                        SettingsField::McpAllowedOrigins => form.allowed_origins = value,
+                        SettingsField::McpTrustedProxies => form.trusted_proxies = value,
+                        SettingsField::McpMaxBodyBytes => form.max_body_bytes = value,
+                        SettingsField::McpMaxConcurrent => form.max_concurrent_requests = value,
+                        SettingsField::McpRequestTimeout => form.request_timeout_ms = value,
+                        SettingsField::McpRateLimit => form.rate_limit_per_minute = value,
+                        _ => {}
                     }
-                    SettingsField::McpBindPort => {
-                        let (ip, _) = split_mcp_bind(&form.bind);
-                        form.bind = join_mcp_bind(&ip, &value);
-                    }
-                    SettingsField::McpTokenSecret => form.token_secret = value,
-                    SettingsField::McpAccessAllow => form.access_allow = value,
-                    SettingsField::McpAccessDeny => form.access_deny = value,
-                    SettingsField::McpAllowedHosts => form.allowed_hosts = value,
-                    SettingsField::McpAllowedOrigins => form.allowed_origins = value,
-                    SettingsField::McpTrustedProxies => form.trusted_proxies = value,
-                    SettingsField::McpMaxBodyBytes => form.max_body_bytes = value,
-                    SettingsField::McpMaxConcurrent => form.max_concurrent_requests = value,
-                    SettingsField::McpRequestTimeout => form.request_timeout_ms = value,
-                    SettingsField::McpRateLimit => form.rate_limit_per_minute = value,
-                    _ => {}
                 }
-                self.settings_ui.mcp_dirty = true;
-                self.settings_ui.mcp_issues.clear();
                 self.clear_mcp_diagnostics();
-                self.settings_ui.save_status = SaveStatus::Dirty;
                 self.settings_ui.save_error = None;
-                cx.notify();
+                if draft {
+                    // Listen / auth fields apply as one validated group via the
+                    // section's save button.
+                    self.settings_ui.mcp_dirty = true;
+                    self.settings_ui.save_status = SaveStatus::Dirty;
+                    if matches!(other, SettingsField::McpTokenSecret) {
+                        self.remove_mcp_issues(&["token_secret", "bind"]);
+                    } else {
+                        self.remove_mcp_issues(&["bind"]);
+                    }
+                    cx.notify();
+                } else {
+                    // Access lists and limits apply immediately (debounced for
+                    // typing); invalid input stays inline and is not persisted.
+                    self.apply_mcp_immediate_text_field(other, cx);
+                }
             }
         }
     }
@@ -1839,17 +1865,277 @@ impl GuiApp {
         });
     }
 
-    pub(super) fn set_mcp_form_bool(
+    fn mcp_base_yaml(&self) -> String {
+        self.settings_ui
+            .desired_content
+            .clone()
+            .or_else(|| self.doc_content())
+            .unwrap_or_default()
+    }
+
+    fn mcp_live_base(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            self.notice_warning(t("settings.core_offline"), cx);
+            cx.notify();
+            return None;
+        }
+        if self.global_doc.is_none() {
+            if !self.pending.values().any(|p| matches!(p, Pending::GlobalRead)) {
+                let rid = self.ipc.profile_read("global");
+                self.track(rid, Pending::GlobalRead);
+            }
+            self.settings_ui.save_status = SaveStatus::Error;
+            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
+            self.notice_warning(t("settings.core_offline_read"), cx);
+            self.settings_ui.pending_input_sync = true;
+            cx.notify();
+            return None;
+        }
+        Some(self.mcp_base_yaml())
+    }
+
+    fn remove_mcp_issues(&mut self, fields: &[&'static str]) {
+        self.settings_ui
+            .mcp_issues
+            .retain(|issue| !fields.contains(&issue.field));
+    }
+
+    fn clear_mcp_issues_for_switch(&mut self, validated_auth: bool) {
+        self.remove_mcp_issues(&["enabled", "transports", "auto_start"]);
+        if validated_auth {
+            self.remove_mcp_issues(&["bind", "token_secret"]);
+        }
+    }
+
+    /// Apply an immediate lifecycle switch (`enabled` / `stdio` /
+    /// `streamable_http` / `auto_start`) without requiring the listen/auth
+    /// save button. Invalid combinations show inline errors and are not
+    /// persisted.
+    pub(super) fn set_mcp_bool_field(
         &mut self,
-        update: impl FnOnce(&mut McpForm),
+        field: &'static str,
+        value: bool,
         cx: &mut Context<Self>,
     ) {
-        update(&mut self.settings_ui.mcp_form);
-        self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
+        let Some(base) = self.mcp_live_base(cx) else {
+            return;
+        };
+        let form = self.settings_ui.mcp_form.clone();
+        let needs_auth =
+            matches!((field, value), ("streamable_http", true) | ("auto_start", true));
+        let mut candidate = if needs_auth {
+            mcp_switch_candidate(&base, &form)
+        } else {
+            McpForm::from_data(&parse_mcp_settings(&base))
+        };
+        match field {
+            "enabled" => candidate.enabled = value,
+            "stdio" => candidate.stdio = value,
+            "streamable_http" => candidate.streamable_http = value,
+            "auto_start" => candidate.auto_start = value,
+            _ => return,
+        }
+        match parse_mcp_form(&candidate) {
+            Ok(data) => {
+                self.clear_mcp_issues_for_switch(needs_auth);
+                self.clear_mcp_diagnostics();
+                match field {
+                    "enabled" => self.settings_ui.mcp_form.enabled = value,
+                    "stdio" => self.settings_ui.mcp_form.stdio = value,
+                    "streamable_http" => self.settings_ui.mcp_form.streamable_http = value,
+                    "auto_start" => self.settings_ui.mcp_form.auto_start = value,
+                    _ => {}
+                }
+                let enabled = data.enabled;
+                let stdio = data.stdio;
+                let http = data.streamable_http;
+                let auto_start = data.auto_start;
+                let token = data.token_secret.clone();
+                let persisted_token = parse_mcp_settings(&base).token_secret;
+                let patch_token =
+                    (http || auto_start) && token.is_some() && token != persisted_token;
+                self.settings_ui.save_error = None;
+                self.settings_apply_patch(cx, true, move |yaml| {
+                    let mut out = match field {
+                        "enabled" => patch_mcp_enabled(yaml, enabled),
+                        "stdio" | "streamable_http" => {
+                            patch_mcp_transports(yaml, stdio, http)
+                        }
+                        "auto_start" => patch_mcp_auto_start(yaml, auto_start),
+                        _ => yaml.to_string(),
+                    };
+                    if patch_token {
+                        out = patch_mcp_token_secret(&out, token.as_deref());
+                    }
+                    out
+                });
+                cx.notify();
+            }
+            Err(issues) => {
+                let related: Vec<McpIssue> = issues
+                    .into_iter()
+                    .filter(|issue| {
+                        matches!(
+                            issue.field,
+                            "enabled" | "transports" | "auto_start" | "bind" | "token_secret"
+                        )
+                    })
+                    .collect();
+                self.remove_mcp_issues(&[
+                    "enabled",
+                    "transports",
+                    "auto_start",
+                    "bind",
+                    "token_secret",
+                ]);
+                self.settings_ui.mcp_issues.extend(related);
+                self.settings_ui.save_error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Apply an immediate access-list or limits edit (debounced while typing).
+    /// Invalid values show inline errors and are not persisted; valid values
+    /// patch only the edited field in `global.yaml`.
+    fn apply_mcp_immediate_text_field(
+        &mut self,
+        field: SettingsField,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(base) = self.mcp_live_base(cx) else {
+            return;
+        };
+        let form = self.settings_ui.mcp_form.clone();
+        let (target, data, issues): (_, _, Vec<McpIssue>) = match field {
+            SettingsField::McpAccessAllow => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.access_allow = form.access_allow.clone()
+                });
+                ("access.allow", data, issues)
+            }
+            SettingsField::McpAccessDeny => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.access_deny = form.access_deny.clone()
+                });
+                ("access.deny", data, issues)
+            }
+            SettingsField::McpAllowedHosts => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.allowed_hosts = form.allowed_hosts.clone()
+                });
+                ("access.allowed_hosts", data, issues)
+            }
+            SettingsField::McpAllowedOrigins => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.allowed_origins = form.allowed_origins.clone()
+                });
+                ("access.allowed_origins", data, issues)
+            }
+            SettingsField::McpTrustedProxies => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.trusted_proxies = form.trusted_proxies.clone()
+                });
+                ("access.trusted_proxies", data, issues)
+            }
+            SettingsField::McpMaxBodyBytes => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.max_body_bytes = form.max_body_bytes.clone()
+                });
+                ("limits.max_body_bytes", data, issues)
+            }
+            SettingsField::McpMaxConcurrent => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.max_concurrent_requests = form.max_concurrent_requests.clone()
+                });
+                ("limits.max_concurrent_requests", data, issues)
+            }
+            SettingsField::McpRequestTimeout => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.request_timeout_ms = form.request_timeout_ms.clone()
+                });
+                ("limits.request_timeout_ms", data, issues)
+            }
+            SettingsField::McpRateLimit => {
+                let (data, issues) = mcp_field_candidate(&base, |f| {
+                    f.rate_limit_per_minute = form.rate_limit_per_minute.clone()
+                });
+                ("limits.rate_limit_per_minute", data, issues)
+            }
+            _ => return,
+        };
+        let relevant: Vec<McpIssue> = issues
+            .into_iter()
+            .filter(|issue| issue.field == target)
+            .collect();
+        self.remove_mcp_issues(&[target]);
+        if !relevant.is_empty() {
+            self.settings_ui.mcp_issues.extend(relevant);
+            self.settings_ui.save_error = None;
+            cx.notify();
+            return;
+        }
         self.clear_mcp_diagnostics();
-        self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
+        match field {
+            SettingsField::McpAccessAllow => {
+                let items = data.access.allow.clone();
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_access_list(yaml, target, &items)
+                });
+            }
+            SettingsField::McpAccessDeny => {
+                let items = data.access.deny.clone();
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_access_list(yaml, target, &items)
+                });
+            }
+            SettingsField::McpAllowedHosts => {
+                let items = data.access.allowed_hosts.clone();
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_access_list(yaml, target, &items)
+                });
+            }
+            SettingsField::McpAllowedOrigins => {
+                let items = data.access.allowed_origins.clone();
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_access_list(yaml, target, &items)
+                });
+            }
+            SettingsField::McpTrustedProxies => {
+                let items = data.access.trusted_proxies.clone();
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_access_list(yaml, target, &items)
+                });
+            }
+            SettingsField::McpMaxBodyBytes => {
+                let value = data.limits.max_body_bytes as i64;
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_limit(yaml, target, value)
+                });
+            }
+            SettingsField::McpMaxConcurrent => {
+                let value = i64::from(data.limits.max_concurrent_requests);
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_limit(yaml, target, value)
+                });
+            }
+            SettingsField::McpRequestTimeout => {
+                let value = data.limits.request_timeout_ms as i64;
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_limit(yaml, target, value)
+                });
+            }
+            SettingsField::McpRateLimit => {
+                let value = i64::from(data.limits.rate_limit_per_minute);
+                self.settings_apply_patch(cx, false, move |yaml| {
+                    patch_mcp_limit(yaml, target, value)
+                });
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -1878,7 +2164,8 @@ impl GuiApp {
         form
     }
 
-    /// Generate a fresh 384-bit CSPRNG bearer token.
+    /// Generate a fresh 384-bit CSPRNG bearer token (listen/auth group draft;
+    /// persisted by the section's save button).
     pub(super) fn generate_mcp_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let token = Self::fresh_mcp_token();
         let field = self
@@ -1892,7 +2179,7 @@ impl GuiApp {
         self.settings_ui.mcp_form.token_secret = token;
         self.settings_ui.mcp_token_revealed = true;
         self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
+        self.remove_mcp_issues(&["token_secret", "bind"]);
         self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
         cx.notify();
@@ -1903,64 +2190,105 @@ impl GuiApp {
         cx.notify();
     }
 
-    pub(super) fn set_mcp_tool_group(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(on) = self.settings_ui.mcp_form.tool_groups.get_mut(index) {
-            *on = !*on;
-        }
+    /// Draft toggle for the grouped listen/auth section (`allow_non_loopback`
+    /// applies together with bind/token via the section's save button).
+    pub(super) fn set_mcp_allow_non_loopback(&mut self, value: bool, cx: &mut Context<Self>) {
+        self.settings_ui.mcp_form.allow_non_loopback = value;
         self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
+        self.remove_mcp_issues(&["bind", "token_secret"]);
         self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
         cx.notify();
     }
 
+    /// Tool-group switches write `permissions.tools.deny` immediately.
+    pub(super) fn set_mcp_tool_group(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.mcp_live_base(cx).is_none() {
+            return;
+        }
+        let Some(on) = self.settings_ui.mcp_form.tool_groups.get_mut(index) else {
+            return;
+        };
+        *on = !*on;
+        let groups = self.settings_ui.mcp_form.tool_groups.clone();
+        self.remove_mcp_issues(&[
+            "permissions",
+            "permissions.default",
+            "permissions.tools_allow",
+            "permissions.tools_deny",
+        ]);
+        self.clear_mcp_diagnostics();
+        self.settings_ui.save_error = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_mcp_tool_groups(yaml, &groups)
+        });
+        cx.notify();
+    }
+
+    /// Per-group session permission overrides apply immediately.
     pub(super) fn set_mcp_session_group(
         &mut self,
         group_id: String,
         allowed: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.mcp_live_base(cx).is_none() {
+            return;
+        }
         self.settings_ui
             .mcp_form
             .session_groups
             .insert(group_id, allowed);
-        self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
+        let groups = self.settings_ui.mcp_form.session_groups.clone();
+        self.remove_mcp_issues(&["session_access.groups"]);
         self.clear_mcp_diagnostics();
-        self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_mcp_session_groups(yaml, &groups)
+        });
         cx.notify();
     }
 
+    /// Per-session permission overrides apply immediately.
     pub(super) fn set_mcp_session_profile(
         &mut self,
         profile_id: String,
         allowed: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.mcp_live_base(cx).is_none() {
+            return;
+        }
         self.settings_ui
             .mcp_form
             .session_profiles
             .insert(profile_id, allowed);
-        self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
+        let profiles = self.settings_ui.mcp_form.session_profiles.clone();
+        self.remove_mcp_issues(&["session_access.profiles"]);
         self.clear_mcp_diagnostics();
-        self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_mcp_session_profiles(yaml, &profiles)
+        });
         cx.notify();
     }
 
+    /// Un-grouped / temporary session permission applies immediately.
     pub(super) fn set_mcp_allow_temporary_sessions(
         &mut self,
         allowed: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.mcp_live_base(cx).is_none() {
+            return;
+        }
         self.settings_ui.mcp_form.allow_temporary_sessions = allowed;
-        self.settings_ui.mcp_dirty = true;
-        self.settings_ui.mcp_issues.clear();
+        self.remove_mcp_issues(&["session_access.allow_temporary"]);
         self.clear_mcp_diagnostics();
-        self.settings_ui.save_status = SaveStatus::Dirty;
         self.settings_ui.save_error = None;
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_mcp_allow_temporary_sessions(yaml, allowed)
+        });
         cx.notify();
     }
 
@@ -2077,6 +2405,9 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Persist the grouped listen/auth fields (bind, allow_non_loopback,
+    /// token_secret). All other MCP switches/limits already applied
+    /// immediately.
     pub(super) fn save_mcp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
@@ -2093,26 +2424,38 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        match parse_mcp_form(&self.settings_ui.mcp_form) {
+        let base = self.mcp_base_yaml();
+        let form = self.settings_ui.mcp_form.clone();
+        let (_candidate, parsed) = mcp_listen_auth_candidate(&base, &form);
+        match parsed {
             Ok(data) => {
-                self.settings_ui.mcp_issues.clear();
+                let had_other_issues = self.settings_ui.mcp_issues.iter().any(|issue| {
+                    !matches!(
+                        issue.field,
+                        "bind" | "token_secret" | "auto_start" | "transports"
+                    )
+                });
+                self.remove_mcp_issues(&["bind", "token_secret", "auto_start", "transports"]);
                 self.settings_ui.field_errors.remove("mcp");
-                let base = self
-                    .settings_ui
-                    .desired_content
-                    .clone()
-                    .or_else(|| self.doc_content())
-                    .unwrap_or_default();
-                let next = patch_mcp_settings(&base, &data);
+                let bind = data.bind.clone();
+                let allow_non_loopback = data.allow_non_loopback;
+                let token_secret = data.token_secret.clone();
+                let next = patch_mcp_listen_auth(
+                    &base,
+                    &bind,
+                    allow_non_loopback,
+                    token_secret.as_deref(),
+                );
                 self.settings_ui.desired_content = Some(next.clone());
                 self.settings_ui.save_seq = self.settings_ui.save_seq.wrapping_add(1);
-                self.settings_ui.mcp_dirty = false;
+                self.settings_ui.mcp_dirty = had_other_issues;
                 self.settings_ui.save_status = SaveStatus::Dirty;
                 self.settings_ui.save_error = None;
                 self.apply_global_content_locally(&next, cx);
                 self.flush_global_save(cx);
                 self.notice_success(t("settings.mcp.saved_toast"), cx);
                 self.schedule_mcp_status_refresh(700, cx);
+                cx.notify();
             }
             Err(issues) => {
                 self.clear_mcp_diagnostics();
@@ -2128,7 +2471,8 @@ impl GuiApp {
                         }
                     }
                 }
-                self.settings_ui.mcp_issues = issues;
+                self.remove_mcp_issues(&["bind", "token_secret", "auto_start", "transports"]);
+                self.settings_ui.mcp_issues.extend(issues);
                 self.settings_ui.save_status = SaveStatus::Error;
                 self.settings_ui.save_error = Some(t("settings.mcp.validation_failed"));
                 self.notice_warning(t("settings.mcp.validation_failed"), cx);
@@ -2508,5 +2852,51 @@ mod tests {
                 CursorShapePref::Underline
             ]
         );
+    }
+
+    #[test]
+    fn mcp_immediate_switches_and_listen_auth_save_round_trip() {
+        use crate::settings_config::{
+            mcp_listen_auth_candidate, mcp_switch_candidate, parse_mcp_form, parse_mcp_settings,
+            patch_mcp_enabled, patch_mcp_limit, patch_mcp_listen_auth, patch_mcp_token_secret,
+            patch_mcp_transports, McpForm,
+        };
+        let base = "# doc\nschema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n  http:\n    bind: 127.0.0.1:8787\n";
+        let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+        let mut form = McpForm::from_data(&parse_mcp_settings(base));
+        form.token_secret = token.into();
+        // Toggling HTTP on persists transports + prerequisite token immediately.
+        let mut candidate = mcp_switch_candidate(base, &form);
+        candidate.streamable_http = true;
+        let data = parse_mcp_form(&candidate).expect("http toggle valid");
+        let next = patch_mcp_transports(base, data.stdio, data.streamable_http);
+        let next = patch_mcp_token_secret(&next, data.token_secret.as_deref());
+        assert!(next.contains("# doc"));
+        let after = parse_mcp_settings(&next);
+        assert!(after.streamable_http);
+        assert_eq!(after.token_secret.as_deref(), Some(token));
+        // Single-field limit + enabled patches keep other fields/comments.
+        let next = patch_mcp_limit(&next, "limits.max_body_bytes", 4096);
+        let next = patch_mcp_enabled(&next, false);
+        let after = parse_mcp_settings(&next);
+        assert!(!after.enabled);
+        assert_eq!(after.limits.max_body_bytes, 4096);
+        assert!(after.streamable_http);
+        // Listen/auth group save persists bind + allow_non_loopback + token.
+        let mut draft = form.clone();
+        draft.bind = "0.0.0.0:9000".into();
+        draft.allow_non_loopback = true;
+        let (_candidate, parsed) = mcp_listen_auth_candidate(&next, &draft);
+        let data = parsed.expect("listen/auth group valid");
+        let saved = patch_mcp_listen_auth(
+            &next,
+            &data.bind,
+            data.allow_non_loopback,
+            data.token_secret.as_deref(),
+        );
+        let after = parse_mcp_settings(&saved);
+        assert_eq!(after.bind, "0.0.0.0:9000");
+        assert!(after.allow_non_loopback);
+        assert!(saved.contains("# doc"));
     }
 }

@@ -1160,8 +1160,8 @@ fn parse_number<T: std::str::FromStr>(raw: &str, default: T, field: &'static str
     }
 }
 
-/// Convert form buffers into validated settings data.
-pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> {
+/// Convert form buffers into settings data plus local validation issues.
+fn mcp_data_from_form(form: &McpForm) -> (McpSettingsData, Vec<McpIssue>) {
     let mut issues = Vec::new();
     let max_body_bytes = parse_number(
         &form.max_body_bytes,
@@ -1190,12 +1190,7 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
     let token = form.token_secret.trim();
     // Group switches replace the per-tool allow/deny text boxes. Default allow,
     // and deny exactly the tools belonging to disabled groups.
-    let disabled_tools: Vec<String> = MCP_TOOL_GROUPS
-        .iter()
-        .zip(form.tool_groups.iter())
-        .filter(|(_, on)| !**on)
-        .flat_map(|(group, _)| group.tools.iter().map(|s| (*s).to_string()))
-        .collect();
+    let disabled_tools = mcp_disabled_tools(&form.tool_groups);
     let data = McpSettingsData {
         enabled: form.enabled,
         stdio: form.stdio,
@@ -1227,11 +1222,71 @@ pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> 
         allow_temporary_sessions: form.allow_temporary_sessions,
     };
     issues.extend(validate_mcp_data(&data));
+    (data, issues)
+}
+
+/// Convert form buffers into validated settings data.
+pub fn parse_mcp_form(form: &McpForm) -> Result<McpSettingsData, Vec<McpIssue>> {
+    let (data, issues) = mcp_data_from_form(form);
     if issues.is_empty() {
         Ok(data)
     } else {
         Err(issues)
     }
+}
+
+/// Tools belonging to disabled groups (written to `permissions.tools.deny`).
+fn mcp_disabled_tools(tool_groups: &[bool]) -> Vec<String> {
+    MCP_TOOL_GROUPS
+        .iter()
+        .zip(tool_groups.iter())
+        .filter(|(_, on)| !**on)
+        .flat_map(|(group, _)| group.tools.iter().map(|s| (*s).to_string()))
+        .collect()
+}
+
+/// Validation candidate for an immediate lifecycle switch: persisted
+/// `mcp_server` fields, overlaid with the UI's lifecycle switches and
+/// listen/auth drafts (so a generated token can satisfy HTTP/auto-start
+/// prerequisites) while access/limits drafts stay at their persisted values.
+pub fn mcp_switch_candidate(yaml: &str, form: &McpForm) -> McpForm {
+    let mut candidate = McpForm::from_data(&parse_mcp_settings(yaml));
+    candidate.enabled = form.enabled;
+    candidate.stdio = form.stdio;
+    candidate.streamable_http = form.streamable_http;
+    candidate.auto_start = form.auto_start;
+    candidate.bind = form.bind.clone();
+    candidate.allow_non_loopback = form.allow_non_loopback;
+    candidate.token_secret = form.token_secret.clone();
+    candidate
+}
+
+/// Validation candidate for the grouped listen/auth save: persisted document
+/// plus the current listen/auth form fields only (other form drafts are
+/// ignored so unrelated invalid text cannot block the group save).
+pub fn mcp_listen_auth_candidate(
+    yaml: &str,
+    form: &McpForm,
+) -> (McpForm, Result<McpSettingsData, Vec<McpIssue>>) {
+    let mut candidate = McpForm::from_data(&parse_mcp_settings(yaml));
+    candidate.bind = form.bind.clone();
+    candidate.allow_non_loopback = form.allow_non_loopback;
+    candidate.token_secret = form.token_secret.clone();
+    let result = parse_mcp_form(&candidate);
+    (candidate, result)
+}
+
+/// Validation candidate for an immediate single-field edit (access list /
+/// limit / tool groups / session binding): persisted document plus exactly
+/// one overridden form field. Returns parsed data even when unrelated
+/// persisted fields have issues so callers can filter by the edited field.
+pub fn mcp_field_candidate(
+    yaml: &str,
+    apply: impl FnOnce(&mut McpForm),
+) -> (McpSettingsData, Vec<McpIssue>) {
+    let mut candidate = McpForm::from_data(&parse_mcp_settings(yaml));
+    apply(&mut candidate);
+    mcp_data_from_form(&candidate)
 }
 
 /// Validate MCP settings locally (mirrors `crates/profile` / docs/03 §12.1).
@@ -2345,6 +2400,163 @@ pub fn patch_mcp_settings(yaml: &str, data: &McpSettingsData) -> String {
         PatchValue::Bool(data.allow_temporary_sessions),
     );
     out
+}
+
+/// Patch only `mcp_server.enabled`.
+pub fn patch_mcp_enabled(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(yaml, &["mcp_server", "enabled"], PatchValue::Bool(enabled))
+}
+
+/// Patch only `mcp_server.transports`.
+pub fn patch_mcp_transports(yaml: &str, stdio: bool, streamable_http: bool) -> String {
+    let mut transports = Vec::new();
+    if stdio {
+        transports.push("stdio".to_string());
+    }
+    if streamable_http {
+        transports.push("streamable-http".to_string());
+    }
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "transports"],
+        PatchValue::List(transports),
+    )
+}
+
+/// Patch only `mcp_server.http.auto_start`.
+pub fn patch_mcp_auto_start(yaml: &str, auto_start: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "http", "auto_start"],
+        PatchValue::Bool(auto_start),
+    )
+}
+
+/// Patch only `mcp_server.http.auth.token_secret` (`None` writes `null`).
+pub fn patch_mcp_token_secret(yaml: &str, token_secret: Option<&str>) -> String {
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "http", "auth", "token_secret"],
+        match token_secret.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(value) => PatchValue::Str(value.to_string()),
+            None => PatchValue::Null,
+        },
+    )
+}
+
+/// Patch the grouped listen/auth fields (`http.bind`, `http.allow_non_loopback`
+/// and `http.auth.token_secret`) in one comment-preserving pass.
+pub fn patch_mcp_listen_auth(
+    yaml: &str,
+    bind: &str,
+    allow_non_loopback: bool,
+    token_secret: Option<&str>,
+) -> String {
+    let mut out = patch_yaml_path(
+        yaml,
+        &["mcp_server", "http", "bind"],
+        PatchValue::Str(bind.trim().to_string()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "http", "allow_non_loopback"],
+        PatchValue::Bool(allow_non_loopback),
+    );
+    patch_mcp_token_secret(&out, token_secret)
+}
+
+/// Patch one `mcp_server.http.access.*` list (`access.allow`, `access.deny`,
+/// `access.allowed_hosts`, `access.allowed_origins`, `access.trusted_proxies`).
+pub fn patch_mcp_access_list(yaml: &str, field: &str, items: &[String]) -> String {
+    let key = match field {
+        "access.allow" => "allow",
+        "access.deny" => "deny",
+        "access.allowed_hosts" => "allowed_hosts",
+        "access.allowed_origins" => "allowed_origins",
+        "access.trusted_proxies" => "trusted_proxies",
+        _ => return yaml.to_string(),
+    };
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "http", "access", key],
+        PatchValue::List(items.to_vec()),
+    )
+}
+
+/// Patch one `mcp_server.http.limits.*` numeric value.
+pub fn patch_mcp_limit(yaml: &str, field: &str, value: i64) -> String {
+    let key = match field {
+        "limits.max_body_bytes" => "max_body_bytes",
+        "limits.max_concurrent_requests" => "max_concurrent_requests",
+        "limits.request_timeout_ms" => "request_timeout_ms",
+        "limits.rate_limit_per_minute" => "rate_limit_per_minute",
+        _ => return yaml.to_string(),
+    };
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "http", "limits", key],
+        PatchValue::Int(value),
+    )
+}
+
+/// Patch tool-group switches into `permissions.tools.deny` (default allow).
+pub fn patch_mcp_tool_groups(yaml: &str, tool_groups: &[bool]) -> String {
+    let mut out = patch_yaml_path(
+        yaml,
+        &["mcp_server", "permissions", "default"],
+        PatchValue::Str("allow".to_string()),
+    );
+    out = patch_yaml_path(
+        &out,
+        &["mcp_server", "permissions", "tools", "allow"],
+        PatchValue::List(Vec::new()),
+    );
+    patch_yaml_path(
+        &out,
+        &["mcp_server", "permissions", "tools", "deny"],
+        PatchValue::List(mcp_disabled_tools(tool_groups)),
+    )
+}
+
+fn bool_map_yaml(map: &std::collections::BTreeMap<String, bool>) -> String {
+    if map.is_empty() {
+        "{}".to_string()
+    } else {
+        serde_yaml::to_string(map).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+/// Patch `mcp_server.session_access.groups`.
+pub fn patch_mcp_session_groups(
+    yaml: &str,
+    groups: &std::collections::BTreeMap<String, bool>,
+) -> String {
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "session_access", "groups"],
+        PatchValue::Yaml(bool_map_yaml(groups)),
+    )
+}
+
+/// Patch `mcp_server.session_access.profiles`.
+pub fn patch_mcp_session_profiles(
+    yaml: &str,
+    profiles: &std::collections::BTreeMap<String, bool>,
+) -> String {
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "session_access", "profiles"],
+        PatchValue::Yaml(bool_map_yaml(profiles)),
+    )
+}
+
+/// Patch `mcp_server.session_access.allow_temporary`.
+pub fn patch_mcp_allow_temporary_sessions(yaml: &str, allow: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["mcp_server", "session_access", "allow_temporary"],
+        PatchValue::Bool(allow),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -3542,6 +3754,142 @@ logging:
         assert_eq!(parsed["mcp_server"]["transports"][0].as_str(), Some("stdio"));
         assert_eq!(parsed["mcp_server"]["http"]["bind"].as_str(), Some(DEFAULT_MCP_BIND));
         assert_eq!(parse_mcp_settings(&patched), data);
+    }
+
+    #[test]
+    fn mcp_partial_patches_keep_comments_and_other_fields() {
+        let base = r#"# global doc
+schema_version: 1
+id: global
+kind: global
+mcp_server:
+  enabled: true # keep enabled
+  transports: [stdio]
+  http:
+    auto_start: false
+    bind: 127.0.0.1:8787 # keep bind
+    allow_non_loopback: false
+    auth:
+      token_secret: null
+    access:
+      allow: []
+      deny: []
+      allowed_hosts: []
+      allowed_origins: []
+      trusted_proxies: []
+    limits:
+      max_body_bytes: 2097152
+      max_concurrent_requests: 32
+      request_timeout_ms: 120000
+      rate_limit_per_minute: 0
+  permissions:
+    default: allow
+    tools:
+      allow: []
+      deny: []
+  session_access:
+    groups: {}
+    profiles: {}
+    allow_temporary: false
+logging:
+  level: info
+"#;
+        // Immediate single-field patches preserve comments + unrelated fields.
+        let out = patch_mcp_enabled(base, false);
+        assert!(out.contains("# keep enabled"));
+        assert!(!parse_mcp_settings(&out).enabled);
+        let out = patch_mcp_transports(&out, true, true);
+        assert!(out.contains("# keep bind"));
+        let d = parse_mcp_settings(&out);
+        assert!(d.stdio && d.streamable_http);
+        let out = patch_mcp_auto_start(&out, true);
+        assert!(parse_mcp_settings(&out).auto_start);
+        let out = patch_mcp_access_list(
+            &out,
+            "access.allow",
+            &["127.0.0.1/32".into(), "10.0.0.0/8".into()],
+        );
+        assert_eq!(
+            parse_mcp_settings(&out).access.allow,
+            vec!["127.0.0.1/32", "10.0.0.0/8"]
+        );
+        let out = patch_mcp_limit(&out, "limits.max_body_bytes", 4096);
+        assert_eq!(parse_mcp_settings(&out).limits.max_body_bytes, 4096);
+        let out = patch_mcp_tool_groups(&out, &[true, false, true, true]);
+        assert_eq!(
+            parse_mcp_settings(&out).permissions.tools_deny,
+            vec!["session_input", "command_run"]
+        );
+        let out = patch_mcp_allow_temporary_sessions(&out, true);
+        assert!(parse_mcp_settings(&out).allow_temporary_sessions);
+        let mut groups = std::collections::BTreeMap::new();
+        groups.insert("g1".to_string(), false);
+        let out = patch_mcp_session_groups(&out, &groups);
+        assert_eq!(parse_mcp_settings(&out).session_groups.get("g1"), Some(&false));
+        let mut profiles = std::collections::BTreeMap::new();
+        profiles.insert("p1".to_string(), true);
+        let out = patch_mcp_session_profiles(&out, &profiles);
+        assert_eq!(parse_mcp_settings(&out).session_profiles.get("p1"), Some(&true));
+        // Listen/auth group patch writes bind/allow/token together, keeping comments.
+        let out = patch_mcp_listen_auth(&out, "0.0.0.0:9000", true, Some("secret://mcp/server/token"));
+        assert!(out.contains("# keep bind"));
+        let d = parse_mcp_settings(&out);
+        assert_eq!(d.bind, "0.0.0.0:9000");
+        assert!(d.allow_non_loopback);
+        assert_eq!(d.token_secret.as_deref(), Some("secret://mcp/server/token"));
+        let parsed: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(parsed["logging"]["level"].as_str(), Some("info"));
+        assert!(out.contains("# global doc"));
+        // Unknown field names leave the document unchanged.
+        assert_eq!(patch_mcp_access_list(&out, "access.unknown", &[]), out);
+        assert_eq!(patch_mcp_limit(&out, "limits.unknown", 1), out);
+    }
+
+    #[test]
+    fn mcp_switch_and_listen_auth_candidates_validate_without_draft_bleed() {
+        let base = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n  http:\n    bind: 127.0.0.1:8787\n";
+        let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+        let mut form = McpForm::from_data(&parse_mcp_settings(base));
+        form.token_secret = token.to_string();
+        form.streamable_http = true;
+        // Switch candidate uses the UI's generated token so enabling HTTP passes.
+        let candidate = mcp_switch_candidate(base, &form);
+        assert!(parse_mcp_form(&candidate).is_ok());
+        // Invalid token draft blocks HTTP with a non-echoing error.
+        let mut weak = form.clone();
+        weak.token_secret = "hunter2".into();
+        let issues = parse_mcp_form(&mcp_switch_candidate(base, &weak)).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "invalid_secret_ref"));
+        assert!(issues.iter().all(|i| !i.detail.contains("hunter2")));
+        // Switching enabled without http/auto-start ignores invalid auth drafts.
+        let persisted = McpForm::from_data(&parse_mcp_settings(base));
+        let mut candidate = persisted.clone();
+        candidate.enabled = false;
+        assert!(parse_mcp_form(&candidate).is_ok());
+        // Listen/auth group validation ignores unrelated invalid access drafts
+        // while still catching invalid bind/token.
+        let mut draft = form.clone();
+        draft.access_allow = "bad-rule".into();
+        draft.bind = "0.0.0.0:8787".into();
+        draft.allow_non_loopback = false;
+        let (_candidate, parsed) = mcp_listen_auth_candidate(base, &draft);
+        let issues = parsed.unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "non_loopback"), "{issues:?}");
+        assert!(!issues.iter().any(|i| i.field == "access.allow"), "{issues:?}");
+        draft.allow_non_loopback = true;
+        let (_, parsed) = mcp_listen_auth_candidate(base, &draft);
+        assert!(parsed.is_ok());
+        // Single-field candidate reports the edited field's issue while still
+        // returning parsed data for the valid fields.
+        let (data, issues) = mcp_field_candidate(base, |f| {
+            f.max_concurrent_requests = "0".into();
+            f.access_allow = "127.0.0.1/32".into();
+        });
+        assert!(issues
+            .iter()
+            .any(|i| i.field == "limits.max_concurrent_requests"));
+        assert_eq!(data.limits.max_concurrent_requests, 0);
+        assert_eq!(data.access.allow, vec!["127.0.0.1/32"]);
     }
 
     #[test]

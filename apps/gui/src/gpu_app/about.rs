@@ -5,18 +5,18 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
+use dotterm_theme::MetricsKey;
 use gpui::{
-    div, px, AnyElement, ClickEvent, Context, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _,
+    div, AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled as _,
 };
 
-use super::config_panels::{panel_card, panel_card_form_row, panel_section_header, t_o, PanelDropdown};
-use super::icons::icon;
+use super::config_panels::{t_o, PanelDropdown};
+use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings_widgets::{
-    icon_button, primary_button, secondary_button, toggle_switch, IconButtonOptions,
+    icon_button, link_card, primary_button, readonly_field, secondary_button, section_card,
+    toggle_switch, FormRow, IconButtonOptions, PageShell,
 };
-use super::util::{mono_font, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use super::util::Palette;
 use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::settings_config::PatchValue;
@@ -223,7 +223,8 @@ impl GuiApp {
         if checking {
             checks.push(
                 div()
-                    .text_size(p.text(13.0))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                     .text_color(p.text_muted)
                     .child(SharedString::from(t("settings.about.checking")))
                     .into_any_element(),
@@ -234,10 +235,11 @@ impl GuiApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(gpui::rems(5.0 / 13.0))
-                        .text_size(p.text(13.0))
+                        .gap(p.metric_rem(MetricsKey::SpaceXs))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                         .text_color(p.success)
-                        .child(icon("check", 14.0, p.success))
+                        .child(ui_icon_inline("check", p, p.success))
                         .child(SharedString::from(t("settings.about.up_to_date")))
                         .into_any_element(),
                 ),
@@ -246,10 +248,11 @@ impl GuiApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(gpui::rems(8.0 / 13.0))
+                            .gap(p.metric_rem(MetricsKey::SpaceSm))
                             .child(
                                 div()
-                                    .text_size(p.text(13.0))
+                                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                                     .text_color(p.accent)
                                     .child(SharedString::from(t_args(
                                         "settings.about.update_available",
@@ -275,7 +278,8 @@ impl GuiApp {
                 }
                 UpdateStatus::Failed { message } => checks.push(
                     div()
-                        .text_size(p.text(13.0))
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                         .text_color(p.danger)
                         .child(SharedString::from(message.clone()))
                         .into_any_element(),
@@ -291,90 +295,71 @@ impl GuiApp {
             cx,
             |this, _window, cx| this.start_update_check(cx),
         );
-        let hero = div()
+        let hero_row = div()
             .flex()
-            .flex_col()
+            .items_center()
+            .gap(p.metric_rem(MetricsKey::SpaceMd))
             .w_full()
-            .rounded(gpui::rems(RADIUS_LG / 13.0))
-            .bg(p.bg_surface)
-            .border_1()
-            .border_color(p.border_subtle)
-            .overflow_hidden()
+            .py(p.metric_rem(MetricsKey::RowPaddingY))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(gpui::rems(14.0 / 13.0))
-                    .w_full()
-                    .px(gpui::rems(18.0 / 13.0))
-                    .py(gpui::rems(16.0 / 13.0))
+                    .justify_center()
+                    .w(p.metric_rem(MetricsKey::IconButtonSizeLarge))
+                    .h(p.metric_rem(MetricsKey::IconButtonSizeLarge))
+                    .rounded(p.metric_rem(MetricsKey::RadiusLg))
+                    .bg(p.accent)
+                    .flex_shrink_0()
+                    .child(ui_icon_nav("terminal", p, p.text_inverse)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(p.metric_rem(MetricsKey::SpaceXxs))
+                    .gap(p.metric_rem(MetricsKey::SpaceXxs))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(gpui::rems(52.0 / 13.0))
-                            .h(gpui::rems(52.0 / 13.0))
-                            .rounded(gpui::rems(RADIUS_LG / 13.0))
-                            .bg(p.accent)
-                            .flex_shrink_0()
-                            .child(icon("terminal", 26.0, p.text_inverse)),
+                            .text_size(p.text_metric(MetricsKey::TextHeading))
+                            .line_height(p.text_metric(MetricsKey::LineHeightHeading))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text_primary)
+                            .child(SharedString::from("Dotterm")),
                     )
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(gpui::rems(1.0 / 13.0))
-                            .child(
-                                div()
-                                    .text_size(p.text(20.0))
-                                    .line_height(p.text(26.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text_primary)
-                                    .child(SharedString::from("Dotterm")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(p.text(13.0))
-                                    .text_color(p.text_muted)
-                                    .child(SharedString::from(t_args(
-                                        "settings.about.version_value",
-                                        &[("version", version.to_string())],
-                                    ))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap(gpui::rems(5.0 / 13.0))
-                            .flex_shrink_0()
-                            .child(check_button)
-                            .children(checks),
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t_args(
+                                "settings.about.version_value",
+                                &[("version", version.to_string())],
+                            ))),
                     ),
             )
             .child(
                 div()
-                    .border_t_1()
-                    .border_color(p.border_subtle)
-                    .w_full()
-                    .child(panel_card_form_row(
-                        p,
-                        true,
-                        t("settings.about.auto_update"),
-                        Some(t("settings.about.auto_update_desc")),
-                        toggle_switch(
-                            "settings-about-auto-update",
-                            p,
-                            auto_update,
-                            cx,
-                            |this, cx| this.toggle_auto_update(cx),
-                        ),
-                    )),
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .flex_shrink_0()
+                    .child(check_button)
+                    .children(checks),
             );
+        let auto_update_row = FormRow::new(t("settings.about.auto_update"))
+            .description(t("settings.about.auto_update_desc"))
+            .control(toggle_switch(
+                "settings-about-auto-update",
+                p,
+                auto_update,
+                cx,
+                |this, cx| this.toggle_auto_update(cx),
+            ))
+            .render(p);
+        let hero_card = section_card(p, None, vec![hero_row.into_any_element(), auto_update_row]);
 
         // ---- diagnostic logs ---------------------------------------------
         let app_enabled = logging.app_enabled;
@@ -402,30 +387,11 @@ impl GuiApp {
                 .is_some_and(|open| open == &level_kind),
             cx,
         );
-        let mut diag_card = panel_card(p);
-        diag_card = diag_card
-            .child(panel_card_form_row(
-                p,
-                true,
-                t("settings.about.diagnostic_log"),
-                None,
-                log_enabled_toggle,
-            ))
-            .child(panel_card_form_row(
-                p,
-                false,
-                t("settings.logging.level"),
-                None,
-                level_control,
-            ));
         let copy_path = icon_button(
             p,
             "settings-about-copy-log-path",
             "copy",
             IconButtonOptions {
-                width: 34.0,
-                height: 34.0,
-                icon_size: 15.0,
                 outlined: true,
                 tooltip: Some(t("settings.about.copy_log_path")),
                 aria_label: Some(t("settings.about.copy_log_path")),
@@ -453,217 +419,101 @@ impl GuiApp {
                 }
             },
         );
-        diag_card = diag_card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(gpui::rems(8.0 / 13.0))
-                .w_full()
-                .px(gpui::rems(14.0 / 13.0))
-                .py(gpui::rems(12.0 / 13.0))
-                .border_t_1()
-                .border_color(p.border_subtle)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(gpui::rems(2.0 / 13.0))
-                        .child(
-                            div()
-                                .text_size(p.text(14.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(t("settings.about.log_path"))),
-                        )
-                        .child(
-                            div()
-                                .text_size(p.text(13.0))
-                                .text_color(p.text_muted)
-                                .child(SharedString::from(t("settings.about.log_path_desc"))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(gpui::rems(8.0 / 13.0))
-                        .w_full()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .h(gpui::rems(34.0 / 13.0))
-                                .px(gpui::rems(10.0 / 13.0))
-                                .rounded(gpui::rems(RADIUS_SM / 13.0))
-                                .bg(p.bg_canvas)
-                                .border_1()
-                                .border_color(p.border_default)
-                                .font_family(mono_font())
-                                .text_size(p.text(12.0))
-                                .text_color(p.text_secondary)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(SharedString::from(log_dir_text)),
-                        )
-                        .child(copy_path)
-                        .child(open_folder),
-                ),
+        let log_path_control = div()
+            .flex()
+            .items_center()
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .w_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(p.metric_rem(MetricsKey::SpaceXxs))
+                    .child(readonly_field(
+                        p,
+                        &log_dir_text,
+                        "",
+                        None,
+                        0.0,
+                        false,
+                        true,
+                    )),
+            )
+            .child(copy_path)
+            .child(open_folder)
+            .into_any_element();
+        let diag_rows = vec![
+            FormRow::new(t("settings.about.diagnostic_log"))
+                .control(log_enabled_toggle)
+                .render(p),
+            FormRow::new(t("settings.logging.level"))
+                .width(p.metric(MetricsKey::SelectWidth))
+                .control(level_control)
+                .render(p),
+            FormRow::new(t("settings.about.log_path"))
+                .description(t("settings.about.log_path_desc"))
+                .width(p.metric(MetricsKey::ControlWidthWide))
+                .control(log_path_control)
+                .render(p),
+        ];
+        let diag_card = section_card(
+            p,
+            Some(&t("settings.about.diagnostic_section")),
+            diag_rows,
         );
 
         // ---- links --------------------------------------------------------
-        let link_row = |p: &Palette,
-                        id: &'static str,
-                        icon_name: &'static str,
-                        title: String,
-                        desc: String,
-                        trail: &'static str,
-                        cx: &mut Context<Self>,
-                        on_click: Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static>| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(title.clone())
-                .flex()
-                .items_center()
-                .gap(gpui::rems(10.0 / 13.0))
-                .w_full()
-                .min_h(gpui::rems(48.0 / 13.0))
-                .px(gpui::rems(14.0 / 13.0))
-                .border_t_1()
-                .border_color(p.border_subtle)
-                .cursor_pointer()
-                .hover(|style| style.bg(p.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    on_click(this, cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(gpui::rems(30.0 / 13.0))
-                        .h(gpui::rems(30.0 / 13.0))
-                        .rounded(gpui::rems(RADIUS_MD / 13.0))
-                        .bg(p.bg_active)
-                        .flex_shrink_0()
-                        .child(icon(icon_name, 15.0, p.text_secondary)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .gap(gpui::rems(1.0 / 13.0))
-                        .child(
-                            div()
-                                .text_size(p.text(13.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(title)),
-                        )
-                        .child(
-                            div()
-                                .text_size(p.text(13.0))
-                                .text_color(p.text_muted)
-                                .child(SharedString::from(desc)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(gpui::rems(26.0 / 13.0))
-                        .flex_shrink_0()
-                        .child(icon(trail, 14.0, p.text_muted)),
-                )
-                .into_any_element()
-        };
-
-        let mut project_card = panel_card(p);
-        project_card = project_card
-            .child(link_row(
-                p,
-                "settings-about-github",
-                "github",
-                t("settings.about.github"),
-                repo_url.to_string(),
-                "external-link",
-                cx,
-                Box::new(|this, cx| this.open_external_url(repo_url, cx)),
-            ))
-            .child(link_row(
-                p,
-                "settings-about-issues",
-                "bug",
-                t("settings.about.issues"),
-                t("settings.about.issues_desc"),
-                "external-link",
-                cx,
-                Box::new(|this, cx| this.open_external_url(issues_url, cx)),
-            ))
-            .child(link_row(
-                p,
-                "settings-about-releases",
-                "book",
-                t("settings.about.releases"),
-                releases_url.to_string(),
-                "external-link",
-                cx,
-                Box::new(|this, cx| this.open_external_url(releases_url, cx)),
-            ));
-        let mut local_card = panel_card(p);
-        local_card = local_card.child(link_row(
+        let github = link_card(
+            p,
+            "settings-about-github",
+            "github",
+            t("settings.about.github"),
+            repo_url.to_string(),
+            cx,
+            |this, cx| this.open_external_url(repo_url, cx),
+        );
+        let issues = link_card(
+            p,
+            "settings-about-issues",
+            "bug",
+            t("settings.about.issues"),
+            t("settings.about.issues_desc"),
+            cx,
+            |this, cx| this.open_external_url(issues_url, cx),
+        );
+        let releases = link_card(
+            p,
+            "settings-about-releases",
+            "book",
+            t("settings.about.releases"),
+            releases_url.to_string(),
+            cx,
+            |this, cx| this.open_external_url(releases_url, cx),
+        );
+        let project_card = section_card(
+            p,
+            Some(&t("settings.about.project_section")),
+            vec![github, issues, releases],
+        );
+        let config_folder = link_card(
             p,
             "settings-about-config-folder",
             "folder",
             t("settings.about.open_config_folder"),
             t("settings.about.open_config_folder_desc"),
-            "external-link",
             cx,
-            Box::new(|this, cx| this.open_profiles_folder(cx)),
-        ));
+            |this, cx| this.open_profiles_folder(cx),
+        );
+        let local_card = section_card(
+            p,
+            Some(&t("settings.about.local_section")),
+            vec![config_folder],
+        );
 
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(
-                div()
-                    .mb(gpui::rems(12.0 / 13.0))
-                    .text_size(p.text(24.0))
-                    .line_height(p.text(30.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(SharedString::from(t("settings.nav.about"))),
-            )
-            .child(hero)
-            .child(panel_section_header(
-                p,
-                t("settings.about.diagnostic_section"),
-                None,
-                false,
-            ))
+        PageShell::new(t("settings.nav.about"))
+            .child(hero_card)
             .child(diag_card)
-            .child(panel_section_header(
-                p,
-                t("settings.about.project_section"),
-                None,
-                false,
-            ))
             .child(project_card)
-            .child(panel_section_header(
-                p,
-                t("settings.about.local_section"),
-                None,
-                false,
-            ))
-            .child(local_card);
-        let _ = &mut column;
-        column.into_any_element()
+            .child(local_card)
+            .render(p)
     }
 }
