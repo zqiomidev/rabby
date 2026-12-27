@@ -13,8 +13,8 @@ use gpui::{
 use super::config_panels::{t_o, PanelDropdown};
 use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings_widgets::{
-    icon_button, link_card, primary_button, readonly_field, secondary_button, section_card,
-    toggle_switch, FormRow, IconButtonOptions, PageShell,
+    link_card, primary_button, readonly_field, secondary_button, section_card, toggle_switch,
+    FormRow, PageShell,
 };
 use super::util::Palette;
 use super::GuiApp;
@@ -387,25 +387,6 @@ impl GuiApp {
                 .is_some_and(|open| open == &level_kind),
             cx,
         );
-        let copy_path = icon_button(
-            p,
-            "settings-about-copy-log-path",
-            "copy",
-            IconButtonOptions {
-                outlined: true,
-                tooltip: Some(t("settings.about.copy_log_path")),
-                aria_label: Some(t("settings.about.copy_log_path")),
-                ..Default::default()
-            },
-            cx,
-            {
-                let text = log_dir_text.clone();
-                move |this, _window, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                    this.notice_success(t("settings.about.log_path_copied"), cx);
-                }
-            },
-        );
         let open_folder = secondary_button(
             p,
             "settings-about-open-log-folder",
@@ -438,7 +419,6 @@ impl GuiApp {
                         true,
                     )),
             )
-            .child(copy_path)
             .child(open_folder)
             .into_any_element();
         let diag_rows = vec![
@@ -450,7 +430,6 @@ impl GuiApp {
                 .control(level_control)
                 .render(p),
             FormRow::new(t("settings.about.log_path"))
-                .description(t("settings.about.log_path_desc"))
                 .width(p.metric(MetricsKey::ControlWidthWide))
                 .control(log_path_control)
                 .render(p),

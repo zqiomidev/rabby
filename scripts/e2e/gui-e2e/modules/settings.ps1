@@ -358,7 +358,7 @@ function Invoke-GuiE2ESettings {
   Shot "settings-about"
   foreach ($aboutId in @(
       "settings-about-check-update", "settings-about-auto-update",
-      "settings-about-app-log-enabled", "settings-about-copy-log-path",
+      "settings-about-app-log-enabled",
       "settings-about-open-log-folder", "settings-about-github",
       "settings-about-issues", "settings-about-releases",
       "settings-about-config-folder")) {
