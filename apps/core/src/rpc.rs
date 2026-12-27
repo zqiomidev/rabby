@@ -181,7 +181,6 @@ enum PluginDecision {
 fn plugin_decision(request: &Request) -> PluginDecision {
     match request {
         Request::SystemHello { .. }
-        | Request::SystemNegotiate { .. }
         | Request::SystemStatus
         | Request::PluginHello { .. }
         | Request::HooksUnsubscribe => PluginDecision::NoPermission,
@@ -213,8 +212,6 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::DataPlaneAttach { .. } => PluginDecision::Denied("dataPlane.attach"),
         Request::DataPlaneDetach { .. } => PluginDecision::Denied("dataPlane.detach"),
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
-        Request::McpInvoke { .. } => PluginDecision::Denied("mcp.invoke"),
-        Request::McpStatus => PluginDecision::Denied("mcp.status"),
         Request::McpHttpStatus | Request::McpHttpControl { .. } => PluginDecision::Denied("mcp.httpStatus"),
         Request::PluginList => PluginDecision::Denied("plugin.list"),
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
@@ -227,7 +224,6 @@ fn plugin_decision(request: &Request) -> PluginDecision {
 fn audit_operation_name(request: &Request) -> &'static str {
     match request {
         Request::SystemHello { .. } => "system.hello",
-        Request::SystemNegotiate { .. } => "system.negotiate",
         Request::SystemStatus => "system.status",
         Request::ProfileList => "profile.list",
         Request::ProfileRead { .. } => "profile.read",
@@ -254,8 +250,6 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::DataPlaneAttach { .. } => "dataPlane.attach",
         Request::DataPlaneDetach { .. } => "dataPlane.detach",
         Request::CommandRun { .. } => "command.run",
-        Request::McpInvoke { .. } => "mcp.invoke",
-        Request::McpStatus => "mcp.status",
         Request::McpHttpStatus => "mcp.httpStatus",
         Request::McpHttpControl { .. } => "mcp.httpControl",
         Request::PluginHello { .. } => "plugin.hello",
@@ -720,8 +714,24 @@ impl CoreState {
         if let Request::SystemHello {
             ref client_name,
             client_source,
+            protocol_version,
         } = request
         {
+            if protocol_version != PROTOCOL_VERSION {
+                info!(
+                    client = %client_name,
+                    source = ?client_source,
+                    requested_protocol_version = protocol_version,
+                    protocol_version = PROTOCOL_VERSION,
+                    "system.hello rejected: unsupported protocol version"
+                );
+                return error(
+                    "unsupported_protocol_version",
+                    format!(
+                        "Core supports protocol version {PROTOCOL_VERSION}, client requested {protocol_version}"
+                    ),
+                );
+            }
             info!(client = %client_name, source = ?client_source, protocol_version = PROTOCOL_VERSION, "system.hello");
             conn.source = Some(client_source);
             if conn.plugin.take().is_some() {
@@ -854,48 +864,8 @@ impl CoreState {
         conn: &mut ClientConnection,
     ) -> Response {
         match request {
-            Request::SystemHello { client_name, client_source } => {
-                info!(client = %client_name, source = ?client_source, protocol_version = PROTOCOL_VERSION, "system.hello");
-                Response::Hello {
-                    protocol_version: PROTOCOL_VERSION,
-                    capabilities: self.capabilities(),
-                }
-            }
-            Request::SystemNegotiate {
-                client_name,
-                client_source,
-                client_version,
-                protocol_version,
-                capabilities,
-            } => {
-                if protocol_version != PROTOCOL_VERSION {
-                    info!(
-                        client = %client_name,
-                        source = ?client_source,
-                        client_version = %client_version,
-                        requested_protocol_version = protocol_version,
-                        protocol_version = PROTOCOL_VERSION,
-                        "system.negotiate rejected: unsupported protocol version"
-                    );
-                    return error(
-                        "unsupported_protocol_version",
-                        format!(
-                            "Core supports protocol version {PROTOCOL_VERSION}, client requested {protocol_version}"
-                        ),
-                    );
-                }
-                info!(
-                    client = %client_name,
-                    source = ?client_source,
-                    client_version = %client_version,
-                    client_capabilities = capabilities.len(),
-                    protocol_version = PROTOCOL_VERSION,
-                    "system.negotiate"
-                );
-                Response::Hello {
-                    protocol_version: PROTOCOL_VERSION,
-                    capabilities: self.capabilities(),
-                }
+            Request::SystemHello { .. } => {
+                unreachable!("system.hello is handled before core request dispatch")
             }
             Request::SystemStatus => Response::Status {
                 version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1291,18 +1261,11 @@ impl CoreState {
             Request::CommandRun { profile_id, command_id, args, target, source } => {
                 self.command_run(&profile_id, &command_id, &args, &target, source).await
             }
-            // Legacy MCP Client DTOs stay deserializable for compatibility, but
-            // Core no longer runs an MCP Client runtime (docs/06: the product
-            // exposes an MCP Server via Core embedded HTTP and `dotterm mcp`).
-            Request::McpInvoke { .. } | Request::McpStatus => error(
-                "unsupported_capability",
-                "MCP Client removed; terminal exposes MCP Server via Core embedded HTTP and dotterm mcp",
-            ),
-            Request::McpHttpStatus => Response::McpStatus {
+            Request::McpHttpStatus => Response::McpHttpStatus {
                 servers: vec![self.mcp_http.status()],
             },
             Request::McpHttpControl { action } => match self.mcp_http.control(&self.store, &action).await {
-                Ok(status) => Response::McpStatus {
+                Ok(status) => Response::McpHttpStatus {
                     servers: vec![status],
                 },
                 Err((code, message)) => error(code, message),
@@ -2057,6 +2020,19 @@ fn error(code: impl Into<String>, message: impl Into<String>) -> Response {
     Response::Error {
         code: code.into(),
         message: message.into(),
+        details: None,
+    }
+}
+
+fn error_with_details(
+    code: impl Into<String>,
+    message: impl Into<String>,
+    details: serde_json::Value,
+) -> Response {
+    Response::Error {
+        code: code.into(),
+        message: message.into(),
+        details: Some(details),
     }
 }
 
@@ -2083,9 +2059,7 @@ fn rpc_err<E: std::fmt::Display>(e: E) -> Response {
 }
 
 fn ssh_error(e: SshAdapterError) -> Response {
-    // `ask` policy: carry structured host key details for the CLI prompt in a
-    // single machine-readable trailer line (backward compatible: existing
-    // callers only look at `code` and the human-readable prefix).
+    // `ask` policy: carry structured host key details in `Response::Error.details`.
     if let SshAdapterError::HostKeyConfirmationRequired {
         host,
         port,
@@ -2103,7 +2077,7 @@ fn ssh_error(e: SshAdapterError) -> Response {
             "key_type": key_type,
             "key_base64": key_base64,
         });
-        return error(e.code(), format!("{}\nssh_confirmation={details}", e));
+        return error_with_details(e.code(), e.to_string(), details);
     }
     error(e.code(), e.to_string())
 }
@@ -2228,7 +2202,7 @@ mod tests {
 
     fn expect_error(response: Response) -> (String, String) {
         match response {
-            Response::Error { code, message } => (code, message),
+            Response::Error { code, message, .. } => (code, message),
             other => panic!("expected error response, got {other:?}"),
         }
     }
@@ -2553,6 +2527,7 @@ mod tests {
             Request::SystemHello {
                 client_name: "test".into(),
                 client_source: ClientSource::Cli,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             },
         )
         .await;
@@ -2573,6 +2548,7 @@ mod tests {
             Request::SystemHello {
                 client_name: "dotterm-sdk".into(),
                 client_source: ClientSource::Sdk,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             },
         )
         .await
@@ -3232,7 +3208,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn logging_is_native_core_feature_and_legacy_builtin_entries_are_ignored() {
+    async fn logging_is_native_core_feature_and_builtin_style_ids_are_not_plugins() {
         #[cfg(windows)]
         let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
         #[cfg(not(windows))]
@@ -3242,8 +3218,8 @@ mod tests {
         );
         let logs = tempfile::tempdir().unwrap();
         let log_dir = logs.path().display().to_string().replace('\\', "/");
-        // Legacy `plugins.entries.com.dotterm.builtin.*` must be ignored without
-        // producing plugins or validation errors.
+        // `plugins.entries.com.dotterm.builtin.*` are ordinary config entries
+        // with no matching discovered plugin; they never produce builtin plugins.
         let global = format!(
             "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n    com.dotterm.builtin.command-bar:\n      enabled: false\n      operations: []\n      events: []\n"
         );
@@ -3272,7 +3248,7 @@ mod tests {
         );
         assert_eq!(code, "plugin_not_found");
 
-        // Native session.logging works regardless of legacy plugin entries.
+        // Native session.logging works regardless of plugin entries.
         let info = match call(
             &state,
             Request::SessionOpen {
@@ -3334,7 +3310,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
 
-        // Legacy entries do not block native logging hot reloads.
+        // Plugin entries do not block native logging hot reloads.
         let global_default_on = format!(
             "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
         );
@@ -4471,17 +4447,14 @@ mod tests {
             key_type: "ssh-ed25519".into(),
             key_base64: "AAAAC3NzaC1lZDI1NTE5AAAAIAAA".into(),
         });
-        let Response::Error { code, message } = response else {
+        let Response::Error { code, message, details } = response else {
             panic!("expected error response");
         };
         assert_eq!(code, "ssh_host_key_confirmation_required");
         assert!(message.contains("example.com:2222"));
         assert!(message.contains("SHA256:abc"));
-        let trailer = message
-            .lines()
-            .find_map(|line| line.strip_prefix("ssh_confirmation="))
-            .expect("structured trailer");
-        let details: serde_json::Value = serde_json::from_str(trailer).unwrap();
+        assert!(!message.contains("ssh_confirmation="));
+        let details = details.expect("structured details");
         assert_eq!(details["host"], "example.com");
         assert_eq!(details["port"], 2222);
         assert_eq!(details["fingerprint"], "SHA256:abc");

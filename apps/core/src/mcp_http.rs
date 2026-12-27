@@ -22,7 +22,7 @@ use dotterm_profile::McpServerSettings;
 use dotterm_profile_store::{ProfileStore, StoreError};
 use dotterm_protocol::{McpHttpConnection, McpServerStatus, McpState};
 
-/// Identifier used for the embedded listener in `Response::McpStatus`.
+/// Identifier used for the embedded listener in `Response::McpHttpStatus`.
 pub const EMBEDDED_MCP_HTTP_ID: &str = "embedded";
 
 struct Running {

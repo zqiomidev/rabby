@@ -155,6 +155,7 @@ impl IpcClient {
         self.send_request(Request::SystemHello {
             client_name: self.client_name.clone(),
             client_source: ClientSource::Gui,
+            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
         })
     }
 
@@ -472,6 +473,7 @@ async fn connect_and_handshake(
         body: Request::SystemHello {
             client_name: "dotterm-gui".into(),
             client_source: ClientSource::Gui,
+            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
         },
     };
     dotterm_ipc::write_frame_async(&mut conn, &hello)
@@ -498,7 +500,7 @@ async fn connect_and_handshake(
                     }));
                     return Ok(conn);
                 }
-                Response::Error { code, message } => {
+                Response::Error { code, message, .. } => {
                     return Err(format!("handshake rejected ({code}): {message}"));
                 }
                 other => {
@@ -602,6 +604,7 @@ async fn serve_connected(
                                                     body: Response::Error {
                                                         code: "data_plane_unavailable".into(),
                                                         message: format!("failed to open shared-memory segment: {e}"),
+                                                    details: None,
                                                     },
                                                 });
                                                 if shm_detaching.insert(session_id.clone()) {

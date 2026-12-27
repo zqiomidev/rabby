@@ -26,7 +26,7 @@ use dotterm_core_client::{
 };
 use dotterm_ipc::resolve_socket_name;
 use dotterm_protocol::{ClientSource, Event, McpServerStatus, SessionState};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -675,7 +675,6 @@ fn execute(
             SessionCommands::Close { session_id } => {
                 let result = client.session_close(SessionCloseParams {
                     session_id,
-                    background,
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
@@ -729,7 +728,6 @@ fn execute(
                     rows: args.rows,
                     pixel_width: Some(args.pixel_width),
                     pixel_height: Some(args.pixel_height),
-                    background,
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
@@ -737,7 +735,6 @@ fn execute(
                 let result = client.session_snapshot(SessionSnapshotParams {
                     session_id: args.session_id,
                     format: Some(SnapshotFormat::from(args.format)),
-                    background,
                 })?;
                 print_json(&json!({"result": "snapshot", "data": result}))
             }
@@ -766,7 +763,6 @@ fn execute(
                     args: Some(params),
                     target: args.target,
                     session_id,
-                    background,
                 })?;
                 print_json(&json!({"result": "ok", "data": result}))
             }
@@ -1347,7 +1343,6 @@ fn run_session_input(
         base64,
         target: Some(args.target),
         append_cr,
-        background,
     })?;
     print_json(&json!({"result": "ok", "data": result}))
 }
@@ -1362,7 +1357,6 @@ fn run_session_wait(
         text: args.text,
         timeout_ms: Some(args.timeout_ms),
         interval_ms: Some(args.interval_ms),
-        background,
     })?;
     let out = json!({
         "result": "waitMatched",
@@ -1666,12 +1660,9 @@ struct SshConfirmation {
     key_base64: String,
 }
 
-/// Parse the `ssh_confirmation={...}` JSON trailer appended by Core.
-fn parse_ssh_confirmation(message: &str) -> Option<SshConfirmation> {
-    let line = message
-        .lines()
-        .find_map(|line| line.strip_prefix("ssh_confirmation="))?;
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+/// Parse structured host-key confirmation details from Core's error payload.
+fn parse_ssh_confirmation(extra: Option<&Map<String, Value>>) -> Option<SshConfirmation> {
+    let value = extra?;
     let host = value.get("host")?.as_str()?.to_string();
     let port = u16::try_from(value.get("port")?.as_u64()?).ok()?;
     let fingerprint = value.get("fingerprint")?.as_str()?.to_string();
@@ -1807,7 +1798,7 @@ fn run_session_open(
     if response.code != "ssh_host_key_confirmation_required" {
         return Err(response);
     }
-    let Some(info) = parse_ssh_confirmation(&response.message) else {
+    let Some(info) = parse_ssh_confirmation(response.extra.as_ref()) else {
         return Err(response);
     };
     let interactive = std::io::stdin().is_terminal();
@@ -1962,7 +1953,6 @@ fn run_attach(
                     base64: None,
                     target: None,
                     append_cr: Some(true),
-                    background,
                 };
                 if input_client.session_input(params).is_err() {
                     break;
@@ -2893,9 +2883,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_ssh_confirmation_details_from_core_error_message() {
-        let message = "SSH host key for example.com:2222 requires confirmation, but policy 'ask' has no interactive prompt channel (presented SHA256:abc)\nssh_confirmation={\"host\":\"example.com\",\"port\":2222,\"fingerprint\":\"SHA256:abc\",\"known_hosts_path\":\"/tmp/known_hosts\",\"key_type\":\"ssh-ed25519\",\"key_base64\":\"AAAAC3NzaC1lZDI1NTE5AAAAIAAA\"}";
-        let info = parse_ssh_confirmation(message).expect("confirmation details");
+    fn parses_ssh_confirmation_details_from_core_error_details() {
+        let good = json!({
+            "host": "example.com",
+            "port": 2222,
+            "fingerprint": "SHA256:abc",
+            "known_hosts_path": "/tmp/known_hosts",
+            "key_type": "ssh-ed25519",
+            "key_base64": "AAAAC3NzaC1lZDI1NTE5AAAAIAAA"
+        })
+        .as_object()
+        .cloned();
+        let info = parse_ssh_confirmation(good.as_ref()).expect("confirmation details");
         assert_eq!(
             info,
             SshConfirmation {
@@ -2907,13 +2906,17 @@ mod tests {
                 key_base64: "AAAAC3NzaC1lZDI1NTE5AAAAIAAA".into(),
             }
         );
-        assert!(parse_ssh_confirmation("no details here").is_none());
-        assert!(parse_ssh_confirmation("ssh_confirmation={\"host\":\"h\"}").is_none());
-        assert!(parse_ssh_confirmation("ssh_confirmation=not-json").is_none());
-        assert!(parse_ssh_confirmation(
-            "ssh_confirmation={\"host\":\"h\",\"port\":0,\"fingerprint\":\"f\",\"known_hosts_path\":\"k\",\"key_type\":\"ssh-ed25519\",\"key_base64\":\"AAAA\"}"
-        )
-        .is_none());
+        assert!(parse_ssh_confirmation(None).is_none());
+        assert!(parse_ssh_confirmation(Some(&Map::new())).is_none());
+        let partial = json!({"host": "h"}).as_object().cloned();
+        assert!(parse_ssh_confirmation(partial.as_ref()).is_none());
+        let zero_port = json!({
+            "host": "h", "port": 0, "fingerprint": "f", "known_hosts_path": "k",
+            "key_type": "ssh-ed25519", "key_base64": "AAAA"
+        })
+        .as_object()
+        .cloned();
+        assert!(parse_ssh_confirmation(zero_port.as_ref()).is_none());
     }
 
     #[test]

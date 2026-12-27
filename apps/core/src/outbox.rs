@@ -124,12 +124,11 @@ impl ClientOutbox {
         self.notify.notify_one();
     }
 
-    /// Filter + queue one global event. `visible == None` preserves the legacy
-    /// "all sessions" behavior; `Some(set)` drops deltas for hidden sessions.
-    pub fn push_event(&self, event: Event, visible: Option<&HashSet<String>>) {
+    /// Filter + queue one global event; drops deltas for hidden sessions.
+    pub fn push_event(&self, event: Event, visible: &HashSet<String>) {
         match event {
             Event::TerminalDelta(delta) => {
-                if visible.map_or(true, |set| set.contains(&delta.session_id)) {
+                if visible.contains(&delta.session_id) {
                     self.push_delta(delta);
                 }
             }
@@ -263,8 +262,8 @@ mod tests {
         let metrics = Arc::new(MetricsStore::new());
         let outbox = ClientOutbox::new(8, metrics);
         let visible: HashSet<String> = ["s-visible".to_string()].into_iter().collect();
-        outbox.push_event(Event::TerminalDelta(delta("s-visible", 1)), Some(&visible));
-        outbox.push_event(Event::TerminalDelta(delta("s-hidden", 1)), Some(&visible));
+        outbox.push_event(Event::TerminalDelta(delta("s-visible", 1)), &visible);
+        outbox.push_event(Event::TerminalDelta(delta("s-hidden", 1)), &visible);
         outbox.push_event(Event::SessionCreated(dotterm_protocol::SessionInfo {
             id: "s-hidden".into(),
             profile_id: "p".into(),
@@ -272,19 +271,12 @@ mod tests {
             connection_type: dotterm_protocol::ConnectionType::Local,
             profile_revision: 1,
             recording: false,
-        }), Some(&visible));
-        // Legacy clients (None) still get every delta.
-        let legacy = ClientOutbox::new(8, Arc::new(MetricsStore::new()));
-        legacy.push_event(Event::TerminalDelta(delta("s-hidden", 2)), None);
-
+        }), &visible);
         let msgs = take_all(&outbox);
         assert_eq!(msgs.len(), 2, "hidden delta must be filtered: {msgs:?}");
         // Control events (SessionCreated) are flushed before queued deltas.
         assert!(matches!(&msgs[0], Message::Event(Event::SessionCreated(i)) if i.id == "s-hidden"));
         assert!(matches!(&msgs[1], Message::Event(Event::TerminalDelta(d)) if d.session_id == "s-visible"));
-        let legacy_msgs = take_all(&legacy);
-        assert_eq!(legacy_msgs.len(), 1);
-        assert!(matches!(&legacy_msgs[0], Message::Event(Event::TerminalDelta(d)) if d.session_id == "s-hidden"));
     }
 
     #[test]

@@ -199,7 +199,7 @@ async fn perf_ipc_p0_delta_metrics_and_backpressure() {
     let hidden_outbox = ClientOutbox::new(DEFAULT_DELTA_QUEUE_CAPACITY, Arc::clone(&metrics));
     let visible: HashSet<String> = ["s-visible".to_string()].into_iter().collect();
     for seq in 1..=100 {
-        hidden_outbox.push_event(Event::TerminalDelta(make_delta(seq, "s-hidden")), Some(&visible));
+        hidden_outbox.push_event(Event::TerminalDelta(make_delta(seq, "s-hidden")), &visible);
     }
     assert_eq!(hidden_outbox.pending_deltas(), 0, "hidden session deltas must be filtered");
 
@@ -408,6 +408,7 @@ async fn perf_input_latency_short_typing_ll() {
         .call(Request::SystemHello {
             client_name: "perf-gui-like".into(),
             client_source: ClientSource::Gui,
+            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
         })
         .await;
     assert!(matches!(hello, Response::Hello { .. }));
@@ -662,7 +663,11 @@ async fn perf_data_plane_json_vs_shm_bulk_output() {
         });
         let mut client = Client::connect(&socket).await;
         assert!(matches!(
-            client.call(Request::SystemHello { client_name: "perf-bulk".into(), client_source: ClientSource::Gui }).await,
+            client.call(Request::SystemHello {
+                client_name: "perf-bulk".into(),
+                client_source: ClientSource::Gui,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            }).await,
             Response::Hello { .. }
         ));
         let sid = match client.call(Request::SessionOpen { profile_id: "local-bulk".into(), background: false }).await {

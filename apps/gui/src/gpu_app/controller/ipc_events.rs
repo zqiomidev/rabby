@@ -192,7 +192,7 @@ impl GuiApp {
                 }
                 _ => {}
             },
-            Response::Error { code, message } => self.handle_error_response(pending, &code, &message, cx),
+            Response::Error { code, message, .. } => self.handle_error_response(pending, &code, &message, cx),
             Response::Hello { .. } => {}
             Response::Status { .. } => {}
             Response::Profiles(list) => self.handle_profiles(list, cx),
@@ -274,7 +274,7 @@ impl GuiApp {
                 self.apply_snapshot(&snapshot);
             }
             Response::History(history) => self.apply_history(history),
-            Response::McpStatus { servers } => {
+            Response::McpHttpStatus { servers } => {
                 self.apply_mcp_status_response(servers, pending, cx);
             }
             Response::McpResult(_) => {}

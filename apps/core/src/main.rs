@@ -306,9 +306,9 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
     // session.subscribe delta replay); the read loop drains it in request order
     // into the outbox before queueing the response.
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
-    // None = legacy client that never declared visibility: keep receiving
-    // deltas for every session. Some(set) = only push visible sessions.
-    let visibility: Arc<RwLock<Option<HashSet<String>>>> = Arc::new(RwLock::new(None));
+    // Clients must declare their visible session set before receiving deltas;
+    // initially empty so no deltas are pushed until `session.setVisible`.
+    let visibility: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
     let outbox = Arc::new(ClientOutbox::new(
         DEFAULT_DELTA_QUEUE_CAPACITY,
         Arc::clone(&state.metrics),
@@ -341,10 +341,7 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
                 match events.recv().await {
                     Ok(Event::TerminalDelta(delta)) if state.data_plane_shm => {
                         let visible = visibility.read().expect("visibility lock").clone();
-                        if !visible
-                            .as_ref()
-                            .map_or(true, |set| set.contains(&delta.session_id))
-                        {
+                        if !visible.contains(&delta.session_id) {
                             continue;
                         }
                         let mut sent_via_shm = false;
@@ -386,19 +383,19 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
                             }
                         }
                         if !sent_via_shm {
-                            outbox.push_event(Event::TerminalDelta(delta), visible.as_ref());
+                            outbox.push_event(Event::TerminalDelta(delta), &visible);
                         }
                     }
                     Ok(event) => {
                         let visible = visibility.read().expect("visibility lock").clone();
-                        outbox.push_event(event, visible.as_ref());
+                        outbox.push_event(event, &visible);
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         warn!(skipped, "client event channel lagged");
                         state.metrics.record_dropped(skipped, 0);
                         let visible = visibility.read().expect("visibility lock").clone();
                         for info in state.supervisor.list() {
-                            if visible.as_ref().map_or(true, |set| set.contains(&info.id)) {
+                            if visible.contains(&info.id) {
                                 outbox.mark_resync(&info.id, 0);
                             }
                         }
@@ -430,7 +427,7 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
                 match body {
                     Request::SessionSetVisible { session_ids } => {
                         let set: HashSet<String> = session_ids.into_iter().collect();
-                        *visibility.write().expect("visibility lock") = Some(set);
+                        *visibility.write().expect("visibility lock") = set;
                         outbox.push_control(Message::Response { id, body: Response::Ok });
                         continue;
                     }
@@ -517,12 +514,14 @@ fn attach_data_plane(
         return Some(Response::Error {
             code: "data_plane_unavailable".into(),
             message: "shared-memory data plane is disabled on Core (restart with --data-plane shm)".into(),
+        details: None,
         });
     }
     if state.supervisor.get_info(session_id).is_none() {
         return Some(Response::Error {
             code: "not_found".into(),
             message: format!("session '{session_id}' does not exist"),
+        details: None,
         });
     }
     let segment_name = next_shm_segment_name();
@@ -538,6 +537,7 @@ fn attach_data_plane(
             return Some(Response::Error {
                 code: "data_plane_unavailable".into(),
                 message: format!("failed to allocate shared-memory segment: {}", data_plane_error_text(&e)),
+            details: None,
             });
         }
     };
@@ -732,12 +732,13 @@ mod ipc_integration_tests {
         });
 
         let mut visible = TestClient::connect(&socket).await;
-        let mut legacy = TestClient::connect(&socket).await;
-        for c in [&mut visible, &mut legacy] {
+        let mut other = TestClient::connect(&socket).await;
+        for c in [&mut visible, &mut other] {
             assert!(matches!(
                 c.call(Request::SystemHello {
                     client_name: "p0-test".into(),
                     client_source: ClientSource::Gui,
+                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
                 })
                 .await,
                 Response::Hello { .. }
@@ -753,7 +754,7 @@ mod ipc_integration_tests {
             other => panic!("unexpected open2: {other:?}"),
         };
         assert_ne!(sid1, sid2);
-        for c in [&mut visible, &mut legacy] {
+        for c in [&mut visible, &mut other] {
             for sid in [&sid1, &sid2] {
                 let resp = c
                     .call(Request::SessionSubscribe { session_id: sid.clone(), last_seq: 0 })
@@ -761,20 +762,26 @@ mod ipc_integration_tests {
                 assert!(matches!(resp, Response::Snapshot(_)), "unexpected subscribe: {resp:?}");
             }
         }
-        // Only the visible client declares visibility; the legacy client keeps all deltas.
+        // Each client declares its own visible session set before receiving deltas.
         assert!(matches!(
             visible
                 .call(Request::SessionSetVisible { session_ids: vec![sid1.clone()] })
                 .await,
             Response::Ok
         ));
+        assert!(matches!(
+            other
+                .call(Request::SessionSetVisible { session_ids: vec![sid2.clone()] })
+                .await,
+            Response::Ok
+        ));
         visible.events.clear();
-        legacy.events.clear();
+        other.events.clear();
 
-        // Output in the visible session reaches both clients.
+        // Output in sid1 reaches only the visible client.
         let marker1 = "P0_VISIBLE_MARK";
         assert!(matches!(
-            legacy
+            other
                 .call(Request::SessionInput {
                     session_id: sid1.clone(),
                     target: Target::Session(sid1.clone()),
@@ -790,10 +797,10 @@ mod ipc_integration_tests {
             })
             .await;
 
-        // Output in the hidden session must NOT be pushed to the visible client.
+        // Output in sid2 reaches only the other client.
         let marker2 = "P0_HIDDEN_MARK";
         assert!(matches!(
-            legacy
+            visible
                 .call(Request::SessionInput {
                     session_id: sid2.clone(),
                     target: Target::Session(sid2.clone()),
@@ -803,7 +810,7 @@ mod ipc_integration_tests {
                 .await,
             Response::Ok
         ));
-        let _ = legacy
+        let _ = other
             .wait_event(Duration::from_secs(8), |e| {
                 matches!(e, Event::TerminalDelta(d) if d.session_id == sid2 && delta_text(d).contains(marker2))
             })
@@ -955,6 +962,7 @@ mod ipc_integration_tests {
             .call(Request::SystemHello {
                 client_name: "gui-test".into(),
                 client_source: ClientSource::Gui,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             })
             .await;
         assert!(matches!(hello_a, Response::Hello { .. }));
@@ -962,6 +970,7 @@ mod ipc_integration_tests {
             .call(Request::SystemHello {
                 client_name: "cli-test".into(),
                 client_source: ClientSource::Cli,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             })
             .await;
         assert!(matches!(hello_b, Response::Hello { .. }));
@@ -1000,6 +1009,16 @@ mod ipc_integration_tests {
         };
         assert_eq!(snap_a.session_id, sid);
         assert_eq!(snap_b.session_id, sid);
+
+        // Both clients declare their visible session set before receiving deltas.
+        assert!(matches!(
+            a.call(Request::SessionSetVisible { session_ids: vec![sid.clone()] }).await,
+            Response::Ok
+        ));
+        assert!(matches!(
+            b.call(Request::SessionSetVisible { session_ids: vec![sid.clone()] }).await,
+            Response::Ok
+        ));
 
         // Start observing only deltas generated after both snapshots.
         a.events.clear();
@@ -1163,6 +1182,7 @@ mod ipc_integration_tests {
             .call(Request::SystemHello {
                 client_name: "shm-test".into(),
                 client_source: ClientSource::Gui,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             })
             .await;
         match hello {
@@ -1303,6 +1323,7 @@ mod ipc_integration_tests {
                 Request::SystemHello {
                     client_name: "noshm".into(),
                     client_source: ClientSource::Cli,
+                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
                 },
                 &out_tx,
             )

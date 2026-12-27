@@ -97,7 +97,7 @@ fn write_plugin(
         ""
     };
     let yaml = format!(
-        "schema_version: 1\napi_version: \"1\"\nid: {id}\nname: Test {id}\nversion: 1.0.0\ndescription: test plugin\nruntime:\n  type: executable\n  command: [\"{}\"]\n  timeout_ms: {timeout_ms}\npermissions:\n  operations: [{}]\n  events: [{}]\ncontributes:\n{actions_section}{toolbar_yaml}",
+        "schema_version: 1\napi_version: \"1\"\nid: {id}\nname: Test {id}\nversion: 1.0.0\ndescription: test plugin\nkind: external\ntargets: [core]\nruntime:\n  type: executable\n  command: [\"{}\"]\n  timeout_ms: {timeout_ms}\npermissions:\n  operations: [{}]\n  events: [{}]\ncontributes:\n{actions_section}{toolbar_yaml}",
         test_script_rel(),
         ops.join(", "),
         events.join(", "),
@@ -171,6 +171,7 @@ async fn hello_plugin_conn(
             Request::SystemHello {
                 client_name: "plugin-test".into(),
                 client_source: ClientSource::Plugin,
+                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
             },
             &tx,
             &mut conn,
@@ -213,7 +214,7 @@ async fn call(state: &Arc<CoreState>, req: Request) -> Response {
 
 fn expect_error(response: Response) -> (String, String) {
     match response {
-        Response::Error { code, message } => (code, message),
+        Response::Error { code, message, .. } => (code, message),
         other => panic!("expected error response, got {other:?}"),
     }
 }
@@ -332,7 +333,7 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
     fs::write(
         evil_root.join("plugin.yaml"),
         format!(
-            "schema_version: 1\napi_version: \"1\"\nid: com.example.evil\nname: Evil\nversion: 1.0.0\nruntime:\n  command: [\"{}\"]\npermissions:\n  operations: [secret.resolve, keychain.read]\n",
+            "schema_version: 1\napi_version: \"1\"\nid: com.example.evil\nname: Evil\nversion: 1.0.0\nkind: external\ntargets: [core]\nruntime:\n  command: [\"{}\"]\npermissions:\n  operations: [secret.resolve, keychain.read]\n",
             test_script_rel()
         ),
     )
@@ -399,8 +400,7 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
     };
     let main = plugins.iter().find(|p| p.id == "com.example.main").unwrap();
     assert!(main.valid && main.enabled);
-    // Legacy external manifest without kind/targets stays compatible and
-    // defaults to kind=external, targets=[core, gui].
+    // External manifest declares kind and targets explicitly.
     assert_eq!(main.kind, PluginKind::External);
     assert_eq!(main.targets, vec![PluginTarget::Core, PluginTarget::Gui]);
     assert_eq!(main.effective_operations.len(), 4);
@@ -442,7 +442,11 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
         let _ = state
             .handle_client(
                 0,
-                Request::SystemHello { client_name: "p".into(), client_source: ClientSource::Plugin },
+                Request::SystemHello {
+                    client_name: "p".into(),
+                    client_source: ClientSource::Plugin,
+                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                },
                 &tx,
                 &mut conn,
             )
