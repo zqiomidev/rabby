@@ -9,15 +9,6 @@ use dotterm_theme::{Color, MetricsKey, ResolvedTheme, TokenKey};
 /// Base design px per rem (matches `window.set_rem_size(13 * app.ui_scale)`).
 pub(super) const REM_BASE_PX: f32 = 13.0;
 
-/// Unified corner radius scale (`docs/12-ui-design.md` §2 / `metrics.radius.*`):
-/// small inputs/badges, medium buttons/list rows, large cards/dialogs/floating
-/// panels. Legacy compatibility constants kept for un-migrated page files;
-/// Wave 2 migrates callers to `p.metric_rem(MetricsKey::Radius*)`, then these
-/// constants are removed. Values match the default metrics tokens (6/8/12).
-pub(super) const RADIUS_SM: f32 = 6.0;
-pub(super) const RADIUS_MD: f32 = 8.0;
-pub(super) const RADIUS_LG: f32 = 12.0;
-
 /// Convert a base design px (13px rem baseline) to rem so layout/chrome sizes
 /// scale with the global UI zoom (`window.set_rem_size(13 * app.ui_scale)`)
 /// and stay independent of the UI font size (`app.font.ui_size`).

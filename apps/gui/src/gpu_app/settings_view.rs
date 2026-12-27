@@ -13,7 +13,7 @@ use gpui::{
 use gpui_kit::TestSupportExt as _;
 
 use super::config_panels::{
-    panel_binding_list, panel_binding_setting_row, panel_group_dot, panel_section_header,
+    panel_binding_list, panel_binding_setting_row, panel_group_dot,
     PanelBindingChild, PanelBindingGroup,
 };
 use super::icons::{ui_icon_inline, ui_icon_nav};
@@ -22,7 +22,7 @@ use super::settings::{
     ColorSchemeTab, McpClientAccess, McpTab, SaveStatus, SettingsDropdownKind, SettingsField,
     SettingsPage,
 };
-use super::settings_widgets::*;
+use super::widgets::*;
 use super::util::{mono_font, rp, status_dot, tip, to_gpui, Palette};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
@@ -860,18 +860,12 @@ impl GuiApp {
                     "hotkey-remove-{}-{}",
                     spec.action, keys
                 ));
-                let remove = icon_button(
+                let remove = row_icon_button(
                     p,
                     remove_id,
                     "close",
-                    IconButtonOptions {
-                        width: p.metric(MetricsKey::IconButtonSizeSmall),
-                        height: p.metric(MetricsKey::IconButtonSizeSmall),
-                        tooltip: Some(t("settings.hotkeys.remove")),
-                        aria_label: Some(t("settings.hotkeys.remove")),
-                        close_hover: true,
-                        ..Default::default()
-                    },
+                    t("settings.hotkeys.remove"),
+                    true,
                     cx,
                     move |this, _window, cx| {
                         this.remove_hotkey_binding(&action, &keys_value, cx);
@@ -903,18 +897,12 @@ impl GuiApp {
                     "hotkey-remove-default-{}-{}",
                     spec.action, idx
                 ));
-                let remove = icon_button(
+                let remove = row_icon_button(
                     p,
                     default_id,
                     "close",
-                    IconButtonOptions {
-                        width: p.metric(MetricsKey::IconButtonSizeSmall),
-                        height: p.metric(MetricsKey::IconButtonSizeSmall),
-                        tooltip: Some(t("settings.hotkeys.remove")),
-                        aria_label: Some(t("settings.hotkeys.remove")),
-                        close_hover: true,
-                        ..Default::default()
-                    },
+                    t("settings.hotkeys.remove"),
+                    true,
                     cx,
                     move |this, _window, cx| {
                         this.disable_default_hotkey(&default_action, &default_keys, cx);
@@ -1986,25 +1974,16 @@ impl GuiApp {
             .flex_col()
             .w_full()
             .mb(p.metric_rem(MetricsKey::CardGap))
-            .child(panel_section_header(
+            .child(section_header_row(
                 p,
                 t("settings.plugins.installed"),
                 None,
-                false,
             ))
             .child(plugin_rows)
             .into_any_element();
 
         PageShell::new(t("settings.nav.plugins"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .w_full()
-                    .mb(p.metric_rem(MetricsKey::SpaceMd))
-                    .child(folder_button),
-            )
+            .action(folder_button)
             .child(wasm_section)
             .child(installed_section)
             .render(p)

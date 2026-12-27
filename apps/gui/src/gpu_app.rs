@@ -20,7 +20,7 @@ mod profile_icons;
 mod quick_connect;
 mod settings;
 mod settings_view;
-mod settings_widgets;
+mod widgets;
 mod status_bar;
 mod term_menu;
 mod topbar;
@@ -86,8 +86,6 @@ use crate::settings_config::{
     parse_extra_settings, unique_id_from_name, ExtraSettings, RightClickMode,
     TerminalUiSettings, ThemeModePref, UiDensity, WasmDefaults,
 };
-
-const TOP_BAR_HEIGHT: f32 = 38.0;
 
 gpui::actions!(
     dotterm_command_bar,
@@ -385,8 +383,6 @@ pub struct GuiApp {
     pub(super) baud_dialog: Option<connection_dialogs::BaudDialog>,
     pub(super) term_menu: Option<TermContextMenu>,
     pub(super) bottom_menu_open: bool,
-    /// Quick-add dialog trigger bounds for trigger-aware backdrop closing.
-    pub(super) quick_add_anchor: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Per-session I/O stats sampled for the status bar (active session only).
     pub(super) session_stats: HashMap<String, status_bar::StatsView>,
     pub(super) stats_session: Option<String>,
@@ -531,7 +527,6 @@ impl GuiApp {
             baud_dialog: None,
             term_menu: None,
             bottom_menu_open: false,
-            quick_add_anchor: Rc::new(RefCell::new(None)),
             session_stats: HashMap::new(),
             stats_session: None,
             stats_last_poll: None,
@@ -2706,7 +2701,7 @@ impl GuiApp {
 
     /// Scaled top bar height (used for layout math and overlay anchoring).
     pub(super) fn top_bar_height(&self) -> f32 {
-        TOP_BAR_HEIGHT * self.ui_scale_factor()
+        self.palette().metric(dotterm_theme::MetricsKey::TopBarHeight) * self.ui_scale_factor()
     }
 
     /// tmux-style session status bar below the dock (main column bottom). Stays
@@ -2717,7 +2712,8 @@ impl GuiApp {
 
     pub(super) fn status_bar_height(&self) -> f32 {
         if self.status_bar_visible() {
-            layout::STATUS_BAR_HEIGHT as f32 * self.ui_scale_factor()
+            self.palette().metric(dotterm_theme::MetricsKey::StatusBarHeight)
+                * self.ui_scale_factor()
         } else {
             0.0
         }

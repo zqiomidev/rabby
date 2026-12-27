@@ -5,7 +5,7 @@
 use dotterm_theme::MetricsKey;
 use gpui::{svg, Rgba, Styled, Svg};
 
-use super::util::{rp, Palette};
+use super::util::Palette;
 
 fn bytes(name: &str) -> &'static [u8] {
     match name {
@@ -130,37 +130,12 @@ pub(super) fn ui_icon_inline(name: &str, p: &Palette, color: Rgba) -> Svg {
 
 /// Render a validated custom SVG from Core (`icon: custom:<name>`), tinted
 /// `color` as a monochrome alpha mask like the built-in icons, at the
-/// navigation tier size. Legacy custom badge callers keep using the
-/// explicit-size wrapper until Wave 2 migrates them.
-#[allow(dead_code)]
+/// navigation tier size.
 pub(super) fn ui_custom_svg(data: &str, p: &Palette, color: Rgba) -> Svg {
     svg()
         .data(data.as_bytes())
         .w(p.metric_rem(MetricsKey::IconSizeNav))
         .h(p.metric_rem(MetricsKey::IconSizeNav))
-        .flex_shrink_0()
-        .text_color(color)
-}
-
-/// Legacy explicit-size icon helper kept for un-migrated page files; Wave 2
-/// migrates every caller to [`ui_icon`] (min 24×24 via metrics), then this
-/// wrapper is removed. `size` is base logical px.
-pub(super) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
-    svg()
-        .data(bytes(name))
-        .w(rp(size))
-        .h(rp(size))
-        .flex_shrink_0()
-        .text_color(color)
-}
-
-/// Legacy explicit-size custom SVG helper (see [`icon`]); Wave 2 migrates
-/// callers to [`ui_custom_svg`].
-pub(super) fn custom_svg(data: &str, size: f32, color: Rgba) -> Svg {
-    svg()
-        .data(data.as_bytes())
-        .w(rp(size))
-        .h(rp(size))
         .flex_shrink_0()
         .text_color(color)
 }

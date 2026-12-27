@@ -210,7 +210,7 @@ mod tests {
             include_str!("gpu_app/picker.rs"),
             include_str!("gpu_app/plugin_actions.rs"),
             include_str!("gpu_app/settings_view.rs"),
-            include_str!("gpu_app/settings_widgets.rs"),
+            include_str!("gpu_app/widgets/mod.rs"),
             include_str!("gpu_app/status_bar.rs"),
             include_str!("gpu_app/term_menu.rs"),
             include_str!("gpu_app/topbar.rs"),
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn ui_feedback_controls_use_uniform_select_width_and_trigger_toggle() {
         let view = include_str!("gpu_app/settings_view.rs");
-        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        let widgets = include_str!("gpu_app/widgets/mod.rs");
         let connections = include_str!("gpu_app/connections_ui.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
         let en = include_str!("../locales/en-US.yaml");
@@ -1070,7 +1070,7 @@ mod tests {
         let topbar = include_str!("gpu_app/topbar.rs");
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
-        let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
+        let settings_widgets = include_str!("gpu_app/widgets/mod.rs");
         let config = include_str!("settings_config/mod.rs");
         let dialogs = include_str!("gpu_app/connection_dialogs.rs");
         let picker = include_str!("gpu_app/picker.rs");
@@ -1224,7 +1224,7 @@ mod tests {
         let main_panel = include_str!("gpu_app/main_panel.rs");
         let settings = include_str!("gpu_app/settings.rs");
         let settings_view = include_str!("gpu_app/settings_view.rs");
-        let settings_widgets = include_str!("gpu_app/settings_widgets.rs");
+        let settings_widgets = include_str!("gpu_app/widgets/mod.rs");
         let about = include_str!("gpu_app/about.rs");
         let config = include_str!("settings_config/mod.rs");
         let zh = include_str!("../locales/zh-CN.yaml");
@@ -1923,7 +1923,7 @@ mod tests {
 
         // Dropdown triggers record prepaint bounds and panels have an
         // explicit elevated surface (never click-coordinate menus).
-        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        let widgets = include_str!("gpu_app/widgets/mod.rs");
         assert!(widgets.contains("on_children_prepainted"));
         assert!(widgets.contains("pub(super) fn dropdown_panel"));
         assert!(widgets.contains("pub(super) fn anchored_select"));
@@ -1933,7 +1933,7 @@ mod tests {
 
     #[test]
     fn gui_controls_use_shared_widgets_without_duplicate_definitions() {
-        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        let widgets = include_str!("gpu_app/widgets/mod.rs");
         let conn = include_str!("gpu_app/connections_ui.rs");
         let dialogs = include_str!("gpu_app/connection_dialogs.rs");
         let picker = include_str!("gpu_app/picker.rs");
@@ -2103,7 +2103,7 @@ mod tests {
         assert!(util.contains("pub(super) const RADIUS_SM: f32 = 6.0;"));
         assert!(util.contains("pub(super) const RADIUS_MD: f32 = 8.0;"));
         assert!(util.contains("pub(super) const RADIUS_LG: f32 = 12.0;"));
-        let widgets = include_str!("gpu_app/settings_widgets.rs");
+        let widgets = include_str!("gpu_app/widgets/mod.rs");
         assert!(widgets.contains("pub(super) fn elevated_panel(p: &Palette)"));
         assert!(!widgets.contains("pub radius: f32"));
         let sources = [

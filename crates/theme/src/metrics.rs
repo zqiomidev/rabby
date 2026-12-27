@@ -230,11 +230,29 @@ pub enum MetricsKey {
     LineHeightHeading,
     #[serde(rename = "line_height.small")]
     LineHeightSmall,
+    #[serde(rename = "top_bar.height")]
+    TopBarHeight,
+    #[serde(rename = "top_bar.action_width")]
+    TopBarActionWidth,
+    #[serde(rename = "window_control.width")]
+    WindowControlWidth,
+    #[serde(rename = "status_bar.height")]
+    StatusBarHeight,
+    #[serde(rename = "menu.width")]
+    MenuWidth,
+    #[serde(rename = "menu.row_height")]
+    MenuRowHeight,
+    #[serde(rename = "menu.padding")]
+    MenuPadding,
+    #[serde(rename = "toast.height")]
+    ToastHeight,
+    #[serde(rename = "toast.max_width")]
+    ToastMaxWidth,
 }
 
 impl MetricsKey {
     /// Every metrics token, in documented order (must match enum declaration order).
-    pub const ALL: [Self; 109] = [
+    pub const ALL: [Self; 118] = [
         Self::IconSizeNav,
         Self::IconSizeInline,
         Self::SpaceXxs,
@@ -344,6 +362,15 @@ impl MetricsKey {
         Self::LineHeightSection,
         Self::LineHeightHeading,
         Self::LineHeightSmall,
+        Self::TopBarHeight,
+        Self::TopBarActionWidth,
+        Self::WindowControlWidth,
+        Self::StatusBarHeight,
+        Self::MenuWidth,
+        Self::MenuRowHeight,
+        Self::MenuPadding,
+        Self::ToastHeight,
+        Self::ToastMaxWidth,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -459,6 +486,15 @@ impl MetricsKey {
             Self::LineHeightSection => "line_height.section",
             Self::LineHeightHeading => "line_height.heading",
             Self::LineHeightSmall => "line_height.small",
+            Self::TopBarHeight => "top_bar.height",
+            Self::TopBarActionWidth => "top_bar.action_width",
+            Self::WindowControlWidth => "window_control.width",
+            Self::StatusBarHeight => "status_bar.height",
+            Self::MenuWidth => "menu.width",
+            Self::MenuRowHeight => "menu.row_height",
+            Self::MenuPadding => "menu.padding",
+            Self::ToastHeight => "toast.height",
+            Self::ToastMaxWidth => "toast.max_width",
         }
     }
 
@@ -583,6 +619,15 @@ impl MetricsKey {
             Self::LineHeightSection => 22.0,
             Self::LineHeightHeading => 24.0,
             Self::LineHeightSmall => 16.0,
+            Self::TopBarHeight => 38.0,
+            Self::TopBarActionWidth => 38.0,
+            Self::WindowControlWidth => 46.0,
+            Self::StatusBarHeight => 26.0,
+            Self::MenuWidth => 236.0,
+            Self::MenuRowHeight => 36.0,
+            Self::MenuPadding => 4.0,
+            Self::ToastHeight => 36.0,
+            Self::ToastMaxWidth => 320.0,
         }
     }
 
@@ -645,7 +690,7 @@ mod tests {
 
     #[test]
     fn metric_count_and_lookup() {
-        assert_eq!(MetricsKey::ALL.len(), 109);
+        assert_eq!(MetricsKey::ALL.len(), 118);
         for (idx, key) in MetricsKey::ALL.into_iter().enumerate() {
             assert_eq!(key.index(), idx, "{} index mismatch", key.as_str());
             assert_eq!(MetricsKey::from_name(key.as_str()), Some(key));
@@ -678,6 +723,15 @@ mod tests {
             (MetricsKey::TextBody, 14.0),
             (MetricsKey::TextDesc, 13.0),
             (MetricsKey::TextTitle, 24.0),
+            (MetricsKey::TopBarHeight, 38.0),
+            (MetricsKey::TopBarActionWidth, 38.0),
+            (MetricsKey::WindowControlWidth, 46.0),
+            (MetricsKey::StatusBarHeight, 26.0),
+            (MetricsKey::MenuWidth, 236.0),
+            (MetricsKey::MenuRowHeight, 36.0),
+            (MetricsKey::MenuPadding, 4.0),
+            (MetricsKey::ToastHeight, 36.0),
+            (MetricsKey::ToastMaxWidth, 320.0),
         ];
         for (key, value) in expected {
             assert_eq!(key.default_value(), value, "{}", key.as_str());

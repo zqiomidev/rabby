@@ -8,7 +8,7 @@
 //! page stays visible), matching Tabby; clicking outside or Esc closes it.
 
 use gpui::{
-    div, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    div, px, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
 use dotterm_theme::{Color, MetricsKey};
@@ -16,9 +16,7 @@ use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
 
 use super::icons::ui_icon_inline;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};
-use super::settings_widgets::{
-    button, input_box_styled, key_badge, ButtonOptions, Dialog, DialogWidth, InputBoxStyle,
-};
+use super::widgets::*;
 use super::util::rp;
 use super::GuiApp;
 use crate::i18n::t;
@@ -223,10 +221,7 @@ impl GuiApp {
                                 .w(p.metric_rem(MetricsKey::IconSizeNav))
                                 .h(p.metric_rem(MetricsKey::IconSizeNav))
                                 .flex_shrink_0()
-                                .child(shell_badge(
-                                    icon_kind,
-                                    p.metric(MetricsKey::BadgeHeight),
-                                    Some(&self.theme),
+                                .child(shell_badge(icon_kind, Some(&self.theme),
                                     icon_color,
                                     custom_svg.as_deref(),
                                 )),
@@ -402,12 +397,11 @@ impl GuiApp {
                 this.open_profiles_folder(cx);
             },
         );
-        let list_max_height = (p.metric(MetricsKey::DialogMaxHeight)
-            - p.metric(MetricsKey::DialogFooterHeight)
-            - p.metric(MetricsKey::DialogPaddingY) * 2.0
-            - p.metric(MetricsKey::ControlHeight)
-            - p.metric(MetricsKey::SpaceSm))
-            .max(p.metric(MetricsKey::ListRowHeight) * 2.0);
+        let list_max_height = Dialog::body_max_height(
+            &p,
+            true,
+            p.metric(MetricsKey::ControlHeight) + p.metric(MetricsKey::SpaceSm),
+        );
         let body = div()
             .flex()
             .flex_col()
@@ -440,6 +434,20 @@ impl GuiApp {
             .footer(div().flex().w_full().child(folder_button))
             .on_close(|this, window, cx| {
                 this.close_profile_picker(window, cx);
+            })
+            .on_backdrop(|this, event, window, cx| {
+                // Trigger-aware: clicking the top-bar selector button itself
+                // must not close-and-reopen; the button's own toggle closes the
+                // panel. Clicks outside the trigger close it.
+                let (x, y, w, h) = this.picker_button_rect();
+                let pos = event.position;
+                let on_trigger = pos.x >= px(x)
+                    && pos.x <= px(x + w)
+                    && pos.y >= px(y)
+                    && pos.y <= px(y + h);
+                if !on_trigger {
+                    this.close_profile_picker(window, cx);
+                }
             })
             .render(&p, vw, vh, cx)
     }

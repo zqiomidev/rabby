@@ -226,7 +226,6 @@ pub(super) fn colors_for(
 /// explicit `icon_color` > theme `icon.foreground` > `text.secondary`.
 pub(super) fn badge(
     kind: ShellIconKind,
-    _size: f32,
     theme: Option<&ResolvedTheme>,
     icon_color: Option<Color>,
     custom_svg: Option<&str>,

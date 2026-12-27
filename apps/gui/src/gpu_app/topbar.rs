@@ -15,9 +15,9 @@ use dotterm_ui_kit::layout;
 
 use super::icons::{ui_icon_inline, IconTier};
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
-use super::settings_widgets::{elevated_panel, icon_button, IconButtonOptions};
+use super::widgets::*;
 use super::util::{rp, tip, type_label, DragGhost};
-use super::{GuiApp, TabDrag, TOP_BAR_HEIGHT};
+use super::{GuiApp, TabDrag};
 use crate::i18n::{t, t_args};
 use dotterm_protocol::ConnectionType;
 
@@ -27,10 +27,9 @@ impl GuiApp {
     /// layout math (tab overflow, picker rect) uses these same values.
     fn top_bar_action_sizes(&self) -> (f32, f32, f32) {
         let p = self.palette();
-        let action = p.metric(MetricsKey::IconButtonSize) + p.metric(MetricsKey::SpaceXxs);
+        let action = p.metric(MetricsKey::TopBarActionWidth);
         let gear = p.metric(MetricsKey::IconButtonSizeLarge);
-        let window_control =
-            p.metric(MetricsKey::IconButtonSizeLarge) + p.metric(MetricsKey::SpaceXs);
+        let window_control = p.metric(MetricsKey::WindowControlWidth);
         (action, gear, window_control)
     }
 
@@ -39,7 +38,8 @@ impl GuiApp {
     fn tab_overflow_metrics(&self) -> (Vec<usize>, Vec<usize>, f32, f32, f32) {
         let vw = self.viewport.0;
         let factor = self.ui_scale_factor();
-        let bar_h = TOP_BAR_HEIGHT * factor;
+        let p = self.palette();
+        let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
         let tab_w = layout::TAB_WIDTH as f32 * factor;
         let (action_w, gear_w, window_control_w) = self.top_bar_action_sizes();
         let windows_controls = if cfg!(target_os = "windows") {
@@ -132,13 +132,12 @@ impl GuiApp {
         let (action_w, _gear_w, _window_control_w) = self.top_bar_action_sizes();
         let space_sm = p.metric(MetricsKey::SpaceSm);
         let overflow_button_width = action_w * factor;
-        let panel_w = p.metric(MetricsKey::NavWidth).min(
+        let panel_w = p.metric(MetricsKey::MenuWidth).min(
             (vw - space_sm * 2.0).max(p.metric(MetricsKey::ControlWidthNumeric)),
         );
         let left = ((overflow_x + overflow_button_width - panel_w).max(space_sm))
             .min((vw - panel_w - space_sm).max(space_sm));
         let tabs_data = self.tab_display_rows();
-        let badge_size = p.metric(MetricsKey::IconSizeInline);
         let close_hit = p.metric(MetricsKey::IconButtonSizeSmall);
         let mut rows: Vec<AnyElement> = Vec::new();
         for idx in hidden_idx.iter().copied() {
@@ -149,71 +148,53 @@ impl GuiApp {
             let click_id = session_id.clone();
             let close_button_id = format!("overflow-close-{session_id}");
             let close_id = close_button_id.clone();
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("overflow-tab-{session_id}")))
-                    .role(Role::Button)
-                    .aria_label(name.clone())
-                    .flex()
-                    .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceSm))
-                    .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
-                    .min_h(p.metric_rem(MetricsKey::DropdownRowHeight))
-                    .rounded(p.metric_rem(MetricsKey::RadiusSm))
-                    .bg(if active { p.bg_active } else { p.bg_elevated })
-                    .hover(|style| style.bg(p.bg_hover))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            let trailing = div()
+                .flex()
+                .items_center()
+                .gap(p.metric_rem(MetricsKey::SpaceSm))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .text_color(p.text_muted)
+                        .child(SharedString::from(type_label(&badge))),
+                )
+                .child(icon_button(
+                    &p,
+                    close_button_id,
+                    "close",
+                    IconButtonOptions {
+                        width: close_hit,
+                        height: close_hit,
+                        tooltip: Some(t("topbar.close_tab")),
+                        aria_label: Some(t("topbar.close_tab")),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |this, window, cx| {
+                        cx.stop_propagation();
+                        this.overflow_open = false;
+                        this.close_session(&close_id.clone(), window, cx);
+                    },
+                ));
+            rows.push(menu_row(
+                &p,
+                MenuRow::new(format!("overflow-tab-{session_id}"), name.clone())
+                    .leading(shell_badge(icon_kind, Some(&self.theme), None, None))
+                    .trailing(trailing)
+                    .selected(active)
+                    .on_click(move |this, window, cx| {
                         this.overflow_open = false;
                         this.on_tab_click(click_id.clone(), window, cx);
-                    }))
-                    .child(shell_badge(icon_kind, badge_size, Some(&self.theme), None, None))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rp(0.0))
-                            .truncate()
-                            .text_size(p.text_metric(MetricsKey::TextBody))
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(name)),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(type_label(&badge))),
-                    )
-                    .child(icon_button(
-                        &p,
-                        close_button_id,
-                        "close",
-                        IconButtonOptions {
-                            width: close_hit,
-                            height: close_hit,
-                            tooltip: Some(t("topbar.close_tab")),
-                            aria_label: Some(t("topbar.close_tab")),
-                            ..Default::default()
-                        },
-                        cx,
-                        move |this, window, cx| {
-                            cx.stop_propagation();
-                            this.overflow_open = false;
-                            this.close_session(&close_id.clone(), window, cx);
-                        },
-                    ))
-                    .into_any_element(),
-            );
+                    }),
+                cx,
+            ));
         }
-        let panel = elevated_panel(&p)
-            .id("overflow-popup")
+        let panel = menu_panel(&p, "overflow-popup")
             .absolute()
             .top(px(bar_h))
             .left(px(left))
             .w(px(panel_w))
-            .p(p.metric_rem(MetricsKey::DropdownPadding))
-            .gap(p.metric_rem(MetricsKey::SpaceXxs))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(rows)
             .into_any_element();
         Some(
@@ -256,12 +237,12 @@ impl GuiApp {
 
     pub(super) fn render_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette();
+        let top_bar_base_h = p.metric(MetricsKey::TopBarHeight);
         let vw = self.viewport.0;
         let factor = self.ui_scale_factor();
-        let bar_h = TOP_BAR_HEIGHT * factor;
+        let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
         let tab_w = layout::TAB_WIDTH as f32 * factor;
         let (action_w, gear_w, window_control_w) = self.top_bar_action_sizes();
-        let badge_size = p.metric(MetricsKey::IconSizeInline);
         let tab_close_size = p.metric(MetricsKey::IconButtonSizeSmall);
         let windows_controls = if cfg!(target_os = "windows") {
             window_control_w * factor * 3.0
@@ -339,10 +320,7 @@ impl GuiApp {
                         cx.notify();
                     }
                 }))
-                .child(shell_badge(
-                    icon_kind,
-                    badge_size,
-                    Some(&self.theme),
+                .child(shell_badge(icon_kind, Some(&self.theme),
                     tab_icon_color,
                     tab_custom_svg.as_deref(),
                 ))
@@ -444,7 +422,7 @@ impl GuiApp {
                 "chevron-down",
                 IconButtonOptions {
                     width: action_w,
-                    height: TOP_BAR_HEIGHT,
+                    height: top_bar_base_h,
                     tooltip: Some(t("topbar.more_tabs")),
                     aria_label: Some(t("topbar.more_tabs")),
                     active: self.overflow_open,
@@ -486,7 +464,7 @@ impl GuiApp {
                 "plus",
                 IconButtonOptions {
                     width: action_w,
-                    height: TOP_BAR_HEIGHT,
+                    height: top_bar_base_h,
                     tooltip: Some(new_terminal_tip),
                     aria_label: Some(t("topbar.new_default_terminal")),
                     ..Default::default()
@@ -503,7 +481,7 @@ impl GuiApp {
                 "browsers",
                 IconButtonOptions {
                     width: action_w,
-                    height: TOP_BAR_HEIGHT,
+                    height: top_bar_base_h,
                     tooltip: Some(t("topbar.select_profile")),
                     aria_label: Some(t("topbar.select_profile")),
                     ..Default::default()
@@ -536,7 +514,7 @@ impl GuiApp {
                 "gear",
                 IconButtonOptions {
                     width: gear_w,
-                    height: TOP_BAR_HEIGHT,
+                    height: top_bar_base_h,
                     tooltip: Some(t("topbar.global_config")),
                     aria_label: Some(t("topbar.global_config")),
                     ..Default::default()
@@ -560,7 +538,7 @@ impl GuiApp {
                     icon_name,
                     IconButtonOptions {
                         width: window_control_w,
-                        height: TOP_BAR_HEIGHT,
+                        height: top_bar_base_h,
                         close_hover: close,
                         window_control_area: Some(area),
                         ..Default::default()

@@ -12,10 +12,7 @@ use dotterm_theme::{MetricsKey, TokenKey};
 
 use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings::SettingsPage;
-use super::settings_widgets::{
-    button, icon_button, input_box_styled, ButtonOptions, ButtonVariant, IconButtonOptions,
-    InputBoxStyle,
-};
+use super::widgets::*;
 use super::util::{rp, to_gpui_alpha, Palette};
 use super::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
@@ -36,9 +33,10 @@ impl GuiApp {
             DragKind::BottomBarResize => {
                 let vh = self.viewport.1;
                 let factor = self.ui_scale_factor().max(0.01);
+                let p = self.palette();
                 // Dock top = vh - status_bar - dock_height (both scaled).
                 let status_h = if self.status_bar_visible() {
-                    dotterm_ui_kit::layout::STATUS_BAR_HEIGHT as f32 * factor
+                    p.metric(MetricsKey::StatusBarHeight) * factor
                 } else {
                     0.0
                 };

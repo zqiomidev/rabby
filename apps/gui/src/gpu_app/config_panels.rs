@@ -31,12 +31,7 @@ use gpui_kit::TestSupportExt as _;
 use dotterm_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 
 use super::icons::ui_icon_inline;
-use super::settings_widgets::{
-    anchored_select, badge, button, checkbox, dropdown_panel, icon_button, input_box,
-    input_box_styled, primary_button, readonly_field, secondary_button, section_card,
-    segmented_control, tab_strip, toggle_switch, ButtonOptions, ButtonVariant, Dialog, DialogWidth,
-    DropdownItem, FormRow, IconButtonOptions, InputBoxStyle, PageShell, TabStripItem,
-};
+use super::widgets::*;
 use super::util::{mono_font, rp, to_gpui, Palette};
 use super::GuiApp;
 use crate::i18n::{t, t_args};
@@ -370,47 +365,6 @@ fn panel_line(
         .description(desc.unwrap_or_default())
         .control(control)
         .render(p)
-}
-
-fn icon_action_button_window(
-    p: &Palette,
-    id: impl Into<SharedString>,
-    icon_name: &'static str,
-    aria: String,
-    danger: bool,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    let id: SharedString = id.into();
-    icon_button(
-        p,
-        id,
-        icon_name,
-        IconButtonOptions {
-            width: p.metric(MetricsKey::IconButtonSizeSmall),
-            height: p.metric(MetricsKey::IconButtonSizeSmall),
-            tooltip: Some(aria.clone()),
-            aria_label: Some(aria),
-            close_hover: danger,
-            ..Default::default()
-        },
-        cx,
-        on_click,
-    )
-}
-
-fn icon_action_button(
-    p: &Palette,
-    id: impl Into<SharedString>,
-    icon_name: &'static str,
-    aria: String,
-    danger: bool,
-    cx: &mut Context<GuiApp>,
-    on_click: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
-) -> AnyElement {
-    icon_action_button_window(p, id, icon_name, aria, danger, cx, move |this, _window, cx| {
-        on_click(this, cx)
-    })
 }
 
 fn swatch_box(p: &Palette, color: &str) -> AnyElement {
@@ -1026,45 +980,8 @@ fn panel_tabs(
     tab_strip(p, items, cx)
 }
 
-pub(super) fn panel_section_header(
-    p: &Palette,
-    title: String,
-    action: Option<AnyElement>,
-    _first: bool,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(p.metric_rem(MetricsKey::SpaceSm))
-        .w_full()
-        .mb(p.metric_rem(MetricsKey::SpaceSm))
-        .child(
-            div()
-                .text_size(p.text_metric(MetricsKey::TextBody))
-                .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child(SharedString::from(title)),
-        )
-        .children(action)
-        .into_any_element()
-}
-
-/// List card chrome (rows carry their own list padding; `bg.card` + subtle
-/// border + `radius.lg` per scheme A).
-pub(super) fn panel_card(p: &Palette) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .rounded(p.metric_rem(MetricsKey::RadiusLg))
-        .bg(p.bg_card)
-        .border(p.metric_rem(MetricsKey::BorderWidth))
-        .border_color(p.border_subtle)
-        .overflow_hidden()
-}
-
+/// List row container (first row omits the top divider; rows carry their own
+/// list padding).
 pub(super) fn panel_row_container(p: &Palette, first: bool) -> gpui::Div {
     let mut row = div()
         .flex()
@@ -1157,7 +1074,7 @@ pub(super) fn panel_binding_list(
     if groups.is_empty() {
         if let Some(text) = empty_text {
             list = list.child(
-                panel_card(p).child(
+                list_card(p).child(
                     div()
                         .flex()
                         .items_center()
@@ -1182,7 +1099,7 @@ pub(super) fn panel_binding_list(
             }
             cx.notify();
         });
-        let mut card = panel_card(p);
+        let mut card = list_card(p);
         let dot = match group.dot {
             Some(color) => div()
                 .w(dot_size)
@@ -1352,7 +1269,7 @@ pub(super) fn panel_binding_setting_row(
                 .child(SharedString::from(message)),
         );
     }
-    panel_card(p)
+    list_card(p)
         .mt(p.metric_rem(MetricsKey::SpaceSm))
         .child(
             div()
@@ -1961,11 +1878,10 @@ impl GuiApp {
                         );
                     },
                 );
-                body.push(panel_section_header(
+                body.push(section_header_row(
                     p,
                     t("settings.highlights.groups"),
                     Some(add_group),
-                    true,
                 ));
                 let dot = p.metric_rem(MetricsKey::SpaceSm);
                 let dot_color = |selected: bool| {
@@ -2011,7 +1927,7 @@ impl GuiApp {
                             .text_color(p.text_primary)
                             .child(SharedString::from(t("settings.highlights.default_group"))),
                     );
-                let mut group_card = panel_card(p).child(default_row);
+                let mut group_card = list_card(p).child(default_row);
                 for (idx, (gid, name)) in group_entries.iter().enumerate() {
                     let selected = group == *gid;
                     let gid_click = gid.clone();
@@ -2060,14 +1976,14 @@ impl GuiApp {
                                 .text_ellipsis()
                                 .child(SharedString::from(name.clone())),
                         )
-                        .child(icon_action_button(
+                        .child(row_icon_button(
                             p,
                             SharedString::from(format!("hl-group-edit-{idx}")),
                             "edit",
                             t("common.edit"),
                             false,
                             cx,
-                            move |this, cx| {
+                            move |this, _window, cx| {
                                 let existing = this
                                     .settings
                                     .highlight_groups
@@ -2087,14 +2003,14 @@ impl GuiApp {
                                 }
                             },
                         ))
-                        .child(icon_action_button(
+                        .child(row_icon_button(
                             p,
                             SharedString::from(format!("hl-group-delete-{idx}")),
                             "trash",
                             t("common.delete"),
                             true,
                             cx,
-                            move |this, cx| {
+                            move |this, _window, cx| {
                                 this.delete_highlight_group(&gid_delete, cx);
                             },
                         ));
@@ -2133,14 +2049,13 @@ impl GuiApp {
                         this.open_highlight_rule_dialog(&group, None, cx);
                     },
                 );
-                body.push(panel_section_header(
+                body.push(section_header_row(
                     p,
                     format!("{} · {group_label}", t("settings.highlights.rules_title")),
                     Some(add_rule),
-                    false,
                 ));
                 let rules = self.current_highlight_rules();
-                let mut rule_card = panel_card(p);
+                let mut rule_card = list_card(p);
                 if rules.is_empty() {
                     rule_card = rule_card.child(
                         div()
@@ -2218,14 +2133,14 @@ impl GuiApp {
                                     .text_ellipsis()
                                     .child(SharedString::from(name)),
                             )
-                            .child(icon_action_button(
+                            .child(row_icon_button(
                                 p,
                                 SharedString::from(format!("hl-rule-edit-{idx}")),
                                 "edit",
                                 t("common.edit"),
                                 false,
                                 cx,
-                                move |this, cx| {
+                                move |this, _window, cx| {
                                     this.open_highlight_rule_dialog(
                                         &cur_group_edit,
                                         Some(&rid_edit),
@@ -2233,14 +2148,14 @@ impl GuiApp {
                                     );
                                 },
                             ))
-                            .child(icon_action_button(
+                            .child(row_icon_button(
                                 p,
                                 SharedString::from(format!("hl-rule-del-{idx}")),
                                 "trash",
                                 t("common.delete"),
                                 true,
                                 cx,
-                                move |this, cx| {
+                                move |this, _window, cx| {
                                     this.delete_highlight_rule(
                                         &cur_group_delete,
                                         &rid_delete,
@@ -2493,13 +2408,12 @@ impl GuiApp {
                         );
                     },
                 );
-                body.push(panel_section_header(
+                body.push(section_header_row(
                     p,
                     t("settings.quick_commands.groups"),
                     Some(add_group),
-                    true,
                 ));
-                let mut group_card = panel_card(p);
+                let mut group_card = list_card(p);
                 for (idx, (gid, gname, is_default, _, _)) in file_groups.iter().enumerate() {
                     let selected_row = *gid == selected;
                     let gid_click = gid.clone();
@@ -2569,14 +2483,14 @@ impl GuiApp {
                             },
                         ));
                     }
-                    row = row.child(icon_action_button(
+                    row = row.child(row_icon_button(
                         p,
                         SharedString::from(format!("cmd-group-rename-{idx}")),
                         "edit",
                         t("settings.highlights.rename_group"),
                         false,
                         cx,
-                        move |this, cx| {
+                        move |this, _window, cx| {
                             let existing = this
                                 .quick_commands_store
                                 .quick_commands_file()
@@ -2599,14 +2513,14 @@ impl GuiApp {
                         },
                     ));
                     if !*is_default {
-                        row = row.child(icon_action_button(
+                        row = row.child(row_icon_button(
                             p,
                             SharedString::from(format!("cmd-group-delete-{idx}")),
                             "trash",
                             t("settings.highlights.delete_group"),
                             true,
                             cx,
-                            move |this, cx| {
+                            move |this, _window, cx| {
                                 this.delete_command_group(&gid_delete, cx);
                             },
                         ));
@@ -2641,13 +2555,12 @@ impl GuiApp {
                         this.open_command_dialog(&add_cmd_group, None, window, cx);
                     },
                 );
-                body.push(panel_section_header(
+                body.push(section_header_row(
                     p,
                     format!("{} · {group_name}", t("settings.quick_commands.commands")),
                     Some(add_cmd),
-                    false,
                 ));
-                let mut cmd_card = panel_card(p);
+                let mut cmd_card = list_card(p);
                 if group.commands.is_empty() {
                     cmd_card = cmd_card.child(
                         div()
@@ -2713,7 +2626,7 @@ impl GuiApp {
                                             .child(SharedString::from(template)),
                                     ),
                             )
-                            .child(icon_action_button_window(
+                            .child(row_icon_button(
                                 p,
                                 SharedString::from(format!("cmd-edit-{idx}")),
                                 "edit",
@@ -2724,14 +2637,14 @@ impl GuiApp {
                                     this.open_command_dialog(&sel, Some(&cid_edit), window, cx);
                                 },
                             ))
-                            .child(icon_action_button(
+                            .child(row_icon_button(
                                 p,
                                 SharedString::from(format!("cmd-del-{idx}")),
                                 "trash",
                                 t("common.delete"),
                                 true,
                                 cx,
-                                move |this, cx| {
+                                move |this, _window, cx| {
                                     this.delete_quick_command(&sel_del, &cid_del, cx);
                                 },
                             ));

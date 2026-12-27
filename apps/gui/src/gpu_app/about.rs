@@ -12,10 +12,7 @@ use gpui::{
 
 use super::config_panels::{t_o, PanelDropdown};
 use super::icons::{ui_icon_inline, ui_icon_nav};
-use super::settings_widgets::{
-    link_card, primary_button, readonly_field, secondary_button, section_card, toggle_switch,
-    FormRow, PageShell,
-};
+use super::widgets::*;
 use super::util::Palette;
 use super::GuiApp;
 use crate::i18n::{t, t_args};

@@ -4,16 +4,14 @@
 //! inside the window. No permanent buttons are added to the chrome.
 
 use gpui::{
-    div, px, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window,
+    div, px, AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Styled as _, Window,
 };
 use dotterm_protocol::SessionState;
 use dotterm_theme::MetricsKey;
 
-use super::icons::ui_icon_inline;
-use super::settings_widgets::elevated_panel;
-use super::util::{rp, tip, Palette};
+use super::util::{rp, Palette};
+use super::widgets::{menu_panel, menu_row, MenuRow};
 use super::GuiApp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,26 +32,16 @@ fn action_row(
     p: &Palette,
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
-    let row = div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label)
-        .flex()
-        .items_center()
-        .gap(p.metric_rem(MetricsKey::SpaceSm))
-        .h(p.metric_rem(MetricsKey::DropdownRowHeight))
-        .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
-        .rounded(p.metric_rem(MetricsKey::RadiusSm))
-        .text_size(p.text_metric(MetricsKey::TextBody))
-        .text_color(p.text_primary)
-        .cursor_pointer()
-        .hover(|s| s.bg(p.bg_hover))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.on_term_menu_action(action, window, cx);
-        }))
-        .child(ui_icon_inline(icon_name, p, p.text_secondary))
-        .child(SharedString::from(label));
-    tip(row, label, p).into_any_element()
+    menu_row(
+        p,
+        MenuRow::new(id, label)
+            .icon(icon_name)
+            .tooltip(label)
+            .on_click(move |this, window, cx| {
+                this.on_term_menu_action(action, window, cx);
+            }),
+        cx,
+    )
 }
 
 impl GuiApp {
@@ -80,10 +68,10 @@ impl GuiApp {
             actions.push(TermMenuAction::Reconnect);
         }
 
-        let menu_w = p.metric(MetricsKey::NavWidth);
-        let row_h = p.metric(MetricsKey::DropdownRowHeight);
+        let menu_w = p.metric(MetricsKey::MenuWidth);
+        let row_h = p.metric(MetricsKey::MenuRowHeight);
         let gap_px = p.metric(MetricsKey::SpaceXxs);
-        let menu_height = p.metric(MetricsKey::DropdownPadding) * 2.0
+        let menu_height = p.metric(MetricsKey::MenuPadding) * 2.0
             + actions.len() as f32 * row_h
             + actions.len().saturating_sub(1) as f32 * gap_px;
         let mut rows: Vec<AnyElement> = Vec::with_capacity(actions.len());
@@ -128,15 +116,11 @@ impl GuiApp {
                     }),
                 )
                 .child(
-                    elevated_panel(&p)
-                        .id("term-menu")
+                    menu_panel(&p, "term-menu")
                         .absolute()
                         .left(px(left))
                         .top(px(top))
                         .w(px(menu_w))
-                        .p(p.metric_rem(MetricsKey::DropdownPadding))
-                        .gap(p.metric_rem(MetricsKey::SpaceXxs))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .children(rows),
                 )
                 .into_any_element(),

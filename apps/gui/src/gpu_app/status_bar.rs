@@ -14,17 +14,16 @@
 //! [`Palette`] tokens and every visible size from `metrics:` tokens.
 
 use gpui::{
-    div, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString,
+    Styled as _,
 };
 use dotterm_protocol::{
     PluginStatusBarItem, SessionState, SessionStats, STATUS_BAR_SLOT_RIGHT,
 };
 use dotterm_theme::MetricsKey;
-use dotterm_ui_kit::layout;
 
-use super::icons::ui_icon_inline;
 use super::util::{mono_font, rp, status_dot, tip, Palette};
+use super::widgets::{status_segment, StatusSegment};
 use super::GuiApp;
 use crate::i18n::t;
 
@@ -248,41 +247,24 @@ impl GuiApp {
         } else {
             "重新连接当前会话"
         };
-        let reconnect = tip(
-            div()
-                .id("status-reconnect")
-                .role(Role::Button)
-                .aria_label("重新连接")
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(p.metric_rem(MetricsKey::SpaceXs))
-                .h_full()
-                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                .flex_shrink_0()
-                .border_l(p.metric_rem(MetricsKey::BorderWidth))
-                .border_color(p.border_subtle)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.reconnect_session(&reconnect_id, cx);
-                }))
-                .child(ui_icon_inline("rotate", &p, reconnect_color))
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .text_color(reconnect_color)
-                        .child(SharedString::from("重连")),
-                ),
-            reconnect_tip,
+        let reconnect = status_segment(
             &p,
+            StatusSegment::new("status-reconnect", "重连")
+                .icon("rotate")
+                .color(reconnect_color)
+                .aria_label("重新连接")
+                .tooltip(reconnect_tip)
+                .on_click(move |this, _window, cx| {
+                    this.reconnect_session(&reconnect_id, cx);
+                }),
+            cx,
         );
 
         div()
             .id("session-status-bar")
             .flex()
             .items_stretch()
-            .h(rp(layout::STATUS_BAR_HEIGHT as f32))
+            .h(p.metric_rem(MetricsKey::StatusBarHeight))
             .w_full()
             .flex_shrink_0()
             .bg(p.bg_surface)
@@ -308,35 +290,19 @@ impl GuiApp {
             t("topbar.show_command_bar")
         };
         let color = if visible { p.text_primary } else { p.text_secondary };
-        let mut button = div()
-            .id("status-dock-toggle")
-            .role(Role::Button)
-            .aria_label(tooltip.clone())
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
-            .h_full()
-            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-            .flex_shrink_0()
-            .border_l(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(p.border_subtle)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.bg_hover))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.toggle_bottom_bar(window, cx);
-            }))
-            .child(ui_icon_inline("panel-bottom", p, color))
-            .child(
-                div()
-                    .text_size(p.text_metric(MetricsKey::TextDesc))
-                    .text_color(color)
-                    .child(SharedString::from("命令栏")),
-            );
-        if visible {
-            button = button.bg(p.bg_active);
-        }
-        tip(button, tooltip, p).into_any_element()
+        status_segment(
+            p,
+            StatusSegment::new("status-dock-toggle", "命令栏")
+                .icon("panel-bottom")
+                .color(color)
+                .aria_label(tooltip.clone())
+                .tooltip(tooltip)
+                .background(visible.then_some(p.bg_active))
+                .on_click(|this, window, cx| {
+                    this.toggle_bottom_bar(window, cx);
+                }),
+            cx,
+        )
     }
 
     /// Native status-bar log-recording toggle (calls Core `session.logging`).
@@ -353,35 +319,19 @@ impl GuiApp {
         } else {
             ("play", p.text_secondary, "点击开始录制会话输出", "录制", "开始录制")
         };
-        let mut rec_button = div()
-            .id("status-recording")
-            .role(Role::Button)
-            .aria_label(rec_aria)
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
-            .h_full()
-            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-            .flex_shrink_0()
-            .border_l(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(p.border_subtle)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.bg_hover))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.toggle_session_logging(&rec_id, cx);
-            }))
-            .child(ui_icon_inline(rec_icon, p, rec_color))
-            .child(
-                div()
-                    .text_size(p.text_metric(MetricsKey::TextDesc))
-                    .text_color(rec_color)
-                    .child(SharedString::from(rec_label)),
-            );
-        if recording {
-            rec_button = rec_button.bg(p.danger_tint);
-        }
-        tip(rec_button, rec_tip, p).into_any_element()
+        status_segment(
+            p,
+            StatusSegment::new("status-recording", rec_label)
+                .icon(rec_icon)
+                .color(rec_color)
+                .aria_label(rec_aria)
+                .tooltip(rec_tip)
+                .background(recording.then_some(p.danger_tint))
+                .on_click(move |this, _window, cx| {
+                    this.toggle_session_logging(&rec_id, cx);
+                }),
+            cx,
+        )
     }
 
     /// Generic external/plugin status-bar entry (pure data contribution).
@@ -406,37 +356,20 @@ impl GuiApp {
         let plugin_id = plugin_id.to_string();
         let action_id = item.action.clone();
         let session = session_id.to_string();
-        let mut button = div()
-            .id(SharedString::from(format!(
-                "status-plugin-{}-{}",
-                plugin_id, item.id
-            )))
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
-            .h_full()
-            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-            .flex_shrink_0()
-            .border_l(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(p.border_subtle)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.bg_hover))
-            .child(ui_icon_inline(&icon_name, p, p.text_secondary))
-            .child(
-                div()
-                    .text_size(p.text_metric(MetricsKey::TextDesc))
-                    .text_color(p.text_secondary)
-                    .child(SharedString::from(label.clone())),
-            );
+        let mut segment = StatusSegment::new(
+            format!("status-plugin-{}-{}", plugin_id, item.id),
+            label.clone(),
+        )
+        .icon(icon_name)
+        .color(p.text_secondary)
+        .aria_label(label.clone())
+        .tooltip(label);
         if let Some(action_id) = action_id {
-            button = button.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            segment = segment.on_click(move |this, _window, cx| {
                 this.invoke_plugin_action(&plugin_id, &action_id, &session, cx);
-            }));
+            });
         }
-        tip(button, label, p).into_any_element()
+        status_segment(p, segment, cx)
     }
 }
 
@@ -534,13 +467,23 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .unwrap();
-        assert!(status.contains("ui_icon_inline("));
+        assert!(status.contains("status_segment("));
+        assert!(status.contains("StatusSegment::new("));
         assert!(status.contains("p.metric_rem(MetricsKey::"));
+        // Icons and segment chrome live in the shared status widget.
+        let status_widget = include_str!("widgets/status.rs");
+        assert!(status_widget.contains("ui_icon_inline("));
+        assert!(status_widget.contains("p.metric_rem(MetricsKey::ListRowPaddingX)"));
         let topbar = include_str!("topbar.rs");
         assert!(topbar.contains("IconTier::Nav"));
         assert!(topbar.contains("ui_icon_inline("));
+        assert!(topbar.contains("menu_panel("));
+        assert!(topbar.contains("menu_row("));
         let bottom = include_str!("bottom.rs");
         assert!(bottom.contains("Dialog::new("));
-        assert!(bottom.contains("elevated_panel("));
+        assert!(bottom.contains("chip("));
+        assert!(bottom.contains("menu_panel("));
+        assert!(bottom.contains("menu_row("));
+        assert!(bottom.contains("toast_surface("));
     }
 }

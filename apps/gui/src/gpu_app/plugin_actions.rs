@@ -6,17 +6,12 @@
 //! To keep the session toolbar minimal, plugin buttons live behind a single
 //! "more" overflow menu instead of adding buttons to the main toolbar.
 
-use gpui::{
-    div, px, AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-};
+use gpui::{div, px, AnyElement, Context, IntoElement, ParentElement, Styled as _};
 use dotterm_protocol::PluginToolbarItem;
 use dotterm_theme::MetricsKey;
-use dotterm_ui_kit::layout;
 
-use super::icons::ui_icon_inline;
-use super::settings_widgets::elevated_panel;
-use super::util::{mono_font, rp, tip};
+use super::util::rp;
+use super::widgets::{menu_panel, menu_row, status_segment, MenuRow, StatusSegment};
 use super::{ConnectionStatus, GuiApp, Pending};
 use crate::i18n::t;
 
@@ -112,39 +107,19 @@ impl GuiApp {
         }
         let p = self.palette();
         let open = self.plugin_menu_open;
-        let row_h = p.metric(MetricsKey::DropdownRowHeight);
-        let menu_w = p.metric(MetricsKey::NavWidth);
+        let menu_w = p.metric(MetricsKey::MenuWidth);
 
-        let mut more_button = div()
-            .id("status-plugin-more")
-            .role(Role::Button)
-            .aria_label("插件动作")
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
-            .h_full()
-            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-            .flex_shrink_0()
-            .border_l(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(p.border_subtle)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.bg_hover))
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                this.toggle_plugin_menu(cx);
-            }))
-            .child(ui_icon_inline("chevron-down", &p, p.text_secondary))
-            .child(
-                div()
-                    .text_size(p.text_metric(MetricsKey::TextDesc))
-                    .text_color(p.text_secondary)
-                    .child(SharedString::from("更多")),
-            )
-            .font_family(mono_font());
-        if open {
-            more_button = more_button.bg(p.bg_hover);
-        }
-        let more_button = tip(more_button, "插件动作", &p);
+        let more_button = status_segment(
+            &p,
+            StatusSegment::new("status-plugin-more", "更多")
+                .icon("chevron-down")
+                .color(p.text_secondary)
+                .aria_label("插件动作")
+                .tooltip("插件动作")
+                .background(open.then_some(p.bg_hover))
+                .on_click(|this, _window, cx| this.toggle_plugin_menu(cx)),
+            cx,
+        );
 
         let mut container = div().relative().flex().items_center().flex_shrink_0().h_full();
         container = container.child(more_button);
@@ -162,50 +137,26 @@ impl GuiApp {
                     .tooltip
                     .clone()
                     .unwrap_or_else(|| label.clone());
-                let row_id = SharedString::from(format!(
-                    "plugin-action-{}-{}",
-                    plugin_id, entry.item.id
-                ));
-                let row = tip(
-                    div()
-                        .id(row_id)
-                        .role(Role::Button)
-                        .aria_label(label.clone())
-                        .flex()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
-                        .h(rp(row_h))
-                        .rounded(p.metric_rem(MetricsKey::RadiusSm))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.bg_hover))
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _window, cx| {
-                            this.invoke_plugin_action(&plugin_id, &action_id, &session, cx);
-                        }))
-                        .child(ui_icon_inline(&icon_name, &p, p.text_primary))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(rp(0.0))
-                                .truncate()
-                                .text_size(p.text_metric(MetricsKey::TextBody))
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(label)),
-                        ),
-                    tooltip,
+                let row_id = format!("plugin-action-{}-{}", plugin_id, entry.item.id);
+                let row = menu_row(
                     &p,
+                    MenuRow::new(row_id, label.clone())
+                        .icon(icon_name)
+                        .icon_color(p.text_primary)
+                        .unrounded()
+                        .tooltip(tooltip)
+                        .on_click(move |this, _window, cx| {
+                            this.invoke_plugin_action(&plugin_id, &action_id, &session, cx);
+                        }),
+                    cx,
                 );
-                rows.push(row.into_any_element());
+                rows.push(row);
             }
-            let popup = elevated_panel(&p)
-                .id("status-plugin-popup")
+            let popup = menu_panel(&p, "status-plugin-popup")
                 .absolute()
-                .bottom(rp(layout::STATUS_BAR_HEIGHT as f32 + p.metric(MetricsKey::SpaceXxs)))
+                .bottom(rp(p.metric(MetricsKey::StatusBarHeight) + p.metric(MetricsKey::SpaceXxs)))
                 .right(rp(0.0))
                 .w(px(menu_w))
-                .p(p.metric_rem(MetricsKey::DropdownPadding))
-                .gap(p.metric_rem(MetricsKey::SpaceXxs))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(rows);
             container = container.child(popup);
         }

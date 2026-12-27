@@ -14,7 +14,7 @@ use std::rc::Rc;
 use dotterm_theme::{Color, MetricsKey, ResolvedTheme};
 use gpui::{
     anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, Bounds, ClickEvent,
-    Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement, PathPromptOptions, Pixels, Rgba, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window,
 };
@@ -24,14 +24,7 @@ use serde_yaml::Value as YamlValue;
 
 use super::icons::ui_icon_inline;
 use super::profile_icons::{badge as shell_badge, kind_for, ShellIconKind};
-use super::settings_widgets::{
-    anchored_select, badge, button, checkbox, danger_button, dropdown_panel, elevated_panel,
-    field_label, icon_button, info_card, input_box_styled, key_badge, overlay_backdrop,
-    primary_button, readonly_field, search_input_box_with_id, secondary_button, section_card,
-    segmented_control, tab_strip, toggle_switch, ButtonOptions, ButtonVariant,
-    Dialog, DialogWidth, DropdownItem, FormRow, IconButtonOptions, InputBoxStyle, PageShell,
-    TabStripItem,
-};
+use super::widgets::*;
 use super::util::{rp, to_gpui, Palette};
 use super::{GuiApp, Pending};
 use crate::config_file_edit::{
@@ -1373,10 +1366,7 @@ fn modal_icon_preview(
         .bg(p.bg_canvas)
         .border(p.metric_rem(MetricsKey::BorderWidth))
         .border_color(p.border_default)
-        .child(shell_badge(
-            shell_kind,
-            p.metric(MetricsKey::BadgeHeight),
-            Some(theme),
+        .child(shell_badge(shell_kind, Some(theme),
             None,
             None,
         ))
@@ -1490,66 +1480,37 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let target = *self.connections_ui.new_button_bounds.borrow();
-        let row_height = p.metric_rem(MetricsKey::DropdownRowHeight);
-        let row_padding_x = p.metric_rem(MetricsKey::DropdownRowPaddingX);
-        let row_gap = p.metric_rem(MetricsKey::SpaceSm);
-        let panel = elevated_panel(p)
-            .id("connections-new-menu")
+        let panel = menu_panel(p, "connections-new-menu")
             .w(p.metric_rem(MetricsKey::SelectWidth))
-            .p(p.metric_rem(MetricsKey::DropdownPadding))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .id("connections-new-profile")
-                    .accessibility_id("connections-new-profile")
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.new_config"))
-                    .flex()
-                    .items_center()
-                    .gap(row_gap)
-                    .h(row_height)
-                    .px(row_padding_x)
-                    .rounded(p.metric_rem(MetricsKey::RadiusMd))
-                    .cursor_pointer()
-                    .text_size(p.text_metric(MetricsKey::TextBody))
-                    .text_color(p.text_primary)
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.connections_ui.new_menu_open = false;
-                        this.connections_ui.picker_open = true;
-                        this.connections_ui.picker_query.clear();
-                        this.connections_ui.picker_selected = 0;
-                        this.connections_ui.sync_inputs = true;
-                        cx.notify();
-                    }))
-                    .child(ui_icon_inline("plus", p, p.text_secondary))
-                    .child(SharedString::from(t("connections_ui.new_config"))),
-            )
-            .child(
-                div()
-                    .id("connections-new-group")
-                    .accessibility_id("connections-new-group")
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(t("connections_ui.new_group"))
-                    .flex()
-                    .items_center()
-                    .gap(row_gap)
-                    .h(row_height)
-                    .px(row_padding_x)
-                    .rounded(p.metric_rem(MetricsKey::RadiusMd))
-                    .cursor_pointer()
-                    .text_size(p.text_metric(MetricsKey::TextBody))
-                    .text_color(p.text_primary)
-                    .hover(|s| s.bg(p.bg_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            .child(menu_row(
+                p,
+                MenuRow::new(
+                    "connections-new-profile",
+                    t("connections_ui.new_config"),
+                )
+                .icon("plus")
+                .rounded_md()
+                .on_click(|this, _window, cx| {
+                    this.connections_ui.new_menu_open = false;
+                    this.connections_ui.picker_open = true;
+                    this.connections_ui.picker_query.clear();
+                    this.connections_ui.picker_selected = 0;
+                    this.connections_ui.sync_inputs = true;
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(menu_row(
+                p,
+                MenuRow::new("connections-new-group", t("connections_ui.new_group"))
+                    .icon("plus")
+                    .rounded_md()
+                    .on_click(|this, _window, cx| {
                         this.connections_ui.new_menu_open = false;
                         this.ui_open_group_modal(None, cx);
-                    }))
-                    .child(ui_icon_inline("plus", p, p.text_secondary))
-                    .child(SharedString::from(t("connections_ui.new_group"))),
-            )
+                    }),
+                cx,
+            ))
             .into_any_element();
 
         let offset_y = p.metric(MetricsKey::DropdownOffsetY);
@@ -2250,52 +2211,6 @@ impl GuiApp {
 // Edit profile modal
 // ---------------------------------------------------------------------------
 
-fn modal_field(p: &Palette, label: impl Into<String>, control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(p.metric_rem(MetricsKey::SpaceXs))
-        .w_full()
-        .child(field_label(label, p))
-        .child(control)
-}
-
-/// Compact modal on/off row (label left, shared toggle right, optional 1-line
-/// description underneath) used where tall page-style `FormRow`s would push
-/// dialog controls below the fold.
-fn modal_toggle_field(
-    p: &Palette,
-    label: impl Into<String>,
-    description: Option<String>,
-    toggle: AnyElement,
-) -> AnyElement {
-    let mut field = div()
-        .flex()
-        .flex_col()
-        .gap(p.metric_rem(MetricsKey::SpaceXxs))
-        .w_full()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(p.metric_rem(MetricsKey::SpaceSm))
-                .w_full()
-                .child(field_label(label, p))
-                .child(toggle),
-        );
-    if let Some(description) = description {
-        field = field.child(
-            div()
-                .text_size(p.text_metric(MetricsKey::TextDesc))
-                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                .text_color(p.text_muted)
-                .child(SharedString::from(description)),
-        );
-    }
-    field.into_any_element()
-}
-
 impl GuiApp {
     /// Shared anchored select trigger bound to the connections-UI dropdown
     /// state (`DropdownKind`). Renders the trigger with bounds capture so the
@@ -2555,13 +2470,8 @@ impl GuiApp {
     ) -> AnyElement {
         let theme = self.theme.clone();
         let title = modal.title();
-        let inner_max_height = (p.metric(MetricsKey::DialogMaxHeight)
-            - p.metric(MetricsKey::DialogHeaderHeight)
-            - p.metric(MetricsKey::DialogFooterHeight)
-            - p.metric(MetricsKey::DialogPaddingY) * 2.0)
-            .max(p.metric(MetricsKey::RowMinHeight));
         let tab_content_max =
-            (inner_max_height - p.metric(MetricsKey::TabHeight)).max(p.metric(MetricsKey::RowMinHeight));
+            Dialog::body_max_height(p, true, p.metric(MetricsKey::TabHeight));
 
         let mut right_col = div()
             .flex()
@@ -6484,10 +6394,7 @@ impl GuiApp {
                     .w(p.metric_rem(MetricsKey::IconSizeNav))
                     .h(p.metric_rem(MetricsKey::IconSizeNav))
                     .flex_shrink_0()
-                    .child(shell_badge(
-                        profile.icon,
-                        p.metric(MetricsKey::BadgeHeight),
-                        Some(&theme),
+                    .child(shell_badge(profile.icon, Some(&theme),
                         None,
                         None,
                     )),
@@ -6888,10 +6795,7 @@ impl GuiApp {
                     this.connections_ui.picker_selected = idx;
                     this.ui_picker_confirm(idx, cx);
                 }))
-                .child(shell_badge(
-                    entry.icon,
-                    p.metric(MetricsKey::BadgeHeight),
-                    Some(&theme),
+                .child(shell_badge(entry.icon, Some(&theme),
                     None,
                     None,
                 ))
@@ -6942,12 +6846,11 @@ impl GuiApp {
             );
         }
 
-        let list_max_height = (p.metric(MetricsKey::DialogMaxHeight)
-            - p.metric(MetricsKey::DialogHeaderHeight)
-            - p.metric(MetricsKey::DialogPaddingY) * 2.0
-            - p.metric(MetricsKey::ControlHeight)
-            - p.metric(MetricsKey::SpaceSm))
-            .max(p.metric(MetricsKey::ListRowHeight) * 2.0);
+        let list_max_height = Dialog::body_max_height(
+            p,
+            false,
+            p.metric(MetricsKey::ControlHeight) + p.metric(MetricsKey::SpaceSm),
+        );
         let body = div()
             .flex()
             .flex_col()

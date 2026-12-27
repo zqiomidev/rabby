@@ -180,6 +180,15 @@ metrics:
   line_height.section: 22
   line_height.heading: 24
   line_height.small: 16
+  top_bar.height: 38
+  top_bar.action_width: 38
+  window_control.width: 46
+  status_bar.height: 26
+  menu.width: 236
+  menu.row_height: 36
+  menu.padding: 4
+  toast.height: 36
+  toast.max_width: 320
 "##;
 
 /// Built-in Paper Light theme, exact values from `docs/07-theme-design.md` §4.
@@ -354,6 +363,15 @@ metrics:
   line_height.section: 22
   line_height.heading: 24
   line_height.small: 16
+  top_bar.height: 38
+  top_bar.action_width: 38
+  window_control.width: 46
+  status_bar.height: 26
+  menu.width: 236
+  menu.row_height: 36
+  menu.padding: 4
+  toast.height: 36
+  toast.max_width: 320
 "##;
 
 /// Maximum inheritance chain length (cycle protection).

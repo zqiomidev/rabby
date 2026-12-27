@@ -24,10 +24,7 @@ use gpui::{
 use super::quick_connect::{
     default_baud_index, ProfileDraft, QuickConnect, BAUD_RATES,
 };
-use super::settings_widgets::{
-    checkbox, input_box_styled, key_badge, primary_button, secondary_button, Dialog, DialogWidth,
-    InputBoxStyle,
-};
+use super::widgets::*;
 use super::util::rp;
 use super::{FocusTarget, GuiApp};
 use crate::i18n::{t, t_args};
