@@ -720,7 +720,7 @@ fn execute(
                 })?;
                 print_json(&json!({"result": "sessionRead", "data": result}))
             }
-            SessionCommands::Input(args) => run_session_input(&mut client, args, background),
+            SessionCommands::Input(args) => run_session_input(&mut client, args),
             SessionCommands::Resize(args) => {
                 let result = client.session_resize(SessionResizeParams {
                     session_id: args.session_id,
@@ -738,7 +738,7 @@ fn execute(
                 })?;
                 print_json(&json!({"result": "snapshot", "data": result}))
             }
-            SessionCommands::Wait(args) => run_session_wait(&mut client, args, background),
+            SessionCommands::Wait(args) => run_session_wait(&mut client, args),
             SessionCommands::Stream(args) => run_session_stream(client, args),
         },
         Commands::Command { command } => match command {
@@ -1318,11 +1318,7 @@ fn run_session_stream(mut client: BlockingClient, args: StreamArgs) -> Result<()
 // session input / wait
 // ---------------------------------------------------------------------------
 
-fn run_session_input(
-    client: &mut BlockingClient,
-    args: InputArgs,
-    background: bool,
-) -> Result<(), ClientError> {
+fn run_session_input(client: &mut BlockingClient, args: InputArgs) -> Result<(), ClientError> {
     let (data, base64, append_cr) = if let Some(data) = args.data {
         (Some(data), None, Some(!args.no_newline))
     } else if let Some(base64) = args.base64 {
@@ -1348,11 +1344,7 @@ fn run_session_input(
     print_json(&json!({"result": "ok", "data": result}))
 }
 
-fn run_session_wait(
-    client: &mut BlockingClient,
-    args: WaitArgs,
-    background: bool,
-) -> Result<(), ClientError> {
+fn run_session_wait(client: &mut BlockingClient, args: WaitArgs) -> Result<(), ClientError> {
     let result = client.session_wait(SessionWaitParams {
         session_id: args.session_id,
         text: args.text,

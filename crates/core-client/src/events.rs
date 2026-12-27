@@ -26,19 +26,6 @@ use crate::params::{
 };
 use crate::target::target_to_string;
 
-fn check_protocol_version(info: HelloInfo) -> Result<HelloInfo, ClientError> {
-    if info.protocol_version != PROTOCOL_VERSION {
-        return Err(ClientError::new(
-            "unsupported_protocol_version",
-            format!(
-                "Core speaks protocol version {}, this client supports {}",
-                info.protocol_version, PROTOCOL_VERSION
-            ),
-        ));
-    }
-    Ok(info)
-}
-
 /// Async event-capable connection with a fixed audit `source`.
 pub struct AsyncEventConnection {
     conn: IpcConnection,
