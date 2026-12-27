@@ -2520,6 +2520,7 @@ dependencies = [
  "dotterm-profile",
  "dotterm-protocol",
  "dotterm-terminal-model",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

@@ -29,7 +29,7 @@ use dotterm_protocol::{
 };
 use dotterm_session::{
     IoConnectFuture, PersistedRuntimeState, PersistedScrollback, ReconnectPolicy, ReconnectSetup,
-    RuntimeStateStore, SessionSupervisor, SupervisorEvent, TerminalIo,
+    RuntimeStateStore, SessionMiddleware, SessionSupervisor, SupervisorEvent, TerminalIo,
 };
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
@@ -1731,7 +1731,8 @@ impl CoreState {
             })
         };
         let session_log = self.session_log_opener(Some(profile), false);
-        let info = match self.supervisor.create_with_logging(
+        let middleware = SessionMiddleware::from_profile(profile);
+        let info = match self.supervisor.create_with_logging_and_middleware(
             profile_id,
             ConnectionType::Ssh,
             revision,
@@ -1740,6 +1741,7 @@ impl CoreState {
             24,
             Some(reconnect),
             session_log,
+            middleware,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1793,7 +1795,8 @@ impl CoreState {
             })
         };
         let session_log = self.session_log_opener(Some(profile), false);
-        let info = match self.supervisor.create_with_logging(
+        let middleware = SessionMiddleware::from_profile(profile);
+        let info = match self.supervisor.create_with_logging_and_middleware(
             profile_id,
             ConnectionType::Serial,
             revision,
@@ -1802,6 +1805,7 @@ impl CoreState {
             24,
             Some(reconnect),
             session_log,
+            middleware,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1848,7 +1852,8 @@ impl CoreState {
             })
         };
         let session_log = self.session_log_opener(Some(profile), false);
-        let info = match self.supervisor.create_with_logging(
+        let middleware = SessionMiddleware::from_profile(profile);
+        let info = match self.supervisor.create_with_logging_and_middleware(
             profile_id,
             ConnectionType::Telnet,
             revision,
@@ -1857,6 +1862,7 @@ impl CoreState {
             24,
             Some(reconnect),
             session_log,
+            middleware,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),

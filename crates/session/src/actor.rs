@@ -24,6 +24,7 @@ use dotterm_logging::{SessionLogTarget, SESSION_CLOSE_TIMEOUT};
 
 use crate::{
     io::TerminalIo,
+    middleware::SessionMiddleware,
     reconnect::{IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback},
     SessionError, SessionState,
 };
@@ -326,6 +327,8 @@ struct ActorState {
     stats: SessionStats,
     /// Last time a delta was actually emitted (used for low-latency first flush).
     last_emit: Option<tokio::time::Instant>,
+    /// Optional Tabby-compatible stream/input/login-script middleware.
+    middleware: SessionMiddleware,
 }
 
 impl ActorState {
@@ -419,6 +422,30 @@ impl ActorState {
         if let Some(log) = logger.as_mut() {
             log.log_output(bytes);
         }
+        // Unconfigured sessions take the exact original path (no middleware,
+        // no extra copy/allocation). Configured sessions match login scripts
+        // against the raw output and then translate/format the display bytes.
+        let display: std::borrow::Cow<'_, [u8]> = if self.middleware.is_noop() {
+            std::borrow::Cow::Borrowed(bytes)
+        } else {
+            let out = self.middleware.on_session_output(bytes);
+            for send in out.sends {
+                match io.write_bytes(&send).await {
+                    Ok(()) => {
+                        self.stats.input_bytes =
+                            self.stats.input_bytes.saturating_add(send.len() as u64);
+                    }
+                    Err(e) => {
+                        tracing::warn!(session = %self.session_id, error = %e, "login script write failed");
+                    }
+                }
+            }
+            std::borrow::Cow::Owned(out.display)
+        };
+        let bytes: &[u8] = display.as_ref();
+        if bytes.is_empty() {
+            return;
+        }
         self.terminal.feed(bytes);
         if bytes.windows(4).any(|w| w == b"\x1b[6n") {
             let (row, column) = self.terminal.cursor();
@@ -428,6 +455,17 @@ impl ActorState {
             self.stats.oob_events = self.stats.oob_events.saturating_add(1);
             self.stats.oob_bytes = self.stats.oob_bytes.saturating_add(reply.len() as u64);
         }
+    }
+
+    /// Feed middleware-produced display bytes (local-echo / readline echo) into
+    /// the terminal model without touching session logging or the transport.
+    fn feed_display(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.dirty = true;
+        self.snapshot_cache = None;
+        self.terminal.feed(bytes);
     }
 }
 
@@ -605,6 +643,7 @@ impl TerminalActor {
         reconnect: Option<ReconnectSetup>,
         state_callback: Option<StateCallback>,
         logger: Option<Box<dyn SessionLogTarget>>,
+        middleware: SessionMiddleware,
     ) -> ActorHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel(cmd_buffer);
         let (delta_tx, _) = broadcast::channel(broadcast_capacity);
@@ -621,6 +660,7 @@ impl TerminalActor {
                 snapshot_cache: None,
                 stats: SessionStats::default(),
                 last_emit: None,
+                middleware,
             },
             io: Some(io),
             link: LinkStatus::Active,
@@ -653,6 +693,23 @@ impl TerminalActor {
     }
 
     async fn run(mut self) {
+        // Session start: send any leading unconditional login scripts.
+        let initial_sends = self.state.middleware.start();
+        if !initial_sends.is_empty() {
+            for send in initial_sends {
+                if let Some(io) = self.io.as_mut() {
+                    match io.write_bytes(&send).await {
+                        Ok(()) => {
+                            self.state.stats.input_bytes =
+                                self.state.stats.input_bytes.saturating_add(send.len() as u64);
+                        }
+                        Err(e) => {
+                            tracing::warn!(session = %self.state.session_id, error = %e, "login script write failed");
+                        }
+                    }
+                }
+            }
+        }
         let mut tick = tokio::time::interval(self.coalesce);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
@@ -934,6 +991,23 @@ impl TerminalActor {
                     )));
                     return false;
                 }
+                // Apply the configured stream/input middleware. Pure no-op
+                // configurations keep the exact original write path.
+                let data = if self.state.middleware.is_noop() {
+                    data
+                } else {
+                    let transformed = self.state.middleware.on_terminal_input(&data);
+                    if !transformed.echo.is_empty() {
+                        self.state.feed_display(&transformed.echo);
+                        self.state.flush_delta();
+                    }
+                    if transformed.sends.is_empty() {
+                        // Readline modes buffer input until Enter.
+                        let _ = ack.send(Ok(()));
+                        return false;
+                    }
+                    transformed.sends
+                };
                 let result = match self.io.as_mut() {
                     Some(io) => io.write_bytes(&data).await,
                     None => Err(io::Error::new(
@@ -1219,6 +1293,7 @@ pub fn spawn_actor(
         None,
         None,
         None,
+        SessionMiddleware::default(),
     )
 }
 
@@ -1246,6 +1321,7 @@ pub fn spawn_actor_with_reconnect(
         Some(reconnect),
         state_callback,
         None,
+        SessionMiddleware::default(),
     )
 }
 
@@ -1273,6 +1349,7 @@ pub fn spawn_actor_with_hooks(
         reconnect,
         state_callback,
         None,
+        SessionMiddleware::default(),
     )
 }
 
@@ -1303,6 +1380,65 @@ pub fn spawn_actor_with_hooks_and_log(
         reconnect,
         state_callback,
         logger,
+        SessionMiddleware::default(),
+    )
+}
+
+/// Spawn a Terminal Actor with lifecycle hooks, an optional session log sink
+/// and a session middleware instance (stream processing / login scripts).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_actor_with_hooks_and_log_and_middleware(
+    session_id: String,
+    revision: u64,
+    io: Box<dyn TerminalIo>,
+    cols: u16,
+    rows: u16,
+    reconnect: Option<ReconnectSetup>,
+    state_callback: Option<StateCallback>,
+    logger: Option<Box<dyn SessionLogTarget>>,
+    middleware: SessionMiddleware,
+) -> ActorHandle {
+    TerminalActor::spawn(
+        session_id,
+        revision,
+        io,
+        cols,
+        rows,
+        DEFAULT_DELTA_RING_CAPACITY,
+        DELTA_COALESCE_MS,
+        64,
+        512,
+        reconnect,
+        state_callback,
+        logger,
+        middleware,
+    )
+}
+
+/// Spawn a Terminal Actor with a session middleware instance (used in tests).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_actor_with_middleware(
+    session_id: String,
+    revision: u64,
+    io: Box<dyn TerminalIo>,
+    cols: u16,
+    rows: u16,
+    middleware: SessionMiddleware,
+) -> ActorHandle {
+    TerminalActor::spawn(
+        session_id,
+        revision,
+        io,
+        cols,
+        rows,
+        DEFAULT_DELTA_RING_CAPACITY,
+        DELTA_COALESCE_MS,
+        64,
+        512,
+        None,
+        None,
+        None,
+        middleware,
     )
 }
 
@@ -1330,6 +1466,7 @@ pub fn spawn_actor_with_options(
         None,
         None,
         None,
+        SessionMiddleware::default(),
     )
 }
 
@@ -1360,6 +1497,7 @@ pub fn spawn_actor_with_options_and_log(
         None,
         None,
         logger,
+        SessionMiddleware::default(),
     )
 }
 
@@ -1368,6 +1506,7 @@ pub fn spawn_actor_with_options_and_log(
 pub struct MockIo {
     rx: mpsc::UnboundedReceiver<Vec<u8>>,
     pub written: Vec<Vec<u8>>,
+    written_log: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>,
     pub resizes: Vec<(u16, u16, u16, u16)>,
     pub close_calls: usize,
     status: TransportStatus,
@@ -1385,6 +1524,7 @@ impl MockIo {
         Self {
             rx,
             written: Vec::new(),
+            written_log: None,
             resizes: Vec::new(),
             close_calls: 0,
             status: TransportStatus::Connected,
@@ -1407,12 +1547,23 @@ impl MockIo {
         Self {
             rx,
             written: Vec::new(),
+            written_log: None,
             resizes: Vec::new(),
             close_calls: 0,
             status: TransportStatus::Connected,
             keep_alive: true,
             fail_reads: false,
         }
+    }
+
+    /// Mirror written chunks into a shared log so tests can inspect them after
+    /// the actor takes ownership of the adapter.
+    pub fn with_written_log(
+        mut self,
+        log: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    ) -> Self {
+        self.written_log = Some(log);
+        self
     }
 
     /// Signal EOF so the actor terminates on its own.
@@ -1455,6 +1606,9 @@ impl TerminalIo for MockIo {
                 io::ErrorKind::NotConnected,
                 "mock transport is not connected",
             ));
+        }
+        if let Some(log) = self.written_log.as_ref() {
+            log.lock().unwrap().push(data.to_vec());
         }
         self.written.push(data.to_vec());
         Ok(())
@@ -1954,6 +2108,7 @@ mod tests {
             None,
             None,
             None,
+            SessionMiddleware::default(),
         );
         let mut fast = handle.subscribe();
         let mut slow = handle.subscribe();
@@ -2197,6 +2352,7 @@ mod tests {
             None,
             Some(callback),
             None,
+            SessionMiddleware::default(),
         );
         wait_for_state(&states, SessionState::Closed, Duration::from_secs(2)).await;
         assert_eq!(*states.lock().unwrap(), vec![SessionState::Closed]);
@@ -2237,5 +2393,108 @@ mod tests {
         assert!(normalized.ends_with(b"NEWEST-MARKER\r\n"));
         // Must stay valid UTF-8 after the tail cut.
         assert!(std::str::from_utf8(&normalized).is_ok());
+    }
+
+    #[tokio::test]
+    async fn middleware_local_echo_echoes_and_translates_input() {
+        use crate::middleware::SessionMiddlewareConfig;
+        use dotterm_profile::model::{NewlineMode, StreamInputMode};
+        let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let io = MockIo::new(vec![]).with_written_log(Arc::clone(&written));
+        let mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            input_mode: StreamInputMode::LocalEcho,
+            input_newlines: NewlineMode::Crlf,
+            ..Default::default()
+        });
+        let handle = spawn_actor_with_middleware("s-mw-echo".into(), 1, Box::new(io), 40, 6, mw);
+        handle.input(b"hi\r".to_vec()).await.unwrap();
+        let snap = handle.snapshot().await.unwrap();
+        assert!(snapshot_text(&snap).contains("hi"), "echo missing");
+        assert_eq!(written.lock().unwrap().as_slice(), &[b"hi\r\n".to_vec()]);
+        handle.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn middleware_readline_buffers_until_enter_and_writes_line() {
+        use crate::middleware::SessionMiddlewareConfig;
+        use dotterm_profile::model::StreamInputMode;
+        let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let io = MockIo::new(vec![]).with_written_log(Arc::clone(&written));
+        let mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            input_mode: StreamInputMode::Readline,
+            ..Default::default()
+        });
+        let handle = spawn_actor_with_middleware("s-mw-rl".into(), 1, Box::new(io), 40, 6, mw);
+        handle.input(b"ab".to_vec()).await.unwrap();
+        assert!(written.lock().unwrap().is_empty(), "must buffer until Enter");
+        let snap = handle.snapshot().await.unwrap();
+        assert!(snapshot_text(&snap).contains("ab"));
+        handle.input(b"\x7fc\r".to_vec()).await.unwrap();
+        assert_eq!(written.lock().unwrap().as_slice(), &[b"ac\n".to_vec()]);
+        handle.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn middleware_hex_output_shows_dump_in_terminal() {
+        use crate::middleware::SessionMiddlewareConfig;
+        use dotterm_profile::model::StreamOutputMode;
+        let mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            output_mode: StreamOutputMode::Hex,
+            ..Default::default()
+        });
+        let handle = spawn_actor_with_middleware(
+            "s-mw-hex".into(),
+            1,
+            Box::new(MockIo::new(vec![b"hi\r\n".to_vec()])),
+            60,
+            8,
+            mw,
+        );
+        handle.flush().await.unwrap();
+        let snap = handle.snapshot().await.unwrap();
+        let text = snapshot_text(&snap);
+        assert!(text.contains("00000000"), "{text}");
+        assert!(text.contains("68 69 0d 0a"), "{text}");
+        handle.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn middleware_login_scripts_run_at_start_and_on_output() {
+        use crate::middleware::SessionMiddlewareConfig;
+        use dotterm_profile::model::LoginScriptConfig;
+        let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let io = MockIo::new(vec![b"welcome login:".to_vec()]).with_written_log(Arc::clone(&written));
+        let mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            scripts: vec![
+                LoginScriptConfig {
+                    expect: String::new(),
+                    send: "init".into(),
+                    is_regex: false,
+                    optional: false,
+                },
+                LoginScriptConfig {
+                    expect: "login:".into(),
+                    send: "user".into(),
+                    is_regex: false,
+                    optional: false,
+                },
+            ],
+            ..Default::default()
+        });
+        let handle = spawn_actor_with_middleware("s-mw-login".into(), 1, Box::new(io), 40, 6, mw);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let got = written.lock().unwrap().clone();
+            if got.len() >= 2 {
+                assert_eq!(got[0], b"init\n");
+                assert_eq!(got[1], b"user\n");
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "login scripts did not write: {got:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let snap = handle.snapshot().await.unwrap();
+        assert!(snapshot_text(&snap).contains("welcome login:"));
+        handle.close().await.unwrap();
     }
 }

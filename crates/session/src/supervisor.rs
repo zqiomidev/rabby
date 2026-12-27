@@ -13,8 +13,11 @@ use dotterm_protocol::{ClientSource, ConnectionType, SessionInfo, Target};
 use tokio::sync::broadcast;
 
 use crate::{
-    actor::{spawn_actor_with_hooks_and_log, ActorHandle},
+    actor::{
+        spawn_actor_with_hooks_and_log_and_middleware, ActorHandle,
+    },
     io::{TerminalIo, TransportStatus},
+    middleware::SessionMiddleware,
     reconnect::{ReconnectSetup, StateCallback},
     state::{SessionState, StateMachine, StateTransitionError},
 };
@@ -164,6 +167,35 @@ impl SessionSupervisor {
         reconnect: Option<ReconnectSetup>,
         session_log: Option<SessionLogOpener>,
     ) -> Result<SessionInfo, SessionError> {
+        self.create_with_logging_and_middleware(
+            profile_id,
+            connection_type,
+            profile_revision,
+            io_factory,
+            cols,
+            rows,
+            reconnect,
+            session_log,
+            SessionMiddleware::default(),
+        )
+    }
+
+    /// Create a session with an optional session log sink opener (docs/08)
+    /// and a Tabby-compatible session middleware (stream processing, input
+    /// backspace mapping and login scripts). An empty middleware is a no-op.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_logging_and_middleware(
+        &self,
+        profile_id: &str,
+        connection_type: ConnectionType,
+        profile_revision: u64,
+        io_factory: impl FnOnce() -> io::Result<Box<dyn TerminalIo>>,
+        cols: u16,
+        rows: u16,
+        reconnect: Option<ReconnectSetup>,
+        session_log: Option<SessionLogOpener>,
+        middleware: SessionMiddleware,
+    ) -> Result<SessionInfo, SessionError> {
         let id = format!("s-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let io = io_factory()?;
         let initial_state = match io.status() {
@@ -190,7 +222,7 @@ impl SessionSupervisor {
                 }
             });
         let recording = logger.is_some();
-        let actor = spawn_actor_with_hooks_and_log(
+        let actor = spawn_actor_with_hooks_and_log_and_middleware(
             id.clone(),
             profile_revision,
             io,
@@ -199,6 +231,7 @@ impl SessionSupervisor {
             reconnect,
             Some(state_callback),
             logger,
+            middleware,
         );
         let info = SessionInfo {
             id: id.clone(),
