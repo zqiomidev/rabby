@@ -1223,17 +1223,24 @@ function Set-E2EEditAt {
 
 function Select-E2EUiaDropdown {
   param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000)
-  Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
   $rowId = "settings-dropdown-$RowIndex"
-  $row = Wait-E2EUiaId -Id $rowId -TimeoutMs $TimeoutMs
-  if ($null -eq $row) {
-    # Connections page dropdown rows use the shared ui-dropdown-row-N id.
-    $rowId = "ui-dropdown-row-$RowIndex"
-    $row = Wait-E2EUiaId -Id $rowId -TimeoutMs $TimeoutMs
+  $row = $null
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
+    $row = Wait-E2EUiaId -Id $rowId -TimeoutMs 1200
+    if ($null -eq $row) {
+      # Connections page dropdown rows use the shared ui-dropdown-row-N id.
+      $rowId = "ui-dropdown-row-$RowIndex"
+      $row = Wait-E2EUiaId -Id $rowId -TimeoutMs 1200
+    }
+    if ($null -ne $row) { break }
+    Ensure-Foreground
+    Start-Sleep -Milliseconds 150
   }
   if ($null -eq $row) { Fail "dropdown option row $RowIndex not found after opening $TriggerId" }
   Click-E2EUiaId $rowId $TimeoutMs | Out-Null
-  Start-Sleep -Milliseconds 180
+  $null = Wait-E2EUiaAbsent -Id $rowId -TimeoutMs 2000
+  Start-Sleep -Milliseconds 120
 }
 
 function Wait-E2EUiaName {
@@ -1278,15 +1285,22 @@ function Select-E2EUiaDropdownByName {
 # for long scrollable option lists whose target rows are offscreen for UIA clicks.
 function Select-E2EUiaDropdownByDown {
   param([string]$TriggerId, [int]$DownCount, [int]$TimeoutMs = 5000)
-  Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
-  $row = Wait-E2EUiaId -Id "settings-dropdown-0" -TimeoutMs $TimeoutMs
+  $row = $null
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
+    $row = Wait-E2EUiaId -Id "settings-dropdown-0" -TimeoutMs 1500
+    if ($null -ne $row) { break }
+    Ensure-Foreground
+    Start-Sleep -Milliseconds 150
+  }
   if ($null -eq $row) { Fail "dropdown did not open for $TriggerId" }
   for ($i = 0; $i -lt $DownCount; $i++) {
     KeyExt $VK.Down
     Start-Sleep -Milliseconds 70
   }
   Key $VK.Enter
-  Start-Sleep -Milliseconds 220
+  $null = Wait-E2EUiaAbsent -Id "settings-dropdown-0" -TimeoutMs 2000
+  Start-Sleep -Milliseconds 120
 }
 
 # ---------------------------------------------------------------------------

@@ -80,6 +80,18 @@ function Invoke-GuiE2EMcp {
     Check ($null -eq (Find-E2EUiaId -Id $gone -TimeoutMs 150)) "legacy MCP control '$gone' is absent"
   }
   Check ($null -ne (Find-E2EUiaId -Id "settings-mcp-enabled" -TimeoutMs 1500)) "enabled toggle is present"
+  Check ($null -eq (Find-E2EUiaId -Id "settings-mcp-tab-basic" -TimeoutMs 300)) "MCP master switch off hides the tab strip"
+
+  Write-Host "[gui-e2e][mcp] enabling master switch links enabled + transports + auto_start + token"
+  Click-E2EUiaId "settings-mcp-enabled" 4000 | Out-Null
+  $savedEnabled = Wait-McpSaved 'enabled: true' 8000 "MCP enabled linked save"
+  Start-Sleep -Milliseconds 400
+  $c1 = (Get-McpGlobalDoc).content
+  Check ($c1 -match 'transports:\s*\[stdio, streamable-http\]') "enabled toggle saved transports with stdio + streamable-http"
+  Check ($c1 -match 'auto_start:\s*true') "enabled toggle saved http.auto_start: true"
+  Check ($c1 -match 'token_secret:\s*"?[^"\r\n]{20,}"?') "enabled toggle ensured a persisted token_secret"
+  Check ($c1 -match "# e2e-global-comment") "MCP saves preserved YAML comments"
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-mcp-tab-basic" -TimeoutMs 4000)) "enabling MCP reveals the tab strip"
 
   Write-Host "[gui-e2e][mcp] 3 tabs render distinct content"
   $hashes = @{}
@@ -107,16 +119,13 @@ function Invoke-GuiE2EMcp {
   Set-McpEditValue 1 "8799"
   Start-Sleep -Milliseconds 350
 
-  Write-Host "[gui-e2e][mcp] enabled toggle links enabled + transports + auto_start + token"
-  Click-E2EUiaId "settings-mcp-enabled" 4000 | Out-Null
-  $savedEnabled = Wait-McpSaved 'enabled: true' 8000 "MCP enabled linked save"
-  Start-Sleep -Milliseconds 400
+  Write-Host "[gui-e2e][mcp] edited bind persists and listener follows"
   $c1 = (Get-McpGlobalDoc).content
-  Check ($c1 -match 'transports:\s*\[stdio, streamable-http\]') "enabled toggle saved transports with stdio + streamable-http"
-  Check ($c1 -match 'auto_start:\s*true') "enabled toggle saved http.auto_start: true"
-  Check ($c1 -match 'token_secret:\s*"?[^"\r\n]{20,}"?') "enabled toggle ensured a persisted token_secret"
+  Check ($c1 -match 'transports:\s*\[stdio, streamable-http\]') "linked enabled state keeps transports with stdio + streamable-http"
+  Check ($c1 -match 'auto_start:\s*true') "linked enabled state keeps http.auto_start: true"
+  Check ($c1 -match 'token_secret:\s*"?[^"\r\n]{20,}"?') "linked enabled state keeps persisted token_secret"
   Check ($c1 -match "# e2e-global-comment") "MCP saves preserved YAML comments"
-  Check ($c1 -match 'bind:\s*"?127\.0\.0\.1:8799"?') "enabled toggle kept the saved bind"
+  Check ($c1 -match 'bind:\s*"?127\.0\.0\.1:8799"?') "bind edit kept the saved bind"
   $http1 = Wait-Until {
     $h = Get-McpHttpStatus
     if ($h.enabled -eq $true -and $h.auto_start -eq $true -and $h.bind -eq "127.0.0.1:8799" -and $h.state -eq "connected") { $h } else { $null }
