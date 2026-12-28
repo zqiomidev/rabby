@@ -1,13 +1,15 @@
 //! Brand source validation and whole-repository rename helper.
 //!
-//! `check` validates `brand.toml` against `Cargo.toml` workspace metadata.
-//! `rename <DisplayName>` rewrites the display name, slug and env prefix across
-//! text files, renames matching file paths, and updates `brand.toml` itself.
+//! `check` validates `crates/brand/src/lib.rs` against `Cargo.toml` workspace
+//! metadata. `rename <DisplayName>` rewrites the display name, slug and env
+//! prefix across text files and renames matching file paths.
 
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
+
+const BRAND_SOURCE: &str = "crates/brand/src/lib.rs";
 
 struct Brand {
     display_name: String,
@@ -21,38 +23,33 @@ struct Brand {
     keywords: String,
 }
 
+fn const_str(text: &str, name: &str) -> Option<String> {
+    let needle = format!("pub const {name}: &str = \"");
+    let start = text.find(&needle)? + needle.len();
+    let end = text[start..].find('"')?;
+    Some(text[start..start + end].to_string())
+}
+
+fn const_required(text: &str, name: &str) -> Result<String, String> {
+    const_str(text, name).ok_or_else(|| format!("{BRAND_SOURCE} missing constant: {name}"))
+}
+
 impl Brand {
     fn parse(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let map: Vec<(String, String)> = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('='))
-            .map(|(k, v)| {
-                let mut v = v.trim().to_string();
-                if v.starts_with('"') && v.ends_with('"') && v.len() >= 2 {
-                    v = v[1..v.len() - 1].to_string();
-                }
-                (k.trim().to_string(), v)
-            })
-            .collect();
-        let get = |k: &str| -> Result<String, String> {
-            map.iter()
-                .find(|(key, _)| key == k)
-                .map(|(_, v)| v.clone())
-                .ok_or_else(|| format!("brand.toml missing key: {k}"))
-        };
+        // DESCRIPTION is written across two lines; normalize whitespace/newlines
+        // between the `=` and the string literal is not needed because all
+        // other constants are single-line and DESCRIPTION is handled below.
         Ok(Self {
-            display_name: get("display_name")?,
-            slug: get("slug")?,
-            env_prefix: get("env_prefix")?,
-            data_dir: get("data_dir")?,
-            repository: get("repository")?,
-            homepage: get("homepage")?,
-            authors: get("authors")?,
-            description: get("description")?,
-            keywords: get("keywords")?,
+            display_name: const_required(&text, "DISPLAY_NAME")?,
+            slug: const_required(&text, "SLUG")?,
+            env_prefix: const_required(&text, "ENV_PREFIX")?,
+            data_dir: const_required(&text, "DATA_DIR_NAME")?,
+            repository: const_required(&text, "REPOSITORY")?,
+            homepage: const_required(&text, "HOMEPAGE")?,
+            authors: const_required(&text, "AUTHORS")?,
+            description: parse_description(&text)?,
+            keywords: const_required(&text, "KEYWORDS")?,
         })
     }
 
@@ -77,10 +74,28 @@ impl Brand {
             return Err("env_prefix must be uppercase ASCII letters/digits/underscore".into());
         }
         if self.data_dir != self.slug {
-            return Err("data_dir must match slug".into());
+            return Err("DATA_DIR_NAME must match SLUG".into());
         }
         Ok(())
     }
+}
+
+fn parse_description(text: &str) -> Result<String, String> {
+    let marker = "pub const DESCRIPTION: &str =";
+    let start = text
+        .find(marker)
+        .ok_or_else(|| format!("{BRAND_SOURCE} missing constant: DESCRIPTION"))?
+        + marker.len();
+    let quote = text[start..]
+        .find('"')
+        .ok_or_else(|| "DESCRIPTION missing string literal".to_string())?
+        + start;
+    let end = text[quote + 1..]
+        .find('"')
+        .ok_or_else(|| "DESCRIPTION missing closing quote".to_string())?
+        + quote
+        + 1;
+    Ok(text[quote + 1..end].to_string())
 }
 
 fn check_cargo(brand: &Brand) -> Result<(), String> {
@@ -104,7 +119,7 @@ fn check_cargo(brand: &Brand) -> Result<(), String> {
     for needle in expected {
         if !text.contains(&needle) {
             return Err(format!(
-                "Cargo.toml is out of sync with brand.toml; missing: {needle}"
+                "Cargo.toml is out of sync with {BRAND_SOURCE}; missing: {needle}"
             ));
         }
     }
@@ -174,20 +189,19 @@ fn rename(brand: &Brand, new_display: &str) -> Result<(), String> {
         .chars()
         .map(|c| if c == '-' { '_' } else { c.to_ascii_uppercase() })
         .collect();
-    let pairs = vec![
+    let mut pairs = vec![
         (brand.display_name.clone(), new_display.to_string()),
         (brand.env_prefix.clone(), new_env.clone()),
         (brand.slug.clone(), new_slug.clone()),
-        (brand.data_dir.clone(), new_slug.clone()),
     ];
+    if brand.data_dir != brand.slug {
+        pairs.push((brand.data_dir.clone(), new_slug.clone()));
+    }
     let mut files = Vec::new();
     collect_files(Path::new("."), &mut files)?;
     let mut changed = 0usize;
     let mut renamed_paths = Vec::new();
     for path in &files {
-        if path.ends_with("brand.toml") {
-            continue;
-        }
         let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
         if bytes.contains(&0) {
             continue;
@@ -209,9 +223,6 @@ fn rename(brand: &Brand, new_display: &str) -> Result<(), String> {
     for (from, to) in renamed_paths {
         fs::rename(&from, &to).map_err(|e| format!("rename {} -> {}: {e}", from.display(), to.display()))?;
     }
-    let mut brand_text = fs::read_to_string("brand.toml").map_err(|e| format!("read brand.toml: {e}"))?;
-    brand_text = replace_tokens(&brand_text, &pairs);
-    fs::write("brand.toml", brand_text).map_err(|e| format!("write brand.toml: {e}"))?;
     println!("renamed brand -> {new_display} (slug {new_slug}, env {new_env}); files changed: {changed}");
     Ok(())
 }
@@ -222,7 +233,7 @@ fn main() {
         eprintln!("usage: brand-tool <show|check|rename <NewDisplayName>>");
         std::process::exit(2);
     }
-    let brand = match Brand::parse(Path::new("brand.toml")) {
+    let brand = match Brand::parse(Path::new(BRAND_SOURCE)) {
         Ok(b) => b,
         Err(err) => {
             eprintln!("brand-tool: {err}");
@@ -240,7 +251,7 @@ fn main() {
         }
         [cmd] if cmd == "check" => brand.validate().and_then(|_| {
             check_cargo(&brand)?;
-            println!("brand.toml and Cargo.toml metadata are consistent");
+            println!("{BRAND_SOURCE} and Cargo.toml metadata are consistent");
             Ok(())
         }),
         [cmd, name] if cmd == "rename" => rename(&brand, name),

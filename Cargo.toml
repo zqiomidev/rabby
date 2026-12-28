@@ -1,7 +1,7 @@
 # ============================================================================
 # 品牌与 Cargo 元信息
 # ----------------------------------------------------------------------------
-# 品牌唯一源：仓库根 brand.toml（运行时由 crates/brand 生成常量；整体改名用
+# 品牌唯一源：crates/brand/src/lib.rs 静态常量（整体改名用
 # `cargo run -p brand-tool -- rename <NewName>`）。
 # Cargo 包元信息仍在此 [workspace.package] 由各 crate 继承；
 # `cargo run -p brand-tool -- check` 校验两者一致。
