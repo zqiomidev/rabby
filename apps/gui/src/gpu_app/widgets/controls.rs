@@ -816,6 +816,9 @@ pub(in crate::gpu_app) struct IconButtonOptions {
     pub tooltip: Option<String>,
     pub aria_label: Option<String>,
     pub active: bool,
+    /// Optional icon tint used while `active` is true (defaults to
+    /// `text.primary`).
+    pub active_color: Option<Rgba>,
     pub close_hover: bool,
     pub outlined: bool,
     pub disabled: bool,
@@ -833,6 +836,7 @@ impl Default for IconButtonOptions {
             tooltip: None,
             aria_label: None,
             active: false,
+            active_color: None,
             close_hover: false,
             outlined: false,
             disabled: false,
@@ -866,6 +870,7 @@ pub(in crate::gpu_app) fn icon_button(
         tooltip,
         aria_label,
         active,
+        active_color,
         close_hover,
         outlined,
         disabled,
@@ -880,7 +885,7 @@ pub(in crate::gpu_app) fn icon_button(
     let icon_color = if disabled {
         p.text_muted
     } else if active {
-        p.text_primary
+        active_color.unwrap_or(p.text_primary)
     } else {
         p.text_secondary
     };
@@ -1053,6 +1058,24 @@ pub(in crate::gpu_app) fn row_icon_button(
     cx: &mut Context<GuiApp>,
     on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
+    row_icon_button_active(p, id, icon_name, label, danger, false, None, cx, on_click)
+}
+
+/// Like [`row_icon_button`] with an explicit active/toggled visual state
+/// (e.g. the default-group star). Active rows use `bg.active` and the optional
+/// `active_color` icon tint.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::gpu_app) fn row_icon_button_active(
+    p: &Palette,
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    label: impl Into<String>,
+    danger: bool,
+    active: bool,
+    active_color: Option<Rgba>,
+    cx: &mut Context<GuiApp>,
+    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
+) -> AnyElement {
     let label = label.into();
     let size = p.metric(MetricsKey::ListActionSize);
     icon_button(
@@ -1064,6 +1087,8 @@ pub(in crate::gpu_app) fn row_icon_button(
             height: size,
             tooltip: Some(label.clone()),
             aria_label: Some(label),
+            active,
+            active_color,
             close_hover: danger,
             ..Default::default()
         },

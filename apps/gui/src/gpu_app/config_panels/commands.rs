@@ -121,74 +121,34 @@ impl GuiApp {
                 let mut group_card = list_card(p);
                 for (idx, (gid, gname, is_default, _, _)) in file_groups.iter().enumerate() {
                     let selected_row = *gid == selected;
+                    let (total, sleeping) = file
+                        .groups
+                        .iter()
+                        .find(|g| g.id == *gid)
+                        .map(|g| {
+                            (
+                                g.commands.len(),
+                                g.commands.iter().filter(|c| !c.enabled).count(),
+                            )
+                        })
+                        .unwrap_or_default();
+                    let counts = t_args(
+                        "settings.quick_commands.commands_summary",
+                        &[
+                            ("total", total.to_string()),
+                            ("sleeping", sleeping.to_string()),
+                        ],
+                    );
+                    let description = if *is_default {
+                        format!("{} · {counts}", t("settings.quick_commands.default_badge"))
+                    } else {
+                        counts
+                    };
                     let gid_click = gid.clone();
                     let gid_default = gid.clone();
                     let gid_rename = gid.clone();
                     let gid_delete = gid.clone();
-                    let mut row = div()
-                        .id(SharedString::from(format!("cmd-group-row-{gid}")))
-                        .accessibility_id(format!("cmd-group-row-{gid}"))
-                        .test_support()
-                        .role(Role::Button)
-                        .aria_label(gname.clone())
-                        .aria_selected(selected_row)
-                        .flex()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .w_full()
-                        .min_h(p.metric_rem(MetricsKey::ListRowHeight))
-                        .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                        .cursor_pointer()
-                        .bg(if selected_row { p.bg_active } else { p.bg_card })
-                        .hover(|style| style.bg(p.bg_hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.settings_ui.config_panels.cmd_group = gid_click.clone();
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(rp(0.0))
-                                .flex()
-                                .items_center()
-                                .gap(p.metric_rem(MetricsKey::SpaceSm))
-                                .child(
-                                    div()
-                                        .text_size(p.text_metric(MetricsKey::TextBody))
-                                        .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.text_primary)
-                                        .whitespace_nowrap()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(SharedString::from(gname.clone())),
-                                )
-                                .children((*is_default).then(|| {
-                                    badge(
-                                        t("settings.quick_commands.default_badge"),
-                                        p.warning_tint,
-                                        p.warning,
-                                        p,
-                                    )
-                                })),
-                        );
-                    if !*is_default {
-                        row = row.child(button(
-                            p,
-                            format!("cmd-group-default-{idx}"),
-                            t("settings.quick_commands.set_default"),
-                            ButtonOptions {
-                                variant: ButtonVariant::Secondary,
-                                icon: Some("star"),
-                                ..Default::default()
-                            },
-                            cx,
-                            move |this, _window, cx| {
-                                this.set_default_command_group(&gid_default, cx);
-                            },
-                        ));
-                    }
-                    row = row.child(row_icon_button(
+                    let rename = row_icon_button(
                         p,
                         SharedString::from(format!("cmd-group-rename-{idx}")),
                         "edit",
@@ -216,9 +176,10 @@ impl GuiApp {
                                 cx,
                             );
                         },
-                    ));
+                    );
+                    let mut actions = vec![rename];
                     if !*is_default {
-                        row = row.child(row_icon_button(
+                        actions.push(row_icon_button(
                             p,
                             SharedString::from(format!("cmd-group-delete-{idx}")),
                             "trash",
@@ -230,11 +191,36 @@ impl GuiApp {
                             },
                         ));
                     }
-                    if idx > 0 {
-                        row = row
-                            .border_t(p.metric_rem(MetricsKey::BorderWidth))
-                            .border_color(p.border_subtle);
-                    }
+                    let row = panel_group_row(
+                        p,
+                        PanelGroupRow {
+                            row_id: format!("cmd-group-row-{gid}"),
+                            aria_label: gname.clone(),
+                            selected: selected_row,
+                            dot: if selected_row {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            },
+                            name: gname.clone(),
+                            description,
+                            first: idx == 0,
+                            is_default: *is_default,
+                            star_id: format!("cmd-group-default-{idx}"),
+                            default_label: t("settings.common.default_group"),
+                            set_default_label: t("settings.common.set_default_group"),
+                            active_color: p.warning,
+                            on_select: Box::new(move |this, cx| {
+                                this.settings_ui.config_panels.cmd_group = gid_click.clone();
+                                cx.notify();
+                            }),
+                            on_set_default: Box::new(move |this, cx| {
+                                this.set_default_command_group(&gid_default, cx);
+                            }),
+                            actions,
+                        },
+                        cx,
+                    );
                     group_card = group_card.child(row);
                 }
                 body.push(
@@ -283,76 +269,96 @@ impl GuiApp {
                         let cid = cmd.id.clone();
                         let name = cmd.name.clone().unwrap_or_else(|| cmd.id.clone());
                         let template = cmd.command.clone();
+                        let sleeping = !cmd.enabled;
+                        let preview = cmd.command.replace(['\r', '\n'], " ");
+                        let description = match cmd
+                            .description
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|d| !d.is_empty())
+                        {
+                            Some(desc) => format!("{preview} · {desc}"),
+                            None => preview,
+                        };
                         let sel = group.id.clone();
                         let sel_del = group.id.clone();
+                        let sel_toggle = group.id.clone();
                         let cid_edit = cid.clone();
                         let cid_del = cid.clone();
-                        let row = panel_row_container(p, idx == 0)
-                            .id(SharedString::from(format!("cmd-row-{}", cmd.id)))
-                            .hover(|style| style.bg(p.bg_hover))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(p.metric_rem(MetricsKey::SpaceSm))
-                                    .flex_1()
-                                    .min_w(rp(0.0))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .max_w(p.metric_rem(MetricsKey::SelectWidth))
-                                            .text_size(p.text_metric(MetricsKey::TextBody))
-                                            .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(p.text_primary)
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .child(SharedString::from(name)),
+                        let cid_toggle = cid.clone();
+                        let copy_template = template.clone();
+                        let copy = row_icon_button(
+                            p,
+                            SharedString::from(format!("cmd-copy-{idx}")),
+                            "copy",
+                            t("settings.quick_commands.copy_command"),
+                            false,
+                            cx,
+                            move |this, _window, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copy_template.clone(),
+                                ));
+                                this.notice_success(
+                                    t("settings.quick_commands.copy_command_done"),
+                                    cx,
+                                );
+                            },
+                        );
+                        let edit = row_icon_button(
+                            p,
+                            SharedString::from(format!("cmd-edit-{idx}")),
+                            "edit",
+                            t("common.edit"),
+                            false,
+                            cx,
+                            move |this, window, cx| {
+                                this.open_command_dialog(&sel, Some(&cid_edit), window, cx);
+                            },
+                        );
+                        let delete = row_icon_button(
+                            p,
+                            SharedString::from(format!("cmd-del-{idx}")),
+                            "trash",
+                            t("common.delete"),
+                            true,
+                            cx,
+                            move |this, _window, cx| {
+                                this.request_delete_quick_command(&sel_del, &cid_del, cx);
+                            },
+                        );
+                        let row = panel_item_row(
+                            p,
+                            PanelItemRow {
+                                row_id: format!("cmd-row-{}", cmd.id),
+                                first: idx == 0,
+                                leading: Vec::new(),
+                                name,
+                                name_muted: sleeping,
+                                badge: sleeping.then(|| {
+                                    badge(
+                                        t("settings.quick_commands.sleeping"),
+                                        p.bg_active,
+                                        p.text_muted,
+                                        p,
                                     )
-                                    .child(
-                                        div()
-                                            .w(p.metric_rem(MetricsKey::BorderWidth))
-                                            .h(p.metric_rem(MetricsKey::SpaceMd))
-                                            .flex_shrink_0()
-                                            .bg(p.border_subtle),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(rp(0.0))
-                                            .font_family(mono_font())
-                                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                                            .text_color(p.text_muted)
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .child(SharedString::from(template)),
-                                    ),
-                            )
-                            .child(row_icon_button(
-                                p,
-                                SharedString::from(format!("cmd-edit-{idx}")),
-                                "edit",
-                                t("common.edit"),
-                                false,
-                                cx,
-                                move |this, window, cx| {
-                                    this.open_command_dialog(&sel, Some(&cid_edit), window, cx);
-                                },
-                            ))
-                            .child(row_icon_button(
-                                p,
-                                SharedString::from(format!("cmd-del-{idx}")),
-                                "trash",
-                                t("common.delete"),
-                                true,
-                                cx,
-                                move |this, _window, cx| {
-                                    this.request_delete_quick_command(&sel_del, &cid_del, cx);
-                                },
-                            ));
+                                }),
+                                description,
+                                description_mono: true,
+                                toggle: Some(PanelItemToggle {
+                                    id: SharedString::from(format!("cmd-toggle-{idx}")),
+                                    checked: cmd.enabled,
+                                    on_toggle: Box::new(move |this, cx| {
+                                        this.toggle_quick_command_sleeping(
+                                            &sel_toggle,
+                                            &cid_toggle,
+                                            cx,
+                                        );
+                                    }),
+                                }),
+                                actions: vec![copy, edit, delete],
+                            },
+                            cx,
+                        );
                         cmd_card = cmd_card.child(row);
                     }
                 }

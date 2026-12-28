@@ -73,6 +73,10 @@ impl GuiApp {
                         (id.clone(), name)
                     })
                     .collect();
+                let named_default = self
+                    .settings
+                    .named_default_highlight_group()
+                    .map(str::to_string);
                 let default_selected = group.is_empty();
                 let add_group = secondary_button(
                     p,
@@ -93,137 +97,138 @@ impl GuiApp {
                     t("settings.highlights.groups"),
                     Some(add_group),
                 ));
-                let dot = p.metric_rem(MetricsKey::SpaceSm);
-                let dot_color = |selected: bool| {
-                    if selected {
-                        p.accent
-                    } else {
-                        p.text_secondary
-                    }
-                };
-                let default_row = div()
-                    .id("hl-group-default")
-                    .accessibility_id("hl-group-default")
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(t("settings.highlights.default_group"))
-                    .aria_selected(default_selected)
-                    .flex()
-                    .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceSm))
-                    .w_full()
-                    .min_h(p.metric_rem(MetricsKey::ListRowHeight))
-                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                    .cursor_pointer()
-                    .bg(if default_selected { p.bg_active } else { p.bg_card })
-                    .hover(|style| style.bg(p.bg_hover))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.settings_ui.config_panels.hl_group.clear();
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .w(dot)
-                            .h(dot)
-                            .rounded_full()
-                            .flex_shrink_0()
-                            .bg(dot_color(default_selected)),
-                    )
-                    .child(
-                        div()
-                            .text_size(p.text_metric(MetricsKey::TextBody))
-                            .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t("settings.highlights.default_group"))),
-                    );
+                let default_desc = t_args(
+                    "settings.highlights.rules_count",
+                    &[("count", self.settings.highlights.len().to_string())],
+                );
+                let default_row = panel_group_row(
+                    p,
+                    PanelGroupRow {
+                        row_id: "hl-group-default".to_string(),
+                        aria_label: t("settings.highlights.default_group"),
+                        selected: default_selected,
+                        dot: if default_selected {
+                            p.accent
+                        } else {
+                            p.text_secondary
+                        },
+                        name: t("settings.highlights.default_group"),
+                        description: default_desc,
+                        first: true,
+                        is_default: named_default.is_none(),
+                        star_id: "hl-group-star-default".to_string(),
+                        default_label: t("settings.common.default_group"),
+                        set_default_label: t("settings.common.set_default_group"),
+                        active_color: p.warning,
+                        on_select: Box::new(|this, cx| {
+                            this.settings_ui.config_panels.hl_group.clear();
+                            cx.notify();
+                        }),
+                        on_set_default: Box::new(|this, cx| {
+                            this.set_default_highlight_group("", cx);
+                        }),
+                        actions: Vec::new(),
+                    },
+                    cx,
+                );
                 let mut group_card = list_card(p).child(default_row);
                 for (idx, (gid, name)) in group_entries.iter().enumerate() {
                     let selected = group == *gid;
+                    let is_default = named_default.as_deref() == Some(gid.as_str());
+                    let (rules_count, groups_count, sessions_count) = self
+                        .settings
+                        .highlight_groups
+                        .get(gid)
+                        .map(|cfg| (cfg.rules.len(), cfg.groups.len(), cfg.sessions.len()))
+                        .unwrap_or_default();
+                    let rules_summary = t_args(
+                        "settings.highlights.rules_count",
+                        &[("count", rules_count.to_string())],
+                    );
+                    let bindings_summary = if groups_count > 0 || sessions_count > 0 {
+                        t_args(
+                            "settings.highlights.bindings_summary",
+                            &[
+                                ("groups", groups_count.to_string()),
+                                ("sessions", sessions_count.to_string()),
+                            ],
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let description = if bindings_summary.is_empty() {
+                        rules_summary
+                    } else {
+                        format!("{rules_summary} · {bindings_summary}")
+                    };
                     let gid_click = gid.clone();
+                    let gid_default = gid.clone();
                     let gid_edit = gid.clone();
                     let gid_delete = gid.clone();
-                    let row = div()
-                        .id(SharedString::from(format!("hl-group-{gid}")))
-                        .accessibility_id(format!("hl-group-{gid}"))
-                        .test_support()
-                        .role(Role::Button)
-                        .aria_label(name.clone())
-                        .aria_selected(selected)
-                        .flex()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .w_full()
-                        .min_h(p.metric_rem(MetricsKey::ListRowHeight))
-                        .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                        .border_t(p.metric_rem(MetricsKey::BorderWidth))
-                        .border_color(p.border_subtle)
-                        .cursor_pointer()
-                        .bg(if selected { p.bg_active } else { p.bg_card })
-                        .hover(|style| style.bg(p.bg_hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.settings_ui.config_panels.hl_group = gid_click.clone();
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .w(dot)
-                                .h(dot)
-                                .rounded_full()
-                                .flex_shrink_0()
-                                .bg(dot_color(selected)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(rp(0.0))
-                                .text_size(p.text_metric(MetricsKey::TextBody))
-                                .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text_primary)
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(SharedString::from(name.clone())),
-                        )
-                        .child(row_icon_button(
-                            p,
-                            SharedString::from(format!("hl-group-edit-{idx}")),
-                            "edit",
-                            t("common.edit"),
-                            false,
-                            cx,
-                            move |this, _window, cx| {
-                                let existing = this
-                                    .settings
-                                    .highlight_groups
-                                    .get(&gid_edit)
-                                    .cloned();
-                                if let Some(cfg) = existing {
-                                    let dialog = GroupDialog {
-                                        edit_id: Some(gid_edit.clone()),
-                                        name: cfg.name.clone(),
-                                        error: None,
-                                    };
-                                    this.set_group_dialog(
-                                        GroupDialogKind::Highlight,
-                                        Some(dialog),
-                                        cx,
-                                    );
-                                }
-                            },
-                        ))
-                        .child(row_icon_button(
-                            p,
-                            SharedString::from(format!("hl-group-delete-{idx}")),
-                            "trash",
-                            t("common.delete"),
-                            true,
-                            cx,
-                            move |this, _window, cx| {
-                                this.request_delete_highlight_group(&gid_delete, cx);
-                            },
-                        ));
+                    let edit = row_icon_button(
+                        p,
+                        SharedString::from(format!("hl-group-edit-{idx}")),
+                        "edit",
+                        t("common.edit"),
+                        false,
+                        cx,
+                        move |this, _window, cx| {
+                            let existing = this
+                                .settings
+                                .highlight_groups
+                                .get(&gid_edit)
+                                .cloned();
+                            if let Some(cfg) = existing {
+                                let dialog = GroupDialog {
+                                    edit_id: Some(gid_edit.clone()),
+                                    name: cfg.name.clone(),
+                                    error: None,
+                                };
+                                this.set_group_dialog(
+                                    GroupDialogKind::Highlight,
+                                    Some(dialog),
+                                    cx,
+                                );
+                            }
+                        },
+                    );
+                    let delete = row_icon_button(
+                        p,
+                        SharedString::from(format!("hl-group-delete-{idx}")),
+                        "trash",
+                        t("common.delete"),
+                        true,
+                        cx,
+                        move |this, _window, cx| {
+                            this.request_delete_highlight_group(&gid_delete, cx);
+                        },
+                    );
+                    let row = panel_group_row(
+                        p,
+                        PanelGroupRow {
+                            row_id: format!("hl-group-{gid}"),
+                            aria_label: name.clone(),
+                            selected,
+                            dot: if selected { p.accent } else { p.text_secondary },
+                            name: name.clone(),
+                            description,
+                            first: false,
+                            is_default,
+                            star_id: format!("hl-group-star-{gid}"),
+                            default_label: t("settings.common.default_group"),
+                            set_default_label: t("settings.common.set_default_group"),
+                            active_color: p.warning,
+                            on_select: Box::new(move |this, cx| {
+                                this.settings_ui.config_panels.hl_group = gid_click.clone();
+                                cx.notify();
+                            }),
+                            on_set_default: Box::new(move |this, cx| {
+                                this.set_default_highlight_group(&gid_default, cx);
+                            }),
+                            actions: vec![edit, delete],
+                        },
+                        cx,
+                    );
                     group_card = group_card.child(row);
                 }
                 body.push(
@@ -289,90 +294,85 @@ impl GuiApp {
                             .as_ref()
                             .map(|c| c.as_raw().to_string())
                             .unwrap_or_default();
+                        let pattern_preview = rule.pattern.replace(['\r', '\n'], " ");
+                        let mode_label = match rule.match_mode {
+                            HighlightMatchMode::Regex => t("settings.highlights.match_regex"),
+                            HighlightMatchMode::Literal => t("settings.highlights.match_literal"),
+                        };
+                        let scope_label = match rule.scope.as_str() {
+                            "terminal_output" => t("settings.highlights.scope.terminal_output"),
+                            "app_log" => t("settings.highlights.scope.app_log"),
+                            "both" => t("settings.highlights.scope.both"),
+                            other => other.to_string(),
+                        };
+                        let description = format!(
+                            "{pattern_preview} · {mode_label} · {scope_label}"
+                        );
                         let cur_group_toggle = group.clone();
                         let cur_group_edit = group.clone();
                         let cur_group_delete = group.clone();
                         let rid_toggle = rule_id.clone();
                         let rid_edit = rule_id.clone();
                         let rid_delete = rule_id.clone();
-                        let mut row = div()
-                            .id(SharedString::from(format!("hl-rule-row-{idx}")))
-                            .flex()
-                            .items_center()
-                            .gap(p.metric_rem(MetricsKey::SpaceSm))
-                            .w_full()
-                            .min_h(p.metric_rem(MetricsKey::ListRowHeight))
-                            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                            .hover(|style| style.bg(p.bg_hover));
-                        if idx > 0 {
-                            row = row
-                                .border_t(p.metric_rem(MetricsKey::BorderWidth))
-                                .border_color(p.border_subtle);
-                        }
-                        let row = row
-                            .child(toggle_switch(
-                                SharedString::from(format!("hl-rule-toggle-{idx}")),
-                                p,
-                                rule_enabled,
-                                cx,
-                                move |this, cx| {
-                                    this.update_highlight_rule(
-                                        &cur_group_toggle,
-                                        &rid_toggle,
-                                        |rule| {
-                                            rule.enabled = !rule.enabled;
-                                        },
-                                        cx,
-                                    );
-                                },
-                            ))
-                            .child(swatch_box(p, &fg))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(rp(0.0))
-                                    .text_size(p.text_metric(MetricsKey::TextBody))
-                                    .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                                    .text_color(if rule_enabled {
-                                        p.text_primary
-                                    } else {
-                                        p.text_muted
-                                    })
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(SharedString::from(name)),
-                            )
-                            .child(row_icon_button(
-                                p,
-                                SharedString::from(format!("hl-rule-edit-{idx}")),
-                                "edit",
-                                t("common.edit"),
-                                false,
-                                cx,
-                                move |this, _window, cx| {
-                                    this.open_highlight_rule_dialog(
-                                        &cur_group_edit,
-                                        Some(&rid_edit),
-                                        cx,
-                                    );
-                                },
-                            ))
-                            .child(row_icon_button(
-                                p,
-                                SharedString::from(format!("hl-rule-del-{idx}")),
-                                "trash",
-                                t("common.delete"),
-                                true,
-                                cx,
-                                move |this, _window, cx| {
-                                    this.request_delete_highlight_rule(
-                                        &cur_group_delete,
-                                        &rid_delete,
-                                        cx,
-                                    );
-                                },
-                            ));
+                        let edit = row_icon_button(
+                            p,
+                            SharedString::from(format!("hl-rule-edit-{idx}")),
+                            "edit",
+                            t("common.edit"),
+                            false,
+                            cx,
+                            move |this, _window, cx| {
+                                this.open_highlight_rule_dialog(
+                                    &cur_group_edit,
+                                    Some(&rid_edit),
+                                    cx,
+                                );
+                            },
+                        );
+                        let delete = row_icon_button(
+                            p,
+                            SharedString::from(format!("hl-rule-del-{idx}")),
+                            "trash",
+                            t("common.delete"),
+                            true,
+                            cx,
+                            move |this, _window, cx| {
+                                this.request_delete_highlight_rule(
+                                    &cur_group_delete,
+                                    &rid_delete,
+                                    cx,
+                                );
+                            },
+                        );
+                        let row = panel_item_row(
+                            p,
+                            PanelItemRow {
+                                row_id: format!("hl-rule-row-{idx}"),
+                                first: idx == 0,
+                                leading: vec![swatch_box(p, &fg)],
+                                name,
+                                name_muted: !rule_enabled,
+                                badge: None,
+                                description,
+                                description_mono: false,
+                                toggle: Some(PanelItemToggle {
+                                    id: SharedString::from(format!("hl-rule-toggle-{idx}")),
+                                    checked: rule_enabled,
+                                    on_toggle: Box::new(move |this, cx| {
+                                        this.update_highlight_rule(
+                                            &cur_group_toggle,
+                                            &rid_toggle,
+                                            |rule| {
+                                                rule.enabled = !rule.enabled;
+                                            },
+                                            cx,
+                                        );
+                                    }),
+                                }),
+                                actions: vec![edit, delete],
+                            },
+                            cx,
+                        );
                         rule_card = rule_card.child(row);
                     }
                 }

@@ -56,6 +56,7 @@ mod dropdown;
 mod highlights;
 mod logging;
 mod model;
+mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -67,3 +68,4 @@ pub(super) use dropdown::*;
 pub(super) use highlights::*;
 pub(super) use logging::*;
 pub(super) use model::*;
+pub(super) use rows::*;
