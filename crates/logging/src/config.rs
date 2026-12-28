@@ -619,15 +619,17 @@ pub fn home_dir() -> Option<PathBuf> {
 /// Default log directory: `<data-root>/logs` (docs/08 §3, docs/09 §4).
 ///
 /// The shared [`dotterm_paths`] resolver chooses the data root: explicit
-/// `DOTTERM_DATA_DIR`, portable `<install-root>/data` for writable installs,
-/// or the per-user data directory (Windows `%LOCALAPPDATA%\dotterm`, macOS
-/// `~/Library/Application Support/dotterm`, Linux `$XDG_DATA_HOME/dotterm`).
+/// `DOTTERM_DATA_DIR`, opt-in portable `<install-root>/data` (`.portable`
+/// marker or `DOTTERM_PORTABLE=1`), or the per-user data directory (Windows
+/// `%APPDATA%\dotterm`, macOS `~/Library/Application Support/dotterm`, Linux
+/// `$XDG_DATA_HOME/dotterm`).
 pub fn default_log_root() -> PathBuf {
     dotterm_paths::logs_dir()
 }
 
 /// Base data directory used to anchor relative log directories
-/// (`<data-root>`; e.g. `<install-root>/data` or `%LOCALAPPDATA%\dotterm`).
+/// (`<data-root>`; e.g. `<install-root>/data` for portable installs or
+/// `%APPDATA%\dotterm` for installed builds).
 pub fn default_base_dir() -> PathBuf {
     dotterm_paths::data_root()
 }

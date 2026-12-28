@@ -531,7 +531,7 @@ GUI **不持有**：
 
 ## 7. Workspace 归谁管
 
-- **统一数据布局（docs/09 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 便携 `<安装根>/data`（安装根可写或 `.portable`）> 每用户数据目录（开发/测试二进制始终用用户目录；只读安装自动回退）。不读取/不迁移旧版 `~/.config/dotterm` 数据。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
+- **统一数据布局（docs/09 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 显式便携 `<安装根>/data`（`.portable` 标记或 `DOTTERM_PORTABLE=1` 且安装根可写；只读自动回退）> 每用户数据目录（Windows `%APPDATA%\dotterm`；安装版与开发/测试二进制默认均使用用户目录）。不读取/不迁移旧版 `~/.config/dotterm` 数据。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
 
 - Core 只关心 Session，不关心 GUI 标签排列。
 

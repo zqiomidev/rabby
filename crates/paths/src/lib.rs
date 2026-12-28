@@ -15,16 +15,18 @@
 //! Resolution order for `<data-root>`:
 //!
 //! 1. `DOTTERM_DATA_DIR` (explicit override; `~` is expanded).
-//! 2. Portable layout `<install-root>/data` when the binary is an installed
-//!    build (not a Cargo/`target` debug/release binary) and the install root is
-//!    writable (or `DOTTERM_PORTABLE=1` / a `.portable` marker next to the exe
-//!    requests it). Read-only install locations (e.g. Program Files) fall back
-//!    to the per-user data directory. `DOTTERM_PORTABLE=0` forces the user
-//!    directory even when the install root is writable.
+//! 2. Portable layout `<install-root>/data` only when explicitly requested:
+//!    a `.portable` marker file exists in the install root or
+//!    `DOTTERM_PORTABLE=1` is set, and the install root is writable (read-only
+//!    locations and read-only media fall back to the per-user directory).
+//!    `DOTTERM_PORTABLE=0` forces the per-user directory even when a marker is
+//!    present. Installed builds without a portable request never write into
+//!    the install directory.
 //! 3. Per-user data directory:
-//!    - Windows: `%LOCALAPPDATA%\dotterm` (or `<home>\AppData\Local\dotterm`
-//!      when LOCALAPPDATA is not under the active USERPROFILE/HOME, which also
-//!      keeps isolated test HOME directories isolated);
+//!    - Windows: `%APPDATA%\dotterm` (Roaming AppData; or
+//!      `<home>\AppData\Roaming\dotterm` when APPDATA is not under the active
+//!      USERPROFILE/HOME, which also keeps isolated test HOME directories
+//!      isolated);
 //!    - macOS: `~/Library/Application Support/dotterm`;
 //!    - Linux/BSD: `$XDG_DATA_HOME/dotterm` or `~/.local/share/dotterm`.
 //!
@@ -71,9 +73,11 @@ pub fn is_valid_plugin_data_id(plugin_id: &str) -> bool {
 pub enum DataRootKind {
     /// `DOTTERM_DATA_DIR` was set.
     Explicit,
-    /// `<install-root>/data` (writable install root or explicit portable flag).
+    /// `<install-root>/data` (explicit `.portable` marker or `DOTTERM_PORTABLE=1`
+    /// with a writable install root).
     Portable,
-    /// Per-user data directory (dev binaries, read-only installs, or `DOTTERM_PORTABLE=0`).
+    /// Per-user data directory (default for installed/dev binaries, read-only
+    /// installs, or `DOTTERM_PORTABLE=0`).
     User,
 }
 
@@ -123,6 +127,9 @@ pub struct EnvSnapshot {
     pub portable: Option<OsString>,
     pub home: Option<OsString>,
     pub userprofile: Option<OsString>,
+    pub appdata: Option<OsString>,
+    /// Kept for callers that still snapshot it; Windows data resolution uses
+    /// Roaming `APPDATA`, never `LOCALAPPDATA`.
     pub localappdata: Option<OsString>,
     pub xdg_data_home: Option<OsString>,
 }
@@ -138,6 +145,7 @@ impl EnvSnapshot {
             portable: non_empty(env::var_os(PORTABLE_ENV)),
             home: non_empty(env::var_os("HOME")),
             userprofile: non_empty(env::var_os("USERPROFILE")),
+            appdata: non_empty(env::var_os("APPDATA")),
             localappdata: non_empty(env::var_os("LOCALAPPDATA")),
             xdg_data_home: non_empty(env::var_os("XDG_DATA_HOME")),
         }
@@ -249,15 +257,15 @@ pub fn user_data_root_from(env: &EnvSnapshot) -> PathBuf {
     #[cfg(windows)]
     {
         let home = platform_home(env);
-        let local = env.localappdata.clone().map(PathBuf::from);
-        let base = match (&local, &home) {
-            // Standard Windows: LOCALAPPDATA lives under the active profile.
-            (Some(local), Some(home)) if path_within(local, home) => local.clone(),
+        let roaming = env.appdata.clone().map(PathBuf::from);
+        let base = match (&roaming, &home) {
+            // Standard Windows: Roaming APPDATA lives under the active profile.
+            (Some(appdata), Some(home)) if path_within(appdata, home) => appdata.clone(),
             // Isolated test/portable HOME override: keep data inside it instead
-            // of leaking into the real user's LOCALAPPDATA.
-            (Some(_), Some(home)) => home.join("AppData").join("Local"),
-            (Some(local), None) => local.clone(),
-            (None, Some(home)) => home.join("AppData").join("Local"),
+            // of leaking into the real user's Roaming AppData.
+            (Some(_), Some(home)) => home.join("AppData").join("Roaming"),
+            (Some(appdata), None) => appdata.clone(),
+            (None, Some(home)) => home.join("AppData").join("Roaming"),
             (None, None) => env::temp_dir(),
         };
         base.join("dotterm")
@@ -317,7 +325,6 @@ fn probe_writable(dir: &Path) -> bool {
 /// This is the pure core of [`data_layout`], exposed for tests and embedders.
 pub fn resolve_with_env(exe: Option<&Path>, env: &EnvSnapshot) -> DataLayout {
     let install_root = exe.and_then(install_root_from);
-    let dev = exe.map(is_dev_binary).unwrap_or(true);
     let home = platform_home(env);
 
     if let Some(raw) = env.data_dir.as_ref().filter(|v| !v.is_empty()) {
@@ -332,12 +339,12 @@ pub fn resolve_with_env(exe: Option<&Path>, env: &EnvSnapshot) -> DataLayout {
     if portable_flag != Some(false) {
         if let Some(root) = install_root.as_deref() {
             let marker = root.join(PORTABLE_MARKER).is_file();
+            // Portable mode is strictly opt-in: `.portable` next to the exe or
+            // `DOTTERM_PORTABLE=1`. An installed build without either stays on
+            // the per-user (Roaming AppData) data directory even when the
+            // install root is writable. `DOTTERM_PORTABLE=0` disables both.
             let explicit = portable_flag == Some(true) || marker;
-            // Auto-portable for writable install roots; an explicit request
-            // (`DOTTERM_PORTABLE=1` or `.portable` next to the exe) also
-            // selects portable mode for a writable dev/target directory.
-            // Read-only locations always fall back to the per-user directory.
-            if (explicit || !dev) && probe_writable(root) {
+            if explicit && probe_writable(root) {
                 return DataLayout {
                     root: root.join("data"),
                     kind: DataRootKind::Portable,
@@ -446,6 +453,7 @@ mod tests {
                 "portable" => out.portable = Some(OsString::from(value)),
                 "home" => out.home = Some(OsString::from(value)),
                 "userprofile" => out.userprofile = Some(OsString::from(value)),
+                "appdata" => out.appdata = Some(OsString::from(value)),
                 "localappdata" => out.localappdata = Some(OsString::from(value)),
                 "xdg_data_home" => out.xdg_data_home = Some(OsString::from(value)),
                 _ => panic!("unknown test env key {key}"),
@@ -518,15 +526,43 @@ mod tests {
     }
 
     #[test]
-    fn portable_layout_is_default_for_writable_install_root() {
-        let root = temp_root("portable");
+    fn installed_build_without_marker_uses_roaming_user_data() {
+        let root = temp_root("installed-roaming");
         let install = root.join("Dotterm");
         fs::create_dir_all(install.join("bin")).unwrap();
-        let env = snap(&[("home", root.join("home").to_str().unwrap())]);
+        let home = root.join("home");
+        let env = snap(&[
+            ("home", home.to_str().unwrap()),
+            ("userprofile", home.to_str().unwrap()),
+        ]);
+        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        assert_eq!(layout.kind, DataRootKind::User);
+        assert_eq!(layout.root, user_data_root_from(&env));
+        assert_eq!(layout.root, home.join("AppData").join("Roaming").join("dotterm"));
+        // Even though the install root is writable, nothing is auto-portable.
+        assert_ne!(layout.root, install.join("data"));
+        // CLI inside bin/ resolves the same install root and user data root.
+        let cli_layout = resolve_with_env(Some(&install.join("bin").join("dotterm.exe")), &env);
+        assert_eq!(cli_layout.kind, DataRootKind::User);
+        assert_eq!(cli_layout.root, layout.root);
+        assert_eq!(cli_layout.install_root, Some(install));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_marker_on_installed_build_selects_install_root_data() {
+        let root = temp_root("portable-marker-installed");
+        let install = root.join("Dotterm");
+        fs::create_dir_all(install.join("bin")).unwrap();
+        fs::write(install.join(PORTABLE_MARKER), "portable\n").unwrap();
+        let home = root.join("home");
+        let env = snap(&[
+            ("home", home.to_str().unwrap()),
+            ("userprofile", home.to_str().unwrap()),
+        ]);
         let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::Portable);
         assert_eq!(layout.root, install.join("data"));
-        // CLI inside bin/ resolves the same install root and data root.
         let cli_layout = resolve_with_env(Some(&install.join("bin").join("dotterm.exe")), &env);
         assert_eq!(cli_layout.kind, DataRootKind::Portable);
         assert_eq!(cli_layout.root, install.join("data"));
@@ -534,17 +570,54 @@ mod tests {
     }
 
     #[test]
-    fn portable_env_zero_forces_user_data_dir() {
-        let root = temp_root("portable-off");
+    fn portable_env_one_selects_install_root_data() {
+        let root = temp_root("portable-env-on");
         let install = root.join("Dotterm");
         fs::create_dir_all(&install).unwrap();
+        let home = root.join("home");
         let env = snap(&[
-            ("portable", "0"),
-            ("home", root.join("home").to_str().unwrap()),
+            ("portable", "1"),
+            ("home", home.to_str().unwrap()),
+            ("userprofile", home.to_str().unwrap()),
+        ]);
+        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        assert_eq!(layout.kind, DataRootKind::Portable);
+        assert_eq!(layout.root, install.join("data"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_request_falls_back_when_install_root_is_missing() {
+        let root = temp_root("portable-missing");
+        let install = root.join("Missing");
+        let home = root.join("home");
+        let env = snap(&[
+            ("portable", "1"),
+            ("home", home.to_str().unwrap()),
+            ("userprofile", home.to_str().unwrap()),
         ]);
         let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::User);
-        assert!(layout.root.starts_with(root.join("home")));
+        assert_eq!(layout.root, user_data_root_from(&env));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_env_zero_forces_user_data_dir_even_with_marker() {
+        let root = temp_root("portable-off");
+        let install = root.join("Dotterm");
+        fs::create_dir_all(&install).unwrap();
+        fs::write(install.join(PORTABLE_MARKER), "portable\n").unwrap();
+        let home = root.join("home");
+        let env = snap(&[
+            ("portable", "0"),
+            ("home", home.to_str().unwrap()),
+            ("userprofile", home.to_str().unwrap()),
+        ]);
+        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        assert_eq!(layout.kind, DataRootKind::User);
+        assert_eq!(layout.root, user_data_root_from(&env));
+        assert!(layout.root.starts_with(&home));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -588,7 +661,7 @@ mod tests {
         let env = snap(&[
             ("home", root.join("home").to_str().unwrap()),
             ("userprofile", root.join("home").to_str().unwrap()),
-            ("localappdata", "C:\\Users\\someone\\AppData\\Local"),
+            ("appdata", "C:\\Users\\someone\\AppData\\Roaming"),
         ]);
         let exe = target.join("debug").join("dotterm-core.exe");
         let layout = resolve_with_env(Some(&exe), &env);
@@ -600,17 +673,42 @@ mod tests {
     }
 
     #[test]
-    fn windows_native_localappdata_is_used_when_under_user_profile() {
+    fn windows_native_roaming_appdata_is_used_when_under_user_profile() {
         if !cfg!(windows) {
             return;
         }
         let env = snap(&[
             ("home", "C:\\Users\\demo"),
             ("userprofile", "C:\\Users\\demo"),
+            ("appdata", "C:\\Users\\demo\\AppData\\Roaming"),
             ("localappdata", "C:\\Users\\demo\\AppData\\Local"),
         ]);
         let root = user_data_root_from(&env);
-        assert_eq!(root, PathBuf::from("C:\\Users\\demo\\AppData\\Local").join("dotterm"));
+        assert_eq!(
+            root,
+            PathBuf::from("C:\\Users\\demo\\AppData\\Roaming").join("dotterm")
+        );
+    }
+
+    #[test]
+    fn windows_isolated_home_uses_home_roaming_appdata() {
+        if !cfg!(windows) {
+            return;
+        }
+        let env = snap(&[
+            ("home", "D:\\isolated\\home"),
+            ("userprofile", "D:\\isolated\\home"),
+            ("appdata", "C:\\Users\\someone\\AppData\\Roaming"),
+            ("localappdata", "C:\\Users\\someone\\AppData\\Local"),
+        ]);
+        let root = user_data_root_from(&env);
+        assert_eq!(
+            root,
+            PathBuf::from("D:\\isolated\\home")
+                .join("AppData")
+                .join("Roaming")
+                .join("dotterm")
+        );
     }
 
     #[test]

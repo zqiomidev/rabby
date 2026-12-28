@@ -28,7 +28,7 @@ Profile 不描述运行状态。运行状态属于 Session。
 
 ## 2. 文件组织
 
-推荐目录（`<data-root>` 由共享的 `dotterm-paths` 解析，见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §4；安装目录可写时为 `<安装根>/data`，否则为用户数据目录，可用 `DOTTERM_DATA_DIR` 覆盖）：
+推荐目录（`<data-root>` 由共享的 `dotterm-paths` 解析，见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §4；Windows 默认用户数据目录 `%APPDATA%\dotterm`，仅便携版（`.portable` 或 `DOTTERM_PORTABLE=1`）使用 `<安装根>/data`，可用 `DOTTERM_DATA_DIR` 覆盖）：
 
   ```text
   <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
