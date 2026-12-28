@@ -177,7 +177,6 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     theme: graphite-dark
     theme_light: paper-light      # 亮色主题（app.theme_mode 为 light/auto 亮色外观时使用；默认 paper-light）
     theme_mode: auto              # auto（跟随系统）| dark | light；缺省按 auto 处理
-    editor: "code -g {path}"    # 可选：外部编辑器命令模板（支持 {path}，缺省追加文件路径）
     font:
       ui: Inter
       mono: JetBrains Mono
@@ -208,6 +207,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
   workspace:
     restore_layout: true
+    restore_sessions: true     # 启动时恢复上次打开的会话（默认 true；false 仅打开默认终端）
     bottom_bar_height: 152     # 默认 108，范围 96–320（GUI 可拖拽并持久化）
     bottom_bar_hidden: false
     default_profile: windows-pwsh         # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
@@ -332,9 +332,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值为 `right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
-`app.editor`：可选，外部编辑器命令模板（字符串，如 `code -g {path}` 或 `notepad`）。含 `{path}` 时替换为完整文件路径，缺省时把文件路径追加为最后一个参数；优先于环境变量 `DOTTERM_EDITOR`、`EDITOR` 与系统默认打开方式。该字段为现行可选配置；当前设置 → 配置文件页仅提供「保存并应用」与统一打开文件夹路径控件（显示并打开配置文件所在文件夹），不提供选择器/齿轮右键外部编辑入口。
-
 `workspace` 字段说明：
+
+- `restore_sessions`（默认 `true`）：GUI 启动时是否恢复 `open_profiles` 记录的会话。`true` 时按 `open_profiles` 重连（缺失时回退默认终端；Core 已有存活会话则直接附着不重复打开）；`false` 时忽略已保存的 `open_profiles`，Core 无存活会话时仅打开默认终端（Core 已存活会话仍附着）。关闭时仍记录当前打开会话，便于重新开启后立即生效。设置 → 常规 → 基础 →「启动与恢复」提供开关。
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
 - `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。

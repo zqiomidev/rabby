@@ -18,12 +18,12 @@ tags: [ui, design, tabby, tokens]
 - **主题相关禁止硬编码、禁止斜体（强制）**：图标、颜色、字号、行高、间距、圆角、阴影等一切主题/视觉属性全部走 `tokens:` / `icons:` / `metrics:` 令牌，不留裸值；**UI 文本禁止使用斜体（italic）**，只用正常字重与字号层次区分信息（高亮规则里的「斜体」开关是终端文本样式数据，不属于 UI 文案斜体）。
 - **图标按角色分档（强制）**：对界面中**原本已存在**的图标按角色分档，禁止用 Unicode/Emoji 字符当图标，尺寸来自 `metrics.icon.size.*` 令牌；**不为表单行、分区标题等原本无图标的位置新增图标**（保持与参考图一致，避免装饰性图标堆叠）。
   - **主图标档 `metrics.icon.size.nav = 24`**：关于页 Logo、空状态等一级/独立主图标，≥24×24，统一 `ui_icon_nav(name, &p, color)` 与 `ui_custom_svg`；禁止把该档缩小到 16。
-  - **侧栏导航项档 `metrics.icon.size.nav_item = 20`**：设置页左侧 13 项导航图标统一走 `ui_icon_nav_item(name, &p, color)`，全部使用同一套 16-viewBox 线性描边 SVG（禁止实心 512 字形或 Emoji），语义相近页面图标需可区分（例如外观 palette / 高亮 highlighter / 会话日志 file-text）。
+  - **侧栏导航项档 `metrics.icon.size.nav_item = 20`**：设置页左侧 12 项导航图标统一走 `ui_icon_nav_item(name, &p, color)`，全部使用同一套 16-viewBox 线性描边 SVG（禁止实心 512 字形或 Emoji），语义相近页面图标需可区分（例如外观 palette / 高亮 highlighter / 会话日志 file-text）。
   - **内联 / 辅助图标档 `metrics.icon.size.inline = 16`**：输入框内嵌图标（密码眼睛、重新生成、清除等 affix）、按钮内图标（含顶栏「选择配置」「设置」胶囊内图标）、行内操作与下拉 chevron，视觉尺寸 16×16；禁止 <16，禁止把 16 档误用到导航项/主图标。
   - **视觉尺寸与命中区解耦**：内联图标视觉 16 时，其可点击命中区保持 ≥32×32（或整个 affix 区 36px 高）；顶栏胶囊按钮高 `metrics.top_bar.pill_height=32`，不因图标缩小而缩小点击区。
 - **即时生效、无非必要「应用/保存」按钮（强制）**：设置项变更后立即写回 Core 并热更新，不要求用户点「应用」「保存」；页面不渲染常驻的应用/保存按钮与「已保存」静态提示，保存结果用短时 Toast。仅当某一块配置的多个字段必须联动编辑、需成组校验后一次性生效时（如编辑配置弹窗的多字段表单），才在该区块保留一个主操作按钮。
 - **全令牌化、零硬编码（强制）**：颜色走 `crates/theme` 语义 token（`tokens:` / `icons:`），尺寸走 `metrics:` 数值令牌（与颜色并列，同由 `kind: theme` / `global.yaml` 配置文件驱动）；UI 源码禁止裸 `rgb()`/`#RRGGBB`/散写 `px()` 尺寸。改一份配置文件即可整体改变配色与疏密。
-- **侧边栏不放「返回工作区」，底部不放用户/账户信息**：不渲染「返回工作区」入口，不渲染登录用户、头像、账号名或账户齿轮；「关于与帮助」仅作普通导航项固定在列表末尾。
+- **侧边栏不放「返回工作区」，底部不放用户/账户信息**：不渲染「返回工作区」入口，不渲染登录用户、头像、账号名或账户齿轮；「关于与帮助」已并入「常规」页作为分页 Tab，不再单独占据导航项。
 - **Tabby 控件形态参考**：设置页、配置和连接页/弹窗、连接选择器与浮层以 Tabby 截图和源码为准（参考 `D:\Workplace\Codes\tabby-ui-preview\preview\`）；只取「左文字 + 右控件 + 顶部分页 + anchored 下拉 + 紧凑弹窗头尾」的控件形态，不照搬其小图标与左对齐平铺密度。
 - **按实际功能组织页面，不逐页复刻 Tabby**：Tabby 的分类可作参考，但 Dotterm 功能较少时应合并/裁剪页面，不为对齐 Tabby 保留空页、重复页或无效控件；导航以最终功能清单为准（见 `docs/PROGRESS.md` 待办）。
 - **清晰、克制、留白**：参考 Apple HIG（清晰、层次、一致性）与 Claude/Anthropic 的安静、高可读界面风格；减少装饰、减少说明文字、避免信息密度过高。
@@ -66,7 +66,7 @@ tags: [ui, design, tabby, tokens]
 
 - 设置内容列**水平居中**：`max_w(metrics.content.max_width)` + 居中（`justify_center` 或等宽左右留白），不贴导航、不横向拉满窗口。
 - 分组卡片：把同一语义块的配置收进一张圆角卡片（`section_card` 共享组件），卡片底色 `bg.card`、边框 `border.subtle`、行间细分隔线 `border.subtle`；卡片标题 `14px semibold`，卡片之间留 `metrics.card.gap`，卡片内边距 `metrics.card.padding_x/y`。不为每一行单独套卡片。
-- **设置页侧边栏采用方案 B（内嵌圆角面板，与内容区方案 A 并行）**：`settings-view` 外层以 `metrics.space.sm` 留白（背景 `bg.canvas`），左侧导航与右侧内容间保留 `metrics.space.sm` 间距；`settings-nav` 为独立圆角卡片（`bg.surface` + 四边 `border.subtle` + `radius.lg`），宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，高度填满留白容器、条目无内部滚动条、关于与帮助固定在卡片底部；选中态用柔和 `bg.active` + `text.primary`，不用满底 accent；**不渲染「返回工作区」入口，底部不渲染用户/头像/账户卡片**。设置下拉浮层无锚点兜底 x 偏移按「外边距 + 导航宽 + 间距」计算。
+- **设置页侧边栏采用方案 B（内嵌圆角面板，与内容区方案 A 并行）**：`settings-view` 外层以 `metrics.space.sm` 留白（背景 `bg.canvas`），左侧导航与右侧内容间保留 `metrics.space.sm` 间距；`settings-nav` 为独立圆角卡片（`bg.surface` + 四边 `border.subtle` + `radius.lg`），宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，条目无内部滚动条、无底部固定项与底部 spacer；选中态用柔和 `bg.active` + `text.primary`，不用满底 accent；**不渲染「返回工作区」入口，底部不渲染用户/头像/账户卡片**。设置下拉浮层无锚点兜底 x 偏移按「外边距 + 导航宽 + 间距」计算。
 - 页面标题 `metrics.text.title`（字重 600），页面说明可选、1 行、`13px muted`。
 - 表单行：两列 grid——左说明列 `min 260px` 自适应（标题 `14px medium`，说明 `13px muted`，最多 1–2 行）；右控件列固定宽 `320px`（宽输入 `360–420px`）；行高 `min metrics.row.min_height`，列间距 `metrics.space.lg`。
 - 配置列表卡片：方案 A 的卡片外层沿用 `section_card`（内边距 `metrics.card.padding_x/y`，默认 20/8）；列表行高约 `44px`、分组头 `44px`、行内边距 `metrics.list.row_padding_x`（12px）、悬停操作按钮内图标 `16×16`（`metrics.icon.size.inline`，命中区 ≥32，间距 `metrics.list.action_gap`）；`metrics.list.card_padding`（10）仅用于卡片内部嵌套列表/紧凑局部容器的内边距，不替代 `section_card` 的 `card.padding_x`；保持行与操作按钮不拥挤、不贴边。
@@ -77,7 +77,7 @@ tags: [ui, design, tabby, tokens]
 
 - 图标按角色分档，线性 SVG，存放于 `apps/gui/src/gpu_app/icons.rs`，以 alpha mask + 主题色绘制，颜色随 `text_color` / `icons:` 令牌；尺寸与颜色不在调用点写死数字或颜色，统一使用 `ui_icon_nav`（24）/`ui_icon_nav_item`（20）/`ui_icon_inline`（16）/`ui_icon(name, tier, ...)`/`ui_custom_svg`：
   - 主图标：`metrics.icon.size.nav`（默认 **24×24**），如关于页 Logo、空状态 `ui_icon_nav(name, &p, color)` 与自定义 SVG `ui_custom_svg`（24）。
-  - 设置侧栏导航项：`metrics.icon.size.nav_item`（默认 **20×20**），如 `ui_icon_nav_item(page.icon(), &p, color)`；13 项均为统一 16-viewBox 线性描边 SVG，禁止 FontAwesome 实心 512 字形。
+  - 设置侧栏导航项：`metrics.icon.size.nav_item`（默认 **20×20**），如 `ui_icon_nav_item(page.icon(), &p, color)`；12 项均为统一 16-viewBox 线性描边 SVG，禁止 FontAwesome 实心 512 字形。
   - 内联 / 辅助图标：`metrics.icon.size.inline`（默认 **16×16**），如输入框眼睛、重新生成、清除、按钮内、顶栏胶囊按钮（选择配置/设置）内图标、行内操作与下拉 chevron；历史 14/15px 内联图标按此档统一到 16。
   - Shell/Profile 徽标：徽标盒高 `metrics.badge.height`（20），徽标内字形用 `icon.size.inline`（16），自定义 SVG 用 `ui_custom_svg`（24），不再使用 `size*0.66` 之类的裸比例。
 - **禁止 <16 的图标，禁止把 16 档用于导航项/主图标、把 20 档用于输入框内嵌、把 24 档用于输入框内嵌**；**禁止 Unicode/Emoji 字符充当图标**。
@@ -121,8 +121,10 @@ tags: [ui, design, tabby, tokens]
 
 ## 4. 页面与分页
 
-- **设置导航**（13 项，顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP、关于与帮助；「会话日志」前设分组间隔，「关于与帮助」固定在导航底部。
-  - `常规` 保留语言、Shell 集成（仅 Windows：资源管理器文件夹右键菜单，开关直接安装/移除 HKCU 注册表项）与恢复上次布局；原应用页的品牌/链接/配置文件夹入口移到「关于与帮助」页，窗口/界面外观项移入「外观 → 界面」。
+- **设置导航**（12 项，顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP；「会话日志」前设分组间隔；「关于与帮助」已并入「常规」页作为分页 Tab，不再单独占导航项。
+  - `常规` 顶部统一 `TabStrip` 分两页：`基础`（默认，id `settings-general-tab-basic`）与 `关于与帮助`（id `settings-general-tab-about`，完整承载原关于与帮助页内容，不重复嵌套 `PageShell` 标题；切换时释放隐藏输入焦点/下拉状态）。
+    - `基础`：卡片「语言与系统」（语言、Windows Shell 集成开关、`settings-general-autostart` 开机自启动开关；后两项仅 Windows，状态来自真实 HKCU 注册表）、卡片「启动与恢复」（`settings-window-restore-layout` 恢复上次布局、`settings-general-restore-sessions` 启动时恢复上次打开的会话 → `workspace.restore_sessions` 默认 `true`；`false` 时忽略已保存 `open_profiles`、Core 无存活会话时仅打开默认终端，Core 已存活会话仍附着）、卡片「重置」（`settings-general-reset` 恢复默认设置按钮，打开共享 `Dialog` 二次确认；将 `global.yaml` 写回无注释默认全局模板并重置 `<data-root>/state/quick_commands.json`，保留用户创建的连接配置/用户主题与密钥链秘密，经 Core `profile.save`/`profile.create` 写入并刷新 GUI；不自动重启 Core 或关闭现有会话）。
+    - 窗口/界面外观项移入「外观 → 界面」；「关闭行为」保持默认不改；外部编辑器配置项（`app.editor` / `DOTTERM_EDITOR` / `EDITOR`）已彻底移除，仅保留文件夹打开。
   - `外观` 使用顶部 Tab 分三组：`界面`（`settings-appearance-tab-interface`，默认 Tab：界面字体 `settings-window-ui-font`、界面字号 `settings-window-ui-size`（显示 px 单位；仅调整 UI 文字与行高，不影响控件/图标/间距）、放大模式 `settings-window-ui-scale`（默认 100%；整体缩放控件/图标/间距/栏位/浮层，不影响终端网格与终端字体）、间隔/密度 `settings-window-density`）、`终端`（id `settings-appearance-tab-terminal`：终端字体、字号（显示 px 单位）、连字、正常/粗体字体粗细下拉、行间距、光标形状下拉（方块/竖线/下划线）、光标闪烁开关与实时预览；预览同步反映字体、行高、光标形状与闪烁）与 `配色方案`（`settings-appearance-tab-colors`：主题模式、当前配色预览、深色/浅色 Tab、主题卡片与「导入主题」入口，不重复页面标题）；切换外层 Tab 释放隐藏输入焦点并清理下拉/快捷键捕获状态。
   - 字体下拉：终端字体与界面字体枚举系统已安装字体（Windows 读取 HKLM/HKCU `Fonts` 注册表项并缓存，去重排序；常见等宽/界面字体置前，当前配置值保留在首项/系统默认后，非 Windows 或读取失败回退内置精选列表），长列表在下拉面板内可滚动。
   - 主题导入：`配色方案` Tab 页头操作按钮 `settings-theme-import`（原生单文件选择器，支持 `.yaml`/`.yml`/`.json`，严格校验/转换规则见 docs/07 §10）；与内置或已有配置冲突时显示共享 `Dialog`（id `theme-import-dialog`，含主题名与预览，按钮 `theme-import-overwrite` / `theme-import-rename` / `theme-import-cancel`），保存经 Core `profile.create`/`profile.save` 并立即热加载到主题列表；失败以明确错误提示且不落盘。
@@ -136,7 +138,7 @@ tags: [ui, design, tabby, tokens]
   - **统一会话绑定列表**：会话日志、高亮、快速命令、MCP 四页对应的 Tab 统一命名为「会话绑定」，共用 `panel_binding_list` 统一样式：顶部仅保留右对齐的控件列名（控件列统一 200px，不显示重复的「分组 / 会话」表头）；每个分组为独立圆角卡片（可点击左侧箭头折叠/展开分组，分组标题行含箭头 + 色点 + 加粗名称 + 右侧控件，子会话行与分组名称左对齐、无树状连接线、悬停底色）；所有可悬停行必须具备稳定元素 ID，确保鼠标移入/移出立即重绘高亮；下拉与开关在统一控件列内右对齐；独立全局开关（如 MCP 允许未分组/临时会话）使用同宽控件列的 `panel_binding_setting_row` 卡片行对齐。四个绑定页均显示用户分组、未分组以及**内置（`__builtin__`）与从 `~/.ssh/config` 导入（`__sshconfig__`）虚拟分组**及其中真实 Profile（不含合成模板行）；这两类虚拟分组默认不启用/不绑定（高亮/快速命令保持默认回退；日志与 MCP 开关默认关闭，不被全局默认录制/临时会话开关自动放行），必须用户手动开启或绑定后写入配置并生效。
   - `快捷键` 页：每行动作展示自定义绑定 chip（可添加、删除；删除写回 `keymap.bindings`）与内置默认 chip（可删除/禁用，写入 `keymap.disabled_bindings` 并隐藏，重新添加捕获同一默认键时恢复默认）；删除按钮命中区 ≥32px、图标使用 `metrics.icon.size.inline`（16×16），悬停呈 danger 色；写回 `global.yaml` 保留注释。
   - `配置文件` 原始 YAML 编辑页不显示页面说明与「显示默认值」按钮；YAML 编辑框随窗口可用高度自适应拉伸（标题/状态栏固定，编辑框占满剩余高度），加载时隐藏所有 YAML 注释（保留引号/块标量内的 `#`）；底部一行左侧为统一打开文件夹路径控件（`settings-config-open-folder`，显示并打开 global.yaml 所在配置目录），右侧为「保存并应用」。设置左侧导航栏不出现内部滚动条。
-- **关于与帮助页**：移除顶栏帮助浮层与独立帮助模块；导航底部固定「关于与帮助」页，集中展示应用图标/版本号/检查更新与自动更新开关、诊断日志（启用、日志级别下拉、日志文件位置使用统一打开文件夹路径控件 `settings-about-open-log-folder`；应用日志固定保留 5 × 1 MB 轮转）、GitHub 仓库/报告问题/更新日志链接，以及本地配置卡片中统一路径控件形式的配置文件夹入口（`settings-about-config-folder`，显示并打开配置目录）。
+- **关于与帮助（常规 → 关于与帮助 Tab）**：移除顶栏帮助浮层与独立帮助模块；作为「常规」页的第二个分页 Tab，集中展示应用图标/版本号/检查更新与自动更新开关、诊断日志（启用、日志级别下拉、日志文件位置使用统一打开文件夹路径控件 `settings-about-open-log-folder`；应用日志固定保留 5 × 1 MB 轮转）、GitHub 仓库/报告问题/更新日志链接，以及本地配置卡片中统一路径控件形式的配置文件夹入口（`settings-about-config-folder`，显示并打开配置目录）；保留原有全部 UIA id 与行为。
 - **MCP 页**：页面顶部统一风格功能总开关卡片（「启用 MCP 服务」，复用 `mcp_server.enabled` 与稳定 id `settings-mcp-enabled`；关闭后页面只显示该总开关卡片，隐藏顶部 Tab 与全部卡片/状态块，Core 停止监听并保持禁用；开启时联动写回 `enabled: true`、`transports` 同时包含 `stdio` 与 `streamable-http`、`auto_start: true` 并补全有效 64 位 Token）。开启时顶部 Tab 分页（3 个）——`基本`（卡片 1「MCP 服务」：状态块含状态点/状态文字、右侧「当前连接 · N」按钮、端点地址与「启动服务 / 停止 / 重启」按钮及可操作失败提示；卡片 2「监听与认证」：监听地址与监听端口分开输入（默认 127.0.0.1 / 8787）、`allow_non_loopback`、认证 Token 默认 64 位随机值并仅显示首尾各 4 位，眼睛按钮内嵌输入框 affix、重新生成按钮位于输入框外；卡片 3「客户端接入」：共享分段控件在 `HTTP（常驻服务）` 与 `stdio（子进程）` 间切换，分别展示标准 `mcpServers` JSON 配置预览（HTTP 为 `type: http` + `url` + `Authorization: Bearer <token>`，token 遵循显隐状态；stdio 为 `command: dotterm` + `args: ["mcp"]`，无需 Token 或监听）与随分段切换的简短提示及「复制配置」按钮；stdio 默认始终可用，不占 GUI 开关）、`访问控制`（网络访问 allow/deny/hosts/origins/trusted_proxies、工具权限 4 组开关（关闭写 deny）、限额 max_body_bytes/max_concurrent/request_timeout/rate_limit，各保留一行简短说明）、`会话绑定`（统一分组卡片开关表 + 对齐的未分组/临时会话开关卡片行）。服务支持启动/停止/重启与端口占用等失败态提示；「当前连接 · N」打开弹出窗口展示客户端、访问地址、已连接时长、最近活动与请求数（Core 仅记录认证请求的 IP/User-Agent，不落 Token/请求体）。**MCP 页即时生效特例**：全页不渲染常驻保存按钮或「已保存」静态文字；「监听与认证」的监听地址/端口、允许非回环、Token 以及访问控制列表/限额/工具组/会话绑定等单字段均在防抖校验后即时写回 Core，校验失败就地红框/错误文案且不落盘，成功以短时 Toast 提示并按需刷新 HTTP 服务状态；监听地址与端口在表单层拆分输入、合并为 `bind` 后按单字段联动校验（无独立保存按钮）；Token 可为 `secret://` 引用或 64 位高熵 base64 明文，校验失败绝不回显明文。
 - **顶部栏布局**：左侧为会话标签（含可关闭的 `tab-settings` 标签）+ 溢出按钮 `tab-overflow` + `new-default-tab`（`+`）；右侧为「选择配置」胶囊（`open-profile-picker`）、「设置」胶囊（`open-global`）、细分隔线及 Windows 窗口控制按钮（`win-min`/`win-max`/`win-close`），空余标题区可拖拽窗口。标签溢出与选择器触发矩形均由同一套动作宽度/间距令牌计算。
 - **顶部栏配置选择器**：按配置页一致的分组展示（最近 / 未分组 / 用户分组父子路径 / 从 ~/.ssh/config 导入 / 内置）；内置分组包含四个只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接，选中后打开新建配置弹窗并预选对应模板，不会用空端点连接）；在设置页（含配置和连接页）打开时保持当前设置页不切换，选择器仅作为浮层叠加，取消后停留在原页面；选中任意配置后立即在标签栏新建会话标签并以「正在连接…」状态发起连接（同一配置连接中仅聚焦已有标签，禁止重复排队）；连接失败时错误、重试与「打开配置」直接显示在该新标签页内，成功后就地替换为真实会话。选择器不提供打开配置文件夹入口（也不保留底部操作栏；配置文件夹入口集中在设置→关于与帮助与配置文件页的统一路径控件）。

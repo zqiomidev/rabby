@@ -18,7 +18,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 - **只放大已有图标，不新增图标**：仅对界面中原本已存在的图标调整尺寸；**禁止为表单行、分区标题等原本无图标的位置新增图标**，保持与参考图一致的克制密度。
 - **分档令牌**（一律走 `metrics.icon.size.*`，禁止在调用点写死数字或颜色）：
   - **主图标档 `metrics.icon.size.nav = 24`**：关于页 Logo、空状态等一级/独立主图标，≥24×24（统一走 `ui_icon_nav(name, &p, color)` 与 `ui_custom_svg`；禁止缩小到 16）。
-  - **侧栏导航项档 `metrics.icon.size.nav_item = 20`**：设置页左侧 13 项导航图标统一走 `ui_icon_nav_item(name, &p, color)`；全部为同一套 16-viewBox 线性描边 SVG（禁止 FontAwesome 实心 512 字形或 Emoji），相近语义页面需可区分（外观 palette / 高亮 highlighter / 会话日志 file-text）。
+  - **侧栏导航项档 `metrics.icon.size.nav_item = 20`**：设置页左侧 12 项导航图标统一走 `ui_icon_nav_item(name, &p, color)`；全部为同一套 16-viewBox 线性描边 SVG（禁止 FontAwesome 实心 512 字形或 Emoji），相近语义页面需可区分（外观 palette / 高亮 highlighter / 会话日志 file-text）。
   - **内联 / 辅助档 `metrics.icon.size.inline = 16`**：输入框内嵌图标（密码眼睛、重新生成、清除等 affix）、按钮内图标（含顶栏「选择配置」「设置」胶囊内图标）、行内操作与下拉 chevron，视觉尺寸 16×16（统一走 `ui_icon_inline(name, &p, color)`）；旧 14/15px 内联图标按此档统一到 16。
   - **Shell/Profile 徽标**：徽标盒 `metrics.badge.height`（20）、徽标内字形 `icon.size.inline`（16）、自定义 SVG `ui_custom_svg`（24）；不得用 `size*0.66` 裸比例或 `<16` 字形。
 - **禁止 <16 的图标；禁止把 16 档误用到导航项/主图标、把 20 档误用到输入框内嵌、把 24 档误用到输入框内嵌**；只有纯装饰性状态点（圆点）可用非图标尺寸。
@@ -32,7 +32,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 ### 1c. 侧边栏不放「返回工作区」与用户账户
 
-- 不渲染「返回工作区」入口；底部不渲染登录用户、头像、账号名或账户齿轮；「关于与帮助」仅作普通导航项固定在列表末尾。
+- 不渲染「返回工作区」入口；底部不渲染登录用户、头像、账号名或账户齿轮；「关于与帮助」已并入「常规」页分页 Tab，不单独占导航项。
 
 ### 2. 颜色 / 尺寸 / 图标全令牌化，零硬编码
 
@@ -43,7 +43,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 ### 3. 方案 A：居中分组卡片布局（已选定）
 
-- 用户已选定**方案 A**（带细边框圆角卡片 + 卡片外分区标题 + 行间细分隔线 + 柔和导航选中态），设计稿见 `target/ui-mockups/settings-redesign.html` 与 `target/ui-mockups/mcp-redesign.html`；内容区不采用无边框浅底/独立表头卡片方案。**设置页侧边栏采用方案 B（内嵌圆角面板）**：`settings-view` 四周留白 `space.sm` + 间距 `space.sm`，`settings-nav` 为 `bg.surface` + 四边 `border.subtle` + `radius.lg` 的独立卡片，宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，关于与帮助固定在卡片底部、无内部滚动条。
+- 用户已选定**方案 A**（带细边框圆角卡片 + 卡片外分区标题 + 行间细分隔线 + 柔和导航选中态），设计稿见 `target/ui-mockups/settings-redesign.html` 与 `target/ui-mockups/mcp-redesign.html`；内容区不采用无边框浅底/独立表头卡片方案。**设置页侧边栏采用方案 B（内嵌圆角面板）**：`settings-view` 四周留白 `space.sm` + 间距 `space.sm`，`settings-nav` 为 `bg.surface` + 四边 `border.subtle` + `radius.lg` 的独立卡片，宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，无底部固定导航项与底部 spacer、无内部滚动条。
 - **设计稿仅作视觉与布局参考**：`settings-redesign.html` 中的侧边栏「搜索设置」、品牌块、旧导航顺序与单一 24px 图标、mockup 中的 `diff-tag` 评审标签、带 Emoji 的 `.note` 说明等**不得**当作产品 UI 实现；产品规范以 `docs/12-ui-design.md`、`docs/07-theme-design.md` 的 tokens/metrics 与本 Skill 为准。
 - 设置内容区**水平居中**（`max_w(metrics.content.max_width)` + 居中），不再左对齐贴着导航。
 - 把同一语义块的配置**收进一张圆角卡片**（`section_card` 共享组件，卡片底色来自 `bg.card` 令牌、边框/细分隔线来自 `border.subtle`），卡片标题 14px semibold；区块间距、卡片内边距走 `metrics.*`。
@@ -57,7 +57,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 ### 4. 侧边栏底部不放用户/账户信息
 
-- 设置导航侧边栏**底部不渲染登录用户、头像、账号名、齿轮账户入口**；「关于与帮助」作为普通导航项固定在列表末尾即可，不附加用户卡片。
+- 设置导航侧边栏**底部不渲染登录用户、头像、账号名、齿轮账户入口**；「关于与帮助」已并入「常规」页作为分页 Tab，不附加用户卡片。
 
 ## 何时使用
 
@@ -95,7 +95,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 ## 本项目的既定清理决策
 
 - **UI 模块结构与文件规模**：GUI 代码按职责目录化（`gpu_app/widgets/`、`controller/`、`chrome/`、`connections/`、`settings/`、`settings_view/`、`config_panels/`、`quick_connect/`、`connections_ui_tests/`，以及 `settings_config/`、`config_file_edit/`、`source_tests/`）；单文件 ≤1200 行由源码守护测试约束；`main.rs` 只保留入口与测试模块声明；禁止恢复旧单文件 `settings_widgets.rs`/`connections_ui.rs` 等（详见 `docs/12-ui-design.md` §9）。
-- 导航保留：常规、外观、配置和连接、终端、配置同步、快捷键、MCP、插件、配置文件、会话日志、高亮、快速命令、关于与帮助（详见 `docs/12-ui-design.md` §4）。
+- 导航保留 12 项：常规、外观、配置和连接、终端、配置同步、快捷键、MCP、插件、配置文件、会话日志、高亮、快速命令（「关于与帮助」并入「常规」页 Tab；详见 `docs/12-ui-design.md` §4）。
 - 删除占位页：`保险库（Vault）`、`Shell`、`SSH`（仅说明/跳转，无真实配置项）；同步清理导航、locale、测试与 e2e。
 - 侧边栏不显示「返回工作区」入口，底部不显示用户/账户/头像卡片。
 - 删除空分组/空说明块（如终端页“渲染”说明块）和任何无效控件。
