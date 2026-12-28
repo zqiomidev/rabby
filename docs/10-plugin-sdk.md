@@ -5,7 +5,7 @@ summary: "外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限�
 type: spec
 status: current
 order: 10
-updated: 2026-12-27
+updated: 2026-12-28
 related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server, 08-logging]
 ---
 
@@ -459,7 +459,7 @@ plugins:
 
 **权限强制与审计**：Core 对绑定 `plugin.hello` 的连接按当前 `PluginStatus` 的有效权限逐请求校验（每次重新读取 `global.yaml`，撤销即时生效）；`SessionList`→`session.list`、`SessionSnapshot`/`SessionSnapshotSlice`→`session.snapshot`、`SessionRead`→`session.read`、`SessionInput`→`session.input`、`HooksSubscribe`→`hooks.subscribe`；其余请求（Profile/Lifecycle/Command/Plugin 管理等）一律 `permission_denied`。`SessionInput` 的 `source` 对插件连接强制为 `plugin`（忽略伪造值）并记录 `session.input` 审计与 hook 来源；所有插件连接请求记录 `PluginAuditEntry { at_ms, plugin_id, operation, outcome, detail? }`（操作名/结果码/摘要，不含输入载荷、命令参数或秘密），最近 20 条随 `PluginStatus.audit` 返回，同时写结构化日志 `audit="plugin"`。插件声明或配置 `secret`/`keychain` 等能力被硬拒绝（见上）；`profile.read`/`profile.save` 等不在 v1 插件 allowlist，插件无法经 Core 读取 Profile 或 keychain。
 
-**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存 `<data-root>/state/quick_commands.json`（v2 文档含 `default_group` 与多个命令组，每组绑定非内置会话；默认组内置 `clear`/`help`；只读取 v2 分组文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式），每会话显隐保存在内存；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页顶部仅有标题与「插件目录」按钮（安装入口），主体仅有已安装插件行（名称/版本/kind/描述/诊断/启用开关，无空态说明与旧内置/贡献描述）以及 WASM 默认资源限制表单（内存 MiB、CPU fuel、超时 ms，写入 `plugins.wasm.*`，注释保留保存队列，非法输入就地报错）；启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
+**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存 `<data-root>/state/quick_commands.json`（v2 文档含 `enabled` 功能总开关（默认 `true`）、`default_group` 与多个命令组，每组绑定非内置会话；默认组内置 `clear`/`help`；只读取 v2 分组文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式），每会话显隐保存在内存；功能总开关关闭时底部命令栏与状态栏命令栏段隐藏（保留每组数据与每会话显隐状态）；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；`global.logging.sessions.feature_enabled` 关闭时录制段隐藏、Core 不自动录制且拒绝显式开启；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`（被功能总开关关闭的原生段不渲染）；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页顶部仅有标题与「插件目录」按钮（安装入口），主体仅有已安装插件行（名称/版本/kind/描述/诊断/启用开关，无空态说明与旧内置/贡献描述）以及 WASM 默认资源限制表单（内存 MiB、CPU fuel、超时 ms，写入 `plugins.wasm.*`，注释保留保存队列，非法输入就地报错）；启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
 
 ### 6.4.2 Core 内嵌 WASM 插件运行时（2026-12-26）
 

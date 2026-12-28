@@ -5,7 +5,7 @@ summary: "Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全�
 type: spec
 status: current
 order: 2
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # 架构与核心契约
@@ -560,7 +560,7 @@ GUI **不持有**：
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。
 
-- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `08-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留是 Core 原生功能（`dotterm_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有）；会话录制支持状态栏实时开关（原生 `session.logging` RPC）与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
+- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `08-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留是 Core 原生功能（`dotterm_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有）；会话录制支持状态栏实时开关（原生 `session.logging` RPC）、`global.logging.sessions.feature_enabled` 功能总开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
 

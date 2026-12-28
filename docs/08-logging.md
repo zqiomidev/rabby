@@ -5,7 +5,7 @@ summary: "调试/会话日志格式、轮转保留、正则高亮与原生 loggi
 type: spec
 status: current
 order: 8
-updated: 2026-12-27
+updated: 2026-12-28
 related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 ---
 
@@ -54,6 +54,7 @@ logging:
     # dir: <data-root>/logs
     format: text              # text | jsonl（轮转固定 5 × 1 MiB，不可配置）
   sessions:
+    feature_enabled: true     # 会话日志功能总开关（默认 true）；false 时不录制且关闭显式开启
     enabled: false            # 新建会话默认是否录制
     # dir: <data-root>/logs/sessions
     format: raw               # raw | text | jsonl
@@ -64,7 +65,7 @@ logging:
   highlight_groups: {}        # 命名高亮组（按非内置会话绑定），见 §6
 ```
 
-`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.enabled: true` 是新会话默认录制开关：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
+`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
 
 ## 5. Core 原生日志架构落点
 

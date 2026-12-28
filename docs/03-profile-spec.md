@@ -5,7 +5,7 @@ summary: "YAML 配置结构、全局/终端/主题/插件字段、继承、秘�
 type: spec
 status: current
 order: 3
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Profile / 配置规范
@@ -302,6 +302,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         max_age_days: 14
         compress: false
     sessions:
+      feature_enabled: true   # 会话日志功能总开关（默认 true）；false 时不自动录制且隐藏录制入口
       enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
       format: raw
       timestamps: true
@@ -355,7 +356,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组，按非内置会话绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
+- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组文档含 `enabled` 功能总开关，默认 `true`；按非内置会话绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
 - 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
 - 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
@@ -738,7 +739,7 @@ Profile 可以覆盖全局外观：
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [08-logging.md](08-logging.md)。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [08-logging.md](08-logging.md)。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 
