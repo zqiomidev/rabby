@@ -206,7 +206,9 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(!bottom.contains("BOTTOM_CARD_SIDE_MARGIN"));
     assert!(bottom.contains("\"plus\""));
     assert!(bottom.contains("MetricsKey::IconButtonSize"));
-    assert!(bottom.contains("IconTier::Nav"));
+    assert!(bottom.contains("IconTier::Inline"));
+    assert!(bottom.contains("MetricsKey::SpaceSm"));
+    assert!(!topbar.contains("chevron-down"));
     // Input has no prompt glyph; focused Textarea renders a blinking caret.
     assert!(!bottom.contains("❯"));
     assert!(app.contains("quick_commands_store.placeholder()"));

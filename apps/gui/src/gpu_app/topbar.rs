@@ -542,7 +542,7 @@ impl GuiApp {
                         t("topbar.select_profile"),
                         PillButtonOptions {
                             icon: "browsers",
-                            trailing_icon: Some("chevron-down"),
+                            trailing_icon: None,
                             width: sizes.picker,
                             height: sizes.pill_height,
                             active: self.profile_picker_open,

@@ -231,8 +231,8 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.line_height.heading` | `24` | 弹窗/空状态标题行高 |
 | `metrics.line_height.small` | `16` | 紧凑徽标行高 |
 | `metrics.top_bar.pill_height` | `32` | 顶栏右侧胶囊按钮高度（选择配置 / 设置，命中区 ≥32） |
-| `metrics.top_bar.pill_picker_width` | `160` | 顶栏「选择配置」胶囊固定宽度（全令牌化，中英文标签不溢出） |
-| `metrics.top_bar.pill_settings_width` | `104` | 顶栏「设置」胶囊固定宽度（中英文标签不溢出） |
+| `metrics.top_bar.pill_picker_width` | `128` | 顶栏「选择配置」胶囊固定宽度（全令牌化，中英文标签不溢出） |
+| `metrics.top_bar.pill_settings_width` | `96` | 顶栏「设置」胶囊固定宽度（中英文标签不溢出） |
 
 完整 YAML 示例（仅列常用键；未写出的键使用默认值）：
 
@@ -429,8 +429,8 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     line_height.heading: 24
     line_height.small: 16
     top_bar.pill_height: 32
-    top_bar.pill_picker_width: 160
-    top_bar.pill_settings_width: 104
+    top_bar.pill_picker_width: 128
+    top_bar.pill_settings_width: 96
   ```
 
 ## 4. 内置主题：Paper Light
@@ -609,8 +609,8 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     line_height.heading: 24
     line_height.small: 16
     top_bar.pill_height: 32
-    top_bar.pill_picker_width: 160
-    top_bar.pill_settings_width: 104
+    top_bar.pill_picker_width: 128
+    top_bar.pill_settings_width: 96
   ```
 
 ## 5. 字体

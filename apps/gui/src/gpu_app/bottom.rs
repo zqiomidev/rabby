@@ -128,7 +128,7 @@ impl GuiApp {
                 outlined: true,
                 ..Default::default()
             }
-            .tier(IconTier::Nav),
+            .tier(IconTier::Inline),
             cx,
             |this, window, cx| {
                 if this.quick_dialog.is_some() {
@@ -152,7 +152,7 @@ impl GuiApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
                     .flex_1()
                     .min_w(rp(0.0))
                     .overflow_hidden()

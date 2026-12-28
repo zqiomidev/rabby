@@ -24,7 +24,7 @@ struct ShellCandidate {
 const WINDOWS_SHELLS: &[ShellCandidate] = &[
     ShellCandidate {
         id: "auto-shell-powershell",
-        name: "Windows PowerShell",
+        name: "PowerShell",
         icon: "powershell",
         preset: "powershell",
         command: "powershell.exe",
@@ -181,7 +181,7 @@ mod tests {
     fn detects_windows_shells_only_when_present() {
         let all = detect_shells_with(|c| c == "powershell.exe" || c == "cmd.exe", true);
         assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["auto-shell-powershell", "auto-shell-cmd"]);
-        assert_eq!(all[0].name, "Windows PowerShell");
+        assert_eq!(all[0].name, "PowerShell");
         assert_eq!(all[1].name, "Command Prompt");
         for p in &all {
             validate(p);

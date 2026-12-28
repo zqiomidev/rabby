@@ -184,8 +184,8 @@ metrics:
   top_bar.height: 38
   top_bar.action_width: 38
   top_bar.pill_height: 32
-  top_bar.pill_picker_width: 160
-  top_bar.pill_settings_width: 104
+  top_bar.pill_picker_width: 128
+  top_bar.pill_settings_width: 96
   window_control.width: 46
   status_bar.height: 26
   menu.width: 236
@@ -371,8 +371,8 @@ metrics:
   top_bar.height: 38
   top_bar.action_width: 38
   top_bar.pill_height: 32
-  top_bar.pill_picker_width: 160
-  top_bar.pill_settings_width: 104
+  top_bar.pill_picker_width: 128
+  top_bar.pill_settings_width: 96
   window_control.width: 46
   status_bar.height: 26
   menu.width: 236

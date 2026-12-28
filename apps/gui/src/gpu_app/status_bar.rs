@@ -758,7 +758,7 @@ mod tests {
                 None,
                 None,
                 "auto-shell-powershell",
-                "Windows PowerShell"
+                "PowerShell"
             ),
             t("connections.option.shell_powershell")
         );
