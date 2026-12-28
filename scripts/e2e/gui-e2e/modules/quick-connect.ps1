@@ -1,5 +1,5 @@
 # Module: quick-connect
-# Connection selector groups/filter/Esc, open config folder, single-click
+# Connection selector groups/filter/Esc, no open-folder footer, single-click
 # connect, SSH quick-connect password dialog, serial COM3 baud dialog
 # (default 115200, cancel leaves no session).
 #
@@ -20,29 +20,17 @@ function Invoke-GuiE2EQuickConnect {
   $baseCount = $startup.data.Count
   Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened gui-local ($sid1)"
 
-  Write-Host "[gui-e2e][quick-connect] selector groups + open config folder footer"
+  Write-Host "[gui-e2e][quick-connect] selector groups without open config folder footer"
   Open-ProfilePicker
   Start-Sleep -Milliseconds 350
   Shot "picker-groups"
-  # With the empty query the picker list overflows and the panel is capped at
-  # its max height, so the footer sits at a deterministic panel-bottom point.
-  $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
-  $sessionsBeforeFolder = (Get-Sessions).data.Count
-  Click-E2EUiaId "picker-open-folder" 4000 -AllowFocusChange | Out-Null
-  Start-Sleep -Milliseconds 900
-  Shot "folder-opened"
-  $script:E2E.GuiProc.Refresh()
-  Check (-not $script:E2E.GuiProc.HasExited) "open-folder footer action keeps GUI alive"
-  Check (Test-Path -LiteralPath $dataProfilesDir) "data-root profiles directory exists for open-folder ($dataProfilesDir)"
-  Check ((Get-Sessions).data.Count -eq $sessionsBeforeFolder) "open-folder footer does not open a session"
-  Pass "picker open-folder footer launches the platform file manager"
-  Close-FolderWindowsForPath $dataProfilesDir
-  Start-Sleep -Milliseconds 200
+  Check ($null -eq (Find-E2EUiaId -Id "picker-open-folder" -TimeoutMs 300)) "picker no longer renders the removed open-folder footer"
   Ensure-Foreground
-  Start-Sleep -Milliseconds 300
+  Start-Sleep -Milliseconds 200
   Key $VK.Esc
   Start-Sleep -Milliseconds 350
-  Check ((Get-Sessions).data.Count -eq $baseCount) "picker closes with Esc after folder action"
+  Check ((Get-Sessions).data.Count -eq $baseCount) "picker closes with Esc"
+  Pass "picker renders grouped rows with no open-folder footer"
 
   Write-Host "[gui-e2e][quick-connect] selector filter groups, Esc"
   Open-ProfilePicker

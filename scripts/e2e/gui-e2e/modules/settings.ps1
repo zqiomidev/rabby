@@ -1,10 +1,10 @@
 # Module: settings
-# Scheme A settings surface (13 nav categories, centered grouped cards).
+# Scheme A settings surface (12 nav categories, centered grouped cards).
 # All interactions prefer stable accessibility ids (UIA AutomationId) and
 # verify persisted effects against Core `profile show global`:
-#   - nav exposes 13 categories in SettingsPage::ALL and no removed placeholders
-#   - General: language dropdown (hot-switch + comment preservation), density,
-#     restore-layout toggle
+#   - nav exposes 12 categories in SettingsPage::ALL and no removed placeholders
+#   - General: Basic / About tabs, language dropdown (hot-switch + comment
+#     preservation), restore-layout/restore-sessions, reset dialog, about links
 #   - Appearance: Font tab selects/toggles + Color scheme mode/tabs/theme cards
 #   - Terminal: anchored right-click dropdown (mouse + keyboard + Esc) + toggles
 #   - Hotkeys: filter, capture add, duplicate conflict, remove
@@ -105,7 +105,7 @@ function Invoke-GuiE2ESettings {
   Check (-not $script:E2E.GuiProc.HasExited) "gear opens the in-window settings UI"
   Check ((Get-Sessions).data.Count -eq $sessionCount) "opening settings leaves Core sessions intact"
 
-  Write-Host "[gui-e2e][settings] walk all 13 category pages"
+  Write-Host "[gui-e2e][settings] walk all 12 category pages"
   $pages = @(
     @{ key = "connections"; name = "settings-connections" },
     @{ key = "appearance"; name = "settings-appearance" },
@@ -118,7 +118,6 @@ function Invoke-GuiE2ESettings {
     @{ key = "highlights"; name = "settings-highlights" },
     @{ key = "quick-commands"; name = "settings-quick-commands" },
     @{ key = "mcp"; name = "settings-mcp" },
-    @{ key = "about"; name = "settings-about" },
     @{ key = "general"; name = "settings-general-return" }
   )
   foreach ($page in $pages) {
@@ -130,7 +129,9 @@ function Invoke-GuiE2ESettings {
   foreach ($removed in @("shell", "ssh", "vault")) {
     Check ($null -eq (Find-E2EUiaId -Id "settings-nav-$removed" -TimeoutMs 150)) "removed placeholder page '$removed' is absent from navigation"
   }
-  Check ($null -ne (Find-E2EUiaId -Id "settings-nav-about" -TimeoutMs 300)) "about page is pinned as a navigation entry"
+  Check ($null -eq (Find-E2EUiaId -Id "settings-nav-about" -TimeoutMs 300)) "about is no longer a standalone navigation entry"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-general-tab-basic" -TimeoutMs 800)) "General exposes the Basic tab"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-general-tab-about" -TimeoutMs 800)) "General exposes the About tab"
   Check ($null -eq (Find-E2EUiaId -Id "open-help" -TimeoutMs 150)) "top bar no longer exposes the removed help popover"
 
   # ------------------------------------------------------------------
@@ -163,6 +164,19 @@ function Invoke-GuiE2ESettings {
   Check ($null -eq (Find-E2EUiaId -Id "settings-window-density" -TimeoutMs 300)) "density control moved out of General into Appearance -> Interface"
   Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*false" -What "restore-layout toggle saved workspace.restore_layout: false"
   Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*true" -What "restore-layout toggle restored workspace.restore_layout: true"
+  if ($null -ne (Find-E2EUiaId -Id "settings-general-restore-sessions" -TimeoutMs 800)) {
+    Invoke-E2ESettingsToggle -Id "settings-general-restore-sessions" -Pattern "restore_sessions:\s*false" -What "restore-sessions toggle saved workspace.restore_sessions: false"
+    Invoke-E2ESettingsToggle -Id "settings-general-restore-sessions" -Pattern "restore_sessions:\s*true" -What "restore-sessions toggle restored workspace.restore_sessions: true"
+  }
+  if ($null -ne (Find-E2EUiaId -Id "settings-general-reset" -TimeoutMs 800)) {
+    Click-E2EUiaId "settings-general-reset" 4000 | Out-Null
+    Start-Sleep -Milliseconds 250
+    Check ($null -ne (Wait-E2EUiaId -Id "settings-general-reset-cancel" -TimeoutMs 2500)) "reset-defaults dialog opens with cancel action"
+    Shot "settings-general-reset-dialog"
+    Click-E2EUiaId "settings-general-reset-cancel" 4000 | Out-Null
+    Start-Sleep -Milliseconds 250
+    Check ($null -eq (Find-E2EUiaId -Id "settings-general-reset-cancel" -TimeoutMs 600)) "reset-defaults dialog cancel closes without resetting"
+  }
   Shot "settings-general-edited"
 
   # ------------------------------------------------------------------
@@ -475,9 +489,11 @@ function Invoke-GuiE2ESettings {
   Check ($null -ne (Find-E2EUiaId -Id "settings-nav-config-sync" -TimeoutMs 500)) "config-sync page rendered"
   Start-Sleep -Milliseconds 150
 
-  Write-Host "[gui-e2e][settings] about page carries help/config-folder links"
-  Open-SettingsPage "about"
-  Start-Sleep -Milliseconds 300
+  Write-Host "[gui-e2e][settings] About tab carries help/config-folder links"
+  Open-SettingsPage "general"
+  Start-Sleep -Milliseconds 250
+  Click-E2EUiaId "settings-general-tab-about" 4000 | Out-Null
+  Start-Sleep -Milliseconds 400
   Shot "settings-about"
   foreach ($aboutId in @(
       "settings-about-check-update", "settings-about-auto-update",
@@ -485,8 +501,10 @@ function Invoke-GuiE2ESettings {
       "settings-about-open-log-folder", "settings-about-github",
       "settings-about-issues", "settings-about-releases",
       "settings-about-config-folder")) {
-    Check ($null -ne (Find-E2EUiaId -Id $aboutId -TimeoutMs 2500)) "about page renders $aboutId"
+    Check ($null -ne (Find-E2EUiaId -Id $aboutId -TimeoutMs 2500)) "about tab renders $aboutId"
   }
+  Click-E2EUiaId "settings-general-tab-basic" 4000 | Out-Null
+  Start-Sleep -Milliseconds 250
 
   # ------------------------------------------------------------------
   # Esc returns to terminal

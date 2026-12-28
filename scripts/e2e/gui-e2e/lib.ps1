@@ -266,8 +266,6 @@ function New-E2EContext {
     ShotIndex = 0
     FocusRetries = 0
     DiagLog = $null
-    EditorMarker = $null
-    EditorHelper = $null
     CoreLogIndex = 0
     CoreOutPath = $null
     CoreErrPath = $null
@@ -295,8 +293,6 @@ function Initialize-E2EEnvironment {
   $e.WorkNative = $e.WorkDir -replace '\\', '/'
   $e.LogsNative = $e.LogsDir -replace '\\', '/'
   $e.Socket = "dotterm-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random)
-  $e.EditorMarker = Join-Path $e.Tmp "editor-marker.log"
-  $e.EditorHelper = Join-Path $e.Tmp "editor-helper.cmd"
 
   $e.PrevEnv = @{
     DOTTERM_SOCKET = $env:DOTTERM_SOCKET
@@ -437,8 +433,6 @@ connection:
 }
 "@
   Write-Utf8NoBom $e.QuickCommandsFile $quickJson
-  $helperBody = "@echo off`r`necho %*>> `"$($e.EditorMarker)`"`r`n"
-  Write-Utf8NoBom $e.EditorHelper $helperBody
   $globalYaml = @"
 schema_version: 1
 id: global
@@ -446,7 +440,7 @@ kind: global
 name: Global
 # e2e-global-comment
 app:
-  editor: '"$($e.EditorHelper)" {path}'
+  locale: null
 workspace:
   default_profile: gui-local
 logging:
@@ -1371,19 +1365,6 @@ function Open-SettingsPage {
   Fail "settings page '$PageKey' did not open after clicks"
 }
 
-# Kept for optional external-editor coverage (e.g. settings -> config file page
-# "Show config file" button). The old right-click gear / picker right-click
-# edit entry points are intentionally gone and are no longer tested.
-function Wait-EditorMarker([string]$needle, [int]$TimeoutMs = 6000) {
-  $e = $script:E2E
-  $null = Wait-Until {
-    if (Test-Path -LiteralPath $e.EditorMarker) {
-      $text = Get-Content -LiteralPath $e.EditorMarker -Raw -ErrorAction SilentlyContinue
-      if ($text -match [regex]::Escape($needle)) { $true } else { $null }
-    } else { $null }
-  } $TimeoutMs "external editor marker containing $needle"
-}
-
 # Shared status-bar recording toggle check (status-recording segment owned by
 # the builtin logging plugin; clicks run Core plugin.action with source=gui).
 # Pass the segment point explicitly so coordinates stay centralized.
@@ -1478,9 +1459,9 @@ function Get-UiLayout {
   $w = [int]$script:E2E.Width
   $h = [int]$script:E2E.Height
 
-  # --- top bar: [tabs...] [+] [picker] ... [gear] [win controls] ---
-  # Gear is 42px, then 3x46px Windows caption buttons; no dock toggle, no help button.
-  # Top bar geometry is preserved by the chrome refactor (38/42/46 widths).
+  # --- top bar: [tabs...] [+] ... [select profile pill] [settings pill] [win controls] ---
+  # Right cluster uses capsules; UIA ids are preferred and this table is only a
+  # fallback when accessibility lookup is unavailable.
   $topWinControlsW = 138
   $topGearW = 42
   $topRowY = 19
@@ -1525,19 +1506,19 @@ function Get-UiLayout {
 
   # --- connection selector (picker): shared Dialog Top (width overlay 520 rem) ---
   # card top = top bar (38), body padding y 20, search 36, gap 8,
-  # group header 30, row 44 (all scaled by $scale).
+  # group header 30, row 44 (all scaled by $scale); no open-folder footer.
   $pickerW = [int](520 * $scale)
   $pickerLeft = [int](($w - $pickerW) / 2)
   $pickerMaxH = [int](720 * $scale)
   $pickerHeaderH = [int](30 * $scale)
   $pickerRow = @{ X = [int]($w / 2); Y = [int](38 + (20 + 36 + 8 + 30 + 22) * $scale) }
-  $pickerFolder = @{ X = [int]($pickerLeft + 30); Y = [int]($h - 80) }
 
   # --- settings navigation (y centers for the 1440x900 compact density) ---
   # Nav rows: 34px high + 1px gap, top padding 20 below the 38px top bar.
-  # Nine categories: General (old Application + Window), Appearance (Font /
-  # Color scheme tabs), Connections, Terminal, Config sync, Hotkeys, MCP,
-  # Plugins, Config file. Vault / Shell / SSH placeholders were removed.
+  # Twelve categories (docs/12 §4): General (Basic / About tabs), Appearance,
+  # Connections, Terminal, Config sync, Hotkeys, Plugins, Config file, Logging,
+  # Highlights, Quick commands, MCP. Vault / Shell / SSH / standalone About
+  # placeholders were removed. UIA ids are used for navigation.
   $settingsNav = @{
     X = 100
     general = 75
@@ -1618,7 +1599,7 @@ function Get-UiLayout {
     RemoveFirstConfigured = @{ X = 838; Y = 174 }
   }
   # Config file page: editor fills the remaining window height; footer is
-  # anchored at the bottom (right-aligned folder button + save button).
+  # anchored at the bottom (open-folder path field + save button).
   $settingsConfigFile = @{
     Editor = @{ X = 500; Y = 320 }
     OpenFolder = @{ X = 800; Y = 863 }
@@ -1719,7 +1700,6 @@ function Get-UiLayout {
       MaxHeight = $pickerMaxH
       HeaderHeight = $pickerHeaderH
       Row = $pickerRow
-      Folder = $pickerFolder
     }
     Settings = @{
       NavX = $settingsNav.X
