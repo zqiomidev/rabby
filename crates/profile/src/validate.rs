@@ -1,6 +1,8 @@
 //! L2 JSON Schema + L3 semantic validation.
 
-use std::{collections::HashSet, sync::OnceLock};
+use std::collections::HashSet;
+#[cfg(feature = "validation")]
+use std::sync::OnceLock;
 
 use rabby_protocol::Diagnostic;
 use serde_json::Value;
@@ -9,11 +11,14 @@ use crate::{
     diagnostic::{diagnostic, Format, SpanMap, SourceRange},
     inherit::ResolvedProfile,
     model::{
-        from_value, json_schema, parse_mcp_bind_addr, ConnectionConfig, Profile, ProfileKind,
+        from_value, parse_mcp_bind_addr, ConnectionConfig, Profile, ProfileKind,
         KEYMAP_ACTIONS, SUPPORTED_SCHEMA_VERSION,
     },
     parse::parse,
 };
+
+#[cfg(feature = "validation")]
+use crate::model::json_schema;
 
 /// Built-in semantic icon names (docs/03 §4, docs/07 §2.6) that override the
 /// GUI auto-detected shell/profile badge. `file:`/path values are intentionally
@@ -52,9 +57,11 @@ pub fn is_valid_custom_icon_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+#[cfg(feature = "validation")]
 static VALIDATOR: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
 
 /// Compiled JSON Schema 2020-12 validator (compiled exactly once, reused).
+#[cfg(feature = "validation")]
 pub fn schema_validator() -> &'static jsonschema::JSONSchema {
     VALIDATOR.get_or_init(|| {
         let schema = json_schema();
@@ -171,6 +178,7 @@ pub fn validate_value(
     let mut diagnostics = Vec::new();
 
     // L2: JSON Schema 2020-12
+    #[cfg(feature = "validation")]
     if let Err(errors) = schema_validator().validate(value) {
         for err in errors {
             let raw_pointer = err.instance_path.to_string();
@@ -226,6 +234,7 @@ pub fn validate_value(
 
 /// Pinpoint schema failures produced by `oneOf`/`anyOf` union branches and
 /// `additionalProperties` so diagnostics land on the exact offending key.
+#[cfg(feature = "validation")]
 fn refine_schema_error(
     root: &Value,
     pointer: &str,
@@ -275,6 +284,7 @@ fn refine_schema_error(
     None
 }
 
+#[cfg(feature = "validation")]
 fn pointer_lookup<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> {
     let mut cur = root;
     for seg in pointer.split('/').skip(1) {

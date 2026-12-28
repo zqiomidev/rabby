@@ -14,6 +14,12 @@ updated: 2026-12-28
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
 
+- **最新优化（2026-12-28，CLI 薄壳化，Release 11.29 MB → 3.40 MB，未推送）**：
+  - `rabby mcp` 改为薄 launcher，启动 `rabby-daemon --mcp-stdio`（隐藏内部模式，不启动 Core daemon/socket）复用 `crates/mcp-server` stdio 适配器；`crates/mcp-server` 增加默认开启的 `http` feature，只由 Core 启用，CLI 不再链接 `rmcp`/`axum`/`hyper`/`tower` 等 MCP/HTTP 栈；
+  - 新增 `profile.import` Core RPC（`Request::ProfileImport`、`ProfileImportResult`、core-client 阻塞/异步方法与 Core `profile_import` 模块），CLI `profile import` 只读文件并调用 Core 校验/原子写入；移除 CLI 本地导入校验逻辑；
+  - `rabby-profile` 增加可选 `validation` feature（默认开启，仅 Core/GUI/profile-store 启用），CLI 构建图不再包含 `jsonschema`/`fancy-regex`/`url`；将 `BUILTIN_PROFILES`/`builtin_profile_ids` 上移到 `crates/profile`，CLI 移除 `rabby-profile-store`、`rabby-logging`、`serde_yaml` 直接依赖并使用 `rabby-paths`；
+  - CLI Release 体积 `11,293,696 → 3,396,608` 字节（约 **-69.9%**）；`rabby-daemon` 保有完整 MCP stdio/HTTP 共享库，GUI 仍 23 MB、daemon 仍 27 MB；
+  - 验证：core e2e 236 assertions、mcp-server e2e 24 tests、CLI 单测 15、Core `profile_import` 单测 2、非 GUI workspace 测试、GUI 默认 lib 223/1、源码守护 27、gpu-test 无头 272/1 全通过；真机 GUI e2e 未重跑（改动不涉 UI）。
 - **最新重构（2026-12-28，全面改名 Rabby、品牌单一源与界面微调，未推送）**：全仓工作树从旧名切换为 **Rabby / rabby**（按禁兼容总则，无旧名别名/迁移）：Cargo 包/库/二进制 `rabby-*`、CLI `rabby`、Core 包 `rabby-core` 通过 `[[bin]]` 输出 `rabby-daemon`、GUI `rabby-gui`；环境变量 `RABBY_*`、数据目录 `%APPDATA%\rabby`、keyring/IPC/项目配置目录 `.rabby/profiles`、打包产物 `Rabby-<ver>-windows-x64-*`、脚本 `rabby-path-env.ps1`、文档/CI/e2e/示例全同步；新增品牌唯一源 `crates/brand/src/lib.rs`（静态 `rabby_brand` 常量）+ `tools/brand`（`brand-tool check`/`rename`），运行时展示名/路径/IPC/keyring/环境变量/二进制名/MCP 名称/User-Agent 等引用常量；自动检测 PowerShell 名称精简为 `PowerShell`（`Windows PowerShell` 仅保留系统路径/说明），顶栏胶囊宽度收紧为 `128/96` 且「选择配置」移除尾部箭头，快速命令栏 chip 间距 `space.sm`（8px）、加号按钮图标改为内联 16px。
 - **最新合并（2026-12-28，UI 方案 B、设置/配置/打包批次，未推送）**：线性合入 C–H 六条分支：
   - 侧栏方案 B（圆角卡片、`metrics.nav.width=200` 与标签宽度解耦）、设置侧栏 16-viewBox 线性图标 20 档（`ui_icon_nav_item`）、顶栏右侧「选择配置」「设置」胶囊按钮：`f27b22d`、`b2ac0d5`；

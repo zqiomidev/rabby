@@ -46,7 +46,7 @@ updated: 2026-12-28
 
 - 完整 CLI 网关，所有常规命令经共享操作层调用 Core。
 - **Core 自动拉起**：普通 CLI 命令发现 Core 未运行时自动启动 `rabby-daemon.exe`（detached + 单实例锁 + 等 socket 就绪）；已运行则直连。
-- **MCP 例外**：`rabby mcp` 以 stdio MCP 模式运行，绝不启动 Core；Core 不存在返回 `core_unavailable` 并提示用 GUI 或 CLI 启动。
+- **MCP 例外**：`rabby mcp` 作为薄 launcher 启动 `rabby-daemon --mcp-stdio`（同源共享库 stdio 适配器），绝不启动 Core daemon/socket；Core 不存在返回 `core_unavailable` 并提示用 GUI 或 CLI 启动。
 - `rabby gui`：按 `current_exe()` 定位 `rabby-gui(.exe)`（兼容开发 target/debug|release 布局），不依赖当前目录；`RABBY_GUI` 可显式覆盖路径。
 - 环境变量/路径解析使用 `RABBY_*`（`RABBY_CORE`、`RABBY_SOCKET`、`RABBY_DATA_DIR`、`RABBY_PORTABLE`、`RABBY_STATE_DIR`、`RABBY_LOG_DIR`、`RABBY_PLUGIN_DIRS`、`RABBY_GUI`）；**无旧名兼容分支**。
 - GUI 启动同样自动拉起 Core；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态。

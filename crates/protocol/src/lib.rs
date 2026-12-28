@@ -271,6 +271,15 @@ pub struct ProfileDocument {
     pub icon_svg: Option<String>,
 }
 
+/// Result of importing a Profile file into the user Profile directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileImportResult {
+    pub id: String,
+    pub path: String,
+    pub format: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: String,
@@ -876,6 +885,18 @@ pub enum Request {
     ProfileSave { id: String, expected_revision: u64, content: String },
     /// Create a brand-new user configuration file (never overwrites).
     ProfileCreate { id: String, content: String },
+    /// Validate and import a Profile YAML into the user Profile directory.
+    ProfileImport {
+        /// Original file path/name used for extension checks and diagnostics.
+        file_name: String,
+        content: String,
+        /// Optional id override (`--id`); comments are preserved on rewrite.
+        #[serde(default)]
+        id: Option<String>,
+        /// Overwrite an existing user Profile with the same id.
+        #[serde(default)]
+        force: bool,
+    },
     /// Delete a user configuration file (built-in/auto are read-only).
     ProfileDelete { id: String },
     ProfileWatch,
@@ -1045,6 +1066,7 @@ pub enum Response {
     Profile(ProfileDocument),
     Diagnostics(Vec<Diagnostic>),
     Saved { revision: u64 },
+    ProfileImport(ProfileImportResult),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     /// Result of `Request::SessionFocus`: the focused id plus its session

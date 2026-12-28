@@ -7322,16 +7322,12 @@ dependencies = [
  "rabby-brand",
  "rabby-core-client",
  "rabby-ipc",
- "rabby-logging",
- "rabby-mcp-server",
  "rabby-paths",
  "rabby-plugin",
  "rabby-profile",
- "rabby-profile-store",
  "rabby-protocol",
  "rabby-secrets",
  "serde_json",
- "serde_yaml",
  "tempfile",
 ]
 

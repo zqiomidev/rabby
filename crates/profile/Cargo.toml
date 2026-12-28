@@ -7,13 +7,17 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+default = ["validation"]
+validation = ["dep:jsonschema"]
+
 [dependencies]
 rabby-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
 schemars.workspace = true
-jsonschema = { workspace = true, features = ["draft202012"] }
+jsonschema = { workspace = true, features = ["draft202012"], optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 rabby-logging = { path = "../logging" }

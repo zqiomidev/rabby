@@ -1,30 +1,41 @@
 //! MCP Server runners (stdio + Streamable HTTP) shared by the `mcp-server`
 //! binary, `cli mcp`, and Core's embedded Streamable HTTP listener.
 
+#[cfg(feature = "http")]
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "http")]
+use std::sync::Mutex;
 
+#[cfg(feature = "http")]
 use axum::Router;
-use rabby_core_client::{AsyncClient, ClientError};
+#[cfg(feature = "http")]
+use rabby_core_client::AsyncClient;
+use rabby_core_client::ClientError;
+#[cfg(feature = "http")]
 use rabby_profile::McpServerSettings;
-use rmcp::{
-    transport::{
-        stdio,
-        streamable_http_server::{session::local::LocalSessionManager, tower::StreamableHttpService},
-        StreamableHttpServerConfig,
-    },
-    ServiceExt,
+use rmcp::{transport::stdio, ServiceExt};
+#[cfg(feature = "http")]
+use rmcp::transport::{
+    streamable_http_server::{session::local::LocalSessionManager, tower::StreamableHttpService},
+    StreamableHttpServerConfig,
 };
+#[cfg(feature = "http")]
 use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "http")]
 use crate::auth;
+#[cfg(feature = "http")]
 use crate::config::fetch_global_settings;
+#[cfg(feature = "http")]
 use crate::connections::{ConnectionInfo, ConnectionTracker};
+#[cfg(feature = "http")]
 use crate::security::{self, HttpRuntimeConfig};
 use crate::server::{McpServer, ServerContext, TransportMode};
 
 /// Maximum accepted Streamable HTTP request body size (bytes) used by
 /// [`build_http_router`] without explicit configuration.
+#[cfg(feature = "http")]
 pub const MAX_HTTP_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 
 /// Transport to serve MCP on.
@@ -135,6 +146,7 @@ pub fn run_stdio_blocking(options: ServerOptions) -> Result<(), ClientError> {
 /// token (`secret://` keychain reference or a generated high-entropy base64
 /// token), a valid bind address (`--bind` overrides `mcp_server.http.bind`),
 /// explicit non-loopback opt-in and all access/limit settings.
+#[cfg(feature = "http")]
 pub async fn resolve_http_settings(
     client: &AsyncClient,
     bind_override: Option<&str>,
@@ -160,6 +172,7 @@ pub async fn resolve_http_settings(
 
 /// Build the Streamable HTTP router with the full access/limits guard and
 /// bearer authentication (docs/06 §4.1).
+#[cfg(feature = "http")]
 pub fn build_http_router_with_config(
     ctx: Arc<ServerContext>,
     token: rabby_secrets::SecretValue,
@@ -170,6 +183,7 @@ pub fn build_http_router_with_config(
 
 /// Build the Streamable HTTP router with an optional authenticated-client
 /// tracker layered inside bearer authentication.
+#[cfg(feature = "http")]
 pub fn build_http_router_with_tracker(
     ctx: Arc<ServerContext>,
     token: rabby_secrets::SecretValue,
@@ -195,12 +209,14 @@ pub fn build_http_router_with_tracker(
 
 /// Build the Streamable HTTP router protected by bearer authentication using
 /// the default loopback access/limit configuration.
+#[cfg(feature = "http")]
 pub fn build_http_router(ctx: Arc<ServerContext>, token: rabby_secrets::SecretValue) -> Router {
     let config = HttpRuntimeConfig::default_loopback();
     build_http_router_with_config(ctx, token, &config)
 }
 
 /// A running embedded Streamable HTTP listener (owned by Core, docs/06 §4).
+#[cfg(feature = "http")]
 pub struct HttpListenerHandle {
     addr: SocketAddr,
     shutdown: CancellationToken,
@@ -209,6 +225,7 @@ pub struct HttpListenerHandle {
     connections: Arc<ConnectionTracker>,
 }
 
+#[cfg(feature = "http")]
 impl HttpListenerHandle {
     /// Actual bound local address.
     pub fn local_addr(&self) -> SocketAddr {
@@ -249,6 +266,7 @@ impl HttpListenerHandle {
 /// Bind and start a Streamable HTTP listener in a background task. Binding
 /// errors are returned as structured errors (`http_bind_failed`); serve errors
 /// are recorded on the handle and never panic the caller (Core).
+#[cfg(feature = "http")]
 pub async fn start_http_listener(
     ctx: Arc<ServerContext>,
     token: rabby_secrets::SecretValue,
@@ -297,6 +315,7 @@ pub async fn start_http_listener(
 
 /// Serve MCP over Streamable HTTP with mandatory bearer authentication and
 /// full access/limit controls (used by Core embedded Streamable HTTP).
+#[cfg(feature = "http")]
 pub async fn run_http(options: ServerOptions) -> Result<(), ClientError> {
     // 1. Open the optional default Profile first (core_unavailable surfaces here).
     let ctx = prepare_context(&options, TransportMode::Http).await?;
@@ -343,6 +362,7 @@ pub async fn run_http(options: ServerOptions) -> Result<(), ClientError> {
 }
 
 /// Dispatch by transport.
+#[cfg(feature = "http")]
 pub async fn run(options: ServerOptions) -> Result<(), ClientError> {
     match options.transport {
         TransportKind::Stdio => run_stdio(options).await,
@@ -394,6 +414,7 @@ mod tests {
         assert!(err.message.contains(&socket));
     }
 
+    #[cfg(feature = "http")]
     #[tokio::test]
     async fn resolve_http_settings_rejects_missing_core() {
         let socket = format!(

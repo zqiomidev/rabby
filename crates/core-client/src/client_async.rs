@@ -15,8 +15,8 @@ use rabby_protocol::{
 use tokio::time::Instant;
 
 use crate::dto::{
-    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
-    ProfileSaveResult,
+    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileImportResult,
+    ProfileListResult, ProfileSaveResult,
     ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
     SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
     SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SessionStatsResult,
@@ -25,7 +25,7 @@ use crate::dto::{
 use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
 use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
-    ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
+    ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
     SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams,
@@ -443,6 +443,26 @@ impl AsyncClient {
                 revision,
             }),
             other => Err(unexpected_response("saved", &other)),
+        }
+    }
+
+    pub async fn profile_import(
+        &self,
+        params: ProfileImportParams,
+    ) -> Result<ProfileImportResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::ProfileImport {
+                file_name: params.file_name,
+                content: params.content,
+                id: params.id,
+                force: params.force,
+            })
+            .await?
+        {
+            Response::ProfileImport(result) => Ok(result),
+            other => Err(unexpected_response("profileImport", &other)),
         }
     }
 

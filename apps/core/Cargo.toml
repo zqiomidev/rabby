@@ -16,7 +16,7 @@ rabby-brand.workspace = true
 rabby-paths.workspace = true
 rabby-ipc.workspace = true
 rabby-protocol.workspace = true
-rabby-profile.workspace = true
+rabby-profile = { workspace = true, features = ["validation"] }
 rabby-profile-store.workspace = true
 rabby-secrets.workspace = true
 rabby-session.workspace = true
@@ -29,7 +29,7 @@ rabby-adapter-serial = { path = "../../crates/adapter-serial" }
 rabby-adapter-telnet = { path = "../../crates/adapter-telnet" }
 rabby-adapter-wsl = { path = "../../crates/adapter-wsl" }
 rabby-logging = { path = "../../crates/logging" }
-rabby-mcp-server = { workspace = true }
+rabby-mcp-server = { workspace = true, features = ["http"] }
 tokio.workspace = true
 clap.workspace = true
 anyhow.workspace = true

@@ -300,6 +300,7 @@ impl GuiApp {
             }
             Response::PluginHello { .. }
             | Response::PluginStatus(_)
+            | Response::ProfileImport(_)
             | Response::SessionRead(_)
             | Response::HooksSubscribed { .. } => {}
             // P0: chunked snapshots are consumed by clients that opt into

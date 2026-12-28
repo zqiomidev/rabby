@@ -125,6 +125,7 @@ pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
         Response::Profile(_) => "profile",
         Response::Diagnostics(_) => "diagnostics",
         Response::Saved { .. } => "saved",
+        Response::ProfileImport(_) => "profileImport",
         Response::Session(_) => "session",
         Response::Sessions(_) => "sessions",
         Response::SessionFocus { .. } => "sessionFocus",

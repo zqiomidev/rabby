@@ -15,18 +15,14 @@ path = "src/main.rs"
 [dependencies]
 rabby-brand.workspace = true
 rabby-core-client = { path = "../../crates/core-client" }
-rabby-mcp-server = { workspace = true }
 rabby-paths.workspace = true
 rabby-ipc.workspace = true
 rabby-profile.workspace = true
-rabby-profile-store.workspace = true
 rabby-secrets.workspace = true
 rabby-protocol.workspace = true
 rabby-plugin.workspace = true
-rabby-logging.workspace = true
 clap.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

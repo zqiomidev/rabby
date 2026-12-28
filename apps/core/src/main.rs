@@ -6,6 +6,7 @@ mod mcp_http;
 mod metrics;
 mod outbox;
 mod plugins;
+mod profile_import;
 mod rpc;
 mod wasm_plugins;
 #[cfg(test)]
@@ -103,6 +104,19 @@ struct Args {
     /// unaffected.
     #[arg(long = "no-mcp-autostart")]
     no_mcp_autostart: bool,
+    /// Internal: run the MCP Server stdio adapter in this process (launched by
+    /// `rabby mcp`; does not start the Core daemon/socket).
+    #[arg(long = "mcp-stdio", hide = true)]
+    mcp_stdio: bool,
+    /// Internal: optional startup Profile for `--mcp-stdio`.
+    #[arg(long = "mcp-profile", value_name = "PROFILE_ID", hide = true)]
+    mcp_profile: Option<String>,
+    /// Internal: close sessions opened by `--mcp-stdio` on exit.
+    #[arg(long = "mcp-close-on-exit", hide = true)]
+    mcp_close_on_exit: bool,
+    /// Internal: background/non-focusing mode for `--mcp-stdio`.
+    #[arg(long = "mcp-background", hide = true)]
+    mcp_background: bool,
 }
 
 fn env_truthy(name: &str) -> bool {
@@ -123,6 +137,30 @@ enum DataPlaneArg {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+
+    if args.mcp_stdio {
+        let options = rabby_mcp_server::ServerOptions {
+            socket: resolve_socket_name(args.socket.as_deref()),
+            transport: rabby_mcp_server::TransportKind::Stdio,
+            bind: None,
+            profile: args.mcp_profile,
+            close_on_exit: args.mcp_close_on_exit,
+            background: args.mcp_background,
+        };
+        return match rabby_mcp_server::run_stdio(options).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let text = serde_json::to_string(&error.to_value()).unwrap_or_else(|_| {
+                    format!(
+                        "{{\"code\":\"{}\",\"message\":\"{}\"}}",
+                        error.code, error.message
+                    )
+                });
+                eprintln!("{text}");
+                std::process::exit(1);
+            }
+        };
+    }
 
     let socket_name = resolve_socket_name(args.socket.as_deref());
     let _lock_file = acquire_single_instance_lock(&socket_name)?;

@@ -70,6 +70,32 @@ pub struct ProfileCreateParams {
     pub content: String,
 }
 
+/// Parameters for `profile.import`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileImportParams {
+    /// Original file path/name used for extension checks and diagnostics.
+    pub file_name: String,
+    /// Full YAML content read from the source file.
+    pub content: String,
+    /// Optional id override applied before validation/writing.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Overwrite an existing user Profile with the same id.
+    #[serde(default)]
+    pub force: bool,
+}
+
+impl ProfileImportParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("file_name", &self.file_name)?;
+        if let Some(id) = &self.id {
+            require_non_empty("id", id)?;
+        }
+        Ok(())
+    }
+}
+
 impl ProfileCreateParams {
     pub fn validate(&self) -> Result<(), ClientError> {
         require_non_empty("id", &self.id)?;

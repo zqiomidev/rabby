@@ -2,6 +2,7 @@
 //! controlled variable expansion (docs/03, docs/04).
 
 pub mod assets;
+pub mod builtin;
 pub mod diagnostic;
 pub mod inherit;
 mod logging_checks;
@@ -12,6 +13,7 @@ pub mod validate;
 pub mod variables;
 
 pub use assets::{is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES};
+pub use builtin::{builtin_profile_ids, BUILTIN_PROFILES};
 pub use diagnostic::{diagnostic, Diagnostic, Format, SourceRange, SpanMap};
 pub use inherit::{
     apply_profile_defaults, merge_into, resolve, InheritError, ProfileNode, ResolvedProfile,
@@ -56,9 +58,11 @@ pub use operations::{
 };
 pub use parse::{format_from_path, parse, ParsedDocument};
 pub use validate::{
-    is_valid_mcp_token, is_valid_secret_ref, kind_of, normalize_key_combo, schema_validator,
+    is_valid_mcp_token, is_valid_secret_ref, kind_of, normalize_key_combo,
     validate_resolved, validate_text, validate_value, SemanticContext, ValidationReport,
 };
+#[cfg(feature = "validation")]
+pub use validate::schema_validator;
 pub use variables::{expand_profile, expand_variables, std_env, template_parameters, VariableError};
 
 #[cfg(test)]

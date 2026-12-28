@@ -2,6 +2,14 @@
 
 > Rabby 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-28（CLI 薄壳化：MCP stdio 委托 daemon、ProfileImport 迁移 Core、可选校验与体积优化）
+
+- **CLI 薄壳化**：`rabby mcp` 改为薄 launcher，启动 `rabby-daemon --mcp-stdio`（隐藏内部模式，仅运行共享库 stdio 适配器，不启动 Core daemon/socket；Core unavailable 仍返回结构化错误）；`crates/mcp-server` 的 HTTP 依赖改为默认开启的 `http` feature（仅 Core 启用），CLI 不再链接 `rmcp`/`axum`/`hyper`/`tower` 等依赖；CLI 仍支持 `plugin validate/enable/disable`、`secret`、`logs`、`gui` 本地命令。
+- **ProfileImport 迁移 Core**：新增 `Request::ProfileImport` / `Response::ProfileImport(ProfileImportResult)` 与 `core-client` 阻塞/异步 `profile_import`；Core 新增 `profile_import` 模块负责扩展名检查、YAML 解析/校验、`--id` 注释保留重写、冲突/内置 id 保护与原子写入，CLI `profile import` 仅读取源文件并调用 Core RPC。
+- **可选校验与依赖精简**：`rabby-profile` 增加可选 `validation` feature（默认开启，Core/GUI/profile-store 启用；CLI 构建图不包含 `jsonschema`/`fancy-regex`/`url`）；内置 Profile 模板与 `builtin_profile_ids` 移至 `crates/profile`；CLI 移除 `rabby-profile-store`、`rabby-logging`、`serde_yaml` 直接依赖，日志目录改用 `rabby-paths`。
+- **体积与验证**：CLI Release 从 `11,293,696` 字节降至 `3,396,608` 字节（**-69.9%**）；core e2e 236 assertions、mcp-server e2e 24 tests、CLI 单测 15、Core `profile_import` 单测 2、非 GUI workspace 测试、GUI 默认 lib 223/1、源码守护 27、gpu-test 无头 272/1 全通过；同步 docs/02、docs/06、docs/09、AGENTS、README。
+- **说明**：`rabby-daemon` 与 `rabby-gui` 体积保持不变（daemon 仍包含 Wasmtime/SSH/全部适配器与 MCP HTTP/stdio 共享库）；CLI 改动的真机 GUI e2e 未重跑。
+
 ### 2026-12-28（品牌全面改名 Rabby、品牌单一源、Core 输出 rabby-daemon 与界面微调）
 
 - **品牌重构**：全仓从旧名全面切换为 **Rabby / rabby**（不做旧名兼容、别名或数据迁移）：Cargo 包/库/二进制统一 `rabby-*`、CLI `rabby`、Core 包 `rabby-core` 的 `[[bin]]` 输出 `rabby-daemon`、GUI `rabby-gui`；环境变量 `RABBY_*`、数据目录 `%APPDATA%\rabby`、IPC 基名 `rabby`、keyring 服务名 `rabby`、项目配置目录 `.rabby/profiles`、打包产物 `Rabby-<ver>-windows-x64-setup.exe`/`-portable.zip`、PATH 脚本 `rabby-path-env.ps1`、文档/AGENTS/CI/示例/e2e 全量同步；清理旧 `dist/` 残留产物。

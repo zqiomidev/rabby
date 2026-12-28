@@ -113,7 +113,7 @@ Core **不做**：
 
 - 持有 GUI 的本地布局。
 
-- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 由 `rabby mcp`（CLI 内嵌库）提供；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `06-mcp-server.md` §4.5）。不再提供独立 MCP 可执行程序。
+- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 入口由 `rabby mcp` 校验并启动 `rabby-daemon --mcp-stdio`（同一库内嵌于 daemon 二进制，仅运行 MCP stdio 适配器，不启动 Core daemon/socket）；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `06-mcp-server.md` §4.5）。CLI 二进制不链接 MCP 依赖栈，也不再提供独立 MCP 可执行程序。
 
 - 不做 MCP Client，不连接第三方 MCP Server。
 
@@ -166,17 +166,17 @@ GUI **不持有**：
 
 - `mcp --profile <id>`：以 stdio MCP Server 运行并自动打开指定 Profile（复用 `mcp-server` 库；**不启动 Core**，Core 未运行返回 `core_unavailable`）。
 
-- 自动启动 Core：普通 CLI 命令（含 `attach`）与 GUI 启动/连接时，若 Core 未运行则拉起 detached Core（单实例锁 + 等待 socket 就绪）后连接；已运行则直连。`mcp` 与 `secret` 保持 client-only（不启动 Core）；`profile import`、`plugin validate/enable/disable`、`logs`、`gui` 为本地命令（既不连接也不启动 Core）。MCP Server 与 CLI `mcp` 模式不参与 Core 启动。
+- 自动启动 Core：普通 CLI 命令（含 `attach`）与 GUI 启动/连接时，若 Core 未运行则拉起 detached Core（单实例锁 + 等待 socket 就绪）后连接；已运行则直连。`mcp` 与 `secret` 保持 client-only（不启动 Core）；`plugin validate/enable/disable`、`logs`、`gui` 为本地命令（既不连接也不启动 Core）；`profile import` 经 Core `profile.import` RPC 校验并原子写入用户 Profile 目录（普通 Core 命令，可自动拉起 Core）。MCP Server 与 CLI `mcp` 模式不参与 Core 启动。
 
 - 统一输出 JSON 与结构化错误 `{code, message}`；与 MCP 共用共享操作层（§2.5），不自研参数校验/等待/快照逻辑。
 
 ### 2.4 MCP Server
 
-共享库 `crates/mcp-server`（`rmcp` Server），由 `rabby mcp` stdio 入口与 Core 内嵌 HTTP 复用，负责：
+共享库 `crates/mcp-server`（`rmcp` Server），由 `rabby-daemon --mcp-stdio`（`rabby mcp` 启动）与 Core 内嵌 HTTP 复用，负责：
 
 - 以 **MCP Server** 身份向外部 Agent 提供 Tools：stdio（默认，含 `terminal mcp --profile <id>` CLI 集成入口）与 Streamable HTTP。
 
-- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 由 `rabby mcp` 复用同一库。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `06-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
+- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 入口由 `rabby mcp` 启动 daemon 二进制的隐藏 `--mcp-stdio` 模式复用同一库（不启动 Core daemon）。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `06-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
 
 - **不启动 Core**：Core 未运行时返回 `core_unavailable` 并提示通过 GUI/CLI 启动；Core 自动拉起只由 GUI 与普通 CLI 命令负责（共享操作层提供启动能力，但 MCP 模式禁用）。
 
@@ -220,7 +220,7 @@ GUI **不持有**：
   apps/
     core/              # daemon 入口（组合根）
     gui/               # GPUI 入口
-    cli/               # clap 入口（共享操作层适配器；内嵌 rabby mcp stdio）
+    cli/               # clap 薄入口（共享操作层适配器；`rabby mcp` 启动 daemon `--mcp-stdio`）
 
   crates/
     protocol/          # IPC DTO、RPC、事件、版本、能力协商

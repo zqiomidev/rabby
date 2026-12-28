@@ -41,7 +41,7 @@ rabby-paths = { path = "crates/paths" }
 rabby-ipc = { path = "crates/ipc" }
 rabby-core-client = { path = "crates/core-client" }
 rabby-sdk = { path = "crates/sdk" }
-rabby-profile = { path = "crates/profile" }
+rabby-profile = { path = "crates/profile", default-features = false }
 rabby-profile-store = { path = "crates/profile-store" }
 rabby-profile-detect = { path = "crates/profile-detect" }
 rabby-logging = { path = "crates/logging" }
@@ -55,7 +55,7 @@ rabby-ui-kit = { path = "crates/ui-kit" }
 rabby-adapter-pty = { path = "crates/adapter-pty" }
 rabby-adapter-ssh = { path = "crates/adapter-ssh" }
 rabby-plugin = { path = "crates/plugin" }
-rabby-mcp-server = { path = "crates/mcp-server" }
+rabby-mcp-server = { path = "crates/mcp-server", default-features = false }
 
 # 序列化与配置
 serde = { version = "1", features = ["derive"] }

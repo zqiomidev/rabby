@@ -24,7 +24,7 @@ gpu-test = ["gpu", "gpui-kit/test-support"]
 [dependencies]
 rabby-brand.workspace = true
 rabby-paths = { workspace = true }
-rabby-profile = { workspace = true }
+rabby-profile = { workspace = true, features = ["validation"] }
 rabby-protocol = { workspace = true }
 rabby-ipc = { workspace = true }
 interprocess = { workspace = true }

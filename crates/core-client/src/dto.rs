@@ -42,6 +42,8 @@ pub struct ProfileValidateResult {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+pub use rabby_protocol::ProfileImportResult;
+
 /// `profile.save` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileSaveResult {

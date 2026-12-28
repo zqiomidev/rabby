@@ -13,13 +13,13 @@ use crate::dto::{
     source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
     ProfileSaveResult, ProfileShowResult, ProfileValidateResult, SessionCloseResult,
     SessionFocusResult, SessionInputResult, SessionListResult, SessionLoggingResult,
-    SessionOpenResult, SessionReconnectResult, SessionResizeResult, SessionSnapshotResult,
+    ProfileImportResult, SessionOpenResult, SessionReconnectResult, SessionResizeResult, SessionSnapshotResult,
     SessionStatsResult, SystemStatus, WaitMatch,
 };
 use crate::error::{unexpected_response, ClientError};
 use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
-    ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
+    ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
     SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams,
@@ -268,6 +268,22 @@ impl BlockingClient {
                 revision,
             }),
             other => Err(unexpected_response("saved", &other)),
+        }
+    }
+
+    pub fn profile_import(
+        &mut self,
+        params: ProfileImportParams,
+    ) -> Result<ProfileImportResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::ProfileImport {
+            file_name: params.file_name,
+            content: params.content,
+            id: params.id,
+            force: params.force,
+        })? {
+            Response::ProfileImport(result) => Ok(result),
+            other => Err(unexpected_response("profileImport", &other)),
         }
     }
 

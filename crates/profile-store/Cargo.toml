@@ -10,7 +10,7 @@ repository.workspace = true
 [dependencies]
 rabby-brand.workspace = true
 rabby-paths.workspace = true
-rabby-profile.workspace = true
+rabby-profile = { workspace = true, features = ["validation"] }
 rabby-profile-detect.workspace = true
 rabby-protocol.workspace = true
 notify.workspace = true

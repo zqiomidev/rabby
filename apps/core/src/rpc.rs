@@ -196,6 +196,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::ProfileValidate { .. } => PluginDecision::Denied("profile.validate"),
         Request::ProfileSave { .. } => PluginDecision::Denied("profile.save"),
         Request::ProfileCreate { .. } => PluginDecision::Denied("profile.create"),
+        Request::ProfileImport { .. } => PluginDecision::Denied("profile.import"),
         Request::ProfileDelete { .. } => PluginDecision::Denied("profile.delete"),
         Request::ProfileWatch => PluginDecision::Denied("profile.watch"),
         Request::SessionOpen { .. } => PluginDecision::Denied("session.open"),
@@ -229,6 +230,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::ProfileValidate { .. } => "profile.validate",
         Request::ProfileSave { .. } => "profile.save",
         Request::ProfileCreate { .. } => "profile.create",
+        Request::ProfileImport { .. } => "profile.import",
         Request::ProfileDelete { .. } => "profile.delete",
         Request::ProfileWatch => "profile.watch",
         Request::SessionOpen { .. } => "session.open",
@@ -965,6 +967,28 @@ impl CoreState {
                     Err(e) => rpc_err(e),
                 }
             }
+            Request::ProfileImport {
+                file_name,
+                content,
+                id,
+                force,
+            } => match crate::profile_import::import_profile(&file_name, &content, id.as_deref(), force) {
+                Ok(result) => {
+                    let _ = self.events.send(Event::ProfileChanged {
+                        id: result.id.clone(),
+                        revision: 0,
+                    });
+                    let _ = self.events.send(Event::ProfileDiagnostics {
+                        id: result.id.clone(),
+                        diagnostics: result.diagnostics.clone(),
+                    });
+                    Response::ProfileImport(result)
+                }
+                Err(failure) => match failure.details {
+                    Some(details) => error_with_details(failure.code, failure.message, details),
+                    None => error(failure.code, failure.message),
+                },
+            },
             Request::ProfileDelete { id: pid } => {
                 if pid == "global" {
                     return error("invalid_argument", "the global configuration cannot be deleted");

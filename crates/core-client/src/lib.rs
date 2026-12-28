@@ -25,7 +25,7 @@ pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT, DEFAU
 pub use client_blocking::BlockingClient;
 pub use dto::{
     source_name, CommandRunResult, HelloInfo, HooksSubscribedResult, PluginHelloResult,
-    PluginListResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
+    PluginListResult, ProfileImportResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
     ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
     SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
     SessionResizeResult, SessionSnapshotResult, SessionStatsResult, SystemStatus, WaitMatch,
@@ -43,7 +43,7 @@ pub use launch::{
 pub use params::{
     require_non_empty, CommandRunParams, HooksSubscribeParams, PluginActionParams, PluginHelloParams,
     PluginStatusParams, PreparedSessionInput, ProfileCreateParams, ProfileIdParams,
-    ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
+    ProfileImportParams, ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
     SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
     SessionReadParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
     SessionStatsParams, SessionWaitParams, SnapshotFormat, WaitOptions,

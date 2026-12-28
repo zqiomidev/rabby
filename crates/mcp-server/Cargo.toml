@@ -8,6 +8,10 @@ authors.workspace = true
 repository.workspace = true
 description = "MCP Server library shared by Core embedded Streamable HTTP and CLI stdio entry points"
 
+[features]
+default = ["http"]
+http = ["dep:axum", "rmcp/transport-streamable-http-server"]
+
 [dependencies]
 rabby-brand.workspace = true
 rabby-core-client = { path = "../../crates/core-client" }
@@ -27,9 +31,8 @@ rmcp = { version = "3.17", default-features = false, features = [
     "macros",
     "server",
     "transport-io",
-    "transport-streamable-http-server",
 ] }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
 
 [dev-dependencies]
 anyhow.workspace = true

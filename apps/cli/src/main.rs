@@ -1,12 +1,13 @@
 //! Agent-friendly CLI client for rabby Core.
 //!
 //! All Core-backed commands talk to Core over the shared operation layer
-//! (`crates/core-client`) and print JSON. Ordinary commands (including `attach`)
-//! automatically start a detached Core daemon when none is running
-//! (single-instance lock + socket readiness wait) and connect directly
-//! otherwise. `mcp` and `secret` stay client-only and never start Core.
-//! `profile import`, `plugin validate/enable/disable`, `logs` and `gui` are
-//! local commands that neither connect to nor start Core.
+//! (`crates/core-client`) and print JSON. Ordinary commands (including `attach`
+//! and `profile import`) automatically start a detached Core daemon when none
+//! is running (single-instance lock + socket readiness wait) and connect
+//! directly otherwise. `mcp` stays a thin launcher for `rabby-daemon --mcp-stdio`
+//! and `secret` uses the local keychain; neither starts Core.
+//! `plugin validate/enable/disable`, `logs` and `gui` are local commands that
+//! neither connect to nor start Core.
 
 use std::{
     collections::BTreeMap,
@@ -19,7 +20,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use rabby_core_client::{
     ensure_core_running, parse_target, recv_event, spawn_message_reader, stream_events,
     BlockingClient, ClientError, CommandRunParams, ProfileCreateParams, ProfileIdParams,
-    ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
+    ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
     SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams, SnapshotFormat, StreamOutcome,
@@ -36,8 +37,7 @@ use serde_json::{json, Map, Value};
                   Every command prints JSON on stdout and exits non-zero on error with a structured \
                   {code, message} JSON object. Ordinary commands (including `attach`) auto-start Core \
                   when it is not running (detached background process); `mcp` and `secret` stay \
-                  client-only and never start Core. `profile import`, `plugin validate/enable/disable`, \
-                  `logs` and `gui` are local commands (no Core connection). `attach` forwards line \
+                  client-only and never start Core. `plugin validate/enable/disable`, `logs` and `gui` are local commands (no Core connection). `attach` forwards line \
                   input by default; `--no-input` gives a read-only view."
 )]
 struct Cli {
@@ -517,13 +517,7 @@ fn run(cli: Cli) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error),
         },
-        Commands::Profile {
-            command: ProfileCommands::Import(args),
-        } => match run_profile_import(args) {
-            Ok(()) => 0,
-            Err(error) => fail(&error),
-        },
-        // Plugin validate/enable/disable edit local config only (like `profile import`).
+        // Plugin validate/enable/disable edit local config only.
         Commands::Plugin {
             command: PluginCommands::Validate(args),
         } => match run_plugin_validate(args) {
@@ -654,7 +648,7 @@ fn execute(
                 }))
             }
             ProfileCommands::Watch(args) => run_profile_watch(client, args),
-            ProfileCommands::Import(_) => unreachable!("import is handled before connecting to Core"),
+            ProfileCommands::Import(args) => run_profile_import(&mut client, args),
         },
         Commands::Session { command } => match command {
             SessionCommands::Open { profile_id } => {
@@ -805,7 +799,7 @@ const MAX_LOGS_LIMIT: usize = 1000;
 fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
     let resolved = match &args.dir {
         Some(dir) => dir.clone(),
-        None => rabby_logging::default_log_root().join("sessions"),
+        None => rabby_paths::logs_dir().join("sessions"),
     };
     let limit = args.limit.clamp(1, MAX_LOGS_LIMIT);
     let mut files: Vec<(u64, String, u64)> = Vec::new();
@@ -871,7 +865,7 @@ fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
 // ---------------------------------------------------------------------------
 
 fn user_global_profile_path() -> Result<PathBuf, ClientError> {
-    let dir = rabby_profile_store::user_profiles_dir().ok_or_else(|| {
+    let dir = rabby_paths::user_profiles_dir().ok_or_else(|| {
         ClientError::new(
             "io_error",
             "cannot resolve the user Profile directory (HOME/USERPROFILE not set)",
@@ -889,11 +883,32 @@ fn read_global_profile_text(path: &Path) -> Result<String, ClientError> {
             )
         });
     }
-    rabby_profile_store::BUILTIN_PROFILES
+    rabby_profile::BUILTIN_PROFILES
         .iter()
         .find(|(name, _)| *name == "global.yaml")
         .map(|(_, content)| (*content).to_string())
         .ok_or_else(|| ClientError::new("io_error", "built-in global Profile is unavailable"))
+}
+
+fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("rabby-cli"),
+        std::process::id()
+    ));
+    std::fs::write(&tmp, content)?;
+    #[cfg(windows)]
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
@@ -957,7 +972,7 @@ fn run_plugin_toggle(
             )
         })?;
     }
-    rabby_profile_store::atomic_write(&path, &updated)
+    atomic_write_file(&path, &updated)
         .map_err(|e| ClientError::new("io_error", format!("failed to write {}: {e}", path.display())))?;
     let cfg = rabby_plugin::parse_plugins_yaml(&updated)
         .map_err(ClientError::invalid_argument)?
@@ -1362,278 +1377,25 @@ fn run_session_wait(client: &mut BlockingClient, args: WaitArgs) -> Result<(), C
     print_json(&out)
 }
 
-/// Trailing YAML comment (`# ...`) on a single line, outside quotes. Returns an
-/// empty string when there is no comment.
-fn trailing_yaml_comment(raw: &str) -> &str {
-    let bytes = raw.as_bytes();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (idx, &byte) in bytes.iter().enumerate() {
-        if in_double {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_double = false;
-            }
-            continue;
-        }
-        if in_single {
-            if byte == b'\'' {
-                in_single = false;
-            }
-            continue;
-        }
-        match byte {
-            b'"' => in_double = true,
-            b'\'' => in_single = true,
-            b'#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
-                return raw[idx..].trim_end();
-            }
-            _ => {}
-        }
-    }
-    ""
-}
-
-/// Rewrite the top-level `id` field of YAML text line-by-line, preserving all
-/// comments, formatting and unrelated lines (used by `profile import --id`).
-/// When the document has no `id` line, inserts one after `schema_version:`
-/// (or at the top), again without re-serializing the document.
-pub fn rewrite_profile_id_text(text: &str, new_id: &str) -> String {
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
-    let mut insert_after: Option<usize> = None;
-    for (idx, line) in lines.iter_mut().enumerate() {
-        let trimmed = line.trim_start();
-        let indent = line.len() - trimmed.len();
-        if indent != 0 {
-            continue;
-        }
-        let content = trimmed.trim_end_matches(['\r', '\n']);
-        if content.starts_with("id:") {
-            let ending = if line.ends_with("\r\n") {
-                "\r\n"
-            } else if line.ends_with('\n') {
-                "\n"
-            } else {
-                ""
-            };
-            let rest = &content["id:".len()..];
-            let comment = trailing_yaml_comment(rest);
-            let suffix = if comment.is_empty() {
-                String::new()
-            } else {
-                format!(" {comment}")
-            };
-            *line = format!("id: {new_id}{suffix}{ending}");
-            return lines.concat();
-        }
-        if content.starts_with("schema_version:") && insert_after.is_none() {
-            insert_after = Some(idx);
-        }
-    }
-    let insert_at = insert_after.map(|idx| idx + 1).unwrap_or(0);
-    if insert_at > 0 && !lines[insert_at - 1].ends_with('\n') {
-        lines[insert_at - 1].push_str(newline);
-    }
-    lines.insert(insert_at, format!("id: {new_id}{newline}"));
-    lines.concat()
-}
-
-// ---------------------------------------------------------------------------
-// profile import (local, user Profile directory, validated + atomic write)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct ImportOutcome {
-    id: String,
-    path: PathBuf,
-    format: &'static str,
-    content: String,
-    diagnostics: Vec<rabby_profile::Diagnostic>,
-}
-
-fn validate_import_id(id: &str) -> Result<(), ClientError> {
-    let valid = !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !valid {
-        return Err(ClientError::invalid_argument(format!(
-            "invalid Profile id '{id}': use ASCII letters, digits, '-' '_' or '.'"
-        )));
-    }
-    Ok(())
-}
-
-/// Validate and prepare an imported Profile. Pure (no disk writes).
-fn prepare_import(
-    source_path: &Path,
-    text: &str,
-    id_override: Option<&str>,
-) -> Result<ImportOutcome, ClientError> {
-    // Profiles are YAML-only: only `.yaml` / `.yml` inputs are accepted.
-    let ext = source_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
-    match ext.as_deref() {
-        Some("yaml") | Some("yml") => {}
-        Some("toml") => {
-            return Err(ClientError::with_extra(
-                "unsupported_format",
-                "TOML Profiles are no longer supported; convert the file to YAML (.yaml/.yml) before importing",
-                json!({"extension": "toml", "supported": ["yaml", "yml"]}),
-            ))
-        }
-        other => {
-            return Err(ClientError::with_extra(
-                "unsupported_format",
-                "unsupported Profile file extension: only YAML (.yaml/.yml) is supported",
-                json!({"extension": other, "supported": ["yaml", "yml"]}),
-            ))
-        }
-    }
-    let format = rabby_profile::Format::Yaml;
-    let file_display = source_path.display().to_string();
-    let parsed = rabby_profile::parse::parse(text, format, &file_display).map_err(|diagnostics| {
-        ClientError::with_extra(
-            "import_invalid",
-            format!(
-                "Profile file '{}' has syntax errors",
-                source_path.display()
-            ),
-            json!({"diagnostics": diagnostics}),
-        )
-    })?;
-    let mut value = parsed.value;
-    let original_id = value
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let id = match id_override {
-        Some(id) => id.trim().to_string(),
-        None => original_id.clone(),
-    };
-    if id.is_empty() {
-        return Err(ClientError::invalid_argument(
-            "Profile file has no id; pass --id <id>",
-        ));
-    }
-    validate_import_id(&id)?;
-    let id_changed = id != original_id;
-    if id_changed {
-        let Some(object) = value.as_object_mut() else {
-            return Err(ClientError::new(
-                "import_invalid",
-                "Profile document must be a mapping/table",
-            ));
-        };
-        object.insert("id".into(), Value::String(id.clone()));
-    }
-    let (_, diagnostics) = rabby_profile::validate_value(
-        &value,
-        &rabby_profile::SpanMap::empty(),
-        &file_display,
-        &rabby_profile::SemanticContext::default(),
-    );
-    let errors: Vec<&rabby_profile::Diagnostic> = diagnostics
-        .iter()
-        .filter(|d| d.severity == "error")
-        .collect();
-    if !errors.is_empty() {
-        let first = &errors[0];
-        return Err(ClientError::with_extra(
-            "import_invalid",
-            format!(
-                "Profile '{}' failed validation: {} ({})",
-                id, first.message, first.code
-            ),
-            json!({"diagnostics": diagnostics}),
-        ));
-    }
-    let content = if id_changed {
-        // Line-based rewrite keeps comments and formatting intact
-        // (re-serializing through serde_yaml would drop every comment).
-        rewrite_profile_id_text(text, &id)
-    } else {
-        text.to_string()
-    };
-    let format_name = "yaml";
-    Ok(ImportOutcome {
-        id,
-        path: PathBuf::new(),
-        format: format_name,
-        content,
-        diagnostics,
-    })
-}
-
-/// Import a Profile file into `user_dir` (validated, conflict-checked, atomic).
-fn import_profile_into(
-    source_path: &Path,
-    text: &str,
-    id_override: Option<&str>,
-    force: bool,
-    user_dir: &Path,
-) -> Result<ImportOutcome, ClientError> {
-    let mut outcome = prepare_import(source_path, text, id_override)?;
-    let extension = outcome.format;
-    let target_path = user_dir.join(format!("{}.{extension}", outcome.id));
-    if target_path.exists() && !force {
-        return Err(ClientError::new(
-            "profile_exists",
-            format!(
-                "Profile '{}' already exists at '{}' (use --force to overwrite)",
-                outcome.id,
-                target_path.display()
-            ),
-        ));
-    }
-    if !target_path.exists() && rabby_profile_store::builtin_profile_ids().contains(&outcome.id) {
-        return Err(ClientError::new(
-            "profile_exists",
-            format!(
-                "Profile id '{}' is a built-in Profile id; pass --id to import under another id",
-                outcome.id
-            ),
-        ));
-    }
-    rabby_profile_store::atomic_write(&target_path, &outcome.content).map_err(|e| {
-        ClientError::new(
-            "import_failed",
-            format!("failed to write '{}': {e}", target_path.display()),
-        )
-    })?;
-    outcome.path = target_path;
-    Ok(outcome)
-}
-
-fn run_profile_import(args: ImportArgs) -> Result<(), ClientError> {
+fn run_profile_import(client: &mut BlockingClient, args: ImportArgs) -> Result<(), ClientError> {
     let text = std::fs::read_to_string(&args.file).map_err(|e| {
         ClientError::new(
             "io_error",
             format!("failed to read '{}': {e}", args.file.display()),
         )
     })?;
-    let user_dir = rabby_profile_store::user_profiles_dir().ok_or_else(|| {
-        ClientError::new(
-            "import_failed",
-            "cannot determine the user Profile directory (HOME/USERPROFILE not set)",
-        )
+    let result = client.profile_import(ProfileImportParams {
+        file_name: args.file.display().to_string(),
+        content: text,
+        id: args.id,
+        force: args.force,
     })?;
-    let outcome = import_profile_into(&args.file, &text, args.id.as_deref(), args.force, &user_dir)?;
     print_json(&json!({
         "result": "profileImported",
-        "id": outcome.id,
-        "path": outcome.path.display().to_string(),
-        "format": outcome.format,
-        "diagnostics": outcome.diagnostics,
+        "id": result.id,
+        "path": result.path,
+        "format": result.format,
+        "diagnostics": result.diagnostics,
     }))
 }
 
@@ -2120,24 +1882,87 @@ fn run_gui() -> Result<(), ClientError> {
     Ok(())
 }
 
-fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
-    let options = rabby_mcp_server::ServerOptions {
-        socket: socket.to_string(),
-        transport: rabby_mcp_server::TransportKind::Stdio,
-        bind: None,
-        profile: args.profile,
-        close_on_exit: args.close_on_exit,
-        background,
+fn locate_daemon_for_mcp() -> Result<PathBuf, ClientError> {
+    let name = if cfg!(windows) {
+        rabby_brand::DAEMON_BIN_EXE
+    } else {
+        rabby_brand::DAEMON_BIN
     };
-    match rabby_mcp_server::run_stdio_blocking(options) {
-        Ok(()) => 0,
+    if let Some(path) = std::env::var_os(rabby_brand::ENV_CORE)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Ok(dir) = std::env::current_exe().map(|p| p.parent().map(Path::to_path_buf)) {
+        if let Some(dir) = dir {
+            candidates.push(dir.join(name));
+            if let Some(parent) = dir.parent() {
+                candidates.push(parent.join(name));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let mut cursor = Some(cwd.as_path());
+        while let Some(dir) = cursor {
+            candidates.push(dir.join("target").join("debug").join(name));
+            candidates.push(dir.join("target").join("release").join(name));
+            cursor = dir.parent();
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            ClientError::new(
+                "daemon_not_found",
+                format!("cannot locate the Core executable '{name}' for MCP stdio mode"),
+            )
+        })
+}
+
+fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
+    let daemon = match locate_daemon_for_mcp() {
+        Ok(path) => path,
         Err(error) => {
-            // stdout is reserved for MCP JSON-RPC frames; report startup
-            // failures as structured JSON on stderr (never contains secrets).
             let text = serde_json::to_string(&error.to_value()).unwrap_or_else(|_| {
                 format!(
                     "{{\"code\":\"{}\",\"message\":\"{}\"}}",
                     error.code, error.message
+                )
+            });
+            eprintln!("{text}");
+            return 1;
+        }
+    };
+    let mut command = std::process::Command::new(daemon);
+    command
+        .arg("--mcp-stdio")
+        .arg("--socket")
+        .arg(socket);
+    if let Some(profile) = args.profile {
+        command.arg("--mcp-profile").arg(profile);
+    }
+    if args.close_on_exit {
+        command.arg("--mcp-close-on-exit");
+    }
+    if background {
+        command.arg("--mcp-background");
+    }
+    match command.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            let client_error = ClientError::new(
+                "daemon_start_failed",
+                format!("failed to launch MCP stdio helper: {error}"),
+            );
+            let text = serde_json::to_string(&client_error.to_value()).unwrap_or_else(|_| {
+                format!(
+                    "{{\"code\":\"{}\",\"message\":\"{}\"}}",
+                    client_error.code, client_error.message
                 )
             });
             eprintln!("{text}");
@@ -2740,139 +2565,6 @@ mod tests {
         );
         // Bare session ids are rejected by the shared strict parser.
         assert_eq!(cli_parse_target("s-3", "s-1").unwrap_err().code, "invalid_argument");
-    }
-
-    #[test]
-    fn rewrite_profile_id_text_preserves_comments_and_formatting() {
-        let commented = "# user header\nschema_version: 1\nid: demo # keep id comment\nkind: terminal\nname: Demo\n# tail comment\n";
-        let out = rewrite_profile_id_text(commented, "renamed");
-        assert!(out.contains("# user header"), "{out}");
-        assert!(out.contains("id: renamed # keep id comment"), "{out}");
-        assert!(out.contains("# tail comment"), "{out}");
-        assert!(!out.contains("id: demo"));
-        assert!(!out.contains("\n\n"), "blank lines should not be introduced: {out}");
-        let reparsed = rabby_profile::parse::parse(&out, rabby_profile::Format::Yaml, "x.yaml").unwrap();
-        assert_eq!(reparsed.value["id"], "renamed");
-
-        // Missing id: insert after schema_version without dropping comments.
-        let no_id = "# header\nschema_version: 1 # schema\nkind: terminal\nname: No Id\n";
-        let out = rewrite_profile_id_text(no_id, "given");
-        assert!(out.contains("# header"));
-        assert!(out.contains("schema_version: 1 # schema\nid: given\nkind: terminal"), "{out}");
-        let reparsed = rabby_profile::parse::parse(&out, rabby_profile::Format::Yaml, "x.yaml").unwrap();
-        assert_eq!(reparsed.value["id"], "given");
-    }
-
-    #[test]
-    fn import_prepare_validates_and_supports_id_override() {
-        let src = Path::new("demo.yaml");
-        let text = "schema_version: 1\nid: demo\nkind: terminal\nname: Demo\n";
-        let outcome = prepare_import(src, text, None).unwrap();
-        assert_eq!(outcome.id, "demo");
-        assert_eq!(outcome.format, "yaml");
-        assert_eq!(outcome.content, text);
-        assert!(outcome.diagnostics.iter().all(|d| d.severity != "error"));
-
-        let overridden = prepare_import(src, text, Some("renamed")).unwrap();
-        assert_eq!(overridden.id, "renamed");
-        assert!(overridden.content.contains("id: renamed"));
-        assert!(!overridden.content.contains("id: demo"));
-
-        // Comments in the imported source file survive `--id` rewriting.
-        let commented = "# user header\nschema_version: 1 # schema\nid: demo # id comment\nkind: terminal\nname: Demo\n# footer\n";
-        let overridden = prepare_import(src, commented, Some("renamed")).unwrap();
-        assert!(overridden.content.contains("# user header"), "{}", overridden.content);
-        assert!(overridden.content.contains("id: renamed # id comment"), "{}", overridden.content);
-        assert!(overridden.content.contains("# footer"), "{}", overridden.content);
-        assert!(!overridden.content.contains("id: demo"));
-
-        // `.yml` inputs are accepted and normalised to the yaml format.
-        let yml_src = Path::new("demo.yml");
-        let yml_outcome = prepare_import(yml_src, text, Some("yml-renamed")).unwrap();
-        assert_eq!(yml_outcome.id, "yml-renamed");
-        assert_eq!(yml_outcome.format, "yaml");
-        assert!(yml_outcome.content.contains("id: yml-renamed"));
-
-        // TOML input is rejected with a clear unsupported_format error.
-        let toml_src = Path::new("demo.toml");
-        let toml_text = "schema_version = 1\nid = \"demo\"\nkind = \"terminal\"\n";
-        let err = prepare_import(toml_src, toml_text, None).unwrap_err();
-        assert_eq!(err.code, "unsupported_format");
-        assert!(err.to_value()["message"]
-            .as_str()
-            .unwrap()
-            .to_lowercase()
-            .contains("yaml"));
-        // Any other non-YAML extension is rejected too.
-        assert_eq!(
-            prepare_import(Path::new("demo.json"), text, None)
-                .unwrap_err()
-                .code,
-            "unsupported_format"
-        );
-
-        // Invalid Profile content is rejected with import_invalid.
-        let bad = "schema_version: 1\nid: bad\nkind: terminal\nunknown_field: 1\n";
-        let err = prepare_import(src, bad, None).unwrap_err();
-        assert_eq!(err.code, "import_invalid");
-        assert!(err.to_value()["diagnostics"].is_array());
-
-        // Missing id requires --id.
-        let no_id = "schema_version: 1\nkind: terminal\n";
-        assert_eq!(
-            prepare_import(src, no_id, None).unwrap_err().code,
-            "invalid_argument"
-        );
-        assert_eq!(prepare_import(src, no_id, Some("given")).unwrap().id, "given");
-
-        // Bad id / syntax errors.
-        assert_eq!(
-            prepare_import(src, text, Some("../evil")).unwrap_err().code,
-            "invalid_argument"
-        );
-        assert_eq!(
-            prepare_import(Path::new("x.yaml"), "id: [broken\n", None)
-                .unwrap_err()
-                .code,
-            "import_invalid"
-        );
-    }
-
-    #[test]
-    fn import_writes_atomically_and_rejects_conflicts() {
-        let dir = tempfile::tempdir().unwrap();
-        let user_dir = dir.path().join("profiles");
-        let src = dir.path().join("src.yaml");
-        let text = "schema_version: 1\nid: imported-demo\nkind: terminal\nname: Imported\n";
-        std::fs::write(&src, text).unwrap();
-
-        let outcome = import_profile_into(&src, text, None, false, &user_dir).unwrap();
-        let target = user_dir.join("imported-demo.yaml");
-        assert_eq!(outcome.path, target);
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
-
-        // Second import without --force is rejected and leaves content intact.
-        let err = import_profile_into(&src, text, None, false, &user_dir).unwrap_err();
-        assert_eq!(err.code, "profile_exists");
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
-
-        // --force overwrites atomically.
-        let changed = text.replace("Imported", "Overwritten");
-        import_profile_into(&src, &changed, None, true, &user_dir).unwrap();
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), changed);
-
-        // Built-in ids are protected.
-        let builtin = "schema_version: 1\nid: global\nkind: global\n";
-        let err = import_profile_into(&src, builtin, None, false, &user_dir).unwrap_err();
-        assert_eq!(err.code, "profile_exists");
-
-        // TOML import is rejected and writes nothing.
-        let toml_src = dir.path().join("src.toml");
-        let toml_text = "schema_version = 1\nid = \"toml-import\"\nkind = \"terminal\"\n";
-        let err = import_profile_into(&toml_src, toml_text, None, false, &user_dir).unwrap_err();
-        assert_eq!(err.code, "unsupported_format");
-        assert!(!user_dir.join("toml-import.toml").exists());
-        assert!(!user_dir.join("toml-import.yaml").exists());
     }
 
     #[test]

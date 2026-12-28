@@ -14,7 +14,7 @@
 
 ## 2. 进程与通信边界
 
-- **Core 启动策略**：普通 CLI 命令与 GUI 启动时若 Core 未运行，自动后台拉起 Core（detached + 单实例锁 + 等待 socket 就绪）；已运行则直连。**MCP Server 与 `cli mcp` 一律不得启动 Core**，Core 不可用返回 `core_unavailable`。
+- **Core 启动策略**：普通 CLI 命令与 GUI 启动时若 Core 未运行，自动后台拉起 Core（detached + 单实例锁 + 等待 socket 就绪）；已运行则直连。**MCP Server 与 `cli mcp` 一律不得启动 Core**（`rabby mcp` 仅启动 daemon 的隐藏 `--mcp-stdio` stdio 适配模式，不启动 daemon/socket），Core 不可用返回 `core_unavailable`。
 - **GUI 不维护 Core 状态**：不在界面上显示/管理 Core 在线/离线/版本状态，不提供重连 Core 的状态机；启动时连接或自动拉起 Core，**若拉起失败直接弹出异常对话框（包含错误信息）然后退出**。
 - CLI 与 MCP Server 必须共用 `crates/core-client` 共享操作层，参数、行为、结果与错误码保持一致。
 - **不做二进制 IPC 协议**：所有控制面/非终端交互走现有长度前缀 JSON IPC。终端高吞吐输出先做 P0 优化（可见会话订阅过滤、脏行、按帧合并、有界最新态队列 + snapshot 重同步、GUI 后台解码）；共享内存数据面是 benchmark 门槛后的可选加速（`docs/02` §5.6），默认不启用。
