@@ -62,7 +62,7 @@ logging:
     rotation: { schedule: daily, max_size_mb: 50, max_files: 20, max_age_days: 30, compress: false }
   highlights_enabled: true    # 终端高亮总开关（默认 true）
   highlights: []              # 默认组规则，见 §6
-  highlight_groups: {}        # 命名高亮组（按非内置会话绑定），见 §6
+  highlight_groups: {}        # 命名高亮组（按会话/配置分组绑定；内置与 ~/.ssh/config 导入虚拟分组 __builtin__/__sshconfig__ 可显示但默认不启用），见 §6
   highlight_default_group: default  # 默认高亮组：缺省/空/default=隐式默认组 logging.highlights；命名组 id=该组作为默认组
 ```
 
@@ -95,7 +95,7 @@ logging:
 
 - 默认 `enabled: true`、`scope: both`、`priority: 0`、`action: highlight`；`name` 可选；`id` 非空且唯一（重复后续禁用）。
 - `match_mode` 默认 `regex`（Rust `regex` 线性时间引擎）或 `literal`（按字面量子串匹配，特殊字符自动转义）；`pattern` ≤512 字符，空/无效/超长在 `profile.validate` 产生 `profile.semantic.logging_highlight_*` 诊断并禁用该规则，不影响其它规则；零宽匹配渲染忽略。
-- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）：按会话 Profile id 或配置分组匹配组，组内规则覆盖默认规则；配置文件中的 `enabled: false` 可为绑定会话关闭高亮（GUI 不提供每组开关，统一在「会话绑定」中选择「关闭高亮」）；未命中任何组及内置会话使用默认组规则；`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
+- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）：按会话 Profile id 或配置分组匹配组，组内规则覆盖默认规则；配置文件中的 `enabled: false` 可为绑定会话关闭高亮（GUI 不提供每组开关，统一在「会话绑定」中选择「关闭高亮」）；未命中任何组时使用默认组规则；会话绑定页显示用户分组/未分组以及内置（`__builtin__`）与 `~/.ssh/config` 导入（`__sshconfig__`）虚拟分组，后两者及其中会话默认保持默认回退、不自动绑定，需用户手动选择绑定后写入 `groups`/`sessions`。`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
 - 默认组可配置（`logging.highlight_default_group`）：缺省/空/`"default"` 表示使用隐式默认组 `logging.highlights`；值为命名组 id 时，未绑定会话（含内置会话）使用该命名组的规则（尊重该组 `enabled: false`，此时关闭高亮）；显式会话/配置分组绑定仍优先于默认组；指向不存在的命名组时回退 `logging.highlights`。GUI 高亮组行通过星标设置默认组（隐式默认组写回 `"default"`，命名为该组 id）；当前默认的命名组不可删除，需先将其他组设为默认。
 - 默认组 `logging.highlights` 缺省时带有常用默认规则（时间戳、IPv4/IPv6、MAC 地址、日志级别 ERROR/WARN/INFO/DEBUG、URL、UUID）；这些规则与用户规则完全一致，可在「高亮组 → 默认组」中直接编辑/删除，显式写入 `highlights: []` 可清空默认组。不存在独立的“内置高亮组/内置模板”概念。
 - 匹配按渲染逻辑行（去尾部空白）；子串按显示列宽映射回 cell span，正确处理 CJK/emoji/组合字符。多规则按 `priority` 降序、同级配置顺序，先匹配优先，不重复叠加；未指定样式属性保留原 ANSI/主题样式；三态属性 `true` 强制开启、`false` 强制关闭、省略保留。

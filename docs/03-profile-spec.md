@@ -197,6 +197,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
   terminal:
+    scrollback_lines: 10000      # 单个终端缓存行数（1000–100000；默认 10000；新会话生效；Profile 显式 terminal.scrollback_lines 可覆盖）
     copy_on_select: false        # 选中文本后自动复制（设置 → 终端 / 剪贴板）
     right_click: menu            # off | menu（默认）| paste | clipboard（设置 → 终端 / 鼠标）
     paste_on_middle_click: false # 中间键粘贴
@@ -357,7 +358,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组文档含 `enabled` 功能总开关，默认 `true`；每条命令带 `enabled`（缺省 `true`），`false` 表示休眠：保留配置与设置页可见、不出现在底部命令栏 chip；按非内置会话绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
+- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组文档含 `enabled` 功能总开关，默认 `true`；每条命令带 `enabled`（缺省 `true`），`false` 表示休眠：保留配置与设置页可见、不出现在底部命令栏 chip；按会话 Profile id / 配置分组绑定，内置与 `~/.ssh/config` 导入分组以保留虚拟组 `__builtin__`/`__sshconfig__` 显示但默认不绑定，需用户手动绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
 - 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
 - 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
@@ -637,7 +638,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 | --- | --- | --- |
 | `cwd` | 用户主目录 | 初始工作目录 |
 | `env` | `{}` | 显式环境变量 |
-| `scrollback_lines` | 10000 | 滚动历史行数（实际容量按单会话 12 MiB 内存预算封顶，80 列约 6144 行；超出部分自动截断以守住 ≤16 MiB 目标） |
+| `scrollback_lines` | 10000 | 滚动历史行数（1000–100000，缺省继承全局 `terminal.scrollback_lines`；Profile 显式覆盖优先于全局；实际容量按单会话 12 MiB 内存预算封顶；修改后对新打开会话生效，已打开会话保持原容量） |
 | `encoding` | utf-8 | 显示编码 |
 | `local_echo` | false | 主要用于串口/Telnet |
 | `line_ending` | auto | `lf` / `crlf` / `cr` |
@@ -851,7 +852,7 @@ Profile 可以覆盖全局外观：
 
 - MCP Server 默认允许全部读写工具；通过 `permissions.tools.allow`（非空白名单）/`deny` 与 `default` 进一步限制，`deny` 优先。
 
-- `session_access.profiles.<profile_id>` 显式覆盖单会话是否允许 MCP 控制（优先）；否则按 `session_access.groups.<group_id>`（仅显式 `true` 的分组允许，未列出分组默认拒绝）；未分组/内置/临时会话由 `session_access.allow_temporary` 控制（默认拒绝）。
+- `session_access.profiles.<profile_id>` 显式覆盖单会话是否允许 MCP 控制（优先）；否则按 `session_access.groups.<group_id>`（仅显式 `true` 的分组允许，未列出分组默认拒绝）；未分组/临时会话由 `session_access.allow_temporary` 控制（默认拒绝）。内置与 `~/.ssh/config` 导入 Profile 归入保留虚拟分组 `__builtin__`/`__sshconfig__`：在会话绑定页显示但默认拒绝，只有用户显式开启对应虚拟分组或 Profile 后才允许（`allow_temporary` 不自动放行这两类）。
 
 - **密钥读取类能力永远硬禁止**：无论权限如何配置，MCP 都不能读取 keychain/`secret://` 明文、密码、passphrase、HTTP Token；`profile_show` 只返回含 `secret://` 引用的原文。
 
