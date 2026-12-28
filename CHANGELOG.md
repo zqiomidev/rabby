@@ -8,7 +8,7 @@
 - **品牌单一源**：新增根 `brand.toml`、`crates/brand`（包 `rabby-brand`，`build.rs` 从 `brand.toml` 生成展示名/二进制名/环境变量/目录/服务名/仓库元信息常量）与 `tools/brand`（`brand-tool check` 校验 `brand.toml` 与根 `Cargo.toml` 元信息一致，`brand-tool rename <Name>` 支持未来全仓统一改名）；路径、IPC、keyring、日志、插件、SDK、Core 启动/探测、CLI、MCP Server、GUI 标题/关于/MCP 客户端配置等运行时品牌值改为引用 `rabby_brand::*`。
 - **Core 可执行改名**：用户可见后台进程由 `rabby-core(.exe)` 改为 `rabby-daemon(.exe)`；安装布局、Core 启动/探测、运行时脚本、打包/NSIS、e2e 与文档同步；内部架构名 Core（`apps/core`、`CoreState`、`rabby-core-client`、`RABBY_CORE`）保持。
 - **界面微调**：自动检测的本地 Windows PowerShell 名称显示为 `PowerShell`（标签/悬浮提示不再被 `Windows` 前缀截断）；顶栏「选择配置」移除尾部下拉箭头，两胶囊按钮宽度收紧为 `128`/`96`；底部快速命令 chip 间距增大为 `space.sm`（8px），加号按钮改用内联 16px 图标并保留 36px 命中区；同步主题令牌、源码守护与 e2e 坐标。
-- **验证**：`brand-tool check`、`rabby-docs --check`（14 文档 + 11 ADR）、非 GUI workspace 测试、GUI 默认 lib 223 passed/1 ignored、源码守护 27 passed、gpu-test 无头全套 272 passed/1 ignored 全部通过；测试后清理旧 target 成果物并后台重建 debug/release；真机 GUI e2e 未重跑。
+- **验证**：`brand-tool check`、`rabby-docs --check`（14 文档 + 11 ADR）、非 GUI workspace 测试、GUI 默认 lib 223 passed/1 ignored、源码守护 27 passed、gpu-test 无头全套 272 passed/1 ignored 全部通过；真机 GUI e2e 全量 11 模块 / 351 checks 通过（修复 MCP 默认关闭夹具首步启用与下拉辅助重试 `1f23bb5`）；旧 target 成果物清理后后台重建 debug/release 完成（debug 1m20s，release CLI/Core 6m12s + GUI 4m27s）。
 
 ### 2026-12-28（设置侧栏方案 B、常规页合并关于/自启动/重置、高亮与快速命令统一、缓存行数与虚拟会话组、Windows 安装包）
 
