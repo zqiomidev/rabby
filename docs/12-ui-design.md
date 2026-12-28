@@ -1,7 +1,7 @@
 ---
 id: 12-ui-design
 title: "UI 设计规范"
-summary: "居中分组卡片、图标按角色分档（导航 24 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范"
+summary: "居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范"
 type: spec
 status: current
 order: 12
@@ -13,13 +13,14 @@ tags: [ui, design, tabby, tokens]
 
 ## 1. 原则
 
-- **居中分组卡片（用户拍板，选定方案 A，优先于 Tabby 原版）**：设置内容区水平居中；同一语义块的配置收进一张带细边框的圆角分组卡片（分区标题在卡片外上方、行间细分隔线、柔和 `bg.active` 导航选中态），不用高饱和满底、不用无边框浅底（方案 B）、不用独立标题栏卡片（方案 C）。设计稿见 `target/ui-mockups/settings-redesign.html`。
+- **居中分组卡片（用户拍板，选定方案 A，优先于 Tabby 原版）**：设置内容区水平居中；同一语义块的配置收进一张带细边框的圆角分组卡片（分区标题在卡片外上方、行间细分隔线、柔和 `bg.active` 导航选中态），不用高饱和满底、不用无边框浅底、不用独立标题栏卡片（内容区布局方案 B/C）；注意 §2.2 的「方案 B」专指设置侧边栏内嵌圆角面板，与内容区方案 A 并行不冲突。设计稿见 `target/ui-mockups/settings-redesign.html`。
 - **全复用控件、禁止私造接口（强制）**：所有控件（含模态对话窗口/弹窗、浮层、表单行、下拉、开关、输入框、按钮、Tab、卡片、导航）必须是共享可复用组件，统一收敛到 `apps/gui/src/gpu_app/widgets/`（及 `crates/ui-kit`）。**禁止在页面里按原生 GPUI 控件私自拼装或新增一套接口，禁止复制粘贴同类控件的不同实现**；新页面需要新形态时先扩展共享组件，再在页面调用。
 - **主题相关禁止硬编码、禁止斜体（强制）**：图标、颜色、字号、行高、间距、圆角、阴影等一切主题/视觉属性全部走 `tokens:` / `icons:` / `metrics:` 令牌，不留裸值；**UI 文本禁止使用斜体（italic）**，只用正常字重与字号层次区分信息（高亮规则里的「斜体」开关是终端文本样式数据，不属于 UI 文案斜体）。
 - **图标按角色分档（强制）**：对界面中**原本已存在**的图标按角色分档，禁止用 Unicode/Emoji 字符当图标，尺寸来自 `metrics.icon.size.*` 令牌；**不为表单行、分区标题等原本无图标的位置新增图标**（保持与参考图一致，避免装饰性图标堆叠）。
-  - **导航 / 一级图标档 `metrics.icon.size.nav = 24`**：侧边栏导航、独立操作等主图标，放大到 ≥24×24（解决原先 16px 偏小）；禁止把该档缩小到 16。
-  - **内联 / 辅助图标档 `metrics.icon.size.inline = 16`**：输入框内嵌图标（密码眼睛、重新生成、清除等 affix）、按钮内图标、行内操作图标，视觉尺寸 16×16（塞得进 36px 高控件且视觉重量与 14px 文字协调）；禁止 <16，禁止把 16 档误用到导航。
-  - **视觉尺寸与命中区解耦**：内联图标视觉 16 时，其可点击命中区保持 ≥32×32（或整个 affix 区 36px 高），满足可访问性最小点击目标，不因图标缩小而缩小点击区。
+  - **主图标档 `metrics.icon.size.nav = 24`**：关于页 Logo、空状态等一级/独立主图标，≥24×24，统一 `ui_icon_nav(name, &p, color)` 与 `ui_custom_svg`；禁止把该档缩小到 16。
+  - **侧栏导航项档 `metrics.icon.size.nav_item = 20`**：设置页左侧 13 项导航图标统一走 `ui_icon_nav_item(name, &p, color)`，全部使用同一套 16-viewBox 线性描边 SVG（禁止实心 512 字形或 Emoji），语义相近页面图标需可区分（例如外观 palette / 高亮 highlighter / 会话日志 file-text）。
+  - **内联 / 辅助图标档 `metrics.icon.size.inline = 16`**：输入框内嵌图标（密码眼睛、重新生成、清除等 affix）、按钮内图标（含顶栏「选择配置」「设置」胶囊内图标）、行内操作与下拉 chevron，视觉尺寸 16×16；禁止 <16，禁止把 16 档误用到导航项/主图标。
+  - **视觉尺寸与命中区解耦**：内联图标视觉 16 时，其可点击命中区保持 ≥32×32（或整个 affix 区 36px 高）；顶栏胶囊按钮高 `metrics.top_bar.pill_height=32`，不因图标缩小而缩小点击区。
 - **即时生效、无非必要「应用/保存」按钮（强制）**：设置项变更后立即写回 Core 并热更新，不要求用户点「应用」「保存」；页面不渲染常驻的应用/保存按钮与「已保存」静态提示，保存结果用短时 Toast。仅当某一块配置的多个字段必须联动编辑、需成组校验后一次性生效时（如编辑配置弹窗的多字段表单），才在该区块保留一个主操作按钮。
 - **全令牌化、零硬编码（强制）**：颜色走 `crates/theme` 语义 token（`tokens:` / `icons:`），尺寸走 `metrics:` 数值令牌（与颜色并列，同由 `kind: theme` / `global.yaml` 配置文件驱动）；UI 源码禁止裸 `rgb()`/`#RRGGBB`/散写 `px()` 尺寸。改一份配置文件即可整体改变配色与疏密。
 - **侧边栏不放「返回工作区」，底部不放用户/账户信息**：不渲染「返回工作区」入口，不渲染登录用户、头像、账号名或账户齿轮；「关于与帮助」仅作普通导航项固定在列表末尾。
@@ -42,27 +43,30 @@ tags: [ui, design, tabby, tokens]
 
 | metrics 令牌 | 默认值 | 用途 |
 | --- | --- | --- |
-| `metrics.icon.size.nav` | `24` | 导航 / 一级图标（下限 24，禁止更小） |
+| `metrics.icon.size.nav` | `24` | 主图标 / Logo / 空状态（下限 24，禁止更小） |
+| `metrics.icon.size.nav_item` | `20` | 设置侧栏导航项图标（下限 16；统一 16-viewBox 线性 SVG） |
 | `metrics.icon.size.inline` | `16` | 输入框 affix / 按钮内 / 行内图标（下限 16，命中区 ≥32） |
 | `metrics.nav.item_height` | `42` | 导航项高度 |
 | `metrics.control.height` | `36` | 输入/下拉/按钮高度 |
 | `metrics.row.min_height` | `54` | 表单行最小高度 |
 | `metrics.content.max_width` | `680` | 居中内容列最大宽度 |
-| `metrics.nav.width` | `190` | 侧边栏宽度（与顶部单个标签宽度 190 对齐） |
+| `metrics.nav.width` | `200` | 设置侧边栏宽度（独立于顶部标签宽度 190，圆角面板四边留白） |
+| `metrics.top_bar.pill_height` | `32` | 顶栏右侧胶囊按钮高度（选择配置 / 设置） |
+| `metrics.top_bar.pill_picker_width` / `pill_settings_width` | `160` / `104` | 顶栏两个胶囊按钮固定宽度（中英文不溢出，超出截断） |
 | `metrics.card.padding_x` / `padding_y` | `20` / `8` | 分组卡片内边距 |
 | `metrics.card.gap` | `20` | 分组卡片间距 |
 | `metrics.radius.sm` / `md` / `lg` | `6` / `8` / `12` | 输入徽标 / 按钮导航项 / 卡片弹窗圆角 |
 | `metrics.space.sm` / `md` / `lg` / `xl` | `8` / `16` / `24` / `32` | 通用间距刻度 |
 | `metrics.text.body` / `desc` / `title` | `14` / `13` / `24` | 正文 / 说明 / 页标题字号 |
 
-- 圆角仅用 `sm`/`md`/`lg` 三档令牌（胶囊/圆形仅用于开关、状态点与色点），不得各处写死其他值。
+- 圆角仅用 `sm`/`md`/`lg` 三档令牌（胶囊/圆形仅用于开关、状态点、色点与顶栏胶囊按钮，走 `radius.full` 语义），不得各处写死其他值。
 - 上表为核心基线摘要；完整 metrics 键集、默认值、校验与消费规则以 [docs/07-theme-design.md](07-theme-design.md) §2.7 与 `crates/theme` 为准。表中数值是**逻辑基准值**，最终像素受 `app.ui_scale`（界面放大模式）与 `app.font.ui_size`（界面字号）缩放，不是绝对窗口 px。
 
 ### 2.2 布局
 
 - 设置内容列**水平居中**：`max_w(metrics.content.max_width)` + 居中（`justify_center` 或等宽左右留白），不贴导航、不横向拉满窗口。
 - 分组卡片：把同一语义块的配置收进一张圆角卡片（`section_card` 共享组件），卡片底色 `bg.card`、边框 `border.subtle`、行间细分隔线 `border.subtle`；卡片标题 `14px semibold`，卡片之间留 `metrics.card.gap`，卡片内边距 `metrics.card.padding_x/y`。不为每一行单独套卡片。
-- 设置导航宽度 `metrics.nav.width`，选中态用柔和 `bg.active` + `text.primary`，不用满底 accent；**不渲染「返回工作区」入口，底部不渲染用户/头像/账户卡片**。
+- **设置页侧边栏采用方案 B（内嵌圆角面板，与内容区方案 A 并行）**：`settings-view` 外层以 `metrics.space.sm` 留白（背景 `bg.canvas`），左侧导航与右侧内容间保留 `metrics.space.sm` 间距；`settings-nav` 为独立圆角卡片（`bg.surface` + 四边 `border.subtle` + `radius.lg`），宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，高度填满留白容器、条目无内部滚动条、关于与帮助固定在卡片底部；选中态用柔和 `bg.active` + `text.primary`，不用满底 accent；**不渲染「返回工作区」入口，底部不渲染用户/头像/账户卡片**。设置下拉浮层无锚点兜底 x 偏移按「外边距 + 导航宽 + 间距」计算。
 - 页面标题 `metrics.text.title`（字重 600），页面说明可选、1 行、`13px muted`。
 - 表单行：两列 grid——左说明列 `min 260px` 自适应（标题 `14px medium`，说明 `13px muted`，最多 1–2 行）；右控件列固定宽 `320px`（宽输入 `360–420px`）；行高 `min metrics.row.min_height`，列间距 `metrics.space.lg`。
 - 配置列表卡片：方案 A 的卡片外层沿用 `section_card`（内边距 `metrics.card.padding_x/y`，默认 20/8）；列表行高约 `44px`、分组头 `44px`、行内边距 `metrics.list.row_padding_x`（12px）、悬停操作按钮内图标 `16×16`（`metrics.icon.size.inline`，命中区 ≥32，间距 `metrics.list.action_gap`）；`metrics.list.card_padding`（10）仅用于卡片内部嵌套列表/紧凑局部容器的内边距，不替代 `section_card` 的 `card.padding_x`；保持行与操作按钮不拥挤、不贴边。
@@ -71,12 +75,13 @@ tags: [ui, design, tabby, tokens]
 
 ### 2.3 图标规范（强制）
 
-- 图标按角色分档，线性 SVG，存放于 `apps/gui/src/gpu_app/icons.rs`，以 alpha mask + 主题色绘制，颜色随 `text_color` / `icons:` 令牌；尺寸与颜色不在调用点写死数字或颜色，统一使用 `ui_icon_nav`（24）/`ui_icon_inline`（16）/`ui_icon(name, tier, ...)`/`ui_custom_svg`：
-  - 导航 / 一级图标：`metrics.icon.size.nav`（默认 **24×24**），如侧边栏 `ui_icon_nav(page.icon(), &p, color)`；历史固定小尺寸调用统一升级到对应档位。
-  - 内联 / 辅助图标：`metrics.icon.size.inline`（默认 **16×16**），如输入框眼睛、重新生成、清除、按钮内、行内操作与下拉 chevron；历史 14/15px 内联图标按此档统一到 16。
+- 图标按角色分档，线性 SVG，存放于 `apps/gui/src/gpu_app/icons.rs`，以 alpha mask + 主题色绘制，颜色随 `text_color` / `icons:` 令牌；尺寸与颜色不在调用点写死数字或颜色，统一使用 `ui_icon_nav`（24）/`ui_icon_nav_item`（20）/`ui_icon_inline`（16）/`ui_icon(name, tier, ...)`/`ui_custom_svg`：
+  - 主图标：`metrics.icon.size.nav`（默认 **24×24**），如关于页 Logo、空状态 `ui_icon_nav(name, &p, color)` 与自定义 SVG `ui_custom_svg`（24）。
+  - 设置侧栏导航项：`metrics.icon.size.nav_item`（默认 **20×20**），如 `ui_icon_nav_item(page.icon(), &p, color)`；13 项均为统一 16-viewBox 线性描边 SVG，禁止 FontAwesome 实心 512 字形。
+  - 内联 / 辅助图标：`metrics.icon.size.inline`（默认 **16×16**），如输入框眼睛、重新生成、清除、按钮内、顶栏胶囊按钮（选择配置/设置）内图标、行内操作与下拉 chevron；历史 14/15px 内联图标按此档统一到 16。
   - Shell/Profile 徽标：徽标盒高 `metrics.badge.height`（20），徽标内字形用 `icon.size.inline`（16），自定义 SVG 用 `ui_custom_svg`（24），不再使用 `size*0.66` 之类的裸比例。
-- **禁止 <16 的图标，禁止把 16 档用于导航、把 24 档用于输入框内嵌**；**禁止 Unicode/Emoji 字符充当图标**。
-- 内联图标视觉 16 时命中区 ≥ `32×32`（或 affix 区 36px 高）；导航项高 ≥ `42px`、操作按钮高 ≥ `36px`，确保图标不拥挤不贴边。**扁平整宽控件例外**：状态栏段（整段宽 70–83px、高 26px）、快捷命令芯片（高 28px）、快捷命令行（高 32px）以整段/整行点击区域为准，不受单个图标按钮 32×32 约束；独立图标按钮仍须 ≥32×32。
+- **禁止 <16 的图标，禁止把 16 档用于导航项/主图标、把 20 档用于输入框内嵌、把 24 档用于输入框内嵌**；**禁止 Unicode/Emoji 字符充当图标**。
+- 内联图标视觉 16 时命中区 ≥ `32×32`（或 affix 区 36px 高、顶栏胶囊按钮高 32）；导航项高 ≥ `42px`、操作按钮高 ≥ `36px`，确保图标不拥挤不贴边。**扁平整宽控件例外**：状态栏段（整段宽 70–83px、高 26px）、快捷命令芯片（高 28px）、快捷命令行（高 32px）以整段/整行点击区域为准，不受单个图标按钮 32×32 约束；独立图标按钮仍须 ≥32×32。
 
 ## 3. 控件规范
 
@@ -103,6 +108,7 @@ tags: [ui, design, tabby, tokens]
 ### 3.5 按钮与操作
 - **默认不渲染「应用/保存」按钮**：设置项即时生效并写回 Core，结果以短时 Toast 提示；不显示常驻「已保存」状态文字。仅当某块配置的多个字段必须联动编辑、成组校验后一次性生效时（如编辑配置弹窗的多字段表单），才在该区块保留唯一主操作按钮（accent 填充，高 `metrics.control.height`），取消为次按钮、操作区右对齐。MCP 页「监听与认证」也已改为防抖校验即时写回，不保留保存按钮。
 - 图标按钮内图标按角色取 `metrics.icon.size.inline`（16×16，按钮内）或 `metrics.icon.size.nav`（24×24，独立操作），命中区 ≥ `32×32`。
+- 顶栏右侧应用操作为文字胶囊按钮（共享 `pill_button`）：`选择配置`（`open-profile-picker`，browsers 16px 图标 + 文案 + chevron-down 16px，tooltip/aria 说明 `Ctrl+Shift+P`）+ `设置`（`open-global`，gear 16px 图标 + 文案）；高度 `metrics.top_bar.pill_height`（32）、宽度 `metrics.top_bar.pill_picker_width/pill_settings_width`（160/104，全令牌化，中英文标签截断不溢出）、圆角 `radius.full`、`bg.surface` + `border.subtle`（active 用 `bg.active` + `text.primary`），两者与窗口控制按钮之间以 `border.subtle` 细竖线分隔；左侧只保留标签 + 溢出 + `+`，所有标签溢出与 `picker_button_rect` 使用同一组宽度令牌。
 - 危险操作（删除）需二次确认；确认弹窗与页面风格一致，不在页面塞重复入口。
 - 链接/按钮有明确 hover、focus-visible 与 disabled 状态；图标按钮带 tooltip/aria label。
 
@@ -131,6 +137,7 @@ tags: [ui, design, tabby, tokens]
   - `配置文件` 原始 YAML 编辑页不显示页面说明与「显示默认值」按钮；YAML 编辑框随窗口可用高度自适应拉伸（标题/状态栏固定，编辑框占满剩余高度），加载时隐藏所有 YAML 注释（保留引号/块标量内的 `#`），右侧按钮为「显示配置文件所在文件夹」（打开 global.yaml 所在配置目录）与「保存并应用」。设置左侧导航栏不出现内部滚动条。
 - **关于与帮助页**：移除顶栏帮助浮层与独立帮助模块；导航底部固定「关于与帮助」页，集中展示应用图标/版本号/检查更新与自动更新开关、诊断日志（启用、日志级别下拉、日志文件位置与打开文件夹；应用日志固定保留 5 × 1 MB 轮转）、GitHub 仓库/报告问题/更新日志链接，以及「打开配置文件夹」。
 - **MCP 页**：页面顶部统一风格功能总开关卡片（「启用 MCP 服务」，复用 `mcp_server.enabled` 与稳定 id `settings-mcp-enabled`；关闭后页面只显示该总开关卡片，隐藏顶部 Tab 与全部卡片/状态块，Core 停止监听并保持禁用；开启时联动写回 `enabled: true`、`transports` 同时包含 `stdio` 与 `streamable-http`、`auto_start: true` 并补全有效 64 位 Token）。开启时顶部 Tab 分页（3 个）——`基本`（卡片 1「MCP 服务」：状态块含状态点/状态文字、右侧「当前连接 · N」按钮、端点地址与「启动服务 / 停止 / 重启」按钮及可操作失败提示；卡片 2「监听与认证」：监听地址与监听端口分开输入（默认 127.0.0.1 / 8787）、`allow_non_loopback`、认证 Token 默认 64 位随机值并仅显示首尾各 4 位，眼睛按钮内嵌输入框 affix、重新生成按钮位于输入框外；卡片 3「客户端接入」：共享分段控件在 `HTTP（常驻服务）` 与 `stdio（子进程）` 间切换，分别展示标准 `mcpServers` JSON 配置预览（HTTP 为 `type: http` + `url` + `Authorization: Bearer <token>`，token 遵循显隐状态；stdio 为 `command: dotterm` + `args: ["mcp"]`，无需 Token 或监听）与随分段切换的简短提示及「复制配置」按钮；stdio 默认始终可用，不占 GUI 开关）、`访问控制`（网络访问 allow/deny/hosts/origins/trusted_proxies、工具权限 4 组开关（关闭写 deny）、限额 max_body_bytes/max_concurrent/request_timeout/rate_limit，各保留一行简短说明）、`会话绑定`（统一分组卡片开关表 + 对齐的未分组/临时会话开关卡片行）。服务支持启动/停止/重启与端口占用等失败态提示；「当前连接 · N」打开弹出窗口展示客户端、访问地址、已连接时长、最近活动与请求数（Core 仅记录认证请求的 IP/User-Agent，不落 Token/请求体）。**MCP 页即时生效特例**：全页不渲染常驻保存按钮或「已保存」静态文字；「监听与认证」的监听地址/端口、允许非回环、Token 以及访问控制列表/限额/工具组/会话绑定等单字段均在防抖校验后即时写回 Core，校验失败就地红框/错误文案且不落盘，成功以短时 Toast 提示并按需刷新 HTTP 服务状态；监听地址与端口在表单层拆分输入、合并为 `bind` 后按单字段联动校验（无独立保存按钮）；Token 可为 `secret://` 引用或 64 位高熵 base64 明文，校验失败绝不回显明文。
+- **顶部栏布局**：左侧为会话标签（含可关闭的 `tab-settings` 标签）+ 溢出按钮 `tab-overflow` + `new-default-tab`（`+`）；右侧为「选择配置」胶囊（`open-profile-picker`）、「设置」胶囊（`open-global`）、细分隔线及 Windows 窗口控制按钮（`win-min`/`win-max`/`win-close`），空余标题区可拖拽窗口。标签溢出与选择器触发矩形均由同一套动作宽度/间距令牌计算。
 - **顶部栏配置选择器**：按配置页一致的分组展示（最近 / 未分组 / 用户分组父子路径 / 从 ~/.ssh/config 导入 / 内置）；内置分组包含四个只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接，选中后打开新建配置弹窗并预选对应模板，不会用空端点连接）；在设置页（含配置和连接页）打开时保持当前设置页不切换，选择器仅作为浮层叠加，取消后停留在原页面；选中任意配置后立即在标签栏新建会话标签并以「正在连接…」状态发起连接（同一配置连接中仅聚焦已有标签，禁止重复排队）；连接失败时错误、重试与「打开配置」直接显示在该新标签页内，成功后就地替换为真实会话。
 - **配置和连接页**（真实 Core 数据）：
   - 顶部：`新标签页的默认配置` 下拉（写回 `workspace.default_profile`；未配置时显示实际选用的具体 Shell）、筛选框、`+ 新建` 下拉（新配置 / 新建分组）。
@@ -165,7 +172,7 @@ tags: [ui, design, tabby, tokens]
 - 所有控件验证使用真实 GUI 时需串行执行（避免多窗口抢焦点）；评测脚本应有明确效果断言与失败诊断。
 
 **改动后强制 Review（每次修改完毕、提交前必做）**：每轮 UI 改动完成后必须逐项审查并把结论写入自测报告，发现即改，不得只在口头声明：
-- **规范性**：是否存在裸色值/裸尺寸、斜体、图标档位误用（<16 图标、导航档 <24、16 档用于导航、24 档用于输入框内嵌、内联命中区 <32）、Emoji 图标、非方案 A 布局、常驻「应用/保存」按钮或「已保存」静态文字、为表单行/标题新增图标等违规实现。
+- **规范性**：是否存在裸色值/裸尺寸、斜体、图标档位误用（<16 图标、主图标档 <24、侧栏导航项档 <16、16 档用于导航项、20/24 档用于输入框内嵌、内联命中区 <32）、Emoji 图标、内容区非方案 A 布局或侧边栏非内嵌圆角面板、常驻「应用/保存」按钮或「已保存」静态文字、为表单行/标题新增图标等违规实现。
 - **共享控件复用**：所有页面/弹窗/浮层是否都使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`（anchored dropdown）、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot` 等已上提共享组件）等；有无按原生 GPUI 控件私自拼装弹窗/表单、页面专属控件接口或同类控件重复实现。
 - **基础控件提炼**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已废弃的旧包装、旧尺寸常量与死代码应删除。
 - **证据**：报告需列出已修复项、保留项及理由，以及对应的 grep/测试验证结果；顺带发现的所有权范围外问题记录到报告，不越界修改。

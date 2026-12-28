@@ -1,27 +1,28 @@
 ---
 name: ui-design
-description: Dotterm GUI 设计系统与控件核验流程。用于任何设置页、配置和连接页/弹窗、控件、表单布局、Tab 分页、MCP/插件页面、状态栏或浮层的设计、实现、重构与验证；强制遵循方案 A 居中分组卡片、图标按角色分档（导航 24 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、移除无效控件并逐项核验控件有效性。
+description: Dotterm GUI 设计系统与控件核验流程。用于任何设置页、配置和连接页/弹窗、控件、表单布局、Tab 分页、MCP/插件页面、状态栏或浮层的设计、实现、重构与验证；强制遵循方案 A 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、移除无效控件并逐项核验控件有效性。
 ---
 
 # Dotterm UI 设计与控件核验
 
 ## 概述
 
-本 Skill 约束 Dotterm GPUI 界面（设置页、配置和连接、MCP/插件页、弹窗、浮层、控件）的设计与实现。所有 UI 变更必须先遵循 [docs/12-ui-design.md](../../../docs/12-ui-design.md)，做到：**方案 A 居中分组卡片、图标按角色分档（导航 24 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、低信息密度、统一对齐、长页面分 Tab、每个控件真实有效、无占位页/死控件**。
+本 Skill 约束 Dotterm GPUI 界面（设置页、配置和连接、MCP/插件页、弹窗、浮层、控件）的设计与实现。所有 UI 变更必须先遵循 [docs/12-ui-design.md](../../../docs/12-ui-design.md)，做到：**方案 A 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、低信息密度、统一对齐、长页面分 Tab、每个控件真实有效、无占位页/死控件**。
 
 本 Skill 是唯一真相源，项目内 skill 目录（`.workbuddy/skills/ui-design`、`.qoder/skills/ui-design`）均软链接到此处，修改请改本目录。
 
 ## 设计语言硬约束（用户拍板，违反即验收不通过）
 
-### 1. 图标按角色分档（导航 24 / 内联 16）
+### 1. 图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）
 
 - **只放大已有图标，不新增图标**：仅对界面中原本已存在的图标调整尺寸；**禁止为表单行、分区标题等原本无图标的位置新增图标**，保持与参考图一致的克制密度。
 - **分档令牌**（一律走 `metrics.icon.size.*`，禁止在调用点写死数字或颜色）：
-  - **导航 / 一级档 `metrics.icon.size.nav = 24`**：侧边栏导航、独立操作等主图标，放大到 ≥24×24（统一走 `ui_icon_nav(name, &p, color)`；历史固定小尺寸调用升级到该档）。
-  - **内联 / 辅助档 `metrics.icon.size.inline = 16`**：输入框内嵌图标（密码眼睛、重新生成、清除等 affix）、按钮内图标、行内操作与下拉 chevron，视觉尺寸 16×16（统一走 `ui_icon_inline(name, &p, color)`，塞得进 36px 控件且与 14px 文字重量协调）；旧 14/15px 内联图标按此档统一到 16。
+  - **主图标档 `metrics.icon.size.nav = 24`**：关于页 Logo、空状态等一级/独立主图标，≥24×24（统一走 `ui_icon_nav(name, &p, color)` 与 `ui_custom_svg`；禁止缩小到 16）。
+  - **侧栏导航项档 `metrics.icon.size.nav_item = 20`**：设置页左侧 13 项导航图标统一走 `ui_icon_nav_item(name, &p, color)`；全部为同一套 16-viewBox 线性描边 SVG（禁止 FontAwesome 实心 512 字形或 Emoji），相近语义页面需可区分（外观 palette / 高亮 highlighter / 会话日志 file-text）。
+  - **内联 / 辅助档 `metrics.icon.size.inline = 16`**：输入框内嵌图标（密码眼睛、重新生成、清除等 affix）、按钮内图标（含顶栏「选择配置」「设置」胶囊内图标）、行内操作与下拉 chevron，视觉尺寸 16×16（统一走 `ui_icon_inline(name, &p, color)`）；旧 14/15px 内联图标按此档统一到 16。
   - **Shell/Profile 徽标**：徽标盒 `metrics.badge.height`（20）、徽标内字形 `icon.size.inline`（16）、自定义 SVG `ui_custom_svg`（24）；不得用 `size*0.66` 裸比例或 `<16` 字形。
-- **禁止 <16 的图标；禁止把 16 档误用到导航、把 24 档误用到输入框内嵌**；只有纯装饰性状态点（圆点）可用非图标尺寸。
-- **视觉尺寸与命中区解耦**：内联图标视觉 16 时，可点击命中区保持 ≥32×32（或 affix 区 36px 高），满足可访问性最小点击目标，不因图标缩小而缩小点击区。
+- **禁止 <16 的图标；禁止把 16 档误用到导航项/主图标、把 20 档误用到输入框内嵌、把 24 档误用到输入框内嵌**；只有纯装饰性状态点（圆点）可用非图标尺寸。
+- **视觉尺寸与命中区解耦**：内联图标视觉 16 时，可点击命中区保持 ≥32×32（或 affix 区 36px 高、顶栏胶囊按钮高 32），满足可访问性最小点击目标，不因图标缩小而缩小点击区。
 - 图标本身用 `apps/gui/src/gpu_app/icons.rs` 的线性 SVG（alpha mask + `text_color` 主题色），**不允许用 Unicode/Emoji 字符当图标**；配套留白：导航项高 ≥42、操作按钮高 ≥36。
 
 ### 1b. 即时生效，无非必要「应用/保存」按钮
@@ -42,7 +43,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 ### 3. 方案 A：居中分组卡片布局（已选定）
 
-- 用户已选定**方案 A**（带细边框圆角卡片 + 卡片外分区标题 + 行间细分隔线 + 柔和导航选中态），设计稿见 `target/ui-mockups/settings-redesign.html` 与 `target/ui-mockups/mcp-redesign.html`；不采用方案 B（无边框浅底）/ 方案 C（独立表头卡片）。
+- 用户已选定**方案 A**（带细边框圆角卡片 + 卡片外分区标题 + 行间细分隔线 + 柔和导航选中态），设计稿见 `target/ui-mockups/settings-redesign.html` 与 `target/ui-mockups/mcp-redesign.html`；内容区不采用无边框浅底/独立表头卡片方案。**设置页侧边栏采用方案 B（内嵌圆角面板）**：`settings-view` 四周留白 `space.sm` + 间距 `space.sm`，`settings-nav` 为 `bg.surface` + 四边 `border.subtle` + `radius.lg` 的独立卡片，宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，关于与帮助固定在卡片底部、无内部滚动条。
 - **设计稿仅作视觉与布局参考**：`settings-redesign.html` 中的侧边栏「搜索设置」、品牌块、旧导航顺序与单一 24px 图标、mockup 中的 `diff-tag` 评审标签、带 Emoji 的 `.note` 说明等**不得**当作产品 UI 实现；产品规范以 `docs/12-ui-design.md`、`docs/07-theme-design.md` 的 tokens/metrics 与本 Skill 为准。
 - 设置内容区**水平居中**（`max_w(metrics.content.max_width)` + 居中），不再左对齐贴着导航。
 - 把同一语义块的配置**收进一张圆角卡片**（`section_card` 共享组件，卡片底色来自 `bg.card` 令牌、边框/细分隔线来自 `border.subtle`），卡片标题 14px semibold；区块间距、卡片内边距走 `metrics.*`。
@@ -70,10 +71,10 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 1. **先读规范与上下文**：读 `docs/12-ui-design.md`、本 Skill 的 `references/ui-checklist.md` 与 `references/tabby-reference.md`；涉及具体页面时读对应源码与 locale。
 2. **确认范围与控件清单**：列出本次涉及的页面/弹窗/控件；为每个控件标注：id、配置字段或 UI 行为、当前状态（有效/无效果/不支持）、计划（实现/修复/删除）。
-3. **先统一组件与令牌，再改页面**：优先使用/扩展共享组件（`PageShell`、`section_card`、`FormRow`、`TabStrip`、`SelectDropdown`/`anchored_select`、`Toggle`、`Input`/`textarea_box`/`readonly_field`（含 `readonly_field_with_slot`）、`segmented_control`/`segmented_control_with_ids`、`button`/`icon_button`、`badge`/`key_badge`、共享 `Dialog`、`elevated_panel`/`dropdown_panel` 菜单基底等）与令牌（`Palette`、`metrics`）；不要在各页面复制粘贴不同宽度、间距、字号或自绘画法，不写死颜色/尺寸/图标大小，不按原生控件私造弹窗或专属接口，不用斜体。
+3. **先统一组件与令牌，再改页面**：优先使用/扩展共享组件（`PageShell`、`section_card`、`FormRow`、`TabStrip`、`SelectDropdown`/`anchored_select`、`Toggle`、`Input`/`textarea_box`/`readonly_field`（含 `readonly_field_with_slot`）、`segmented_control`/`segmented_control_with_ids`、`button`/`icon_button`/`pill_button`、`badge`/`key_badge`、共享 `Dialog`、`elevated_panel`/`dropdown_panel` 菜单基底等）与令牌（`Palette`、`metrics`）；不要在各页面复制粘贴不同宽度、间距、字号或自绘画法，不写死颜色/尺寸/图标大小，不按原生控件私造弹窗或专属接口，不用斜体。
 4. **按居中分组卡片范式布局**：
    - 内容列水平居中，按语义把相关配置收进圆角 `section_card`；表单行：左侧标题 + 1–2 行简短说明，右侧固定宽度控件；全页对齐一致。
-   - 图标按角色分档且走尺寸令牌（导航 24 / 内联 16，命中区 ≥32）；导航项/按钮/行高与留白匹配图标尺寸，不过小也不过大。
+   - 图标按角色分档且走尺寸令牌（主图标 24 / 侧栏导航项 20 / 内联 16，命中区 ≥32）；导航项/按钮/行高与留白匹配图标尺寸，不过小也不过大；顶栏右侧使用共享 `pill_button` 胶囊（选择配置/设置），宽度/高度走 `top_bar.pill_*` 令牌、中英文不溢出。
    - 单字段设置即时生效、不渲染「应用/保存」按钮；仅联动编辑区块保留单个主操作按钮。
    - 下拉必须是 anchored dropdown（贴控件下方、同宽、支持键盘/选中项/点击外部关闭），禁止按点击坐标弹出类似右键菜单的伪下拉。
    - 控件超过约 8 个或 ≥2 个语义分组时页面顶部用 Tabby 风格 TabStrip 分页；同一层最多两级（页面 Tab + 弹窗 Tab）。
@@ -85,7 +86,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
    - 不能以“窗口没崩”作为通过标准；在 `apps/gui` 单测/源码结构测试与 `scripts/e2e/gui-e2e` 真机模块中补断言。
 7. **按需 Mockup**：除非用户明确要求先看 UI 示意图/截图，否则**不要生成 mockup 或等待确认**，直接实现并测试；用户明确要求时才用 `assets/settings-mockup-template.html` 生成 HTML 示意（或 ASCII/表格），确认后再写代码。
 8. **改动后强制 Review（每次修改完毕必做）**：每轮改动完成后、提交前必须逐项审查并修复：
-   - **不规范实现**：是否残留裸色值/裸尺寸、斜体、图标档位误用（<16 图标、导航档 <24、16 档用于导航或 24 档用于输入框内嵌、命中区 <32）、非方案 A 布局、常驻「应用/保存」按钮、按原生 GPUI 私自拼装的弹窗/表单、页面专属控件接口或同类控件重复实现；
+   - **不规范实现**：是否残留裸色值/裸尺寸、斜体、图标档位误用（<16 图标、主图标档 <24、侧栏导航项档 <16、16 档用于导航或 20/24 档用于输入框内嵌、命中区 <32）、内容区非方案 A 布局、侧边栏非内嵌圆角面板、常驻「应用/保存」按钮、按原生 GPUI 私自拼装的弹窗/表单、页面专属控件接口或同类控件重复实现；
    - **绕过共享基础控件**：所有页面/弹窗/浮层是否都使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`（anchored dropdown）、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot`）等，有无页面私自拼装；
    - **可提炼基础控件**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `apps/gui/src/gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已完成迁移的旧兼容包装/旧常量应删除；
    - Review 结论（已修复项、保留项及理由、grep/测试证据）必须写入自测报告，发现即改，不得只在口头声明。

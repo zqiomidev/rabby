@@ -115,13 +115,14 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 `kind: theme` 可选声明顶层 `metrics:` map（键为点分小写字符串，值为正数，可整数或小数），与颜色 `tokens:` 并列，控制图标、间距、圆角、控件/列表/弹窗/浮层尺寸与字号。GUI 只消费解析后的 `metrics`（通过 `Palette::metric` / `metric_rem` / `text_metric`），源码不写死视觉尺寸；**修改主题配置文件里的 `metrics:` 即可整体换肤并调整界面疏密**，无需改代码。
 
 - **继承与缺省**：`extends` 链上 `metrics` 深合并（子覆盖父）；未声明的 `metrics:` 键回退 `MetricsKey::default_value()`（内置主题或只写颜色/只覆盖部分键的主题 Profile 仍可解析），解析后的 `ResolvedTheme.metrics` 始终包含全部键。`ResolvedTheme` 当前格式序列化固定输出完整 `metrics` 与 `icons` map；反序列化要求字段齐全，缺字段直接报错，不做缺省回退（`ResolvedTheme::validate_required` 对缺失 metric 报 `ThemeError::MissingMetric`）。
-- **校验**：未知键报 `ThemeError::UnknownMetric`；值必须是有限正数（非数字、NaN、无穷、`<= 0` 报 `ThemeError::InvalidMetricValue`）；`metrics.icon.size.nav` 低于 `24` 或 `metrics.icon.size.inline` 低于 `16` 报 `ThemeError::MetricBelowMinimum`；`metrics.overlay.dim_alpha` 大于 `1` 报 `ThemeError::MetricAboveMaximum`。
-- **消费规则**：布局/控件尺寸走 `Palette::metric_rem(key)`（按 `app.ui_scale` 缩放 rem，不受界面字号影响）；字号与行高走 `Palette::text_metric(key)`（按界面字号与缩放共同换算 px）；图标按角色分档：导航/一级图标/独立操作主图标用 `metrics.icon.size.nav`（≥24），输入框 affix/按钮内/行内操作/下拉 chevron 用 `metrics.icon.size.inline`（≥16，命中区 ≥32，affix 区 36 高）；圆角只用 `radius.sm/md/lg`（胶囊/圆点用 `radius.full` 语义）。
+- **校验**：未知键报 `ThemeError::UnknownMetric`；值必须是有限正数（非数字、NaN、无穷、`<= 0` 报 `ThemeError::InvalidMetricValue`）；`metrics.icon.size.nav` 低于 `24`、`metrics.icon.size.inline` 低于 `16` 或 `metrics.icon.size.nav_item` 低于 `16` 报 `ThemeError::MetricBelowMinimum`；`metrics.overlay.dim_alpha` 大于 `1` 报 `ThemeError::MetricAboveMaximum`。
+- **消费规则**：布局/控件尺寸走 `Palette::metric_rem(key)`（按 `app.ui_scale` 缩放 rem，不受界面字号影响）；字号与行高走 `Palette::text_metric(key)`（按界面字号与缩放共同换算 px）；图标按角色分档：主导航/独立操作主图标用 `metrics.icon.size.nav`（≥24），设置侧边栏导航项用 `metrics.icon.size.nav_item`（默认 20，≥16，线性 16-viewBox SVG），输入框 affix/按钮内/行内操作/下拉 chevron 用 `metrics.icon.size.inline`（≥16，命中区 ≥32，affix 区 36 高）；圆角只用 `radius.sm/md/lg`（胶囊/圆点/顶栏胶囊按钮用 `radius.full` 语义）。
 
 | metrics 令牌 | 默认值 | 用途 |
 | --- | --- | --- |
 | `metrics.icon.size.nav` | `24` | 导航 / 一级图标 / 独立操作主图标（强校验下限 24） |
 | `metrics.icon.size.inline` | `16` | 输入框 affix / 按钮内 / 行内操作 / 下拉 chevron（强校验下限 16，命中区 ≥32） |
+| `metrics.icon.size.nav_item` | `20` | 设置侧边栏导航项图标（强校验下限 16；统一 16×16 线性描边 SVG，顶栏胶囊按钮内图标仍用 inline 16） |
 | `metrics.space.xxs` | `2` | 极小间距（标签行内、徽标内元素） |
 | `metrics.space.xs` | `4` | 紧凑间距（图标与文字、控件内小间隔） |
 | `metrics.space.sm` | `8` | 小间距（按钮内元素、控件组、卡片标题下方） |
@@ -134,8 +135,8 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.radius.full` | `999` | 胶囊/圆形控件（开关、状态点、色点） |
 | `metrics.border.width` | `1` | 细边框与分隔线宽度 |
 | `metrics.content.max_width` | `680` | 设置/配置页居中内容列最大宽度 |
-| `metrics.nav.width` | `190` | 设置导航侧边栏宽度（与顶部单个标签宽度一致） |
-| `metrics.nav.item_height` | `42` | 导航项高度（含 24 图标留白） |
+| `metrics.nav.width` | `200` | 设置导航侧边栏宽度（独立于顶部单个标签宽度 190，与外边距/圆角卡片解耦） |
+| `metrics.nav.item_height` | `42` | 导航项高度（含 20 导航图标留白） |
 | `metrics.nav.padding_x` | `12` | 导航项水平内边距 |
 | `metrics.nav.gap` | `4` | 导航项之间的垂直间距 |
 | `metrics.row.min_height` | `54` | 表单行最小高度 |
@@ -229,6 +230,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.line_height.section` | `22` | 分区标题行高 |
 | `metrics.line_height.heading` | `24` | 弹窗/空状态标题行高 |
 | `metrics.line_height.small` | `16` | 紧凑徽标行高 |
+| `metrics.top_bar.pill_height` | `32` | 顶栏右侧胶囊按钮高度（选择配置 / 设置，命中区 ≥32） |
+| `metrics.top_bar.pill_picker_width` | `160` | 顶栏「选择配置」胶囊固定宽度（全令牌化，中英文标签不溢出） |
+| `metrics.top_bar.pill_settings_width` | `104` | 顶栏「设置」胶囊固定宽度（中英文标签不溢出） |
 
 完整 YAML 示例（仅列常用键；未写出的键使用默认值）：
 
@@ -315,6 +319,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
   metrics:
     icon.size.nav: 24
+    icon.size.nav_item: 20
     icon.size.inline: 16
     space.xxs: 2
     space.xs: 4
@@ -328,7 +333,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     radius.full: 999
     border.width: 1
     content.max_width: 680
-    nav.width: 190
+    nav.width: 200
     nav.item_height: 42
     nav.padding_x: 12
     nav.gap: 4
@@ -423,6 +428,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     line_height.section: 22
     line_height.heading: 24
     line_height.small: 16
+    top_bar.pill_height: 32
+    top_bar.pill_picker_width: 160
+    top_bar.pill_settings_width: 104
   ```
 
 ## 4. 内置主题：Paper Light
@@ -491,6 +499,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
   metrics:
     icon.size.nav: 24
+    icon.size.nav_item: 20
     icon.size.inline: 16
     space.xxs: 2
     space.xs: 4
@@ -504,7 +513,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     radius.full: 999
     border.width: 1
     content.max_width: 680
-    nav.width: 190
+    nav.width: 200
     nav.item_height: 42
     nav.padding_x: 12
     nav.gap: 4
@@ -599,6 +608,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     line_height.section: 22
     line_height.heading: 24
     line_height.small: 16
+    top_bar.pill_height: 32
+    top_bar.pill_picker_width: 160
+    top_bar.pill_settings_width: 104
   ```
 
 ## 5. 字体
@@ -704,7 +716,7 @@ UI 间距、行高、控件高度、圆角与字号由主题 `metrics:` 令牌�
 
 - `tokens`、`ansi`、`icons` 与 `metrics` 都支持深度合并（`metrics` 子覆盖父，缺失键回退默认值）。
 
-- 未知 Token / ANSI / 图标键 / metrics 键报错，避免拼写错误静默失效；metrics 非法值（非数字、NaN/无穷、`<= 0`）与越界值（`icon.size.nav < 24`、`icon.size.inline < 16`、`overlay.dim_alpha > 1`）报明确错误。
+- 未知 Token / ANSI / 图标键 / metrics 键报错，避免拼写错误静默失效；metrics 非法值（非数字、NaN/无穷、`<= 0`）与越界值（`icon.size.nav < 24`、`icon.size.inline < 16`、`icon.size.nav_item < 16`、`overlay.dim_alpha > 1`）报明确错误。
 
 - GUI 启动时验证所有必需 Token 与 metrics 范围（`ResolvedTheme::validate_required`）。
 
