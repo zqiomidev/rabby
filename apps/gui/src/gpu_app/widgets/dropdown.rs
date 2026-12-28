@@ -8,10 +8,10 @@ use std::rc::Rc;
 use dotterm_theme::MetricsKey;
 use gpui::{
     div, px, AnyElement, Bounds, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement, Pixels, Rgba, Role, SharedString, StatefulInteractiveElement as _,
+    MouseButton, ParentElement, Pixels, Rgba, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
 };
-use gpui_kit::TestSupportExt as _;
+use gpui_kit::base::Button as BaseButton;
 
 use super::super::icons::ui_icon_inline;
 use super::super::settings::SettingsDropdownKind;
@@ -24,9 +24,11 @@ use super::dialog::{elevated_panel, floating_surface};
 /// page-level filters: same height as inputs, current value + chevron, open
 /// state reflected via accent border and `aria_expanded`.
 ///
-/// The trigger's window bounds are recorded during prepaint so the dropdown
-/// panel can attach directly below it with the same width. `width: None`
-/// fills the parent column; `muted` renders placeholder text.
+/// Built on `gpui_base::Button` for keyboard focus and Enter/Space activation
+/// (`focus_visible` border uses `p.focus_ring`). The trigger's window bounds
+/// are recorded during prepaint so the dropdown panel can attach directly below
+/// it with the same width. `width: None` fills the parent column; `muted`
+/// renders placeholder text.
 pub(in crate::gpu_app) fn anchored_select<K>(
     p: &Palette,
     id: impl Into<SharedString>,
@@ -45,13 +47,11 @@ where
 {
     let label: String = label.into();
     let id: SharedString = id.into();
-    let trigger = div()
-        .id(id.clone())
+    let trigger = BaseButton::new(id.clone())
         .accessibility_id(id)
-        .test_support()
-        .role(Role::Button)
-        .aria_label(label.clone())
+        .accessibility_label(label.clone())
         .aria_expanded(open)
+        .disabled(disabled)
         .flex()
         .items_center()
         .justify_between()
@@ -71,7 +71,8 @@ where
             p.text_primary
         })
         .opacity(if disabled { 0.6 } else { 1.0 })
-        .hover(|style| style.border_color(if open { p.accent } else { p.border_strong }))
+        .focus_visible(move |style| style.border_color(p.focus_ring))
+        .hover(move |style| style.border_color(if open { p.accent } else { p.border_strong }))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
             if !disabled {
                 on_toggle(this, cx);
@@ -163,12 +164,9 @@ pub(in crate::gpu_app) fn dropdown_panel(
         } else {
             p.metric(MetricsKey::DropdownRowHeight)
         };
-        let mut row = div()
-            .id(SharedString::from(format!("{row_id_prefix}-{idx}")))
+        let mut row = BaseButton::new(SharedString::from(format!("{row_id_prefix}-{idx}")))
             .accessibility_id(format!("{row_id_prefix}-{idx}"))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(label.clone())
+            .accessibility_label(label.clone())
             .aria_selected(is_selected)
             .flex()
             .items_center()
@@ -189,8 +187,15 @@ pub(in crate::gpu_app) fn dropdown_panel(
             } else {
                 p.bg_elevated
             })
+            .border(border_w(p))
+            .border_color(if is_highlighted {
+                p.bg_hover
+            } else {
+                p.bg_elevated
+            })
             .cursor_pointer()
-            .hover(|style| style.bg(p.bg_hover))
+            .focus_visible(move |style| style.border_color(p.focus_ring))
+            .hover(move |style| style.bg(p.bg_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 callback(this, idx, &label_for_click, window, cx);
             }))
@@ -443,12 +448,9 @@ pub(in crate::gpu_app) fn menu_row(p: &Palette, row: MenuRow, cx: &mut Context<G
         radius,
         on_click,
     } = row;
-    let mut el = div()
-        .id(id.clone())
+    let mut el = BaseButton::new(id.clone())
         .accessibility_id(id)
-        .test_support()
-        .role(Role::Button)
-        .aria_label(label.clone())
+        .accessibility_label(label.clone())
         .flex()
         .items_center()
         .gap(p.metric_rem(MetricsKey::SpaceSm))
@@ -459,8 +461,11 @@ pub(in crate::gpu_app) fn menu_row(p: &Palette, row: MenuRow, cx: &mut Context<G
         .text_size(p.text_metric(MetricsKey::TextBody))
         .text_color(if muted { p.text_muted } else { p.text_primary })
         .bg(if selected { p.bg_active } else { p.bg_elevated })
+        .border(border_w(p))
+        .border_color(if selected { p.bg_active } else { p.bg_elevated })
         .cursor_pointer()
-        .hover(|style| style.bg(p.bg_hover));
+        .focus_visible(move |style| style.border_color(p.focus_ring))
+        .hover(move |style| style.bg(p.bg_hover));
     if let Some(radius) = radius {
         el = el.rounded(p.metric_rem(radius));
     }
@@ -494,5 +499,24 @@ pub(in crate::gpu_app) fn menu_row(p: &Palette, row: MenuRow, cx: &mut Context<G
     match tooltip {
         Some(text) => tip(el, text, p).into_any_element(),
         None => el.into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dropdown_trigger_rows_and_menu_rows_use_gpui_base_buttons() {
+        let source = include_str!("dropdown.rs");
+        let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(prod.contains("use gpui_kit::base::Button as BaseButton;"));
+        assert_eq!(prod.matches("BaseButton::new(").count(), 3);
+        assert!(prod.contains(".focus_visible(move |style| style.border_color(p.focus_ring))"));
+        // Public signatures and UIA ids used by callers/e2e stay unchanged.
+        assert!(prod.contains("pub(in crate::gpu_app) fn anchored_select<K>"));
+        assert!(prod.contains("K: Copy + Eq + Hash + 'static"));
+        assert!(prod.contains("format!(\"{row_id_prefix}-{idx}\")"));
+        assert!(prod.contains("pub(in crate::gpu_app) fn dropdown_panel("));
+        assert!(prod.contains("pub(in crate::gpu_app) fn menu_panel("));
+        assert!(prod.contains("pub(in crate::gpu_app) fn menu_row("));
     }
 }
