@@ -132,7 +132,9 @@ fn core_exe_name() -> &'static str {
 /// Locate the `core` executable:
 /// 1. `DOTTERM_CORE` environment variable (must exist if set);
 /// 2. sibling `core(.exe)` next to the current executable;
-/// 3. development fallback `target/debug/dotterm-core(.exe)` (then `target/release`)
+/// 3. parent directory of the executable directory (installed/portable layout
+///    `<install-root>/bin/dotterm.exe` with `<install-root>/dotterm-core.exe`);
+/// 4. development fallback `target/debug/dotterm-core(.exe)` (then `target/release`)
 ///    searching ancestors of the current executable and working directory.
 pub fn locate_core_binary() -> Result<PathBuf, ClientError> {
     let env_override = std::env::var_os(CORE_ENV_VAR)
@@ -165,6 +167,11 @@ fn locate_core_binary_with(
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = &exe_dir {
         candidates.push(dir.join(core_exe_name()));
+        // Installed/portable layout: `<install-root>/bin/dotterm(.exe)` lives
+        // under `bin/`, while `dotterm-core(.exe)` sits in `<install-root>`.
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.join(core_exe_name()));
+        }
     }
     for base in [exe_dir.as_deref(), cwd.as_deref()].into_iter().flatten() {
         let mut cursor = Some(base);
@@ -310,6 +317,25 @@ mod tests {
         let found = locate_core_binary_with(None, Some(exe_dir), Some(dir.path().to_path_buf()))
             .unwrap();
         assert_eq!(found, dev);
+    }
+
+    #[test]
+    fn locate_finds_install_root_core_for_bin_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("Dotterm");
+        let bin = install.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let parent_core = install.join(core_exe_name());
+        std::fs::write(&parent_core, b"core").unwrap();
+        // CLI in <install-root>/bin resolves <install-root>/dotterm-core.
+        let found = locate_core_binary_with(None, Some(bin.clone()), Some(bin.clone())).unwrap();
+        assert_eq!(found, parent_core);
+
+        // A sibling core in bin/ still takes precedence over the parent one.
+        let sibling = bin.join(core_exe_name());
+        std::fs::write(&sibling, b"core-bin").unwrap();
+        let found = locate_core_binary_with(None, Some(bin), Some(dir.path().to_path_buf())).unwrap();
+        assert_eq!(found, sibling);
     }
 
     #[test]
