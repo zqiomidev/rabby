@@ -5,7 +5,7 @@ summary: "Dotterm 命名规范、安装布局、统一数据目录与打包分�
 type: guide
 status: current
 order: 9
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # 命名与安装布局
@@ -26,18 +26,20 @@ updated: 2026-12-27
 
 ```text
 <安装根目录>/
-  dotterm-gui.exe          # GUI 主程序；桌面快捷方式指向它
+  dotterm-gui.exe          # GUI 主程序；桌面/开始菜单快捷方式指向它
   dotterm-core.exe         # Core daemon；不直接加入 PATH
   bin/
     dotterm.exe            # CLI 入口；唯一加入 PATH 的二进制
+  LICENSE / README.md      # 发行包附带（仓库存在时）
+  uninstall.exe            # 仅安装版：NSIS 卸载程序
 ```
 
 规则：
 
-- **只把 `bin` 加入 PATH**，避免 GUI/Core 二进制污染命令行。
+- **只把 `bin` 加入 PATH**，避免 GUI/Core 二进制污染命令行；由安装器按安装作用域写入（当前为 per-user 安装，写入用户 PATH `HKCU\Environment\Path`）。
 - 桌面/开始菜单快捷方式指向根目录 `dotterm-gui.exe`。
-- 运行数据默认采用**便携数据布局**：安装目录可写时放在 `<安装根目录>/data/{profiles,logs,state,plugins}`（“打开 Profile 文件夹”即打开其中 `profiles/`）；安装目录只读（如 Program Files、只读介质）时自动回退用户数据目录（见 §4）。开发/测试二进制（`target/debug|release` 或共享 target）始终使用用户数据目录，不污染源码或构建目录。
-- 打包脚本：`scripts/packaging/package-windows.sh`（默认 release；`--debug` 使用 debug 产物）生成 `dist/Dotterm/` 上述布局，并写入 `.portable` 便携标记；构建产物不入库（`/dist/` 已在 `.gitignore`）。脚本识别 `CARGO_TARGET_DIR` 与 `.cargo/config.toml` 的 `target-dir`（共享 target）。
+- 运行数据默认使用**用户数据目录**（Windows `%APPDATA%\dotterm`，即 Roaming AppData）；只有显式便携模式（安装根存在 `.portable` 标记或 `DOTTERM_PORTABLE=1`）才使用 `<安装根目录>/data/{profiles,logs,state,plugins}`（便携版 ZIP 带 `.portable` 标记，安装包**不带**）；详见 §4。开发/测试二进制（`target/debug|release` 或共享 target）默认使用用户数据目录，不污染源码或构建目录。
+- 打包脚本：`scripts/packaging/package-windows.sh`（默认 release；`--debug` 使用 debug 产物）同时生成标准安装包 `dist/Dotterm-<version>-windows-x64-setup.exe` 与便携 ZIP `dist/Dotterm-<version>-windows-x64-portable.zip`（附 `dist/SHA256SUMS.txt`）；构建产物不入库（`/dist/` 已在 `.gitignore`）。脚本识别 `CARGO_TARGET_DIR` 与 `.cargo/config.toml` 的 `target-dir`（共享 target），详见 §5。
 - 开发环境产物：`target/debug/dotterm.exe`、`target/debug/dotterm-core.exe`、`target/debug/dotterm-gui.exe`（Cargo 包名 `dotterm-cli` 的 `[[bin]]` 名为 `dotterm`；MCP 为 `crates/mcp-server` 共享库，无独立可执行文件）；共享 target 时实际位于配置的 `target-dir` 下同名路径。
 
 ## 3. `bin\dotterm.exe` 行为
@@ -66,14 +68,14 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 `<data-root>` 解析顺序（优先级从高到低）：
 
 1. **`DOTTERM_DATA_DIR`**：显式覆盖整个数据根（支持 `~` / `~/...`；e2e/测试隔离推荐使用）。
-2. **便携布局 `<安装根>/data`**：进程是安装版（非 `target/debug|release` 等开发构建）且安装根可写，或安装根存在 `.portable` 标记 / 设置了 `DOTTERM_PORTABLE=1`（显式请求也会对可写的开发构建目录生效；安装根不可写时一律回退用户目录）。`DOTTERM_PORTABLE=0` 强制使用用户目录（优先于标记）。
-3. **每用户数据目录**（回退，也是开发/测试二进制默认）：
-   - Windows：`%LOCALAPPDATA%\dotterm`（若 `LOCALAPPDATA` 不在当前 `USERPROFILE`/`HOME` 下，例如隔离测试 HOME，则用 `<home>\AppData\Local\dotterm`，保证测试不触碰真实用户目录）；
+2. **显式便携布局 `<安装根>/data`**：仅在安装根存在 `.portable` 标记文件，或设置了 `DOTTERM_PORTABLE=1` 时启用（对可写的开发构建目录同样生效）；要求安装根可写（创建/删除探针文件成功），只读位置自动回退用户目录。`DOTTERM_PORTABLE=0` 强制使用用户目录（优先于标记与 `1`）。**默认不自动使用安装目录**：安装版（无标记、无环境变量）即使安装根可写也使用用户数据目录。
+3. **每用户数据目录**（默认，安装版与开发/测试二进制一致）：
+   - Windows：`%APPDATA%\dotterm`（Roaming AppData，标准路径 `C:\Users\<user>\AppData\Roaming\dotterm`；若 `APPDATA` 不在当前 `USERPROFILE`/`HOME` 下，例如隔离测试 HOME，则用 `<home>\AppData\Roaming\dotterm`，保证测试不触碰真实用户目录）；
    - macOS：`~/Library/Application Support/dotterm`；
    - Linux/BSD：`$XDG_DATA_HOME/dotterm`，缺省 `~/.local/share/dotterm`；
    - 无法确定 home 时回退临时目录下 `dotterm`。
 
-**安装根**：`dotterm-gui.exe` / `dotterm-core.exe` 所在目录；若可执行文件位于 `<安装根>/bin/`（`bin/dotterm.exe`）则取其父目录。**开发态检测**：可执行文件位于 `debug`/`release` 目录，或其祖先（≤5 层）包含 `CACHEDIR.TAG`、`.cargo-target*` 或仓库 `target/` 时一律按开发态处理，使用用户数据目录（共享 target 位于仓库外也通过 `CACHEDIR.TAG` 识别）。
+**安装根**：`dotterm-gui.exe` / `dotterm-core.exe` 所在目录；若可执行文件位于 `<安装根>/bin/`（`bin/dotterm.exe`）则取其父目录。**开发态检测**：可执行文件位于 `debug`/`release` 目录，或其祖先（≤5 层）包含 `CACHEDIR.TAG`、`.cargo-target*` 或仓库 `target/` 时按开发态识别（共享 target 位于仓库外也通过 `CACHEDIR.TAG` 识别）；开发态默认同样使用用户数据目录，不污染源码或构建目录。
 
 **可写判定**：便携判定会在安装根创建并删除临时探针文件；创建失败（Program Files/只读介质/权限受限）即回退用户数据目录。首次运行自动创建 `profiles/`、`logs/`、`state/`、`plugins/` 子目录。
 
@@ -82,7 +84,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 | 变量 | 作用 |
 | --- | --- |
 | `DOTTERM_DATA_DIR` | 覆盖整个数据根（`profiles/logs/state/plugins` 全部随之移动） |
-| `DOTTERM_PORTABLE` | `1` 请求便携模式；`0` 强制用户数据目录 |
+| `DOTTERM_PORTABLE` | `1` 请求便携模式（`<安装根>/data`）；`0` 强制用户数据目录（优先于 `.portable` 标记） |
 | `DOTTERM_STATE_DIR` / `--state-dir` | 仅覆盖状态目录（默认 `<data-root>/state`） |
 | `DOTTERM_LOG_DIR` | 仅覆盖调试/应用日志目录（优先于 `logging.app.dir` 与默认） |
 | `DOTTERM_SOCKET` | IPC socket / 命名管道名（不落盘在数据目录：Windows 为命名管道；Unix 为 `$XDG_RUNTIME_DIR`/`TMPDIR`/`/tmp` 下的 `dotterm-<token>.sock`） |
@@ -101,7 +103,77 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - keyring 服务名：`dotterm`（**不做旧服务名回退**）。
 - GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`dotterm_paths::profiles_dir()` / `dotterm_paths::plugin_data_dir(id)` → `<data-root>/plugins/<plugin_id>`），保证与 Core 监听目录一致。
 
-## 5. 迁移清单（已完成，零兼容）
+## 5. 安装包与便携版
+
+`scripts/packaging/package-windows.sh` 一次构建两种可分发形态，版本号取自根 `Cargo.toml` 的 `[workspace.package].version`，不硬编码：
+
+| 产物 | 路径 | 说明 |
+| --- | --- | --- |
+| 标准安装包（EXE） | `dist/Dotterm-<version>-windows-x64-setup.exe` | NSIS 3 + Modern UI 2 安装器，per-user 安装，无需管理员 |
+| 便携版 ZIP | `dist/Dotterm-<version>-windows-x64-portable.zip` | 解压即用，顶层目录 `Dotterm/`，带 `.portable` 标记 |
+| 校验清单 | `dist/SHA256SUMS.txt` | 上述产物 SHA-256 |
+
+中间暂存目录（均被 `/dist/` 忽略）：`dist/installer/Dotterm/`（安装包输入，**无** `.portable`）、`dist/portable/Dotterm/`（便携 ZIP 输入，含 `.portable`）。
+
+### 5.1 构建前提与命令
+
+- Rust 工具链（`cargo`）；release 构建继续分别编译 `dotterm-cli`+`dotterm-core` 与 `dotterm-gui`，避免 GUI 专属 feature 统一进 Core/CLI。
+- NSIS 3（`makensis`）：脚本按 `$MAKENSIS` → `PATH` → `%LOCALAPPDATA%\tauri\NSIS-*`（Tauri 随附）→ 标准安装目录顺序检测；缺失时明确报错并提示 `winget install --id NSIS.NSIS -e` 或设置 `MAKENSIS`，不会静默生成假安装器。仅构建便携 ZIP 可用 `--portable-only`。
+- 生成便携 ZIP 优先用 `zip`；无 `zip` 时用 PowerShell（`System.IO.Compression.ZipFile`）。安装/卸载时更新 PATH 由安装器内置的 `scripts/packaging/dotterm-path-env.ps1`（Windows PowerShell 5.1+）完成。
+- 仓库暂无独立 `.ico` 应用图标资源：安装器沿用 NSIS 默认图标，快捷方式使用 `dotterm-gui.exe` 自身图标，不伪造额外图标。
+
+```bash
+# 默认：release 构建 + 安装包 + 便携 ZIP + SHA256SUMS
+bash scripts/packaging/package-windows.sh
+
+# 常用参数
+bash scripts/packaging/package-windows.sh --debug          # debug 产物
+bash scripts/packaging/package-windows.sh --skip-build     # 复用已构建二进制
+bash scripts/packaging/package-windows.sh --portable-only  # 仅便携 ZIP（不要求 NSIS）
+
+# 并行工作区共享 target 时可让脚本经 cargo-parallel.sh 串行构建
+DOTTERM_USE_CARGO_PARALLEL=1 bash scripts/packaging/package-windows.sh
+```
+
+### 5.2 安装包行为（per-user NSIS）
+
+- 默认安装目录 `%LOCALAPPDATA%\Programs\Dotterm`（`/D=<目录>` 可覆盖，且必须位于命令行最后）；`RequestExecutionLevel user`，不弹 UAC；与环境变量作用域一致，仅写当前用户配置。
+- 安装文件布局见 §2：根 `dotterm-gui.exe`、`dotterm-core.exe`、`bin\dotterm.exe`、`uninstall.exe`、`LICENSE`/`README.md`（存在时）；**不安装 `.portable`**，因此安装版默认数据目录是 `%APPDATA%\dotterm`（Roaming AppData）。
+- 创建桌面快捷方式 `Dotterm.lnk` 与开始菜单 `Dotterm\Dotterm.lnk`（均指向 `<安装根>\dotterm-gui.exe`）以及 `Dotterm\Uninstall Dotterm.lnk`。
+- PATH 注册：把 `<安装根>\bin` 追加到**用户 PATH**（`HKCU\Environment\Path`）：
+  - 保留既有条目、顺序与注册表值类型（`REG_EXPAND_SZ` / `REG_SZ`）；已有同一路径（忽略大小写、首尾空白、引号与末尾斜杠）时不重复追加（幂等）；支持含空格/括号的路径；
+  - 写入后调用 `SendMessageTimeout(HWND_BROADCAST, WM_SETTINGCHANGE, "Environment")` 广播，新开终端可直接运行 `dotterm`；
+  - 卸载时精确移除该条目并再次广播，不影响其余 PATH；若移除后 PATH 为空则删除该值。
+- 注册 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Dotterm`（Apps & Features / 应用和功能）：显示名 Dotterm、版本、发布者 `Dotterm Contributors`、`DisplayIcon`、`InstallLocation`、`UninstallString`、`QuietUninstallString`、`EstimatedSize`、`NoModify`/`NoRepair`。
+- 卸载（`uninstall.exe` 或 Apps & Features）移除安装文件、`bin`、快捷方式、卸载注册表项与本次添加的 PATH 条目；**不删除用户数据目录 `%APPDATA%\dotterm`**（也不递归删除安装根下可能存在的其他文件）。
+- 静默参数（NSIS 标准）：安装 `setup.exe /S /D=<绝对安装目录>`（`/D` 放最后且不要加引号）；卸载 `uninstall.exe /S`。静默模式同样执行快捷方式创建、PATH 注册与卸载清理。
+- 重复安装覆盖升级现有文件并刷新注册表/快捷方式/PATH（PATH 幂等不重复）。安装前未强制关闭正在运行的 Dotterm 进程；若 `dotterm-gui.exe`/`dotterm-core.exe` 正在运行，覆盖/删除可能失败，建议先退出应用（可按工具能力后续增强提示）。
+
+### 5.3 便携版行为
+
+- ZIP 解压后得到 `Dotterm/`，包含 `dotterm-gui.exe`、`dotterm-core.exe`、`bin/dotterm.exe`、`.portable`、`LICENSE`/`README.md`；不创建快捷方式、不写注册表、不修改 PATH。
+- 带 `.portable` 标记时，只要安装（解压）目录可写，默认数据目录为 `<解压目录>\data\{profiles,logs,state,plugins}`；目录只读时自动回退 `%APPDATA%\dotterm`。`DOTTERM_DATA_DIR` 仍最高优先；`DOTTERM_PORTABLE=0` 可强制改用 `%APPDATA%\dotterm`。
+- CLI 从 `Dotterm\bin\dotterm.exe` 运行时可通过 `current_exe()` 定位上级目录的 `dotterm-core.exe`（需要时手动把 `<解压目录>\bin` 加入 PATH 或直接运行该 exe）。
+
+### 5.4 验证方法
+
+```powershell
+# 校验产物（PowerShell）
+Get-FileHash dist\Dotterm-*-windows-x64-*.* -Algorithm SHA256
+Get-Content dist\SHA256SUMS.txt
+
+# 静默安装到隔离目录（示例路径，/D 必须最后且不加引号）
+Start-Process -FilePath .\dist\Dotterm-0.1.0-windows-x64-setup.exe -ArgumentList '/S /D=C:\Users\<user>\AppData\Local\Temp\Dotterm Test (x64)' -Wait
+# 检查布局、快捷方式、注册表、用户 PATH
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Dotterm"
+[Environment]::GetEnvironmentVariable('Path', 'User')
+# 静默卸载并确认文件/快捷方式/PATH 条目已清理、%APPDATA%\dotterm 保留
+& "$env:LOCALAPPDATA\Programs\Dotterm\uninstall.exe" /S
+```
+
+便携验证：解压 ZIP 到临时目录，确认存在 `Dotterm\.portable`，运行 `Dotterm\bin\dotterm.exe`（或 GUI）后检查数据创建在 `Dotterm\data\` 而非 `%APPDATA%\dotterm`；清理临时目录与残留进程。
+
+## 6. 迁移清单（已完成，零兼容）
 
 - [x] 根 `Cargo.toml`：workspace.package 元信息、workspace 依赖、成员包名
 - [x] 所有 crate/app 包名改为 `dotterm-*`，全部 Rust import 改为 `dotterm_*`（无别名）

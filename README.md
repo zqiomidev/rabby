@@ -50,17 +50,17 @@ target/release/dotterm.exe session list
 target/release/dotterm.exe mcp --profile windows-pwsh
 ```
 
-打包为安装布局（`dist/Dotterm/`）：
+打包（生成安装包 `dist/Dotterm-<version>-windows-x64-setup.exe`、便携 ZIP `dist/Dotterm-<version>-windows-x64-portable.zip` 与 `dist/SHA256SUMS.txt`；暂存布局位于 `dist/installer/Dotterm/` 与 `dist/portable/Dotterm/`）：
 
 ```bash
 bash scripts/packaging/package-windows.sh
 ```
 
-安装布局：`dotterm-gui.exe`（根目录，桌面快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。安装目录可写时运行数据放在 `<安装根>/data/{profiles,logs,state,plugins}`（便携布局，安装包带 `.portable` 标记）；只读安装目录（如 Program Files）自动回退用户数据目录（Windows `%LOCALAPPDATA%\dotterm`）。详见 [docs/09-naming-and-packaging.md](docs/09-naming-and-packaging.md)。
+安装布局：`dotterm-gui.exe`（根目录，桌面/开始菜单快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。Windows 默认运行数据在用户数据目录 `%APPDATA%\dotterm`（Roaming AppData；`{profiles,logs,state,plugins}`）；便携版 ZIP 带 `.portable` 标记，数据放在 `<解压目录>/data/`。安装包（NSIS per-user）安装时把 `<安装根>\bin` 加入用户 PATH 并广播生效，卸载时清理文件/快捷方式/PATH 条目但保留用户数据。详见 [docs/09-naming-and-packaging.md](docs/09-naming-and-packaging.md)。
 
 ## 配置与文档
 
-默认用户 Profile 目录：`<数据根>/profiles`（便携安装为 `<安装根>/data/profiles`；安装目录不可写时为 `%LOCALAPPDATA%\dotterm\profiles` 等用户数据目录；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均为无注释最小 YAML（仅保留生效字段，字段 key 保持英文）。
+默认用户 Profile 目录：`<数据根>/profiles`（安装版与开发态默认 `%APPDATA%\dotterm\profiles`，便携版为 `<解压目录>/data/profiles`；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均为无注释最小 YAML（仅保留生效字段，字段 key 保持英文）。
 
 - [docs/00-index.md](docs/00-index.md)：文档入口、文档规范与自动索引
 - [docs/PROGRESS.md](docs/PROGRESS.md)：当前开发进度、待办与优先级
