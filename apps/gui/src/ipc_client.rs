@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use crate::core_launch;
-use dotterm_ipc::data_plane::ShmReader;
-use dotterm_protocol::{
+use rabby_ipc::data_plane::ShmReader;
+use rabby_protocol::{
     ClientSource, Event, Message, Request, Response, Target, TerminalDelta, MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
 };
@@ -95,8 +95,8 @@ impl std::fmt::Debug for IpcClient {
 impl IpcClient {
     /// Create a client and start its background worker.
     ///
-    /// `socket_name` overrides `DOTTERM_SOCKET` / the default socket
-    /// via `dotterm_ipc::resolve_socket_name`. This constructor never launches Core
+    /// `socket_name` overrides `RABBY_SOCKET` / the default socket
+    /// via `rabby_ipc::resolve_socket_name`. This constructor never launches Core
     /// (used by tests and non-GUI callers).
     pub fn new(socket_name: Option<&str>) -> Self {
         Self::new_with_options(socket_name, false)
@@ -109,7 +109,7 @@ impl IpcClient {
     }
 
     fn new_with_options(socket_name: Option<&str>, auto_launch: bool) -> Self {
-        let resolved = dotterm_ipc::resolve_socket_name(socket_name);
+        let resolved = rabby_ipc::resolve_socket_name(socket_name);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (event_tx, events_rx) = mpsc::unbounded_channel();
         let socket = resolved.clone();
@@ -124,7 +124,7 @@ impl IpcClient {
             });
         Self {
             protocol_version: PROTOCOL_VERSION,
-            client_name: "dotterm-gui".into(),
+            client_name: "rabby-gui".into(),
             socket_name: resolved,
             next_id: AtomicU64::new(1),
             cmd_tx,
@@ -155,7 +155,7 @@ impl IpcClient {
         self.send_request(Request::SystemHello {
             client_name: self.client_name.clone(),
             client_source: ClientSource::Gui,
-            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
         })
     }
 
@@ -459,10 +459,10 @@ async fn worker_main(
 async fn connect_and_handshake(
     socket: &str,
     event_tx: &UnboundedSender<ClientEvent>,
-) -> Result<dotterm_ipc::IpcConnection, String> {
+) -> Result<rabby_ipc::IpcConnection, String> {
     let mut conn = tokio::time::timeout(
         Duration::from_millis(1500),
-        dotterm_ipc::IpcConnection::connect(socket),
+        rabby_ipc::IpcConnection::connect(socket),
     )
     .await
     .map_err(|_| format!("connect to Core timed out ({socket})"))?
@@ -471,18 +471,18 @@ async fn connect_and_handshake(
     let hello = Message::Request {
         id: HANDSHAKE_ID,
         body: Request::SystemHello {
-            client_name: "dotterm-gui".into(),
+            client_name: "rabby-gui".into(),
             client_source: ClientSource::Gui,
-            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
         },
     };
-    dotterm_ipc::write_frame_async(&mut conn, &hello)
+    rabby_ipc::write_frame_async(&mut conn, &hello)
         .await
         .map_err(|e| e.to_string())?;
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
-        let msg = tokio::time::timeout_at(deadline, dotterm_ipc::read_frame_async(&mut conn))
+        let msg = tokio::time::timeout_at(deadline, rabby_ipc::read_frame_async(&mut conn))
             .await
             .map_err(|_| "Core handshake timed out".to_string())?
             .map_err(|e| e.to_string())?;
@@ -518,13 +518,13 @@ async fn connect_and_handshake(
 /// Decode one complete length-prefixed frame from `buf`, if available.
 /// Used with cancel-safe `AsyncReadExt::read` so a pending command can never
 /// drop a partially-read frame and desynchronize the stream.
-fn decode_buffered_frame(buf: &mut Vec<u8>) -> Option<Result<Message, dotterm_ipc::IpcError>> {
+fn decode_buffered_frame(buf: &mut Vec<u8>) -> Option<Result<Message, rabby_ipc::IpcError>> {
     if buf.len() < 4 {
         return None;
     }
     let len = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
     if len > MAX_FRAME_BYTES {
-        return Some(Err(dotterm_ipc::IpcError::FrameTooLarge {
+        return Some(Err(rabby_ipc::IpcError::FrameTooLarge {
             len: len as u32,
             max: MAX_FRAME_BYTES,
         }));
@@ -534,13 +534,13 @@ fn decode_buffered_frame(buf: &mut Vec<u8>) -> Option<Result<Message, dotterm_ip
     }
     let payload = buf[4..4 + len].to_vec();
     buf.drain(..4 + len);
-    Some(dotterm_ipc::decode_frame_payload(&payload))
+    Some(rabby_ipc::decode_frame_payload(&payload))
 }
 
 /// Serve an established connection. Returns `false` when the UI side dropped
 /// the command channel and the worker should exit.
 async fn serve_connected(
-    conn: dotterm_ipc::IpcConnection,
+    conn: rabby_ipc::IpcConnection,
     cmd_rx: &mut UnboundedReceiver<ClientCommand>,
     event_tx: &UnboundedSender<ClientEvent>,
 ) -> bool {
@@ -551,7 +551,7 @@ async fn serve_connected(
     let mut shm_detaching: HashSet<String> = HashSet::new();
 
     async fn send_detach(
-        writer: &mut tokio::io::WriteHalf<dotterm_ipc::IpcConnection>,
+        writer: &mut tokio::io::WriteHalf<rabby_ipc::IpcConnection>,
         session_id: &str,
     ) {
         let msg = Message::Request {
@@ -560,7 +560,7 @@ async fn serve_connected(
                 session_id: session_id.to_string(),
             },
         };
-        let _ = dotterm_ipc::write_frame_async(writer, &msg).await;
+        let _ = rabby_ipc::write_frame_async(writer, &msg).await;
     }
 
     loop {
@@ -619,7 +619,7 @@ async fn serve_connected(
                                 Some(Ok(Message::Event(Event::TerminalDeltaShm { session_id, seq }))) => {
                                     let read = match shm_readers.get_mut(&session_id) {
                                         Some(reader) => reader.read(seq),
-                                        None => Err(dotterm_ipc::data_plane::ReadError::Gap),
+                                        None => Err(rabby_ipc::data_plane::ReadError::Gap),
                                     };
                                     match read {
                                         Ok(payload) => match serde_json::from_slice::<TerminalDelta>(&payload) {
@@ -682,7 +682,7 @@ async fn serve_connected(
                         Message::Request { id, .. } => Some(*id),
                         _ => None,
                     };
-                    if let Err(e) = dotterm_ipc::write_frame_async(&mut writer, &message).await {
+                    if let Err(e) = rabby_ipc::write_frame_async(&mut writer, &message).await {
                         let reason = format!("Core write failed: {e}");
                         if let Some(id) = id {
                             let _ = event_tx.send(ClientEvent::RequestError {
@@ -709,7 +709,7 @@ async fn serve_connected(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{
+    use rabby_protocol::{
         ConnectionType, Event as CoreEvent, GlyphRun, LineDelta, ProfileSummary, SessionInfo,
         SessionState, TerminalDelta,
     };
@@ -748,7 +748,7 @@ mod tests {
     }
 
     async fn fake_core_server(
-        listener: dotterm_ipc::IpcListener,
+        listener: rabby_ipc::IpcListener,
         received_input: Arc<Mutex<Vec<u8>>>,
         done: oneshot::Sender<()>,
     ) {
@@ -829,8 +829,8 @@ mod tests {
 
     #[tokio::test]
     async fn client_handshake_correlates_responses_events_and_input() {
-        let socket = unique_socket("dotterm-gui-test");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-gui-test");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let received = Arc::new(Mutex::new(Vec::new()));
         let (done_tx, _done_rx) = oneshot::channel();
         let server_received = Arc::clone(&received);
@@ -910,7 +910,7 @@ mod tests {
 
     #[tokio::test]
     async fn client_reports_offline_without_claiming_online() {
-        let socket = unique_socket("dotterm-gui-missing");
+        let socket = unique_socket("rabby-gui-missing");
         let mut client = IpcClient::new(Some(&socket));
         let mut rx = client.take_event_receiver().unwrap();
         let offline = next_event(
@@ -937,7 +937,7 @@ mod tests {
     #[test]
     fn buffered_frame_decoder_handles_split_frames_and_rejects_huge_length() {
         let msg = Message::Request { id: 7, body: Request::SystemStatus };
-        let bytes = dotterm_ipc::encode_message(&msg).unwrap();
+        let bytes = rabby_ipc::encode_message(&msg).unwrap();
         let mut buf = Vec::new();
         for (i, byte) in bytes.iter().copied().enumerate() {
             buf.push(byte);
@@ -959,7 +959,7 @@ mod tests {
         let mut huge = ((MAX_FRAME_BYTES + 1) as u32).to_le_bytes().to_vec();
         assert!(matches!(
             decode_buffered_frame(&mut huge),
-            Some(Err(dotterm_ipc::IpcError::FrameTooLarge { .. }))
+            Some(Err(rabby_ipc::IpcError::FrameTooLarge { .. }))
         ));
     }
 

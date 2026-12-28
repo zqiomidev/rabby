@@ -1,16 +1,16 @@
-//! Minimal external program using `dotterm-sdk` (docs/10 §9 Phase 1).
+//! Minimal external program using `rabby-sdk` (docs/10 §9 Phase 1).
 //!
 //! Run against a running Core:
 //!
 //! ```bash
-//! cargo run -p dotterm-sdk --example quickstart
-//! cargo run -p dotterm-sdk --example quickstart -- <profile-id>
+//! cargo run -p rabby-sdk --example quickstart
+//! cargo run -p rabby-sdk --example quickstart -- <profile-id>
 //! ```
 //!
-//! Uses `DOTTERM_SOCKET` when set, otherwise the per-user default socket. The
+//! Uses `RABBY_SOCKET` when set, otherwise the per-user default socket. The
 //! SDK never launches Core by default; unreachable Core returns `core_unavailable`.
 
-use dotterm_sdk::{
+use rabby_sdk::{
     Client, ClientOptions, SdkError, SessionCloseOptions, SessionHistoryOptions, SessionOpenOptions,
     SessionReadOptions, SessionWaitOptions,
 };
@@ -105,13 +105,13 @@ async fn run() -> Result<(), SdkError> {
 
     client
         .sessions()
-        .input(&session.session_id, "echo DOTTERM_SDK_OK")
+        .input(&session.session_id, "echo RABBY_SDK_OK")
         .await?;
     match client
         .sessions()
         .wait_with(
             &session.session_id,
-            "DOTTERM_SDK_OK",
+            "RABBY_SDK_OK",
             SessionWaitOptions::default().timeout_ms(5_000),
         )
         .await

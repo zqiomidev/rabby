@@ -29,5 +29,5 @@ SSH 适配器需兼容 OpenSSH 生态并防止中间人攻击；认证凭据不�
 
 ## 4. 验证
 
-- `cargo test -p dotterm-adapter-ssh -p dotterm-core`（known_hosts 校验、认证错误、ProxyJump、转发、重连、ask 结构化错误）。
+- `cargo test -p rabby-adapter-ssh -p rabby-core`（known_hosts 校验、认证错误、ProxyJump、转发、重连、ask 结构化错误）。
 - 真实 WSL OpenSSH sshd 联调（`scripts/runtime/run-ssh-reconnect.sh`、`run-ssh-stress.sh`）。

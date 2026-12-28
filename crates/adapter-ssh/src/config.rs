@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use dotterm_profile::{AuthMethod, ConnectionConfig, KnownHostsPolicy, Profile};
-use dotterm_secrets::SecretRef;
+use rabby_profile::{AuthMethod, ConnectionConfig, KnownHostsPolicy, Profile};
+use rabby_secrets::SecretRef;
 
 use crate::AdapterError;
 
@@ -232,9 +232,9 @@ pub struct SshSpawnSpec {
     /// Remember the remote cwd across reconnects (handled by callers/session layer).
     pub remember_cwd: bool,
     /// Login script entries (executed by consumers after the shell starts).
-    pub scripts: Vec<dotterm_profile::model::LoginScriptConfig>,
+    pub scripts: Vec<rabby_profile::model::LoginScriptConfig>,
     /// Input processing options (backspace translation; applied by consumers).
-    pub input: Option<dotterm_profile::model::InputProcessingConfig>,
+    pub input: Option<rabby_profile::model::InputProcessingConfig>,
     /// Preferred SSH algorithms; `None` keeps russh defaults.
     pub algorithms: Option<SshAlgorithmsSpec>,
 }
@@ -395,7 +395,7 @@ impl SshSpawnSpec {
 }
 
 fn resolve_jump_hosts<R: ProfileResolver + ?Sized>(
-    jump_hosts: &[dotterm_profile::JumpHostConfig],
+    jump_hosts: &[rabby_profile::JumpHostConfig],
     resolver: &R,
     visited: &mut HashSet<String>,
     depth: usize,
@@ -466,10 +466,10 @@ fn parse_endpoint(
     host: &str,
     port: Option<u16>,
     username: Option<&str>,
-    auth: Option<&dotterm_profile::model::SshAuthConfig>,
-    known_hosts: Option<&dotterm_profile::KnownHostsConfig>,
+    auth: Option<&rabby_profile::model::SshAuthConfig>,
+    known_hosts: Option<&rabby_profile::KnownHostsConfig>,
     connect_timeout_seconds: Option<u32>,
-    keepalive: Option<&dotterm_profile::model::KeepaliveConfig>,
+    keepalive: Option<&rabby_profile::model::KeepaliveConfig>,
     allow_empty_host: bool,
 ) -> Result<SshEndpointSpec, AdapterError> {
     let host = host.trim();
@@ -650,7 +650,7 @@ fn parse_proxy_host_port(
 }
 
 fn parse_algorithms(
-    config: Option<&dotterm_profile::model::SshAlgorithmsConfig>,
+    config: Option<&rabby_profile::model::SshAlgorithmsConfig>,
 ) -> Result<Option<SshAlgorithmsSpec>, AdapterError> {
     let Some(config) = config else {
         return Ok(None);
@@ -708,12 +708,12 @@ fn validate_algorithm_list(
 }
 
 fn parse_forwards(
-    forwards: Option<&dotterm_profile::SshForwardsConfig>,
+    forwards: Option<&rabby_profile::SshForwardsConfig>,
 ) -> Result<SshForwardsSpec, AdapterError> {
     let Some(forwards) = forwards else {
         return Ok(SshForwardsSpec::default());
     };
-    let parse_port_forward = |kind: &str, index: usize, fwd: &dotterm_profile::PortForwardConfig| {
+    let parse_port_forward = |kind: &str, index: usize, fwd: &rabby_profile::PortForwardConfig| {
         let (bind_host, bind_port) = parse_host_port(&fwd.bind).map_err(|e| {
             AdapterError::Config(format!(
                 "forwards.{kind}[{index}].bind '{}' is invalid: {e}",
@@ -803,7 +803,7 @@ pub fn parse_host_port(raw: &str) -> Result<(String, u16), String> {
     Ok((host.to_string(), port as u16))
 }
 
-fn parse_auth(auth: Option<&dotterm_profile::model::SshAuthConfig>) -> Result<SshAuthSpec, AdapterError> {
+fn parse_auth(auth: Option<&rabby_profile::model::SshAuthConfig>) -> Result<SshAuthSpec, AdapterError> {
     let auth = auth.ok_or_else(|| {
         AdapterError::Config(
             "SSH connection requires an auth section (agent, private_key, password, or keyboard-interactive)".into(),
@@ -846,12 +846,12 @@ fn parse_auth(auth: Option<&dotterm_profile::model::SshAuthConfig>) -> Result<Ss
     }
 }
 
-fn has_private_key(auth: &dotterm_profile::model::SshAuthConfig) -> bool {
+fn has_private_key(auth: &rabby_profile::model::SshAuthConfig) -> bool {
     auth.private_keys.iter().any(|s| !s.trim().is_empty())
 }
 
 fn parse_private_key_auth(
-    auth: &dotterm_profile::model::SshAuthConfig,
+    auth: &rabby_profile::model::SshAuthConfig,
 ) -> Result<SshAuthSpec, AdapterError> {
     let mut paths = Vec::with_capacity(auth.private_keys.len());
     for raw in &auth.private_keys {
@@ -903,7 +903,7 @@ fn validate_secret_uri(raw: &str) -> Result<String, AdapterError> {
     Ok(reference.uri())
 }
 
-fn parse_known_hosts(config: Option<&dotterm_profile::KnownHostsConfig>) -> Result<KnownHostsSpec, AdapterError> {
+fn parse_known_hosts(config: Option<&rabby_profile::KnownHostsConfig>) -> Result<KnownHostsSpec, AdapterError> {
     // Default: record first-seen keys, reject any change (docs/02 §8, docs/05 §6.4).
     let policy = config.map(|c| c.policy).unwrap_or(KnownHostsPolicy::AcceptNew);
     let path = match config.and_then(|c| c.path.as_deref()).map(str::trim) {
@@ -996,14 +996,14 @@ fn single_quote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::Profile;
+    use rabby_profile::Profile;
 
     fn ssh_profile(connection_yaml: &str) -> Profile {
         let yaml = format!(
             "schema_version: 1\nid: dev-server\nkind: terminal\nconnection:\n  type: ssh\n{connection_yaml}"
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "dev-server.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "dev-server.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     #[test]
@@ -1205,8 +1205,8 @@ mod tests {
                 "schema_version: 1\nid: hop{i}\nkind: terminal\nconnection:\n  type: ssh\n  host: h{i}\n  username: dev\n  auth:\n    method: agent\n  jump_hosts:\n    - id: hop{}\n",
                 i + 1
             );
-            profiles.push(dotterm_profile::from_value(
-                dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "hop.yaml").unwrap().value,
+            profiles.push(rabby_profile::from_value(
+                rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "hop.yaml").unwrap().value,
             ).unwrap());
         }
         let resolver_fn = |id: &str| -> Result<Profile, String> {
@@ -1345,8 +1345,8 @@ mod tests {
     #[test]
     fn non_ssh_profile_is_rejected() {
         let yaml = "schema_version: 1\nid: local\nkind: terminal\nconnection:\n  type: local\n";
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "local.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "local.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         assert!(matches!(
             SshSpawnSpec::from_profile(&profile, 80, 24),
             Err(AdapterError::NotSsh)
@@ -1567,8 +1567,8 @@ mod tests {
         assert!(spec.scripts[0].optional);
         assert_eq!(
             spec.input,
-            Some(dotterm_profile::model::InputProcessingConfig {
-                backspace: dotterm_profile::model::BackspaceMode::CtrlH,
+            Some(rabby_profile::model::InputProcessingConfig {
+                backspace: rabby_profile::model::BackspaceMode::CtrlH,
             })
         );
     }

@@ -6,7 +6,7 @@
 //! folders, the config-file page and the Plugins page all reuse it so layout,
 //! typography, the folder icon and accessible naming stay identical.
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _,

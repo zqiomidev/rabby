@@ -1,6 +1,6 @@
 //! Local PTY adapter via `portable-pty` (Windows ConPTY / Unix forkpty).
 //!
-//! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor owns all ANSI parsing.
+//! Implements [`rabby_session::TerminalIo`] so the Terminal Actor owns all ANSI parsing.
 //! A dedicated background thread reads the master handle; `close()` is idempotent
 //! and kills the child process tree via `ChildKiller`.
 
@@ -13,8 +13,8 @@ use std::{
 
 use async_trait::async_trait;
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, PtySize};
-use dotterm_profile::{ConnectionConfig, Profile, ShellConfig, ShellPreset};
-use dotterm_session::{TerminalIo, TransportStatus};
+use rabby_profile::{ConnectionConfig, Profile, ShellConfig, ShellPreset};
+use rabby_session::{TerminalIo, TransportStatus};
 use tokio::sync::mpsc;
 
 #[cfg(windows)]
@@ -561,8 +561,8 @@ connection:
 terminal:
   scrollback_lines: 5000
 "#;
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "local-test.yaml").unwrap();
-        let p = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "local-test.yaml").unwrap();
+        let p = rabby_profile::from_value(parsed.value).unwrap();
         let spec = PtySpawnSpec::from_profile(&p, 100, 30).unwrap();
         assert_eq!(spec.cols, 100);
         assert_eq!(spec.rows, 30);
@@ -572,7 +572,7 @@ terminal:
 
         // Folder-launch override wins over the profile's configured cwd.
         let override_dir = std::env::temp_dir().join(format!(
-            "dotterm-pty-cwd-override-{}",
+            "rabby-pty-cwd-override-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&override_dir).unwrap();

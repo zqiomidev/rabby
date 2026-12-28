@@ -5,7 +5,7 @@
 
 use std::{fmt, str::FromStr};
 
-use dotterm_profile::{ConnectionConfig, LineEnding, Profile};
+use rabby_profile::{ConnectionConfig, LineEnding, Profile};
 
 use crate::AdapterError;
 
@@ -353,14 +353,14 @@ impl fmt::Display for DataBits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::Profile;
+    use rabby_profile::Profile;
 
     fn serial_profile(connection_yaml: &str) -> Profile {
         let yaml = format!(
             "schema_version: 1\nid: serial-board\nkind: terminal\nconnection:\n  type: serial\n{connection_yaml}"
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "serial-board.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "serial-board.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     #[test]
@@ -396,8 +396,8 @@ mod tests {
     #[test]
     fn falls_back_to_terminal_encoding_and_line_ending() {
         let yaml = "schema_version: 1\nid: serial-board\nkind: terminal\nconnection:\n  type: serial\n  device: /dev/ttyS0\n  baud_rate: 115200\nterminal:\n  encoding: utf8\n  line_ending: lf\n";
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "s.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "s.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         let spec = SerialSpawnSpec::from_profile(&profile).unwrap();
         assert_eq!(spec.encoding, SerialEncoding::Utf8);
         assert_eq!(spec.line_ending, LineEndingPolicy::Lf);
@@ -426,8 +426,8 @@ mod tests {
     #[test]
     fn non_serial_profile_is_rejected() {
         let yaml = "schema_version: 1\nid: local\nkind: terminal\nconnection:\n  type: local\n";
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "local.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "local.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         assert!(matches!(
             SerialSpawnSpec::from_profile(&profile),
             Err(AdapterError::NotSerial)

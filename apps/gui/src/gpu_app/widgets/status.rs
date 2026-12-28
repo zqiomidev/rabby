@@ -1,7 +1,7 @@
 //! Flat status-bar segment widget (`docs/12-ui-design.md` §4): shared by the
 //! tmux-style session status bar and plugin toolbar "more" entry.
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Rgba,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,

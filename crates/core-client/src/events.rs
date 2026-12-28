@@ -8,8 +8,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use dotterm_ipc::{read_frame_async, write_frame_async, IpcConnection};
-use dotterm_protocol::{
+use rabby_ipc::{read_frame_async, write_frame_async, IpcConnection};
+use rabby_protocol::{
     ClientSource, DataPlaneInfo, Event, Message, Request, Response, SessionReadResult,
     TerminalSnapshot, TerminalSnapshotSlice, PROTOCOL_VERSION,
 };
@@ -397,7 +397,7 @@ impl AsyncEventConnection {
                 Ok(Message::Request { .. }) => {
                     return Err(ClientError::ipc_error("unexpected request from server"));
                 }
-                Err(dotterm_ipc::IpcError::UnexpectedEof) => {
+                Err(rabby_ipc::IpcError::UnexpectedEof) => {
                     return Err(ClientError::ipc_error("Core connection closed"));
                 }
                 Err(e) => return Err(ClientError::ipc_error(e)),
@@ -406,10 +406,10 @@ impl AsyncEventConnection {
     }
 }
 
-fn e_is_eof(error: &dotterm_ipc::IpcError) -> bool {
+fn e_is_eof(error: &rabby_ipc::IpcError) -> bool {
     matches!(
         error,
-        dotterm_ipc::IpcError::UnexpectedEof | dotterm_ipc::IpcError::Io(_)
+        rabby_ipc::IpcError::UnexpectedEof | rabby_ipc::IpcError::Io(_)
     )
 }
 
@@ -427,8 +427,8 @@ mod tests {
 
     #[tokio::test]
     async fn event_connection_queues_interleaved_events() {
-        let socket = unique_socket("dotterm-cc-events");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-cc-events");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let server = tokio::spawn(async move {
             let mut conn = listener.accept().await.unwrap();
             let Message::Request { id, body } = conn.read_message().await.unwrap() else {

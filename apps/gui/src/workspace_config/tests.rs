@@ -117,11 +117,11 @@ keymap:
             !template.lines().any(|line| line.trim_start().starts_with('#')),
             "default template must not contain YAML comment lines:\n{template}"
         );
-        let report = dotterm_profile::validate_text(
+        let report = rabby_profile::validate_text(
             &template,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             "global.yaml",
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         let parsed = parse_global_settings(&template);
@@ -326,11 +326,11 @@ logging:
         assert!(template.contains("theme: graphite-dark"));
         let parsed = parse_global_settings(&template);
         assert_eq!(parsed.theme.as_deref(), Some("graphite-dark"));
-        let report = dotterm_profile::validate_text(
+        let report = rabby_profile::validate_text(
             &template,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             "global.yaml",
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         // Patching the template updates workspace/theme fields and stays valid.
@@ -372,7 +372,7 @@ logging:
         assert_eq!(settings.highlights[0].priority, 100);
         assert_eq!(
             settings.highlights[1].scope,
-            dotterm_logging::HighlightScope::AppLog
+            rabby_logging::HighlightScope::AppLog
         );
         // Standalone helper returns the same rules for hot reload.
         assert_eq!(parse_global_highlights(yaml), settings.highlights);
@@ -473,13 +473,13 @@ logging:
         );
         assert_eq!(
             missing.highlight_default_group,
-            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP
         );
         assert!(missing.named_default_highlight_group().is_none());
         let sentinel = parse_global_settings("logging:\n  highlight_default_group: default\n");
         assert_eq!(
             sentinel.highlight_default_group,
-            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP
         );
         assert!(sentinel
             .resolve_highlight_rules("plain")

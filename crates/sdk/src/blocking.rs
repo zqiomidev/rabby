@@ -40,7 +40,7 @@ use crate::types::{
 fn build_runtime() -> Result<Runtime, SdkError> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
-        .thread_name("dotterm-sdk-blocking")
+        .thread_name("rabby-sdk-blocking")
         .enable_all()
         .build()
         .map_err(|e| {

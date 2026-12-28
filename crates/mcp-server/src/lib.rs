@@ -1,4 +1,4 @@
-//! MCP Server for dotterm.
+//! MCP Server for rabby.
 //!
 //! Exposes terminal operations (Profiles, sessions, quick commands) to external
 //! Agents over the Model Context Protocol. The server is a thin adapter over

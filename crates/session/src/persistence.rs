@@ -17,7 +17,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use dotterm_protocol::{ConnectionType, SessionInfo, SessionState};
+use rabby_protocol::{ConnectionType, SessionInfo, SessionState};
 use serde::{Deserialize, Serialize};
 
 /// Current persisted-state schema version.

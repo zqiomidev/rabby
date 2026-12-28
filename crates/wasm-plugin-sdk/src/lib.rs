@@ -1,4 +1,4 @@
-//! Minimal `no_std` Rust SDK for Dotterm WASM plugins (docs/10 §6.5).
+//! Minimal `no_std` Rust SDK for Rabby WASM plugins (docs/10 §6.5).
 //!
 //! A plugin is a single `.wasm` module built for `wasm32-wasip1` (or
 //! `wasm32-unknown-unknown`) with `crate-type = ["cdylib"]`. It has **zero
@@ -7,14 +7,14 @@
 //!
 //! | Export | Signature | Meaning |
 //! | --- | --- | --- |
-//! | `dotterm_alloc` | `(len: i32) -> i32` | Allocate `len` bytes, return pointer (`0` = OOM) |
-//! | `dotterm_dealloc` | `(ptr: i32, len: i32)` | Free a buffer returned by `dotterm_alloc` or `dotterm_invoke` |
-//! | `dotterm_invoke` | `(req_ptr: i32, req_len: i32) -> i64` | Packed `(out_ptr as u64) \| ((out_len as u64) << 32)`; `out_ptr = 0` means invalid response |
+//! | `rabby_alloc` | `(len: i32) -> i32` | Allocate `len` bytes, return pointer (`0` = OOM) |
+//! | `rabby_dealloc` | `(ptr: i32, len: i32)` | Free a buffer returned by `rabby_alloc` or `rabby_invoke` |
+//! | `rabby_invoke` | `(req_ptr: i32, req_len: i32) -> i64` | Packed `(out_ptr as u64) \| ((out_len as u64) << 32)`; `out_ptr = 0` means invalid response |
 //!
 //! Request JSON: `{"action_id":"...","session_id":null,"args":{...},"payload":null}`.
 //! Response JSON: `{"ok":true,"message":null,"data":...}` (≤ 64 KiB `data`).
 //!
-//! Use [`export_dotterm_plugin!`] to export the ABI for a handler function.
+//! Use [`export_rabby_plugin!`] to export the ABI for a handler function.
 
 #![no_std]
 
@@ -112,20 +112,20 @@ impl ActionResponse {
     }
 }
 
-/// Export the Dotterm WASM ABI for `handler`, a function with signature
+/// Export the Rabby WASM ABI for `handler`, a function with signature
 /// `fn(ActionRequest) -> ActionResponse`.
 ///
 /// ```ignore
-/// use dotterm_wasm_plugin_sdk::{export_dotterm_plugin, ActionRequest, ActionResponse};
+/// use rabby_wasm_plugin_sdk::{export_rabby_plugin, ActionRequest, ActionResponse};
 ///
 /// fn handle(req: ActionRequest) -> ActionResponse { ... }
-/// export_dotterm_plugin!(handle);
+/// export_rabby_plugin!(handle);
 /// ```
 #[macro_export]
-macro_rules! export_dotterm_plugin {
+macro_rules! export_rabby_plugin {
     ($handler:path) => {
         #[no_mangle]
-        pub extern "C" fn dotterm_alloc(len: i32) -> i32 {
+        pub extern "C" fn rabby_alloc(len: i32) -> i32 {
             if len <= 0 {
                 return 0;
             }
@@ -136,7 +136,7 @@ macro_rules! export_dotterm_plugin {
         }
 
         #[no_mangle]
-        pub extern "C" fn dotterm_dealloc(ptr: i32, len: i32) {
+        pub extern "C" fn rabby_dealloc(ptr: i32, len: i32) {
             if ptr <= 0 || len <= 0 {
                 return;
             }
@@ -146,7 +146,7 @@ macro_rules! export_dotterm_plugin {
         }
 
         #[no_mangle]
-        pub extern "C" fn dotterm_invoke(req_ptr: i32, req_len: i32) -> i64 {
+        pub extern "C" fn rabby_invoke(req_ptr: i32, req_len: i32) -> i64 {
             if req_ptr <= 0 || req_len <= 0 {
                 return 0;
             }

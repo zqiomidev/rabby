@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-terminal-model"
+name = "rabby-terminal-model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-protocol = { workspace = true }
+rabby-protocol = { workspace = true }
 alacritty_terminal = { workspace = true }
 serde = { workspace = true }
 unicode-width = { workspace = true }

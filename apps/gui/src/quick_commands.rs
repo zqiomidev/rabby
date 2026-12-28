@@ -17,7 +17,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use dotterm_protocol::PluginQuickCommandItem;
+use rabby_protocol::PluginQuickCommandItem;
 use serde::{Deserialize, Serialize};
 
 pub const QUICK_COMMANDS_FILE: &str = "quick_commands.json";
@@ -293,7 +293,7 @@ impl QuickCommandsStore {
         let dir = self
             .data_dir_override
             .clone()
-            .unwrap_or_else(dotterm_paths::state_dir);
+            .unwrap_or_else(rabby_paths::state_dir);
         Some(dir.join(QUICK_COMMANDS_FILE))
     }
 
@@ -776,19 +776,19 @@ mod tests {
         let legacy_dir = dir
             .path()
             .join("plugins")
-            .join("com.dotterm.builtin.command-bar");
+            .join("com.rabby.builtin.command-bar");
         fs::create_dir_all(&legacy_dir).unwrap();
         let legacy_file = legacy_dir.join(QUICK_COMMANDS_FILE);
         let flat = r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#;
         fs::write(&legacy_file, flat).unwrap();
 
-        let prev = std::env::var_os(dotterm_paths::DATA_DIR_ENV);
-        std::env::set_var(dotterm_paths::DATA_DIR_ENV, dir.path());
+        let prev = std::env::var_os(rabby_paths::DATA_DIR_ENV);
+        std::env::set_var(rabby_paths::DATA_DIR_ENV, dir.path());
         let store = QuickCommandsStore::new();
         let commands = store.quick_commands();
         match prev {
-            Some(value) => std::env::set_var(dotterm_paths::DATA_DIR_ENV, value),
-            None => std::env::remove_var(dotterm_paths::DATA_DIR_ENV),
+            Some(value) => std::env::set_var(rabby_paths::DATA_DIR_ENV, value),
+            None => std::env::remove_var(rabby_paths::DATA_DIR_ENV),
         }
         assert_eq!(commands[0].id, "clear");
         assert!(!dir.path().join("state").join(QUICK_COMMANDS_FILE).exists());

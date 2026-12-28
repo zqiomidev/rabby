@@ -21,9 +21,9 @@
 //! never opened).
 //!
 //! Environment overrides:
-//! - `DOTTERM_SSH_CONFIG`: explicit ssh config path (tests / custom setups).
-//! - `DOTTERM_AUTO_DETECT=0|false|off`: disable all auto-detection.
-//! - `DOTTERM_WSL_LIST_VERBOSE=1`: skip `--list --quiet` and only run the
+//! - `RABBY_SSH_CONFIG`: explicit ssh config path (tests / custom setups).
+//! - `RABBY_AUTO_DETECT=0|false|off`: disable all auto-detection.
+//! - `RABBY_WSL_LIST_VERBOSE=1`: skip `--list --quiet` and only run the
 //!   verbose fallback (diagnostics).
 
 mod serial;
@@ -100,7 +100,7 @@ pub fn detect_all() -> Vec<AutoProfile> {
 }
 
 fn auto_detect_disabled() -> bool {
-    std::env::var("DOTTERM_AUTO_DETECT")
+    std::env::var(rabby_brand::ENV_AUTO_DETECT)
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
         .unwrap_or(false)
 }
@@ -110,7 +110,7 @@ fn dedupe_profiles(profiles: Vec<AutoProfile>) -> Vec<AutoProfile> {
     profiles.into_iter().filter(|p| seen.insert(p.id.clone())).collect()
 }
 
-/// Detect profiles from `~/.ssh/config` (or `DOTTERM_SSH_CONFIG`).
+/// Detect profiles from `~/.ssh/config` (or `RABBY_SSH_CONFIG`).
 pub fn detect_ssh_profiles() -> Vec<AutoProfile> {
     let Some(path) = ssh_config_path() else {
         return Vec::new();

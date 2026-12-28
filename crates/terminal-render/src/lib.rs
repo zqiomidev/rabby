@@ -1,16 +1,16 @@
-//! Pure data pipeline turning `dotterm_protocol::TerminalDelta` / `TerminalSnapshot` into
+//! Pure data pipeline turning `rabby_protocol::TerminalDelta` / `TerminalSnapshot` into
 //! visible-row draw spans and glyph cache keys. No GPU, font or GUI types.
 //!
 //! The pipeline also mirrors the per-session extended style table
-//! (`dotterm_protocol::StyleTableUpdate`) so each `DrawSpan` carries a decoded
+//! (`rabby_protocol::StyleTableUpdate`) so each `DrawSpan` carries a decoded
 //! [`ResolvedStyle`] (foreground/background colors and attribute flags).
 
-use dotterm_protocol::{
+use rabby_protocol::{
     GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalSnapshot,
     TerminalSnapshotSlice,
 };
 use std::cell::RefCell;
-pub use dotterm_protocol::{CellStyle, StyleColor};
+pub use rabby_protocol::{CellStyle, StyleColor};
 use thiserror::Error;
 use unicode_width::UnicodeWidthChar;
 
@@ -43,7 +43,7 @@ pub const fn extended_style_id(style: u32) -> Option<u32> {
     }
 }
 
-/// Cell display attribute bits, matching `dotterm_protocol::CellStyle::flags` and the
+/// Cell display attribute bits, matching `rabby_protocol::CellStyle::flags` and the
 /// terminal-model style flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct StyleFlags(u8);
@@ -1176,7 +1176,7 @@ pub fn clip_to_visible(lines: &[DrawLine], rows: u16) -> Vec<DrawLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{LineDelta, TerminalDelta, TerminalSnapshot};
+    use rabby_protocol::{LineDelta, TerminalDelta, TerminalSnapshot};
 
     fn run(column: u16, text: &str, style: u32) -> GlyphRun {
         GlyphRun { column, text: text.into(), style }

@@ -21,7 +21,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dotterm_protocol::PluginRuntimeState;
+use rabby_protocol::PluginRuntimeState;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -333,13 +333,13 @@ async fn supervise(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        command.env("DOTTERM_PLUGIN_ID", &manifest.id);
-        command.env("DOTTERM_PLUGIN_DIR", &dir);
-        command.env("DOTTERM_PLUGIN_API_VERSION", &manifest.api_version);
+        command.env(rabby_brand::ENV_PLUGIN_ID, &manifest.id);
+        command.env(rabby_brand::ENV_PLUGIN_DIR, &dir);
+        command.env(rabby_brand::ENV_PLUGIN_API_VERSION, &manifest.api_version);
         if let Some(socket) = &socket {
-            command.env("DOTTERM_SOCKET", socket);
+            command.env(rabby_brand::ENV_SOCKET, socket);
         } else {
-            command.env_remove("DOTTERM_SOCKET");
+            command.env_remove(rabby_brand::ENV_SOCKET);
         }
         #[cfg(windows)]
         {

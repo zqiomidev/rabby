@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dotterm_profile_store::{ProfileScope, ProfileStore};
+use rabby_profile_store::{ProfileScope, ProfileStore};
 
 fn write_terminal_profile(dir: &std::path::Path, index: usize) {
     let yaml = format!(
@@ -96,12 +96,12 @@ fn perf_profile_hot_update() {
 
 /// P0 IPC transport metrics: delta frame size/encode/decode cost, snapshot
 /// bytes, visibility filtering and bounded-outbox drops/resyncs.
-/// Run with: cargo test -p dotterm-core --bin dotterm-core perf_ipc_p0 -- --ignored --nocapture
+/// Run with: cargo test -p rabby-daemon --bin rabby-daemon perf_ipc_p0 -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "perf acceptance; run scripts/perf/run-ipc-p0.sh"]
 async fn perf_ipc_p0_delta_metrics_and_backpressure() {
-    use dotterm_ipc::{read_frame_async_stats, write_frame_async_stats};
-    use dotterm_protocol::{
+    use rabby_ipc::{read_frame_async_stats, write_frame_async_stats};
+    use rabby_protocol::{
         Event, GlyphRun, LineDelta, Message, TerminalDelta, TerminalSnapshot, TerminalSnapshotSlice,
         StyleTableUpdate,
     };
@@ -277,13 +277,13 @@ fn latency_stats(samples: &[f64]) -> (f64, f64, f64, f64, f64) {
 ///     first keystroke send -> last char visible, second keystroke -> all visible
 ///   - input RPC round trip (send -> Response::Ok)
 /// Run with:
-///   cargo test -p dotterm-core --bin dotterm-core perf_input_latency -- --ignored --nocapture --test-threads=1
+///   cargo test -p rabby-daemon --bin rabby-daemon perf_input_latency -- --ignored --nocapture --test-threads=1
 #[tokio::test]
 #[ignore = "perf acceptance; run scripts/perf/run-input-latency.sh"]
 async fn perf_input_latency_short_typing_ll() {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-    use dotterm_ipc::{IpcConnection, IpcListener};
-    use dotterm_protocol::{
+    use rabby_ipc::{IpcConnection, IpcListener};
+    use rabby_protocol::{
         ClientSource, Event, Message, Request, Response, Target, TerminalDelta,
     };
     use std::time::Instant;
@@ -376,7 +376,7 @@ async fn perf_input_latency_short_typing_ll() {
         dir.path().to_path_buf(),
         ProfileScope::Extra,
     )]));
-    let supervisor = Arc::new(dotterm_session::SessionSupervisor::new());
+    let supervisor = Arc::new(rabby_session::SessionSupervisor::new());
     let (events, _) = broadcast::channel::<Event>(1024);
     let state = Arc::new(crate::rpc::CoreState::new(store, supervisor, events));
     let socket = format!(
@@ -408,7 +408,7 @@ async fn perf_input_latency_short_typing_ll() {
         .call(Request::SystemHello {
             client_name: "perf-gui-like".into(),
             client_source: ClientSource::Gui,
-            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
         })
         .await;
     assert!(matches!(hello, Response::Hello { .. }));
@@ -574,9 +574,9 @@ async fn perf_input_latency_short_typing_ll() {
 #[ignore = "perf acceptance; run scripts/perf/run-input-latency.sh"]
 async fn perf_data_plane_json_vs_shm_bulk_output() {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-    use dotterm_ipc::data_plane::{ReadError, ShmReader};
-    use dotterm_ipc::{IpcConnection, IpcListener};
-    use dotterm_protocol::{ClientSource, Event, Message, Request, Response, Target, TerminalDelta};
+    use rabby_ipc::data_plane::{ReadError, ShmReader};
+    use rabby_ipc::{IpcConnection, IpcListener};
+    use rabby_protocol::{ClientSource, Event, Message, Request, Response, Target, TerminalDelta};
     use std::time::Instant;
     use tokio::sync::broadcast;
 
@@ -638,7 +638,7 @@ async fn perf_data_plane_json_vs_shm_bulk_output() {
             dir.path().to_path_buf(),
             ProfileScope::Extra,
         )]));
-        let supervisor = Arc::new(dotterm_session::SessionSupervisor::new());
+        let supervisor = Arc::new(rabby_session::SessionSupervisor::new());
         let (events, _) = broadcast::channel::<Event>(1024);
         let state = Arc::new(
             crate::rpc::CoreState::new(store, supervisor, events).with_data_plane_shm(shm),
@@ -666,7 +666,7 @@ async fn perf_data_plane_json_vs_shm_bulk_output() {
             client.call(Request::SystemHello {
                 client_name: "perf-bulk".into(),
                 client_source: ClientSource::Gui,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             }).await,
             Response::Hello { .. }
         ));

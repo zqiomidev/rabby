@@ -1,6 +1,6 @@
 //! Custom GPUI terminal Element.
 //!
-//! Consumes `dotterm_terminal_render::Frame` (pure draw data) and paints background,
+//! Consumes `rabby_terminal_render::Frame` (pure draw data) and paints background,
 //! selection/search highlights, glyph runs and cursor using cell metrics
 //! measured from the GPUI text system. CJK/emoji glyphs use the configured
 //! fallback chain; high-DPI cell sizes are snapped to device pixels.
@@ -14,9 +14,9 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
-use dotterm_logging::HighlightRuleSet;
-use dotterm_terminal_render::{highlighted_line, Frame, SearchMatch, Selection};
-use dotterm_theme::{Color, ResolvedTheme, TokenKey};
+use rabby_logging::HighlightRuleSet;
+use rabby_terminal_render::{highlighted_line, Frame, SearchMatch, Selection};
+use rabby_theme::{Color, ResolvedTheme, TokenKey};
 
 use crate::frame_pipeline::FrameTiming;
 use crate::gpu_app::GuiApp;
@@ -34,7 +34,7 @@ fn resolve_mono_family(window: &Window, spec: &TerminalFontSpec) -> (String, gpu
     let text_system = window.text_system();
     let font_size = px(spec.size);
     let sentinel = text_system.resolve_font(&Font {
-        family: "__dotterm_missing_font__".into(),
+        family: "__rabby_missing_font__".into(),
         ..Default::default()
     });
     let mut candidates: Vec<String> = Vec::new();
@@ -438,7 +438,7 @@ impl Element for TerminalElement {
         let current_color = self.theme.token(TokenKey::AccentPrimary);
 
         let push_spans = |quads: &mut Vec<PaintQuad>,
-                          spans: &[dotterm_terminal_render::HighlightSpan],
+                          spans: &[rabby_terminal_render::HighlightSpan],
                           color: Color,
                           alpha: f32| {
             for span in spans {
@@ -455,10 +455,10 @@ impl Element for TerminalElement {
             }
         };
         if let Some(selection) = self.selection {
-            let spans = dotterm_terminal_render::selection_highlights(&self.frame, &selection);
+            let spans = rabby_terminal_render::selection_highlights(&self.frame, &selection);
             push_spans(&mut selection_quads, &spans, selection_color, 0.55);
         }
-        let (normal_hits, current_hits) = dotterm_terminal_render::search_highlights(
+        let (normal_hits, current_hits) = rabby_terminal_render::search_highlights(
             &self.frame,
             &self.search_matches,
             self.current_match,
@@ -620,7 +620,7 @@ impl Element for TerminalElement {
                     // Wide (CJK/emoji) and combining clusters are placed by
                     // cell column so text never drifts from the model cursor.
                     for (offset, _width, cluster) in
-                        dotterm_terminal_render::cell_clusters(&span.text)
+                        rabby_terminal_render::cell_clusters(&span.text)
                     {
                         let run = run_for(cluster.len(), run_font.clone());
                         let cluster_x =
@@ -774,7 +774,7 @@ impl Element for TerminalElement {
         if let Some((probe, session_id)) = &self.probe {
             if probe.enabled() {
                 let paint_ms = prepaint.started.elapsed().as_secs_f64() * 1000.0;
-                let text = dotterm_terminal_render::frame_text(&self.frame);
+                let text = rabby_terminal_render::frame_text(&self.frame);
                 probe.paint(
                     session_id.as_ref(),
                     self.frame.seq,

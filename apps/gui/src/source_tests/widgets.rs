@@ -5,11 +5,11 @@ use super::*;
 #[cfg(feature = "gpu")]
 #[test]
 fn gpu_app_encodes_ctrl_c_and_uses_builtin_theme() {
-    let app = dotterm_gui::gpu_app::GuiApp::new();
+    let app = rabby_gui::gpu_app::GuiApp::new();
     assert_eq!(app.ctrl_c_bytes(), vec![0x03]);
     assert_eq!(
         app.ipc().protocol_version,
-        dotterm_protocol::PROTOCOL_VERSION
+        rabby_protocol::PROTOCOL_VERSION
     );
 }
 

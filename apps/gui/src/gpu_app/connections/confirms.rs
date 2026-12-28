@@ -17,7 +17,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn on_connections_ui_edit_document(
         &mut self,
         id: String,
-        doc: dotterm_protocol::ProfileDocument,
+        doc: rabby_protocol::ProfileDocument,
         cx: &mut Context<Self>,
     ) {
         let Some(kind) = crate::config_file_edit::ConnectionForm::detect_kind(&doc.content)
@@ -42,7 +42,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn on_connections_ui_duplicate_document(
         &mut self,
         source_id: String,
-        doc: dotterm_protocol::ProfileDocument,
+        doc: rabby_protocol::ProfileDocument,
         cx: &mut Context<Self>,
     ) {
         let Some(kind) = crate::config_file_edit::ConnectionForm::detect_kind(&doc.content)
@@ -240,7 +240,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn on_connections_ui_group_move_document(
         &mut self,
         id: String,
-        doc: dotterm_protocol::ProfileDocument,
+        doc: rabby_protocol::ProfileDocument,
         cx: &mut Context<Self>,
     ) {
         let content = patch_yaml_fields(&doc.content, &[FieldPatch::remove("group")]);
@@ -314,7 +314,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn on_connections_validated(
         &mut self,
         id: String,
-        diagnostics: Vec<dotterm_protocol::Diagnostic>,
+        diagnostics: Vec<rabby_protocol::Diagnostic>,
         cx: &mut Context<Self>,
     ) {
         let _ = id;

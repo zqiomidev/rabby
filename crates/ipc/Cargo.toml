@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-ipc"
+name = "rabby-ipc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-protocol.workspace = true
+rabby-brand.workspace = true
+rabby-protocol.workspace = true
 interprocess = { workspace = true, features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true

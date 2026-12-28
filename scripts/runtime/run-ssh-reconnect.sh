@@ -7,7 +7,7 @@
 #   works again.
 #
 # Requires WSL Ubuntu-24.04 root access (wsl.exe), Git Bash, and built binaries:
-#   cargo build -p dotterm-core -p dotterm-cli
+#   cargo build -p rabby-core -p rabby-cli
 #   scripts/runtime/run-ssh-reconnect.sh
 
 set -u
@@ -17,11 +17,11 @@ BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
 RUNTIME_DIR="$ROOT/scripts/runtime"
 source "$RUNTIME_DIR/wsl-test-env.sh"
 
-CORE="$BIN_DIR/dotterm-core.exe"
-CLI="$BIN_DIR/dotterm.exe"
+CORE="$BIN_DIR/rabby-daemon.exe"
+CLI="$BIN_DIR/rabby.exe"
 for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
     exit 2
   fi
 done
@@ -33,7 +33,7 @@ mkdir -p "$PROFILES" "$HOME_DIR"
 WIN_TMP="$(cygpath -m "$TMP")"
 WIN_PROFILES="$(cygpath -m "$PROFILES")"
 # Isolate the shared data layout (logs/state/profiles/plugins) in this temp dir.
-export DOTTERM_DATA_DIR="$WIN_TMP/data"
+export RABBY_DATA_DIR="$WIN_TMP/data"
 mkdir -p "$TMP/data"
 CORE_WIN="$(cygpath -w "$CORE")"
 LAUNCH_PS1="$(cygpath -w "$RUNTIME_DIR/launch-core.ps1")"

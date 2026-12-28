@@ -3,7 +3,7 @@
 //! Local PTY has no independent transport layer: `Starting -> Connected`,
 //! and process exit goes straight to `Closed` (never `Reconnecting`).
 
-use dotterm_protocol::SessionState as ProtoState;
+use rabby_protocol::SessionState as ProtoState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
@@ -149,6 +149,6 @@ mod tests {
         sm.transition(SessionState::Failed).unwrap();
         assert!(sm.transition(SessionState::Connected).is_err());
         sm.transition(SessionState::Closed).unwrap();
-        assert_eq!(sm.state().to_protocol(), dotterm_protocol::SessionState::Closed);
+        assert_eq!(sm.state().to_protocol(), rabby_protocol::SessionState::Closed);
     }
 }

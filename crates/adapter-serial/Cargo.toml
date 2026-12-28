@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-adapter-serial"
+name = "rabby-adapter-serial"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-profile.workspace = true
-dotterm-session.workspace = true
+rabby-profile.workspace = true
+rabby-session.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true

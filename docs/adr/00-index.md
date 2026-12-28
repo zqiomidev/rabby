@@ -1,7 +1,7 @@
 ---
 id: adr-index
 title: "架构决策记录（ADR）索引"
-summary: "Dotterm 架构决策记录索引、ADR 写作规范与状态约定"
+summary: "Rabby 架构决策记录索引、ADR 写作规范与状态约定"
 type: index
 status: current
 updated: 2026-12-26
@@ -12,7 +12,7 @@ tags: [docs, adr, index]
 
 ## 1. 说明
 
-索引表由脚本自动生成，不要手改表格内容。更新 ADR 头部元信息后运行 `cargo run -p dotterm-docs -- --write`，提交前运行 `cargo run -p dotterm-docs -- --check`。文档总入口见 [../00-index.md](../00-index.md)。
+索引表由脚本自动生成，不要手改表格内容。更新 ADR 头部元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。文档总入口见 [../00-index.md](../00-index.md)。
 
 ADR（Architecture Decision Record，架构决策记录）记录关键决策的背景、决策内容、后果与验证方式；ADR 只增不改、编号不重排，与 `docs/` 现行设计文档冲突时以现行文档为准并更新/废弃对应 ADR。
 
@@ -41,4 +41,4 @@ ADR（Architecture Decision Record，架构决策记录）记录关键决策的�
 - **命名**：`docs/adr/NN-kebab-case.md`（两位递增编号，append-only 不重排）；`id` 等于文件名去掉 `.md`；本目录索引固定为 `00-index.md`（`id: adr-index`，不列入下表）。
 - **元信息**：`id/title/summary/type: adr/status/updated` 必填；可选 `status_note`、`decision_date`、`tags`、`related`、`supersedes`、`superseded_by`。状态取值：`proposed` / `accepted` / `deprecated` / `superseded`。
 - **正文结构**：固定四个二级章节，顺序为 `## 1. 背景`、`## 2. 决策`、`## 3. 后果`、`## 4. 验证`（工具强校验，不得增删/改名）；正文不再重复“状态/相关文档”列表；H1 与 front matter `title` 完全一致，H1 后直接进入 `## 1. 背景`。
-- **生成与校验**：新增或修改 ADR 后运行 `cargo run -p dotterm-docs -- --write` 更新本页索引；提交前运行 `--check`。
+- **生成与校验**：新增或修改 ADR 后运行 `cargo run -p rabby-docs -- --write` 更新本页索引；提交前运行 `--check`。

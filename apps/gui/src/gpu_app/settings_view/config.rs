@@ -86,7 +86,7 @@ impl GuiApp {
         };
         let folder_field = OpenFolderField::new(
             "settings-config-open-folder",
-            dotterm_paths::profiles_dir().to_string_lossy().to_string(),
+            rabby_paths::profiles_dir().to_string_lossy().to_string(),
             "",
             t("settings.config_file.show_folder"),
         )

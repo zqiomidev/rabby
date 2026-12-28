@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-profile-detect"
+name = "rabby-profile-detect"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+rabby-brand.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
@@ -19,5 +20,5 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [dev-dependencies]
-dotterm-profile.workspace = true
+rabby-profile.workspace = true
 tempfile.workspace = true

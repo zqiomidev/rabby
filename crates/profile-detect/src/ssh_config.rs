@@ -614,10 +614,10 @@ pub fn load_ssh_hosts_from_path(path: &Path, home: Option<&Path>) -> Vec<SshHost
     finalize_hosts(parser, home)
 }
 
-/// Resolve the ssh config path: `DOTTERM_SSH_CONFIG` override, then
+/// Resolve the ssh config path: `RABBY_SSH_CONFIG` override, then
 /// `<home>/.ssh/config`.
 pub fn ssh_config_path() -> Option<PathBuf> {
-    if let Some(override_path) = std::env::var_os("DOTTERM_SSH_CONFIG") {
+    if let Some(override_path) = std::env::var_os(rabby_brand::ENV_SSH_CONFIG) {
         if !override_path.is_empty() {
             return Some(PathBuf::from(override_path));
         }
@@ -778,11 +778,11 @@ mod tests {
     }
 
     fn validate(profile: &AutoProfile) {
-        let report = dotterm_profile::validate_text(
+        let report = rabby_profile::validate_text(
             &profile.content,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             &format!("auto://{}", profile.id),
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "invalid {}: {:?}\n{}", profile.id, report.diagnostics, profile.content);
     }

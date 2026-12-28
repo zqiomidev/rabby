@@ -1,10 +1,10 @@
-//! Local IPC transport for dotterm.
+//! Local IPC transport for rabby.
 //!
-//! - Windows: Named Pipe (`\\.\pipe\dotterm-<uid-hash>`) with an owner-only DACL.
-//! - Unix: Unix Domain Socket (`$XDG_RUNTIME_DIR/dotterm-<uid-hash>.sock`, mode 0600).
+//! - Windows: Named Pipe (`\\.\pipe\rabby-<uid-hash>`) with an owner-only DACL.
+//! - Unix: Unix Domain Socket (`$XDG_RUNTIME_DIR/rabby-<uid-hash>.sock`, mode 0600).
 //!
 //! Wire format: `u32 little-endian length | UTF-8 JSON payload`, capped at
-//! [`dotterm_protocol::MAX_FRAME_BYTES`] (8 MiB). Sync and Tokio-friendly APIs share the
+//! [`rabby_protocol::MAX_FRAME_BYTES`] (8 MiB). Sync and Tokio-friendly APIs share the
 //! exact same framing codec.
 
 use std::{
@@ -24,16 +24,16 @@ use interprocess::local_socket::traits::{
     tokio::Stream as TokioLocalStreamTrait,
     Stream as SyncLocalStreamTrait,
 };
-use dotterm_protocol::{Message, Request, Response, MAX_FRAME_BYTES};
+use rabby_protocol::{Message, Request, Response, MAX_FRAME_BYTES};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub mod data_plane;
 
 /// Environment variable that overrides the default local socket / pipe name.
-pub const SOCKET_ENV_VAR: &str = "DOTTERM_SOCKET";
+pub const SOCKET_ENV_VAR: &str = rabby_brand::ENV_SOCKET;
 /// Base name of the local socket / named pipe.
-pub const PIPE_BASE_NAME: &str = "dotterm";
+pub const PIPE_BASE_NAME: &str = rabby_brand::PIPE_BASE_NAME;
 /// SDDL granting full access only to the pipe owner (current user).
 #[cfg(windows)]
 const OWNER_ONLY_SDDL: &str = "D:P(A;;GA;;;OW)";
@@ -182,9 +182,9 @@ pub fn write_frame_sync<W: Write>(writer: &mut W, msg: &Message) -> Result<(), I
 }
 
 /// Read frames from a blocking reader until the next asynchronous
-/// [`dotterm_protocol::Event`], skipping response frames (used by event-stream CLI
+/// [`rabby_protocol::Event`], skipping response frames (used by event-stream CLI
 /// subcommands such as `profile watch` and `session stream`).
-pub fn read_event_sync<R: Read>(reader: &mut R) -> Result<dotterm_protocol::Event, IpcError> {
+pub fn read_event_sync<R: Read>(reader: &mut R) -> Result<rabby_protocol::Event, IpcError> {
     loop {
         match read_frame_sync(reader)? {
             Message::Event(event) => return Ok(event),
@@ -513,10 +513,10 @@ impl BlockingConnection {
         write_frame_sync(&mut self.stream, msg)
     }
 
-    /// Block until the next asynchronous [`dotterm_protocol::Event`] arrives, skipping
+    /// Block until the next asynchronous [`rabby_protocol::Event`] arrives, skipping
     /// any stray response frames. Existing synchronous `call` semantics are
     /// unchanged.
-    pub fn read_event(&mut self) -> Result<dotterm_protocol::Event, IpcError> {
+    pub fn read_event(&mut self) -> Result<rabby_protocol::Event, IpcError> {
         read_event_sync(&mut self.stream)
     }
 
@@ -545,7 +545,7 @@ impl BlockingConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{ClientSource, Event, Target, TerminalDelta, PROTOCOL_VERSION};
+    use rabby_protocol::{ClientSource, Event, Target, TerminalDelta, PROTOCOL_VERSION};
 
     fn sample_request() -> Message {
         Message::Request {
@@ -553,7 +553,7 @@ mod tests {
             body: Request::SystemHello {
                 client_name: "cli-test".into(),
                 client_source: ClientSource::Cli,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             },
         }
     }

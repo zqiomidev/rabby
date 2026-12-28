@@ -168,11 +168,11 @@ mod tests {
     use super::*;
 
     fn validate(profile: &AutoProfile) {
-        let report = dotterm_profile::validate_text(
+        let report = rabby_profile::validate_text(
             &profile.content,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             &format!("auto://{}", profile.id),
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "invalid {}: {:?}", profile.id, report.diagnostics);
     }

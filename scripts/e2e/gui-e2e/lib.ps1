@@ -1,4 +1,4 @@
-# Dotterm GUI e2e shared library (Windows PowerShell 5.1 compatible).
+# Rabby GUI e2e shared library (Windows PowerShell 5.1 compatible).
 #
 # Provides:
 #   - Win32 input/focus/screenshot helpers (real foreground window + real keys/mouse)
@@ -31,12 +31,12 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
-if (-not ("DottermGuiE2E" -as [type])) {
+if (-not ("RabbyGuiE2E" -as [type])) {
   Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 
-public static class DottermGuiE2E {
+public static class RabbyGuiE2E {
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
     [StructLayout(LayoutKind.Sequential)]
@@ -280,7 +280,7 @@ function Initialize-E2EEnvironment {
   $e.DiagLog = Join-Path $e.ArtifactDir "gui-e2e-$($e.Module)-diagnostics.log"
   if (Test-Path -LiteralPath $e.DiagLog) { Remove-Item -Force -ErrorAction SilentlyContinue $e.DiagLog }
 
-  $e.Tmp = Join-Path $env:TEMP ("dotterm-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random))
+  $e.Tmp = Join-Path $env:TEMP ("rabby-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random))
   $e.Profiles = Join-Path $e.Tmp "profiles"
   $e.HomeDir = Join-Path $e.Tmp "home"
   $e.WorkDir = Join-Path $e.Tmp "work"
@@ -292,20 +292,20 @@ function Initialize-E2EEnvironment {
   New-Item -ItemType Directory -Force -Path $e.Profiles, $e.HomeDir, $e.WorkDir, $e.LogsDir, $e.DataDir | Out-Null
   $e.WorkNative = $e.WorkDir -replace '\\', '/'
   $e.LogsNative = $e.LogsDir -replace '\\', '/'
-  $e.Socket = "dotterm-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random)
+  $e.Socket = "rabby-gui-e2e-" + $e.Module + "-" + $PID + "-" + (Get-Random)
 
   $e.PrevEnv = @{
-    DOTTERM_SOCKET = $env:DOTTERM_SOCKET
+    RABBY_SOCKET = $env:RABBY_SOCKET
     HOME = $env:HOME
     USERPROFILE = $env:USERPROFILE
-    DOTTERM_CORE = $env:DOTTERM_CORE
-    DOTTERM_DATA_DIR = $env:DOTTERM_DATA_DIR
+    RABBY_CORE = $env:RABBY_CORE
+    RABBY_DATA_DIR = $env:RABBY_DATA_DIR
   }
-  $env:DOTTERM_SOCKET = $e.Socket
+  $env:RABBY_SOCKET = $e.Socket
   $env:HOME = $e.HomeDir
   $env:USERPROFILE = $e.HomeDir
-  $env:DOTTERM_CORE = $e.Core
-  $env:DOTTERM_DATA_DIR = $e.DataDir
+  $env:RABBY_CORE = $e.Core
+  $env:RABBY_DATA_DIR = $e.DataDir
 
   Write-GuiFixtures
   Start-CoreProcess
@@ -332,11 +332,11 @@ function Cleanup-E2EEnvironment {
     }
   }
   if ($e.PrevEnv) {
-    $env:DOTTERM_SOCKET = $e.PrevEnv.DOTTERM_SOCKET
+    $env:RABBY_SOCKET = $e.PrevEnv.RABBY_SOCKET
     $env:HOME = $e.PrevEnv.HOME
     $env:USERPROFILE = $e.PrevEnv.USERPROFILE
-    $env:DOTTERM_CORE = $e.PrevEnv.DOTTERM_CORE
-    $env:DOTTERM_DATA_DIR = $e.PrevEnv.DOTTERM_DATA_DIR
+    $env:RABBY_CORE = $e.PrevEnv.RABBY_CORE
+    $env:RABBY_DATA_DIR = $e.PrevEnv.RABBY_DATA_DIR
     $e.PrevEnv = $null
   }
   $e.Initialized = $false
@@ -488,9 +488,9 @@ function Write-Diag([string]$Message) {
   try {
     $e = $script:E2E
     if ($null -eq $e -or -not $e.DiagLog) { return }
-    $fg = [DottermGuiE2E]::GetForegroundWindow()
-    $fgPid = [DottermGuiE2E]::WindowPid($fg)
-    $title = [DottermGuiE2E]::WindowTitle($fg)
+    $fg = [RabbyGuiE2E]::GetForegroundWindow()
+    $fgPid = [RabbyGuiE2E]::WindowPid($fg)
+    $title = [RabbyGuiE2E]::WindowTitle($fg)
     $line = "{0} {1} [expected={2} foreground={3} pid={4} title='{5}']" -f (Get-Date).ToUniversalTime().ToString("o"), $Message, $e.Hwnd, $fg, $fgPid, $title
     Add-Content -Path $e.DiagLog -Value $line -Encoding UTF8
     Write-Host "  diag: $Message (foreground=$fg pid=$fgPid title='$title')"
@@ -628,7 +628,7 @@ function Test-OwnWindowCovered {
   if ($e.Hwnd -eq [IntPtr]::Zero -or $e.Width -le 0) { return $false }
   if ($X -lt 0) { $X = [int]($e.Width / 2) }
   if ($Y -lt 0) { $Y = 19 }
-  return (-not [DottermGuiE2E]::PointHitsWindow($e.Hwnd, $e.Left + $X, $e.Top + $Y))
+  return (-not [RabbyGuiE2E]::PointHitsWindow($e.Hwnd, $e.Left + $X, $e.Top + $Y))
 }
 
 function Shot([string]$name) {
@@ -639,7 +639,7 @@ function Shot([string]$name) {
   if (Test-OwnWindowCovered) {
     $e.FocusRetries++
     Write-Diag "screenshot window covered by another topmost window; raising ours"
-    [DottermGuiE2E]::RaiseTop($e.Hwnd)
+    [RabbyGuiE2E]::RaiseTop($e.Hwnd)
     Start-Sleep -Milliseconds 160
   }
   $e.ShotIndex++
@@ -678,10 +678,10 @@ function Get-RegionHash([int]$x, [int]$y, [int]$w, [int]$h) {
 # ---------------------------------------------------------------------------
 function Get-GuiForegroundInfo {
   $e = $script:E2E
-  $fg = [DottermGuiE2E]::GetForegroundWindow()
+  $fg = [RabbyGuiE2E]::GetForegroundWindow()
   $procId = [uint32]0
-  if ($fg -ne [IntPtr]::Zero) { $procId = [DottermGuiE2E]::WindowPid($fg) }
-  $title = [DottermGuiE2E]::WindowTitle($fg)
+  if ($fg -ne [IntPtr]::Zero) { $procId = [RabbyGuiE2E]::WindowPid($fg) }
+  $title = [RabbyGuiE2E]::WindowTitle($fg)
   $expectedPid = [uint32]0
   if ($e.GuiProc) { $expectedPid = [uint32]$e.GuiProc.Id }
   return @{
@@ -700,7 +700,7 @@ function Test-ForegroundInfo($info) {
   if ($info.Hwnd -ne $info.ExpectedHwnd) { return $false }
   if ($info.ExpectedPid -eq [uint32]0) { return $false }
   if ($info.Pid -ne $info.ExpectedPid) { return $false }
-  if ($info.Title -notlike "*Dotterm*") { return $false }
+  if ($info.Title -notlike "*Rabby*") { return $false }
   return $true
 }
 
@@ -716,7 +716,7 @@ function Wait-GuiForeground {
       return $info
     }
     if ($Refocus -and $e.Hwnd -ne [IntPtr]::Zero) {
-      [DottermGuiE2E]::ForceForeground($e.Hwnd)
+      [RabbyGuiE2E]::ForceForeground($e.Hwnd)
     }
     Start-Sleep -Milliseconds 120
   }
@@ -732,22 +732,22 @@ function Confirm-GuiForeground {
 function Focus-Gui {
   $e = $script:E2E
   for ($attempt = 0; $attempt -lt 5; $attempt++) {
-    [DottermGuiE2E]::ForceForeground($e.Hwnd)
+    [RabbyGuiE2E]::ForceForeground($e.Hwnd)
     Start-Sleep -Milliseconds 250
     $clickX = [Math]::Min($e.Width - 60, 1200)
     $clickY = [Math]::Min($e.Height - 60, 250)
     if ($clickX -lt 10) { $clickX = 10 }
     if ($clickY -lt 10) { $clickY = 10 }
-    [DottermGuiE2E]::SetCursorPos($e.Left + $clickX, $e.Top + $clickY) | Out-Null
+    [RabbyGuiE2E]::SetCursorPos($e.Left + $clickX, $e.Top + $clickY) | Out-Null
     Start-Sleep -Milliseconds 80
-    [DottermGuiE2E]::Mouse(0x0002)
+    [RabbyGuiE2E]::Mouse(0x0002)
     Start-Sleep -Milliseconds 40
-    [DottermGuiE2E]::Mouse(0x0004)
+    [RabbyGuiE2E]::Mouse(0x0004)
     for ($i = 0; $i -lt 15; $i++) {
       Start-Sleep -Milliseconds 100
-      $fg = [DottermGuiE2E]::GetForegroundWindow()
+      $fg = [RabbyGuiE2E]::GetForegroundWindow()
       if ($fg -eq $e.Hwnd) { break }
-      [DottermGuiE2E]::ForceForeground($e.Hwnd)
+      [RabbyGuiE2E]::ForceForeground($e.Hwnd)
     }
     if ($fg -eq $e.Hwnd) { break }
     $e.FocusRetries++
@@ -759,18 +759,18 @@ function Focus-Gui {
   if (-not $info.Matched) {
     Write-Diag "Focus-Gui could not acquire foreground (expected hwnd/pid/title)"
     try { Shot "focus-failure" } catch { }
-    throw "GUI focus lost: expected hwnd=$($info.ExpectedHwnd) pid=$($info.ExpectedPid) title~Dotterm, actual hwnd=$($info.Hwnd) pid=$($info.Pid) title='$($info.Title)'"
+    throw "GUI focus lost: expected hwnd=$($info.ExpectedHwnd) pid=$($info.ExpectedPid) title~Rabby, actual hwnd=$($info.Hwnd) pid=$($info.Pid) title='$($info.Title)'"
   }
   return $info
 }
 
 function Disable-Ime {
   $e = $script:E2E
-  [DottermGuiE2E]::ImmAssociateContextEx($e.Hwnd, [IntPtr]::Zero, 0) | Out-Null
-  [DottermGuiE2E]::ImmAssociateContext($e.Hwnd, [IntPtr]::Zero) | Out-Null
-  $usHkl = [DottermGuiE2E]::LoadKeyboardLayout("00000409", 1)
+  [RabbyGuiE2E]::ImmAssociateContextEx($e.Hwnd, [IntPtr]::Zero, 0) | Out-Null
+  [RabbyGuiE2E]::ImmAssociateContext($e.Hwnd, [IntPtr]::Zero) | Out-Null
+  $usHkl = [RabbyGuiE2E]::LoadKeyboardLayout("00000409", 1)
   if ($usHkl -ne [IntPtr]::Zero) {
-    [DottermGuiE2E]::PostMessage($e.Hwnd, 0x0050, [IntPtr]::Zero, $usHkl) | Out-Null
+    [RabbyGuiE2E]::PostMessage($e.Hwnd, 0x0050, [IntPtr]::Zero, $usHkl) | Out-Null
   }
 }
 
@@ -797,12 +797,12 @@ function Start-GuiWindow {
   # Let the first frame finish painting and mounting hitboxes/focus handles
   # before injecting any input (debug builds may take >1s to render).
   Start-Sleep -Milliseconds 3000
-  $client = New-Object DottermGuiE2E+RECT
-  [DottermGuiE2E]::GetClientRect($e.Hwnd, [ref]$client) | Out-Null
-  $origin = New-Object DottermGuiE2E+POINT
+  $client = New-Object RabbyGuiE2E+RECT
+  [RabbyGuiE2E]::GetClientRect($e.Hwnd, [ref]$client) | Out-Null
+  $origin = New-Object RabbyGuiE2E+POINT
   $origin.X = 0
   $origin.Y = 0
-  [DottermGuiE2E]::ClientToScreen($e.Hwnd, [ref]$origin) | Out-Null
+  [RabbyGuiE2E]::ClientToScreen($e.Hwnd, [ref]$origin) | Out-Null
   $e.Rect = $client
   $e.Left = $origin.X
   $e.Top = $origin.Y
@@ -852,7 +852,7 @@ function Ensure-Foreground {
     if (Test-OwnWindowCovered) {
       $e.FocusRetries++
       Write-Diag "our window is covered by another topmost window; raising it"
-      [DottermGuiE2E]::RaiseTop($e.Hwnd)
+      [RabbyGuiE2E]::RaiseTop($e.Hwnd)
       Start-Sleep -Milliseconds 140
     }
     return
@@ -860,7 +860,7 @@ function Ensure-Foreground {
   for ($attempt = 0; $attempt -lt 5; $attempt++) {
     $e.FocusRetries++
     Write-Diag "foreground mismatch (attempt $($attempt + 1)); refocusing"
-    [DottermGuiE2E]::ForceForeground($e.Hwnd)
+    [RabbyGuiE2E]::ForceForeground($e.Hwnd)
     Start-Sleep -Milliseconds (180 + 90 * $attempt)
     $info = Get-GuiForegroundInfo
     if (Test-ForegroundInfo $info) { return }
@@ -869,44 +869,44 @@ function Ensure-Foreground {
   if (-not $info.Matched) {
     Write-Diag "unable to acquire foreground after 5 attempts"
     try { Shot "focus-failure" } catch { }
-    throw "GUI focus lost: expected hwnd=$($info.ExpectedHwnd) pid=$($info.ExpectedPid) title~Dotterm, actual hwnd=$($info.Hwnd) pid=$($info.Pid) title='$($info.Title)'"
+    throw "GUI focus lost: expected hwnd=$($info.ExpectedHwnd) pid=$($info.ExpectedPid) title~Rabby, actual hwnd=$($info.Hwnd) pid=$($info.Pid) title='$($info.Title)'"
   }
 }
 
 function Key([byte]$vk) {
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
-  [DottermGuiE2E]::KeyTap($vk)
+  [RabbyGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [RabbyGuiE2E]::KeyTap($vk)
 }
 
 function KeyExt([byte]$vk) {
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
-  [DottermGuiE2E]::TapVk([uint16]$vk, $true)
+  [RabbyGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [RabbyGuiE2E]::TapVk([uint16]$vk, $true)
   Start-Sleep -Milliseconds 40
 }
 
 function Combo([byte[]]$mods, [byte]$vk) {
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
-  [DottermGuiE2E]::Combo($mods, $vk)
-  [DottermGuiE2E]::KeyUp(0x11)
-  [DottermGuiE2E]::KeyUp(0x10)
-  [DottermGuiE2E]::KeyUp(0x12)
+  [RabbyGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [RabbyGuiE2E]::Combo($mods, $vk)
+  [RabbyGuiE2E]::KeyUp(0x11)
+  [RabbyGuiE2E]::KeyUp(0x10)
+  [RabbyGuiE2E]::KeyUp(0x12)
   Start-Sleep -Milliseconds 40
 }
 
 function Release-Mods {
-  [DottermGuiE2E]::KeyUp(0x11)
-  [DottermGuiE2E]::KeyUp(0x10)
-  [DottermGuiE2E]::KeyUp(0x12)
+  [RabbyGuiE2E]::KeyUp(0x11)
+  [RabbyGuiE2E]::KeyUp(0x10)
+  [RabbyGuiE2E]::KeyUp(0x12)
   Start-Sleep -Milliseconds 30
 }
 
 function Send-Text([string]$text) {
   Ensure-Foreground
   foreach ($ch in $text.ToCharArray()) {
-    [DottermGuiE2E]::UnicodeCharFocused($ch, $script:E2E.Hwnd)
+    [RabbyGuiE2E]::UnicodeCharFocused($ch, $script:E2E.Hwnd)
     Start-Sleep -Milliseconds 20
   }
   Start-Sleep -Milliseconds 80
@@ -914,8 +914,8 @@ function Send-Text([string]$text) {
 
 function Type-Ascii([string]$text) {
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
-  [DottermGuiE2E]::TypeText($text, $script:E2E.Hwnd)
+  [RabbyGuiE2E]::EnsureForegroundFor($script:E2E.Hwnd)
+  [RabbyGuiE2E]::TypeText($text, $script:E2E.Hwnd)
   Start-Sleep -Milliseconds 100
 }
 
@@ -923,33 +923,33 @@ function Click-Rel([int]$x, [int]$y, [int]$button = 0, [switch]$AllowFocusChange
   $e = $script:E2E
   for ($attempt = 1; $attempt -le 4; $attempt++) {
     Ensure-Foreground
-    [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-    [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
+    [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+    [RabbyGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
     Start-Sleep -Milliseconds 160
     # Another window may steal focus or cover the target while the cursor
     # settles; verify both activation and hit-testing right before clicking.
-    if ([DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
+    if ([RabbyGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
       $e.FocusRetries++
       Write-Diag "foreground changed before click at $x,$y (attempt $attempt)"
       continue
     }
-    if (-not [DottermGuiE2E]::PointHitsWindow($e.Hwnd, $e.Left + $x, $e.Top + $y)) {
+    if (-not [RabbyGuiE2E]::PointHitsWindow($e.Hwnd, $e.Left + $x, $e.Top + $y)) {
       $e.FocusRetries++
       Write-Diag "click target $x,$y covered by another window (attempt $attempt); raising ours"
-      [DottermGuiE2E]::RaiseTop($e.Hwnd)
-      [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
+      [RabbyGuiE2E]::RaiseTop($e.Hwnd)
+      [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
       Start-Sleep -Milliseconds 140
       continue
     }
     if ($button -eq 0) {
-      [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0004)
+      [RabbyGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 35; [RabbyGuiE2E]::Mouse(0x0004)
     } else {
-      [DottermGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [DottermGuiE2E]::Mouse(0x0010)
+      [RabbyGuiE2E]::Mouse(0x0008); Start-Sleep -Milliseconds 35; [RabbyGuiE2E]::Mouse(0x0010)
     }
     Start-Sleep -Milliseconds 150
     # Focus may be stolen mid-click (external overlay popping up); the press
     # then never reached the GUI. Retry instead of silently losing the click.
-    if (-not $AllowFocusChange -and [DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
+    if (-not $AllowFocusChange -and [RabbyGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
       $e.FocusRetries++
       Write-Diag "foreground changed during click at $x,$y (attempt $attempt)"
       continue
@@ -962,13 +962,13 @@ function Click-Rel([int]$x, [int]$y, [int]$button = 0, [switch]$AllowFocusChange
 function DoubleClick-Rel([int]$x, [int]$y) {
   $e = $script:E2E
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
+  [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
   Start-Sleep -Milliseconds 80
   for ($i = 0; $i -lt 2; $i++) {
     Ensure-Foreground
-    [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-    [DottermGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 25; [DottermGuiE2E]::Mouse(0x0004)
+    [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+    [RabbyGuiE2E]::Mouse(0x0002); Start-Sleep -Milliseconds 25; [RabbyGuiE2E]::Mouse(0x0004)
     Start-Sleep -Milliseconds 90
   }
   Start-Sleep -Milliseconds 250
@@ -977,22 +977,22 @@ function DoubleClick-Rel([int]$x, [int]$y) {
 function Drag-Rel([int]$x1, [int]$y1, [int]$x2, [int]$y2) {
   $e = $script:E2E
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [DottermGuiE2E]::SetCursorPos($e.Left + $x1, $e.Top + $y1) | Out-Null
+  [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $x1, $e.Top + $y1) | Out-Null
   Start-Sleep -Milliseconds 100
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [DottermGuiE2E]::Mouse(0x0002)
+  [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [RabbyGuiE2E]::Mouse(0x0002)
   Start-Sleep -Milliseconds 80
   $steps = 12
   for ($i = 1; $i -le $steps; $i++) {
     $x = [int]($x1 + ($x2 - $x1) * $i / $steps)
     $y = [int]($y1 + ($y2 - $y1) * $i / $steps)
-    [DottermGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
+    [RabbyGuiE2E]::SetCursorPos($e.Left + $x, $e.Top + $y) | Out-Null
     Start-Sleep -Milliseconds 35
   }
   Start-Sleep -Milliseconds 100
-  [DottermGuiE2E]::Mouse(0x0004)
+  [RabbyGuiE2E]::Mouse(0x0004)
   Start-Sleep -Milliseconds 300
 }
 
@@ -1080,14 +1080,14 @@ function Wheel-ScrollContent {
   param([int]$Notches = 3)
   $e = $script:E2E
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [DottermGuiE2E]::SetCursorPos($e.Left + [int]($e.Width / 2), $e.Top + [int]($e.Height / 2)) | Out-Null
+  [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [RabbyGuiE2E]::SetCursorPos($e.Left + [int]($e.Width / 2), $e.Top + [int]($e.Height / 2)) | Out-Null
   Start-Sleep -Milliseconds 90
   $count = [Math]::Abs($Notches)
   $delta = if ($Notches -gt 0) { -240 } else { 240 }
   $u = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$delta), 0)
   for ($i = 0; $i -lt $count; $i++) {
-    [DottermGuiE2E]::mouse_event(0x0800, 0, 0, $u, [UIntPtr]::Zero)
+    [RabbyGuiE2E]::mouse_event(0x0800, 0, 0, $u, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 70
   }
   Start-Sleep -Milliseconds 160
@@ -1685,7 +1685,7 @@ function Get-UiLayout {
       CardTop = $cardTop
       QuickChipY = $quickChipY
       FirstChip = @{ X = $quickChipX; Y = $quickChipY }
-      SecondChip = @{ X = 12 + 57 + 2 + 40; Y = $quickChipY }
+      SecondChip = @{ X = 12 + 57 + 8 + 40; Y = $quickChipY }
       AddButton = @{ X = $w - 29; Y = $quickChipY }
       Resizer = @{ X = 700; Y = $cardTop + 2 }
       DragTargetY = $h - $statusH - 224

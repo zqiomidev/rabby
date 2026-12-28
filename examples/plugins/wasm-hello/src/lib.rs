@@ -1,7 +1,7 @@
-//! Example Dotterm WASM plugin: `greet` and `echo` actions (docs/10 §6.5).
+//! Example Rabby WASM plugin: `greet` and `echo` actions (docs/10 §6.5).
 //!
 //! No WASI/host imports, no UI contributions. The SDK exports the minimal JSON
-//! ABI (`dotterm_alloc` / `dotterm_dealloc` / `dotterm_invoke`) over linear
+//! ABI (`rabby_alloc` / `rabby_dealloc` / `rabby_invoke`) over linear
 //! memory; Core executes this module inside Wasmtime with fuel, memory and
 //! wall-clock limits.
 
@@ -10,7 +10,7 @@
 extern crate alloc;
 
 use alloc::format;
-use dotterm_wasm_plugin_sdk::{export_dotterm_plugin, ActionRequest, ActionResponse};
+use rabby_wasm_plugin_sdk::{export_rabby_plugin, ActionRequest, ActionResponse};
 use serde_json::json;
 
 fn handle(req: ActionRequest) -> ActionResponse {
@@ -35,4 +35,4 @@ fn handle(req: ActionRequest) -> ActionResponse {
     }
 }
 
-export_dotterm_plugin!(handle);
+export_rabby_plugin!(handle);

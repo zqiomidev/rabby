@@ -1,9 +1,9 @@
 //! Profile file discovery, hot reload, atomic save, content hash and revision.
 //!
 //! Discovery order (docs/04 §3): built-in < user `<data-root>/profiles/`
-//! < project `.dotterm/profiles` < explicit extra directories. Later scopes
+//! < project `.rabby/profiles` < explicit extra directories. Later scopes
 //! override earlier ones on id collision. The data root is resolved by the
-//! shared [`dotterm_paths`] crate (docs/09 §4).
+//! shared [`rabby_paths`] crate (docs/09 §4).
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -19,21 +19,21 @@ use std::{
 };
 
 use notify::{RecursiveMode, Watcher};
-use dotterm_profile::{
+use rabby_profile::{
     format_from_path, validate_value, Diagnostic, Format, InheritError, Profile, ProfileKind,
     ProfileNode, ResolvedProfile, SpanMap,
 };
-use dotterm_protocol::{ProfileDocument, ProfileSummary};
+use rabby_protocol::{ProfileDocument, ProfileSummary};
 use sha2::{Digest, Sha256};
 
 pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
 pub const WATCH_DEBOUNCE_MS: u64 = 200;
-pub const PROJECT_PROFILES_DIR: &str = ".dotterm/profiles";
+pub const PROJECT_PROFILES_DIR: &str = rabby_brand::PROJECT_PROFILES_DIR;
 
-pub use dotterm_profile::{
+pub use rabby_profile::{
     is_safe_svg, is_valid_custom_icon_name, MAX_CUSTOM_ICON_BYTES,
 };
-pub use dotterm_profile_detect::{AutoOrigin, AutoProfile};
+pub use rabby_profile_detect::{AutoOrigin, AutoProfile};
 
 /// Load `<profile_dir>/icons/<name>.svg` for `icon: custom:<name>`.
 ///
@@ -211,10 +211,10 @@ pub enum StoreError {
 }
 
 /// Source of dynamically detected, read-only auto Profiles. Core installs the
-/// real detector (`dotterm_profile_detect::detect_all`); tests inject a fake
+/// real detector (`rabby_profile_detect::detect_all`); tests inject a fake
 /// via [`ProfileStore::with_auto_detector`].
 pub type AutoProfileDetector =
-    Arc<dyn Fn() -> Vec<dotterm_profile_detect::AutoProfile> + Send + Sync>;
+    Arc<dyn Fn() -> Vec<rabby_profile_detect::AutoProfile> + Send + Sync>;
 
 /// How long auto-detection results are cached before re-running detectors.
 /// Keeps `profile.list`/`profile.read` cheap and bounds blocking from slow WSL
@@ -269,7 +269,7 @@ impl AutoCache {
 /// Parse and validate detected Profiles into read-only entries. Invalid or
 /// duplicate ids are skipped (counts only are logged).
 fn build_auto_entries(
-    profiles: Vec<dotterm_profile_detect::AutoProfile>,
+    profiles: Vec<rabby_profile_detect::AutoProfile>,
 ) -> BTreeMap<String, ProfileEntry> {
     let mut out = BTreeMap::new();
     let mut skipped = 0usize;
@@ -281,7 +281,7 @@ fn build_auto_entries(
         }
         let file = format!("auto://{id}");
         let format = Format::Yaml;
-        let Ok(parsed) = dotterm_profile::parse::parse(&profile.content, format, &file) else {
+        let Ok(parsed) = rabby_profile::parse::parse(&profile.content, format, &file) else {
             skipped += 1;
             continue;
         };
@@ -289,7 +289,7 @@ fn build_auto_entries(
             &parsed.value,
             &parsed.spans,
             &file,
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         if diagnostics.iter().any(|d| d.severity == "error") {
             skipped += 1;
@@ -321,7 +321,7 @@ fn summary_of(e: &ProfileEntry, auto: bool) -> ProfileSummary {
     let (kind, favorite) = e
         .value
         .as_ref()
-        .and_then(|v| dotterm_profile::kind_of(v))
+        .and_then(|v| rabby_profile::kind_of(v))
         .map(|k| (format!("{k:?}").to_lowercase(), v_bool(e.value.as_ref(), "favorite")))
         .unwrap_or_else(|| ("unknown".into(), false));
     ProfileSummary {
@@ -353,7 +353,7 @@ impl ProfileStore {
     /// Create a store with built-in, user, project and optional extra directories.
     pub fn new(extra_dirs: Vec<PathBuf>) -> Self {
         let mut dirs = Vec::new();
-        dirs.push((dotterm_paths::profiles_dir(), ProfileScope::User));
+        dirs.push((rabby_paths::profiles_dir(), ProfileScope::User));
         dirs.push((PathBuf::from(PROJECT_PROFILES_DIR), ProfileScope::Project));
         for dir in extra_dirs {
             dirs.push((dir, ProfileScope::Extra));
@@ -362,7 +362,7 @@ impl ProfileStore {
             dirs,
             entries: RwLock::new(BTreeMap::new()),
             reported_oversized: Mutex::new(Vec::new()),
-            auto: Some(AutoCache::new(Arc::new(dotterm_profile_detect::detect_all))),
+            auto: Some(AutoCache::new(Arc::new(rabby_profile_detect::detect_all))),
         };
         store.reload().expect("initial profile discovery must not fail");
         store
@@ -487,7 +487,7 @@ impl ProfileStore {
         let mut parsed_files: Vec<ParsedFile> = Vec::new();
         for raw in raw_files {
             let file = raw.display_path.to_string_lossy().into_owned();
-            if let Ok(parsed) = dotterm_profile::parse::parse(&raw.content, raw.format, &file) {
+            if let Ok(parsed) = rabby_profile::parse::parse(&raw.content, raw.format, &file) {
                 let id = parsed
                     .value
                     .get("id")
@@ -524,7 +524,7 @@ impl ProfileStore {
         let known_ids: HashSet<String> = winners.keys().cloned().collect();
         let known_themes: HashSet<String> = winners
             .iter()
-            .filter(|(_, p)| dotterm_profile::kind_of(&p.value) == Some(ProfileKind::Theme))
+            .filter(|(_, p)| rabby_profile::kind_of(&p.value) == Some(ProfileKind::Theme))
             .map(|(id, _)| id.clone())
             .collect();
         let id_owner: BTreeMap<String, String> = winners
@@ -548,7 +548,7 @@ impl ProfileStore {
                 )
             })
             .collect();
-        let ctx = dotterm_profile::SemanticContext {
+        let ctx = rabby_profile::SemanticContext {
             known_ids: Some(&known_ids),
             known_themes: Some(&known_themes),
             id_owner: Some(&id_owner),
@@ -560,7 +560,7 @@ impl ProfileStore {
             let (_, mut diagnostics) = validate_value(&parsed.value, &parsed.spans, &file, &ctx);
             if let Some(owner) = same_scope_duplicate.get(&id) {
                 if owner != &file {
-                    diagnostics.push(dotterm_profile::diagnostic(
+                    diagnostics.push(rabby_profile::diagnostic(
                         "error",
                         "profile.semantic.duplicate_id",
                         format!("duplicate Profile id '{id}' (already defined in {owner})"),
@@ -578,9 +578,9 @@ impl ProfileStore {
                 .map(|a| !a.is_empty())
                 .unwrap_or(false);
             if has_extends {
-                match dotterm_profile::resolve(&id, &nodes) {
+                match rabby_profile::resolve(&id, &nodes) {
                     Ok(resolved) => {
-                        for diag in dotterm_profile::validate_resolved(&resolved, &spans_by_file, &ctx) {
+                        for diag in rabby_profile::validate_resolved(&resolved, &spans_by_file, &ctx) {
                             let duplicate = diagnostics.iter().any(|existing| {
                                 existing.code == diag.code
                                     && existing.file == diag.file
@@ -616,7 +616,7 @@ impl ProfileStore {
                         // Per-file L3 may already report missing targets; keep
                         // one diagnostic per code for the same document.
                         if !diagnostics.iter().any(|d| d.code == code) {
-                            diagnostics.push(dotterm_profile::diagnostic(
+                            diagnostics.push(rabby_profile::diagnostic(
                                 "error",
                                 code,
                                 message,
@@ -872,7 +872,7 @@ impl ProfileStore {
                 }
             }
         }
-        let mut resolved = dotterm_profile::resolve(id, &nodes)?;
+        let mut resolved = rabby_profile::resolve(id, &nodes)?;
         // Apply global / group default settings from the global Profile for
         // terminal Profiles (concrete Profile fields always win).
         if id != "global" {
@@ -885,13 +885,13 @@ impl ProfileStore {
                 .unwrap_or("")
                 .to_string();
             if !conn_kind.is_empty()
-                && dotterm_profile::apply_profile_defaults(&mut resolved.value, &global_cfg, &conn_kind)
+                && rabby_profile::apply_profile_defaults(&mut resolved.value, &global_cfg, &conn_kind)
             {
-                resolved.profile = dotterm_profile::from_value(resolved.value.clone())
+                resolved.profile = rabby_profile::from_value(resolved.value.clone())
                     .map_err(|e| StoreError::Invalid(format!("invalid defaults for '{id}': {e}")))?;
             }
         }
-        dotterm_profile::expand_profile(&mut resolved.profile, &dotterm_profile::std_env).map_err(|e| {
+        rabby_profile::expand_profile(&mut resolved.profile, &rabby_profile::std_env).map_err(|e| {
             StoreError::Invalid(format!("variable expansion failed for '{id}': {e}"))
         })?;
         Ok(resolved)
@@ -900,7 +900,7 @@ impl ProfileStore {
     /// Parse `profiles` settings from the raw `global` Profile (defaults,
     /// groups, blacklist, selector preferences). Missing/invalid section
     /// yields defaults.
-    pub fn global_profiles_config(&self) -> dotterm_profile::GlobalProfilesConfig {
+    pub fn global_profiles_config(&self) -> rabby_profile::GlobalProfilesConfig {
         let value = self
             .entries
             .read()
@@ -911,7 +911,7 @@ impl ProfileStore {
             .as_ref()
             .and_then(|v| v.get("profiles"))
             .and_then(|s| {
-                serde_json::from_value::<dotterm_profile::GlobalProfilesConfig>(s.clone()).ok()
+                serde_json::from_value::<rabby_profile::GlobalProfilesConfig>(s.clone()).ok()
             })
             .unwrap_or_default()
     }
@@ -925,8 +925,8 @@ impl ProfileStore {
                 let themes = entries
                     .values()
                     .filter(|x| {
-                        x.value.as_ref().and_then(|v| dotterm_profile::kind_of(v))
-                            == Some(dotterm_profile::ProfileKind::Theme)
+                        x.value.as_ref().and_then(|v| rabby_profile::kind_of(v))
+                            == Some(rabby_profile::ProfileKind::Theme)
                     })
                     .map(|x| x.id.clone())
                     .collect::<std::collections::HashSet<_>>();
@@ -958,11 +958,11 @@ impl ProfileStore {
         atomic_write(&path, content)?;
         let meta = fs::metadata(&path)?;
         let format = format_from_path(&path);
-        let new_ctx = dotterm_profile::SemanticContext {
+        let new_ctx = rabby_profile::SemanticContext {
             known_themes: Some(&known_themes),
             ..Default::default()
         };
-        let (value, diagnostics) = match dotterm_profile::parse::parse(content, format, &path.to_string_lossy()) {
+        let (value, diagnostics) = match rabby_profile::parse::parse(content, format, &path.to_string_lossy()) {
             Ok(parsed) => {
                 let (_, diags) = validate_value(&parsed.value, &parsed.spans, &path.to_string_lossy(), &new_ctx);
                 (Some(parsed.value), diags)
@@ -1028,16 +1028,16 @@ impl ProfileStore {
             .unwrap()
             .values()
             .filter(|e| {
-                e.value.as_ref().and_then(|v| dotterm_profile::kind_of(v))
-                    == Some(dotterm_profile::ProfileKind::Theme)
+                e.value.as_ref().and_then(|v| rabby_profile::kind_of(v))
+                    == Some(rabby_profile::ProfileKind::Theme)
             })
             .map(|e| e.id.clone())
             .collect::<std::collections::HashSet<_>>();
-        let new_ctx = dotterm_profile::SemanticContext {
+        let new_ctx = rabby_profile::SemanticContext {
             known_themes: Some(&themes),
             ..Default::default()
         };
-        let (value, diagnostics) = match dotterm_profile::parse::parse(content, format, &path.to_string_lossy()) {
+        let (value, diagnostics) = match rabby_profile::parse::parse(content, format, &path.to_string_lossy()) {
             Ok(parsed) => {
                 let (_, diags) = validate_value(
                     &parsed.value,
@@ -1146,7 +1146,7 @@ impl Drop for WatcherHandle {
 /// User Profile directory (`<data-root>/profiles`), used by imports and the
 /// GUI "open profiles folder" action (docs/09 §4).
 pub fn user_profiles_dir() -> Option<PathBuf> {
-    Some(dotterm_paths::profiles_dir())
+    Some(rabby_paths::profiles_dir())
 }
 
 /// Ids of built-in Profiles (imported user Profiles must not shadow them).
@@ -1155,7 +1155,7 @@ pub fn builtin_profile_ids() -> Vec<String> {
         .iter()
         .filter_map(|(filename, content)| {
             let format = format_from_path(Path::new(filename));
-            dotterm_profile::parse::parse(content, format, filename).ok().and_then(|parsed| {
+            rabby_profile::parse::parse(content, format, filename).ok().and_then(|parsed| {
                 parsed
                     .value
                     .get("id")
@@ -1213,7 +1213,7 @@ fn v_bool(value: Option<&serde_json::Value>, key: &str) -> bool {
 
 /// Convenience helper: parse a `Profile` typed model from an entry's value.
 pub fn entry_profile(entry: &ProfileEntry) -> Option<Profile> {
-    entry.value.as_ref().and_then(|v| dotterm_profile::from_value(v.clone()).ok())
+    entry.value.as_ref().and_then(|v| rabby_profile::from_value(v.clone()).ok())
 }
 
 #[cfg(test)]
@@ -1327,7 +1327,7 @@ mod tests {
         assert_eq!(resolved.profile.display_name(), "Custom Local");
         assert!(matches!(
             resolved.profile.connection,
-            Some(dotterm_profile::ConnectionConfig::Local { .. })
+            Some(rabby_profile::ConnectionConfig::Local { .. })
         ));
         let _ = fs::remove_dir_all(dir);
     }
@@ -1406,9 +1406,9 @@ quick_commands:
         // Resolved typed model keeps YAML values.
         let resolved = store.resolve("base-yaml").unwrap();
         match resolved.profile.connection.unwrap() {
-            dotterm_profile::ConnectionConfig::Ssh { host, auth, .. } => {
+            rabby_profile::ConnectionConfig::Ssh { host, auth, .. } => {
                 assert_eq!(host, "example.com");
-                assert_eq!(auth.unwrap().method, dotterm_profile::AuthMethod::PrivateKey);
+                assert_eq!(auth.unwrap().method, rabby_profile::AuthMethod::PrivateKey);
             }
             other => panic!("unexpected connection: {other:?}"),
         }
@@ -1484,7 +1484,7 @@ quick_commands:
         assert_eq!(term.cwd.as_deref(), Some("~/projects/base"));
         assert_eq!(term.scrollback_lines, Some(500));
         assert_eq!(p.quick_commands.len(), 1);
-        assert!(matches!(p.connection, Some(dotterm_profile::ConnectionConfig::Ssh { .. })));
+        assert!(matches!(p.connection, Some(rabby_profile::ConnectionConfig::Ssh { .. })));
         // Field origins point back to the file that defined them.
         assert!(resolved.sources.get("/connection/host").unwrap().ends_with("base.yaml"));
         assert!(resolved
@@ -1808,13 +1808,13 @@ quick_commands:
                 !content.lines().any(|line| line.trim_start().starts_with('#')),
                 "builtin {filename} must not contain YAML comment lines"
             );
-            let parsed = dotterm_profile::parse::parse(content, Format::Yaml, filename)
+            let parsed = rabby_profile::parse::parse(content, Format::Yaml, filename)
                 .unwrap_or_else(|e| panic!("builtin {filename} failed to parse: {e:?}"));
             let (_, diagnostics) = validate_value(
                 &parsed.value,
                 &parsed.spans,
                 filename,
-                &dotterm_profile::SemanticContext::default(),
+                &rabby_profile::SemanticContext::default(),
             );
             let errors: Vec<_> = diagnostics
                 .iter()
@@ -1854,21 +1854,21 @@ quick_commands:
         let _ = fs::remove_dir_all(dir);
     }
 
-    fn fake_auto_ssh(id: &str, name: &str) -> dotterm_profile_detect::AutoProfile {
+    fn fake_auto_ssh(id: &str, name: &str) -> rabby_profile_detect::AutoProfile {
         let content = format!(
             "schema_version: 1\nid: {id}\nkind: terminal\nname: \"{name}\"\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n  auth:\n    method: agent\n  known_hosts:\n    policy: accept-new\n"
         );
-        dotterm_profile_detect::AutoProfile {
+        rabby_profile_detect::AutoProfile {
             id: id.to_string(),
             name: name.to_string(),
-            origin: dotterm_profile_detect::AutoOrigin::SshConfig,
+            origin: rabby_profile_detect::AutoOrigin::SshConfig,
             content,
         }
     }
 
     fn store_with_auto(
         dir: &Path,
-        profiles: Vec<dotterm_profile_detect::AutoProfile>,
+        profiles: Vec<rabby_profile_detect::AutoProfile>,
     ) -> ProfileStore {
         ProfileStore::with_dirs(vec![(dir.to_path_buf(), ProfileScope::User)]).with_auto_detector(
             Arc::new(move || profiles.clone()),
@@ -1903,7 +1903,7 @@ quick_commands:
         let resolved = store.resolve("auto-ssh-dev").unwrap();
         assert_eq!(resolved.profile.id, "auto-ssh-dev");
         match resolved.profile.connection {
-            Some(dotterm_profile::ConnectionConfig::Ssh { host, username, .. }) => {
+            Some(rabby_profile::ConnectionConfig::Ssh { host, username, .. }) => {
                 assert_eq!(host, "example.com");
                 assert_eq!(username.as_deref(), Some("dev"));
             }
@@ -1965,16 +1965,16 @@ quick_commands:
     fn invalid_or_duplicate_auto_profiles_are_skipped_silently() {
         let dir = temp_dir();
         fs::create_dir_all(&dir).unwrap();
-        let bad = dotterm_profile_detect::AutoProfile {
+        let bad = rabby_profile_detect::AutoProfile {
             id: "auto-bad".into(),
             name: "Bad".into(),
-            origin: dotterm_profile_detect::AutoOrigin::Shell,
+            origin: rabby_profile_detect::AutoOrigin::Shell,
             content: "not: [valid yaml".into(),
         };
-        let invalid_schema = dotterm_profile_detect::AutoProfile {
+        let invalid_schema = rabby_profile_detect::AutoProfile {
             id: "auto-invalid-schema".into(),
             name: "Invalid".into(),
-            origin: dotterm_profile_detect::AutoOrigin::Shell,
+            origin: rabby_profile_detect::AutoOrigin::Shell,
             content: "schema_version: 1\nid: auto-invalid-schema\nkind: terminal\nconnection:\n  type: ssh\n".into(),
         };
         let store = store_with_auto(
@@ -2007,7 +2007,7 @@ quick_commands:
         assert_eq!(resolved.chain, vec!["auto-ssh-base"]);
         assert_eq!(resolved.profile.display_name(), "Base");
         match resolved.profile.connection {
-            Some(dotterm_profile::ConnectionConfig::Ssh { host, .. }) => assert_eq!(host, "example.com"),
+            Some(rabby_profile::ConnectionConfig::Ssh { host, .. }) => assert_eq!(host, "example.com"),
             other => panic!("unexpected connection: {other:?}"),
         }
         assert!(matches!(store.save("no-such-id", 0, "x"), Err(StoreError::NotFound { .. })));

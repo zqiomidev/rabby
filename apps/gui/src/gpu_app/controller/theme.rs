@@ -35,7 +35,7 @@ impl GuiApp {
 
     /// Scaled top bar height (used for layout math and overlay anchoring).
     pub(crate) fn top_bar_height(&self) -> f32 {
-        self.palette().metric(dotterm_theme::MetricsKey::TopBarHeight) * self.ui_scale_factor()
+        self.palette().metric(rabby_theme::MetricsKey::TopBarHeight) * self.ui_scale_factor()
     }
 
     /// tmux-style session status bar below the dock (main column bottom). Stays
@@ -46,7 +46,7 @@ impl GuiApp {
 
     pub(crate) fn status_bar_height(&self) -> f32 {
         if self.status_bar_visible() {
-            self.palette().metric(dotterm_theme::MetricsKey::StatusBarHeight)
+            self.palette().metric(rabby_theme::MetricsKey::StatusBarHeight)
                 * self.ui_scale_factor()
         } else {
             0.0
@@ -64,12 +64,12 @@ impl GuiApp {
             .settings
             .theme
             .clone()
-            .filter(|id| theme_exists(id) && theme_mode(id) == Some(dotterm_theme::ThemeMode::Dark))
+            .filter(|id| theme_exists(id) && theme_mode(id) == Some(rabby_theme::ThemeMode::Dark))
             .unwrap_or_else(|| "graphite-dark".to_string());
         let light_theme = self
             .theme_light
             .clone()
-            .filter(|id| theme_exists(id) && theme_mode(id) == Some(dotterm_theme::ThemeMode::Light))
+            .filter(|id| theme_exists(id) && theme_mode(id) == Some(rabby_theme::ThemeMode::Light))
             .unwrap_or_else(|| "paper-light".to_string());
         match self.theme_mode {
             ThemeModePref::Dark => dark_theme,

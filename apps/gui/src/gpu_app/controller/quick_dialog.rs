@@ -101,7 +101,7 @@ impl GuiApp {
         cx.notify();
     }
 
-    pub(crate) fn display_quick_chips(&self) -> Vec<dotterm_ui_kit::QuickChip> {
+    pub(crate) fn display_quick_chips(&self) -> Vec<rabby_ui_kit::QuickChip> {
         let profile_id = self
             .active_profile_id()
             .or_else(|| self.profiles.selected.clone())
@@ -118,7 +118,7 @@ impl GuiApp {
             .map(|item| {
                 let label = item.name.clone().unwrap_or_else(|| item.id.clone());
                 let needs_args = item.command.contains("${");
-                dotterm_ui_kit::QuickChip {
+                rabby_ui_kit::QuickChip {
                     id: item.id,
                     label,
                     template: item.command,
@@ -355,7 +355,7 @@ impl GuiApp {
                 let id = unique_id_from_name(&name, "cmd", |candidate| {
                     existing_ids.iter().any(|existing| existing == candidate)
                 });
-                group.commands.push(dotterm_protocol::PluginQuickCommandItem {
+                group.commands.push(rabby_protocol::PluginQuickCommandItem {
                     id: id.clone(),
                     name: Some(name),
                     command,

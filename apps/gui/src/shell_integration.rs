@@ -1,4 +1,4 @@
-//! Shell integration: Explorer "Open Dotterm here" context menu + folder launch
+//! Shell integration: Explorer "Open Rabby here" context menu + folder launch
 //! handoff to an existing GUI window.
 //!
 //! Windows only for the registry part; the CLI argument parser and GUI handoff
@@ -9,15 +9,15 @@ use std::thread;
 use std::time::Duration;
 
 /// Default registry label shown in Explorer's classic context menu.
-pub const MENU_LABEL: &str = "Open Dotterm here";
+pub const MENU_LABEL: &str = "Open Rabby here";
 
 /// Value name under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-pub const AUTOSTART_VALUE_NAME: &str = "Dotterm";
+pub const AUTOSTART_VALUE_NAME: &str = rabby_brand::DISPLAY_NAME;
 
 #[cfg(windows)]
 const MENU_KEYS: &[&str] = &[
-    r"Software\Classes\Directory\Background\shell\Dotterm",
-    r"Software\Classes\Directory\shell\Dotterm",
+    r"Software\Classes\Directory\Background\shell\Rabby",
+    r"Software\Classes\Directory\shell\Rabby",
 ];
 
 #[cfg(windows)]
@@ -70,7 +70,7 @@ pub fn parse_open_directory<I: IntoIterator<Item = String>>(args: I) -> Option<S
 /// Deterministic local socket name used for GUI-to-GUI folder handoffs. Keyed
 /// off the same socket name as Core's IPC so isolated data roots stay isolated.
 pub fn gui_socket_name() -> String {
-    format!("{}-gui", dotterm_ipc::resolve_socket_name(None))
+    format!("{}-gui", rabby_ipc::resolve_socket_name(None))
 }
 
 fn sanitize_dir(dir: &str) -> String {
@@ -86,7 +86,7 @@ pub fn forward_open_directory(directory: &str) -> bool {
     if directory.is_empty() {
         return false;
     }
-    let Ok(name) = dotterm_ipc::to_socket_name(&gui_socket_name()) else {
+    let Ok(name) = rabby_ipc::to_socket_name(&gui_socket_name()) else {
         return false;
     };
     let Ok(mut stream) = ConnectOptions::new().name(name).connect_sync() else {
@@ -106,14 +106,14 @@ pub fn forward_open_directory(directory: &str) -> bool {
 pub fn start_gui_listener(tx: tokio::sync::mpsc::UnboundedSender<String>) -> bool {
     use interprocess::local_socket::traits::ListenerExt as _;
     use interprocess::local_socket::ListenerOptions;
-    let Ok(name) = dotterm_ipc::to_socket_name(&gui_socket_name()) else {
+    let Ok(name) = rabby_ipc::to_socket_name(&gui_socket_name()) else {
         return false;
     };
     let Ok(listener) = ListenerOptions::new().name(name).create_sync() else {
         return false;
     };
     thread::Builder::new()
-        .name("dotterm-gui-handoff".into())
+        .name("rabby-gui-handoff".into())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else {
@@ -333,7 +333,7 @@ mod win {
 
     pub fn autostart_enable() -> Result<(), String> {
         let exe = std::env::current_exe()
-            .map_err(|e| format!("cannot locate the Dotterm GUI executable: {e}"))?;
+            .map_err(|e| format!("cannot locate the Rabby GUI executable: {e}"))?;
         let exe = exe.to_string_lossy().to_string();
         set_string(
             super::AUTOSTART_SUBKEY,
@@ -353,7 +353,7 @@ mod win {
         #[test]
         fn registry_string_values_roundtrip_in_temp_key() {
             let base = format!(
-                r"Software\DottermShellIntegrationTest\{}-{}",
+                r"Software\RabbyShellIntegrationTest\{}-{}",
                 std::process::id(),
                 line!()
             );
@@ -362,7 +362,7 @@ mod win {
             set_string(
                 &format!(r"{base}\command"),
                 None,
-                r#""C:\Dotterm\dotterm-gui.exe" --open-dir "%V""#,
+                r#""C:\Rabby\rabby-gui.exe" --open-dir "%V""#,
             )
             .unwrap();
             assert!(key_exists(&base));
@@ -374,15 +374,15 @@ mod win {
         #[test]
         fn autostart_registry_value_roundtrip_in_temp_key() {
             let base = format!(
-                r"Software\DottermAutostartTest\{}-{}",
+                r"Software\RabbyAutostartTest\{}-{}",
                 std::process::id(),
                 line!()
             );
             let _ = delete_tree(&base);
-            let name = "DottermTest";
-            let exe = r"C:\Program Files\Dotterm\dotterm-gui.exe";
+            let name = "RabbyTest";
+            let exe = r"C:\Program Files\Rabby\rabby-gui.exe";
             let command = super::super::autostart_command(exe);
-            assert_eq!(command, r#""C:\Program Files\Dotterm\dotterm-gui.exe""#);
+            assert_eq!(command, r#""C:\Program Files\Rabby\rabby-gui.exe""#);
             assert!(super::super::autostart_value_matches(&command, exe));
             set_string(&base, Some(name), &command).unwrap();
             let read = query_string(&base, name).expect("value readable");
@@ -416,7 +416,7 @@ pub fn install() -> Result<(), String> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe()
-            .map_err(|e| format!("cannot locate the Dotterm GUI executable: {e}"))?;
+            .map_err(|e| format!("cannot locate the Rabby GUI executable: {e}"))?;
         let exe = exe.to_string_lossy().to_string();
         win::install(&exe)
     }
@@ -529,15 +529,15 @@ mod tests {
     #[test]
     fn autostart_command_quotes_paths_and_matches_case_insensitively_on_windows() {
         assert_eq!(
-            autostart_command(r"C:\Program Files\Dotterm\dotterm-gui.exe"),
-            r#""C:\Program Files\Dotterm\dotterm-gui.exe""#
+            autostart_command(r"C:\Program Files\Rabby\rabby-gui.exe"),
+            r#""C:\Program Files\Rabby\rabby-gui.exe""#
         );
-        assert_eq!(autostart_command("  \"D:/apps/dotterm-gui.exe\"  "), r#""D:/apps/dotterm-gui.exe""#);
-        let exe = r"C:\Program Files\Dotterm\dotterm-gui.exe";
-        assert!(autostart_value_matches(r#""C:\Program Files\Dotterm\dotterm-gui.exe""#, exe));
-        assert!(autostart_value_matches(r#""c:\program files\dotterm\dotterm-gui.exe""#, exe));
-        assert!(!autostart_value_matches(r#""C:\Other\dotterm-gui.exe""#, exe));
-        assert!(!autostart_value_matches(r#""C:\Program Files\Dotterm\dotterm-gui.exe" --open-dir"%V""#, exe));
+        assert_eq!(autostart_command("  \"D:/apps/rabby-gui.exe\"  "), r#""D:/apps/rabby-gui.exe""#);
+        let exe = r"C:\Program Files\Rabby\rabby-gui.exe";
+        assert!(autostart_value_matches(r#""C:\Program Files\Rabby\rabby-gui.exe""#, exe));
+        assert!(autostart_value_matches(r#""c:\program files\rabby\rabby-gui.exe""#, exe));
+        assert!(!autostart_value_matches(r#""C:\Other\rabby-gui.exe""#, exe));
+        assert!(!autostart_value_matches(r#""C:\Program Files\Rabby\rabby-gui.exe" --open-dir"%V""#, exe));
         assert_eq!(autostart_is_supported(), cfg!(windows));
     }
 }

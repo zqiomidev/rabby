@@ -5,7 +5,7 @@
 //! `session.list`, `session.read`, `hooks.subscribe` in `global.yaml`):
 //!
 //! ```bash
-//! cargo run -p dotterm-sdk --example plugin_hooks -- \
+//! cargo run -p rabby-sdk --example plugin_hooks -- \
 //!   <plugin-id> <manifest-sha256> <profile-id>
 //! ```
 //!
@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use dotterm_sdk::{
+use rabby_sdk::{
     Client, ClientOptions, ErrorCode, HookFilter, PluginActionOptions, PluginClient, PluginIdentity,
     SdkError, SessionCloseOptions, SessionOpenOptions, SessionReadOptions,
 };
@@ -35,7 +35,7 @@ fn hook_timeout() -> SdkError {
     )
 }
 
-async fn next_hook(plugin: &mut PluginClient) -> Result<dotterm_sdk::HookEvent, SdkError> {
+async fn next_hook(plugin: &mut PluginClient) -> Result<rabby_sdk::HookEvent, SdkError> {
     tokio::time::timeout(Duration::from_secs(15), plugin.next_hook_event())
         .await
         .map_err(|_| hook_timeout())?

@@ -19,8 +19,8 @@ use axum::{
     response::Response,
     Router,
 };
-use dotterm_core_client::ClientError;
-use dotterm_profile::{
+use rabby_core_client::ClientError;
+use rabby_profile::{
     normalize_mcp_origin, parse_mcp_bind_addr, parse_mcp_host_pattern, IpCidr, McpHostPattern,
     McpServerSettings, DEFAULT_MCP_HTTP_BIND, MAX_MCP_HTTP_MAX_BODY_BYTES,
     MAX_MCP_HTTP_MAX_CONCURRENT_REQUESTS, MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE,
@@ -115,7 +115,7 @@ impl AccessPolicy {
 }
 
 pub fn default_loopback_rules() -> Vec<IpCidr> {
-    dotterm_profile::DEFAULT_MCP_HTTP_ALLOW
+    rabby_profile::DEFAULT_MCP_HTTP_ALLOW
         .iter()
         .filter_map(|raw| IpCidr::parse(raw).ok())
         .collect()
@@ -142,11 +142,11 @@ impl HttpRuntimeConfig {
             .expect("default MCP HTTP bind is a valid SocketAddr");
         Self {
             addr,
-            max_body_bytes: dotterm_profile::DEFAULT_MCP_HTTP_MAX_BODY_BYTES as usize,
-            max_concurrent_requests: dotterm_profile::DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS
+            max_body_bytes: rabby_profile::DEFAULT_MCP_HTTP_MAX_BODY_BYTES as usize,
+            max_concurrent_requests: rabby_profile::DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS
                 as usize,
             request_timeout: Duration::from_millis(
-                dotterm_profile::DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS,
+                rabby_profile::DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS,
             ),
             rate_limit_per_minute: 0,
             access: AccessPolicy::loopback_only(addr),
@@ -179,7 +179,7 @@ pub fn resolve_runtime_config(
             "Streamable HTTP requires global.mcp_server.http.auth.token_secret (secret://... or a generated base64 token); refusing to start without bearer authentication",
         )
     })?;
-    if !dotterm_profile::is_valid_mcp_token(token_ref) {
+    if !rabby_profile::is_valid_mcp_token(token_ref) {
         return Err(ClientError::new(
             "mcp_http_token_required",
             "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference or a generated high-entropy base64 token",
@@ -517,7 +517,7 @@ pub async fn serve_http(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::{McpHttpAccessConfig, McpHttpConfig, McpHttpLimitsConfig, McpTransport};
+    use rabby_profile::{McpHttpAccessConfig, McpHttpConfig, McpHttpLimitsConfig, McpTransport};
 
     fn settings_with_http(http: McpHttpConfig) -> McpServerSettings {
         McpServerSettings {
@@ -532,7 +532,7 @@ mod tests {
     fn base_http() -> McpHttpConfig {
         McpHttpConfig {
             bind: Some("127.0.0.1:8787".into()),
-            auth: Some(dotterm_profile::McpHttpAuthConfig {
+            auth: Some(rabby_profile::McpHttpAuthConfig {
                 token_secret: Some("secret://mcp/test/token".into()),
             }),
             ..Default::default()
@@ -618,7 +618,7 @@ mod tests {
         assert_eq!(cfg.addr, "127.0.0.1:8787".parse().unwrap());
         assert_eq!(
             cfg.max_body_bytes,
-            dotterm_profile::DEFAULT_MCP_HTTP_MAX_BODY_BYTES as usize
+            rabby_profile::DEFAULT_MCP_HTTP_MAX_BODY_BYTES as usize
         );
         assert_eq!(cfg.max_concurrent_requests, 32);
         assert_eq!(cfg.request_timeout, Duration::from_millis(120_000));
@@ -647,7 +647,7 @@ mod tests {
         );
         let mut s = settings_with_http(base_http());
         s.http.as_mut().unwrap().auth =
-            Some(dotterm_profile::McpHttpAuthConfig { token_secret: Some("plain".into()) });
+            Some(rabby_profile::McpHttpAuthConfig { token_secret: Some("plain".into()) });
         assert_eq!(
             resolve_runtime_config(&s, None).unwrap_err().code,
             "mcp_http_token_required"

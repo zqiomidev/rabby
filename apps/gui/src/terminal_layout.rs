@@ -1,7 +1,7 @@
 //! Pure terminal geometry helpers: cell rounding for high-DPI, grid sizing
 //! and mouse-to-cell mapping. Shared by the GPUI `TerminalElement` and tests.
 
-use dotterm_terminal_render::CellPos;
+use rabby_terminal_render::CellPos;
 
 use crate::settings_config::CursorShapePref;
 

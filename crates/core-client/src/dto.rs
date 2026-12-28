@@ -1,6 +1,6 @@
 //! Result DTOs shared by CLI and MCP Server adapters.
 
-use dotterm_protocol::{
+use rabby_protocol::{
     ConnectionType, Diagnostic, ProfileDocument, ProfileSummary, SessionInfo, SessionState,
 };
 use serde::{Deserialize, Serialize};
@@ -93,7 +93,7 @@ pub struct SessionListResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStatsResult {
     pub session_id: String,
-    pub stats: dotterm_protocol::SessionStats,
+    pub stats: rabby_protocol::SessionStats,
 }
 
 /// `plugin.hello` result (plugin identity binding + effective grants).
@@ -180,18 +180,18 @@ pub struct CommandRunResult {
 /// `plugin.list` result (docs/10 §6.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginListResult {
-    pub plugins: Vec<dotterm_protocol::PluginStatus>,
+    pub plugins: Vec<rabby_protocol::PluginStatus>,
 }
 
-/// Stable wire name for a [`dotterm_protocol::ClientSource`]
+/// Stable wire name for a [`rabby_protocol::ClientSource`]
 /// (`gui`/`cli`/`mcp`/`sdk`/`plugin`).
-pub fn source_name(source: dotterm_protocol::ClientSource) -> &'static str {
+pub fn source_name(source: rabby_protocol::ClientSource) -> &'static str {
     match source {
-        dotterm_protocol::ClientSource::Gui => "gui",
-        dotterm_protocol::ClientSource::Cli => "cli",
-        dotterm_protocol::ClientSource::Mcp => "mcp",
-        dotterm_protocol::ClientSource::Sdk => "sdk",
-        dotterm_protocol::ClientSource::Plugin => "plugin",
+        rabby_protocol::ClientSource::Gui => "gui",
+        rabby_protocol::ClientSource::Cli => "cli",
+        rabby_protocol::ClientSource::Mcp => "mcp",
+        rabby_protocol::ClientSource::Sdk => "sdk",
+        rabby_protocol::ClientSource::Plugin => "plugin",
     }
 }
 
@@ -201,11 +201,11 @@ mod tests {
 
     #[test]
     fn source_names_are_lowercase() {
-        assert_eq!(source_name(dotterm_protocol::ClientSource::Gui), "gui");
-        assert_eq!(source_name(dotterm_protocol::ClientSource::Cli), "cli");
-        assert_eq!(source_name(dotterm_protocol::ClientSource::Mcp), "mcp");
-        assert_eq!(source_name(dotterm_protocol::ClientSource::Sdk), "sdk");
-        assert_eq!(source_name(dotterm_protocol::ClientSource::Plugin), "plugin");
+        assert_eq!(source_name(rabby_protocol::ClientSource::Gui), "gui");
+        assert_eq!(source_name(rabby_protocol::ClientSource::Cli), "cli");
+        assert_eq!(source_name(rabby_protocol::ClientSource::Mcp), "mcp");
+        assert_eq!(source_name(rabby_protocol::ClientSource::Sdk), "sdk");
+        assert_eq!(source_name(rabby_protocol::ClientSource::Plugin), "plugin");
     }
 
     #[test]

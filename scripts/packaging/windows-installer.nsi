@@ -1,17 +1,17 @@
-; Dotterm per-user Windows installer (NSIS 3, Modern UI 2).
+; Rabby per-user Windows installer (NSIS 3, Modern UI 2).
 ;
 ; Layout matches docs/09-naming-and-packaging.md:
 ;   <install-root>/
-;     dotterm-gui.exe      (desktop + Start Menu shortcuts target this)
-;     dotterm-core.exe
-;     bin/dotterm.exe      (only binary added to the user PATH)
+;     rabby-gui.exe      (desktop + Start Menu shortcuts target this)
+;     rabby-daemon.exe
+;     bin/rabby.exe      (only binary added to the user PATH)
 ;     LICENSE, README.md   (when present in staging)
 ;     uninstall.exe
 ;
 ; Per-user install (RequestExecutionLevel user, default dir
-; %LOCALAPPDATA%\Programs\Dotterm) so no UAC is required and the PATH entry
-; goes into the same scope: HKCU\Environment\Path via dotterm-path-env.ps1.
-; No `.portable` marker is installed; installed builds use %APPDATA%\dotterm.
+; %LOCALAPPDATA%\Programs\Rabby) so no UAC is required and the PATH entry
+; goes into the same scope: HKCU\Environment\Path via rabby-path-env.ps1.
+; No `.portable` marker is installed; installed builds use %APPDATA%\rabby.
 ;
 ; Required defines (passed by scripts/packaging/package-windows.sh):
 ;   SOURCE_DIR    staging directory with the install layout (no .portable)
@@ -20,7 +20,7 @@
 ; Optional defines:
 ;   APP_VERSION4  numeric 4-part version for VIProductVersion
 ;   APP_SIZE_KB   estimated installed size in KiB
-;   PATH_HELPER   path to dotterm-path-env.ps1
+;   PATH_HELPER   path to rabby-path-env.ps1
 ;   INCLUDE_LICENSE / INCLUDE_README
 
 Unicode true
@@ -29,10 +29,10 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef APP_NAME
-  !define APP_NAME "Dotterm"
+  !define APP_NAME "Rabby"
 !endif
 !ifndef APP_EXE
-  !define APP_EXE "dotterm-gui.exe"
+  !define APP_EXE "rabby-gui.exe"
 !endif
 !ifndef APP_VERSION
   !define APP_VERSION "0.0.0"
@@ -44,16 +44,16 @@ Unicode true
   !define APP_SIZE_KB 0
 !endif
 !ifndef SOURCE_DIR
-  !error "SOURCE_DIR must be defined (staging directory of dotterm-gui.exe, dotterm-core.exe, bin\\dotterm.exe)"
+  !error "SOURCE_DIR must be defined (staging directory of rabby-gui.exe, rabby-daemon.exe, bin\\rabby.exe)"
 !endif
 !ifndef OUTPUT_FILE
   !error "OUTPUT_FILE must be defined"
 !endif
 !ifndef PATH_HELPER
-  !define PATH_HELPER "scripts/packaging/dotterm-path-env.ps1"
+  !define PATH_HELPER "scripts/packaging/rabby-path-env.ps1"
 !endif
 
-!define PUBLISHER "Dotterm Contributors"
+!define PUBLISHER "Rabby Contributors"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
 Name "${APP_NAME}"
@@ -94,13 +94,13 @@ Function un.onInit
   SetShellVarContext current
 FunctionEnd
 
-Section "Dotterm" SecMain
+Section "Rabby" SecMain
   SectionIn RO
 
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  File "${SOURCE_DIR}\dotterm-gui.exe"
-  File "${SOURCE_DIR}\dotterm-core.exe"
+  File "${SOURCE_DIR}\rabby-gui.exe"
+  File "${SOURCE_DIR}\rabby-daemon.exe"
 !ifdef INCLUDE_LICENSE
   File "${SOURCE_DIR}\LICENSE"
 !endif
@@ -109,7 +109,7 @@ Section "Dotterm" SecMain
 !endif
 
   SetOutPath "$INSTDIR\bin"
-  File "${SOURCE_DIR}\bin\dotterm.exe"
+  File "${SOURCE_DIR}\bin\rabby.exe"
   SetOutPath "$INSTDIR"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -118,13 +118,13 @@ Section "Dotterm" SecMain
   ; existing entries and registry type, broadcasts WM_SETTINGCHANGE).
   DetailPrint "Registering $INSTDIR\bin in the user PATH..."
   InitPluginsDir
-  File /oname=$PLUGINSDIR\dotterm-path-env.ps1 "${PATH_HELPER}"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\dotterm-path-env.ps1" add "$INSTDIR\bin"'
+  File /oname=$PLUGINSDIR\rabby-path-env.ps1 "${PATH_HELPER}"
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\rabby-path-env.ps1" add "$INSTDIR\bin"'
   Pop $0
   Pop $1
   ${If} $0 != 0
     DetailPrint "ERROR: failed to update user PATH (exit $0): $1"
-    MessageBox MB_ICONSTOP|MB_OK "Dotterm could not add $INSTDIR\bin to your user PATH (exit $0):$1"
+    MessageBox MB_ICONSTOP|MB_OK "Rabby could not add $INSTDIR\bin to your user PATH (exit $0):$1"
     Abort
   ${Else}
     DetailPrint "$1"
@@ -138,7 +138,7 @@ Section "Dotterm" SecMain
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/dotterm/dotterm"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/rabby/rabby"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" ${APP_SIZE_KB}
@@ -157,8 +157,8 @@ SectionEnd
 Section "Uninstall"
   DetailPrint "Removing $INSTDIR\bin from the user PATH..."
   InitPluginsDir
-  File /oname=$PLUGINSDIR\dotterm-path-env.ps1 "${PATH_HELPER}"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\dotterm-path-env.ps1" remove "$INSTDIR\bin"'
+  File /oname=$PLUGINSDIR\rabby-path-env.ps1 "${PATH_HELPER}"
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\rabby-path-env.ps1" remove "$INSTDIR\bin"'
   Pop $0
   Pop $1
   DetailPrint "$1"
@@ -168,9 +168,9 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
 
-  Delete "$INSTDIR\dotterm-gui.exe"
-  Delete "$INSTDIR\dotterm-core.exe"
-  Delete "$INSTDIR\bin\dotterm.exe"
+  Delete "$INSTDIR\rabby-gui.exe"
+  Delete "$INSTDIR\rabby-daemon.exe"
+  Delete "$INSTDIR\bin\rabby.exe"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\README.md"
   RMDir "$INSTDIR\bin"

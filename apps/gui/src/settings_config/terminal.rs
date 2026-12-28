@@ -2,9 +2,9 @@
 
 use super::yaml_patch::{patch_yaml_path, PatchValue};
 
-pub const DEFAULT_SCROLLBACK_LINES: u32 = dotterm_profile::DEFAULT_SCROLLBACK_LINES;
-pub const MIN_SCROLLBACK_LINES: u32 = dotterm_profile::MIN_SCROLLBACK_LINES;
-pub const MAX_SCROLLBACK_LINES: u32 = dotterm_profile::MAX_SCROLLBACK_LINES;
+pub const DEFAULT_SCROLLBACK_LINES: u32 = rabby_profile::DEFAULT_SCROLLBACK_LINES;
+pub const MIN_SCROLLBACK_LINES: u32 = rabby_profile::MIN_SCROLLBACK_LINES;
+pub const MAX_SCROLLBACK_LINES: u32 = rabby_profile::MAX_SCROLLBACK_LINES;
 
 /// Parse `terminal.scrollback_lines`: an integer in 1000–100000 (lines).
 pub fn parse_scrollback_lines(raw: &str) -> Option<u32> {

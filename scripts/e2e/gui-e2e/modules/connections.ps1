@@ -1,21 +1,21 @@
 # Module: connections
 # Real GPU window end-to-end: Settings -> Configs & connections with the real
-# `dotterm-gui.exe` (real rendering, real OS mouse/keyboard, Windows UIA
+# `rabby-gui.exe` (real rendering, real OS mouse/keyboard, Windows UIA
 # AutomationId lookup), creating/editing saved connections through the UI and
 # opening real sessions for Local, WSL, SSH, Telnet and Serial (COM3).
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
-$script:RealSshKeyMarker = "dotterm-e2e-real-gpu"
+$script:RealSshKeyMarker = "rabby-e2e-real-gpu"
 $script:RealTelnetPassword = "pttest-e2e-pass-7731"
 
 function Get-E2EClientOrigin {
   $e = $script:E2E
-  $origin = New-Object DottermGuiE2E+POINT
+  $origin = New-Object RabbyGuiE2E+POINT
   $origin.X = 0
   $origin.Y = 0
-  [DottermGuiE2E]::ClientToScreen($e.Hwnd, [ref]$origin) | Out-Null
+  [RabbyGuiE2E]::ClientToScreen($e.Hwnd, [ref]$origin) | Out-Null
   return $origin
 }
 
@@ -85,12 +85,12 @@ function Move-Rel {
   param([int]$X, [int]$Y)
   $e = $script:E2E
   Ensure-Foreground
-  [DottermGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [DottermGuiE2E]::SetCursorPos($e.Left + $X, $e.Top + $Y) | Out-Null
+  [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $X, $e.Top + $Y) | Out-Null
   Start-Sleep -Milliseconds 90
-  [DottermGuiE2E]::SetCursorPos($e.Left + $X + 2, $e.Top + $Y) | Out-Null
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $X + 2, $e.Top + $Y) | Out-Null
   Start-Sleep -Milliseconds 80
-  [DottermGuiE2E]::SetCursorPos($e.Left + $X, $e.Top + $Y) | Out-Null
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $X, $e.Top + $Y) | Out-Null
   Start-Sleep -Milliseconds 160
 }
 
@@ -250,10 +250,10 @@ function Ensure-E2EWslServices {
   if (-not $ok) {
     $scriptText = @'
 set -e
-mkdir -p /run/sshd /tmp/dotterm-e2e-svc
+mkdir -p /run/sshd /tmp/rabby-e2e-svc
 echo 'pttest:pttest-e2e-pass-7731' | chpasswd
 if ! ss -ltn | grep -q ':2222 '; then
-  cat > /tmp/dotterm-e2e-svc/sshd_config <<'CFG'
+  cat > /tmp/rabby-e2e-svc/sshd_config <<'CFG'
 Port 2222
 ListenAddress 0.0.0.0
 HostKey /etc/ssh/ssh_host_ed25519_key
@@ -265,14 +265,14 @@ UsePAM no
 StrictModes no
 PrintMotd no
 UseDNS no
-PidFile /tmp/dotterm-e2e-svc/sshd.pid
+PidFile /tmp/rabby-e2e-svc/sshd.pid
 Subsystem sftp internal-sftp
 CFG
-  /usr/sbin/sshd -f /tmp/dotterm-e2e-svc/sshd_config -E /tmp/dotterm-e2e-svc/sshd.log
+  /usr/sbin/sshd -f /tmp/rabby-e2e-svc/sshd_config -E /tmp/rabby-e2e-svc/sshd.log
 fi
 if ! ss -ltn | grep -q ':2323 '; then
-  printf '2323 stream tcp nowait root /usr/sbin/telnetd telnetd -h\n' > /tmp/dotterm-e2e-svc/inetd.conf
-  nohup /usr/sbin/inetutils-inetd --pidfile=/tmp/dotterm-e2e-svc/inetd.pid /tmp/dotterm-e2e-svc/inetd.conf > /tmp/dotterm-e2e-svc/inetd.log 2>&1 &
+  printf '2323 stream tcp nowait root /usr/sbin/telnetd telnetd -h\n' > /tmp/rabby-e2e-svc/inetd.conf
+  nohup /usr/sbin/inetutils-inetd --pidfile=/tmp/rabby-e2e-svc/inetd.pid /tmp/rabby-e2e-svc/inetd.conf > /tmp/rabby-e2e-svc/inetd.log 2>&1 &
 fi
 sleep 1
 ss -ltn | grep -E ':2222|:2323'
@@ -306,9 +306,9 @@ function Install-E2ETempSshKey {
 set -e
 mkdir -p /home/pttest/.ssh
 touch /home/pttest/.ssh/authorized_keys
-grep -v '$marker' /home/pttest/.ssh/authorized_keys > /tmp/dotterm-e2e-ak.tmp || true
-printf '%s %s\n' '$pub' '$marker' >> /tmp/dotterm-e2e-ak.tmp
-mv /tmp/dotterm-e2e-ak.tmp /home/pttest/.ssh/authorized_keys
+grep -v '$marker' /home/pttest/.ssh/authorized_keys > /tmp/rabby-e2e-ak.tmp || true
+printf '%s %s\n' '$pub' '$marker' >> /tmp/rabby-e2e-ak.tmp
+mv /tmp/rabby-e2e-ak.tmp /home/pttest/.ssh/authorized_keys
 chown pttest:pttest /home/pttest/.ssh/authorized_keys
 chmod 600 /home/pttest/.ssh/authorized_keys
 "@
@@ -322,8 +322,8 @@ function Remove-E2ETempSshKey {
   $marker = $script:RealSshKeyMarker
   $scriptText = @"
 if [ -f /home/pttest/.ssh/authorized_keys ]; then
-  grep -v '$marker' /home/pttest/.ssh/authorized_keys > /tmp/dotterm-e2e-ak.tmp || true
-  mv /tmp/dotterm-e2e-ak.tmp /home/pttest/.ssh/authorized_keys
+  grep -v '$marker' /home/pttest/.ssh/authorized_keys > /tmp/rabby-e2e-ak.tmp || true
+  mv /tmp/rabby-e2e-ak.tmp /home/pttest/.ssh/authorized_keys
   chown pttest:pttest /home/pttest/.ssh/authorized_keys
   chmod 600 /home/pttest/.ssh/authorized_keys
 fi

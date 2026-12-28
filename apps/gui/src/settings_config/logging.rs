@@ -216,7 +216,7 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
         &mut errs,
     );
     if !form.sessions_dir.trim().is_empty()
-        && dotterm_logging::validate_log_dir(form.sessions_dir.trim()).is_err()
+        && rabby_logging::validate_log_dir(form.sessions_dir.trim()).is_err()
     {
         errs.push(("dir", "invalid directory".into()));
     }
@@ -228,7 +228,7 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
 /// when global default recording is enabled; user groups keep inheriting
 /// `logging.sessions.enabled`.
 pub fn logging_binding_group_default(form: &LoggingForm, group_id: &str) -> bool {
-    if dotterm_profile::is_virtual_profile_group(group_id) {
+    if rabby_profile::is_virtual_profile_group(group_id) {
         false
     } else {
         form.sessions_enabled

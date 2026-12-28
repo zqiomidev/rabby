@@ -2,7 +2,7 @@
 //! icons). GPUI renders the SVG alpha mask tinted with the element's text
 //! color, so every icon follows the active theme token without image assets.
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{svg, Rgba, Styled, Svg};
 
 use super::util::Palette;

@@ -10,8 +10,8 @@ use gpui::{
 use gpui_kit::base::input::{
     InputEvent as BaseInputEvent, InputState, TextareaState,
 };
-use dotterm_protocol::Target;
-use dotterm_terminal_input::{encode_paste, Key, KeyEvent, Modifiers};
+use rabby_protocol::Target;
+use rabby_terminal_input::{encode_paste, Key, KeyEvent, Modifiers};
 
 use crate::ime_composition::ImeCommit;
 use crate::ipc_client::{ConnectionStatus, IpcClient};
@@ -23,7 +23,7 @@ use crate::keymap::{
 
 impl GuiApp {
     pub fn encode_key(&self, event: KeyEvent) -> Vec<u8> {
-        dotterm_terminal_input::encode_key_with(event, &self.input_config)
+        rabby_terminal_input::encode_key_with(event, &self.input_config)
     }
 
     /// Smoke-test helper: encode Ctrl+C without a GUI event loop.

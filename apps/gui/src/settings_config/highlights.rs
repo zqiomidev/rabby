@@ -10,13 +10,13 @@ pub fn render_bool_map_yaml(map: &std::collections::BTreeMap<String, bool>) -> S
 }
 
 /// Serialize `logging.highlights` (default group rules) as a YAML block.
-pub fn render_highlight_rules_yaml(rules: &[dotterm_logging::HighlightRule]) -> String {
+pub fn render_highlight_rules_yaml(rules: &[rabby_logging::HighlightRule]) -> String {
     serde_yaml::to_string(rules).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// Serialize `logging.highlight_groups` as a YAML block.
 pub fn render_highlight_groups_yaml(
-    groups: &std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
+    groups: &std::collections::BTreeMap<String, rabby_logging::HighlightGroupConfig>,
 ) -> String {
     if groups.is_empty() {
         return "{}".to_string();

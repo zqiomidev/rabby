@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# End-to-end smoke test for Dotterm Plugin Host + CLI plugin management.
+# End-to-end smoke test for Rabby Plugin Host + CLI plugin management.
 #
 #   scripts/e2e/run-plugin-e2e.sh
 #
-# Prerequisites: `cargo build -p dotterm-core -p dotterm-cli` (or BIN_DIR=...).
+# Prerequisites: `cargo build -p rabby-core -p rabby-cli` (or BIN_DIR=...).
 # Uses an isolated temp HOME/Profile/plugin directory and a unique Core socket
 # so it never touches the default Core or other parallel agent runs.
 # Covers: CLI plugin validate (local), CLI plugin enable/disable editing user
@@ -27,9 +27,9 @@ if [ -z "${BIN_DIR:-}" ]; then
       BIN_DIR="$TARGET_ROOT/debug"
     fi
   fi
-  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+  if [ ! -f "$BIN_DIR/rabby-daemon.exe" ] && [ ! -f "$BIN_DIR/rabby-daemon" ]; then
     for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
-      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+      if [ -f "$cand/rabby-daemon.exe" ] || [ -f "$cand/rabby-daemon" ]; then BIN_DIR="$cand"; break; fi
     done
   fi
 fi
@@ -39,12 +39,12 @@ case "$(uname -s)" in
   *) IS_WINDOWS=0 ;;
 esac
 
-if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
-CORE="$BIN_DIR/dotterm-core$EXE"
-CLI="$BIN_DIR/dotterm$EXE"
+if [ -x "$BIN_DIR/rabby-daemon.exe" ]; then EXE=".exe"; else EXE=""; fi
+CORE="$BIN_DIR/rabby-daemon$EXE"
+CLI="$BIN_DIR/rabby$EXE"
 for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
     exit 2
   fi
 done
@@ -102,7 +102,7 @@ app:
 EOF
 # Isolate the shared data layout (profiles/logs/state/plugins) for the CLI and
 # Core processes launched by this script.
-export DOTTERM_DATA_DIR="$DATA_NATIVE"
+export RABBY_DATA_DIR="$DATA_NATIVE"
 CLI_OUT=""
 CLI_RC=0
 CHECKS=0
@@ -111,7 +111,7 @@ kill_core_for_socket() {
   local sock="$1"
   [ -z "$sock" ] && return 0
   if [ "$IS_WINDOWS" = "1" ]; then
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'dotterm-core.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'rabby-daemon.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
   else
     pkill -f "$sock" >/dev/null 2>&1 || true
   fi
@@ -166,16 +166,16 @@ run_cli() {
 run_cli plugin validate "$(to_native "$ROOT/examples/plugins/hello-plugin")"
 expect_rc 0 "plugin validate exits 0"
 expect_out '"valid": true' "example plugin validates"
-expect_out 'com.dotterm.example.hello' "validate reports plugin id"
+expect_out 'com.rabby.example.hello' "validate reports plugin id"
 expect_out '"location": "session_toolbar_more"' "validate exposes declarative toolbar contribution"
 
 # 2. Forbidden permissions are rejected locally.
-run_cli plugin enable com.dotterm.example.hello --operation secret.resolve
+run_cli plugin enable com.rabby.example.hello --operation secret.resolve
 if [ "$CLI_RC" != "0" ]; then pass "forbidden secret permission rejected"; else fail "secret permission must be rejected"; fi
 expect_out_not "null" "error output is structured JSON"
 
 # 3. Enable + explicit grants in user global.yaml.
-run_cli plugin enable com.dotterm.example.hello \
+run_cli plugin enable com.rabby.example.hello \
   --operation session.list \
   --operation session.read \
   --operation hooks.subscribe \
@@ -186,7 +186,7 @@ expect_rc 0 "plugin enable exits 0"
 expect_out '"enabled": true' "enable writes entry"
 expect_out '"session.read"' "granted operations persisted"
 GLOBAL_YAML="$DATA_DIR/profiles/global.yaml"
-if [ -f "$GLOBAL_YAML" ] && grep -q "com.dotterm.example.hello:" "$GLOBAL_YAML"; then
+if [ -f "$GLOBAL_YAML" ] && grep -q "com.rabby.example.hello:" "$GLOBAL_YAML"; then
   pass "user global.yaml contains plugins entry"
 else
   fail "user global.yaml missing plugins entry"
@@ -223,7 +223,7 @@ running=0
 for _ in $(seq 1 150); do
   run_cli plugin list
   case "$CLI_OUT" in
-    *'"id": "com.dotterm.example.hello"'*'"state": "running"'*) running=1; break ;;
+    *'"id": "com.rabby.example.hello"'*'"state": "running"'*) running=1; break ;;
   esac
   sleep 0.1
 done
@@ -234,14 +234,14 @@ expect_out '"granted_operations"' "plugin list exposes grants"
 expect_out_not "secret://" "plugin list contains no secret references"
 
 # 6. Disable -> Core watcher reloads and stops the plugin process.
-run_cli plugin disable com.dotterm.example.hello
+run_cli plugin disable com.rabby.example.hello
 expect_rc 0 "plugin disable exits 0"
 expect_out '"enabled": false' "disable preserves entry with enabled=false"
 disabled=0
 for _ in $(seq 1 100); do
   run_cli plugin list
   case "$CLI_OUT" in
-    *'"id": "com.dotterm.example.hello"'*'"state": "disabled"'*) disabled=1; break ;;
+    *'"id": "com.rabby.example.hello"'*'"state": "disabled"'*) disabled=1; break ;;
   esac
   sleep 0.1
 done
@@ -257,10 +257,10 @@ expect_out_not '"severity": "error"' "global.yaml has no validation errors after
 
 # 7. Builtin plugin ids are not listed (native features now).
 run_cli plugin list
-expect_out_not '"id": "com.dotterm.builtin.logging"' "plugin list omits builtin logging"
-expect_out_not '"id": "com.dotterm.builtin.command-bar"' "plugin list omits builtin command-bar"
+expect_out_not '"id": "com.rabby.builtin.logging"' "plugin list omits builtin logging"
+expect_out_not '"id": "com.rabby.builtin.command-bar"' "plugin list omits builtin command-bar"
 expect_out_not '"kind": "builtin"' "plugin list omits builtin kind"
-run_cli plugin status com.dotterm.builtin.logging
+run_cli plugin status com.rabby.builtin.logging
 expect_out '"code": "plugin_not_found"' "builtin-style id status returns plugin_not_found"
 
 # 8. Native logging works independently of plugins: live recording writes output.
@@ -289,7 +289,7 @@ else
 fi
 
 # 9. Builtin-style config entries never produce builtin plugins; native logging keeps working.
-run_cli plugin disable com.dotterm.builtin.logging
+run_cli plugin disable com.rabby.builtin.logging
 expect_rc 0 "plugin disable builtin-style id exits 0"
 run_cli session logging "$SID"
 expect_rc 0 "native session logging works independently of plugin config"

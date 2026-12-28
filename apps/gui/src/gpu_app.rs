@@ -42,14 +42,14 @@ use gpui_kit::base::input::{
     InputState, TextareaState,
 };
 use gpui_platform::application;
-use dotterm_protocol::{
+use rabby_protocol::{
     ProfileDocument, ProfileSummary, SessionInfo,
 };
-use dotterm_logging::HighlightRuleCache;
-use dotterm_terminal_input::EncodingConfig;
-use dotterm_terminal_render::{Selection, TerminalGrid};
-use dotterm_theme::{ResolvedTheme, ThemeRegistry};
-use dotterm_ui_kit::{
+use rabby_logging::HighlightRuleCache;
+use rabby_terminal_input::EncodingConfig;
+use rabby_terminal_render::{Selection, TerminalGrid};
+use rabby_theme::{ResolvedTheme, ThemeRegistry};
+use rabby_ui_kit::{
     layout, ProfileListState, QuickBarState,
     TabBarState, WorkspaceLayout,
 };
@@ -72,7 +72,7 @@ use crate::settings_config::{
 };
 
 gpui::actions!(
-    dotterm_command_bar,
+    rabby_command_bar,
     [CommandBarHistoryPrevious, CommandBarHistoryNext, CommandBarCloseBottom]
 );
 
@@ -380,7 +380,7 @@ pub struct GuiApp {
     /// Set once startup decided whether to auto-open the default terminal.
     pub(super) startup_open_checked: bool,
     pub(super) recent_profiles: Vec<String>,
-    pub(super) picker: dotterm_ui_kit::ProfilePickerState,
+    pub(super) picker: rabby_ui_kit::ProfilePickerState,
     pub(super) profile_picker_open: bool,
     /// "配置和连接" page + new/edit connection modal state.
     connections_ui: connections::ConnectionsUi,
@@ -410,7 +410,7 @@ pub struct GuiApp {
     pub(super) failed_open: Option<(String, String)>,
     pub(super) focus_mode: bool,
     /// Declarative plugin contributions fetched from Core (`plugin.list`).
-    pub(super) plugins: Vec<dotterm_protocol::PluginStatus>,
+    pub(super) plugins: Vec<rabby_protocol::PluginStatus>,
     /// Whether the session-toolbar plugin "more" popup is open.
     pub(super) plugin_menu_open: bool,
     /// Native bottom command-bar state (quick commands + per-session visibility).
@@ -427,7 +427,7 @@ pub struct GuiApp {
     pub(super) quick_command_input: Option<Entity<TextareaState>>,
 
     // Terminal interaction
-    pub(super) term_search: dotterm_terminal_render::SearchState,
+    pub(super) term_search: rabby_terminal_render::SearchState,
     pub(super) term_search_entity: Option<Entity<InputState>>,
     pub(super) term_geometry: TermGeometry,
     pub(super) viewport: (f32, f32),
@@ -447,7 +447,7 @@ pub struct GuiApp {
     pub(super) subscriptions: Vec<Subscription>,
     pub(super) input_config: EncodingConfig,
     pub(super) command_max_rows: usize,
-    /// Opt-in latency probe (disabled unless `DOTTERM_GUI_PROBE_REPORT` is set).
+    /// Opt-in latency probe (disabled unless `RABBY_GUI_PROBE_REPORT` is set).
     pub(super) probe: std::sync::Arc<PerfProbe>,
     /// Optional shared-memory data plane: Core advertises the capability when
     /// started with --data-plane shm; the GUI opts in per visible session.
@@ -526,7 +526,7 @@ impl GuiApp {
             profiles_loaded: false,
             startup_open_checked: false,
             recent_profiles: Vec::new(),
-            picker: dotterm_ui_kit::ProfilePickerState::default(),
+            picker: rabby_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
             connections_ui: connections::ConnectionsUi::default(),
             connection_info: HashMap::new(),
@@ -557,7 +557,7 @@ impl GuiApp {
             quick_dialog: None,
             quick_name_input: None,
             quick_command_input: None,
-            term_search: dotterm_terminal_render::SearchState::default(),
+            term_search: rabby_terminal_render::SearchState::default(),
             term_search_entity: None,
             term_geometry: TermGeometry::default(),
             viewport: (1440.0, 900.0),
@@ -769,7 +769,7 @@ pub fn run() {
             return;
         }
     }
-    let socket = dotterm_ipc::resolve_socket_name(None);
+    let socket = rabby_ipc::resolve_socket_name(None);
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
         crate::core_launch::fatal_error_dialog(
             &t("notices.startup_failed_title"),
@@ -814,7 +814,7 @@ pub fn run() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Dotterm".into()),
+                    title: Some(rabby_brand::DISPLAY_NAME.into()),
                     // Windows: hide the native caption/border so the custom
                     // Tabby-style top bar is the title bar.
                     appears_transparent: cfg!(target_os = "windows"),

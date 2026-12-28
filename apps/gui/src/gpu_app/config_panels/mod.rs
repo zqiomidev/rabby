@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, Bounds, ClickEvent,
     Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
@@ -35,7 +35,7 @@ use gpui::{
 use gpui_kit::base::input::{InputEvent as BaseInputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
 
-use dotterm_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
+use rabby_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 
 use super::icons::ui_icon_inline;
 use super::widgets::*;

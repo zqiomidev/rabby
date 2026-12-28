@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement, Pixels, Rgba, Role, SharedString,

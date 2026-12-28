@@ -1,6 +1,6 @@
 //! Shared link/info cards (`docs/12-ui-design.md` §2/§4).
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement as _, Styled as _,

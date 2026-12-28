@@ -20,15 +20,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "dotterm-wasm-hello"
+name = "rabby-wasm-hello"
 version = "0.1.0"
 dependencies = [
- "dotterm-wasm-plugin-sdk",
+ "rabby-wasm-plugin-sdk",
  "serde_json",
 ]
 
 [[package]]
-name = "dotterm-wasm-plugin-sdk"
+name = "rabby-wasm-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "dlmalloc",

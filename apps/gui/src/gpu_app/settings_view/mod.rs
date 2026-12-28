@@ -10,7 +10,7 @@
 //! and `preview` (shared font/theme preview helpers).
 
 use std::collections::HashMap;
-use dotterm_theme::{MetricsKey, ThemeMode, TokenKey};
+use rabby_theme::{MetricsKey, ThemeMode, TokenKey};
 use gpui::{
     anchored, deferred, div, point, px, AnyElement, Anchor, ClickEvent, Context, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, Role, SharedString,

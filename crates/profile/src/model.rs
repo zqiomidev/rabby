@@ -702,7 +702,7 @@ pub struct RestoreConfig {
 /// Terminal `runtime.logging` overrides (docs/08 §4.2). The type lives in
 /// `crates/logging` (`TerminalLoggingConfig`) so the runtime and Profile share
 /// one definition; every field is optional and falls back to `global.logging`.
-pub type RuntimeLoggingConfig = dotterm_logging::TerminalLoggingConfig;
+pub type RuntimeLoggingConfig = rabby_logging::TerminalLoggingConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1528,12 +1528,12 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
     "quick_command.save",
 ];
 
-pub use dotterm_logging::LogLevel;
+pub use rabby_logging::LogLevel;
 
 /// Global `logging` section (docs/08 §4.1, docs/03 §5). Defined in
 /// `crates/logging` (`LoggingConfig`): `level`, `terminal_input`, `environment`,
 /// `timezone`, `app`, `sessions`, `highlights` (typed rules, docs/08 §5).
-pub type GlobalLoggingConfig = dotterm_logging::LoggingConfig;
+pub type GlobalLoggingConfig = rabby_logging::LoggingConfig;
 
 /// Tabby-style "When a session ends" behavior for a terminal Profile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1546,7 +1546,7 @@ pub enum BehaviorOnSessionEnd {
     Close,
 }
 
-/// Windows terminal identification used to present Dotterm through env vars
+/// Windows terminal identification used to present Rabby through env vars
 /// (`wt` => `WT_SESSION=0`, `cygwin` => `TERM=cygwin`, matching Tabby).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -1694,7 +1694,7 @@ pub struct Profile {
     #[serde(default)]
     pub ansi: BTreeMap<String, String>,
     /// Optional theme icon palette (`icons:`); missing keys fall back to
-    /// `dotterm_theme::IconKey::default_color()` (docs/07 §2.6).
+    /// `rabby_theme::IconKey::default_color()` (docs/07 §2.6).
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
     /// Optional numeric design tokens (`metrics:`); `f64` accepts YAML/JSON

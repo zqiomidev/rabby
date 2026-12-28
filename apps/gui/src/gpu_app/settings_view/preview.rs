@@ -131,7 +131,7 @@ pub(super) fn render_font_preview(
     cursor_shape: CursorShapePref,
     cursor_blink: bool,
     cursor_blink_visible: bool,
-    theme: &dotterm_theme::ResolvedTheme,
+    theme: &rabby_theme::ResolvedTheme,
     p: &Palette,
 ) -> AnyElement {
     let style = PreviewStyle {
@@ -156,7 +156,7 @@ pub(super) fn render_font_preview(
 }
 
 pub(super) fn render_theme_preview(
-    theme: &dotterm_theme::ResolvedTheme,
+    theme: &rabby_theme::ResolvedTheme,
     settings: &GuiSettings,
     cursor_shape: CursorShapePref,
     p: &Palette,
@@ -182,7 +182,7 @@ pub(super) fn render_theme_preview(
     render_preview(&style, p)
 }
 
-pub(super) fn render_theme_swatches(theme: &dotterm_theme::ResolvedTheme, p: &Palette) -> AnyElement {
+pub(super) fn render_theme_swatches(theme: &rabby_theme::ResolvedTheme, p: &Palette) -> AnyElement {
     let colors = [
         theme.ansi.black,
         theme.ansi.red,

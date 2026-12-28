@@ -21,7 +21,7 @@ function Invoke-GuiE2ESmoke {
   $fg = Confirm-GuiForeground -TimeoutMs 6000
   Check ($fg.Hwnd -eq $fg.ExpectedHwnd) "foreground window matches GUI window handle ($($fg.Hwnd))"
   Check ($fg.Pid -eq $fg.ExpectedPid) "foreground window PID matches GUI process ($($fg.Pid))"
-  Check ($fg.Title -like "*Dotterm*") "foreground window title identifies Dotterm ('$($fg.Title)')"
+  Check ($fg.Title -like "*Rabby*") "foreground window title identifies Rabby ('$($fg.Title)')"
   Check ($fg.Matched) "foreground check matched hwnd + PID + title"
 
   Write-Host "[gui-e2e][smoke] compact toast auto-dismiss"
@@ -45,8 +45,8 @@ function Invoke-GuiE2ESmoke {
   Start-Sleep -Milliseconds 80
   Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
   Start-Sleep -Milliseconds 150
-  $ctrlState = [DottermGuiE2E]::GetAsyncKeyState(0x11)
-  Write-Host ("  modifier state before typing: ctrl=0x{0:X4} shift=0x{1:X4} alt=0x{2:X4}" -f $ctrlState, [DottermGuiE2E]::GetAsyncKeyState(0x10), [DottermGuiE2E]::GetAsyncKeyState(0x12))
+  $ctrlState = [RabbyGuiE2E]::GetAsyncKeyState(0x11)
+  Write-Host ("  modifier state before typing: ctrl=0x{0:X4} shift=0x{1:X4} alt=0x{2:X4}" -f $ctrlState, [RabbyGuiE2E]::GetAsyncKeyState(0x10), [RabbyGuiE2E]::GetAsyncKeyState(0x12))
   Type-Ascii "set G=OKWIN"
   Key $VK.Enter
   Start-Sleep -Milliseconds 350

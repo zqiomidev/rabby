@@ -16,7 +16,7 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 | 类型 | 来源 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | 调试日志（app log） | Core / CLI / GUI / MCP Server 的 `tracing` | 开启（info） | 故障排查与审计辅助 |
-| 会话日志（session log） | 终端会话输出/输入 | 默认关闭 | 保存终端交互历史；由 Core 原生 `dotterm_logging::SessionLogSink` 写盘 |
+| 会话日志（session log） | 终端会话输出/输入 | 默认关闭 | 保存终端交互历史；由 Core 原生 `rabby_logging::SessionLogSink` 写盘 |
 | 审计日志 | Core 操作审计 | 开启 | 记录 `source`/`session_id`/操作摘要，不含载荷与秘密 |
 
 安全约束（硬性）：
@@ -38,8 +38,8 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 - 保留策略 `max_files` 与 `max_age_days`；只清理本应用命名的归档文件。
 - 归档命名 `<prefix>.<timestamp>[.<seq>].log`（可选 `.log.gz`）；轮转顺序为关闭旧文件 → 重命名 → 新建活跃文件；忽略损坏的临时文件。
 - 调试日志（app log）始终使用固定策略：按 1 MiB 大小轮转、最多保留 5 个归档、不按时间/年龄清理、不压缩；`global.logging.app.rotation` 已移除，配置中出现按未知字段拒绝。
-- 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `DOTTERM_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
-- 不读取/不迁移旧版 `~/.config/dotterm` 的配置/插件/日志数据。
+- 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `RABBY_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
+- 不读取/不迁移旧版 `~/.config/rabby` 的配置/插件/日志数据。
 
 ## 4. 配置（`global.logging` 与 `runtime.logging`）
 
@@ -70,11 +70,11 @@ logging:
 
 ## 5. Core 原生日志架构落点
 
-会话录制是 **Core 原生内置功能**（不是插件）：核心写盘/格式化/轮转/保留由 `crates/logging` 的 `dotterm_logging::SessionLogSink` 实现，Core（`apps/core/src/rpc.rs`）直接持有 `session_log_opener` / `session_logging`，不再经过任何 `CoreExtensions` / `SessionLogProvider` 插件间接层。
+会话录制是 **Core 原生内置功能**（不是插件）：核心写盘/格式化/轮转/保留由 `crates/logging` 的 `rabby_logging::SessionLogSink` 实现，Core（`apps/core/src/rpc.rs`）直接持有 `session_log_opener` / `session_logging`，不再经过任何 `CoreExtensions` / `SessionLogProvider` 插件间接层。
 
 - **配置与采集**：Core 合并 `global.logging` + `runtime.logging` 解析 `ResolvedSessionLog`，Terminal Actor 负责输出采集/缓冲、安全边界与生命周期；`SessionLogSink` 经 `Box<dyn SessionLogTarget>` 注入 Actor。
-- **无插件开关/无 `plugin_disabled`**：不再存在 `com.dotterm.builtin.logging` 插件、manifest、动作（`toggle-recording`/`recording-status`）或 `plugins.entries` 禁用语义；`session.logging` 直接按配置与安全规则工作。`plugins.entries` 中的 `com.dotterm.builtin.logging` 只是普通配置条目，不匹配任何已发现插件（不产生插件，也不影响原生录制）。
-- **GUI / CLI**：GUI 状态栏原生录制段点击直接调用 Core `session.logging` RPC（`IpcClient::session_logging`，连接固定 `source=gui`）；CLI `dotterm logs` 为原生内置命令，只读列出会话日志文件元数据（文件名/大小/修改时间），支持 `--dir`/`--limit`，默认 `<data-root>/logs/sessions`；不读取 `global.logging.sessions.dir`、不读取也不输出日志内容。
+- **无插件开关/无 `plugin_disabled`**：不再存在 `com.rabby.builtin.logging` 插件、manifest、动作（`toggle-recording`/`recording-status`）或 `plugins.entries` 禁用语义；`session.logging` 直接按配置与安全规则工作。`plugins.entries` 中的 `com.rabby.builtin.logging` 只是普通配置条目，不匹配任何已发现插件（不产生插件，也不影响原生录制）。
+- **GUI / CLI**：GUI 状态栏原生录制段点击直接调用 Core `session.logging` RPC（`IpcClient::session_logging`，连接固定 `source=gui`）；CLI `rabby logs` 为原生内置命令，只读列出会话日志文件元数据（文件名/大小/修改时间），支持 `--dir`/`--limit`，默认 `<data-root>/logs/sessions`；不读取 `global.logging.sessions.dir`、不读取也不输出日志内容。
 - **高亮**：`crates/logging/src/highlights.rs` 定义规则模型/校验/编译与行匹配（`HighlightRuleSet`/`HighlightRuleCache`）；`crates/terminal-render/src/highlights.rs` 负责逻辑行到显示列 cell 的映射与样式叠加；GUI `TerminalElement` 仅对可见行应用，不修改终端模型或 IPC snapshot/delta。
 - 外部插件若声明 `session.logging` 权限，需 Manifest 声明 + `global.yaml` 授权，操作审计 `source=plugin`；`secret`/keychain 类权限仍硬禁止。插件连接的 `source=plugin` 由 Core 强制，不可伪造。
 

@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# Build Windows Dotterm distribution artifacts (docs/09-naming-and-packaging.md):
+# Build Windows Rabby distribution artifacts (docs/09-naming-and-packaging.md):
 #
-#   dist/Dotterm-<version>-windows-x64-setup.exe     # per-user NSIS installer
-#   dist/Dotterm-<version>-windows-x64-portable.zip  # portable layout with `.portable`
+#   dist/Rabby-<version>-windows-x64-setup.exe     # per-user NSIS installer
+#   dist/Rabby-<version>-windows-x64-portable.zip  # portable layout with `.portable`
 #   dist/SHA256SUMS.txt
 #
 # Staging directories (kept for inspection, both ignored via /dist/):
-#   dist/installer/Dotterm/  install layout WITHOUT `.portable` (input to NSIS)
-#   dist/portable/Dotterm/   portable layout WITH `.portable` (zipped)
+#   dist/installer/Rabby/  install layout WITHOUT `.portable` (input to NSIS)
+#   dist/portable/Rabby/   portable layout WITH `.portable` (zipped)
 #
 # Layout of both forms (docs/09 §2):
-#   Dotterm/
-#     dotterm-gui.exe        # GUI; desktop/Start Menu shortcuts target this
-#     dotterm-core.exe       # Core daemon (not on PATH)
-#     bin/dotterm.exe        # CLI; the only binary added to PATH by the installer
+#   Rabby/
+#     rabby-gui.exe        # GUI; desktop/Start Menu shortcuts target this
+#     rabby-daemon.exe       # Core daemon (not on PATH)
+#     bin/rabby.exe        # CLI; the only binary added to PATH by the installer
 #     .portable              # portable ZIP only (selects <install-root>/data)
 #     LICENSE / README.md    # when present in the repository root
 #
 # Data directory semantics:
-#   - installed build (no `.portable`): %APPDATA%\dotterm (Roaming AppData)
+#   - installed build (no `.portable`): %APPDATA%\rabby (Roaming AppData)
 #   - portable build (`.portable`):     <install-root>/data
-#   - DOTTERM_DATA_DIR still wins; DOTTERM_PORTABLE=0 disables portable mode.
+#   - RABBY_DATA_DIR still wins; RABBY_PORTABLE=0 disables portable mode.
 #
 # Prerequisites:
 #   - Rust toolchain (cargo); release builds compile CLI/Core and GUI separately
@@ -43,7 +43,7 @@
 # Env:
 #   CARGO_TARGET_DIR            shared target root (default: .cargo/config.toml)
 #   MAKENSIS                    explicit path to makensis(.exe)
-#   DOTTERM_USE_CARGO_PARALLEL  set to 1 to run cargo through
+#   RABBY_USE_CARGO_PARALLEL  set to 1 to run cargo through
 #                               scripts/dev/cargo-parallel.sh (repo parallel slots)
 set -euo pipefail
 
@@ -108,8 +108,8 @@ else
   TARGET_DIR="$ROOT/target/$PROFILE"
 fi
 DIST_ROOT="$ROOT/dist"
-SETUP_NAME="Dotterm-${VERSION}-windows-${ARCH}-setup.exe"
-ZIP_NAME="Dotterm-${VERSION}-windows-${ARCH}-portable.zip"
+SETUP_NAME="Rabby-${VERSION}-windows-${ARCH}-setup.exe"
+ZIP_NAME="Rabby-${VERSION}-windows-${ARCH}-portable.zip"
 SETUP_OUT="$DIST_ROOT/$SETUP_NAME"
 ZIP_OUT="$DIST_ROOT/$ZIP_NAME"
 
@@ -163,7 +163,7 @@ fi
 cd "$ROOT"
 
 build_cargo() {
-  if [ "${DOTTERM_USE_CARGO_PARALLEL:-0}" = "1" ] && [ -f "$ROOT/scripts/dev/cargo-parallel.sh" ]; then
+  if [ "${RABBY_USE_CARGO_PARALLEL:-0}" = "1" ] && [ -f "$ROOT/scripts/dev/cargo-parallel.sh" ]; then
     bash "$ROOT/scripts/dev/cargo-parallel.sh" "$@"
   else
     cargo "$@"
@@ -176,17 +176,17 @@ if [ "$SKIP_BUILD" != "1" ]; then
     # unification does not pull GUI-only features (gpui-pre enables
     # serde_json `preserve_order`/`raw_value`) into core/CLI. Measured ~0.6 MB
     # smaller shipped core+CLI.
-    build_cargo build --release -p dotterm-cli -p dotterm-core
-    build_cargo build --release -p dotterm-gui
+    build_cargo build --release -p rabby-cli -p rabby-core
+    build_cargo build --release -p rabby-gui
   else
-    build_cargo build -p dotterm-cli -p dotterm-core -p dotterm-gui
+    build_cargo build -p rabby-cli -p rabby-core -p rabby-gui
   fi
 fi
 
 ext=""
-if [ -f "$TARGET_DIR/dotterm-core.exe" ]; then ext=".exe"; fi
+if [ -f "$TARGET_DIR/rabby-daemon.exe" ]; then ext=".exe"; fi
 
-for f in "dotterm-core$ext" "dotterm-gui$ext" "dotterm$ext"; do
+for f in "rabby-daemon$ext" "rabby-gui$ext" "rabby$ext"; do
   if [ ! -f "$TARGET_DIR/$f" ]; then
     echo "missing build artifact: $TARGET_DIR/$f (build the workspace first or drop --skip-build)" >&2
     exit 2
@@ -196,9 +196,9 @@ done
 stage_layout() {
   local dest="$1"
   mkdir -p "$dest/bin"
-  cp "$TARGET_DIR/dotterm-gui$ext" "$dest/dotterm-gui$ext"
-  cp "$TARGET_DIR/dotterm-core$ext" "$dest/dotterm-core$ext"
-  cp "$TARGET_DIR/dotterm$ext" "$dest/bin/dotterm$ext"
+  cp "$TARGET_DIR/rabby-gui$ext" "$dest/rabby-gui$ext"
+  cp "$TARGET_DIR/rabby-daemon$ext" "$dest/rabby-daemon$ext"
+  cp "$TARGET_DIR/rabby$ext" "$dest/bin/rabby$ext"
   if [ -f "$ROOT/LICENSE" ]; then cp "$ROOT/LICENSE" "$dest/LICENSE"; fi
   if [ -f "$ROOT/README.md" ]; then cp "$ROOT/README.md" "$dest/README.md"; fi
 }
@@ -207,17 +207,17 @@ stage_layout() {
 rm -rf "$DIST_ROOT"
 mkdir -p "$DIST_ROOT"
 
-INSTALL_STAGE="$DIST_ROOT/installer/Dotterm"
-PORTABLE_STAGE="$DIST_ROOT/portable/Dotterm"
+INSTALL_STAGE="$DIST_ROOT/installer/Rabby"
+PORTABLE_STAGE="$DIST_ROOT/portable/Rabby"
 # Installer layout deliberately has no `.portable` marker -> Roaming AppData.
 stage_layout "$INSTALL_STAGE"
 # Portable layout carries `.portable` -> <install-root>/data on first run.
 stage_layout "$PORTABLE_STAGE"
 printf 'portable\n' > "$PORTABLE_STAGE/.portable"
 
-# Portable ZIP (top-level Dotterm/ directory).
+# Portable ZIP (top-level Rabby/ directory).
 if command -v zip >/dev/null 2>&1; then
-  (cd "$DIST_ROOT/portable" && zip -qr -X "$ZIP_OUT" Dotterm)
+  (cd "$DIST_ROOT/portable" && zip -qr -X "$ZIP_OUT" Rabby)
 else
   PS_BIN="$(command -v powershell.exe || command -v powershell || true)"
   if [ -z "$PS_BIN" ]; then
@@ -234,12 +234,12 @@ else
   # Add entries explicitly with forward-slash names: .NET Framework's
   # CreateFromDirectory writes backslash entry names, which non-Windows unzip
   # tools treat as literal characters.
-  DOTTERM_ZIP_SRC="$ZIP_SRC_WIN" DOTTERM_ZIP_OUT="$ZIP_OUT_WIN" DOTTERM_ZIP_TOP="Dotterm" "$PS_BIN" -NoProfile -NonInteractive -Command '
+  RABBY_ZIP_SRC="$ZIP_SRC_WIN" RABBY_ZIP_OUT="$ZIP_OUT_WIN" RABBY_ZIP_TOP="Rabby" "$PS_BIN" -NoProfile -NonInteractive -Command '
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$src = $env:DOTTERM_ZIP_SRC
-$top = $env:DOTTERM_ZIP_TOP
-$zip = [System.IO.Compression.ZipFile]::Open($env:DOTTERM_ZIP_OUT, [System.IO.Compression.ZipArchiveMode]::Create)
+$src = $env:RABBY_ZIP_SRC
+$top = $env:RABBY_ZIP_TOP
+$zip = [System.IO.Compression.ZipFile]::Open($env:RABBY_ZIP_OUT, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
   $files = Get-ChildItem -LiteralPath $src -Recurse -Force -File | Sort-Object FullName
   foreach ($file in $files) {
@@ -257,7 +257,7 @@ if [ "$PORTABLE_ONLY" != "1" ]; then
   # pass absolute paths (forward-slash Windows form via cygpath when available).
   NSIS_SOURCE="$INSTALL_STAGE"
   NSIS_OUTPUT="$SETUP_OUT"
-  NSIS_HELPER="$ROOT/scripts/packaging/dotterm-path-env.ps1"
+  NSIS_HELPER="$ROOT/scripts/packaging/rabby-path-env.ps1"
   if command -v cygpath >/dev/null 2>&1; then
     NSIS_SOURCE="$(cygpath -w "$INSTALL_STAGE")"
     NSIS_OUTPUT="$(cygpath -w "$SETUP_OUT")"
@@ -291,7 +291,7 @@ if [ "${#checksum_files[@]}" -eq 0 ]; then
 fi
 (cd "$DIST_ROOT" && sha256sum "${checksum_files[@]}" > SHA256SUMS.txt)
 
-echo "Packaged Dotterm ${VERSION} ->"
+echo "Packaged Rabby ${VERSION} ->"
 if [ "$PORTABLE_ONLY" != "1" ]; then
   echo "  installer: $SETUP_OUT"
 fi

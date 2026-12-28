@@ -1,6 +1,6 @@
 # GUI 实机端到端测试（分模块）
 
-`scripts/e2e/run-gui-e2e.ps1` 用真实 Windows 窗口（`dotterm-gui.exe`）+ 真实隔离 Core + 真实键盘鼠标驱动 GUI 验证；已从单条全流程拆分为**可独立运行的模块**。每个模块各自创建隔离的临时 `HOME` / Profiles / Logs / DataDir / Core socket / Core 进程 / GUI 进程，互不依赖执行顺序。
+`scripts/e2e/run-gui-e2e.ps1` 用真实 Windows 窗口（`rabby-gui.exe`）+ 真实隔离 Core + 真实键盘鼠标驱动 GUI 验证；已从单条全流程拆分为**可独立运行的模块**。每个模块各自创建隔离的临时 `HOME` / Profiles / Logs / DataDir / Core socket / Core 进程 / GUI 进程，互不依赖执行顺序。
 
 > 注意：实机 e2e 脚本为 Windows PowerShell 5.1 编写，保持纯 ASCII（避免 BOM-less 编码问题）；`lib.ps1` 在启动时把控制台输出编码设为 UTF-8，以正确解析含中文的 CLI/Core JSON（如 `plugin list`）。
 
@@ -16,7 +16,7 @@ scripts/e2e/gui-e2e/modules/<module>.ps1    # 各模块测试函数
 
 - Profiles：`gui-local`（默认本地 cmd，含 `cwd`）、`gui-second`（第二个本地 cmd）。
 - `global.yaml`：带 `# e2e-global-comment` 注释（用于验证设置保存保留注释）、`app.locale: null`、`workspace.default_profile: gui-local`、logging 关闭并指向隔离日志目录、MCP 服务关闭。要求 12 个导航项（`general` / `appearance` / `connections` / `terminal` / `config-sync` / `hotkeys` / `plugins` / `config-file` / `logging` / `highlights` / `quick-commands` / `mcp`）；设置页通过 `settings-nav-<page-key>` 切换。
-- 数据根：`DOTTERM_DATA_DIR` 指向临时 `data/` 目录，隔离插件私有数据与 data-layout 探测；Core 仍通过 `--profile-dir` 指向临时 `profiles/`。
+- 数据根：`RABBY_DATA_DIR` 指向临时 `data/` 目录，隔离插件私有数据与 data-layout 探测；Core 仍通过 `--profile-dir` 指向临时 `profiles/`。
 - 快速命令：由原生命令栏数据文件 `<data-root>/state/quick_commands.json` 预置
   `chip`（`Chip` → `echo CHIP_RESULT_%Q%`）；不再写入 Profile YAML
   （`gui-local.yaml` 不再含 `quick_commands`）。
@@ -72,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 前置构建（共享 target）：
 
 ```bash
-cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui
+cargo build -p rabby-core -p rabby-cli -p rabby-gui
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke -BinDir D:/Workplace/Codes/.cargo-target/debug
 ```
 
@@ -92,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `quick-connect` | 连接选择器分组/筛选/Esc、打开配置文件夹（空查询满高面板底部 footer，真实唤起资源管理器）、单击连接已有配置、SSH 快速连接顶部密码浮层（顶部探测 + 窗口中心保持空白，取消无会话且已创建配置）、串口 `COM3` 顶部波特率浮层（取消无会话不新建；默认 115200 持久化验证） |
 | `reconnect` | 断开后状态栏 `status-reconnect`（最右）原地重连（保留 session id 与历史）、关闭 GUI 后重启附着现有会话、重启 Core 后恢复会话、自定义关闭按钮与最终进程状态 |
 | `status-bar` | 状态栏右下操作段顺序/位置断言与行为验证：`[插件更多（有外部插件工具栏动作时）] → [命令栏显隐 72] → [日志录制 64] → [重连 64 最右]`；无 dock-toggle 顶栏按钮；录制开关、dock-toggle 显隐 dock、重连 |
-| `plugins` | 原生功能与插件列表：Core `plugin.list` 不含 `com.dotterm.builtin.*`、设置→插件页无内置插件行、原生状态栏录制段调用 `session.logging`（`source=gui`）、原生命令栏显隐段与快速命令 chip 经 `session.input source=gui` 提交 |
+| `plugins` | 原生功能与插件列表：Core `plugin.list` 不含 `com.rabby.builtin.*`、设置→插件页无内置插件行、原生状态栏录制段调用 `session.logging`（`source=gui`）、原生命令栏显隐段与快速命令 chip 经 `session.input source=gui` 提交 |
 | `all` | 按注册顺序运行全部模块（每个模块独立环境） |
 
 每个模块输出自己的汇总行：`GUI E2E MODULE <name> PASSED (N checks)`；失败时输出诊断日志尾部、Core 日志尾部与非 0 退出码，并清理进程与临时目录。截图和诊断日志在 `target/gui-e2e/<module>/`（或 `-ArtifactDir` 对应子目录）。
@@ -117,11 +117,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 - CLI 目前没有 `profile delete` 子命令（`core-client` 有 `profile_delete`，但 CLI 未暴露）；脚本不再用无效的 `Invoke-Cli profile delete` 做假清理：`connections` 模块通过 GUI 删除确认清理复制副本；`quick-connect` 模块创建的 SSH/串口临时配置保留在该模块隔离的临时 Profile 目录中，随模块清理销毁。
 - `Open-Settings` / `Open-SettingsPage` 会校验左侧区域或内容区域 hash 是否切换成功；关键点击（应用页开关、插件开关、默认终端按钮）使用 `Click-Until` 轮询可观察结果并在点击丢失时重试（重试前先复查条件，避免重复切换），所有重试计入 `FocusRetries` 并写诊断日志（不掩盖真实失败）。
 - 密码/波特率浮层与连接选择器均无全屏暗色遮罩，因此检测使用顶部区域/中心区域像素 hash 对比，而非依赖 backdrop hash。
-- 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；`com.dotterm.builtin.*` 不再是插件（`entries` 中同名项不会匹配到插件）。
-- 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `dotterm-core`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `dotterm-gui.exe`（应使用默认 `gpu` feature）。
+- 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；`com.rabby.builtin.*` 不再是插件（`entries` 中同名项不会匹配到插件）。
+- 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `rabby-daemon`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `rabby-gui.exe`（应使用默认 `gpu` feature）。
 
 ## 已移除/不再测试的旧用例
 
 - 连接选择器右键菜单（编辑 Profile 文件、设为默认终端）已随产品移除；默认配置入口为「设置 → 配置和连接」顶部的默认配置下拉，由 `connections_ui_tests::pages` 覆盖。
-- 外部编辑器配置（`app.editor` / `DOTTERM_EDITOR` / `EDITOR`）、外部编辑器 helper、选择器右键编辑 Profile YAML、外部写文件热重载测试已全部移除；打开文件夹统一使用只读路径字段 + 尾部图标按钮。
+- 外部编辑器配置（`app.editor` / `RABBY_EDITOR` / `EDITOR`）、外部编辑器 helper、选择器右键编辑 Profile YAML、外部写文件热重载测试已全部移除；打开文件夹统一使用只读路径字段 + 尾部图标按钮。
 - 旧内置编辑器/侧边栏/Built-in 模板/editors 相关旧断言不再存在。

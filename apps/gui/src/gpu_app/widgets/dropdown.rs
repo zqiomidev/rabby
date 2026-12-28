@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, px, AnyElement, Bounds, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement, Pixels, Rgba, SharedString, StatefulInteractiveElement as _,

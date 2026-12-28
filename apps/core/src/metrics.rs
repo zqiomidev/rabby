@@ -5,8 +5,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dotterm_ipc::FrameStats;
-use dotterm_protocol::{CoreMetrics, Event, Message};
+use rabby_ipc::FrameStats;
+use rabby_protocol::{CoreMetrics, Event, Message};
 
 #[derive(Debug, Default)]
 pub struct MetricsStore {
@@ -68,7 +68,7 @@ impl MetricsStore {
             Message::Event(Event::TerminalDelta(_)) => add(&self.deltas_sent, 1),
             Message::Event(Event::TerminalResync { .. }) => add(&self.resyncs, 1),
             Message::Event(Event::TerminalDeltaShm { .. }) => add(&self.shm_frames_sent, 1),
-            Message::Response { body: dotterm_protocol::Response::SnapshotSlice(_), .. } => {
+            Message::Response { body: rabby_protocol::Response::SnapshotSlice(_), .. } => {
                 add(&self.snapshot_slices, 1)
             }
             _ => {}
@@ -172,7 +172,7 @@ pub fn current_rss_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{GlyphRun, LineDelta, TerminalDelta, TerminalSnapshotSlice};
+    use rabby_protocol::{GlyphRun, LineDelta, TerminalDelta, TerminalSnapshotSlice};
 
     fn delta(seq: u64) -> TerminalDelta {
         TerminalDelta {
@@ -208,7 +208,7 @@ mod tests {
             FrameStats { bytes: 30, encode_nanos: 2, decode_nanos: 0 },
             &Message::Response {
                 id: 1,
-                body: dotterm_protocol::Response::SnapshotSlice(TerminalSnapshotSlice {
+                body: rabby_protocol::Response::SnapshotSlice(TerminalSnapshotSlice {
                     session_id: "s1".into(),
                     seq: 1,
                     revision: 1,

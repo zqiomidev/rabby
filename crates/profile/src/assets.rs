@@ -1,6 +1,6 @@
 //! Shared icon asset validation (Profiles and plugin icon contributions).
 //!
-//! Kept in `dotterm-profile` so the Profile Registry and the Plugin SDK use
+//! Kept in `rabby-profile` so the Profile Registry and the Plugin SDK use
 //! one safe-SVG policy (docs/03 §4, docs/10 §6.4).
 
 /// Maximum accepted custom icon / plugin SVG asset size (bytes).

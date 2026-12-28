@@ -1,4 +1,4 @@
-//! End-to-end tests for the dotterm MCP Server.
+//! End-to-end tests for the rabby MCP Server.
 //!
 //! These tests exercise the real protocol path: an rmcp MCP client (or raw
 //! JSON-RPC / HTTP) talks to `mcp-server` (stdio or Streamable HTTP), which
@@ -6,7 +6,7 @@
 //! operation layer.
 //!
 //! Core setup:
-//! - By default the test spawns `target/debug/dotterm-core(.exe)` itself in a temp
+//! - By default the test spawns `target/debug/rabby-daemon(.exe)` itself in a temp
 //!   directory with an isolated `--profile-dir` and unique `--socket`.
 //! - When `PT_E2E_SOCKET` is set (used by `scripts/e2e/run-mcp-server-e2e.sh`),
 //!   the test uses that already-running Core and expects the `local-mcp`
@@ -24,9 +24,9 @@ use std::{
 };
 
 use anyhow::{anyhow, bail, Context, Result};
-use dotterm_ipc::BlockingConnection;
-use dotterm_mcp_server::{build_http_router, ServerContext, TransportMode};
-use dotterm_protocol::{ClientSource, Request, Response};
+use rabby_ipc::BlockingConnection;
+use rabby_mcp_server::{build_http_router, ServerContext, TransportMode};
+use rabby_protocol::{ClientSource, Request, Response};
 use rmcp::{
     model::{CallToolRequestParams, CallToolResult},
     service::RunningService,
@@ -36,7 +36,7 @@ use rmcp::{
     },
     RoleClient, ServiceExt,
 };
-use dotterm_secrets::{SecretResolver, SecretValue};
+use rabby_secrets::{SecretResolver, SecretValue};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::io::AsyncBufReadExt;
@@ -138,7 +138,7 @@ fn locate_core_binary() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    locate_binary("dotterm-core")
+    locate_binary("rabby-daemon")
 }
 
 fn locate_cli_binary() -> Option<PathBuf> {
@@ -148,15 +148,15 @@ fn locate_cli_binary() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    locate_binary("dotterm")
+    locate_binary("rabby")
 }
 
-/// Build a stdio MCP Server command from the CLI (`dotterm mcp`), which
+/// Build a stdio MCP Server command from the CLI (`rabby mcp`), which
 /// embeds the shared MCP Server library. Tests skip when the CLI binary has not
 /// been built yet (the e2e script always builds it and sets PT_CLI_BIN/BIN_DIR).
 fn mcp_stdio_command(socket: &str) -> Result<tokio::process::Command> {
     let cli = locate_cli_binary()
-        .context("dotterm CLI binary not found (run: cargo build -p dotterm-cli)")?;
+        .context("rabby CLI binary not found (run: cargo build -p rabby-cli)")?;
     let mut command = tokio::process::Command::new(cli);
     command.arg("--socket").arg(socket).arg("mcp");
     Ok(command)
@@ -166,7 +166,7 @@ fn skip_without_cli(test_name: &str) -> bool {
     if locate_cli_binary().is_some() {
         return false;
     }
-    eprintln!("skipping {test_name}: dotterm CLI binary not found (run: cargo build -p dotterm-cli)");
+    eprintln!("skipping {test_name}: rabby CLI binary not found (run: cargo build -p rabby-cli)");
     true
 }
 
@@ -201,7 +201,7 @@ fn core_ready(socket: &str) -> bool {
         conn.call(Request::SystemHello {
             client_name: "mcp-e2e-probe".into(),
             client_source: ClientSource::Cli,
-            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
         }),
         Ok(Response::Hello { .. })
     )
@@ -209,7 +209,7 @@ fn core_ready(socket: &str) -> bool {
 
 async fn setup_core() -> Result<Option<CoreGuard>> {
     if locate_cli_binary().is_none() && env::var("PT_E2E_REQUIRE_CORE").as_deref() != Ok("1") {
-        eprintln!("skipping Core-dependent MCP e2e test: dotterm CLI binary not found (run cargo build -p dotterm-cli)");
+        eprintln!("skipping Core-dependent MCP e2e test: rabby CLI binary not found (run cargo build -p rabby-cli)");
         return Ok(None);
     }
     if let Ok(socket) = env::var("PT_E2E_SOCKET") {
@@ -229,10 +229,10 @@ async fn setup_core() -> Result<Option<CoreGuard>> {
         if env::var("PT_E2E_REQUIRE_CORE").as_deref() == Ok("1") {
             bail!(
                 "Core binary not found (looked for PT_CORE_BIN and {})",
-                workspace_root().join("target/debug/dotterm-core").display()
+                workspace_root().join("target/debug/rabby-daemon").display()
             );
         }
-        eprintln!("skipping Core-dependent MCP e2e test: target/debug/dotterm-core binary not found (run `cargo build -p dotterm-core`)");
+        eprintln!("skipping Core-dependent MCP e2e test: target/debug/rabby-daemon binary not found (run `cargo build -p rabby-core`)");
         return Ok(None);
     };
 
@@ -395,7 +395,7 @@ async fn connect_stdio_with(
         command.env(key, value);
     }
     let transport = TokioChildProcess::new(command)
-        .context("failed to spawn dotterm mcp stdio child")?;
+        .context("failed to spawn rabby mcp stdio child")?;
     let client = tokio::time::timeout(Duration::from_secs(20), ().serve(transport))
         .await
         .context("timed out waiting for MCP initialize handshake")?
@@ -563,7 +563,7 @@ async fn raw_initialize(stdin: &mut tokio::process::ChildStdin, lines: &mut RawL
     .await?;
     let init = raw_read_response(lines, 1).await?;
     assert!(init.get("error").is_none(), "initialize failed: {init}");
-    assert_eq!(init["result"]["serverInfo"]["name"], "dotterm-mcp");
+    assert_eq!(init["result"]["serverInfo"]["name"], "rabby-mcp");
     raw_send(
         stdin,
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
@@ -1407,7 +1407,7 @@ async fn stdio_e2e_core_unavailable_is_structured_error_and_never_spawns_core() 
     let client = connect_stdio_with(
         &socket,
         &[],
-        &[("DOTTERM_CORE", missing_core.to_str().unwrap())],
+        &[("RABBY_CORE", missing_core.to_str().unwrap())],
     )
     .await?;
     let result = call_tool(&client, "terminal_status", json!({})).await?;
@@ -1417,7 +1417,7 @@ async fn stdio_e2e_core_unavailable_is_structured_error_and_never_spawns_core() 
         value["message"].as_str().unwrap_or_default().contains(&socket),
         "core_unavailable message should mention the socket: {value}"
     );
-    // If the server had tried to launch Core via DOTTERM_CORE it would
+    // If the server had tried to launch Core via RABBY_CORE it would
     // fail with core_not_found; core_unavailable proves no spawn was attempted.
     assert_eq!(value["code"], "core_unavailable");
     assert!(!socket.is_empty());
@@ -1438,7 +1438,7 @@ async fn mcp_server_profile_flag_with_missing_core_exits_with_core_unavailable()
     let output = mcp_stdio_command(&socket)?
         .arg("--profile")
         .arg(PROFILE_ID)
-        .env("DOTTERM_CORE", &missing_core)
+        .env("RABBY_CORE", &missing_core)
         .env("RUST_LOG", "warn")
         .stdin(Stdio::null())
         .output()
@@ -1939,11 +1939,11 @@ async fn cli_mcp_help_lists_profile_and_close_options() -> Result<()> {
         .stdin(Stdio::null())
         .output()
         .await
-        .context("failed to run dotterm mcp --help")?;
+        .context("failed to run rabby mcp --help")?;
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for needle in ["--profile", "--close-on-exit", "--socket"] {
-        assert!(stdout.contains(needle), "dotterm mcp --help missing {needle}: {stdout}");
+        assert!(stdout.contains(needle), "rabby mcp --help missing {needle}: {stdout}");
     }
     Ok(())
 }
@@ -1955,7 +1955,7 @@ async fn cli_mcp_help_lists_profile_and_close_options() -> Result<()> {
 #[tokio::test]
 async fn cli_mcp_profile_does_not_start_core_and_reports_core_unavailable() -> Result<()> {
     let Some(cli_bin) = locate_cli_binary() else {
-        eprintln!("skipping `cli mcp` e2e test: target/debug/dotterm binary not found (run `cargo build -p dotterm-cli`)");
+        eprintln!("skipping `cli mcp` e2e test: target/debug/rabby binary not found (run `cargo build -p rabby-cli`)");
         return Ok(());
     };
     let socket = unique_socket("cli-mcp-missing-core");
@@ -1969,7 +1969,7 @@ async fn cli_mcp_profile_does_not_start_core_and_reports_core_unavailable() -> R
         .arg("mcp")
         .arg("--profile")
         .arg(PROFILE_ID)
-        .env("DOTTERM_CORE", &missing_core)
+        .env("RABBY_CORE", &missing_core)
         .stdin(Stdio::null())
         .output()
         .await
@@ -1985,7 +1985,7 @@ async fn cli_mcp_profile_does_not_start_core_and_reports_core_unavailable() -> R
 #[tokio::test]
 async fn cli_mcp_runs_stdio_mcp_without_core_and_tools_report_core_unavailable() -> Result<()> {
     let Some(cli_bin) = locate_cli_binary() else {
-        eprintln!("skipping `cli mcp` e2e test: target/debug/dotterm binary not found");
+        eprintln!("skipping `cli mcp` e2e test: target/debug/rabby binary not found");
         return Ok(());
     };
     let socket = unique_socket("cli-mcp-stdio");
@@ -1997,7 +1997,7 @@ async fn cli_mcp_runs_stdio_mcp_without_core_and_tools_report_core_unavailable()
         .arg("--socket")
         .arg(&socket)
         .arg("mcp")
-        .env("DOTTERM_CORE", &missing_core)
+        .env("RABBY_CORE", &missing_core)
         .env("RUST_LOG", "warn")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2045,7 +2045,7 @@ async fn cli_mcp_runs_stdio_mcp_without_core_and_tools_report_core_unavailable()
 // Core-embedded Streamable HTTP (auto_start + access/limits + hot reload)
 // ---------------------------------------------------------------------------
 
-fn mcp_http_status(socket: &str) -> Result<dotterm_protocol::McpServerStatus> {
+fn mcp_http_status(socket: &str) -> Result<rabby_protocol::McpServerStatus> {
     match core_request(socket, Request::McpHttpStatus)? {
         Response::McpHttpStatus { servers } => servers
             .into_iter()
@@ -2057,9 +2057,9 @@ fn mcp_http_status(socket: &str) -> Result<dotterm_protocol::McpServerStatus> {
 
 async fn wait_mcp_http_state(
     socket: &str,
-    expected: dotterm_protocol::McpState,
+    expected: rabby_protocol::McpState,
     timeout: Duration,
-) -> Result<dotterm_protocol::McpServerStatus> {
+) -> Result<rabby_protocol::McpServerStatus> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let status = mcp_http_status(socket)?;
@@ -2165,7 +2165,7 @@ async fn embedded_core_http_autostart_auth_host_origin_limits_and_tool_source() 
         "    access:\n      allowed_origins: [\"{allowed_origin}\"]\n    limits:\n      max_body_bytes: 1024\n"
     );
     let _guard = GlobalProfileGuard::set(&core.socket, &embedded_global_yaml(port, &secret_uri, &extra))?;
-    let status = wait_mcp_http_state(&core.socket, dotterm_protocol::McpState::Connected, Duration::from_secs(15)).await?;
+    let status = wait_mcp_http_state(&core.socket, rabby_protocol::McpState::Connected, Duration::from_secs(15)).await?;
     assert!(status.enabled);
     assert_eq!(status.auto_start, Some(true));
     assert!(status.connected);
@@ -2288,7 +2288,7 @@ async fn embedded_core_http_autostart_auth_host_origin_limits_and_tool_source() 
     // Dropping the guard restores the default global profile -> hot stop and
     // port release without restarting Core.
     drop(_guard);
-    let stopped = wait_mcp_http_state(&core.socket, dotterm_protocol::McpState::Stopped, Duration::from_secs(15)).await?;
+    let stopped = wait_mcp_http_state(&core.socket, rabby_protocol::McpState::Stopped, Duration::from_secs(15)).await?;
     assert!(!stopped.connected);
     assert!(wait_tcp_closed(&addr, Duration::from_secs(5)).await, "port not released after hot disable");
     std::net::TcpListener::bind(&addr).context("released embedded HTTP port must be bindable")?;
@@ -2370,7 +2370,7 @@ async fn embedded_core_http_access_controls_trusted_proxy_hot_rebind_and_permiss
 
     // 1) Default access: loopback allowed; untrusted XFF headers are ignored.
     let _guard = GlobalProfileGuard::set(&core.socket, &embedded_global_yaml(port1, &secret_uri, ""))?;
-    wait_mcp_http_state(&core.socket, dotterm_protocol::McpState::Connected, Duration::from_secs(15)).await?;
+    wait_mcp_http_state(&core.socket, rabby_protocol::McpState::Connected, Duration::from_secs(15)).await?;
     let spoofed = raw_http_first_bytes(
         &addr1,
         &[("X-Forwarded-For", "203.0.113.9")],
@@ -2428,7 +2428,7 @@ async fn embedded_core_http_access_controls_trusted_proxy_hot_rebind_and_permiss
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         let status = mcp_http_status(&core.socket)?;
-        if status.state == dotterm_protocol::McpState::Connected
+        if status.state == rabby_protocol::McpState::Connected
             && status.bind.as_deref() == Some(addr2.as_str())
         {
             break;
@@ -2458,7 +2458,7 @@ async fn embedded_core_http_access_controls_trusted_proxy_hot_rebind_and_permiss
     let status_json = call_ok(&client, "terminal_status", json!({})).await?;
     assert!(status_json["version"].is_string());
     let _ = client.cancel().await;
-    assert_eq!(mcp_http_status(&core.socket)?.state, dotterm_protocol::McpState::Connected);
+    assert_eq!(mcp_http_status(&core.socket)?.state, rabby_protocol::McpState::Connected);
     Ok(())
 }
 
@@ -2478,7 +2478,7 @@ async fn embedded_core_http_token_unavailable_and_invalid_config_stay_failed_wit
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         let status = mcp_http_status(&core.socket)?;
-        if status.state == dotterm_protocol::McpState::Failed {
+        if status.state == rabby_protocol::McpState::Failed {
             let error = status.error.clone().unwrap_or_default();
             assert!(
                 error.contains("mcp_http_token_unavailable"),
@@ -2505,7 +2505,7 @@ async fn embedded_core_http_token_unavailable_and_invalid_config_stay_failed_wit
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let status = mcp_http_status(&core.socket)?;
-        if status.state == dotterm_protocol::McpState::Failed
+        if status.state == rabby_protocol::McpState::Failed
             && status.error.as_deref().unwrap_or_default().contains("mcp_transport_disabled")
         {
             break;
@@ -2585,8 +2585,8 @@ async fn spawn_dedicated_core(
         .args(extra_args)
         .env("HOME", &home)
         .env("USERPROFILE", &home)
-        .env("DOTTERM_DATA_DIR", &data)
-        .env("DOTTERM_STATE_DIR", tmp.path().join("state"))
+        .env("RABBY_DATA_DIR", &data)
+        .env("RABBY_STATE_DIR", tmp.path().join("state"))
         .env("RUST_LOG", "info")
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_out))
@@ -2622,7 +2622,7 @@ async fn embedded_core_http_accepts_generated_plaintext_token() -> Result<()> {
     )?;
     let status = wait_mcp_http_state(
         &core.socket,
-        dotterm_protocol::McpState::Connected,
+        rabby_protocol::McpState::Connected,
         Duration::from_secs(15),
     )
     .await?;
@@ -2673,7 +2673,7 @@ async fn embedded_core_startup_autostart_exit_releases_port_and_override_suppres
     let addr = format!("127.0.0.1:{port}");
     let global = embedded_global_yaml(port, &secret_uri, "");
     let (mut guard, log_path) = spawn_dedicated_core(&global, &[], &[]).await?;
-    wait_mcp_http_state(&guard.socket, dotterm_protocol::McpState::Connected, Duration::from_secs(15)).await?;
+    wait_mcp_http_state(&guard.socket, rabby_protocol::McpState::Connected, Duration::from_secs(15)).await?;
     assert!(wait_tcp_open(&addr, Duration::from_secs(5)).await);
     let response = raw_http_first_bytes(&addr, &[], INITIALIZE_BODY).await?;
     assert_eq!(status_code(&response), 401, "embedded startup auth: {response}");
@@ -2692,7 +2692,7 @@ async fn embedded_core_startup_autostart_exit_releases_port_and_override_suppres
     let global_off = embedded_global_yaml(port_off, &secret_uri, "");
     let (mut off_guard, _) = spawn_dedicated_core(&global_off, &["--no-mcp-autostart"], &[]).await?;
     let status = mcp_http_status(&off_guard.socket)?;
-    assert_eq!(status.state, dotterm_protocol::McpState::Disabled);
+    assert_eq!(status.state, rabby_protocol::McpState::Disabled);
     assert!(!status.connected);
     assert!(!wait_tcp_open(&addr_off, Duration::from_millis(300)).await, "--no-mcp-autostart must not bind");
     assert!(core_ready(&off_guard.socket));
@@ -2706,11 +2706,11 @@ async fn embedded_core_startup_autostart_exit_releases_port_and_override_suppres
     let (mut env_guard, _) = spawn_dedicated_core(
         &global_env,
         &[],
-        &[("DOTTERM_NO_MCP_AUTOSTART", "1")],
+        &[("RABBY_NO_MCP_AUTOSTART", "1")],
     )
     .await?;
     let status = mcp_http_status(&env_guard.socket)?;
-    assert_eq!(status.state, dotterm_protocol::McpState::Disabled);
+    assert_eq!(status.state, rabby_protocol::McpState::Disabled);
     assert!(!wait_tcp_open(&addr_env, Duration::from_millis(300)).await, "env override must not bind");
     let _ = env_guard.child.kill().await;
     let _ = env_guard.child.wait().await;

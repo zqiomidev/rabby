@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use dotterm_plugin::PluginHostOptions;
-use dotterm_protocol::{
+use rabby_plugin::PluginHostOptions;
+use rabby_protocol::{
     ClientSource, ConnectionType, Event, HookEvent, LineDelta, GlyphRun, Message, PluginKind,
     PluginRuntimeState, PluginTarget, Request, Response, SessionInfo, SessionState, Target,
     TerminalDelta,
@@ -35,7 +35,7 @@ $line = [Console]::In.ReadLine()
 if ($null -eq $line) { exit 2 }
 $msg = $line | ConvertFrom-Json
 if ($msg.type -ne 'hello') { exit 3 }
-[Console]::Out.WriteLine('{"type":"ready","plugin_id":"' + $env:DOTTERM_PLUGIN_ID + '"}')
+[Console]::Out.WriteLine('{"type":"ready","plugin_id":"' + $env:RABBY_PLUGIN_ID + '"}')
 [Console]::Out.Flush()
 while (($line = [Console]::In.ReadLine()) -ne $null) {
   $m = $line | ConvertFrom-Json
@@ -57,7 +57,7 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
         r#"#!/bin/sh
 read line || exit 2
 case "$line" in *'"type":"hello"'*) ;; *) exit 3;; esac
-printf '{"type":"ready","plugin_id":"%s"}\n' "$DOTTERM_PLUGIN_ID"
+printf '{"type":"ready","plugin_id":"%s"}\n' "$RABBY_PLUGIN_ID"
 while IFS= read -r line; do
   rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
   case "$line" in
@@ -130,7 +130,7 @@ async fn core_with_plugins(
     }
     let store = Arc::new(ProfileStore::with_dirs(vec![(
         dir.path().to_path_buf(),
-        dotterm_profile_store::ProfileScope::Extra,
+        rabby_profile_store::ProfileScope::Extra,
     )]));
     let supervisor = Arc::new(SessionSupervisor::new());
     let (events, _) = broadcast::channel(256);
@@ -171,7 +171,7 @@ async fn hello_plugin_conn(
             Request::SystemHello {
                 client_name: "plugin-test".into(),
                 client_source: ClientSource::Plugin,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             },
             &tx,
             &mut conn,
@@ -407,7 +407,7 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
     assert_eq!(main.contributions.toolbar[0].action, "echo");
     // Former builtin plugins are native features and never appear as plugins.
     assert!(
-        !plugins.iter().any(|p| p.id.starts_with("com.dotterm.builtin.")),
+        !plugins.iter().any(|p| p.id.starts_with("com.rabby.builtin.")),
         "builtin plugins must not be listed"
     );
     let limited = plugins.iter().find(|p| p.id == "com.example.limited").unwrap();
@@ -445,7 +445,7 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
                 Request::SystemHello {
                     client_name: "p".into(),
                     client_source: ClientSource::Plugin,
-                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                    protocol_version: rabby_protocol::PROTOCOL_VERSION,
                 },
                 &tx,
                 &mut conn,
@@ -868,7 +868,7 @@ async fn plugin_session_read_is_bounded_filtered_and_permission_checked() {
     assert!(!result.text.contains("ssh_password"));
     assert!(!result.truncated);
     assert!(result.byte_len as usize == result.text.len());
-    assert!(result.line_count as usize <= dotterm_protocol::SESSION_READ_DEFAULT_LINES as usize);
+    assert!(result.line_count as usize <= rabby_protocol::SESSION_READ_DEFAULT_LINES as usize);
     assert!(!result.text.ends_with('\n'));
 
     // Filter + tail + byte limits.

@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-terminal-render"
+name = "rabby-terminal-render"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-protocol = { workspace = true }
-dotterm-logging = { workspace = true }
+rabby-protocol = { workspace = true }
+rabby-logging = { workspace = true }
 thiserror = { workspace = true }
 unicode-width = { workspace = true }

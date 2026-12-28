@@ -142,7 +142,7 @@ impl GuiApp {
 impl GuiApp {
     /// All known themes: `(id, display name, mode)`, sorted by id (built-ins
     /// included via `ThemeRegistry`).
-    pub(in crate::gpu_app) fn theme_list(&self) -> Vec<(String, String, dotterm_theme::ThemeMode)> {
+    pub(in crate::gpu_app) fn theme_list(&self) -> Vec<(String, String, rabby_theme::ThemeMode)> {
         self.theme_registry
             .ids()
             .into_iter()
@@ -172,7 +172,7 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(in crate::gpu_app) fn open_plugins_folder(&mut self, cx: &mut Context<Self>) {
-        let dir = dotterm_paths::plugins_dir();
+        let dir = rabby_paths::plugins_dir();
         if let Err(err) = std::fs::create_dir_all(&dir) {
             self.notice_error(
                 t_args("notices.open_folder_failed", &[("message", err.to_string())]),
@@ -203,7 +203,7 @@ impl GuiApp {
             return false;
         };
         let frame = session.grid.frame();
-        let text = dotterm_terminal_render::selected_text(&frame, &selection);
+        let text = rabby_terminal_render::selected_text(&frame, &selection);
         if text.is_empty() {
             return false;
         }

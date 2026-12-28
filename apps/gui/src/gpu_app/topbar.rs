@@ -11,8 +11,8 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, WindowControlArea,
 };
-use dotterm_theme::MetricsKey;
-use dotterm_ui_kit::layout;
+use rabby_theme::MetricsKey;
+use rabby_ui_kit::layout;
 
 use super::icons::{ui_icon_inline, IconTier};
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
@@ -20,7 +20,7 @@ use super::widgets::*;
 use super::util::{rp, tip, type_label, DragGhost};
 use super::{GuiApp, TabDrag};
 use crate::i18n::{t, t_args};
-use dotterm_protocol::ConnectionType;
+use rabby_protocol::ConnectionType;
 
 /// Base (unscaled) top-bar action sizes shared by layout math and rendering.
 #[derive(Clone, Copy, Debug)]
@@ -618,12 +618,12 @@ impl GuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{ConnectionType, SessionState};
+    use rabby_protocol::{ConnectionType, SessionState};
 
     fn app_with_tabs(count: usize) -> GuiApp {
         let mut app = GuiApp::new();
         for idx in 0..count {
-            app.tab_bar.tabs.push(dotterm_ui_kit::TabItem::new(
+            app.tab_bar.tabs.push(rabby_ui_kit::TabItem::new(
                 format!("tab-{idx}"),
                 format!("Tab {idx}"),
                 SessionState::Connected,

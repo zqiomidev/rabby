@@ -1,8 +1,8 @@
 //! Pure helpers for the bottom command bar.
 
-use dotterm_protocol::Target;
-use dotterm_terminal_input::{encode_key, encode_paste, Key, KeyEvent};
-use dotterm_ui_kit::{QuickChip, TargetSelector};
+use rabby_protocol::Target;
+use rabby_terminal_input::{encode_key, encode_paste, Key, KeyEvent};
+use rabby_ui_kit::{QuickChip, TargetSelector};
 
 /// How the command bar draft should be delivered to Core.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -535,7 +535,7 @@ pub fn draft_args_hint(draft: &str, declared: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_ui_kit::QuickBarState;
+    use rabby_ui_kit::QuickBarState;
 
     fn chip(needs_args: bool, template: &str) -> QuickChip {
         QuickChip {

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use dotterm_protocol::ProfileSummary;
+use rabby_protocol::ProfileSummary;
 
 use crate::profile_parse::{is_terminal_kind, ProfileMeta};
 use crate::profile_templates::validate_profile_id;

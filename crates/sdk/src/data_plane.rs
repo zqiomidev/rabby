@@ -8,8 +8,8 @@
 
 use std::fmt;
 
-use dotterm_core_client::AsyncEventConnection;
-use dotterm_ipc::data_plane::{ReadError, ShmReader};
+use rabby_core_client::AsyncEventConnection;
+use rabby_ipc::data_plane::{ReadError, ShmReader};
 
 use crate::error::{ErrorCode, SdkError};
 use crate::events::Event;
@@ -92,7 +92,7 @@ impl DataPlaneSession {
                 .with_details(serde_json::json!({"reason": "gap", "seq": seq})))
             }
         };
-        let delta: dotterm_protocol::TerminalDelta =
+        let delta: rabby_protocol::TerminalDelta =
             serde_json::from_slice(&bytes).map_err(|e| {
                 SdkError::new(
                     ErrorCode::DataPlaneError,

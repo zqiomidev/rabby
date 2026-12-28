@@ -19,7 +19,7 @@
 #   RUN_GUI=0        skip the real desktop GUI measurement
 #   RUN_GUI_SHM=0    only run GUI with default JSON Core data plane
 #   GUI_ITERATIONS=20
-# Build prerequisites: cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui
+# Build prerequisites: cargo build -p rabby-core -p rabby-cli -p rabby-gui
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -35,7 +35,7 @@ step() {
   local title="$1"; shift
   echo "== $title"
   local log
-  log="$(mktemp "${TMPDIR:-/tmp}/dotterm-latency.XXXXXX.log")"
+  log="$(mktemp "${TMPDIR:-/tmp}/rabby-latency.XXXXXX.log")"
   if "$@" >"$log" 2>&1; then
     grep -E "PERF |^test result" "$log" | sed 's/^/  /'
   else
@@ -47,11 +47,11 @@ step() {
 }
 
 step "Core + PTY + JSON IPC: ll typing latency (p50/p95/p99/max)" \
-  cargo test -p dotterm-core --bin dotterm-core perf_input_latency -- --ignored --nocapture --test-threads=1
+  cargo test -p rabby-daemon --bin rabby-daemon perf_input_latency -- --ignored --nocapture --test-threads=1
 
 if [ "$IS_WINDOWS" = "1" ]; then
   step "JSON IPC vs shared-memory data plane: bulk 1200-line output" \
-    cargo test -p dotterm-core --bin dotterm-core perf_data_plane -- --ignored --nocapture --test-threads=1
+    cargo test -p rabby-daemon --bin rabby-daemon perf_data_plane -- --ignored --nocapture --test-threads=1
 fi
 
 if [ "$IS_WINDOWS" = "1" ] && [ "${RUN_GUI:-1}" = "1" ]; then

@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use dotterm_protocol::{
+use rabby_protocol::{
     is_known_plugin_event, is_known_plugin_operation, is_plugin_forbidden_permission,
     is_valid_contribution_id, is_valid_plugin_id, PluginDiagnostic, PluginKind, PluginTarget,
     PLUGIN_API_MAJOR, PLUGIN_SCHEMA_VERSION,
@@ -22,9 +22,9 @@ use sha2::{Digest, Sha256};
 
 pub const MANIFEST_FILE: &str = "plugin.yaml";
 pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
-pub const DEFAULT_RUNTIME_TIMEOUT_MS: u64 = dotterm_profile::DEFAULT_WASM_TIMEOUT_MS;
-pub const MIN_RUNTIME_TIMEOUT_MS: u64 = dotterm_profile::MIN_WASM_TIMEOUT_MS;
-pub const MAX_RUNTIME_TIMEOUT_MS: u64 = dotterm_profile::MAX_WASM_TIMEOUT_MS;
+pub const DEFAULT_RUNTIME_TIMEOUT_MS: u64 = rabby_profile::DEFAULT_WASM_TIMEOUT_MS;
+pub const MIN_RUNTIME_TIMEOUT_MS: u64 = rabby_profile::MIN_WASM_TIMEOUT_MS;
+pub const MAX_RUNTIME_TIMEOUT_MS: u64 = rabby_profile::MAX_WASM_TIMEOUT_MS;
 pub const DEFAULT_TOOLBAR_LOCATION: &str = "session_toolbar_more";
 pub const TOOLBAR_LOCATIONS: &[&str] = &["session_toolbar_more", "top_bar_menu", "command_palette"];
 pub const MAX_CONTRIBUTION_ITEMS: usize = 64;
@@ -35,20 +35,20 @@ pub const MAX_QUICK_COMMAND_CHARS: usize = 2048;
 pub const MAX_WASM_BYTES: u64 = 8 * 1024 * 1024;
 pub const DEFAULT_WASM_FILE: &str = "plugin.wasm";
 pub const DEFAULT_WASM_MAX_MEMORY_BYTES: u64 =
-    dotterm_profile::DEFAULT_WASM_MAX_MEMORY_BYTES;
-pub const MIN_WASM_MAX_MEMORY_BYTES: u64 = dotterm_profile::MIN_WASM_MAX_MEMORY_BYTES;
-pub const MAX_WASM_MAX_MEMORY_BYTES: u64 = dotterm_profile::MAX_WASM_MAX_MEMORY_BYTES;
-pub const DEFAULT_WASM_MAX_FUEL: u64 = dotterm_profile::DEFAULT_WASM_MAX_FUEL;
-pub const MIN_WASM_MAX_FUEL: u64 = dotterm_profile::MIN_WASM_MAX_FUEL;
-pub const MAX_WASM_MAX_FUEL: u64 = dotterm_profile::MAX_WASM_MAX_FUEL;
+    rabby_profile::DEFAULT_WASM_MAX_MEMORY_BYTES;
+pub const MIN_WASM_MAX_MEMORY_BYTES: u64 = rabby_profile::MIN_WASM_MAX_MEMORY_BYTES;
+pub const MAX_WASM_MAX_MEMORY_BYTES: u64 = rabby_profile::MAX_WASM_MAX_MEMORY_BYTES;
+pub const DEFAULT_WASM_MAX_FUEL: u64 = rabby_profile::DEFAULT_WASM_MAX_FUEL;
+pub const MIN_WASM_MAX_FUEL: u64 = rabby_profile::MIN_WASM_MAX_FUEL;
+pub const MAX_WASM_MAX_FUEL: u64 = rabby_profile::MAX_WASM_MAX_FUEL;
 pub const STATUS_BAR_SLOTS: &[&str] = &[
-    dotterm_protocol::STATUS_BAR_SLOT_LEFT,
-    dotterm_protocol::STATUS_BAR_SLOT_RIGHT,
+    rabby_protocol::STATUS_BAR_SLOT_LEFT,
+    rabby_protocol::STATUS_BAR_SLOT_RIGHT,
 ];
 pub const STATUS_BAR_KINDS: &[&str] = &[
-    dotterm_protocol::STATUS_BAR_KIND_STATUS,
-    dotterm_protocol::STATUS_BAR_KIND_TOGGLE,
-    dotterm_protocol::STATUS_BAR_KIND_BUTTON,
+    rabby_protocol::STATUS_BAR_KIND_STATUS,
+    rabby_protocol::STATUS_BAR_KIND_TOGGLE,
+    rabby_protocol::STATUS_BAR_KIND_BUTTON,
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,7 +99,7 @@ impl WasmRuntimeSpec {
     /// defaults. Explicit manifest values always win; out-of-range global
     /// values (e.g. hand-edited without validation) are ignored in favour of
     /// the built-in defaults.
-    pub fn resolved_with(&self, defaults: &dotterm_profile::GlobalWasmConfig) -> Self {
+    pub fn resolved_with(&self, defaults: &rabby_profile::GlobalWasmConfig) -> Self {
         let mut out = self.clone();
         if !self.timeout_ms_explicit {
             if let Some(v) = defaults
@@ -274,13 +274,13 @@ impl PluginManifest {
     }
 
     /// Protocol contributions projection for `plugin.list` / `plugin.status`.
-    pub fn wire_contributions(&self) -> dotterm_protocol::PluginContributions {
-        dotterm_protocol::PluginContributions {
+    pub fn wire_contributions(&self) -> rabby_protocol::PluginContributions {
+        rabby_protocol::PluginContributions {
             toolbar: self
                 .contributes
                 .toolbar
                 .iter()
-                .map(|t| dotterm_protocol::PluginToolbarItem {
+                .map(|t| rabby_protocol::PluginToolbarItem {
                     id: t.id.clone(),
                     label: t.label.clone(),
                     icon: t.icon.clone(),
@@ -293,7 +293,7 @@ impl PluginManifest {
                 .contributes
                 .actions
                 .iter()
-                .map(|a| dotterm_protocol::PluginActionItem {
+                .map(|a| rabby_protocol::PluginActionItem {
                     id: a.id.clone(),
                     label: a.label.clone(),
                     description: a.description.clone(),
@@ -303,7 +303,7 @@ impl PluginManifest {
                 .contributes
                 .status_bar
                 .iter()
-                .map(|s| dotterm_protocol::PluginStatusBarItem {
+                .map(|s| rabby_protocol::PluginStatusBarItem {
                     id: s.id.clone(),
                     text: s.text.clone(),
                     icon: s.icon.clone(),
@@ -322,14 +322,14 @@ impl PluginManifest {
                 .contributes
                 .command_bar
                 .as_ref()
-                .map(|c| dotterm_protocol::PluginCommandBarContribution {
+                .map(|c| rabby_protocol::PluginCommandBarContribution {
                     id: c.id.clone(),
                     placeholder: c.placeholder.clone(),
                     show_input: c.show_input,
                     quick_commands: c
                         .quick_commands
                         .iter()
-                        .map(|q| dotterm_protocol::PluginQuickCommandItem {
+                        .map(|q| rabby_protocol::PluginQuickCommandItem {
                             id: q.id.clone(),
                             name: q.name.clone(),
                             command: q.command.clone(),
@@ -343,7 +343,7 @@ impl PluginManifest {
                 .contributes
                 .cli_commands
                 .iter()
-                .map(|c| dotterm_protocol::PluginCliCommandItem {
+                .map(|c| rabby_protocol::PluginCliCommandItem {
                     id: c.id.clone(),
                     about: c.about.clone(),
                 })
@@ -609,8 +609,8 @@ fn parse_kind(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> PluginK
             PluginKind::External
         }
         Some(Value::String(s)) => match s.trim() {
-            dotterm_protocol::PLUGIN_KIND_WASM => PluginKind::Wasm,
-            dotterm_protocol::PLUGIN_KIND_EXTERNAL => PluginKind::External,
+            rabby_protocol::PLUGIN_KIND_WASM => PluginKind::Wasm,
+            rabby_protocol::PLUGIN_KIND_EXTERNAL => PluginKind::External,
             other => {
                 diags.push(err_diag(
                     "plugin.manifest.kind",
@@ -1091,7 +1091,7 @@ fn parse_permission_list(
             ));
             continue;
         };
-        if is_plugin_forbidden_permission(name) || dotterm_profile::is_secret_like(name) {
+        if is_plugin_forbidden_permission(name) || rabby_profile::is_secret_like(name) {
             diags.push(err_diag(
                 "plugin.manifest.forbidden_permission",
                 format!(
@@ -1112,12 +1112,12 @@ fn parse_permission_list(
                 if is_ops {
                     format!(
                         "unknown plugin operation '{name}' ignored (supported: {})",
-                        dotterm_protocol::PLUGIN_OPERATIONS.join(", ")
+                        rabby_protocol::PLUGIN_OPERATIONS.join(", ")
                     )
                 } else {
                     format!(
                         "unknown plugin event '{name}' ignored (supported: {})",
-                        dotterm_protocol::PLUGIN_EVENTS.join(", ")
+                        rabby_protocol::PLUGIN_EVENTS.join(", ")
                     )
                 },
                 &path,
@@ -1398,7 +1398,7 @@ fn parse_contributes(raw: Option<&Value>, diags: &mut Vec<PluginDiagnostic>) -> 
                     continue;
                 }
                 let slot = match s.get("slot") {
-                    None | Some(Value::Null) => dotterm_protocol::STATUS_BAR_SLOT_RIGHT.to_string(),
+                    None | Some(Value::Null) => rabby_protocol::STATUS_BAR_SLOT_RIGHT.to_string(),
                     Some(Value::String(v)) if STATUS_BAR_SLOTS.contains(&v.as_str()) => v.clone(),
                     Some(Value::String(v)) => {
                         diags.push(err_diag(

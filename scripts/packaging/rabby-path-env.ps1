@@ -3,7 +3,7 @@
     Adds or removes a directory entry in the current user's PATH.
 
 .DESCRIPTION
-    Called by the Dotterm NSIS installer/uninstaller. Modifies
+    Called by the Rabby NSIS installer/uninstaller. Modifies
     HKCU\Environment\Path (the per-user PATH matching the per-user install
     scope) while preserving existing entries, their order and the registry
     value type (REG_EXPAND_SZ / REG_SZ). Entries are compared
@@ -14,8 +14,8 @@
     without a relogin.
 
     Usage:
-      powershell.exe -NoProfile -ExecutionPolicy Bypass -File dotterm-path-env.ps1 add "C:\path\bin"
-      powershell.exe -NoProfile -ExecutionPolicy Bypass -File dotterm-path-env.ps1 remove "C:\path\bin"
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File rabby-path-env.ps1 add "C:\path\bin"
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File rabby-path-env.ps1 remove "C:\path\bin"
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
@@ -37,12 +37,12 @@ function Normalize-PathEntry([string]$Entry) {
 }
 
 function Send-EnvironmentChange {
-    if (-not ('Dotterm.EnvBroadcast' -as [type])) {
+    if (-not ('Rabby.EnvBroadcast' -as [type])) {
         $source = @'
 using System;
 using System.Runtime.InteropServices;
 
-namespace Dotterm {
+namespace Rabby {
     public static class EnvBroadcast {
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessageTimeout(
@@ -59,7 +59,7 @@ namespace Dotterm {
 '@
         Add-Type -TypeDefinition $source -Language CSharp
     }
-    [Dotterm.EnvBroadcast]::Notify()
+    [Rabby.EnvBroadcast]::Notify()
 }
 
 $target = Normalize-PathEntry $Directory

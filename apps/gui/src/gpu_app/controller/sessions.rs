@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 use gpui::{
     AppContext, Context, Window,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     ConnectionType, SessionInfo, SessionState, TerminalDelta, TerminalSnapshot,
 };
-use dotterm_terminal_render::TerminalGrid;
-use dotterm_ui_kit::TabItem;
+use rabby_terminal_render::TerminalGrid;
+use rabby_ui_kit::TabItem;
 
 use crate::external_open;
 use crate::frame_pipeline::{
@@ -387,7 +387,7 @@ impl GuiApp {
     }
 
     pub(crate) fn open_profiles_folder(&mut self, cx: &mut Context<Self>) {
-        let dir = dotterm_paths::profiles_dir();
+        let dir = rabby_paths::profiles_dir();
         if let Err(err) = std::fs::create_dir_all(&dir) {
             self.notice_error(
                 t_args("notices.open_folder_failed", &[("message", err.to_string())]),
@@ -935,7 +935,7 @@ impl GuiApp {
     /// response. If deltas already accumulated local rows that Core's capture
     /// covers (`grid.seq() <= history.seq`), replace them with the complete
     /// Core history; otherwise prepend Core's older rows in front of them.
-    pub(crate) fn apply_history(&mut self, history: dotterm_protocol::TerminalHistory) {
+    pub(crate) fn apply_history(&mut self, history: rabby_protocol::TerminalHistory) {
         if let Some(session) = self.sessions.get_mut(&history.session_id) {
             session.history_in_flight = false;
             session.history_loaded = true;

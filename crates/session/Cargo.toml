@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-session"
+name = "rabby-session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,16 +8,16 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-profile.workspace = true
-dotterm-protocol.workspace = true
-dotterm-terminal-model.workspace = true
+rabby-profile.workspace = true
+rabby-protocol.workspace = true
+rabby-terminal-model.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-dotterm-logging = { path = "../logging" }
+rabby-logging = { path = "../logging" }
 regex = { workspace = true }
 
 [dev-dependencies]

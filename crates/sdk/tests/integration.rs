@@ -11,11 +11,11 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
 use common::{known_event, spawn_fake_core, FakeConfig};
-use dotterm_protocol::{
+use rabby_protocol::{
     ClientSource, Event as ProtoEvent, HookEvent as ProtoHookEvent, Request,
     SessionState as ProtoSessionState, Target as ProtoTarget, PROTOCOL_VERSION,
 };
-use dotterm_sdk::{
+use rabby_sdk::{
     BlockingClient, Cancellation, Client, ClientOptions, CommandRunOptions, ErrorCode, Event,
     EventFilter, HookEvent, HookFilter, PluginClient, PluginIdentity, RetryPolicy, SDK_VERSION,
     SessionCloseOptions, SessionHistoryOptions, SessionInput, SessionInputOptions,
@@ -140,7 +140,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     assert!(requests.iter().any(|request| matches!(
         request,
         Request::SystemHello { client_name, client_source: ClientSource::Sdk, protocol_version: 1 }
-            if client_name == "dotterm-sdk"
+            if client_name == "rabby-sdk"
     )));
     assert!(requests.iter().any(|request| matches!(
         request,
@@ -195,7 +195,7 @@ async fn event_filter_restricts_names_and_terminal_output() {
             id: "demo".into(),
             revision: 3,
         }),
-        known_event(ProtoEvent::TerminalDelta(dotterm_protocol::TerminalDelta {
+        known_event(ProtoEvent::TerminalDelta(rabby_protocol::TerminalDelta {
             session_id: "s-1".into(),
             seq: 1,
             revision: 1,
@@ -210,7 +210,7 @@ async fn event_filter_restricts_names_and_terminal_output() {
     let mut subscription = client
         .events()
         .subscribe(
-            dotterm_sdk::EventFilter::new()
+            rabby_sdk::EventFilter::new()
                 .events(["profileChanged"])
                 .include_terminal_output(false),
         )
@@ -270,13 +270,13 @@ async fn session_subscribe_returns_initial_snapshot_and_replayed_live_events() {
     let mut config = FakeConfig::default();
     config.snapshot_text = "READY".into();
     config.events_before_subscribe_response = vec![known_event(ProtoEvent::TerminalDelta(
-        dotterm_protocol::TerminalDelta {
+        rabby_protocol::TerminalDelta {
             session_id: "s-1".into(),
             seq: 1,
             revision: 1,
-            lines: vec![dotterm_protocol::LineDelta {
+            lines: vec![rabby_protocol::LineDelta {
                 row: 0,
-                runs: vec![dotterm_protocol::GlyphRun {
+                runs: vec![rabby_protocol::GlyphRun {
                     column: 0,
                     text: "replayed".into(),
                     style: 0,
@@ -381,13 +381,13 @@ async fn secrets_and_terminal_contents_are_redacted_in_debug_output() {
     let mut config = FakeConfig::default();
     config.snapshot_text = SECRET.to_string();
     config.events_after_hello = vec![known_event(ProtoEvent::TerminalDelta(
-        dotterm_protocol::TerminalDelta {
+        rabby_protocol::TerminalDelta {
             session_id: "s-1".into(),
             seq: 1,
             revision: 1,
-            lines: vec![dotterm_protocol::LineDelta {
+            lines: vec![rabby_protocol::LineDelta {
                 row: 0,
-                runs: vec![dotterm_protocol::GlyphRun {
+                runs: vec![rabby_protocol::GlyphRun {
                     column: 0,
                     text: SECRET.into(),
                     style: 0,
@@ -600,7 +600,7 @@ async fn extended_operations_are_capability_gated_before_sending() {
     let core = spawn_fake_core(config).await;
     let client = Client::connect(socket_options(&core)).await.unwrap();
 
-    let checks: Vec<(&str, dotterm_sdk::SdkError)> = vec![
+    let checks: Vec<(&str, rabby_sdk::SdkError)> = vec![
         ("session.stats", client.sessions().stats("s-1").await.unwrap_err()),
         ("session.logging", client.sessions().logging("s-1").await.unwrap_err()),
         ("session.snapshot.slice", client.sessions().snapshot_slice("s-1", 0, 8).await.unwrap_err()),
@@ -645,16 +645,16 @@ async fn extended_operations_are_capability_gated_before_sending() {
 #[cfg(windows)]
 #[tokio::test]
 async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync() {
-    use dotterm_ipc::data_plane::{PublishOutcome, ShmWriter};
+    use rabby_ipc::data_plane::{PublishOutcome, ShmWriter};
 
-    fn delta(session_id: &str, seq: u64, marker: &str) -> dotterm_protocol::TerminalDelta {
-        dotterm_protocol::TerminalDelta {
+    fn delta(session_id: &str, seq: u64, marker: &str) -> rabby_protocol::TerminalDelta {
+        rabby_protocol::TerminalDelta {
             session_id: session_id.into(),
             seq,
             revision: seq,
-            lines: vec![dotterm_protocol::LineDelta {
+            lines: vec![rabby_protocol::LineDelta {
                 row: 0,
-                runs: vec![dotterm_protocol::GlyphRun {
+                runs: vec![rabby_protocol::GlyphRun {
                     column: 0,
                     text: marker.into(),
                     style: 0,
@@ -665,7 +665,7 @@ async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync()
             styles: Default::default(),
         }
     }
-    fn delta_text(delta: &dotterm_sdk::TerminalDelta) -> String {
+    fn delta_text(delta: &rabby_sdk::TerminalDelta) -> String {
         delta
             .lines
             .iter()
@@ -676,7 +676,7 @@ async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync()
     let slot_count = 8;
     let slot_size = 1024;
     let segment_name = format!(
-        "Local\\dotterm-sdk-test-shm-{}-{}",
+        "Local\\rabby-sdk-test-shm-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -693,12 +693,12 @@ async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync()
 
     let mut config = FakeConfig::default();
     config.capabilities.push("session.dataplane.shm".into());
-    config.data_plane_info = Some(dotterm_protocol::DataPlaneInfo {
+    config.data_plane_info = Some(rabby_protocol::DataPlaneInfo {
         session_id: "s-1".into(),
         segment_name: segment_name.clone(),
         slot_count,
         slot_size,
-        version: dotterm_ipc::data_plane::SHM_VERSION,
+        version: rabby_ipc::data_plane::SHM_VERSION,
     });
     config.events_after_data_plane_attach = vec![
         known_event(ProtoEvent::TerminalDeltaShm {
@@ -777,7 +777,7 @@ async fn data_plane_attach_requires_capability_and_maps_unavailable_error() {
 #[tokio::test]
 async fn plugin_runtime_hello_connects_client_to_host_socket() {
     let core = spawn_fake_core(FakeConfig::default()).await;
-    let hello = dotterm_sdk::RuntimeHello {
+    let hello = rabby_sdk::RuntimeHello {
         plugin_id: "com.example.demo".into(),
         manifest_digest: "digest-abc".into(),
         api_version: "1".into(),
@@ -807,11 +807,11 @@ async fn plugin_management_operations_map_results_and_errors() {
     let list = client.plugins().list().await.unwrap();
     assert_eq!(list.plugins.len(), 1);
     assert_eq!(list.plugins[0].id, "com.example.demo");
-    assert_eq!(list.plugins[0].state, dotterm_sdk::PluginRuntimeState::Running);
-    assert_eq!(list.plugins[0].kind, dotterm_sdk::PluginKind::External);
+    assert_eq!(list.plugins[0].state, rabby_sdk::PluginRuntimeState::Running);
+    assert_eq!(list.plugins[0].kind, rabby_sdk::PluginKind::External);
     assert_eq!(
         list.plugins[0].targets,
-        vec![dotterm_sdk::PluginTarget::Core, dotterm_sdk::PluginTarget::Gui]
+        vec![rabby_sdk::PluginTarget::Core, rabby_sdk::PluginTarget::Gui]
     );
     assert_eq!(list.plugins[0].contributions.toolbar[0].action, "greet");
     assert_eq!(list.plugins[0].audit.len(), 1);
@@ -828,7 +828,7 @@ async fn plugin_management_operations_map_results_and_errors() {
         .action_with(
             "com.example.demo",
             "greet",
-            dotterm_sdk::PluginActionOptions::default()
+            rabby_sdk::PluginActionOptions::default()
                 .session_id("s-1")
                 .arg("name", "world"),
         )
@@ -1132,7 +1132,7 @@ async fn blocking_client_facade_matches_async_semantics() {
     })];
     let core = spawn_fake_core(config).await;
     let socket = core.socket.clone();
-    let outcome = tokio::task::spawn_blocking(move || -> Result<(usize, u64, usize, usize, usize, u64), dotterm_sdk::SdkError> {
+    let outcome = tokio::task::spawn_blocking(move || -> Result<(usize, u64, usize, usize, usize, u64), rabby_sdk::SdkError> {
         let client = BlockingClient::connect(ClientOptions::default().socket(socket))?;
         assert_eq!(client.source(), "sdk");
         let status = client.system().status()?;
@@ -1184,8 +1184,8 @@ async fn blocking_plugin_client_matches_async_plugin_semantics() {
     config.events_after_hello = vec![];
     let core = spawn_fake_core(config).await;
     let socket = core.socket.clone();
-    let outcome = tokio::task::spawn_blocking(move || -> Result<(usize, usize), dotterm_sdk::SdkError> {
-        let mut plugin = dotterm_sdk::BlockingPluginClient::connect(
+    let outcome = tokio::task::spawn_blocking(move || -> Result<(usize, usize), rabby_sdk::SdkError> {
+        let mut plugin = rabby_sdk::BlockingPluginClient::connect(
             ClientOptions::default().socket(socket),
             PluginIdentity::new("com.example.demo", "digest-abc"),
         )?;
@@ -1221,7 +1221,7 @@ async fn new_result_and_option_debug_outputs_redact_sensitive_content() {
     assert!(!format!("{snapshot:?}").contains(SECRET));
     let input = SessionInput::text(SECRET);
     assert!(!format!("{input:?}").contains(SECRET));
-    let options = dotterm_sdk::PluginActionOptions::default().arg("token", SECRET);
+    let options = rabby_sdk::PluginActionOptions::default().arg("token", SECRET);
     assert!(!format!("{options:?}").contains(SECRET));
     assert!(format!("{options:?}").contains("token"));
     let hook: HookEvent = ProtoHookEvent {

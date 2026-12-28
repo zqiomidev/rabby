@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dotterm_ipc::BlockingConnection;
-use dotterm_protocol::{Event, Message};
+use rabby_ipc::BlockingConnection;
+use rabby_protocol::{Event, Message};
 
 use crate::error::ClientError;
 

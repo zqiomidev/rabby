@@ -17,7 +17,7 @@ use std::{
 
 use data_encoding::BASE64;
 use hmac::{Hmac, KeyInit, Mac};
-use dotterm_profile::KnownHostsPolicy;
+use rabby_profile::KnownHostsPolicy;
 use russh::keys::{
     ssh_key::certificate::CertType,
     ssh_key::{Fingerprint, HashAlg},

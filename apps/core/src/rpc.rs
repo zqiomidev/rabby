@@ -11,22 +11,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dotterm_adapter_pty::{LocalPtyAdapter, PtySpawnSpec};
-use dotterm_adapter_serial::{AdapterError as SerialAdapterError, SerialAdapter, SerialSpawnSpec};
-use dotterm_adapter_ssh::{AdapterError as SshAdapterError, SshAdapter, SshSpawnSpec};
-use dotterm_adapter_telnet::{AdapterError as TelnetAdapterError, TelnetAdapter, TelnetSpawnSpec};
-use dotterm_adapter_wsl::{AdapterError as WslAdapterError, WslAdapter, WslSpawnSpec};
+use rabby_adapter_pty::{LocalPtyAdapter, PtySpawnSpec};
+use rabby_adapter_serial::{AdapterError as SerialAdapterError, SerialAdapter, SerialSpawnSpec};
+use rabby_adapter_ssh::{AdapterError as SshAdapterError, SshAdapter, SshSpawnSpec};
+use rabby_adapter_telnet::{AdapterError as TelnetAdapterError, TelnetAdapter, TelnetSpawnSpec};
+use rabby_adapter_wsl::{AdapterError as WslAdapterError, WslAdapter, WslSpawnSpec};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use dotterm_profile::{
+use rabby_profile::{
     ConnectionConfig, QuickCommand, ShellPreset, TerminalIdentification,
 };
-use dotterm_profile_store::ProfileStore;
-use dotterm_protocol::{
+use rabby_profile_store::ProfileStore;
+use rabby_protocol::{
     ClientSource, ConnectionType, Event, Message, Request, Response, SessionReadResult, Target,
     PLUGIN_API_MAJOR, PROTOCOL_VERSION, SESSION_READ_DEFAULT_BYTES, SESSION_READ_DEFAULT_LINES,
     SESSION_READ_MAX_BYTES, SESSION_READ_MAX_LINES,
 };
-use dotterm_session::{
+use rabby_session::{
     IoConnectFuture, PersistedRuntimeState, PersistedScrollback, ReconnectPolicy, ReconnectSetup,
     RuntimeStateStore, SessionMiddleware, SessionSupervisor, SupervisorEvent, TerminalIo,
 };
@@ -67,18 +67,18 @@ fn truncate_utf8_tail(text: &str, max_bytes: usize) -> (&str, bool) {
 /// oldest lines (marking `truncated`) so the response never fails the writer
 /// and kills the client connection. Typical histories are returned unchanged.
 fn fit_history_frame(
-    history: dotterm_protocol::TerminalHistory,
-) -> dotterm_protocol::TerminalHistory {
+    history: rabby_protocol::TerminalHistory,
+) -> rabby_protocol::TerminalHistory {
     const MARGIN_BYTES: usize = 16 * 1024;
-    let budget = dotterm_protocol::MAX_FRAME_BYTES.saturating_sub(MARGIN_BYTES);
-    let serialized_len = |h: &dotterm_protocol::TerminalHistory| {
+    let budget = rabby_protocol::MAX_FRAME_BYTES.saturating_sub(MARGIN_BYTES);
+    let serialized_len = |h: &rabby_protocol::TerminalHistory| {
         serde_json::to_vec(h).map(|v| v.len()).unwrap_or(usize::MAX)
     };
     if serialized_len(&history) <= budget {
         return history;
     }
     let total = history.lines.len();
-    let build = |keep: usize| dotterm_protocol::TerminalHistory {
+    let build = |keep: usize| rabby_protocol::TerminalHistory {
         session_id: history.session_id.clone(),
         seq: history.seq,
         revision: history.revision,
@@ -101,7 +101,7 @@ fn fit_history_frame(
     if serialized_len(&fitted) > budget {
         // Even the style table alone exceeds a frame (pathological history).
         fitted.lines.clear();
-        fitted.styles = dotterm_protocol::StyleTableUpdate::default();
+        fitted.styles = rabby_protocol::StyleTableUpdate::default();
         fitted.truncated = true;
     }
     fitted
@@ -303,7 +303,7 @@ pub struct CoreState {
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
     /// Runtime-state persistence (docs/03 §10 `runtime.restore` foundation).
-    /// Core startup attaches it using `--state-dir` / `DOTTERM_STATE_DIR` or
+    /// Core startup attaches it using `--state-dir` / `RABBY_STATE_DIR` or
     /// the default `<data-root>/state` directory (docs/09 §4); unit tests can
     /// leave it `None` for an in-memory CoreState.
     pub runtime_state: Option<Arc<RuntimeStateStore>>,
@@ -326,7 +326,7 @@ impl CoreState {
         let hooks = HookHub::new(Arc::clone(&metrics));
         let plugins = PluginManager::new(
             Vec::new(),
-            dotterm_plugin::PluginHostOptions::default(),
+            rabby_plugin::PluginHostOptions::default(),
             None,
         );
         Self {
@@ -403,7 +403,7 @@ impl CoreState {
 
     /// Effective scrollback persistence budget for a Profile: `max_scrollback_mb`
     /// (defaults to 16 MiB when 0) hard-capped at 16 MiB.
-    fn restore_scrollback_limit_bytes(profile: &dotterm_profile::Profile) -> usize {
+    fn restore_scrollback_limit_bytes(profile: &rabby_profile::Profile) -> usize {
         const HARD_CAP_MB: u32 = 16;
         let requested = profile
             .runtime
@@ -427,7 +427,7 @@ impl CoreState {
         };
         let mut document = PersistedRuntimeState::capture(self.supervisor.list());
         for persisted in &mut document.sessions {
-            if persisted.state == dotterm_protocol::SessionState::Closed {
+            if persisted.state == rabby_protocol::SessionState::Closed {
                 continue;
             }
             let Ok(resolved) = self.store.resolve(&persisted.profile_id) else {
@@ -486,7 +486,7 @@ impl CoreState {
             }
         };
         for persisted in state.sessions {
-            if persisted.state == dotterm_protocol::SessionState::Closed {
+            if persisted.state == rabby_protocol::SessionState::Closed {
                 summary.skipped += 1;
                 continue;
             }
@@ -637,10 +637,10 @@ impl CoreState {
     }
 
     /// Forward Profile watch events and Session/Actor events into the global Event bus.
-    pub fn start_event_forwarders(self: &Arc<Self>, watch_rx: std::sync::mpsc::Receiver<Vec<dotterm_profile_store::WatchChange>>) {
+    pub fn start_event_forwarders(self: &Arc<Self>, watch_rx: std::sync::mpsc::Receiver<Vec<rabby_profile_store::WatchChange>>) {
         let state = Arc::clone(self);
         tokio::spawn(async move {
-            let (tx, mut rx) = mpsc::unbounded_channel::<Vec<dotterm_profile_store::WatchChange>>();
+            let (tx, mut rx) = mpsc::unbounded_channel::<Vec<rabby_profile_store::WatchChange>>();
             let _ = tokio::task::spawn_blocking(move || {
                 while let Ok(changes) = watch_rx.recv() {
                     if tx.send(changes).is_err() {
@@ -1205,7 +1205,7 @@ impl CoreState {
                     let mut set = std::collections::BTreeSet::new();
                     for raw in &events {
                         let name = raw.trim();
-                        if !dotterm_protocol::is_known_plugin_event(name)
+                        if !rabby_protocol::is_known_plugin_event(name)
                             || !access.may_subscribe(name)
                         {
                             return error(
@@ -1331,7 +1331,7 @@ impl CoreState {
     fn focus_opened_session(
         &self,
         previous_focus: Option<&str>,
-        info: &dotterm_protocol::SessionInfo,
+        info: &rabby_protocol::SessionInfo,
     ) {
         if let Err(e) = self.supervisor.focus(Some(&info.id)) {
             warn!(session = %info.id, error = %e, "failed to focus newly opened session");
@@ -1350,7 +1350,7 @@ impl CoreState {
     /// use `workspace.default_profile` when it is a local terminal profile;
     /// otherwise fall back to a detected concrete local shell (PowerShell/CMD,
     /// PowerShell 7, Git Bash, Bash), then the first valid local profile.
-    fn shell_integration_profile(&self) -> Option<(String, dotterm_profile::Profile)> {
+    fn shell_integration_profile(&self) -> Option<(String, rabby_profile::Profile)> {
         let mut candidates: Vec<String> = Vec::new();
         if let Some(id) = self
             .store
@@ -1435,7 +1435,7 @@ impl CoreState {
     /// factory so `session.reconnect` works for local PTY, WSL, SSH, Serial and
     /// Telnet; automatic transport reconnect still follows `runtime.reconnect`.
     fn reconnect_setup(
-        profile: &dotterm_profile::Profile,
+        profile: &rabby_profile::Profile,
         make: impl Fn() -> IoConnectFuture + Send + Sync + 'static,
     ) -> ReconnectSetup {
         let cfg = profile.runtime.as_ref().and_then(|r| r.reconnect.as_ref());
@@ -1449,7 +1449,7 @@ impl CoreState {
     /// `terminal.scrollback_lines` wins, otherwise `global.terminal.scrollback_lines`
     /// (default 10000, valid range 1000–100000). The terminal model still
     /// applies the per-session memory budget cap.
-    fn effective_scrollback_lines(&self, profile: &dotterm_profile::Profile) -> usize {
+    fn effective_scrollback_lines(&self, profile: &rabby_profile::Profile) -> usize {
         let global = self
             .store
             .resolve("global")
@@ -1460,13 +1460,13 @@ impl CoreState {
             .terminal
             .as_ref()
             .and_then(|terminal| terminal.scrollback_lines);
-        dotterm_profile::effective_scrollback_lines(global, profile_value)
+        rabby_profile::effective_scrollback_lines(global, profile_value)
     }
 
     /// Effective binding group for a terminal Profile: an explicit user
     /// `group` wins; built-in / auto-detected Profiles fall back to the
     /// reserved virtual binding groups (docs/03 §5, docs/08 §6).
-    fn effective_profile_binding_group(&self, profile: &dotterm_profile::Profile) -> Option<String> {
+    fn effective_profile_binding_group(&self, profile: &rabby_profile::Profile) -> Option<String> {
         if let Some(group) = profile
             .group
             .as_deref()
@@ -1479,7 +1479,7 @@ impl CoreState {
             .store
             .entry(&profile.id)
             .map(|entry| entry.path.to_string_lossy().into_owned());
-        dotterm_profile::profile_binding_group_from_path(&profile.id, path.as_deref())
+        rabby_profile::profile_binding_group_from_path(&profile.id, path.as_deref())
             .map(str::to_string)
     }
 
@@ -1490,9 +1490,9 @@ impl CoreState {
     /// recording forced off (never capture typed secrets).
     fn resolve_session_log(
         &self,
-        profile: Option<&dotterm_profile::Profile>,
+        profile: Option<&rabby_profile::Profile>,
         force_enabled: bool,
-    ) -> dotterm_logging::ResolvedSessionLog {
+    ) -> rabby_logging::ResolvedSessionLog {
         let global_logging = self
             .store
             .resolve("global")
@@ -1511,7 +1511,7 @@ impl CoreState {
         // Built-in / imported Profiles stay off by default even when
         // `logging.sessions.enabled` is on; recording must be opted in
         // explicitly via group/profile defaults (or runtime.logging).
-        if profile_group_ref.is_some_and(dotterm_profile::is_virtual_profile_group) {
+        if profile_group_ref.is_some_and(rabby_profile::is_virtual_profile_group) {
             let explicit_group = profile_group_ref.is_some_and(|group| {
                 global_logging.sessions.group_defaults.contains_key(group)
             });
@@ -1537,16 +1537,16 @@ impl CoreState {
     /// Profile. No plugin/provider indirection is involved.
     fn session_log_opener(
         &self,
-        profile: Option<&dotterm_profile::Profile>,
+        profile: Option<&rabby_profile::Profile>,
         force_enabled: bool,
-    ) -> Option<dotterm_session::SessionLogOpener> {
+    ) -> Option<rabby_session::SessionLogOpener> {
         let config = self.resolve_session_log(profile, force_enabled);
         if !config.enabled {
             return None;
         }
         Some(Box::new(move |session_id: &str, profile_id: &str| {
-            dotterm_logging::SessionLogSink::new(session_id, profile_id, config.clone())
-                .map(|sink| Box::new(sink) as Box<dyn dotterm_logging::SessionLogTarget>)
+            rabby_logging::SessionLogSink::new(session_id, profile_id, config.clone())
+                .map(|sink| Box::new(sink) as Box<dyn rabby_logging::SessionLogTarget>)
                 .map_err(|e| format!("session logging error: {e}"))
         }))
     }
@@ -1557,7 +1557,7 @@ impl CoreState {
         enabled: Option<bool>,
     ) -> Result<bool, Response> {
         let Some(info) = self.supervisor.get_info(session_id) else {
-            return Err(rpc_err(dotterm_session::SessionError::NotFound(session_id.to_string())));
+            return Err(rpc_err(rabby_session::SessionError::NotFound(session_id.to_string())));
         };
         match enabled {
             None => self
@@ -1585,13 +1585,13 @@ impl CoreState {
                 }
                 let sink = if flag {
                     let config = self.resolve_session_log(profile.as_ref(), true);
-                    let sink = dotterm_logging::SessionLogSink::new(
+                    let sink = rabby_logging::SessionLogSink::new(
                         &info.id,
                         &info.profile_id,
                         config,
                     )
                     .map_err(|e| error("session_log_error", e.to_string()))?;
-                    Some(Box::new(sink) as Box<dyn dotterm_logging::SessionLogTarget>)
+                    Some(Box::new(sink) as Box<dyn rabby_logging::SessionLogTarget>)
                 } else {
                     None
                 };
@@ -1603,14 +1603,14 @@ impl CoreState {
         }
     }
 
-    fn open_local_session(self: &Arc<Self>, profile_id: &str, profile: &dotterm_profile::Profile) -> Response {
+    fn open_local_session(self: &Arc<Self>, profile_id: &str, profile: &rabby_profile::Profile) -> Response {
         self.open_local_session_with_cwd(profile_id, profile, None)
     }
 
     fn open_local_session_with_cwd(
         self: &Arc<Self>,
         profile_id: &str,
-        profile: &dotterm_profile::Profile,
+        profile: &rabby_profile::Profile,
         cwd_override: Option<&str>,
     ) -> Response {
         let mut spec = match PtySpawnSpec::from_profile_with_cwd(profile, 80, 24, cwd_override) {
@@ -1676,7 +1676,7 @@ impl CoreState {
     async fn open_wsl_session(
         self: &Arc<Self>,
         profile_id: &str,
-        profile: &dotterm_profile::Profile,
+        profile: &rabby_profile::Profile,
     ) -> Response {
         let spec = match WslSpawnSpec::from_profile(profile, 80, 24) {
             Ok(s) => s,
@@ -1686,7 +1686,7 @@ impl CoreState {
         // unknown distribution is reported as `wsl_open_failed` before a PTY
         // is allocated.
         if let Some(distro) = spec.distro.clone() {
-            match tokio::task::spawn_blocking(move || dotterm_adapter_wsl::ensure_distro_exists(&distro)).await {
+            match tokio::task::spawn_blocking(move || rabby_adapter_wsl::ensure_distro_exists(&distro)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => return wsl_error(e),
                 Err(join_err) => {
@@ -1758,9 +1758,9 @@ impl CoreState {
     async fn open_ssh_session(
         self: &Arc<Self>,
         profile_id: &str,
-        profile: &dotterm_profile::Profile,
+        profile: &rabby_profile::Profile,
     ) -> Response {
-        let resolve_profile = |id: &str| -> Result<dotterm_profile::Profile, String> {
+        let resolve_profile = |id: &str| -> Result<rabby_profile::Profile, String> {
             self.store
                 .resolve(id)
                 .map(|resolved| resolved.profile)
@@ -1829,7 +1829,7 @@ impl CoreState {
     async fn open_serial_session(
         self: &Arc<Self>,
         profile_id: &str,
-        profile: &dotterm_profile::Profile,
+        profile: &rabby_profile::Profile,
     ) -> Response {
         let spec = match SerialSpawnSpec::from_profile(profile) {
             Ok(s) => s,
@@ -1894,7 +1894,7 @@ impl CoreState {
     async fn open_telnet_session(
         self: &Arc<Self>,
         profile_id: &str,
-        profile: &dotterm_profile::Profile,
+        profile: &rabby_profile::Profile,
     ) -> Response {
         let spec = match TelnetSpawnSpec::from_profile(profile, 80, 24) {
             Ok(s) => s,
@@ -1952,7 +1952,7 @@ impl CoreState {
         self.store.entry(profile_id).map(|e| e.revision).unwrap_or(1)
     }
 
-    fn finish_session_open(self: &Arc<Self>, info: &dotterm_protocol::SessionInfo, profile_id: &str) {
+    fn finish_session_open(self: &Arc<Self>, info: &rabby_protocol::SessionInfo, profile_id: &str) {
         self.forward_session_deltas(&info.id);
         let _ = self.events.send(Event::SessionCreated(info.clone()));
         self.persist_runtime_state();
@@ -2264,7 +2264,7 @@ pub fn escape_shell_arg(value: &str, family: ShellFamily) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::QuickCommandParam;
+    use rabby_profile::QuickCommandParam;
 
     fn core_state(profiles: &[(&str, &str)]) -> (tempfile::TempDir, Arc<CoreState>) {
         let dir = tempfile::tempdir().unwrap();
@@ -2273,7 +2273,7 @@ mod tests {
         }
         let store = Arc::new(ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel(256);
@@ -2296,7 +2296,7 @@ mod tests {
         }
         let store = Arc::new(ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel(256);
@@ -2415,11 +2415,11 @@ mod tests {
         assert_eq!(state.supervisor.session_count(), 0);
     }
 
-    fn line_delta_text(line: &dotterm_protocol::LineDelta) -> String {
+    fn line_delta_text(line: &rabby_protocol::LineDelta) -> String {
         line.runs.iter().map(|r| r.text.as_str()).collect::<String>().trim_end().to_string()
     }
 
-    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {
+    fn snapshot_text(snap: &rabby_protocol::TerminalSnapshot) -> String {
         snap.lines
             .iter()
             .map(|line| {
@@ -2617,9 +2617,9 @@ mod tests {
         match call(
             &state,
             Request::SystemHello {
-                client_name: "dotterm-sdk".into(),
+                client_name: "rabby-sdk".into(),
                 client_source: ClientSource::Sdk,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             },
         )
         .await
@@ -2646,7 +2646,7 @@ mod tests {
             call(
                 &state,
                 Request::SystemHello {
-                    client_name: "dotterm-sdk".into(),
+                    client_name: "rabby-sdk".into(),
                     client_source: ClientSource::Sdk,
                     protocol_version: PROTOCOL_VERSION + 1,
                 },
@@ -2932,7 +2932,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
         loop {
             match tokio::time::timeout(std::time::Duration::from_millis(100), events.recv()).await {
-                Ok(Ok(dotterm_session::SupervisorEvent::StateChanged { session_id, state: st }))
+                Ok(Ok(rabby_session::SupervisorEvent::StateChanged { session_id, state: st }))
                     if session_id == info.id =>
                 {
                     saw_states.push(st);
@@ -2942,7 +2942,7 @@ mod tests {
             let snap = state.supervisor.snapshot(&info.id).await.unwrap();
             let text = snapshot_text(&snap);
             let cur = state.supervisor.get_info(&info.id).unwrap().state;
-            if text.contains("second-banner") && cur == dotterm_protocol::SessionState::Connected {
+            if text.contains("second-banner") && cur == rabby_protocol::SessionState::Connected {
                 break;
             }
             if tokio::time::Instant::now() >= deadline {
@@ -2950,11 +2950,11 @@ mod tests {
             }
         }
         assert!(
-            saw_states.contains(&dotterm_protocol::SessionState::Disconnected),
+            saw_states.contains(&rabby_protocol::SessionState::Disconnected),
             "missing Disconnected transition: {saw_states:?}"
         );
         assert!(
-            saw_states.contains(&dotterm_protocol::SessionState::Reconnecting),
+            saw_states.contains(&rabby_protocol::SessionState::Reconnecting),
             "missing Reconnecting transition: {saw_states:?}"
         );
         let snap = state.supervisor.snapshot(&info.id).await.unwrap();
@@ -3063,15 +3063,15 @@ mod tests {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         loop {
             let cur = state.supervisor.get_info(&info.id).unwrap().state;
-            if cur == dotterm_protocol::SessionState::Disconnected {
+            if cur == rabby_protocol::SessionState::Disconnected {
                 break;
             }
             assert_ne!(
                 cur,
-                dotterm_protocol::SessionState::Reconnecting,
+                rabby_protocol::SessionState::Reconnecting,
                 "local PTY must not auto-reconnect even with runtime.reconnect.enabled"
             );
-            assert_ne!(cur, dotterm_protocol::SessionState::Closed, "local session must stay retryable");
+            assert_ne!(cur, rabby_protocol::SessionState::Closed, "local session must stay retryable");
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "local session did not reach Disconnected (state={cur:?})"
@@ -3088,14 +3088,14 @@ mod tests {
             }
             other => panic!("unexpected reconnect response: {other:?}"),
         };
-        assert_ne!(first.state, dotterm_protocol::SessionState::Closed);
+        assert_ne!(first.state, rabby_protocol::SessionState::Closed);
         // A duplicate click while reconnecting/connected is coalesced.
         let second = call(&state, Request::SessionReconnect { session_id: info.id.clone() }).await;
         assert!(matches!(second, Response::SessionReconnect { accepted: true, .. }));
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         loop {
             let cur = state.supervisor.get_info(&info.id).unwrap().state;
-            if cur == dotterm_protocol::SessionState::Connected {
+            if cur == rabby_protocol::SessionState::Connected {
                 break;
             }
             assert!(
@@ -3268,10 +3268,10 @@ mod tests {
         );
         let logs = tempfile::tempdir().unwrap();
         let log_dir = logs.path().display().to_string().replace('\\', "/");
-        // `plugins.entries.com.dotterm.builtin.*` are ordinary config entries
+        // `plugins.entries.com.rabby.builtin.*` are ordinary config entries
         // with no matching discovered plugin; they never produce builtin plugins.
         let global = format!(
-            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n    com.dotterm.builtin.command-bar:\n      enabled: false\n      operations: []\n      events: []\n"
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.rabby.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n    com.rabby.builtin.command-bar:\n      enabled: false\n      operations: []\n      events: []\n"
         );
         let (dir, state) = core_state(&[
             ("global.yaml", global.as_str()),
@@ -3284,14 +3284,14 @@ mod tests {
             other => panic!("unexpected plugin list: {other:?}"),
         };
         assert!(
-            !plugins.iter().any(|p| p.id.starts_with("com.dotterm.builtin.")),
+            !plugins.iter().any(|p| p.id.starts_with("com.rabby.builtin.")),
             "builtin plugins must not be listed: {plugins:?}"
         );
         let (code, _) = expect_error(
             call(
                 &state,
                 Request::PluginStatus {
-                    plugin_id: "com.dotterm.builtin.logging".into(),
+                    plugin_id: "com.rabby.builtin.logging".into(),
                 },
             )
             .await,
@@ -3362,7 +3362,7 @@ mod tests {
 
         // Plugin entries do not block native logging hot reloads.
         let global_default_on = format!(
-            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.dotterm.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.rabby.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
         );
         std::fs::write(dir.path().join("global.yaml"), &global_default_on).unwrap();
         state.store.reload().unwrap();
@@ -3517,7 +3517,7 @@ mod tests {
         };
         let store = RuntimeStateStore::new(state_dir.path());
         let persisted = store.load().unwrap().expect("state file written on session open");
-        assert_eq!(persisted.schema_version, dotterm_session::RUNTIME_STATE_SCHEMA_VERSION);
+        assert_eq!(persisted.schema_version, rabby_session::RUNTIME_STATE_SCHEMA_VERSION);
         assert_eq!(persisted.sessions.len(), 1);
         assert_eq!(persisted.sessions[0].id, info.id);
         assert_eq!(persisted.sessions[0].profile_id, "local-persist");
@@ -3589,26 +3589,26 @@ mod tests {
         let store = RuntimeStateStore::new(state_dir.path());
         store
             .save(&PersistedRuntimeState::capture(vec![
-                dotterm_protocol::SessionInfo {
+                rabby_protocol::SessionInfo {
                     id: "s-old-1".into(),
                     profile_id: "telnet-restore".into(),
-                    state: dotterm_protocol::SessionState::Connected,
+                    state: rabby_protocol::SessionState::Connected,
                     connection_type: ConnectionType::Telnet,
                     profile_revision: 1,
                     recording: false,
                 },
-                dotterm_protocol::SessionInfo {
+                rabby_protocol::SessionInfo {
                     id: "s-old-2".into(),
                     profile_id: "local-no-restore".into(),
-                    state: dotterm_protocol::SessionState::Connected,
+                    state: rabby_protocol::SessionState::Connected,
                     connection_type: ConnectionType::Local,
                     profile_revision: 1,
                     recording: false,
                 },
-                dotterm_protocol::SessionInfo {
+                rabby_protocol::SessionInfo {
                     id: "s-old-3".into(),
                     profile_id: "missing-profile".into(),
-                    state: dotterm_protocol::SessionState::Connected,
+                    state: rabby_protocol::SessionState::Connected,
                     connection_type: ConnectionType::Ssh,
                     profile_revision: 1,
                     recording: false,
@@ -3799,7 +3799,7 @@ mod tests {
                 .supervisor
                 .list()
                 .into_iter()
-                .any(|s| s.id == sid && s.state == dotterm_protocol::SessionState::Connected);
+                .any(|s| s.id == sid && s.state == rabby_protocol::SessionState::Connected);
             if connected {
                 break;
             }
@@ -3882,7 +3882,7 @@ mod tests {
 
     #[test]
     fn fit_history_frame_truncates_oversized_history_to_newest_lines() {
-        use dotterm_protocol::{GlyphRun, LineDelta, StyleTableUpdate, TerminalHistory};
+        use rabby_protocol::{GlyphRun, LineDelta, StyleTableUpdate, TerminalHistory};
         let make_line = |row: usize, width: usize| LineDelta {
             row: row as u16,
             runs: vec![GlyphRun { column: 0, text: "x".repeat(width), style: 0 }],
@@ -3926,7 +3926,7 @@ mod tests {
         assert!(fitted.truncated);
         assert!(fitted.lines.len() < count);
         assert!(!fitted.lines.is_empty());
-        assert!(serde_json::to_vec(&fitted).unwrap().len() <= dotterm_protocol::MAX_FRAME_BYTES);
+        assert!(serde_json::to_vec(&fitted).unwrap().len() <= rabby_protocol::MAX_FRAME_BYTES);
         assert_eq!(fitted.total_lines, count);
         // Kept lines are the newest suffix, in order.
         let first_kept = fitted.lines[0].runs[0].text[..6].parse::<usize>().unwrap();
@@ -3964,7 +3964,7 @@ mod tests {
         }
     }
 
-    fn delta_text_all(delta: &dotterm_protocol::TerminalDelta) -> String {
+    fn delta_text_all(delta: &rabby_protocol::TerminalDelta) -> String {
         delta
             .lines
             .iter()
@@ -4022,7 +4022,7 @@ mod tests {
         }
         let store = Arc::new(ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel::<Event>(1024);
@@ -4246,10 +4246,10 @@ mod tests {
             "ring should overflow after {bp_fast_deltas} deltas and request snapshot"
         );
         assert!(
-            replay.len() <= dotterm_session::DEFAULT_DELTA_RING_CAPACITY,
+            replay.len() <= rabby_session::DEFAULT_DELTA_RING_CAPACITY,
             "ring exceeded bound: {} > {}",
             replay.len(),
-            dotterm_session::DEFAULT_DELTA_RING_CAPACITY
+            rabby_session::DEFAULT_DELTA_RING_CAPACITY
         );
         let snap = state.supervisor.snapshot(&sid0).await.unwrap();
         assert!(snapshot_text(&snap).contains(&bp_done));
@@ -4467,7 +4467,7 @@ mod tests {
         );
         let (_dir, state) = core_state(&[("local-core-test.yaml", yaml.as_str())]);
         let response = call(&state, Request::SessionOpen { profile_id: id.into(), background: false }).await;
-        let dotterm_protocol::SessionInfo { id: session_id, connection_type, .. } = match response {
+        let rabby_protocol::SessionInfo { id: session_id, connection_type, .. } = match response {
             Response::Session(info) => info,
             other => panic!("expected session, got {other:?}"),
         };
@@ -4629,17 +4629,17 @@ mod tests {
         let content = format!(
             "schema_version: 1\nid: auto-shell-test\nkind: terminal\nname: Auto Shell Test\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
         );
-        let profiles = vec![dotterm_profile_store::AutoProfile {
+        let profiles = vec![rabby_profile_store::AutoProfile {
             id: "auto-shell-test".into(),
             name: "Auto Shell Test".into(),
-            origin: dotterm_profile_store::AutoOrigin::Shell,
+            origin: rabby_profile_store::AutoOrigin::Shell,
             content: content.clone(),
         }];
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(
             ProfileStore::with_dirs(vec![(
                 dir.path().to_path_buf(),
-                dotterm_profile_store::ProfileScope::Extra,
+                rabby_profile_store::ProfileScope::Extra,
             )])
             .with_auto_detector(std::sync::Arc::new(move || profiles.clone())),
         );
@@ -4707,7 +4707,7 @@ mod tests {
 
     struct HistoryIo {
         chunks: std::collections::VecDeque<Vec<u8>>,
-        status: dotterm_session::TransportStatus,
+        status: rabby_session::TransportStatus,
     }
 
     #[async_trait::async_trait]
@@ -4732,10 +4732,10 @@ mod tests {
             Ok(())
         }
         async fn close(&mut self) -> std::io::Result<()> {
-            self.status = dotterm_session::TransportStatus::Closed;
+            self.status = rabby_session::TransportStatus::Closed;
             Ok(())
         }
-        fn status(&self) -> dotterm_session::TransportStatus {
+        fn status(&self) -> rabby_session::TransportStatus {
             self.status
         }
     }
@@ -4796,7 +4796,7 @@ mod tests {
         let requested = state.effective_scrollback_lines(&resolve("hist-default"));
         let io = HistoryIo {
             chunks: std::collections::VecDeque::from(vec![lines(0)]),
-            status: dotterm_session::TransportStatus::Connected,
+            status: rabby_session::TransportStatus::Connected,
         };
         let info = state
             .supervisor
@@ -4821,7 +4821,7 @@ mod tests {
         let requested = state.effective_scrollback_lines(&resolve("hist-override"));
         let io2 = HistoryIo {
             chunks: std::collections::VecDeque::from(vec![lines(2_000)]),
-            status: dotterm_session::TransportStatus::Connected,
+            status: rabby_session::TransportStatus::Connected,
         };
         let info2 = state
             .supervisor
@@ -4859,16 +4859,16 @@ mod tests {
     #[tokio::test]
     async fn logging_binding_resolves_builtin_and_ssh_import_virtual_groups() {
         let auto_profiles = vec![
-            dotterm_profile_store::AutoProfile {
+            rabby_profile_store::AutoProfile {
                 id: "auto-ssh-dev".into(),
                 name: "Dev".into(),
-                origin: dotterm_profile_store::AutoOrigin::SshConfig,
+                origin: rabby_profile_store::AutoOrigin::SshConfig,
                 content: "schema_version: 1\nid: auto-ssh-dev\nkind: terminal\nname: Dev\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n".into(),
             },
-            dotterm_profile_store::AutoProfile {
+            rabby_profile_store::AutoProfile {
                 id: "auto-shell-test".into(),
                 name: "Shell".into(),
-                origin: dotterm_profile_store::AutoOrigin::Shell,
+                origin: rabby_profile_store::AutoOrigin::Shell,
                 content: "schema_version: 1\nid: auto-shell-test\nkind: terminal\nname: Shell\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n".into(),
             },
         ];
@@ -4886,7 +4886,7 @@ mod tests {
         let store = Arc::new(
             ProfileStore::with_dirs(vec![(
                 dir.path().to_path_buf(),
-                dotterm_profile_store::ProfileScope::Extra,
+                rabby_profile_store::ProfileScope::Extra,
             )])
             .with_auto_detector(Arc::new(move || auto_profiles.clone())),
         );
@@ -4900,15 +4900,15 @@ mod tests {
         let user = state.store.resolve("local-user").unwrap().profile;
         assert_eq!(
             state.effective_profile_binding_group(&builtin).as_deref(),
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
         );
         assert_eq!(
             state.effective_profile_binding_group(&auto_ssh).as_deref(),
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG)
         );
         assert_eq!(
             state.effective_profile_binding_group(&auto_shell).as_deref(),
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
         );
         assert_eq!(state.effective_profile_binding_group(&user), None);
 

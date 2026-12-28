@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
-use dotterm_theme::TokenKey;
+use rabby_theme::TokenKey;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

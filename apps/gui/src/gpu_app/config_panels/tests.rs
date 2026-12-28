@@ -3,11 +3,11 @@
 use super::*;
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
 use crate::workspace_config::GuiSettings;
-use dotterm_logging::{
+use rabby_logging::{
     HighlightAction, HighlightGroupConfig, HighlightMatchMode, HighlightRule, HighlightScope,
     HighlightStyle,
 };
-use dotterm_protocol::PluginQuickCommandItem;
+use rabby_protocol::PluginQuickCommandItem;
 
 fn hl_rule(id: &str, name: Option<&str>) -> HighlightRule {
     HighlightRule {

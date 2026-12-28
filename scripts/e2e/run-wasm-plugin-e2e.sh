@@ -3,7 +3,7 @@
 #
 #   scripts/e2e/run-wasm-plugin-e2e.sh
 #
-# Prerequisites: `cargo build -p dotterm-core -p dotterm-cli` and the
+# Prerequisites: `cargo build -p rabby-core -p rabby-cli` and the
 # `wasm32-wasip1` Rust target (`rustup target add wasm32-wasip1`).
 # When the wasm target is unavailable, the script reports SKIP (never fakes a
 # pass). Builds the checked-in example plugin, installs it into an isolated
@@ -24,9 +24,9 @@ if [ -z "${BIN_DIR:-}" ]; then
       BIN_DIR="$TARGET_ROOT/debug"
     fi
   fi
-  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+  if [ ! -f "$BIN_DIR/rabby-daemon.exe" ] && [ ! -f "$BIN_DIR/rabby-daemon" ]; then
     for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
-      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+      if [ -f "$cand/rabby-daemon.exe" ] || [ -f "$cand/rabby-daemon" ]; then BIN_DIR="$cand"; break; fi
     done
   fi
 fi
@@ -35,12 +35,12 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
   *) IS_WINDOWS=0 ;;
 esac
-if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
-CORE="$BIN_DIR/dotterm-core$EXE"
-CLI="$BIN_DIR/dotterm$EXE"
+if [ -x "$BIN_DIR/rabby-daemon.exe" ]; then EXE=".exe"; else EXE=""; fi
+CORE="$BIN_DIR/rabby-daemon$EXE"
+CLI="$BIN_DIR/rabby$EXE"
 for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
     exit 2
   fi
 done
@@ -78,7 +78,7 @@ CORE_NATIVE="$(to_native "$CORE")"
 HOME_NATIVE="$(to_native "$HOME_DIR")"
 DATA_NATIVE="$(to_native "$DATA_DIR")"
 PLUGINS_NATIVE="$(to_native "$PLUGINS")"
-export DOTTERM_DATA_DIR="$DATA_NATIVE"
+export RABBY_DATA_DIR="$DATA_NATIVE"
 CLI_OUT=""
 CLI_RC=0
 CHECKS=0
@@ -87,7 +87,7 @@ kill_core_for_socket() {
   local sock="$1"
   [ -z "$sock" ] && return 0
   if [ "$IS_WINDOWS" = "1" ]; then
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'dotterm-core.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'rabby-daemon.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
   else
     pkill -f "$sock" >/dev/null 2>&1 || true
   fi
@@ -147,7 +147,7 @@ expect_out '"id": "com.example.wasm-hello"' "wasm plugin discovered"
 expect_out '"kind": "wasm"' "wasm plugin status reports kind=wasm"
 expect_out '"state": "disabled"' "wasm plugin disabled by default"
 expect_out_not '"kind": "builtin"' "no builtin kind present"
-run_cli plugin action com.example.wasm-hello greet --arg name=Dotterm
+run_cli plugin action com.example.wasm-hello greet --arg name=Rabby
 expect_rc 1 "action on disabled wasm plugin fails"
 expect_out '"code": "plugin_disabled"' "disabled wasm plugin returns plugin_disabled"
 
@@ -168,10 +168,10 @@ run_cli plugin status com.example.wasm-hello
 expect_out '"kind": "wasm"' "plugin.status reports kind=wasm"
 expect_out '"state": "running"' "plugin.status reports running"
 
-run_cli plugin action com.example.wasm-hello greet --arg name=Dotterm
+run_cli plugin action com.example.wasm-hello greet --arg name=Rabby
 expect_rc 0 "greet action exits 0"
 expect_out '"ok": true' "greet action returned ok"
-expect_out 'Hello, Dotterm!' "greet action returned expected greeting"
+expect_out 'Hello, Rabby!' "greet action returned expected greeting"
 expect_out '"from": "wasm-hello"' "greet action returned structured data"
 
 run_cli plugin action com.example.wasm-hello echo --arg text=hello-wasm
@@ -194,7 +194,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [ "$disabled" = "1" ] && pass "disabled wasm plugin reports disabled state" || fail "wasm plugin did not disable"
-run_cli plugin action com.example.wasm-hello greet --arg name=Dotterm
+run_cli plugin action com.example.wasm-hello greet --arg name=Rabby
 expect_rc 1 "disabled wasm plugin action fails"
 expect_out '"code": "plugin_disabled"' "disabled wasm plugin returns plugin_disabled"
 

@@ -1003,6 +1003,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "brand-tool"
+version = "0.1.0"
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2165,420 +2169,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
-]
-
-[[package]]
-name = "dotterm-adapter-pty"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "dotterm-profile",
- "dotterm-protocol",
- "dotterm-session",
- "portable-pty",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-adapter-serial"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dotterm-profile",
- "dotterm-session",
- "thiserror 2.0.23",
- "tokio",
- "tokio-serial",
- "tracing",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-adapter-ssh"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "data-encoding",
- "dotterm-profile",
- "dotterm-secrets",
- "dotterm-session",
- "futures",
- "hmac 0.13.0",
- "russh",
- "sha1 0.11.0",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-adapter-telnet"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dotterm-profile",
- "dotterm-session",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-adapter-wsl"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dotterm-profile",
- "dotterm-session",
- "portable-pty",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "dotterm-core-client",
- "dotterm-ipc",
- "dotterm-logging",
- "dotterm-mcp-server",
- "dotterm-paths",
- "dotterm-plugin",
- "dotterm-profile",
- "dotterm-profile-store",
- "dotterm-protocol",
- "dotterm-secrets",
- "serde_json",
- "serde_yaml",
- "tempfile",
-]
-
-[[package]]
-name = "dotterm-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.21.7",
- "clap",
- "dotterm-adapter-pty",
- "dotterm-adapter-serial",
- "dotterm-adapter-ssh",
- "dotterm-adapter-telnet",
- "dotterm-adapter-wsl",
- "dotterm-ipc",
- "dotterm-logging",
- "dotterm-mcp-server",
- "dotterm-paths",
- "dotterm-plugin",
- "dotterm-profile",
- "dotterm-profile-store",
- "dotterm-protocol",
- "dotterm-secrets",
- "dotterm-session",
- "fs2",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "wasmtime",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-core-client"
-version = "0.1.0"
-dependencies = [
- "base64 0.21.7",
- "dotterm-ipc",
- "dotterm-profile",
- "dotterm-protocol",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
- "unicode-width 0.2.3",
-]
-
-[[package]]
-name = "dotterm-docs"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_yaml",
-]
-
-[[package]]
-name = "dotterm-gui"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "base64 0.21.7",
- "dotterm-ipc",
- "dotterm-logging",
- "dotterm-paths",
- "dotterm-profile",
- "dotterm-protocol",
- "dotterm-secrets",
- "dotterm-terminal-input",
- "dotterm-terminal-render",
- "dotterm-theme",
- "dotterm-ui-kit",
- "gpui-kit",
- "gpui-pre",
- "gpui-pre-platform",
- "interprocess",
- "rand 0.8.8",
- "rust-i18n 3.1.5",
- "serde",
- "serde_json",
- "serde_yaml",
- "sys-locale",
- "tempfile",
- "tokio",
- "tracing",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-ipc"
-version = "0.1.0"
-dependencies = [
- "dotterm-protocol",
- "interprocess",
- "serde",
- "serde_json",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
- "widestring",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-logging"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dotterm-paths",
- "dotterm-theme",
- "flate2",
- "regex",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.23",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "dotterm-mcp-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "dotterm-core-client",
- "dotterm-ipc",
- "dotterm-profile",
- "dotterm-protocol",
- "dotterm-secrets",
- "rmcp",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-paths"
-version = "0.1.0"
-
-[[package]]
-name = "dotterm-plugin"
-version = "0.1.0"
-dependencies = [
- "dotterm-paths",
- "dotterm-profile",
- "dotterm-protocol",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-profile"
-version = "0.1.0"
-dependencies = [
- "dotterm-logging",
- "dotterm-protocol",
- "jsonschema",
- "schemars",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 2.0.23",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-profile-detect"
-version = "0.1.0"
-dependencies = [
- "dotterm-profile",
- "serde_json",
- "tempfile",
- "tracing",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-profile-store"
-version = "0.1.0"
-dependencies = [
- "dotterm-paths",
- "dotterm-profile",
- "dotterm-profile-detect",
- "dotterm-protocol",
- "fs2",
- "globset",
- "hex",
- "notify",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.23",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "dotterm-sdk"
-version = "0.1.0"
-dependencies = [
- "dotterm-core-client",
- "dotterm-ipc",
- "dotterm-plugin",
- "dotterm-protocol",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
-]
-
-[[package]]
-name = "dotterm-secrets"
-version = "0.1.0"
-dependencies = [
- "keyring",
- "secrecy",
- "thiserror 2.0.23",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-session"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dotterm-logging",
- "dotterm-profile",
- "dotterm-protocol",
- "dotterm-terminal-model",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.23",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "dotterm-terminal-input"
-version = "0.1.0"
-
-[[package]]
-name = "dotterm-terminal-model"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "dotterm-protocol",
- "serde",
- "unicode-width 0.2.3",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "dotterm-terminal-render"
-version = "0.1.0"
-dependencies = [
- "dotterm-logging",
- "dotterm-protocol",
- "thiserror 2.0.23",
- "unicode-width 0.2.3",
-]
-
-[[package]]
-name = "dotterm-theme"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_yaml",
- "thiserror 2.0.23",
-]
-
-[[package]]
-name = "dotterm-ui-kit"
-version = "0.1.0"
-dependencies = [
- "dotterm-protocol",
- "serde",
-]
-
-[[package]]
-name = "dotterm-wasm-plugin-sdk"
-version = "0.1.0"
-dependencies = [
- "dlmalloc",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -7644,6 +7234,439 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "rabby-adapter-pty"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "portable-pty",
+ "rabby-profile",
+ "rabby-protocol",
+ "rabby-session",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-adapter-serial"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rabby-profile",
+ "rabby-session",
+ "thiserror 2.0.23",
+ "tokio",
+ "tokio-serial",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-adapter-ssh"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "data-encoding",
+ "futures",
+ "hmac 0.13.0",
+ "rabby-profile",
+ "rabby-secrets",
+ "rabby-session",
+ "russh",
+ "sha1 0.11.0",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-adapter-telnet"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rabby-profile",
+ "rabby-session",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-adapter-wsl"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "portable-pty",
+ "rabby-profile",
+ "rabby-session",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-brand"
+version = "0.1.0"
+
+[[package]]
+name = "rabby-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "rabby-brand",
+ "rabby-core-client",
+ "rabby-ipc",
+ "rabby-logging",
+ "rabby-mcp-server",
+ "rabby-paths",
+ "rabby-plugin",
+ "rabby-profile",
+ "rabby-profile-store",
+ "rabby-protocol",
+ "rabby-secrets",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+]
+
+[[package]]
+name = "rabby-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.21.7",
+ "clap",
+ "fs2",
+ "rabby-adapter-pty",
+ "rabby-adapter-serial",
+ "rabby-adapter-ssh",
+ "rabby-adapter-telnet",
+ "rabby-adapter-wsl",
+ "rabby-brand",
+ "rabby-ipc",
+ "rabby-logging",
+ "rabby-mcp-server",
+ "rabby-paths",
+ "rabby-plugin",
+ "rabby-profile",
+ "rabby-profile-store",
+ "rabby-protocol",
+ "rabby-secrets",
+ "rabby-session",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wasmtime",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-core-client"
+version = "0.1.0"
+dependencies = [
+ "base64 0.21.7",
+ "rabby-brand",
+ "rabby-ipc",
+ "rabby-profile",
+ "rabby-protocol",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "rabby-docs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
+]
+
+[[package]]
+name = "rabby-gui"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "base64 0.21.7",
+ "gpui-kit",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "interprocess",
+ "rabby-brand",
+ "rabby-ipc",
+ "rabby-logging",
+ "rabby-paths",
+ "rabby-profile",
+ "rabby-protocol",
+ "rabby-secrets",
+ "rabby-terminal-input",
+ "rabby-terminal-render",
+ "rabby-theme",
+ "rabby-ui-kit",
+ "rand 0.8.8",
+ "rust-i18n 3.1.5",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sys-locale",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-ipc"
+version = "0.1.0"
+dependencies = [
+ "interprocess",
+ "rabby-brand",
+ "rabby-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+ "widestring",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-logging"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "rabby-brand",
+ "rabby-paths",
+ "rabby-theme",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rabby-mcp-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "rabby-brand",
+ "rabby-core-client",
+ "rabby-ipc",
+ "rabby-profile",
+ "rabby-protocol",
+ "rabby-secrets",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-paths"
+version = "0.1.0"
+dependencies = [
+ "rabby-brand",
+]
+
+[[package]]
+name = "rabby-plugin"
+version = "0.1.0"
+dependencies = [
+ "rabby-brand",
+ "rabby-paths",
+ "rabby-profile",
+ "rabby-protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-profile"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "rabby-logging",
+ "rabby-protocol",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.23",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-profile-detect"
+version = "0.1.0"
+dependencies = [
+ "rabby-brand",
+ "rabby-profile",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-profile-store"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "globset",
+ "hex",
+ "notify",
+ "rabby-brand",
+ "rabby-paths",
+ "rabby-profile",
+ "rabby-profile-detect",
+ "rabby-protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rabby-sdk"
+version = "0.1.0"
+dependencies = [
+ "rabby-brand",
+ "rabby-core-client",
+ "rabby-ipc",
+ "rabby-plugin",
+ "rabby-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+]
+
+[[package]]
+name = "rabby-secrets"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "rabby-brand",
+ "secrecy",
+ "thiserror 2.0.23",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-session"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rabby-logging",
+ "rabby-profile",
+ "rabby-protocol",
+ "rabby-terminal-model",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rabby-terminal-input"
+version = "0.1.0"
+
+[[package]]
+name = "rabby-terminal-model"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "rabby-protocol",
+ "serde",
+ "unicode-width 0.2.3",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-terminal-render"
+version = "0.1.0"
+dependencies = [
+ "rabby-logging",
+ "rabby-protocol",
+ "thiserror 2.0.23",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "rabby-theme"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
+ "thiserror 2.0.23",
+]
+
+[[package]]
+name = "rabby-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "rabby-protocol",
+ "serde",
+]
+
+[[package]]
+name = "rabby-wasm-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "dlmalloc",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rand"

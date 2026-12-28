@@ -1,4 +1,4 @@
-//! Centralized Dotterm runtime data layout (docs/09 §4).
+//! Centralized Rabby runtime data layout (docs/09 §4).
 //!
 //! All binaries (Core, CLI, GUI, MCP Server) share this single resolver so the
 //! Profile directory, logs, runtime state and plugins always live under the
@@ -14,21 +14,21 @@
 //!
 //! Resolution order for `<data-root>`:
 //!
-//! 1. `DOTTERM_DATA_DIR` (explicit override; `~` is expanded).
+//! 1. `RABBY_DATA_DIR` (explicit override; `~` is expanded).
 //! 2. Portable layout `<install-root>/data` only when explicitly requested:
 //!    a `.portable` marker file exists in the install root or
-//!    `DOTTERM_PORTABLE=1` is set, and the install root is writable (read-only
+//!    `RABBY_PORTABLE=1` is set, and the install root is writable (read-only
 //!    locations and read-only media fall back to the per-user directory).
-//!    `DOTTERM_PORTABLE=0` forces the per-user directory even when a marker is
+//!    `RABBY_PORTABLE=0` forces the per-user directory even when a marker is
 //!    present. Installed builds without a portable request never write into
 //!    the install directory.
 //! 3. Per-user data directory:
-//!    - Windows: `%APPDATA%\dotterm` (Roaming AppData; or
-//!      `<home>\AppData\Roaming\dotterm` when APPDATA is not under the active
+//!    - Windows: `%APPDATA%\rabby` (Roaming AppData; or
+//!      `<home>\AppData\Roaming\rabby` when APPDATA is not under the active
 //!      USERPROFILE/HOME, which also keeps isolated test HOME directories
 //!      isolated);
-//!    - macOS: `~/Library/Application Support/dotterm`;
-//!    - Linux/BSD: `$XDG_DATA_HOME/dotterm` or `~/.local/share/dotterm`.
+//!    - macOS: `~/Library/Application Support/rabby`;
+//!    - Linux/BSD: `$XDG_DATA_HOME/rabby` or `~/.local/share/rabby`.
 //!
 //! `install-root` is the directory containing the GUI/Core executable, or the
 //! parent of `bin/` when the executable lives in `<install-root>/bin` (CLI).
@@ -41,9 +41,9 @@ use std::{
 };
 
 /// Environment variable overriding the entire data root.
-pub const DATA_DIR_ENV: &str = "DOTTERM_DATA_DIR";
+pub const DATA_DIR_ENV: &str = rabby_brand::ENV_DATA_DIR;
 /// Environment variable forcing (`1`) or disabling (`0`) portable mode.
-pub const PORTABLE_ENV: &str = "DOTTERM_PORTABLE";
+pub const PORTABLE_ENV: &str = rabby_brand::ENV_PORTABLE;
 /// Optional marker file in the install root that requests portable mode.
 pub const PORTABLE_MARKER: &str = ".portable";
 
@@ -71,13 +71,13 @@ pub fn is_valid_plugin_data_id(plugin_id: &str) -> bool {
 /// Where the active data root came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataRootKind {
-    /// `DOTTERM_DATA_DIR` was set.
+    /// `RABBY_DATA_DIR` was set.
     Explicit,
-    /// `<install-root>/data` (explicit `.portable` marker or `DOTTERM_PORTABLE=1`
+    /// `<install-root>/data` (explicit `.portable` marker or `RABBY_PORTABLE=1`
     /// with a writable install root).
     Portable,
     /// Per-user data directory (default for installed/dev binaries, read-only
-    /// installs, or `DOTTERM_PORTABLE=0`).
+    /// installs, or `RABBY_PORTABLE=0`).
     User,
 }
 
@@ -177,8 +177,8 @@ fn expand_tilde(raw: &OsString, home: Option<&Path>) -> PathBuf {
 
 /// Install root for an executable path.
 ///
-/// - `<install-root>/bin/dotterm(.exe)` -> `<install-root>`
-/// - `<install-root>/dotterm-gui(.exe)` / `dotterm-core(.exe)` -> `<install-root>`
+/// - `<install-root>/bin/rabby(.exe)` -> `<install-root>`
+/// - `<install-root>/rabby-gui(.exe)` / `rabby-daemon(.exe)` -> `<install-root>`
 pub fn install_root_from(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     if dir.as_os_str().is_empty() {
@@ -252,7 +252,7 @@ fn path_within(child: &Path, parent: &Path) -> bool {
     !parent.is_empty() && (child == parent || child.starts_with(&format!("{parent}/")))
 }
 
-/// Per-user data directory (`<user-data>/dotterm`).
+/// Per-user data directory (`<user-data>/rabby`).
 pub fn user_data_root_from(env: &EnvSnapshot) -> PathBuf {
     #[cfg(windows)]
     {
@@ -268,7 +268,7 @@ pub fn user_data_root_from(env: &EnvSnapshot) -> PathBuf {
             (None, Some(home)) => home.join("AppData").join("Roaming"),
             (None, None) => env::temp_dir(),
         };
-        base.join("dotterm")
+        base.join(rabby_brand::DATA_DIR_NAME)
     }
     #[cfg(target_os = "macos")]
     {
@@ -276,7 +276,7 @@ pub fn user_data_root_from(env: &EnvSnapshot) -> PathBuf {
             .unwrap_or_else(env::temp_dir)
             .join("Library")
             .join("Application Support")
-            .join("dotterm")
+            .join(rabby_brand::DATA_DIR_NAME)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -286,12 +286,12 @@ pub fn user_data_root_from(env: &EnvSnapshot) -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| platform_home(env).map(|h| h.join(".local").join("share")))
             .unwrap_or_else(env::temp_dir);
-        base.join("dotterm")
+        base.join(rabby_brand::DATA_DIR_NAME)
     }
     #[cfg(not(any(windows, unix, target_os = "macos")))]
     {
         let _ = env;
-        env::temp_dir().join("dotterm")
+        env::temp_dir().join(rabby_brand::DATA_DIR_NAME)
     }
 }
 
@@ -304,7 +304,8 @@ fn probe_writable(dir: &Path) -> bool {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let probe = dir.join(format!(
-        ".dotterm-write-probe-{}-{nanos}",
+        ".{}-write-probe-{}-{nanos}",
+        rabby_brand::SLUG,
         std::process::id()
     ));
     match fs::OpenOptions::new()
@@ -340,9 +341,9 @@ pub fn resolve_with_env(exe: Option<&Path>, env: &EnvSnapshot) -> DataLayout {
         if let Some(root) = install_root.as_deref() {
             let marker = root.join(PORTABLE_MARKER).is_file();
             // Portable mode is strictly opt-in: `.portable` next to the exe or
-            // `DOTTERM_PORTABLE=1`. An installed build without either stays on
+            // `RABBY_PORTABLE=1`. An installed build without either stays on
             // the per-user (Roaming AppData) data directory even when the
-            // install root is writable. `DOTTERM_PORTABLE=0` disables both.
+            // install root is writable. `RABBY_PORTABLE=0` disables both.
             let explicit = portable_flag == Some(true) || marker;
             if explicit && probe_writable(root) {
                 return DataLayout {
@@ -478,16 +479,16 @@ mod tests {
     #[test]
     fn install_root_handles_install_and_bin_layouts() {
         assert_eq!(
-            install_root_from(Path::new("/opt/Dotterm/dotterm-gui.exe")),
-            Some(PathBuf::from("/opt/Dotterm"))
+            install_root_from(Path::new("/opt/Rabby/rabby-gui.exe")),
+            Some(PathBuf::from("/opt/Rabby"))
         );
         assert_eq!(
-            install_root_from(Path::new("/opt/Dotterm/bin/dotterm.exe")),
-            Some(PathBuf::from("/opt/Dotterm"))
+            install_root_from(Path::new("/opt/Rabby/bin/rabby.exe")),
+            Some(PathBuf::from("/opt/Rabby"))
         );
         assert_eq!(
-            install_root_from(Path::new("/opt/Dotterm/dotterm-core")),
-            Some(PathBuf::from("/opt/Dotterm"))
+            install_root_from(Path::new("/opt/Rabby/rabby-daemon")),
+            Some(PathBuf::from("/opt/Rabby"))
         );
     }
 
@@ -497,15 +498,15 @@ mod tests {
         let target = root.join(".cargo-target");
         fs::create_dir_all(target.join("debug").join("deps")).unwrap();
         fs::write(target.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
-        assert!(is_dev_binary(&target.join("debug").join("dotterm-core.exe")));
+        assert!(is_dev_binary(&target.join("debug").join("rabby-daemon.exe")));
         assert!(is_dev_binary(
-            &target.join("debug").join("deps").join("dotterm_paths-test.exe")
+            &target.join("debug").join("deps").join("rabby_paths-test.exe")
         ));
         // A packaged install layout is not a dev binary.
-        let install = root.join("Dotterm");
+        let install = root.join("Rabby");
         fs::create_dir_all(install.join("bin")).unwrap();
-        assert!(!is_dev_binary(&install.join("dotterm-gui.exe")));
-        assert!(!is_dev_binary(&install.join("bin").join("dotterm.exe")));
+        assert!(!is_dev_binary(&install.join("rabby-gui.exe")));
+        assert!(!is_dev_binary(&install.join("bin").join("rabby.exe")));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -516,7 +517,7 @@ mod tests {
             ("home", "/home/demo"),
             ("portable", "1"),
         ]);
-        let layout = resolve_with_env(Some(Path::new("/opt/Dotterm/dotterm-gui.exe")), &env);
+        let layout = resolve_with_env(Some(Path::new("/opt/Rabby/rabby-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::Explicit);
         assert_eq!(layout.root, PathBuf::from("/home/demo/custom-data"));
         assert_eq!(layout.profiles_dir(), PathBuf::from("/home/demo/custom-data/profiles"));
@@ -528,21 +529,21 @@ mod tests {
     #[test]
     fn installed_build_without_marker_uses_roaming_user_data() {
         let root = temp_root("installed-roaming");
-        let install = root.join("Dotterm");
+        let install = root.join("Rabby");
         fs::create_dir_all(install.join("bin")).unwrap();
         let home = root.join("home");
         let env = snap(&[
             ("home", home.to_str().unwrap()),
             ("userprofile", home.to_str().unwrap()),
         ]);
-        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        let layout = resolve_with_env(Some(&install.join("rabby-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::User);
         assert_eq!(layout.root, user_data_root_from(&env));
-        assert_eq!(layout.root, home.join("AppData").join("Roaming").join("dotterm"));
+        assert_eq!(layout.root, home.join("AppData").join("Roaming").join("rabby"));
         // Even though the install root is writable, nothing is auto-portable.
         assert_ne!(layout.root, install.join("data"));
         // CLI inside bin/ resolves the same install root and user data root.
-        let cli_layout = resolve_with_env(Some(&install.join("bin").join("dotterm.exe")), &env);
+        let cli_layout = resolve_with_env(Some(&install.join("bin").join("rabby.exe")), &env);
         assert_eq!(cli_layout.kind, DataRootKind::User);
         assert_eq!(cli_layout.root, layout.root);
         assert_eq!(cli_layout.install_root, Some(install));
@@ -552,7 +553,7 @@ mod tests {
     #[test]
     fn portable_marker_on_installed_build_selects_install_root_data() {
         let root = temp_root("portable-marker-installed");
-        let install = root.join("Dotterm");
+        let install = root.join("Rabby");
         fs::create_dir_all(install.join("bin")).unwrap();
         fs::write(install.join(PORTABLE_MARKER), "portable\n").unwrap();
         let home = root.join("home");
@@ -560,10 +561,10 @@ mod tests {
             ("home", home.to_str().unwrap()),
             ("userprofile", home.to_str().unwrap()),
         ]);
-        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        let layout = resolve_with_env(Some(&install.join("rabby-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::Portable);
         assert_eq!(layout.root, install.join("data"));
-        let cli_layout = resolve_with_env(Some(&install.join("bin").join("dotterm.exe")), &env);
+        let cli_layout = resolve_with_env(Some(&install.join("bin").join("rabby.exe")), &env);
         assert_eq!(cli_layout.kind, DataRootKind::Portable);
         assert_eq!(cli_layout.root, install.join("data"));
         let _ = fs::remove_dir_all(root);
@@ -572,7 +573,7 @@ mod tests {
     #[test]
     fn portable_env_one_selects_install_root_data() {
         let root = temp_root("portable-env-on");
-        let install = root.join("Dotterm");
+        let install = root.join("Rabby");
         fs::create_dir_all(&install).unwrap();
         let home = root.join("home");
         let env = snap(&[
@@ -580,7 +581,7 @@ mod tests {
             ("home", home.to_str().unwrap()),
             ("userprofile", home.to_str().unwrap()),
         ]);
-        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        let layout = resolve_with_env(Some(&install.join("rabby-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::Portable);
         assert_eq!(layout.root, install.join("data"));
         let _ = fs::remove_dir_all(root);
@@ -596,7 +597,7 @@ mod tests {
             ("home", home.to_str().unwrap()),
             ("userprofile", home.to_str().unwrap()),
         ]);
-        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        let layout = resolve_with_env(Some(&install.join("rabby-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::User);
         assert_eq!(layout.root, user_data_root_from(&env));
         let _ = fs::remove_dir_all(root);
@@ -605,7 +606,7 @@ mod tests {
     #[test]
     fn portable_env_zero_forces_user_data_dir_even_with_marker() {
         let root = temp_root("portable-off");
-        let install = root.join("Dotterm");
+        let install = root.join("Rabby");
         fs::create_dir_all(&install).unwrap();
         fs::write(install.join(PORTABLE_MARKER), "portable\n").unwrap();
         let home = root.join("home");
@@ -614,7 +615,7 @@ mod tests {
             ("home", home.to_str().unwrap()),
             ("userprofile", home.to_str().unwrap()),
         ]);
-        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env);
+        let layout = resolve_with_env(Some(&install.join("rabby-gui.exe")), &env);
         assert_eq!(layout.kind, DataRootKind::User);
         assert_eq!(layout.root, user_data_root_from(&env));
         assert!(layout.root.starts_with(&home));
@@ -632,7 +633,7 @@ mod tests {
             ("home", root.join("home").to_str().unwrap()),
             ("userprofile", root.join("home").to_str().unwrap()),
         ]);
-        let exe = debug.join("dotterm-core.exe");
+        let exe = debug.join("rabby-daemon.exe");
         // No marker: dev binary uses the per-user directory.
         let auto = resolve_with_env(Some(&exe), &env);
         assert_eq!(auto.kind, DataRootKind::User);
@@ -641,7 +642,7 @@ mod tests {
         let explicit = resolve_with_env(Some(&exe), &env);
         assert_eq!(explicit.kind, DataRootKind::Portable);
         assert_eq!(explicit.root, debug.join("data"));
-        // DOTTERM_PORTABLE=0 still wins over the marker.
+        // RABBY_PORTABLE=0 still wins over the marker.
         let env_off = snap(&[
             ("home", root.join("home").to_str().unwrap()),
             ("userprofile", root.join("home").to_str().unwrap()),
@@ -663,7 +664,7 @@ mod tests {
             ("userprofile", root.join("home").to_str().unwrap()),
             ("appdata", "C:\\Users\\someone\\AppData\\Roaming"),
         ]);
-        let exe = target.join("debug").join("dotterm-core.exe");
+        let exe = target.join("debug").join("rabby-daemon.exe");
         let layout = resolve_with_env(Some(&exe), &env);
         assert_eq!(layout.kind, DataRootKind::User);
         assert!(!layout.root.starts_with(&target));
@@ -686,7 +687,7 @@ mod tests {
         let root = user_data_root_from(&env);
         assert_eq!(
             root,
-            PathBuf::from("C:\\Users\\demo\\AppData\\Roaming").join("dotterm")
+            PathBuf::from("C:\\Users\\demo\\AppData\\Roaming").join("rabby")
         );
     }
 
@@ -707,7 +708,7 @@ mod tests {
             PathBuf::from("D:\\isolated\\home")
                 .join("AppData")
                 .join("Roaming")
-                .join("dotterm")
+                .join(rabby_brand::DATA_DIR_NAME)
         );
     }
 
@@ -719,13 +720,13 @@ mod tests {
         let env = snap(&[("home", "/home/demo")]);
         let root = user_data_root_from(&env);
         if cfg!(target_os = "macos") {
-            assert_eq!(root, PathBuf::from("/home/demo/Library/Application Support/dotterm"));
+            assert_eq!(root, PathBuf::from("/home/demo/Library/Application Support/rabby"));
         } else {
-            assert_eq!(root, PathBuf::from("/home/demo/.local/share/dotterm"));
+            assert_eq!(root, PathBuf::from("/home/demo/.local/share/rabby"));
         }
         let env_xdg = snap(&[("home", "/home/demo"), ("xdg_data_home", "/data/xdg")]);
         if !cfg!(target_os = "macos") {
-            assert_eq!(user_data_root_from(&env_xdg), PathBuf::from("/data/xdg").join("dotterm"));
+            assert_eq!(user_data_root_from(&env_xdg), PathBuf::from("/data/xdg").join("rabby"));
         }
     }
 
@@ -735,7 +736,7 @@ mod tests {
         let install = root.join("install");
         fs::create_dir_all(&install).unwrap();
         let env_snapshot = snap(&[("data_dir", root.join("data").to_str().unwrap())]);
-        let layout = resolve_with_env(Some(&install.join("dotterm-gui.exe")), &env_snapshot);
+        let layout = resolve_with_env(Some(&install.join("rabby-gui.exe")), &env_snapshot);
         for dir in [
             layout.profiles_dir(),
             layout.logs_dir(),
@@ -751,13 +752,13 @@ mod tests {
     #[test]
     fn plugin_data_dir_uses_plugins_subdir_and_rejects_unsafe_ids() {
         let layout = DataLayout {
-            root: PathBuf::from("/data/dotterm"),
+            root: PathBuf::from("/data/rabby"),
             kind: DataRootKind::Explicit,
             install_root: None,
         };
         assert_eq!(
             layout.plugin_data_dir("com.example.command-bar"),
-            Some(PathBuf::from("/data/dotterm").join("plugins").join("com.example.command-bar"))
+            Some(PathBuf::from("/data/rabby").join("plugins").join("com.example.command-bar"))
         );
         for bad in ["", "../escape", "Bad ID", "com/example", "..", "a\0b", "-leading"] {
             assert_eq!(layout.plugin_data_dir(bad), None, "id {bad:?} must be rejected");

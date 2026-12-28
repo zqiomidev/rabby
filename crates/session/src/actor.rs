@@ -14,13 +14,13 @@ use std::{
     time::Duration,
 };
 
-use dotterm_protocol::{
+use rabby_protocol::{
     SessionStats, TerminalDelta, TerminalSnapshot, TerminalSnapshotSlice,
 };
-use dotterm_terminal_model::Terminal;
+use rabby_terminal_model::Terminal;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use dotterm_logging::{SessionLogTarget, SESSION_CLOSE_TIMEOUT};
+use rabby_logging::{SessionLogTarget, SESSION_CLOSE_TIMEOUT};
 
 use crate::{
     io::TerminalIo,
@@ -90,7 +90,7 @@ pub enum ActorCommand {
     /// Scrollback history above the viewport (`session.history`).
     History {
         max_lines: usize,
-        reply: oneshot::Sender<dotterm_protocol::TerminalHistory>,
+        reply: oneshot::Sender<rabby_protocol::TerminalHistory>,
     },
     /// Plain-text scrollback snapshot for `runtime.restore.include_scrollback`.
     ScrollbackText {
@@ -229,7 +229,7 @@ impl ActorHandle {
     pub async fn history(
         &self,
         max_lines: u32,
-    ) -> Result<dotterm_protocol::TerminalHistory, SessionError> {
+    ) -> Result<rabby_protocol::TerminalHistory, SessionError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .send(ActorCommand::History {
@@ -379,7 +379,7 @@ impl ActorState {
         let remaining = total - start;
         let count = if max_rows == 0 { remaining } else { max_rows.min(remaining) };
         let end = start.saturating_add(count);
-        let lines: Vec<dotterm_protocol::LineDelta> = snap
+        let lines: Vec<rabby_protocol::LineDelta> = snap
             .lines
             .iter()
             .filter(|line| line.row >= start && line.row < end)
@@ -659,7 +659,7 @@ impl TerminalActor {
             state_callback,
             logger,
             middleware,
-            dotterm_terminal_model::DEFAULT_HISTORY_LINES,
+            rabby_terminal_model::DEFAULT_HISTORY_LINES,
         )
     }
 
@@ -1709,7 +1709,7 @@ mod tests {
         delta
             .lines
             .iter()
-            .map(dotterm_terminal_model::line_text)
+            .map(rabby_terminal_model::line_text)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1736,7 +1736,7 @@ mod tests {
     fn snapshot_text(snap: &TerminalSnapshot) -> String {
         snap.lines
             .iter()
-            .map(dotterm_terminal_model::line_text)
+            .map(rabby_terminal_model::line_text)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1830,7 +1830,7 @@ mod tests {
     fn delta_text_from_snapshot(snap: &TerminalSnapshot) -> String {
         snap.lines
             .iter()
-            .map(dotterm_terminal_model::line_text)
+            .map(rabby_terminal_model::line_text)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1880,9 +1880,9 @@ mod tests {
         handle.flush().await.unwrap();
         let snap = handle.snapshot().await.unwrap();
         let line = &snap.lines[0];
-        assert_eq!(dotterm_terminal_model::line_text(line), "redrgb 中文");
+        assert_eq!(rabby_terminal_model::line_text(line), "redrgb 中文");
         assert!(line.runs.iter().any(|r| r.style == 2)); // ANSI red fg
-        assert!(line.runs.iter().any(|r| dotterm_terminal_model::style::is_extended(r.style)));
+        assert!(line.runs.iter().any(|r| rabby_terminal_model::style::is_extended(r.style)));
         assert!(!snap.styles.is_empty());
         assert_eq!(snap.styles.start_id, 1);
         // Wide CJK characters occupy two cells each: "redrgb " = 7 columns + 4 = 11.
@@ -2233,7 +2233,7 @@ mod tests {
             5,
         );
         handle.flush().await.unwrap();
-        let mut assembled: Vec<dotterm_protocol::LineDelta> = Vec::new();
+        let mut assembled: Vec<rabby_protocol::LineDelta> = Vec::new();
         let mut first_seq = None;
         let mut start = 0u16;
         loop {
@@ -2259,7 +2259,7 @@ mod tests {
         assert_eq!(rows, vec![0, 1, 2, 3, 4]);
         let text: String = assembled
             .iter()
-            .map(dotterm_terminal_model::line_text)
+            .map(rabby_terminal_model::line_text)
             .collect::<Vec<_>>()
             .join("\n");
         assert!(text.contains("two") && text.contains("five"), "{text}");
@@ -2467,7 +2467,7 @@ mod tests {
     #[tokio::test]
     async fn middleware_local_echo_echoes_and_translates_input() {
         use crate::middleware::SessionMiddlewareConfig;
-        use dotterm_profile::model::{NewlineMode, StreamInputMode};
+        use rabby_profile::model::{NewlineMode, StreamInputMode};
         let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let io = MockIo::new(vec![]).with_written_log(Arc::clone(&written));
         let mw = SessionMiddleware::new(SessionMiddlewareConfig {
@@ -2486,7 +2486,7 @@ mod tests {
     #[tokio::test]
     async fn middleware_readline_buffers_until_enter_and_writes_line() {
         use crate::middleware::SessionMiddlewareConfig;
-        use dotterm_profile::model::StreamInputMode;
+        use rabby_profile::model::StreamInputMode;
         let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let io = MockIo::new(vec![]).with_written_log(Arc::clone(&written));
         let mw = SessionMiddleware::new(SessionMiddlewareConfig {
@@ -2506,7 +2506,7 @@ mod tests {
     #[tokio::test]
     async fn middleware_hex_output_shows_dump_in_terminal() {
         use crate::middleware::SessionMiddlewareConfig;
-        use dotterm_profile::model::StreamOutputMode;
+        use rabby_profile::model::StreamOutputMode;
         let mw = SessionMiddleware::new(SessionMiddlewareConfig {
             output_mode: StreamOutputMode::Hex,
             ..Default::default()
@@ -2530,7 +2530,7 @@ mod tests {
     #[tokio::test]
     async fn middleware_login_scripts_run_at_start_and_on_output() {
         use crate::middleware::SessionMiddlewareConfig;
-        use dotterm_profile::model::LoginScriptConfig;
+        use rabby_profile::model::LoginScriptConfig;
         let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let io = MockIo::new(vec![b"welcome login:".to_vec()]).with_written_log(Arc::clone(&written));
         let mw = SessionMiddleware::new(SessionMiddlewareConfig {

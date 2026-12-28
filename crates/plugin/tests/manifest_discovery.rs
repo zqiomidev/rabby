@@ -1,6 +1,6 @@
 use std::fs;
 
-use dotterm_plugin::{
+use rabby_plugin::{
     discover_plugins, discover_root, parse_manifest, DiscoveryOptions, MAX_MANIFEST_BYTES,
 };
 use sha2::Digest;
@@ -376,7 +376,7 @@ fn checked_in_example_plugin_is_valid() {
         .join("../../examples/plugins/hello-plugin");
     let discovered = discover_root(&root);
     assert!(discovered.is_valid(), "{:?}", discovered.diagnostics());
-    assert_eq!(discovered.id, "com.dotterm.example.hello");
+    assert_eq!(discovered.id, "com.rabby.example.hello");
     let manifest = discovered.manifest().unwrap();
     assert_eq!(manifest.contributes.toolbar.len(), 1);
     assert_eq!(manifest.contributes.toolbar[0].location, "session_toolbar_more");
@@ -407,11 +407,11 @@ contributes:
     assert!(!spec.timeout_ms_explicit);
     assert!(!spec.max_memory_bytes_explicit);
     assert!(!spec.max_fuel_explicit);
-    assert_eq!(spec.timeout_ms, dotterm_profile::DEFAULT_WASM_TIMEOUT_MS);
-    assert_eq!(spec.max_memory_bytes, dotterm_profile::DEFAULT_WASM_MAX_MEMORY_BYTES);
-    assert_eq!(spec.max_fuel, dotterm_profile::DEFAULT_WASM_MAX_FUEL);
+    assert_eq!(spec.timeout_ms, rabby_profile::DEFAULT_WASM_TIMEOUT_MS);
+    assert_eq!(spec.max_memory_bytes, rabby_profile::DEFAULT_WASM_MAX_MEMORY_BYTES);
+    assert_eq!(spec.max_fuel, rabby_profile::DEFAULT_WASM_MAX_FUEL);
 
-    let defaults = dotterm_profile::GlobalWasmConfig {
+    let defaults = rabby_profile::GlobalWasmConfig {
         timeout_ms: Some(2500),
         max_memory_bytes: Some(32 * 1024 * 1024),
         max_fuel: Some(123_456_789),
@@ -437,14 +437,14 @@ contributes:
     assert_eq!(resolved.max_fuel, 100_000_000);
 
     // Invalid/out-of-range global defaults are ignored (built-in defaults stay).
-    let bad = dotterm_profile::GlobalWasmConfig {
+    let bad = rabby_profile::GlobalWasmConfig {
         timeout_ms: Some(1),
         max_memory_bytes: Some(1),
         max_fuel: Some(1),
     };
     let resolved = spec.resolved_with(&bad);
-    assert_eq!(resolved.timeout_ms, dotterm_profile::DEFAULT_WASM_TIMEOUT_MS);
-    assert_eq!(resolved.max_memory_bytes, dotterm_profile::DEFAULT_WASM_MAX_MEMORY_BYTES);
+    assert_eq!(resolved.timeout_ms, rabby_profile::DEFAULT_WASM_TIMEOUT_MS);
+    assert_eq!(resolved.max_memory_bytes, rabby_profile::DEFAULT_WASM_MAX_MEMORY_BYTES);
     assert_eq!(resolved.max_fuel, 100_000_000);
 }
 
@@ -454,15 +454,15 @@ fn external_and_wasm_manifest_validation() {
     let report = parse_manifest(&valid_manifest("com.example.external"));
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     let m = report.manifest.unwrap();
-    assert_eq!(m.kind, dotterm_protocol::PluginKind::External);
+    assert_eq!(m.kind, rabby_protocol::PluginKind::External);
     assert_eq!(
         m.targets,
         vec![
-            dotterm_protocol::PluginTarget::Core,
-            dotterm_protocol::PluginTarget::Gui
+            rabby_protocol::PluginTarget::Core,
+            rabby_protocol::PluginTarget::Gui
         ]
     );
-    assert!(m.supports_target(dotterm_protocol::PluginTarget::Gui));
+    assert!(m.supports_target(rabby_protocol::PluginTarget::Gui));
 
     // WASM manifest: Core-only, custom module + sandbox limits, backend actions.
     let wasm_yaml = r#"schema_version: 1
@@ -490,10 +490,10 @@ contributes:
     let report = parse_manifest(wasm_yaml);
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     let m = report.manifest.unwrap();
-    assert_eq!(m.kind, dotterm_protocol::PluginKind::Wasm);
+    assert_eq!(m.kind, rabby_protocol::PluginKind::Wasm);
     assert!(m.is_wasm());
-    assert_eq!(m.targets, vec![dotterm_protocol::PluginTarget::Core]);
-    assert_eq!(m.runtime.kind, dotterm_plugin::RuntimeKind::Wasm);
+    assert_eq!(m.targets, vec![rabby_protocol::PluginTarget::Core]);
+    assert_eq!(m.runtime.kind, rabby_plugin::RuntimeKind::Wasm);
     assert_eq!(m.runtime.wasm.file, "plugin.wasm");
     assert_eq!(m.runtime.wasm.timeout_ms, 2000);
     assert_eq!(m.runtime.wasm.max_memory_bytes, 8 * 1024 * 1024);
@@ -568,7 +568,7 @@ contributes:
     assert!(report.is_valid(), "{:?}", report.diagnostics);
     assert_eq!(
         report.manifest.unwrap().targets,
-        vec![dotterm_protocol::PluginTarget::Gui]
+        vec![rabby_protocol::PluginTarget::Gui]
     );
     assert!(report
         .diagnostics

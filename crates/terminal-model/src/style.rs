@@ -1,4 +1,4 @@
-//! Deterministic style packing for [`dotterm_protocol::GlyphRun::style`].
+//! Deterministic style packing for [`rabby_protocol::GlyphRun::style`].
 //!
 //! Inline layout (bit 31 == 0):
 //! - bits 0..=4: foreground (0 = default, 1..=16 = ANSI 0..15)
@@ -14,7 +14,7 @@ use alacritty_terminal::{
     term::cell::{Cell, Flags},
     vte::ansi::{Color as VteColor, NamedColor},
 };
-pub use dotterm_protocol::{CellStyle, StyleColor};
+pub use rabby_protocol::{CellStyle, StyleColor};
 
 const EXTENDED_FLAG: u32 = 1 << 31;
 
@@ -102,7 +102,7 @@ fn color_to_style(color: VteColor) -> StyleColor {
     }
 }
 
-/// Pack a cell's attributes into a [`dotterm_protocol::GlyphRun::style`] value.
+/// Pack a cell's attributes into a [`rabby_protocol::GlyphRun::style`] value.
 pub fn pack_cell_style(cell: &Cell, styles: &mut StyleTable) -> u32 {
     let flags = style_flags(cell.flags);
     if let (Some(fg), Some(bg)) = (color_to_inline(cell.fg), color_to_inline(cell.bg)) {

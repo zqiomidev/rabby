@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Dotterm resource-usage baseline (P0): CPU, memory, multi-session scaling and
+  Rabby resource-usage baseline (P0): CPU, memory, multi-session scaling and
   release artifact size.
 
 .DESCRIPTION
@@ -27,7 +27,7 @@
   Cargo profile whose binaries are measured: debug (default) or release.
 
 .PARAMETER SkipGui
-  Skip launching dotterm-gui.exe (e.g. headless/RDP-less session or when another
+  Skip launching rabby-gui.exe (e.g. headless/RDP-less session or when another
   agent is using the shared desktop). Core-only idle is still measured.
 
 .PARAMETER SkipRelease
@@ -55,7 +55,7 @@
   Output JSON path (default target/perf-resources/resources-<configuration>.json).
 
 .EXAMPLE
-  cargo build -p dotterm-core -p dotterm-cli
+  cargo build -p rabby-core -p rabby-cli
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf/run-resources.ps1 -SkipGui
 
 .EXAMPLE
@@ -83,12 +83,12 @@ $ErrorActionPreference = 'Stop'
 $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $BinDir) { $BinDir = Join-Path $script:Root "target\$Configuration" }
 $script:BinDir = (Resolve-Path $BinDir -ErrorAction Stop).Path
-$script:CoreExe = Join-Path $script:BinDir 'dotterm-core.exe'
-$script:CliExe = Join-Path $script:BinDir 'dotterm.exe'
-$script:GuiExe = Join-Path $script:BinDir 'dotterm-gui.exe'
+$script:CoreExe = Join-Path $script:BinDir 'rabby-daemon.exe'
+$script:CliExe = Join-Path $script:BinDir 'rabby.exe'
+$script:GuiExe = Join-Path $script:BinDir 'rabby-gui.exe'
 foreach ($required in @($script:CoreExe, $script:CliExe)) {
     if (-not (Test-Path $required)) {
-        throw "missing binary: $required (run: cargo build -p dotterm-core -p dotterm-cli)"
+        throw "missing binary: $required (run: cargo build -p rabby-core -p rabby-cli)"
     }
 }
 if (-not $JsonOut) { $JsonOut = Join-Path $script:Root "target\perf-resources\resources-$Configuration.json" }
@@ -106,7 +106,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-public class DottermResourceSampler
+public class RabbyResourceSampler
 {
     private class ProcState
     {
@@ -129,9 +129,9 @@ public class DottermResourceSampler
     private volatile bool _stop;
     private readonly Dictionary<int, ProcState> _procs = new Dictionary<int, ProcState>();
 
-    public static DottermResourceSampler Start(int[] pids, int intervalMs)
+    public static RabbyResourceSampler Start(int[] pids, int intervalMs)
     {
-        return new DottermResourceSampler(pids, intervalMs);
+        return new RabbyResourceSampler(pids, intervalMs);
     }
 
     public static void WriteLines(string path, int count, string prefix)
@@ -145,7 +145,7 @@ public class DottermResourceSampler
         }
     }
 
-    private DottermResourceSampler(int[] pids, int intervalMs)
+    private RabbyResourceSampler(int[] pids, int intervalMs)
     {
         _intervalMs = intervalMs;
         foreach (int pid in pids)
@@ -343,7 +343,7 @@ $script:Results = [ordered]@{
         throughput = 'CLI sends one command that types a pre-generated 100k/1M line file in cmd.exe; completion detected by session.wait marker; elapsed includes CLI wait polling'
         multi_session = 'each session is an idle local cmd.exe /Q; delta measured against Core baseline before opening sessions'
         open_close = 'repeated session open (CLI) + close of an idle local session; memory sampled after settle'
-        gui_idle = 'dotterm-gui.exe launched with isolated HOME and DOTTERM_SOCKET pointing at this Core; default profile session opened by GUI'
+        gui_idle = 'rabby-gui.exe launched with isolated HOME and RABBY_SOCKET pointing at this Core; default profile session opened by GUI'
     }
     idle = [ordered]@{}
     input_echo = [ordered]@{}
@@ -391,7 +391,7 @@ function Run-Sample {
         [scriptblock]$Action,
         [int]$IntervalMs = 200
     )
-    $sampler = [DottermResourceSampler]::Start([int[]]$ProcessIds, $IntervalMs)
+    $sampler = [RabbyResourceSampler]::Start([int[]]$ProcessIds, $IntervalMs)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $errorRecord = $null
     try {
@@ -471,12 +471,12 @@ function Conv-Samples($Samples) {
 # ---------------------------------------------------------------------------
 # Isolated temp environment + Core startup
 # ---------------------------------------------------------------------------
-$temp = Join-Path ([System.IO.Path]::GetTempPath()) ("dotterm-res-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$temp = Join-Path ([System.IO.Path]::GetTempPath()) ("rabby-res-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $script:Profiles = Join-Path $temp 'profiles'
 $script:HomeDir = Join-Path $temp 'home'
-$guiConfigDir = Join-Path $script:HomeDir '.config\dotterm\profiles'
+$guiConfigDir = Join-Path $script:HomeDir '.config\rabby\profiles'
 New-Item -ItemType Directory -Force -Path $script:Profiles, $guiConfigDir | Out-Null
-$script:Socket = "dotterm-res-$PID-$(Get-Random -Minimum 1000 -Maximum 99999)"
+$script:Socket = "rabby-res-$PID-$(Get-Random -Minimum 1000 -Maximum 99999)"
 $script:CoreProc = $null
 $script:GuiProc = $null
 $script:CorePid = 0
@@ -511,13 +511,13 @@ Set-Content -Path (Join-Path $guiConfigDir 'global.yaml') -Value $globalYaml -En
 $envBackup = @{
     HOME = $env:HOME
     USERPROFILE = $env:USERPROFILE
-    DOTTERM_SOCKET = $env:DOTTERM_SOCKET
-    DOTTERM_CORE = $env:DOTTERM_CORE
+    RABBY_SOCKET = $env:RABBY_SOCKET
+    RABBY_CORE = $env:RABBY_CORE
 }
 $env:HOME = $script:HomeDir
 $env:USERPROFILE = $script:HomeDir
-$env:DOTTERM_SOCKET = $script:Socket
-$env:DOTTERM_CORE = $script:CoreExe
+$env:RABBY_SOCKET = $script:Socket
+$env:RABBY_CORE = $script:CoreExe
 
 function Stop-OwnedProcess($Process) {
     if ($null -eq $Process) { return }
@@ -530,7 +530,7 @@ function Stop-OwnedProcess($Process) {
 }
 
 try {
-    Write-Host "== Dotterm resource baseline ($Configuration) =="
+    Write-Host "== Rabby resource baseline ($Configuration) =="
     Write-Host "   binaries: $($script:BinDir)"
     Write-Host "   temp:     $temp"
     Write-Host "   socket:   $($script:Socket)"
@@ -611,7 +611,7 @@ try {
             $script:GuiProc = $null
         }
     } else {
-        $reason = if ($SkipGui) { 'skipped by -SkipGui' } else { 'dotterm-gui.exe not built in BinDir' }
+        $reason = if ($SkipGui) { 'skipped by -SkipGui' } else { 'rabby-gui.exe not built in BinDir' }
         $script:Results.idle.gui = [ordered]@{ status = 'skipped'; reason = $reason }
         $script:Results.limitations += "GUI idle not measured ($reason); Core-only idle recorded."
         Write-Host "   GUI idle skipped ($reason)"
@@ -624,8 +624,8 @@ try {
     Close-AllSessions
     $sid = New-Session 'local-res'
     Start-Sleep -Milliseconds 500
-    Send-SessionRaw $sid 'echo DOTTERM_PERF_READY'
-    Wait-SessionText $sid 'DOTTERM_PERF_READY' 15000
+    Send-SessionRaw $sid 'echo RABBY_PERF_READY'
+    Wait-SessionText $sid 'RABBY_PERF_READY' 15000
     $commands = 50
     $memBefore = Get-CoreMem
     $sample = Run-Sample -ProcessIds @($script:CorePid) -Action {
@@ -649,14 +649,14 @@ try {
 
     # Fixtures for large output (native StreamWriter, no PowerShell loops).
     $file100k = Join-Path $temp 'lines-100k.txt'
-    [DottermResourceSampler]::WriteLines($file100k, 100000, 'line ')
+    [RabbyResourceSampler]::WriteLines($file100k, 100000, 'line ')
 
     # ------------------------------------------------------------------
     # [3] 100k line high-throughput output
     # ------------------------------------------------------------------
     Write-Host "`n[3] 100k line throughput"
     $memBefore = Get-CoreMem
-    $marker100k = 'DOTTERM_PERF_DONE_100K'
+    $marker100k = 'RABBY_PERF_DONE_100K'
     $sample = Run-Sample -ProcessIds @($script:CorePid) -Action {
         Send-SessionRaw $sid ('type "' + $file100k + '" & echo ' + $marker100k)
         Wait-SessionText $sid $marker100k 180000
@@ -727,13 +727,13 @@ try {
     } else {
         Write-Host "`n[5] 1M line output / scrollback budget"
         $file1m = Join-Path $temp 'lines-1m.txt'
-        [DottermResourceSampler]::WriteLines($file1m, 1000000, 'line ')
+        [RabbyResourceSampler]::WriteLines($file1m, 1000000, 'line ')
         $sid = New-Session 'local-res'
         Start-Sleep -Milliseconds 500
-        Send-SessionRaw $sid 'echo DOTTERM_PERF_READY_1M'
-        Wait-SessionText $sid 'DOTTERM_PERF_READY_1M' 15000
+        Send-SessionRaw $sid 'echo RABBY_PERF_READY_1M'
+        Wait-SessionText $sid 'RABBY_PERF_READY_1M' 15000
         $memBefore = Get-CoreMem
-        $marker1m = 'DOTTERM_PERF_DONE_1M'
+        $marker1m = 'RABBY_PERF_DONE_1M'
         $sample = Run-Sample -ProcessIds @($script:CorePid) -Action {
             Send-SessionRaw $sid ('type "' + $file1m + '" & echo ' + $marker1m)
             Wait-SessionText $sid $marker1m 300000
@@ -797,14 +797,14 @@ try {
         Write-Host "`n[7] Release artifact sizes"
         $relDir = Join-Path $script:Root 'target\release'
         if (-not $SkipReleaseBuild) {
-            Write-Host '   building release (dotterm-cli, dotterm-core, dotterm-gui)...'
+            Write-Host '   building release (rabby-cli, rabby-core, rabby-gui)...'
             Push-Location $script:Root
             $savedHome = $env:HOME
             $savedProfile = $env:USERPROFILE
             $env:HOME = $envBackup.HOME
             $env:USERPROFILE = $envBackup.USERPROFILE
             try {
-                & cargo build --release -p dotterm-cli -p dotterm-core -p dotterm-gui
+                & cargo build --release -p rabby-cli -p rabby-core -p rabby-gui
                 $buildRc = $LASTEXITCODE
             } finally {
                 $env:HOME = $savedHome
@@ -814,7 +814,7 @@ try {
             if ($buildRc -ne 0) { throw "cargo build --release failed with exit code $buildRc" }
         }
         $sizes = [ordered]@{}
-        foreach ($name in @('dotterm-core.exe', 'dotterm-gui.exe', 'dotterm.exe')) {
+        foreach ($name in @('rabby-daemon.exe', 'rabby-gui.exe', 'rabby.exe')) {
             $relPath = Join-Path $relDir $name
             $dbgPath = Join-Path $script:Root "target\debug\$name"
             $entry = [ordered]@{}
@@ -838,7 +838,7 @@ try {
             $stripDir = Join-Path $temp 'stripped'
             New-Item -ItemType Directory -Force -Path $stripDir | Out-Null
             $stripResult.files = [ordered]@{}
-            foreach ($name in @('dotterm-core.exe', 'dotterm-gui.exe', 'dotterm.exe')) {
+            foreach ($name in @('rabby-daemon.exe', 'rabby-gui.exe', 'rabby.exe')) {
                 $src = Join-Path $relDir $name
                 if (-not (Test-Path $src)) { continue }
                 $dst = Join-Path $stripDir $name
@@ -889,7 +889,7 @@ try {
                 }
                 throw "package-windows.sh failed (rc=$packRc): $packLog"
             }
-            $distDir = Join-Path $script:Root 'dist\Dotterm'
+            $distDir = Join-Path $script:Root 'dist\Rabby'
             $distFiles = [ordered]@{}
             $total = 0
             foreach ($f in Get-ChildItem -Path $distDir -Recurse -File | Sort-Object FullName) {
@@ -897,7 +897,7 @@ try {
                 $distFiles[$rel] = Round2 ($f.Length / 1MB)
                 $total += $f.Length
             }
-            $zipPath = Join-Path $temp 'Dotterm-windows-x64.zip'
+            $zipPath = Join-Path $temp 'Rabby-windows-x64.zip'
             Compress-Archive -Path (Join-Path $distDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
             $zipMb = Round2 ((Get-Item $zipPath).Length / 1MB)
             $script:Results.release_size.package = [ordered]@{
@@ -918,7 +918,7 @@ try {
     if ($script:GuiProc) { Stop-OwnedProcess $script:GuiProc }
     if ($script:CoreProc) { Stop-OwnedProcess $script:CoreProc }
     # Restore environment
-    foreach ($key in @('HOME', 'USERPROFILE', 'DOTTERM_SOCKET', 'DOTTERM_CORE')) {
+    foreach ($key in @('HOME', 'USERPROFILE', 'RABBY_SOCKET', 'RABBY_CORE')) {
         if ($null -eq $envBackup[$key]) {
             Remove-Item "Env:$key" -ErrorAction SilentlyContinue
         } else {

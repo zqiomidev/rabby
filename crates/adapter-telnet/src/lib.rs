@@ -14,7 +14,7 @@ pub mod codec;
 use std::io;
 
 use async_trait::async_trait;
-use dotterm_session::{TerminalIo, TransportStatus};
+use rabby_session::{TerminalIo, TransportStatus};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{
@@ -355,7 +355,7 @@ impl Drop for TelnetAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::Profile;
+    use rabby_profile::Profile;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -363,8 +363,8 @@ mod tests {
         let yaml = format!(
             "schema_version: 1\nid: telnet-it\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port}\n  connect_timeout_seconds: {timeout}\n"
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "telnet-it.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "telnet-it.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     fn spec(port: u16, timeout: u32) -> TelnetSpawnSpec {

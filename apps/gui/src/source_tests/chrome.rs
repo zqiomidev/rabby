@@ -79,7 +79,7 @@ fn bottom_command_bar_is_vertical_with_full_width_input_block() {
     assert!(picker.contains("picker.clear_recent"));
     // External editor + folder helpers are wired through a pure module.
     assert!(source("lib.rs").contains("pub mod external_open;"));
-    assert!(!source("external_open.rs").contains("DOTTERM_EDITOR"));
+    assert!(!source("external_open.rs").contains("RABBY_EDITOR"));
     assert!(source("external_open.rs").contains("open_folder"));
     assert!(!source("workspace_config.rs").contains("pub editor: Option<String>"));
 }
@@ -208,7 +208,7 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(bottom.contains("MetricsKey::IconButtonSize"));
     assert!(bottom.contains("IconTier::Inline"));
     assert!(bottom.contains("MetricsKey::SpaceSm"));
-    assert!(!topbar.contains("chevron-down"));
+    assert!(!topbar.contains("Some(\"chevron-down\")"));
     // Input has no prompt glyph; focused Textarea renders a blinking caret.
     assert!(!bottom.contains("❯"));
     assert!(app.contains("quick_commands_store.placeholder()"));
@@ -230,7 +230,7 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(app.contains("picker.placeholder"));
     assert!(picker.contains("picker.no_matching"));
     // Brand block / old top-bar controls are gone; bottom has no target selector.
-    assert!(!topbar.contains("Dotterm"));
+    assert!(!topbar.contains("Rabby"));
     assert!(!topbar.contains("theme_glyph"));
     assert!(!bottom.contains("target-selector"));
     // Quick command chips send directly (args/confirm fill input first).

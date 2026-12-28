@@ -1,6 +1,6 @@
 //! Shared labeled pill action button (top-bar profile selector / settings).
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,

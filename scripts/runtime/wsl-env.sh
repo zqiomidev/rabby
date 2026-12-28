@@ -63,4 +63,4 @@ else
   echo "[3] ssh env not requested (use --ssh-env to prepare ptcore user/key)"
 fi
 
-echo "WSL ENV READY: $WSL_DISTRO (next: cargo build -p dotterm-core -p dotterm-cli && bash scripts/runtime/run-wsl-e2e.sh)"
+echo "WSL ENV READY: $WSL_DISTRO (next: cargo build -p rabby-core -p rabby-cli && bash scripts/runtime/run-wsl-e2e.sh)"

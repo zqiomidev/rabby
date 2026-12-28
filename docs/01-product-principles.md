@@ -1,7 +1,7 @@
 ---
 id: 01-product-principles
 title: "产品原则与范围"
-summary: "Dotterm 定位、核心原则、范围边界与明确不做项"
+summary: "Rabby 定位、核心原则、范围边界与明确不做项"
 type: guide
 status: current
 order: 1
@@ -12,7 +12,7 @@ updated: 2026-12-28
 
 ## 1. 产品定位
 
-**Dotterm — 轻量、开源、以配置文件为控制面的本地终端工作台**。
+**Rabby — 轻量、开源、以配置文件为控制面的本地终端工作台**。
 
 - 单用户本地运行，无服务端、无数据库、无账号体系；配置是普通 YAML 文件，可 Git 版本化。
 - **Core daemon 是唯一事实来源**；GUI / CLI / MCP Server 都是薄客户端。
@@ -37,7 +37,7 @@ updated: 2026-12-28
 ### P3：声明式配置，不嵌任意业务脚本
 
 - 不向 Core/GUI 注入任意 Lua/JS 脚本或第三方动态库代码。
-- 扩展通过**可安装插件体系**提供：`kind: external` 独立进程 + `dotterm-sdk` + 声明式贡献；`kind: wasm` 单个 `.wasm` 模块在 Core 内嵌 Wasmtime 沙箱运行（无 UI 贡献）；日志录制与底部命令栏是 Core/GUI 原生功能，不再是插件。
+- 扩展通过**可安装插件体系**提供：`kind: external` 独立进程 + `rabby-sdk` + 声明式贡献；`kind: wasm` 单个 `.wasm` 模块在 Core 内嵌 Wasmtime 沙箱运行（无 UI 贡献）；日志录制与底部命令栏是 Core/GUI 原生功能，不再是插件。
 - 插件身份（plugin_id + target）与操作来源 `source` 分离：内置 GUI/CLI 插件以 `gui`/`cli` 来源执行，内置 Core 插件在 Core 内部执行，外部插件进程使用 `plugin` 且由 Core 强制固定。
 
 ### P4：复用成熟库

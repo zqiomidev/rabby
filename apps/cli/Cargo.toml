@@ -1,28 +1,29 @@
 [package]
-name = "dotterm-cli"
+name = "rabby-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Agent-friendly CLI client for dotterm Core (shared operation layer adapter)"
+description = "Agent-friendly CLI client for rabby Core (shared operation layer adapter)"
 
 [[bin]]
-name = "dotterm"
+name = "rabby"
 path = "src/main.rs"
 
 [dependencies]
-dotterm-core-client = { path = "../../crates/core-client" }
-dotterm-mcp-server = { workspace = true }
-dotterm-paths.workspace = true
-dotterm-ipc.workspace = true
-dotterm-profile.workspace = true
-dotterm-profile-store.workspace = true
-dotterm-secrets.workspace = true
-dotterm-protocol.workspace = true
-dotterm-plugin.workspace = true
-dotterm-logging.workspace = true
+rabby-brand.workspace = true
+rabby-core-client = { path = "../../crates/core-client" }
+rabby-mcp-server = { workspace = true }
+rabby-paths.workspace = true
+rabby-ipc.workspace = true
+rabby-profile.workspace = true
+rabby-profile-store.workspace = true
+rabby-secrets.workspace = true
+rabby-protocol.workspace = true
+rabby-plugin.workspace = true
+rabby-logging.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true

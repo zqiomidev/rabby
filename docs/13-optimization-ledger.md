@@ -1,6 +1,6 @@
 ---
 id: 13-optimization-ledger
-title: "Dotterm 优化账本（Optimization Ledger）"
+title: "Rabby 优化账本（Optimization Ledger）"
 summary: "跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单"
 type: process
 status: current
@@ -9,7 +9,7 @@ updated: 2026-12-27
 tags: [process, ledger, improvement]
 ---
 
-# Dotterm 优化账本（Optimization Ledger）
+# Rabby 优化账本（Optimization Ledger）
 
 ## 1. 当前摘要
 
@@ -37,7 +37,7 @@ tags: [process, ledger, improvement]
 | OPT-006 | P2 | 代码清理/死代码 | 回顾 A/B/C/D | `about.rs UpToDate.latest`、`panel_group_name` 等 dead_code/警告；`settings_widgets` 旧常量/旧包装（WT1 处理中）；`connections.rs` 残留 wrapper/`gpu_app.connections` 空字段（WT1 处理中）；`icons.rs` 旧 `icon()/custom_svg()` 包装；`profile_icons::badge` size 参数；`SettingsField::FontFallback` 状态未渲染（保留或删除需拍板）；日志页外部重载后数值输入实体同步不完整；locale 死 key 审计（除本轮已清 `connections_ui.page_title` 外仍需系统审计） | 确认无引用后删除旧兼容/死代码；locale 增加未使用 key 审计；明确备用字体字段去留；补输入实体同步 | open |
 | OPT-007 | P2 | 文档/Skill/流程 | 回顾 A/B/C/D/MCP | 文档示例 API 易再次过时；docs/07 §7 旧 density 表已改但仍需后续检查；`profile-store` 主题模板颜色与真实内置主题不一致；mockup 评审标注（diff-tag/note/emoji/搜索设置）易误用。后续需按新 Skill 每次任务后自动登记漂移 | 任务完成复盘时同步检查 docs/Skill/mockup；按 OPT-008/OPT-011 决策推进；将「文档变动先改文档+docs 工具校验」纳入模板 | open |
 | OPT-008 | P2 | 测试/验证 | 回顾 A/C/D/B | `main.rs` 源码结构测试与实现强耦合（WT1 迁移/重写中）；`--no-default-features` 不跑 `#[cfg(feature="gpu")]` 模块测试；共享 target 跨 worktree 覆盖（已加并发规范与脚本，仍需观察是否彻底解决）；e2e 脚本大量静态坐标（本轮改 UIA 过程中持续验证）；`cargo fmt` 是否强制未定；`gpu-test` 依赖真实 Core 测试耗时/易受环境影响；MCP 状态机缺 headless 测试 | 合并 WT1 后确认 `source_tests` 与文件规模守护测试落地；补 MCP headless 交互测试；评估是否统一 rustfmt；持续维护 e2e UIA id；按需要拆分测试层级 | open |
-| OPT-009 | P3 | 架构/主题校验 | 回顾 A | 主题校验双轨：`crates/theme` 严格校验未知 token/metric、下限/alpha，`profile.validate` 只做 schema 类型检查（未知 metrics key/非法值不被 Core 诊断拒绝） | 让 Core `profile.validate` 对 `kind: theme` 委托/复用 `dotterm-theme` 校验或共享校验函数，补诊断定位与测试 | needs-decision |
+| OPT-009 | P3 | 架构/主题校验 | 回顾 A | 主题校验双轨：`crates/theme` 严格校验未知 token/metric、下限/alpha，`profile.validate` 只做 schema 类型检查（未知 metrics key/非法值不被 Core 诊断拒绝） | 让 Core `profile.validate` 对 `kind: theme` 委托/复用 `rabby-theme` 校验或共享校验函数，补诊断定位与测试 | needs-decision |
 | OPT-010 | P3 | 架构/配置 | 回顾 A | `profile-store` 内置主题模板仅示例部分 token 且颜色与 `crates/theme` 真实内置主题不一致 | 决定模板定位：统一为真实内置主题完整 YAML 或明确标为“精简示例”并避免误导 | needs-decision |
 | OPT-011 | P3 | MCP 架构/安全 | 回顾 MCP | Core `manual_override` 在 `enabled 0→1/auto_start=true` 时不清除，GUI 需 `mcp_start_after_save` 补调 start；默认 Token 未持久化但预览/复制可用；掩码预览复制出完整 Token 的语义不一致；`validate_mcp_data` 与 Core 校验双份漂移且部分 code 无 locale；`mcp_issue_field_for_pointer` transports/auto_start 映射需文档化；`mcp_client_access/token_revealed` 重开状态保持是否重置 | 决定 Core override 清理语义、Token 持久化/复制规范、校验单一入口或 code→locale 测试；补文档与 headless 测试 | needs-decision |
 | OPT-012 | P3 | 数据一致性 | 调研 CLI/GUI | GUI 快捷命令数据存 `<data-root>/state/quick_commands.json` 且由 GUI 本地维护，CLI `command run` 读 Profile `quick_commands`，两套数据源未统一 | 明确快捷命令归属（Core RPC/文件）、提供统一读写与 CLI/命令栏共用 | needs-decision |
@@ -63,7 +63,7 @@ tags: [process, ledger, improvement]
 | 2026-12-27 | docs/12、docs/06、docs/07、docs/03 与 Skill 冲突收敛（P0） | docs/12 清理旧 MCP 保存例外/`modal_dialog`/旧 `icon()` 示例/列表卡片 padding/metrics 说明/mockup 说明/斜体澄清/Shell 徽标与命中区例外；docs/06 GUI 描述改复制配置+HTTP/stdio+地址端口拆分；docs/07 §7 density 说明更新；tabby-reference 更新；Skill 示例与测试命令更新 |
 | 2026-12-27 | locale 死 key（P0） | 删除未使用 `connections_ui.page_title`（中英文同步） |
 | 2026-12-27 | 自我提升 Skill + 优化账本（P0） | 新增 `.agents/skills/self-improvement/SKILL.md` 与软链 `.qoder/.workbuddy`，AGENTS.md 总引用；账本迁入 `docs/13-optimization-ledger.md` 并纳入文档索引；Skill 去前缀（`ui-design` / `self-improvement`）并提交到 git |
-| 2026-12-27 | 共享 target 并发规范与脚本（P1） | 新增 `scripts/dev/cargo-parallel.sh`（构建锁 + 跨 worktree 源时间戳刷新 + 共享 target 说明）；清理残留 `dotterm-core.exe`；更新 AGENTS/Skill 测试命令（区分 `--lib` 默认 feature 与 `--no-default-features`） |
+| 2026-12-27 | 共享 target 并发规范与脚本（P1） | 新增 `scripts/dev/cargo-parallel.sh`（构建锁 + 跨 worktree 源时间戳刷新 + 共享 target 说明）；清理残留 `rabby-daemon.exe`；更新 AGENTS/Skill 测试命令（区分 `--lib` 默认 feature 与 `--no-default-features`） |
 | 2026-12-27 | 兼容清理阶段 1（WT2/P3 部分） | 合并 `8146423`/`39b382c`：删除旧数据目录迁移层、CLI `profile migrate`/`--source`/旧 `data.id`、低风险别名与 SDK 死错误码，`runtime-state.json` 严格反序列化；同步 docs/02、03、06、08、09、10 与 README；验证非 GUI 全量测试、core e2e 236 断言、plugin e2e 42 checks |
 | 2026-12-27 | 兼容清理阶段 2/3 与三方整合（P3 OPT-014） | 整合 `chore/compat-cleanup-a23-local-default`（`b6b3266`）与 `chore/compat-cleanup-docs-theme`（`d2ad695`、`f7d6029`）：插件/manifest 严格化、协议/IPC/Core/SDK 严格握手与可见集/结构化错误、主题回退移除、`theme_mode` 默认 auto、MCP 会话组默认拒绝、删除 `local-default`/`hidden_compat_profile`、全部内置/生成 Profile 模板无注释；整合修复 `c68e05c`/`f2a60bb`/`93564a8`/`35cf74d`（GUI 源码断言、plugin e2e 用户注释与 YAML 校验、mcp-server e2e 共享 target 定位、死代码清理）；验证非 GUI 全量测试、GUI lib/源码断言/`yaml_comments`/`connections_ui_tests`、docs 校验、core e2e 236 断言、plugin e2e 48 checks 通过 |
 | 2026-12-27 | GUI e2e 脚本适配新 UI（P1） | `lib.ps1` UIA helper/新布局、`settings.ps1`/`mcp.ps1` 按新 13 项导航/3 Tab/即时生效流程重写，相关模块按需修正；`settings` 真机模块已通过 84 checks（`mcp` 模块脚本已迁移，按用户要求暂缓后续真机测试）；真实结果记录在 PROGRESS/CHANGELOG |
@@ -72,8 +72,10 @@ tags: [process, ledger, improvement]
 | 2026-12-28 | 高亮与快速命令统一行布局、默认星标与休眠（P2） | 合并 `5c7a0b7`/`ba72b45`/`e10fd82`：新增 `panel_group_row`/`panel_item_row`，高亮组与快速命令组/命令统一行布局与默认星标；快速命令 v2 支持单命令 `enabled=false` 休眠且过滤生效；高亮默认组 `logging.highlight_default_group`；四功能总开关短文案；补充配置与 GUI 测试 |
 | 2026-12-28 | 终端缓存行数与内置/SSH 虚拟会话绑定组（P2） | 合并 `33d481f`/`713112d`：`terminal.scrollback_lines` 默认 10000（1000–100000，Profile 显式覆盖）贯通 GUI/Core/Session/终端模型；`__builtin__`/`__sshconfig__` 分组默认不启用/默认拒绝 MCP 与日志，需手动启用绑定；同步测试 docs/03/08 |
 | 2026-12-28 | 常规页合并关于/恢复会话/自启动/重置与移除外部编辑器（P2） | 合并 `35d90e6`/`2f67e72`：导航 13→12，「关于与帮助」并入常规 Basic/About Tab；新增 `workspace.restore_sessions`、HKCU Run 开机自启动、恢复默认设置确认与落盘/快速命令重置流程；彻底移除外部编辑器配置与模板；更新 locale/源码断言/docs/AGENTS/e2e |
-| 2026-12-28 | Windows 安装包/便携打包与 Roaming 数据目录（P2） | 合并 `e1c1d85`/`a145382`/`4dd9cfa`：默认数据目录改 `%APPDATA%\dotterm`，仅 `.portable`/`DOTTERM_PORTABLE=1` 便携；core-client 支持 `<install-root>\bin` 定位 Core；新增 NSIS 安装脚本、PATH 注册 ps1 与 `package-windows.sh`，产出 setup EXE + portable ZIP + SHA256SUMS；静默安装/卸载/PATH/Roaming 验证 44 checks 通过 |
+| 2026-12-28 | Windows 安装包/便携打包与 Roaming 数据目录（P2） | 合并 `e1c1d85`/`a145382`/`4dd9cfa`：默认数据目录改 `%APPDATA%\rabby`，仅 `.portable`/`RABBY_PORTABLE=1` 便携；core-client 支持 `<install-root>\bin` 定位 Core；新增 NSIS 安装脚本、PATH 注册 ps1 与 `package-windows.sh`，产出 setup EXE + portable ZIP + SHA256SUMS；静默安装/卸载/PATH/Roaming 验证 44 checks 通过 |
 | 2026-12-28 | 主分支整合修复与验证（P1） | `34eec08`（顶栏胶囊抽取 `widgets/pill.rs` 满足 1200 行守护、下拉 `test_support`、无头/源码断言适配、文案调整）、`8db41ed`（e2e 夹具移除 `app.editor`、12 导航/About Tab/选择器无文件夹适配）；验证 GUI 默认 lib 223 passed/1 ignored、gpu-test 272 passed/1 ignored、源码守护 27 passed、非 GUI workspace 测试与 docs 校验通过；最新 UI 真机全量待独占锁重跑 |
+| 2026-12-28 | 全仓品牌改名 Rabby 与品牌单一源（P1） | 全仓工作树切换为 Rabby/rabby（crate/二进制/环境变量/数据目录/keyring/IPC/打包/脚本/文档/CI/示例/e2e），无旧名兼容；新增 `brand.toml`、`crates/brand`（生成常量）与 `tools/brand`（`brand-tool check/rename`），运行时品牌值改为引用常量，业务代码不再散写产品名；Core 二进制改名 `rabby-daemon`（包仍 `rabby-core`）；同步 AGENTS/docs/09；验证 brand-tool、docs、非 GUI workspace、GUI 默认 lib/源码守护/gpu-test 全套通过 |
+| 2026-12-28 | PowerShell 名称与顶栏/快速命令栏微调（P2） | `660ced2` + 本次微调：自动检测名 `PowerShell`；顶栏胶囊宽度 128/96 且选择配置去掉尾部箭头；快速命令 chip 间距 `space.sm`、加号图标改内联 16px；同步 docs/03/07/12、源码守护与 e2e 坐标 |
 
 ## 5. 新增条目模板
 

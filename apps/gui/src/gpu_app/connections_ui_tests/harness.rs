@@ -1,5 +1,5 @@
 //! Shared harness for headless connections UI tests: isolated temp profile dir,
-//! real `dotterm-core` process, real `GuiApp` rendered in a gpui-kit window.
+//! real `rabby-daemon` process, real `GuiApp` rendered in a gpui-kit window.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ pub(super) fn suite_lock() -> MutexGuard<'static, ()> {
 }
 
 fn find_bin(name: &str) -> PathBuf {
-    if let Some(dir) = std::env::var_os("DOTTERM_E2E_BIN_DIR") {
+    if let Some(dir) = std::env::var_os("RABBY_E2E_BIN_DIR") {
         let candidate = PathBuf::from(dir).join(name);
         if candidate.exists() {
             return candidate;
@@ -46,8 +46,8 @@ fn find_bin(name: &str) -> PathBuf {
         }
     }
     panic!(
-        "missing {name}; build with `cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui` \
-         or set DOTTERM_E2E_BIN_DIR (searched: {candidates:?})"
+        "missing {name}; build with `cargo build -p rabby-core -p rabby-cli -p rabby-gui` \
+         or set RABBY_E2E_BIN_DIR (searched: {candidates:?})"
     );
 }
 
@@ -69,8 +69,8 @@ impl Drop for HeadlessConnectionsEnv {
         let _ = self.core.kill();
         let _ = self.core.wait();
         match &self.prev_data_dir {
-            Some(value) => std::env::set_var("DOTTERM_DATA_DIR", value),
-            None => std::env::remove_var("DOTTERM_DATA_DIR"),
+            Some(value) => std::env::set_var("RABBY_DATA_DIR", value),
+            None => std::env::remove_var("RABBY_DATA_DIR"),
         }
     }
 }
@@ -87,10 +87,10 @@ impl HeadlessConnectionsEnv {
         // state from there. Tests are serialized by `suite_lock`.
         let data_dir = tmp.path().join("data");
         std::fs::create_dir_all(data_dir.join("profiles")).expect("data profiles dir");
-        let prev_data_dir = std::env::var_os("DOTTERM_DATA_DIR");
-        std::env::set_var("DOTTERM_DATA_DIR", &data_dir);
+        let prev_data_dir = std::env::var_os("RABBY_DATA_DIR");
+        std::env::set_var("RABBY_DATA_DIR", &data_dir);
         let socket = format!(
-            "dotterm-gui-headless-{}-{}",
+            "rabby-gui-headless-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -99,7 +99,7 @@ impl HeadlessConnectionsEnv {
         );
         write_fixtures(&profiles);
 
-        let core_bin = find_bin("dotterm-core.exe");
+        let core_bin = find_bin("rabby-daemon.exe");
         let mut child = Command::new(&core_bin)
             .args([
                 "--socket",
@@ -506,7 +506,7 @@ impl HeadlessConnectionsEnv {
     }
 
     pub(super) fn cli_json(&self, args: &[&str]) -> serde_json::Value {
-        let cli = find_bin("dotterm.exe");
+        let cli = find_bin("rabby.exe");
         let mut cmd = Command::new(&cli);
         cmd.args(["--socket", &self.socket]);
         cmd.args(args);

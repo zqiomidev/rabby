@@ -418,7 +418,7 @@ impl GuiApp {
         &mut self,
         theme: PreparedTheme,
         target_id: String,
-        doc: dotterm_protocol::ProfileDocument,
+        doc: rabby_protocol::ProfileDocument,
         cx: &mut Context<Self>,
     ) {
         let (kind, display_name) = profile_kind_and_name(&doc.content);

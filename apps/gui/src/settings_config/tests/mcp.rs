@@ -83,28 +83,28 @@ mcp_server:
         assert_eq!(masked_mcp_token("short"), "••••••••");
         let json = mcp_install_config_json("127.0.0.1:8787", "token123");
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["mcpServers"]["dotterm"]["type"].as_str(), Some("http"));
+        assert_eq!(value["mcpServers"]["rabby"]["type"].as_str(), Some("http"));
         assert_eq!(
-            value["mcpServers"]["dotterm"]["url"].as_str(),
+            value["mcpServers"]["rabby"]["url"].as_str(),
             Some("http://127.0.0.1:8787/mcp")
         );
         assert_eq!(
-            value["mcpServers"]["dotterm"]["headers"]["Authorization"].as_str(),
+            value["mcpServers"]["rabby"]["headers"]["Authorization"].as_str(),
             Some("Bearer token123")
         );
         // stdio preset launches the CLI child process and needs no token/url.
         let stdio = mcp_stdio_config_json();
         let value: serde_json::Value = serde_json::from_str(&stdio).unwrap();
         assert_eq!(
-            value["mcpServers"]["dotterm"]["command"].as_str(),
-            Some("dotterm")
+            value["mcpServers"]["rabby"]["command"].as_str(),
+            Some("rabby")
         );
         assert_eq!(
-            value["mcpServers"]["dotterm"]["args"],
+            value["mcpServers"]["rabby"]["args"],
             serde_json::json!(["mcp"])
         );
-        assert!(value["mcpServers"]["dotterm"].get("url").is_none());
-        assert!(value["mcpServers"]["dotterm"].get("headers").is_none());
+        assert!(value["mcpServers"]["rabby"].get("url").is_none());
+        assert!(value["mcpServers"]["rabby"].get("headers").is_none());
     }
 
     #[test]
@@ -600,8 +600,8 @@ logging:
         assert!(mcp_binding_profile_allowed(&form, Some("prod"), "prod-ssh"));
         // Built-in / SSH-import virtual groups default closed.
         for group in [
-            dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
-            dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+            rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
+            rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
         ] {
             assert!(!mcp_binding_group_default(group));
             assert!(!mcp_binding_group_allowed(&form, group));
@@ -611,7 +611,7 @@ logging:
         form.allow_temporary_sessions = true;
         assert!(!mcp_binding_profile_allowed(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
             "windows-pwsh"
         ));
         // Ungrouped user profiles still follow allow_temporary_sessions.
@@ -622,26 +622,26 @@ logging:
             .insert("windows-pwsh".to_string(), true);
         assert!(mcp_binding_profile_allowed(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
             "windows-pwsh"
         ));
         form.session_groups
-            .insert(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string(), true);
+            .insert(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string(), true);
         assert!(mcp_binding_profile_allowed(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
             "auto-ssh-dev"
         ));
         assert!(!mcp_binding_profile_allowed(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
             "git-bash"
         ));
         form.session_groups
-            .insert(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN.to_string(), true);
+            .insert(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN.to_string(), true);
         assert!(mcp_binding_profile_allowed(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
             "git-bash"
         ));
         let base = "# keep\nschema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n";
@@ -652,7 +652,7 @@ logging:
         assert_eq!(
             parsed
                 .session_groups
-                .get(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+                .get(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
             Some(&true)
         );
         assert_eq!(parsed.session_profiles.get("windows-pwsh"), Some(&true));

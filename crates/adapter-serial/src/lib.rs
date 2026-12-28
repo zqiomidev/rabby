@@ -1,6 +1,6 @@
 //! Serial terminal adapter via `tokio-serial` (docs/05 §7).
 //!
-//! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor stays transport
+//! Implements [`rabby_session::TerminalIo`] so the Terminal Actor stays transport
 //! agnostic. Serial ports have no child process: `read_bytes` streams chunks
 //! until the device reports EOF / is unplugged, `write_bytes` applies the
 //! printable-text policy (UTF-8 with lossy replacement + line-ending
@@ -16,7 +16,7 @@ mod config;
 use std::io;
 
 use async_trait::async_trait;
-use dotterm_session::{TerminalIo, TransportStatus};
+use rabby_session::{TerminalIo, TransportStatus};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_serial::SerialPortBuilderExt;
 

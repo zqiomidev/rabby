@@ -7,7 +7,7 @@ use std::time::Instant;
 use gpui::{
     Context,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     Response, SessionState,
 };
 
@@ -107,7 +107,7 @@ impl GuiApp {
                 #[cfg(not(all(test, feature = "gpu-test")))]
                 {
                     crate::core_launch::fatal_error_dialog(
-                        "Dotterm",
+                        rabby_brand::DISPLAY_NAME,
                         &t_args("notices.core_connect_failed_exit", &[("reason", reason)]),
                     );
                     std::process::exit(1);
@@ -148,7 +148,7 @@ impl GuiApp {
 
     /// Apply Core `plugin.list` statuses (external + WASM plugins). Native
     /// command-bar and logging features are always available.
-    pub(crate) fn apply_plugin_list(&mut self, plugins: Vec<dotterm_protocol::PluginStatus>) {
+    pub(crate) fn apply_plugin_list(&mut self, plugins: Vec<rabby_protocol::PluginStatus>) {
         self.plugins = plugins;
         if self.plugin_toolbar_items().is_empty() {
             self.plugin_menu_open = false;
@@ -227,9 +227,9 @@ impl GuiApp {
                             // after a successful connection (best effort, async).
                             let secret_ref = dialog.secret_ref.clone();
                             let _ = std::thread::Builder::new()
-                                .name("dotterm-secret-cleanup".into())
+                                .name("rabby-secret-cleanup".into())
                                 .spawn(move || {
-                                    let _ = dotterm_secrets::SecretResolver::default()
+                                    let _ = rabby_secrets::SecretResolver::default()
                                         .delete(&secret_ref);
                                 });
                         }

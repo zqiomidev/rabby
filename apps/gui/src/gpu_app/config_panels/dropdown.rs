@@ -50,7 +50,7 @@ impl GuiApp {
                     .iter()
                     .filter_map(|(key, group)| {
                         let id = key.as_str()?.trim();
-                        if id.is_empty() || dotterm_profile::is_virtual_profile_group(id) {
+                        if id.is_empty() || rabby_profile::is_virtual_profile_group(id) {
                             return None;
                         }
                         let name = group
@@ -77,11 +77,11 @@ impl GuiApp {
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         for (key, label_key) in [
             (
-                dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+                rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
                 "connections_ui.group_ssh_config",
             ),
             (
-                dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
+                rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
                 "connections_ui.group_builtin",
             ),
         ] {
@@ -824,7 +824,7 @@ pub(in crate::gpu_app) fn panel_group_dot(p: &Palette, raw: &str) -> gpui::Rgba 
     if raw.is_empty() {
         return p.text_muted;
     }
-    raw.parse::<dotterm_theme::Color>()
+    raw.parse::<rabby_theme::Color>()
         .map(to_gpui)
         .unwrap_or(p.text_muted)
 }

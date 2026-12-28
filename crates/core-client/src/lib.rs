@@ -49,7 +49,7 @@ pub use params::{
     SessionStatsParams, SessionWaitParams, SnapshotFormat, WaitOptions,
 };
 pub use permissions::{PermissionDenied, PermissionPolicy};
-pub use dotterm_profile::{
+pub use rabby_profile::{
     find_operation, is_hard_forbidden, is_secret_like, OperationInfo, OperationKind, OPERATIONS,
 };
 pub use snapshot::{
@@ -58,7 +58,7 @@ pub use snapshot::{
 pub use stream::{recv_event, spawn_message_reader, stream_events, StreamOutcome};
 pub use target::{parse_target, resolve_command_target, target_to_string};
 
-/// Resolve the local IPC socket/pipe name (explicit > `DOTTERM_SOCKET` > default).
+/// Resolve the local IPC socket/pipe name (explicit > `RABBY_SOCKET` > default).
 pub fn resolve_socket_name(explicit: Option<&str>) -> String {
-    dotterm_ipc::resolve_socket_name(explicit)
+    rabby_ipc::resolve_socket_name(explicit)
 }

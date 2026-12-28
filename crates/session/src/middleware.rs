@@ -8,7 +8,7 @@
 //! returns `true`, keeping the unconfigured session path byte-for-byte
 //! identical to the plain actor path.
 
-use dotterm_profile::model::{
+use rabby_profile::model::{
     BackspaceMode, ConnectionConfig, LoginScriptConfig, NewlineMode, Profile, StreamInputMode,
     StreamOutputMode,
 };
@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn from_profile_extracts_middleware_config_for_supported_connections() {
-        use dotterm_profile::model::{ConnectionConfig, Profile};
+        use rabby_profile::model::{ConnectionConfig, Profile};
         let mut profile: Profile = serde_json::from_value(serde_json::json!({
             "schema_version": 1,
             "id": "p1",

@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
-use dotterm_ipc::IpcConnection;
-use dotterm_protocol::{
+use rabby_ipc::IpcConnection;
+use rabby_protocol::{
     ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
     Response, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
@@ -193,7 +193,7 @@ impl AsyncClient {
             .call(Request::SystemHello {
                 client_name: self.client_name.clone(),
                 client_source: self.source,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             })
             .await?;
         let info = match hello {
@@ -206,13 +206,13 @@ impl AsyncClient {
             },
             other => return Err(unexpected_response("hello", &other)),
         };
-        if info.protocol_version != dotterm_protocol::PROTOCOL_VERSION {
+        if info.protocol_version != rabby_protocol::PROTOCOL_VERSION {
             return Err(ClientError::new(
                 "unsupported_protocol_version",
                 format!(
                     "Core speaks protocol version {}, this client supports {}",
                     info.protocol_version,
-                    dotterm_protocol::PROTOCOL_VERSION
+                    rabby_protocol::PROTOCOL_VERSION
                 ),
             ));
         }
@@ -832,7 +832,7 @@ impl AsyncClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::Request;
+    use rabby_protocol::Request;
 
     fn unique_socket(prefix: &str) -> String {
         let nanos = std::time::SystemTime::now()
@@ -844,10 +844,10 @@ mod tests {
 
     #[tokio::test]
     async fn session_open_directory_uses_protocol_request() {
-        use dotterm_protocol::{ConnectionType, Message, SessionInfo, SessionState};
+        use rabby_protocol::{ConnectionType, Message, SessionInfo, SessionState};
 
-        let socket = unique_socket("dotterm-cc-async-open-dir");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-cc-async-open-dir");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let server = tokio::spawn(async move {
             let mut conn = listener.accept().await.unwrap();
             let Message::Request { id, body } = conn.read_message().await.unwrap() else {
@@ -882,8 +882,8 @@ mod tests {
 
     #[tokio::test]
     async fn hung_core_request_times_out_with_structured_ipc_timeout() {
-        let socket = unique_socket("dotterm-core-client-timeout");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-core-client-timeout");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         // Accept and hold the connection open without replying.
         let server = tokio::spawn(async move {
             let _conn = listener.accept().await.unwrap();

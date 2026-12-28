@@ -13,13 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dotterm_ipc::BlockingConnection;
-use dotterm_protocol::{ClientSource, Request, Response};
+use rabby_ipc::BlockingConnection;
+use rabby_protocol::{ClientSource, Request, Response};
 
 use crate::error::ClientError;
 
 /// Environment variable overriding the `core` executable path.
-pub const CORE_ENV_VAR: &str = "DOTTERM_CORE";
+pub const CORE_ENV_VAR: &str = rabby_brand::ENV_CORE;
 /// Default wait for the Core socket after launching (ms).
 pub const DEFAULT_START_TIMEOUT_MS: u64 = 10_000;
 /// Default poll interval while waiting for the Core socket (ms).
@@ -115,7 +115,7 @@ pub fn probe_core(socket: &str) -> bool {
         conn.call(Request::SystemHello {
             client_name: "core-probe".into(),
             client_source: ClientSource::Cli,
-            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
         }),
         Ok(Response::Hello { .. })
     )
@@ -123,18 +123,18 @@ pub fn probe_core(socket: &str) -> bool {
 
 fn core_exe_name() -> &'static str {
     if cfg!(windows) {
-        "dotterm-core.exe"
+        rabby_brand::DAEMON_BIN_EXE
     } else {
-        "dotterm-core"
+        rabby_brand::DAEMON_BIN
     }
 }
 
 /// Locate the `core` executable:
-/// 1. `DOTTERM_CORE` environment variable (must exist if set);
+/// 1. `RABBY_CORE` environment variable (must exist if set);
 /// 2. sibling `core(.exe)` next to the current executable;
 /// 3. parent directory of the executable directory (installed/portable layout
-///    `<install-root>/bin/dotterm.exe` with `<install-root>/dotterm-core.exe`);
-/// 4. development fallback `target/debug/dotterm-core(.exe)` (then `target/release`)
+///    `<install-root>/bin/rabby.exe` with `<install-root>/rabby-daemon.exe`);
+/// 4. development fallback `target/debug/rabby-daemon(.exe)` (then `target/release`)
 ///    searching ancestors of the current executable and working directory.
 pub fn locate_core_binary() -> Result<PathBuf, ClientError> {
     let env_override = std::env::var_os(CORE_ENV_VAR)
@@ -167,8 +167,8 @@ fn locate_core_binary_with(
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = &exe_dir {
         candidates.push(dir.join(core_exe_name()));
-        // Installed/portable layout: `<install-root>/bin/dotterm(.exe)` lives
-        // under `bin/`, while `dotterm-core(.exe)` sits in `<install-root>`.
+        // Installed/portable layout: `<install-root>/bin/rabby(.exe)` lives
+        // under `bin/`, while `rabby-daemon(.exe)` sits in `<install-root>`.
         if let Some(parent) = dir.parent() {
             candidates.push(parent.join(core_exe_name()));
         }
@@ -322,12 +322,12 @@ mod tests {
     #[test]
     fn locate_finds_install_root_core_for_bin_layout() {
         let dir = tempfile::tempdir().unwrap();
-        let install = dir.path().join("Dotterm");
+        let install = dir.path().join("Rabby");
         let bin = install.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let parent_core = install.join(core_exe_name());
         std::fs::write(&parent_core, b"core").unwrap();
-        // CLI in <install-root>/bin resolves <install-root>/dotterm-core.
+        // CLI in <install-root>/bin resolves <install-root>/rabby-daemon.
         let found = locate_core_binary_with(None, Some(bin.clone()), Some(bin.clone())).unwrap();
         assert_eq!(found, parent_core);
 
@@ -435,8 +435,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn probe_against_fake_core_socket_is_true() {
-        use dotterm_ipc::{read_frame_async, write_frame_async, IpcListener};
-        use dotterm_protocol::Message;
+        use rabby_ipc::{read_frame_async, write_frame_async, IpcListener};
+        use rabby_protocol::Message;
 
         let socket = unique_socket("fake");
         let listener = IpcListener::bind(&socket).await.unwrap();
@@ -450,7 +450,7 @@ mod tests {
                                 &Message::Response {
                                     id,
                                     body: Response::Hello {
-                                        protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                                        protocol_version: rabby_protocol::PROTOCOL_VERSION,
                                         capabilities: vec!["profile.list".into()],
                                     },
                                 },

@@ -1,5 +1,5 @@
 # Module: command-bar
-# Native command-bar dock (formerly com.dotterm.builtin.command-bar):
+# Native command-bar dock (formerly com.rabby.builtin.command-bar):
 # show/hide (Esc / Ctrl+L / status-bar dock-toggle), command send via Core
 # session.input (source=gui), history recall, fixture quick chip direct send,
 # quick command add/edit persisted to the plugin data file

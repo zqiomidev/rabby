@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-wasm-hello"
+name = "rabby-wasm-hello"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -8,10 +8,10 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-dotterm-wasm-plugin-sdk = { path = "../../../crates/wasm-plugin-sdk" }
+rabby-wasm-plugin-sdk = { path = "../../../crates/wasm-plugin-sdk" }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
-# Standalone example: not part of the Dotterm workspace.
+# Standalone example: not part of the Rabby workspace.
 [workspace]
 
 [profile.release]

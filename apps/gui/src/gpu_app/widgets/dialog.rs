@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, px, relative, AnyElement, App, Context, Div, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement, RenderOnce, Rgba, Role, SharedString,
@@ -568,7 +568,7 @@ impl Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_theme::ThemeRegistry;
+    use rabby_theme::ThemeRegistry;
 
     fn test_palette() -> Palette {
         let registry = ThemeRegistry::with_builtins();

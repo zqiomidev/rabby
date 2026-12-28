@@ -1,8 +1,8 @@
-# Dotterm GUI end-to-end input latency probe (Windows desktop, real window +
+# Rabby GUI end-to-end input latency probe (Windows desktop, real window +
 # real Core IPC + real PTY + real GPUI paint).
 #
-# Launches an isolated Core + real dotterm-gui.exe with the opt-in GUI probe
-# (DOTTERM_GUI_PROBE_REPORT), focuses the window, injects real keystrokes with
+# Launches an isolated Core + real rabby-gui.exe with the opt-in GUI probe
+# (RABBY_GUI_PROBE_REPORT), focuses the window, injects real keystrokes with
 # SendInput, and measures:
 #   - script SendInput first key -> first character visible in a painted frame
 #   - script SendInput first key -> all typed characters visible in a frame
@@ -39,12 +39,12 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if ([string]::IsNullOrWhiteSpace($BinDir)) {
   if ($env:GUI_PERF_BIN_DIR) { $BinDir = $env:GUI_PERF_BIN_DIR } else { $BinDir = Join-Path $Root "target\debug" }
 }
-$Core = Join-Path $BinDir "dotterm-core.exe"
-$Cli = Join-Path $BinDir "dotterm.exe"
-$Gui = Join-Path $BinDir "dotterm-gui.exe"
+$Core = Join-Path $BinDir "rabby-daemon.exe"
+$Cli = Join-Path $BinDir "rabby.exe"
+$Gui = Join-Path $BinDir "rabby-gui.exe"
 foreach ($bin in @($Core, $Cli, $Gui)) {
   if (-not (Test-Path -LiteralPath $bin)) {
-    Write-Error "missing binary: $bin (build with: cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui)"
+    Write-Error "missing binary: $bin (build with: cargo build -p rabby-core -p rabby-cli -p rabby-gui)"
     exit 2
   }
 }
@@ -54,7 +54,7 @@ if ([string]::IsNullOrWhiteSpace($ArtifactDir)) {
 $ArtifactDir = [System.IO.Path]::GetFullPath($ArtifactDir)
 New-Item -ItemType Directory -Force -Path $ArtifactDir | Out-Null
 
-$Tmp = Join-Path $env:TEMP ("dotterm-gui-latency-" + $PID + "-" + (Get-Random))
+$Tmp = Join-Path $env:TEMP ("rabby-gui-latency-" + $PID + "-" + (Get-Random))
 $Profiles = Join-Path $Tmp "profiles"
 $HomeDir = Join-Path $Tmp "home"
 # Pick a working directory whose prompt contains no 'l' so first/all "l"
@@ -68,7 +68,7 @@ try {
 }
 New-Item -ItemType Directory -Force -Path $Profiles, $HomeDir | Out-Null
 $WorkNative = ($WorkDir -replace '\\', '/')
-$Socket = "dotterm-gui-lat-" + $PID + "-" + (Get-Random)
+$Socket = "rabby-gui-lat-" + $PID + "-" + (Get-Random)
 $ProbeReport = Join-Path $ArtifactDir "probe.jsonl"
 Remove-Item -Force -ErrorAction SilentlyContinue $ProbeReport
 
@@ -84,7 +84,7 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 
-public static class DottermGuiPerf {
+public static class RabbyGuiPerf {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -183,7 +183,7 @@ public static class DottermGuiPerf {
 # SystemTime::now); calibrated once so samples do not include file polling.
 $script:QpcFreq = [System.Diagnostics.Stopwatch]::Frequency
 $script:QpcCal = [System.Diagnostics.Stopwatch]::GetTimestamp()
-$script:EpochAtCalUs = [DottermGuiPerf]::PreciseEpochUs()
+$script:EpochAtCalUs = [RabbyGuiPerf]::PreciseEpochUs()
 function Get-EpochUs {
   $ticks = [System.Diagnostics.Stopwatch]::GetTimestamp()
   return [int64]($script:EpochAtCalUs + [int64](($ticks - $script:QpcCal) * 1000000 / $script:QpcFreq))
@@ -240,11 +240,11 @@ function Last-NonEmptyLine([string]$text) {
 
 function Ensure-Foreground {
   for ($i = 0; $i -lt 4; $i++) {
-    if ([DottermGuiPerf]::GetForegroundWindow() -eq $script:Hwnd) { return $true }
-    [DottermGuiPerf]::ForceForeground($script:Hwnd)
+    if ([RabbyGuiPerf]::GetForegroundWindow() -eq $script:Hwnd) { return $true }
+    [RabbyGuiPerf]::ForceForeground($script:Hwnd)
     Start-Sleep -Milliseconds 80
   }
-  return ([DottermGuiPerf]::GetForegroundWindow() -eq $script:Hwnd)
+  return ([RabbyGuiPerf]::GetForegroundWindow() -eq $script:Hwnd)
 }
 
 function Percentile([double[]]$values, [double]$p) {
@@ -276,11 +276,11 @@ connection:
   [System.IO.File]::WriteAllText((Join-Path $Profiles "gui-perf.yaml"), $localYaml, (New-Object System.Text.UTF8Encoding($false)))
   [System.IO.File]::WriteAllText((Join-Path $Profiles "global.yaml"), "schema_version: 1`nid: global`nkind: global`nname: Global`nworkspace:`n  default_profile: gui-perf`n", (New-Object System.Text.UTF8Encoding($false)))
 
-  $env:DOTTERM_SOCKET = $Socket
+  $env:RABBY_SOCKET = $Socket
   $env:HOME = $HomeDir
   $env:USERPROFILE = $HomeDir
-  $env:DOTTERM_CORE = $Core
-  $env:DOTTERM_GUI_PROBE_REPORT = $ProbeReport
+  $env:RABBY_CORE = $Core
+  $env:RABBY_GUI_PROBE_REPORT = $ProbeReport
 
   Write-Host "[gui-latency] starting isolated Core (socket $Socket)"
   $coreOut = Join-Path $Tmp "core.out.log"
@@ -306,26 +306,26 @@ connection:
   if ($hwnd -eq [IntPtr]::Zero) { throw "GUI main window did not appear" }
   $script:Hwnd = $hwnd
   Start-Sleep -Milliseconds 2500
-  $client = New-Object DottermGuiPerf+RECT
-  [DottermGuiPerf]::GetClientRect($script:Hwnd, [ref]$client) | Out-Null
-  $origin = New-Object DottermGuiPerf+POINT
-  [DottermGuiPerf]::ClientToScreen($script:Hwnd, [ref]$origin) | Out-Null
+  $client = New-Object RabbyGuiPerf+RECT
+  [RabbyGuiPerf]::GetClientRect($script:Hwnd, [ref]$client) | Out-Null
+  $origin = New-Object RabbyGuiPerf+POINT
+  [RabbyGuiPerf]::ClientToScreen($script:Hwnd, [ref]$origin) | Out-Null
   $script:Left = $origin.X; $script:Top = $origin.Y
   $script:Width = $client.Right - $client.Left; $script:Height = $client.Bottom - $client.Top
   # Disable IME for the test window so injected keys produce plain ASCII WM_CHAR.
-  [DottermGuiPerf]::ImmAssociateContextEx($script:Hwnd, [IntPtr]::Zero, 0) | Out-Null
-  [DottermGuiPerf]::ImmAssociateContext($script:Hwnd, [IntPtr]::Zero) | Out-Null
-  $usHkl = [DottermGuiPerf]::LoadKeyboardLayout("00000409", 1)
-  if ($usHkl -ne [IntPtr]::Zero) { [DottermGuiPerf]::PostMessage($script:Hwnd, 0x0050, [IntPtr]::Zero, $usHkl) | Out-Null }
+  [RabbyGuiPerf]::ImmAssociateContextEx($script:Hwnd, [IntPtr]::Zero, 0) | Out-Null
+  [RabbyGuiPerf]::ImmAssociateContext($script:Hwnd, [IntPtr]::Zero) | Out-Null
+  $usHkl = [RabbyGuiPerf]::LoadKeyboardLayout("00000409", 1)
+  if ($usHkl -ne [IntPtr]::Zero) { [RabbyGuiPerf]::PostMessage($script:Hwnd, 0x0050, [IntPtr]::Zero, $usHkl) | Out-Null }
   if (-not (Ensure-Foreground)) { throw "could not bring GUI to foreground" }
   # Focus the terminal by clicking inside the terminal area (away from sidebar/top bar).
-  [DottermGuiPerf]::SetCursorPos($script:Left + $script:Width - 250, $script:Top + 240) | Out-Null
+  [RabbyGuiPerf]::SetCursorPos($script:Left + $script:Width - 250, $script:Top + 240) | Out-Null
   Start-Sleep -Milliseconds 80
-  [DottermGuiPerf]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  [RabbyGuiPerf]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 30
-  [DottermGuiPerf]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  [RabbyGuiPerf]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 500
-  [DottermGuiPerf]::ImmAssociateContextEx($script:Hwnd, [IntPtr]::Zero, 0) | Out-Null
+  [RabbyGuiPerf]::ImmAssociateContextEx($script:Hwnd, [IntPtr]::Zero, 0) | Out-Null
 
   # Wait for the startup session + first probe paint.
   $deadline = [DateTime]::UtcNow.AddSeconds(15)
@@ -341,7 +341,7 @@ connection:
     Start-Sleep -Milliseconds 100
   }
   if (-not $sid) { throw "GUI startup session did not open" }
-  Write-Host "[gui-latency] session=$sid foreground_ok=$([DottermGuiPerf]::GetForegroundWindow() -eq $script:Hwnd)"
+  Write-Host "[gui-latency] session=$sid foreground_ok=$([RabbyGuiPerf]::GetForegroundWindow() -eq $script:Hwnd)"
   if (-not (Ensure-Foreground)) { throw "could not focus GUI before sampling" }
 
   $firstVisible = New-Object System.Collections.Generic.List[double]
@@ -358,7 +358,7 @@ connection:
   for ($iteration = 0; $iteration -lt $Iterations; $iteration++) {
     if (-not (Ensure-Foreground)) { $skipped++; Write-Host "  iter $iteration skipped: foreground not acquired"; continue }
     # Clear current line with Ctrl+C and wait until the prompt is the last line.
-    [DottermGuiPerf]::CtrlC()
+    [RabbyGuiPerf]::CtrlC()
     $cleanDeadline = [DateTime]::UtcNow.AddSeconds(2)
     $promptReady = $false
     while ([DateTime]::UtcNow -lt $cleanDeadline) {
@@ -374,10 +374,10 @@ connection:
 
     $probeBefore = (Get-ProbeEvents).Count
     $tFirst = Get-EpochUs
-    [DottermGuiPerf]::TapChar('l')
+    [RabbyGuiPerf]::TapChar('l')
     if ($KeyGapMs -gt 0) { Start-Sleep -Milliseconds $KeyGapMs }
     $tSecond = Get-EpochUs
-    [DottermGuiPerf]::TapChar('l')
+    [RabbyGuiPerf]::TapChar('l')
 
     $firstPaint = $null
     $allPaint = $null
@@ -495,7 +495,7 @@ connection:
   $paintsAfterInput = @(Get-ProbeEvents | Where-Object { $_.event -eq "paint" })
   $activeAfterInput = if ($paintsAfterInput.Count -gt 0) { $paintsAfterInput[$paintsAfterInput.Count - 1].session_id } else { $null }
   if ($activeAfterInput -ne $sid) { throw "GUI active tab switched to $activeAfterInput after background input (expected $sid)" }
-  $fgAfter = [DottermGuiPerf]::GetForegroundWindow()
+  $fgAfter = [RabbyGuiPerf]::GetForegroundWindow()
   $fgOk = ($fgAfter -eq $script:Hwnd)
   if (-not $fgOk) { throw "OS foreground window changed away from GUI after background CLI operations" }
   $null = & $Cli --socket $Socket session close $sidBg 2>$null

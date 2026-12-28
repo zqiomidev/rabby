@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-adapter-wsl"
+name = "rabby-adapter-wsl"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-session.workspace = true
-dotterm-profile.workspace = true
+rabby-session.workspace = true
+rabby-profile.workspace = true
 portable-pty.workspace = true
 tokio.workspace = true
 async-trait.workspace = true

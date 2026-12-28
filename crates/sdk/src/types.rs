@@ -2,7 +2,7 @@
 //!
 //! These types are intentionally independent from `crates/protocol` so wire
 //! refactors never break SDK users (docs/10 §3.3). Conversions live in this
-//! crate and only use `dotterm-core-client` DTOs + protocol field values.
+//! crate and only use `rabby-core-client` DTOs + protocol field values.
 
 use std::fmt;
 use std::ops::Deref;
@@ -124,15 +124,15 @@ pub enum SessionState {
     Closed,
 }
 
-impl From<dotterm_protocol::SessionState> for SessionState {
-    fn from(value: dotterm_protocol::SessionState) -> Self {
+impl From<rabby_protocol::SessionState> for SessionState {
+    fn from(value: rabby_protocol::SessionState) -> Self {
         match value {
-            dotterm_protocol::SessionState::Starting => Self::Starting,
-            dotterm_protocol::SessionState::Connected => Self::Connected,
-            dotterm_protocol::SessionState::Disconnected => Self::Disconnected,
-            dotterm_protocol::SessionState::Reconnecting => Self::Reconnecting,
-            dotterm_protocol::SessionState::Failed => Self::Failed,
-            dotterm_protocol::SessionState::Closed => Self::Closed,
+            rabby_protocol::SessionState::Starting => Self::Starting,
+            rabby_protocol::SessionState::Connected => Self::Connected,
+            rabby_protocol::SessionState::Disconnected => Self::Disconnected,
+            rabby_protocol::SessionState::Reconnecting => Self::Reconnecting,
+            rabby_protocol::SessionState::Failed => Self::Failed,
+            rabby_protocol::SessionState::Closed => Self::Closed,
         }
     }
 }
@@ -163,14 +163,14 @@ pub enum ConnectionType {
     Telnet,
 }
 
-impl From<dotterm_protocol::ConnectionType> for ConnectionType {
-    fn from(value: dotterm_protocol::ConnectionType) -> Self {
+impl From<rabby_protocol::ConnectionType> for ConnectionType {
+    fn from(value: rabby_protocol::ConnectionType) -> Self {
         match value {
-            dotterm_protocol::ConnectionType::Local => Self::Local,
-            dotterm_protocol::ConnectionType::Ssh => Self::Ssh,
-            dotterm_protocol::ConnectionType::Wsl => Self::Wsl,
-            dotterm_protocol::ConnectionType::Serial => Self::Serial,
-            dotterm_protocol::ConnectionType::Telnet => Self::Telnet,
+            rabby_protocol::ConnectionType::Local => Self::Local,
+            rabby_protocol::ConnectionType::Ssh => Self::Ssh,
+            rabby_protocol::ConnectionType::Wsl => Self::Wsl,
+            rabby_protocol::ConnectionType::Serial => Self::Serial,
+            rabby_protocol::ConnectionType::Telnet => Self::Telnet,
         }
     }
 }
@@ -403,13 +403,13 @@ pub enum StyleColor {
     Rgb(u8, u8, u8),
 }
 
-impl From<dotterm_protocol::StyleColor> for StyleColor {
-    fn from(value: dotterm_protocol::StyleColor) -> Self {
+impl From<rabby_protocol::StyleColor> for StyleColor {
+    fn from(value: rabby_protocol::StyleColor) -> Self {
         match value {
-            dotterm_protocol::StyleColor::Default => Self::Default,
-            dotterm_protocol::StyleColor::Ansi(v) => Self::Ansi(v),
-            dotterm_protocol::StyleColor::Indexed(v) => Self::Indexed(v),
-            dotterm_protocol::StyleColor::Rgb(r, g, b) => Self::Rgb(r, g, b),
+            rabby_protocol::StyleColor::Default => Self::Default,
+            rabby_protocol::StyleColor::Ansi(v) => Self::Ansi(v),
+            rabby_protocol::StyleColor::Indexed(v) => Self::Indexed(v),
+            rabby_protocol::StyleColor::Rgb(r, g, b) => Self::Rgb(r, g, b),
         }
     }
 }
@@ -425,8 +425,8 @@ pub struct CellStyle {
     pub flags: u8,
 }
 
-impl From<dotterm_protocol::CellStyle> for CellStyle {
-    fn from(value: dotterm_protocol::CellStyle) -> Self {
+impl From<rabby_protocol::CellStyle> for CellStyle {
+    fn from(value: rabby_protocol::CellStyle) -> Self {
         Self {
             fg: value.fg.into(),
             bg: value.bg.into(),
@@ -446,8 +446,8 @@ pub struct StyleTableUpdate {
     pub entries: Vec<CellStyle>,
 }
 
-impl From<dotterm_protocol::StyleTableUpdate> for StyleTableUpdate {
-    fn from(value: dotterm_protocol::StyleTableUpdate) -> Self {
+impl From<rabby_protocol::StyleTableUpdate> for StyleTableUpdate {
+    fn from(value: rabby_protocol::StyleTableUpdate) -> Self {
         Self {
             start_id: value.start_id,
             entries: value.entries.into_iter().map(Into::into).collect(),
@@ -474,8 +474,8 @@ impl fmt::Debug for GlyphRun {
     }
 }
 
-impl From<dotterm_protocol::GlyphRun> for GlyphRun {
-    fn from(value: dotterm_protocol::GlyphRun) -> Self {
+impl From<rabby_protocol::GlyphRun> for GlyphRun {
+    fn from(value: rabby_protocol::GlyphRun) -> Self {
         Self {
             column: value.column,
             text: value.text,
@@ -501,8 +501,8 @@ impl fmt::Debug for LineDelta {
     }
 }
 
-impl From<dotterm_protocol::LineDelta> for LineDelta {
-    fn from(value: dotterm_protocol::LineDelta) -> Self {
+impl From<rabby_protocol::LineDelta> for LineDelta {
+    fn from(value: rabby_protocol::LineDelta) -> Self {
         Self {
             row: value.row,
             runs: value.runs.into_iter().map(Into::into).collect(),
@@ -537,8 +537,8 @@ impl fmt::Debug for TerminalDelta {
     }
 }
 
-impl From<dotterm_protocol::TerminalDelta> for TerminalDelta {
-    fn from(value: dotterm_protocol::TerminalDelta) -> Self {
+impl From<rabby_protocol::TerminalDelta> for TerminalDelta {
+    fn from(value: rabby_protocol::TerminalDelta) -> Self {
         Self {
             session_id: value.session_id.into(),
             seq: value.seq,
@@ -584,8 +584,8 @@ impl fmt::Debug for SessionSnapshot {
     }
 }
 
-impl From<dotterm_core_client::SessionSnapshotResult> for SessionSnapshot {
-    fn from(value: dotterm_core_client::SessionSnapshotResult) -> Self {
+impl From<rabby_core_client::SessionSnapshotResult> for SessionSnapshot {
+    fn from(value: rabby_core_client::SessionSnapshotResult) -> Self {
         Self {
             session_id: value.session_id.into(),
             seq: value.seq,
@@ -605,9 +605,9 @@ impl From<dotterm_core_client::SessionSnapshotResult> for SessionSnapshot {
     }
 }
 
-impl From<dotterm_protocol::TerminalSnapshot> for SessionSnapshot {
-    fn from(value: dotterm_protocol::TerminalSnapshot) -> Self {
-        dotterm_core_client::snapshot_payload(&value, false).into()
+impl From<rabby_protocol::TerminalSnapshot> for SessionSnapshot {
+    fn from(value: rabby_protocol::TerminalSnapshot) -> Self {
+        rabby_core_client::snapshot_payload(&value, false).into()
     }
 }
 
@@ -683,8 +683,8 @@ pub struct HelloInfo {
     pub capabilities: Vec<String>,
 }
 
-impl From<dotterm_core_client::HelloInfo> for HelloInfo {
-    fn from(value: dotterm_core_client::HelloInfo) -> Self {
+impl From<rabby_core_client::HelloInfo> for HelloInfo {
+    fn from(value: rabby_core_client::HelloInfo) -> Self {
         Self {
             protocol_version: value.protocol_version,
             capabilities: value.capabilities,
@@ -713,8 +713,8 @@ pub struct SessionStats {
     pub oob_bytes: u64,
 }
 
-impl From<dotterm_protocol::SessionStats> for SessionStats {
-    fn from(value: dotterm_protocol::SessionStats) -> Self {
+impl From<rabby_protocol::SessionStats> for SessionStats {
+    fn from(value: rabby_protocol::SessionStats) -> Self {
         Self {
             input_bytes: value.input_bytes,
             output_bytes: value.output_bytes,
@@ -734,8 +734,8 @@ pub struct SessionStatsResult {
     pub stats: SessionStats,
 }
 
-impl From<dotterm_core_client::SessionStatsResult> for SessionStatsResult {
-    fn from(value: dotterm_core_client::SessionStatsResult) -> Self {
+impl From<rabby_core_client::SessionStatsResult> for SessionStatsResult {
+    fn from(value: rabby_core_client::SessionStatsResult) -> Self {
         Self {
             session_id: value.session_id.into(),
             stats: value.stats.into(),
@@ -776,8 +776,8 @@ impl fmt::Debug for SessionReadResult {
     }
 }
 
-impl From<dotterm_protocol::SessionReadResult> for SessionReadResult {
-    fn from(value: dotterm_protocol::SessionReadResult) -> Self {
+impl From<rabby_protocol::SessionReadResult> for SessionReadResult {
+    fn from(value: rabby_protocol::SessionReadResult) -> Self {
         Self {
             session_id: value.session_id.into(),
             seq: value.seq,
@@ -825,8 +825,8 @@ impl fmt::Debug for SessionSnapshotSlice {
     }
 }
 
-impl From<dotterm_protocol::TerminalSnapshotSlice> for SessionSnapshotSlice {
-    fn from(value: dotterm_protocol::TerminalSnapshotSlice) -> Self {
+impl From<rabby_protocol::TerminalSnapshotSlice> for SessionSnapshotSlice {
+    fn from(value: rabby_protocol::TerminalSnapshotSlice) -> Self {
         Self {
             session_id: value.session_id.into(),
             seq: value.seq,
@@ -876,8 +876,8 @@ impl fmt::Debug for SessionHistory {
     }
 }
 
-impl From<dotterm_protocol::TerminalHistory> for SessionHistory {
-    fn from(value: dotterm_protocol::TerminalHistory) -> Self {
+impl From<rabby_protocol::TerminalHistory> for SessionHistory {
+    fn from(value: rabby_protocol::TerminalHistory) -> Self {
         Self {
             session_id: value.session_id.into(),
             seq: value.seq,
@@ -904,8 +904,8 @@ pub struct DataPlaneInfo {
     pub version: u32,
 }
 
-impl From<dotterm_protocol::DataPlaneInfo> for DataPlaneInfo {
-    fn from(value: dotterm_protocol::DataPlaneInfo) -> Self {
+impl From<rabby_protocol::DataPlaneInfo> for DataPlaneInfo {
+    fn from(value: rabby_protocol::DataPlaneInfo) -> Self {
         Self {
             session_id: value.session_id.into(),
             segment_name: value.segment_name,
@@ -920,8 +920,8 @@ impl From<dotterm_protocol::DataPlaneInfo> for DataPlaneInfo {
 // Conversions from core-client / protocol DTOs
 // ---------------------------------------------------------------------------
 
-impl From<dotterm_core_client::SystemStatus> for SystemStatus {
-    fn from(value: dotterm_core_client::SystemStatus) -> Self {
+impl From<rabby_core_client::SystemStatus> for SystemStatus {
+    fn from(value: rabby_core_client::SystemStatus) -> Self {
         Self {
             version: value.version,
             uptime_seconds: value.uptime_seconds,
@@ -932,8 +932,8 @@ impl From<dotterm_core_client::SystemStatus> for SystemStatus {
     }
 }
 
-impl From<dotterm_protocol::CoreMetrics> for CoreMetrics {
-    fn from(value: dotterm_protocol::CoreMetrics) -> Self {
+impl From<rabby_protocol::CoreMetrics> for CoreMetrics {
+    fn from(value: rabby_protocol::CoreMetrics) -> Self {
         Self {
             frames_sent: value.frames_sent,
             bytes_sent: value.bytes_sent,
@@ -959,8 +959,8 @@ impl From<dotterm_protocol::CoreMetrics> for CoreMetrics {
     }
 }
 
-impl From<dotterm_protocol::ProfileSummary> for ProfileSummary {
-    fn from(value: dotterm_protocol::ProfileSummary) -> Self {
+impl From<rabby_protocol::ProfileSummary> for ProfileSummary {
+    fn from(value: rabby_protocol::ProfileSummary) -> Self {
         Self {
             id: value.id.into(),
             name: value.name,
@@ -973,8 +973,8 @@ impl From<dotterm_protocol::ProfileSummary> for ProfileSummary {
     }
 }
 
-impl From<dotterm_protocol::Diagnostic> for Diagnostic {
-    fn from(value: dotterm_protocol::Diagnostic) -> Self {
+impl From<rabby_protocol::Diagnostic> for Diagnostic {
+    fn from(value: rabby_protocol::Diagnostic) -> Self {
         Self {
             severity: value.severity,
             code: value.code,
@@ -990,8 +990,8 @@ impl From<dotterm_protocol::Diagnostic> for Diagnostic {
     }
 }
 
-impl From<dotterm_protocol::ProfileDocument> for ProfileDocument {
-    fn from(value: dotterm_protocol::ProfileDocument) -> Self {
+impl From<rabby_protocol::ProfileDocument> for ProfileDocument {
+    fn from(value: rabby_protocol::ProfileDocument) -> Self {
         Self {
             id: value.id.into(),
             path: value.path,
@@ -1003,32 +1003,32 @@ impl From<dotterm_protocol::ProfileDocument> for ProfileDocument {
     }
 }
 
-impl From<dotterm_core_client::ProfileListResult> for ProfileListResult {
-    fn from(value: dotterm_core_client::ProfileListResult) -> Self {
+impl From<rabby_core_client::ProfileListResult> for ProfileListResult {
+    fn from(value: rabby_core_client::ProfileListResult) -> Self {
         Self {
             profiles: value.profiles.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-impl From<dotterm_core_client::ProfileShowResult> for ProfileShowResult {
-    fn from(value: dotterm_core_client::ProfileShowResult) -> Self {
+impl From<rabby_core_client::ProfileShowResult> for ProfileShowResult {
+    fn from(value: rabby_core_client::ProfileShowResult) -> Self {
         Self {
             profile: value.profile.into(),
         }
     }
 }
 
-impl From<dotterm_core_client::ProfileValidateResult> for ProfileValidateResult {
-    fn from(value: dotterm_core_client::ProfileValidateResult) -> Self {
+impl From<rabby_core_client::ProfileValidateResult> for ProfileValidateResult {
+    fn from(value: rabby_core_client::ProfileValidateResult) -> Self {
         Self {
             diagnostics: value.diagnostics.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-impl From<dotterm_core_client::ProfileSaveResult> for ProfileSaveResult {
-    fn from(value: dotterm_core_client::ProfileSaveResult) -> Self {
+impl From<rabby_core_client::ProfileSaveResult> for ProfileSaveResult {
+    fn from(value: rabby_core_client::ProfileSaveResult) -> Self {
         Self {
             saved: value.saved,
             id: value.id.into(),
@@ -1037,8 +1037,8 @@ impl From<dotterm_core_client::ProfileSaveResult> for ProfileSaveResult {
     }
 }
 
-impl From<dotterm_protocol::SessionInfo> for SessionInfo {
-    fn from(value: dotterm_protocol::SessionInfo) -> Self {
+impl From<rabby_protocol::SessionInfo> for SessionInfo {
+    fn from(value: rabby_protocol::SessionInfo) -> Self {
         Self {
             id: value.id.into(),
             profile_id: value.profile_id.into(),
@@ -1050,8 +1050,8 @@ impl From<dotterm_protocol::SessionInfo> for SessionInfo {
     }
 }
 
-impl From<dotterm_core_client::SessionOpenResult> for SessionOpenResult {
-    fn from(value: dotterm_core_client::SessionOpenResult) -> Self {
+impl From<rabby_core_client::SessionOpenResult> for SessionOpenResult {
+    fn from(value: rabby_core_client::SessionOpenResult) -> Self {
         Self {
             session_id: value.session_id.into(),
             profile_id: value.profile_id.into(),
@@ -1062,8 +1062,8 @@ impl From<dotterm_core_client::SessionOpenResult> for SessionOpenResult {
     }
 }
 
-impl From<dotterm_core_client::SessionListResult> for SessionListResult {
-    fn from(value: dotterm_core_client::SessionListResult) -> Self {
+impl From<rabby_core_client::SessionListResult> for SessionListResult {
+    fn from(value: rabby_core_client::SessionListResult) -> Self {
         Self {
             sessions: value.sessions.into_iter().map(Into::into).collect(),
             focused_session_id: value.focused_session_id.map(Into::into),
@@ -1071,8 +1071,8 @@ impl From<dotterm_core_client::SessionListResult> for SessionListResult {
     }
 }
 
-impl From<dotterm_core_client::SessionFocusResult> for SessionFocusResult {
-    fn from(value: dotterm_core_client::SessionFocusResult) -> Self {
+impl From<rabby_core_client::SessionFocusResult> for SessionFocusResult {
+    fn from(value: rabby_core_client::SessionFocusResult) -> Self {
         Self {
             focused: value.focused,
             session_id: value.session_id.map(Into::into),
@@ -1081,8 +1081,8 @@ impl From<dotterm_core_client::SessionFocusResult> for SessionFocusResult {
     }
 }
 
-impl From<dotterm_core_client::SessionReconnectResult> for SessionReconnectResult {
-    fn from(value: dotterm_core_client::SessionReconnectResult) -> Self {
+impl From<rabby_core_client::SessionReconnectResult> for SessionReconnectResult {
+    fn from(value: rabby_core_client::SessionReconnectResult) -> Self {
         Self {
             accepted: value.accepted,
             session: value.session.into(),
@@ -1090,8 +1090,8 @@ impl From<dotterm_core_client::SessionReconnectResult> for SessionReconnectResul
     }
 }
 
-impl From<dotterm_core_client::SessionCloseResult> for SessionCloseResult {
-    fn from(value: dotterm_core_client::SessionCloseResult) -> Self {
+impl From<rabby_core_client::SessionCloseResult> for SessionCloseResult {
+    fn from(value: rabby_core_client::SessionCloseResult) -> Self {
         Self {
             closed: value.closed,
             session_id: value.session_id.into(),
@@ -1099,8 +1099,8 @@ impl From<dotterm_core_client::SessionCloseResult> for SessionCloseResult {
     }
 }
 
-impl From<dotterm_core_client::SessionInputResult> for SessionInputResult {
-    fn from(value: dotterm_core_client::SessionInputResult) -> Self {
+impl From<rabby_core_client::SessionInputResult> for SessionInputResult {
+    fn from(value: rabby_core_client::SessionInputResult) -> Self {
         Self {
             sent: value.sent,
             session_id: value.session_id.into(),
@@ -1111,8 +1111,8 @@ impl From<dotterm_core_client::SessionInputResult> for SessionInputResult {
     }
 }
 
-impl From<dotterm_core_client::SessionResizeResult> for SessionResizeResult {
-    fn from(value: dotterm_core_client::SessionResizeResult) -> Self {
+impl From<rabby_core_client::SessionResizeResult> for SessionResizeResult {
+    fn from(value: rabby_core_client::SessionResizeResult) -> Self {
         Self {
             resized: value.resized,
             session_id: value.session_id.into(),
@@ -1124,8 +1124,8 @@ impl From<dotterm_core_client::SessionResizeResult> for SessionResizeResult {
     }
 }
 
-impl From<dotterm_core_client::WaitMatch> for WaitMatch {
-    fn from(value: dotterm_core_client::WaitMatch) -> Self {
+impl From<rabby_core_client::WaitMatch> for WaitMatch {
+    fn from(value: rabby_core_client::WaitMatch) -> Self {
         Self {
             matched: value.matched,
             session_id: value.session_id.into(),
@@ -1136,8 +1136,8 @@ impl From<dotterm_core_client::WaitMatch> for WaitMatch {
     }
 }
 
-impl From<dotterm_core_client::CommandRunResult> for CommandRunResult {
-    fn from(value: dotterm_core_client::CommandRunResult) -> Self {
+impl From<rabby_core_client::CommandRunResult> for CommandRunResult {
+    fn from(value: rabby_core_client::CommandRunResult) -> Self {
         Self {
             sent: value.sent,
             profile_id: value.profile_id.into(),

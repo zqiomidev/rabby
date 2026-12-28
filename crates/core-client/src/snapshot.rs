@@ -1,6 +1,6 @@
 //! Snapshot text rendering and structured snapshot payloads.
 
-use dotterm_protocol::{LineDelta, TerminalSnapshot};
+use rabby_protocol::{LineDelta, TerminalSnapshot};
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthStr;
 
@@ -24,7 +24,7 @@ pub struct SessionSnapshotPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<Vec<LineDelta>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub styles: Option<dotterm_protocol::StyleTableUpdate>,
+    pub styles: Option<rabby_protocol::StyleTableUpdate>,
 }
 
 /// Render the visible grid of a snapshot as plain text (rows joined by `\n`,
@@ -128,7 +128,7 @@ impl Screen {
         self.cursor_column = snapshot.cursor_column;
     }
 
-    pub fn apply_delta(&mut self, delta: &dotterm_protocol::TerminalDelta) {
+    pub fn apply_delta(&mut self, delta: &rabby_protocol::TerminalDelta) {
         let row_count = (self.rows as usize).max(
             delta
                 .lines
@@ -158,7 +158,7 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{GlyphRun, LineDelta, StyleTableUpdate};
+    use rabby_protocol::{GlyphRun, LineDelta, StyleTableUpdate};
 
     fn sample_snapshot() -> TerminalSnapshot {
         TerminalSnapshot {
@@ -250,7 +250,7 @@ mod tests {
         assert!(screen.render_text().contains("hello world"));
         assert!(screen.render_text().contains("READY>"));
 
-        screen.apply_delta(&dotterm_protocol::TerminalDelta {
+        screen.apply_delta(&rabby_protocol::TerminalDelta {
             session_id: "s1".into(),
             seq: 8,
             revision: 2,

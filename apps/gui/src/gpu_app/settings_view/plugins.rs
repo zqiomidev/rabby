@@ -7,7 +7,7 @@ impl GuiApp {
         let plugins = self.plugins.clone();
         let folder_field = OpenFolderField::new(
             "settings-plugins-folder",
-            dotterm_paths::plugins_dir().to_string_lossy().to_string(),
+            rabby_paths::plugins_dir().to_string_lossy().to_string(),
             "",
             t("settings.plugins.folder"),
         )
@@ -34,7 +34,7 @@ impl GuiApp {
             } else {
                 p.text_muted
             };
-            let kind_label = if plugin.kind == dotterm_protocol::PluginKind::Wasm {
+            let kind_label = if plugin.kind == rabby_protocol::PluginKind::Wasm {
                 t("settings.plugins.kind.wasm")
             } else {
                 t("settings.plugins.kind.external")

@@ -80,7 +80,7 @@ impl AsyncLogWriter {
         let (tx, rx) = mpsc::sync_channel(queue_capacity.max(1));
         let thread_stats = Arc::clone(&stats);
         let handle = thread::Builder::new()
-            .name("dotterm-log-writer".into())
+            .name("rabby-log-writer".into())
             .spawn(move || writer_loop(sink, rx, thread_stats))?;
         Ok(Self {
             tx,

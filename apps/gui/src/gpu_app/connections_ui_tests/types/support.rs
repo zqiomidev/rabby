@@ -15,18 +15,18 @@ pub(super) use super::super::harness::HeadlessConnectionsEnv;
 ///
 /// The shared harness passes its temp profiles dir as an `Extra` profile dir,
 /// but Core's `ProfileStore::new` also always mounts the default user data
-/// dir and writes new profiles there (`%APPDATA%\dotterm\profiles`). This
-/// is a harness/Core isolation hook gap: without `DOTTERM_DATA_DIR`, parallel
+/// dir and writes new profiles there (`%APPDATA%\rabby\profiles`). This
+/// is a harness/Core isolation hook gap: without `RABBY_DATA_DIR`, parallel
 /// worktrees and earlier tests pollute each other's profile lists. Each test
-/// gets its own `DOTTERM_DATA_DIR` so Core writes into a private directory.
+/// gets its own `RABBY_DATA_DIR` so Core writes into a private directory.
 pub(super) fn isolated_data_dirs() -> &'static Mutex<Vec<tempfile::TempDir>> {
     static DIRS: OnceLock<Mutex<Vec<tempfile::TempDir>>> = OnceLock::new();
     DIRS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 pub(super) fn open_env(cx: &mut TestAppContext) -> HeadlessConnectionsEnv {
-    let data_dir = tempfile::tempdir().expect("isolated DOTTERM_DATA_DIR");
-    std::env::set_var("DOTTERM_DATA_DIR", data_dir.path());
+    let data_dir = tempfile::tempdir().expect("isolated RABBY_DATA_DIR");
+    std::env::set_var("RABBY_DATA_DIR", data_dir.path());
     isolated_data_dirs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

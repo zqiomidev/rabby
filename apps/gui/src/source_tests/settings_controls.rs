@@ -485,8 +485,8 @@ fn shell_integration_and_terminal_appearance_controls_are_wired() {
     // Shell integration: Windows registry install/uninstall, `--open-dir`
     // CLI argument, single-instance GUI handoff and Core folder open.
     for needle in [
-        r"Software\Classes\Directory\Background\shell\Dotterm",
-        r"Software\Classes\Directory\shell\Dotterm",
+        r"Software\Classes\Directory\Background\shell\Rabby",
+        r"Software\Classes\Directory\shell\Rabby",
         "--open-dir",
         "forward_open_directory",
         "start_gui_listener",

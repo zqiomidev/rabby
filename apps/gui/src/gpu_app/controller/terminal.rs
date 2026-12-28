@@ -5,9 +5,9 @@ use super::super::*;
 use gpui::{
     px, Context, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, Window,
 };
-use dotterm_protocol::Target;
-use dotterm_terminal_input::encode_paste;
-use dotterm_terminal_render::{selected_text, CellPos, Selection};
+use rabby_protocol::Target;
+use rabby_terminal_input::encode_paste;
+use rabby_terminal_render::{selected_text, CellPos, Selection};
 
 use crate::i18n::t;
 use crate::ime_composition::is_text_input_key;

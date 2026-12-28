@@ -1,6 +1,6 @@
 //! Current-protocol JSON wire-format regression checks.
 
-use dotterm_protocol::{ClientSource, Message, Request, Response, PROTOCOL_VERSION};
+use rabby_protocol::{ClientSource, Message, Request, Response, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
 fn value(text: &str) -> Value {
@@ -15,7 +15,7 @@ fn hello_request_and_response_roundtrip() {
         "body": {
             "method": "systemHello",
             "params": {
-                "client_name": "dotterm-gui",
+                "client_name": "rabby-gui",
                 "client_source": "gui",
                 "protocol_version": PROTOCOL_VERSION
             }
@@ -31,7 +31,7 @@ fn hello_request_and_response_roundtrip() {
                 protocol_version,
             },
         } => {
-            assert_eq!(client_name, "dotterm-gui");
+            assert_eq!(client_name, "rabby-gui");
             assert_eq!(*client_source, ClientSource::Gui);
             assert_eq!(*protocol_version, PROTOCOL_VERSION);
         }
@@ -43,7 +43,7 @@ fn hello_request_and_response_roundtrip() {
         "body": {
             "method": "systemHello",
             "params": {
-                "client_name": "dotterm-gui",
+                "client_name": "rabby-gui",
                 "client_source": "gui",
                 "protocol_version": PROTOCOL_VERSION
             }

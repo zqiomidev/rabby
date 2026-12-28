@@ -1,7 +1,7 @@
 //! Serial/Telnet/Local/WSL modal row builders and environment editor.
 
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, IntoElement,
     ParentElement, PathPromptOptions, SharedString, Styled as _,

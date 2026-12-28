@@ -4,11 +4,11 @@
 //! non-empty allow whitelist > `default` policy (allow)**.
 //!
 //! Both MCP tool names and canonical operation names are accepted in the
-//! allow/deny lists (mapped through [`dotterm_profile::operations`]). Secret access is
+//! allow/deny lists (mapped through [`rabby_profile::operations`]). Secret access is
 //! hard-forbidden: no permission configuration can enable it, and unknown or
 //! non-catalog names are always rejected so no backdoor tool can be allowed.
 
-use dotterm_profile::{
+use rabby_profile::{
     find_operation, is_hard_forbidden, is_secret_like, McpPermissionDefault, McpServerPermissions,
     OperationInfo,
 };
@@ -48,7 +48,7 @@ impl PermissionPolicy {
     }
 
     /// Build from a resolved `McpServerSettings`.
-    pub fn from_settings(settings: &dotterm_profile::McpServerSettings) -> Self {
+    pub fn from_settings(settings: &rabby_profile::McpServerSettings) -> Self {
         Self::from_permissions(&settings.permissions())
     }
 
@@ -110,7 +110,7 @@ impl PermissionPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::{McpServerToolPermissions, OperationKind};
+    use rabby_profile::{McpServerToolPermissions, OperationKind};
 
     fn policy(default: McpPermissionDefault, allow: &[&str], deny: &[&str]) -> PermissionPolicy {
         PermissionPolicy {

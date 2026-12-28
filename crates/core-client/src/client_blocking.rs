@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use dotterm_ipc::BlockingConnection;
-use dotterm_protocol::{
+use rabby_ipc::BlockingConnection;
+use rabby_protocol::{
     ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
     Response, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
@@ -97,7 +97,7 @@ impl BlockingClient {
         let hello = self.call(Request::SystemHello {
             client_name: source_name(self.source).to_string(),
             client_source: self.source,
-            protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
         })?;
         match hello {
             Response::Hello {
@@ -614,7 +614,7 @@ pub(crate) fn wait_timeout_error(params: &SessionWaitParams, timeout_ms: u64) ->
 mod tests {
     use super::*;
     use crate::params::SessionWaitParams;
-    use dotterm_protocol::{ConnectionType, Message, SessionInfo, SessionState};
+    use rabby_protocol::{ConnectionType, Message, SessionInfo, SessionState};
 
     fn unique_socket(prefix: &str) -> String {
         let nanos = std::time::SystemTime::now()
@@ -637,8 +637,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_open_directory_sends_request_and_decodes_session() {
-        let socket = unique_socket("dotterm-cc-open-dir");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-cc-open-dir");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let server = tokio::spawn(async move {
             let mut conn = listener.accept().await.unwrap();
             let Message::Request { id, body } = conn.read_message().await.unwrap() else {
@@ -669,8 +669,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_open_directory_propagates_core_error_and_rejects_empty() {
-        let socket = unique_socket("dotterm-cc-open-dir-err");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-cc-open-dir-err");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let server = tokio::spawn(async move {
             let mut conn = listener.accept().await.unwrap();
             let Message::Request { id, .. } = conn.read_message().await.unwrap() else {
@@ -701,8 +701,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_open_directory_rejects_empty_without_ipc_request() {
-        let socket = unique_socket("dotterm-cc-open-dir-empty");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-cc-open-dir-empty");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let server = tokio::spawn(async move {
             let _conn = listener.accept().await.unwrap();
             // The client must validate locally and never send a request.
@@ -720,8 +720,8 @@ mod tests {
 
     #[tokio::test]
     async fn terminal_snapshot_decodes_raw_snapshot() {
-        let socket = unique_socket("dotterm-cc-raw-snap");
-        let listener = dotterm_ipc::IpcListener::bind(&socket).await.unwrap();
+        let socket = unique_socket("rabby-cc-raw-snap");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
         let snapshot = TerminalSnapshot {
             session_id: "s-dir".into(),
             seq: 12,

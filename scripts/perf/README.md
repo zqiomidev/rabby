@@ -5,7 +5,7 @@
 ## 运行
 
 ```bash
-cargo build -p dotterm-core -p dotterm-cli
+cargo build -p rabby-core -p rabby-cli
 bash scripts/perf/run-perf.sh
 # 可选：同时运行真实 10 会话 SSH 压测（需要 WSL sshd 环境，见 scripts/runtime/wsl-env.sh --ssh-env）
 PT_PERF_SSH=1 bash scripts/perf/run-perf.sh
@@ -21,7 +21,7 @@ PT_PERF_SSH=1 bash scripts/perf/run-perf.sh
 | --- | --- | --- | --- |
 | 1 | Profile 100 个全量加载 | ≤ 500 ms | `apps/core/src/perf_tests.rs::perf_profile_load_100_profiles`（进程内 `ProfileStore::with_dirs` 计时，含内置 Profile） |
 | 2 | Profile 热更新 | ≤ 300 ms | `perf_profile_hot_update`（100 个 Profile 目录 + 真实 `notify` watcher，外部写文件 → Registry 事件 revision 2） |
-| 3 | 本地 Shell 启动 | ≤ 1.5 s | 真实 `dotterm-core.exe` + `dotterm.exe`：`session open local` 连续 10 次取中位数（含 CLI 进程启动与 IPC） |
+| 3 | 本地 Shell 启动 | ≤ 1.5 s | 真实 `rabby-daemon.exe` + `rabby.exe`：`session open local` 连续 10 次取中位数（含 CLI 进程启动与 IPC） |
 | 4 | Core 关闭客户端收到事件 | ≤ 3 s | 真实 Core + `cli session stream` 后台客户端；Ctrl+Break 优雅退出后测量客户端进程退出（含 PowerShell helper 启动开销，属保守上界） |
 | 5 | 10 个 SSH 会话并发 | Core 内存稳定、吞吐正常 | 复用 `scripts/runtime/run-ssh-stress.sh`（不改动）；`PT_PERF_SSH=1` 时由本脚本调用，或单独运行查看其吞吐/RSS/latency 摘要 |
 
@@ -37,7 +37,7 @@ GUI 渲染帧率（100k 行 ≥ 60fps、p95 ≤ 16ms）和 GUI 重连 1s 不在�
   test perf_tests::perf_profile_load_100_profiles ... PERF profile_load_100_ms=35.0 target_ms=500 total_profiles=108
 PASS  profile_load_100                               35.0 ms  (target <= 500 ms)
 PASS  profile_hot_update                            241.9 ms  (target <= 300 ms)
-== [2/5] Local Shell start (10 runs, real dotterm-core.exe + dotterm.exe)
+== [2/5] Local Shell start (10 runs, real rabby-daemon.exe + rabby.exe)
   runs_ms=[129 131 134 135 136 138 139 140 140 151] median=137.0 max=151
 PASS  local_shell_start_median_10                   137.0 ms  (target <= 1500 ms)
 == [3/5] Core shutdown -> client notified (CLI session stream)
@@ -90,7 +90,7 @@ SSH STRESS CHECKS PASSED
 - **JSON vs SHM 高吞吐**（`perf_data_plane_json_vs_shm_bulk_output`，Windows）：
   真实 CoreState + PTY + IPC，向可见会话 `type` 一个约 99.6 KB / 1200 行的文件（最后一行唯一标记），分别以 JSON 与 `--data-plane shm` 运行 3 次取中位数，记录完成耗时、delta/帧数、IPC wire bytes、共享内存 payload bytes 与 fallback 次数。
 - **真实 GUI 窗口**（`scripts/perf/run-gui-input-latency.ps1`）：
-  隔离 Core（`--data-plane json` 或 `shm`）+ 真实 `dotterm-gui.exe` 窗口；通过 `SendInput`（`TapChar`/`kVK`）真实注入 `l`、`l` 两键；GUI 由 opt-in 探针（`DOTTERM_GUI_PROBE_REPORT`）写入 JSONL：`input`（GUI 收到输入）、`input_sent`、`delta_recv`、`delta_applied`、`paint`（GPUI 元素 prepaint+paint 完成及可见帧文本）。每次迭代前用 `Ctrl+C` 清行并读取探针确认提示符就绪；每次发送前 `GetForegroundWindow` 校验并重新聚焦 GUI；记录发送时 `GetSystemTimePreciseAsFileTime` 微秒时钟（跨进程噪声约 ±2ms）。`paint` 为 GPUI 提交绘制完成时间，**不包含 GPU present/DWM 合成延迟**（真机视觉延迟会更高且随刷新率变化）。脚本同时做后台模式 GUI 检查：`--background session open` + `session input` + `session wait` 前后校验 Core `focused_session_id` 不变、最近一次绘制帧的 active session 不变、OS 前台窗口仍为 GUI。
+  隔离 Core（`--data-plane json` 或 `shm`）+ 真实 `rabby-gui.exe` 窗口；通过 `SendInput`（`TapChar`/`kVK`）真实注入 `l`、`l` 两键；GUI 由 opt-in 探针（`RABBY_GUI_PROBE_REPORT`）写入 JSONL：`input`（GUI 收到输入）、`input_sent`、`delta_recv`、`delta_applied`、`paint`（GPUI 元素 prepaint+paint 完成及可见帧文本）。每次迭代前用 `Ctrl+C` 清行并读取探针确认提示符就绪；每次发送前 `GetForegroundWindow` 校验并重新聚焦 GUI；记录发送时 `GetSystemTimePreciseAsFileTime` 微秒时钟（跨进程噪声约 ±2ms）。`paint` 为 GPUI 提交绘制完成时间，**不包含 GPU present/DWM 合成延迟**（真机视觉延迟会更高且随刷新率变化）。脚本同时做后台模式 GUI 检查：`--background session open` + `session input` + `session wait` 前后校验 Core `focused_session_id` 不变、最近一次绘制帧的 active session 不变、OS 前台窗口仍为 GUI。
 - 所有数字来自 Windows 11 x64 debug 二进制（`target/debug`）；dev profile 对 GPUI 渲染热路径设置了 `opt-level=2`（见根 `Cargo.toml`），release 构建会进一步降低 glyph 绘制耗时。
 
 ## 2. 实测结果（2026-12-24，Windows 11，rustc 1.98.1，debug + 渲染热路径 opt-level=2）
@@ -121,6 +121,6 @@ PERF gui_input_latency (SHM, valid=20 skipped=0):  first_key_to_first_visible_ms
 ## 3. 共享内存数据面启用与回退
 
 - 默认关闭：Core 不加参数时能力列表不含 `session.dataplane.shm`，全部终端输出走 JSON IPC。
-- 启用：`dotterm-core --data-plane shm`（或 `DOTTERM_DATA_PLANE=shm|1`）；GUI 自动对可见会话 `DataPlaneAttach`，收到 `terminalDeltaShm` 小通知后从共享内存 ring 读取 UTF-8 JSON delta。CLI/MCP/旧客户端不 opt-in，继续 JSON IPC。
-- 回退：Attach 被拒/映射失败/ring 满（不覆盖未读槽）/负载超过 64 KiB 单槽/读取 gap 时，Core 移除该会话 writer 并发 `terminalResync`（客户端请求 snapshot 恢复），后续 delta 自动回 JSON IPC；GUI 侧 `DataPlaneAttach` 失败静默回退且不影响渲染/输入。`dotterm core metrics` 提供 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`。
+- 启用：`rabby-daemon --data-plane shm`（或 `RABBY_DATA_PLANE=shm|1`）；GUI 自动对可见会话 `DataPlaneAttach`，收到 `terminalDeltaShm` 小通知后从共享内存 ring 读取 UTF-8 JSON delta。CLI/MCP/旧客户端不 opt-in，继续 JSON IPC。
+- 回退：Attach 被拒/映射失败/ring 满（不覆盖未读槽）/负载超过 64 KiB 单槽/读取 gap 时，Core 移除该会话 writer 并发 `terminalResync`（客户端请求 snapshot 恢复），后续 delta 自动回 JSON IPC；GUI 侧 `DataPlaneAttach` 失败静默回退且不影响渲染/输入。`rabby core metrics` 提供 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`。
 - 结论：SHM 可将高吞吐输出的 IPC 字节从 ~100KB 降至 ~3.4KB（约 97%），但当前实测端到端耗时与 JSON 持平（瓶颈在 PTY/Actor/GPUI/GPU 光栅化与 vsync），因此保持默认 JSON IPC，SHM 作为多窗口/高吞吐/流式历史场景的可选加速（见 `docs/02` §5.6）。

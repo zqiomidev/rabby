@@ -1,7 +1,7 @@
 //! Connections picker entries, keyboard confirmation and modal picker layer.
 
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, ClickEvent,
     Context, FontWeight, IntoElement,

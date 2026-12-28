@@ -6,6 +6,6 @@ Set-Location $PSScriptRoot
 rustup target add wasm32-wasip1 2>$null
 cargo build --release --target wasm32-wasip1
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Copy-Item 'target\wasm32-wasip1\release\dotterm_wasm_hello.wasm' 'plugin.wasm' -Force
+Copy-Item 'target\wasm32-wasip1\release\rabby_wasm_hello.wasm' 'plugin.wasm' -Force
 $len = (Get-Item 'plugin.wasm').Length
 Write-Host "built $(Join-Path $PSScriptRoot 'plugin.wasm') ($len bytes)"

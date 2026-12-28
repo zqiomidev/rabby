@@ -1,7 +1,7 @@
 //! Connections modal interaction helpers, layout and conversion helpers.
 
 
-use dotterm_theme::{MetricsKey, ResolvedTheme};
+use rabby_theme::{MetricsKey, ResolvedTheme};
 use gpui::{
     div, AnyElement, Context, FontWeight, IntoElement,
     ParentElement, SharedString,
@@ -646,7 +646,7 @@ pub(in crate::gpu_app) fn secret_is_configured(uri: &str) -> bool {
     if uri.is_empty() {
         return false;
     }
-    dotterm_secrets::SecretResolver::default().is_configured(uri)
+    rabby_secrets::SecretResolver::default().is_configured(uri)
 }
 
 pub(in crate::gpu_app) fn split_command_line(raw: &str) -> Vec<String> {

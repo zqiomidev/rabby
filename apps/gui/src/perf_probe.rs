@@ -1,6 +1,6 @@
 //! Opt-in GUI latency probe (docs/02 §5.6 / scripts/perf).
 //!
-//! Disabled unless `DOTTERM_GUI_PROBE_REPORT` points to a file. When enabled,
+//! Disabled unless `RABBY_GUI_PROBE_REPORT` points to a file. When enabled,
 //! the GUI appends JSON-lines records with wall-clock epoch microseconds for:
 //! input received, IPC request queued, delta received, delta applied to the
 //! grid, and a terminal frame painted (with visible frame text for first/all
@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Environment variable selecting the JSONL report path.
-pub const PROBE_ENV_VAR: &str = "DOTTERM_GUI_PROBE_REPORT";
+pub const PROBE_ENV_VAR: &str = rabby_brand::ENV_GUI_PROBE_REPORT;
 
 pub fn epoch_micros() -> u128 {
     #[cfg(windows)]
@@ -56,7 +56,7 @@ impl PerfProbe {
         }
     }
 
-    /// Read `DOTTERM_GUI_PROBE_REPORT`; opens the report file in append mode.
+    /// Read `RABBY_GUI_PROBE_REPORT`; opens the report file in append mode.
     pub fn from_env() -> Self {
         let Some(path) = std::env::var_os(PROBE_ENV_VAR)
             .filter(|value| !value.is_empty())
@@ -212,7 +212,7 @@ mod tests {
         probe.input("x", "s");
 
         let dir = std::env::temp_dir().join(format!(
-            "dotterm-probe-test-{}-{}",
+            "rabby-probe-test-{}-{}",
             std::process::id(),
             epoch_micros()
         ));

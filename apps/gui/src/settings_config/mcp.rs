@@ -60,7 +60,7 @@ pub fn mcp_install_config_json(bind: &str, token: &str) -> String {
     let url = format!("http://{}/mcp", bind.trim());
     let value = serde_json::json!({
         "mcpServers": {
-            "dotterm": {
+            (rabby_brand::SLUG): {
                 "type": "http",
                 "url": url,
                 "headers": {
@@ -73,13 +73,13 @@ pub fn mcp_install_config_json(bind: &str, token: &str) -> String {
 }
 
 /// Build the copy-ready stdio MCP client JSON configuration (`mcpServers`
-/// format). The external MCP host launches `dotterm mcp` as a child process;
+/// format). The external MCP host launches `rabby mcp` as a child process;
 /// no token, bind address or listener is involved.
 pub fn mcp_stdio_config_json() -> String {
     let value = serde_json::json!({
         "mcpServers": {
-            "dotterm": {
-                "command": "dotterm",
+            (rabby_brand::SLUG): {
+                "command": rabby_brand::CLI_BIN,
                 "args": ["mcp"]
             }
         }
@@ -154,7 +154,7 @@ pub fn mcp_group_states(data: &McpSettingsData) -> Vec<bool> {
             group.tools.iter().all(|tool| {
                 let matches = |list: &[String]| {
                     list.iter().any(|entry| {
-                        dotterm_profile::find_operation(entry)
+                        rabby_profile::find_operation(entry)
                             .is_some_and(|op| op.tool == *tool)
                     })
                 };
@@ -432,7 +432,7 @@ impl Default for McpForm {
 /// choice. Built-in / `~/.ssh/config` virtual groups are closed by default;
 /// user groups keep the existing default-allowed behaviour.
 pub fn mcp_binding_group_default(group_id: &str) -> bool {
-    !dotterm_profile::is_virtual_profile_group(group_id)
+    !rabby_profile::is_virtual_profile_group(group_id)
 }
 
 /// Effective group permission toggle from the MCP form.
@@ -620,7 +620,7 @@ pub fn mcp_service_toggle_candidate(
         candidate.streamable_http = true;
         candidate.auto_start = true;
         let current = form.token_secret.trim();
-        if dotterm_profile::is_valid_mcp_token(current) {
+        if rabby_profile::is_valid_mcp_token(current) {
             candidate.token_secret = current.to_string();
         } else {
             let token = fresh_token.trim().to_string();
@@ -659,7 +659,7 @@ pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
         issues.push(issue("bind", "invalid_bind", data.bind.clone()));
     }
     if let Some(token) = data.token_secret.as_deref() {
-        if !dotterm_profile::is_valid_mcp_token(token) {
+        if !rabby_profile::is_valid_mcp_token(token) {
             // Never echo the offending value: it may be a pasted plaintext
             // token and must not leak into UI errors/logs.
             issues.push(issue("token_secret", "invalid_secret_ref", String::new()));
@@ -668,7 +668,7 @@ pub fn validate_mcp_data(data: &McpSettingsData) -> Vec<McpIssue> {
     let token_valid = data
         .token_secret
         .as_deref()
-        .is_some_and(dotterm_profile::is_valid_mcp_token);
+        .is_some_and(rabby_profile::is_valid_mcp_token);
     if data.streamable_http && !token_valid {
         issues.push(issue("token_secret", "http_token_required", String::new()));
     }

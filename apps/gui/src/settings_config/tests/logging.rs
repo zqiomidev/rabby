@@ -49,21 +49,21 @@ use serde_yaml::Value;
         let base = "logging:\n  # keep\n  highlights:\n    - id: old\n      pattern: OLD\n  timezone: utc\n";
         let groups = std::collections::BTreeMap::from([(
             "prod".to_string(),
-            dotterm_logging::HighlightGroupConfig {
+            rabby_logging::HighlightGroupConfig {
                 name: "Prod".into(),
                 enabled: true,
                 sessions: vec!["prod-ssh".into()],
                 groups: vec!["prod-group".into()],
-                rules: vec![dotterm_logging::HighlightRule {
+                rules: vec![rabby_logging::HighlightRule {
                     id: "err".into(),
                     name: None,
                     enabled: true,
-                    match_mode: dotterm_logging::HighlightMatchMode::Literal,
+                    match_mode: rabby_logging::HighlightMatchMode::Literal,
                     pattern: "ERROR".into(),
-                    scope: dotterm_logging::HighlightScope::Both,
-                    style: dotterm_logging::HighlightStyle::default(),
+                    scope: rabby_logging::HighlightScope::Both,
+                    style: rabby_logging::HighlightStyle::default(),
                     priority: 0,
-                    action: dotterm_logging::HighlightAction::Highlight,
+                    action: rabby_logging::HighlightAction::Highlight,
                 }],
             },
         )]);
@@ -157,8 +157,8 @@ use serde_yaml::Value;
         assert!(logging_binding_profile_default(&form, Some("prod"), "prod-ssh"));
         // Built-in / SSH-import virtual groups stay off until manually toggled.
         for group in [
-            dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
-            dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+            rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
+            rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
         ] {
             assert!(!logging_binding_group_default(&form, group));
             assert!(!logging_binding_profile_default(&form, Some(group), "profile-x"));
@@ -170,16 +170,16 @@ use serde_yaml::Value;
             .insert("auto-ssh-dev".to_string(), true);
         assert!(logging_binding_profile_default(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
             "auto-ssh-dev"
         ));
         form.sessions_group_defaults
-            .insert(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string(), false);
+            .insert(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string(), false);
         form.sessions_profile_defaults
             .insert("auto-ssh-dev".to_string(), false);
         assert!(!logging_binding_profile_default(
             &form,
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
             "auto-ssh-dev"
         ));
         // Building/patching forms never writes a default binding on its own.

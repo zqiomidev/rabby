@@ -15,8 +15,8 @@ related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server
 
 ### 1.1 目标
 
-- 提供稳定的 **外部 SDK**（Rust crate `dotterm-sdk`），让外部程序、脚本化工具与插件通过 Core 操作会话、Profile、命令和事件。
-- 支持 **两类可安装插件**：`kind: external` 为独立外部进程（声明式贡献、经 `dotterm-sdk` 连接 Core）；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 沙箱运行（仅后端动作，无 UI 贡献）。日志录制与底部命令栏是 Core/GUI 原生内置功能，不再是插件。
+- 提供稳定的 **外部 SDK**（Rust crate `rabby-sdk`），让外部程序、脚本化工具与插件通过 Core 操作会话、Profile、命令和事件。
+- 支持 **两类可安装插件**：`kind: external` 为独立外部进程（声明式贡献、经 `rabby-sdk` 连接 Core）；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 沙箱运行（仅后端动作，无 UI 贡献）。日志录制与底部命令栏是 Core/GUI 原生内置功能，不再是插件。
 - 支持 **Hook / 事件订阅**：Core 在关键生命周期事件发生时向插件推送事件，插件可通过 SDK 调用 Core 响应。
 - 固定**单一协议版本、严格握手与事件/错误模型、权限与审计边界**、插件身份与 `source` 分离；`<1.0.0` 阶段不做跨版本兼容（见 §3）。
 
@@ -35,7 +35,7 @@ related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server
 External program / Script / MCP Host / GUI
                 │
                 ▼
-        dotterm-sdk (stable facade)
+        rabby-sdk (stable facade)
    client / operations / events / plugin / hooks / plugin_runtime
                 │
                 ▼
@@ -51,10 +51,10 @@ External program / Script / MCP Host / GUI
         └── IPC server（本地同用户权限）
 ```
 
-- **公共 SDK（`dotterm-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节（`crates/sdk`）；`plugin_runtime` 供外部插件进程快速接入 Host 协议；`dotterm-wasm-plugin-sdk`（`crates/wasm-plugin-sdk`）提供 WASM 插件的 `no_std` ABI SDK。
-- **共享操作层（`core-client`）**：CLI / MCP / SDK / GUI 的统一行为来源；SDK 仅依赖 `dotterm-core-client` + `dotterm-protocol`（不依赖 `apps/*`、GPUI、适配器）。
+- **公共 SDK（`rabby-sdk`）**：唯一对外承诺语义稳定的 API 层，隐藏 wire protocol 细节（`crates/sdk`）；`plugin_runtime` 供外部插件进程快速接入 Host 协议；`rabby-wasm-plugin-sdk`（`crates/wasm-plugin-sdk`）提供 WASM 插件的 `no_std` ABI SDK。
+- **共享操作层（`core-client`）**：CLI / MCP / SDK / GUI 的统一行为来源；SDK 仅依赖 `rabby-core-client` + `rabby-protocol`（不依赖 `apps/*`、GPUI、适配器）。
 - **插件身份与 `source` 分离**：审计 `source` 由适配器固定——GUI/CLI/MCP/SDK 分别以 `gui`/`cli`/`mcp`/`sdk` 来源执行，只有外部插件进程使用 `source=plugin`（Core 强制固定，不可伪造）。WASM 插件在 Core 内执行，动作经 `plugin.action` 路由并记录审计，无 IPC 插件身份。
-- **外部 vs WASM**：`kind: external` 为独立进程，通过 SDK 连接 Core，可声明声明式贡献；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 运行（Core-only，无 UI 贡献）。`kind: builtin` 已移除，磁盘目录声明会被拒绝；原内置 logging / command-bar 已改为 Core/GUI 原生功能，`plugins.entries.com.dotterm.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
+- **外部 vs WASM**：`kind: external` 为独立进程，通过 SDK 连接 Core，可声明声明式贡献；`kind: wasm` 为单个 `.wasm` 模块，在 Core 内嵌 Wasmtime 运行（Core-only，无 UI 贡献）。`kind: builtin` 已移除，磁盘目录声明会被拒绝；原内置 logging / command-bar 已改为 Core/GUI 原生功能，`plugins.entries.com.rabby.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
 - **传输**：`crates/protocol` + `crates/ipc`（长度前缀 UTF-8 JSON、本地 named pipe / Unix socket）继续作为控制面；不引入二进制协议替代控制面，SHM 数据面为可选加速（`docs/02 §5.6`）。
 
 ## 3. 当前版本契约（核心）
@@ -65,7 +65,7 @@ External program / Script / MCP Host / GUI
 
 | 层面 | 标识 | 当前契约 |
 | --- | --- | --- |
-| SDK 公共 API | `dotterm-sdk` SemVer（当前 `0.x`） | `<1.0.0` 前允许直接破坏性变更；不承诺跨版本编译/行为兼容 |
+| SDK 公共 API | `rabby-sdk` SemVer（当前 `0.x`） | `<1.0.0` 前允许直接破坏性变更；不承诺跨版本编译/行为兼容 |
 | Wire Protocol | `protocol_version`（当前 `1`）+ `capabilities: Vec<String>` | 单一协议版本；`system.hello` 校验 `protocol_version`，不匹配直接拒绝；无兼容增量矩阵 |
 | 插件 Manifest | `schema_version`（当前 `1`）+ `api_version`（当前字符串 `"1"`） | `schema_version`、`api_version`、`kind`、`targets` 必填；`api_version` 仅接受字符串且主版本必须匹配；贡献键仅接受 canonical 名称 |
 
@@ -92,7 +92,7 @@ External program / Script / MCP Host / GUI
 
 ## 4. Rust SDK 公开面（目标形态）
 
-crate：`crates/sdk`，包名 `dotterm-sdk`，依赖 `dotterm-core-client`、`dotterm-protocol`（内部使用），不依赖 `apps/*`、GPUI 或具体适配器。
+crate：`crates/sdk`，包名 `rabby-sdk`，依赖 `rabby-core-client`、`rabby-protocol`（内部使用），不依赖 `apps/*`、GPUI 或具体适配器。
 
 ### 4.1 模块
 
@@ -103,7 +103,7 @@ crate：`crates/sdk`，包名 `dotterm-sdk`，依赖 `dotterm-core-client`、`do
 | `events` | `Events` / `EventFilter` / `Event` / `Subscription` / `SessionSubscription`、`next_timeout`、有界队列 `Lagged`、强类型 `Event::HookEvent` |
 | `plugin` | 插件管理 `PluginOps`（`plugin.list`/`plugin.status`/`plugin.action`）、插件侧 `PluginClient`（固定 `source=plugin`、`plugin.hello` 绑定、`session.list/snapshot/snapshotSlice/read/input/logging`、`hooks.subscribe/unsubscribe`）、Manifest/状态/权限/贡献 DTO |
 | `plugin_runtime` | 外部插件进程运行时：Host 逐行 JSON 协议 `serve/run_stdio`、`RuntimeHello`、`RuntimeAction`、`ActionReply` |
-| `plugin_api` | 重导出 `dotterm-plugin` 的 Target API：`CorePlugin`/`CoreExtensions`/`SessionLogProvider`、`GuiPlugin`/`GuiPluginRegistry`、`CliPlugin`/`CliPluginRegistry`、`PluginActionRequest`/`PluginActionOutcome`/`TargetError` |
+| `plugin_api` | 重导出 `rabby-plugin` 的 Target API：`CorePlugin`/`CoreExtensions`/`SessionLogProvider`、`GuiPlugin`/`GuiPluginRegistry`、`CliPlugin`/`CliPluginRegistry`、`PluginActionRequest`/`PluginActionOutcome`/`TargetError` |
 | `hooks` | `HookEvent`、`HookFilter`、`HookDropped`、`TerminalOutputBatch`、`HooksSubscribed`（观察型 Hook，含 `hook.dropped` 与 `terminal.output` 类型化辅助） |
 | `data_plane` | `DataPlaneSession`：可选共享内存数据面 `dataPlane.attach/detach`、`terminalDeltaShm` 读取、JSON `terminalDelta` 回退与 `terminalResync` 重同步错误 |
 | `blocking` | `BlockingClient` 及 `Blocking*Ops`、`BlockingSubscription`、`BlockingPluginClient`、`BlockingDataPlaneSession`：驱动同一异步实现，语义/错误码/取消/重试不漂移 |
@@ -114,10 +114,10 @@ crate：`crates/sdk`，包名 `dotterm-sdk`，依赖 `dotterm-core-client`、`do
 ### 4.2 连接与操作示例（已实现 API）
 
 ```rust
-use dotterm_sdk::{Client, ClientOptions, Event, SessionOpenOptions, SessionState};
+use rabby_sdk::{Client, ClientOptions, Event, SessionOpenOptions, SessionState};
 
 #[tokio::main]
-async fn main() -> Result<(), dotterm_sdk::SdkError> {
+async fn main() -> Result<(), rabby_sdk::SdkError> {
     // 默认不启动 Core；Core 不可用返回 core_unavailable（与 MCP 一致）。
     let client = Client::connect(ClientOptions::default()).await?;
     println!(
@@ -165,13 +165,13 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 - `plugin.list/status/action`（常规 `sdk` 连接；`PluginAction` 结果含可选 `data`）；`plugin.hello` + 插件侧受限操作（含 `session.logging`）与 `hooks.subscribe/unsubscribe` 仅通过 `PluginClient`（固定 `source=plugin` 的持久连接；Core 要求该连接先 `system.hello{client_source:"plugin"}` 后立即 `plugin.hello`，随后按插件有效权限逐请求校验）。
 - 后台非聚焦语义：会话操作默认接受显式 `session_id`；选项 `background(true)` 不改变 Core focused session、GUI 标签与焦点，且需要 `session.background` capability。
 - 示例程序：
-  - `crates/sdk/examples/quickstart.rs`（扩展后的全操作冒烟：`cargo run -p dotterm-sdk --example quickstart -- <profile-id>`）；
-  - `crates/sdk/examples/plugin_hooks.rs`（插件侧 `PluginClient` + 真实 `session.opened`/`session.closed` Hook + 插件管理/`session.read`：`cargo run -p dotterm-sdk --example plugin_hooks -- <plugin-id> <manifest-sha256> <profile-id>`）。
+  - `crates/sdk/examples/quickstart.rs`（扩展后的全操作冒烟：`cargo run -p rabby-sdk --example quickstart -- <profile-id>`）；
+  - `crates/sdk/examples/plugin_hooks.rs`（插件侧 `PluginClient` + 真实 `session.opened`/`session.closed` Hook + 插件管理/`session.read`：`cargo run -p rabby-sdk --example plugin_hooks -- <plugin-id> <manifest-sha256> <profile-id>`）。
 
 ### 4.3 错误、并发、取消与事件语义
 
 - 错误结构：`SdkError { code: ErrorCode, message, details?, retryable? }`，序列化为 `{ code, message, details?, retryable }`；已知 code 与 CLI/MCP 一致（见 `docs/06 §5.4.5`），并覆盖插件/数据面/日志/配置类错误码（`plugin_*`、`plugin_disabled`、`plugin_action_unknown`、`plugin_action_failed`、`permission_denied`、`data_plane_unavailable`、`data_plane_error`、`session_log_error`、`builtin_read_only`、`extends_error`、`internal_error` 等，完整列表见 §9 错误码表与 `crates/sdk/src/error.rs`）；错误码为当前版本封闭集合（`ErrorCode::parse` 仅识别当前版本错误码），未知 code 映射为结构化 `internal_error` 并在 `details.wire_code` 保留原文；`details` 来自 `ClientError.extra`（如 `wait_timeout` 的 `session_id/text/timeout_ms`，`data_plane_error` 的 `reason/seq` 或 `reason=resync` 的 `session_id/latest_seq`）。`retryable` 仅表示瞬时传输类错误（`core_unavailable` / `ipc_timeout` / `ipc_error`），SDK 不会因此自动重试写操作。
-- 连接策略：复用 `dotterm-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅/`profile.watch`/数据面/插件绑定使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `socket`、`client_name`、`call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`）。`PluginClient` 与 SDK 一样默认不拉起 Core。
+- 连接策略：复用 `rabby-core-client::AsyncClient` 语义——每次操作建立独立 IPC 请求连接（与 MCP Server 一致，避免并发帧交错且可取消）；事件订阅/会话订阅/`profile.watch`/数据面/插件绑定使用独立长连接（`AsyncEventConnection`）。`ClientOptions` 提供 `socket`、`client_name`、`call_timeout`、`connect_timeout`、`event_queue_capacity`、`retry`、`auto_start_core`。`auto_start_core` 默认 `false`（不隐式拉起 Core，避免隐藏副作用；显式开启后采用与 CLI 相同的 `ensure_core_running`）。`PluginClient` 与 SDK 一样默认不拉起 Core。
 - 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；缺失时不发送请求，能力检查仅针对当前版本 Core。
 - 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
 - 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait/stats/logging` 查询、`session.history/read/snapshotSlice`、`plugin.list/status`）与 `session.reconnect`、`Client::connect` 握手可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`session.logging` 开关、`command.run`、`plugin.action`）永不自动重试，避免重复输入/动作。
@@ -293,7 +293,7 @@ async fn main() -> Result<(), dotterm_sdk::SdkError> {
 ```text
 my-plugin/
   plugin.yaml
-  bin/dotterm-my-plugin(.exe)
+  bin/rabby-my-plugin(.exe)
   themes/                 # 可选：主题/图标资产
   README.md
 ```
@@ -305,14 +305,14 @@ schema_version: 1
 id: com.example.notifier
 name: Desktop Notifier
 version: 1.2.0
-api_version: "1"            # 目标 dotterm-sdk API 主版本
+api_version: "1"            # 目标 rabby-sdk API 主版本
 description: 会话断开时发送系统通知
 kind: external              # 必填：external | wasm
 targets: [core, gui, cli]   # 必填；wasm 仅 [core]
 
 runtime:
   type: executable
-  command: ["bin/dotterm-my-plugin.exe"]
+  command: ["bin/rabby-my-plugin.exe"]
   args: []
   timeout_ms: 5000
 
@@ -369,7 +369,7 @@ v1 先支持纯数据贡献，避免 UI 代码注入：
 
 ### 6.4 精选插件能力面（2026-12-25 拍板）
 
-参考 Tabby：Tabby 插件是进程内 Angular/Node 扩展，通过 `ToolbarButtonProvider` 注册工具栏按钮、`TerminalMiddleware` 拦截/修改终端输出，并可提供连接类型、设置页组件、主题与快捷键等；能力很强但直接依赖内部实现、权限无边界。Dotterm 不照搬“全部暴露”，只提供**精选能力 + 声明式扩展点 + 权限门控**；插件始终是外部进程，只通过 SDK 调 Core。
+参考 Tabby：Tabby 插件是进程内 Angular/Node 扩展，通过 `ToolbarButtonProvider` 注册工具栏按钮、`TerminalMiddleware` 拦截/修改终端输出，并可提供连接类型、设置页组件、主题与快捷键等；能力很强但直接依赖内部实现、权限无边界。Rabby 不照搬“全部暴露”，只提供**精选能力 + 声明式扩展点 + 权限门控**；插件始终是外部进程，只通过 SDK 调 Core。
 
 v1 能力面（Manifest `permissions` / `contributes` 声明，未声明默认拒绝）：
 
@@ -388,9 +388,9 @@ v1 不开放（硬边界）：任意 GUI/DOM 渲染或进程内插件；密钥�
 
 ### 6.4.1 v1 实际实现（2026-12-25）
 
-**crate 与分层**：新增 `crates/plugin`（包名 `dotterm-plugin`，只依赖 `dotterm-protocol`/`dotterm-profile`/tokio/serde 等，不依赖 Core/GUI/适配器），提供 Manifest 解析校验、权限模型、目录发现、`global.yaml` 配置补丁与外部进程 Host；Core 的 `apps/core/src/plugins.rs` 负责注册表、启动/停止、握手、动作调用与审计环；`apps/core/src/hooks.rs` 负责 Hook 分发、合并窗口、防循环与指标。
+**crate 与分层**：新增 `crates/plugin`（包名 `rabby-plugin`，只依赖 `rabby-protocol`/`rabby-profile`/tokio/serde 等，不依赖 Core/GUI/适配器），提供 Manifest 解析校验、权限模型、目录发现、`global.yaml` 配置补丁与外部进程 Host；Core 的 `apps/core/src/plugins.rs` 负责注册表、启动/停止、握手、动作调用与审计环；`apps/core/src/hooks.rs` 负责 Hook 分发、合并窗口、防循环与指标。
 
-**目录发现**（`dotterm_plugin::default_plugin_dirs`）：显式 `dotterm-core --plugin-dir <DIR>` → 环境变量 `DOTTERM_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `<data-root>/plugins`（crates/paths 解析，见 docs/09 §4）→ 安装目录 `<install-root>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `dotterm_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
+**目录发现**（`rabby_plugin::default_plugin_dirs`）：显式 `rabby-daemon --plugin-dir <DIR>` → 环境变量 `RABBY_PLUGIN_DIRS`（平台路径分隔符）→ 用户目录 `<data-root>/plugins`（crates/paths 解析，见 docs/09 §4）→ 安装目录 `<install-root>/plugins`。每个插件目录包含 `plugin.yaml`；也允许把 `plugin.yaml` 所在目录直接作为插件根。硬限制：最多 64 个插件、`plugin.yaml` ≤ 256 KiB、资产路径必须是插件目录内的相对路径（禁绝对路径/盘符/`..`/逃逸符号链接）；可执行入口必须存在；`profiles`/`themes` 资产 ≤ 1 MiB 且为合法 YAML；`icons` 资产 `.svg` ≤ 64 KiB 且通过 `rabby_profile::is_safe_svg`；数量/大小/路径/语法问题产生 `PluginDiagnostic` 而不是崩溃。
 
 **Manifest 实际字段**（`schema_version: 1`、`api_version: "1"`、`kind`、`targets` 必填；未知字段/未知贡献类型按当前 schema 产生 warning 诊断并忽略，必需字段缺失/非法为 error 诊断）：
 
@@ -442,9 +442,9 @@ plugins:
       events: [session.opened, session.state_changed]
 ```
 
-`dotterm plugin enable <id> [--operation OP]... [--event EVENT]...` / `dotterm plugin disable <id>` 本地编辑用户 `<data-root>/profiles/global.yaml`（无用户文件时从内置 global 模板生成最小无注释 YAML；行级 patch 保留用户已有注释与其他段；未知/禁止权限返回 `invalid_argument`）；`dotterm plugin validate <dir|plugin.yaml>` 本地校验；`dotterm plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
+`rabby plugin enable <id> [--operation OP]... [--event EVENT]...` / `rabby plugin disable <id>` 本地编辑用户 `<data-root>/profiles/global.yaml`（无用户文件时从内置 global 模板生成最小无注释 YAML；行级 patch 保留用户已有注释与其他段；未知/禁止权限返回 `invalid_argument`）；`rabby plugin validate <dir|plugin.yaml>` 本地校验；`rabby plugin list` 经 `core-client`（`BlockingClient`/`AsyncClient::plugin_list`）调用 Core `plugin.list`。Core watcher 检测到 `global` 变化后自动 `reload_plugins()` 启动/停止进程。
 
-**外部进程 Host 协议**（`dotterm_plugin::PluginProcess`，`apps/core` 托管）：独立子进程（Windows `CREATE_NO_WINDOW`），stdio 逐行 JSON；启动后 Host 发送 `{"type":"hello","plugin_id","manifest_digest","api_version","protocol_version":1,"socket"}`，插件须回复 `{"type":"ready","plugin_id":"<id>"}`；动作请求为 `{"type":"action","request_id","plugin_id","action_id","session_id","args"}`，插件回复 `{"type":"action_result","request_id","ok","message","data"?}`（`data` 可选 JSON，≤64 KiB）。约束：单插件串行处理（并发调用返回 `plugin_busy`）；动作超时按 `runtime.timeout_ms` 终止并重启；stdout 单行 ≤ 64 KiB（`BoundedLineReader`，超限视为协议错误并重启，内存有界）；非 JSON 行忽略；握手失败/崩溃有限次指数退避重启（默认 3 次、250ms 起、上限 5s），超过后置 `Failed` 等待显式重启；`stderr` 丢弃；插件崩溃/超时/恶意输出不影响 Core 与终端；Core 优雅退出时 `stop_all()` 终止全部插件进程。进程环境仅传 `DOTTERM_PLUGIN_ID`/`DOTTERM_PLUGIN_DIR`/`DOTTERM_PLUGIN_API_VERSION`/`DOTTERM_SOCKET`，不传任何秘密。
+**外部进程 Host 协议**（`rabby_plugin::PluginProcess`，`apps/core` 托管）：独立子进程（Windows `CREATE_NO_WINDOW`），stdio 逐行 JSON；启动后 Host 发送 `{"type":"hello","plugin_id","manifest_digest","api_version","protocol_version":1,"socket"}`，插件须回复 `{"type":"ready","plugin_id":"<id>"}`；动作请求为 `{"type":"action","request_id","plugin_id","action_id","session_id","args"}`，插件回复 `{"type":"action_result","request_id","ok","message","data"?}`（`data` 可选 JSON，≤64 KiB）。约束：单插件串行处理（并发调用返回 `plugin_busy`）；动作超时按 `runtime.timeout_ms` 终止并重启；stdout 单行 ≤ 64 KiB（`BoundedLineReader`，超限视为协议错误并重启，内存有界）；非 JSON 行忽略；握手失败/崩溃有限次指数退避重启（默认 3 次、250ms 起、上限 5s），超过后置 `Failed` 等待显式重启；`stderr` 丢弃；插件崩溃/超时/恶意输出不影响 Core 与终端；Core 优雅退出时 `stop_all()` 终止全部插件进程。进程环境仅传 `RABBY_PLUGIN_ID`/`RABBY_PLUGIN_DIR`/`RABBY_PLUGIN_API_VERSION`/`RABBY_SOCKET`，不传任何秘密。
 
 **协议请求（均登记 `system.hello` capabilities：`plugins.manifest-v1`、`plugins.actions`、`session.read`、`hooks.subscribe`、`hooks.observe-only`、`hooks.high-frequency`；`ClientSource` 含 `sdk`/`plugin`；字段缺省使用当前 schema 默认值）**：
 
@@ -465,9 +465,9 @@ plugins:
 
 **选型**：单个 `.wasm` 模块（`wasm32-wasip1` 目标编译的 core WASM，零 host/WASI 导入），由固定版本 `wasmtime = "=32.0.1"`（裁剪默认特性 `cranelift`/`runtime`/`std`）在 **Core 进程内**执行。GUI/CLI 不嵌入 WASM 运行时；不另起插件进程、不加载 DLL 进 Core/GUI。记录于本节与 `apps/core/src/wasm_plugins.rs` 文件头。
 
-**插件包与发现**：`<data-root>/plugins/<id>/`（及 `--plugin-dir` / `DOTTERM_PLUGIN_DIRS`），包含 `plugin.yaml` + `plugin.wasm`（或 `runtime.file` 声明的安全相对 `.wasm` 路径，防穿越）。发现期校验模块存在、大小 8..=8 MiB、WASM 魔数、可选 `runtime.sha256` 摘要（诊断码 `plugin.discovery.wasm_missing`/`wasm_size`/`wasm_invalid`/`wasm_unreadable`/`wasm_digest_mismatch`）。
+**插件包与发现**：`<data-root>/plugins/<id>/`（及 `--plugin-dir` / `RABBY_PLUGIN_DIRS`），包含 `plugin.yaml` + `plugin.wasm`（或 `runtime.file` 声明的安全相对 `.wasm` 路径，防穿越）。发现期校验模块存在、大小 8..=8 MiB、WASM 魔数、可选 `runtime.sha256` 摘要（诊断码 `plugin.discovery.wasm_missing`/`wasm_size`/`wasm_invalid`/`wasm_unreadable`/`wasm_digest_mismatch`）。
 
-**ABI / SDK**：`crates/wasm-plugin-sdk`（`dotterm-wasm-plugin-sdk`，`no_std` + `dlmalloc`）导出三个 WASM 函数：`dotterm_alloc(len: i32) -> i32`、`dotterm_dealloc(ptr: i32, len: i32)`、`dotterm_invoke(req_ptr: i32, req_len: i32) -> i64`（返回打包的 `(out_ptr as u64) | ((out_len as u64) << 32)`，`out_ptr=0` 表示错误）；JSON 请求 `{"action_id","session_id","args","payload"}`，响应 `{"ok","message"?,"data"?}`（data ≤64 KiB）。用 `export_dotterm_plugin!(handler)` 宏导出。示例见 `examples/plugins/wasm-hello/`（`greet`/`echo` 动作，构建 `bash build.sh` 或 `powershell -File build.ps1`，需 `rustup target add wasm32-wasip1`）。
+**ABI / SDK**：`crates/wasm-plugin-sdk`（`rabby-wasm-plugin-sdk`，`no_std` + `dlmalloc`）导出三个 WASM 函数：`rabby_alloc(len: i32) -> i32`、`rabby_dealloc(ptr: i32, len: i32)`、`rabby_invoke(req_ptr: i32, req_len: i32) -> i64`（返回打包的 `(out_ptr as u64) | ((out_len as u64) << 32)`，`out_ptr=0` 表示错误）；JSON 请求 `{"action_id","session_id","args","payload"}`，响应 `{"ok","message"?,"data"?}`（data ≤64 KiB）。用 `export_rabby_plugin!(handler)` 宏导出。示例见 `examples/plugins/wasm-hello/`（`greet`/`echo` 动作，构建 `bash build.sh` 或 `powershell -File build.ps1`，需 `rustup target add wasm32-wasip1`）。
 
 **沙箱与安全**：
 
@@ -475,11 +475,11 @@ plugins:
 - 零 host 导入：无 WASI 文件/网络/时钟/secret 能力；manifest 权限默认拒绝，`secret`/`keychain` 等硬禁止；`plugin.action` 路由要求插件已启用且声明该动作；审计仅记录插件 id/动作 id/结果码（不含 args/payload/秘密），`source` 不可伪造。
 - trap / panic / OOM / 超时 / 非法响应被捕获为稳定错误码，插件进入 `Failed` 状态并记录短诊断（`last_error`），Core 与终端会话不受影响；`reload`（配置变更或 `plugin enable/disable`）可重新加载/重试。
 
-**启用/禁用与错误码**：沿用 `global.yaml plugins.entries.<id>.enabled`（默认 `false`，与 external 插件一致；`dotterm plugin enable/disable` 切换），热生效。`plugin.list/status` 返回 `kind: wasm`、`targets: [core]`、`enabled/state/diagnostics/last_error/audit`（UI 贡献被诊断并丢弃）。错误码：`plugin_disabled`、`plugin_action_unknown`、`plugin_invalid`、`plugin_wasm_load_failed`（编译/加载/缺导出）、`plugin_wasm_trap`（trap/非法响应）、`plugin_wasm_limit`（内存限制）、`plugin_timeout`（fuel/墙钟超时）。
+**启用/禁用与错误码**：沿用 `global.yaml plugins.entries.<id>.enabled`（默认 `false`，与 external 插件一致；`rabby plugin enable/disable` 切换），热生效。`plugin.list/status` 返回 `kind: wasm`、`targets: [core]`、`enabled/state/diagnostics/last_error/audit`（UI 贡献被诊断并丢弃）。错误码：`plugin_disabled`、`plugin_action_unknown`、`plugin_invalid`、`plugin_wasm_load_failed`（编译/加载/缺导出）、`plugin_wasm_trap`（trap/非法响应）、`plugin_wasm_limit`（内存限制）、`plugin_timeout`（fuel/墙钟超时）。
 
-**原生功能**：`com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 已移除，改为 Core/GUI 原生功能（见 docs/08 §5 与上文 GUI 接入）；`crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 已清理；`plugins.entries.com.dotterm.builtin.*` 只是普通配置条目，不匹配任何已发现插件（不产生插件、不影响原生功能）。外部进程插件（`kind: external` + `dotterm-plugin` Host + `dotterm-sdk`）为当前唯一外部插件形态。
+**原生功能**：`com.rabby.builtin.logging` 与 `com.rabby.builtin.command-bar` 已移除，改为 Core/GUI 原生功能（见 docs/08 §5 与上文 GUI 接入）；`crates/builtin-plugins`、`kind: builtin`、`CorePlugin`/`GuiPlugin`/`CliPlugin` Target API 已清理；`plugins.entries.com.rabby.builtin.*` 只是普通配置条目，不匹配任何已发现插件（不产生插件、不影响原生功能）。外部进程插件（`kind: external` + `rabby-plugin` Host + `rabby-sdk`）为当前唯一外部插件形态。
 
-**SDK 扩展**：`PluginClient::{session_logging, session_logging_with, set_session_logging}`（`session.logging` 能力门控；`BlockingPluginClient` 同步补齐）；`PLUGIN_OPERATIONS` 增加 `session.logging`，外部插件需 Manifest 声明 + `global.yaml` 授权，审计 `source=plugin`。`crates/sdk/src/plugin_runtime.rs` 的 `serve/run_stdio` 处理外部插件 Host 逐行 JSON 协议（hello→ready、action→action_result、忽略非 JSON/未知类型、EOF 正常退出、校验 `DOTTERM_PLUGIN_ID` 与 hello 一致）；`RuntimeHello::{client_options, connect_client}`、`RuntimeAction`、`ActionReply`。`system.hello` capabilities 为 `plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`（`plugins.builtin`/`plugins.command-bar`/`plugins.targets` 已移除）。
+**SDK 扩展**：`PluginClient::{session_logging, session_logging_with, set_session_logging}`（`session.logging` 能力门控；`BlockingPluginClient` 同步补齐）；`PLUGIN_OPERATIONS` 增加 `session.logging`，外部插件需 Manifest 声明 + `global.yaml` 授权，审计 `source=plugin`。`crates/sdk/src/plugin_runtime.rs` 的 `serve/run_stdio` 处理外部插件 Host 逐行 JSON 协议（hello→ready、action→action_result、忽略非 JSON/未知类型、EOF 正常退出、校验 `RABBY_PLUGIN_ID` 与 hello 一致）；`RuntimeHello::{client_options, connect_client}`、`RuntimeAction`、`ActionReply`。`system.hello` capabilities 为 `plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`（`plugins.builtin`/`plugins.command-bar`/`plugins.targets` 已移除）。
 
 **外部进程 Host 动作响应扩展**：`{"type":"action_result","request_id","ok","message","data"?}`；`data` 为可选 JSON（≤64 KiB），插件未返回时 Core 记录 `None`；协议/SDK `PluginActionResult.data` 透传。
 
@@ -530,13 +530,13 @@ plugins:
   - `theme.updated`（`kind: theme` Profile 变化或 `global` 变化；`data: {revision}`；为可观测投影，非精确字段级 diff）
   - `workspace.updated`（`global` Profile 变化；`data: {revision}`；同上）
 - **未实现事件（如实标注）**：`command.before`/`command.after`、`profile.before_save`、`profile.validated`、`plugin.error`、`session.focus` 的关闭/回退焦点事件；拦截型 `before_*` Hook 未开放。
-- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `dotterm core metrics` 可查。
+- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `rabby core metrics` 可查。
 - **失败隔离**：投递只写每连接有界队列，从不等待插件响应；订阅连接断开/关闭只增加失败计数并清理订阅，不影响 Core 事件循环与终端 I/O。
 
 ### 7.5 SDK 侧 Hook 实际 API（已实现）
 
 ```rust
-use dotterm_sdk::{HookFilter, PluginClient, PluginIdentity};
+use rabby_sdk::{HookFilter, PluginClient, PluginIdentity};
 
 let mut plugin = PluginClient::connect(
     ClientOptions::default(),
@@ -605,7 +605,7 @@ plugin.hooks_unsubscribe().await?;
 - [x] `ClientSource::Sdk` / `ClientSource::Plugin` 审计来源（`sdk`/`plugin`），贯穿 `system.hello` / `session.input` / `command.run` 与测试。
 - [x] 当前版本协议往返与严格拒绝测试覆盖（无跨版本兼容夹具/矩阵）。
 
-### Phase 1：外部 SDK（`dotterm-sdk`）— 已完成（异步主 API + 阻塞门面）
+### Phase 1：外部 SDK（`rabby-sdk`）— 已完成（异步主 API + 阻塞门面）
 
 - [x] 封装连接、超时、单一版本握手/能力检查，以及 `system.*` / `profile.*` / `session.*` / `command.run` 操作与事件订阅；全部复用 `core-client` 语义，来源固定 `sdk`。
 - [x] 事件订阅有界队列、`Event::Lagged { dropped }`（严格解码，无未知事件变体）；`session.subscribe` 返回初始 snapshot + 会话事件订阅；`EventFilter` 名称/会话/Profile 过滤与高频终端输出排除。
@@ -631,16 +631,16 @@ plugin.hooks_unsubscribe().await?;
 
 ### Phase 4：Core 内嵌 WASM 插件与内置功能原生化 — 已完成（2026-12-26）
 
-- [x] 移除 `kind: builtin` 与 `crates/builtin-plugins` 内置插件注册表/Target API；原 `com.dotterm.builtin.logging` 与 `com.dotterm.builtin.command-bar` 改为 Core/GUI 原生功能（日志写盘/轮转/保留、GUI 状态栏录制段 + 命令栏显隐段、CLI `logs` 原生命令）；`plugins.entries.com.dotterm.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
+- [x] 移除 `kind: builtin` 与 `crates/builtin-plugins` 内置插件注册表/Target API；原 `com.rabby.builtin.logging` 与 `com.rabby.builtin.command-bar` 改为 Core/GUI 原生功能（日志写盘/轮转/保留、GUI 状态栏录制段 + 命令栏显隐段、CLI `logs` 原生命令）；`plugins.entries.com.rabby.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
 - [x] 原生 command-bar 数据存于 `<data-root>/state/quick_commands.json`（仅读取 v2 分组文档，不读取/不迁移旧插件私有数据文件或旧版扁平格式）；每会话显隐保留。
 - [x] Manifest `kind: external|wasm`；`kind: wasm` 为 Core-only、支持 `runtime.file/timeout_ms/max_memory_bytes/max_fuel/sha256` 与大小/魔数/摘要校验；UI 贡献诊断并忽略。
-- [x] Core 内嵌 `wasmtime = "=32.0.1"`（仅 Core，GUI/CLI 无 WASM 运行时）；`dotterm-wasm-plugin-sdk`（`no_std` JSON ABI）+ `examples/plugins/wasm-hello` 示例；`ResourceLimiter` 内存上限、fuel + 超时、trap/panic 隔离、错误状态与重载；`plugin.list/status/action` 与 CLI `plugin action` 路由；错误码 `plugin_wasm_*`。
-- [x] 测试：`crates/plugin` manifest/discovery WASM 校验、`apps/core` WASM trap/非法模块隔离、Core 原生 logging 与 `com.dotterm.builtin.*` 非插件语义、SDK runtime/PluginClient、plugin e2e 与 `run-wasm-plugin-e2e.sh`。
+- [x] Core 内嵌 `wasmtime = "=32.0.1"`（仅 Core，GUI/CLI 无 WASM 运行时）；`rabby-wasm-plugin-sdk`（`no_std` JSON ABI）+ `examples/plugins/wasm-hello` 示例；`ResourceLimiter` 内存上限、fuel + 超时、trap/panic 隔离、错误状态与重载；`plugin.list/status/action` 与 CLI `plugin action` 路由；错误码 `plugin_wasm_*`。
+- [x] 测试：`crates/plugin` manifest/discovery WASM 校验、`apps/core` WASM trap/非法模块隔离、Core 原生 logging 与 `com.rabby.builtin.*` 非插件语义、SDK runtime/PluginClient、plugin e2e 与 `run-wasm-plugin-e2e.sh`。
 
 ### 验收标准
 
 - [x] 当前版本协议严格契约：单一 `system.hello` 握手与 `protocol_version` 校验、严格 IPC 解码、当前版本封闭错误码与 Manifest 严格规则（见 §3）。
-- [x] SDK/CLI/MCP 同一操作结果与错误码一致：SDK 复用 `dotterm-core-client` 参数/校验/DTO/错误码，不一致逻辑不在 SDK 重复实现。
+- [x] SDK/CLI/MCP 同一操作结果与错误码一致：SDK 复用 `rabby-core-client` 参数/校验/DTO/错误码，不一致逻辑不在 SDK 重复实现。
 - [x] 插件崩溃/超时/Hook 慢消费不影响终端输入输出与 Core 存活（Phase 2/3 验收：Host 超时终止/退避重启与有界 Hook 队列/丢弃通知已覆盖）。
 - [x] 无跨版本兼容层：`<1.0.0` 阶段不保留 deprecated 字段/方法/事件，协议与 Manifest 的破坏性变更直接全量替换并同步客户端/测试/文档。
 - [x] 秘密扫描测试：SDK 输入/快照/事件/错误/Debug 不出现秘密值；不提供密钥读取 API。
@@ -648,7 +648,7 @@ plugin.hooks_unsubscribe().await?;
 ### Phase 2/3 已落地验收（v1 精选能力面，2026-12-25）
 
 - [x] `plugin.yaml` 解析/校验/容错诊断（未知字段/未知贡献类型 warning、禁止权限 error、重复 id/路径/资产/SVG/入口校验）。
-- [x] 插件目录发现（显式/`DOTTERM_PLUGIN_DIRS`/用户/安装目录、数量与大小上限、路径安全）。
+- [x] 插件目录发现（显式/`RABBY_PLUGIN_DIRS`/用户/安装目录、数量与大小上限、路径安全）。
 - [x] 权限模型（Manifest ∩ `global.yaml` 授权、默认拒绝、secret/keychain 硬禁止、动态撤销）。
 - [x] Plugin Host（外部进程、握手、动作调用、有界超时、崩溃/恶意输出隔离、有限退避重启、停止/重启、审计环）。
 - [x] 声明式贡献暴露（`plugin.list`/`plugin.status`：toolbar/actions/status_bar/quick_commands/profiles/themes/icons）与 GUI 底部状态栏「更多」分段触发 action；CLI `plugin list/validate/enable/disable`。
@@ -665,7 +665,7 @@ plugin.hooks_unsubscribe().await?;
 | `permission_denied` | 插件未声明/未授权操作或事件、未完成 `plugin.hello`、非插件连接调用 `plugin.hello`/`hooks.subscribe`、插件调用管理/Profile/会话生命周期操作 |
 | `plugin_not_found` | 插件 id 未发现 |
 | `plugin_invalid` | Manifest 校验失败（含 secret/keychain 权限、资产/入口错误） |
-| `plugin_disabled` | 外部/WASM 插件未启用/被禁用（`plugins.entries.<id>.enabled: false`）；运行期间被撤销权限/禁用。原生 `session.logging` 与 `dotterm logs` 不受此影响 |
+| `plugin_disabled` | 外部/WASM 插件未启用/被禁用（`plugins.entries.<id>.enabled: false`）；运行期间被撤销权限/禁用。原生 `session.logging` 与 `rabby logs` 不受此影响 |
 | `plugin_wasm_load_failed` | WASM 模块编译/加载失败、缺 ABI 导出、或处于错误状态需重载 |
 | `plugin_wasm_trap` | WASM 插件 trap/panic/非法或超限响应 |
 | `plugin_wasm_limit` | WASM 插件超出线性内存上限 |
@@ -692,4 +692,4 @@ plugin.hooks_unsubscribe().await?;
 - 插件分发/签名与自动更新策略（后续单独 ADR，不阻塞 SDK v1）。
 - 拦截型 Hook 能修改哪些操作结果/输入（需要单独安全评审，不进入 v1）。
 - 多语言 SDK（C ABI / Node / Python / 本地 HTTP 网关）的优先级；建议先稳定 Rust SDK 与 JSON IPC 文档，再按需求追加绑定。
-- 插件权限覆盖遵循 Profile-first：`global.yaml` 的 `plugins.entries.<id>`，经 Core Profile watcher 热生效；外部与 WASM 插件默认禁用、权限 = Manifest 声明 ∩ 显式授权（默认拒绝）；`com.dotterm.builtin.*` 不再是插件。`secret`/`keychain` 等能力硬禁止。
+- 插件权限覆盖遵循 Profile-first：`global.yaml` 的 `plugins.entries.<id>`，经 Core Profile watcher 热生效；外部与 WASM 插件默认禁用、权限 = Manifest 声明 ∩ 显式授权（默认拒绝）；`com.rabby.builtin.*` 不再是插件。`secret`/`keychain` 等能力硬禁止。

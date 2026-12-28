@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::types::{ProfileId, SessionId};
 
 /// Stable envelope schema version of [`HookEvent`].
-pub const HOOK_EVENT_VERSION: u32 = dotterm_protocol::HOOK_EVENT_VERSION;
+pub const HOOK_EVENT_VERSION: u32 = rabby_protocol::HOOK_EVENT_VERSION;
 /// Hook event name emitted when a subscription queue overflowed.
 pub const HOOK_DROPPED_EVENT: &str = "hook.dropped";
 /// High-frequency Hook event carrying coalesced terminal output.
@@ -63,8 +63,8 @@ impl fmt::Debug for HookEvent {
     }
 }
 
-impl From<dotterm_protocol::HookEvent> for HookEvent {
-    fn from(value: dotterm_protocol::HookEvent) -> Self {
+impl From<rabby_protocol::HookEvent> for HookEvent {
+    fn from(value: rabby_protocol::HookEvent) -> Self {
         Self {
             id: value.id,
             seq: value.seq,
@@ -197,8 +197,8 @@ impl HookFilter {
         self
     }
 
-    pub(crate) fn to_params(&self) -> dotterm_core_client::HooksSubscribeParams {
-        dotterm_core_client::HooksSubscribeParams {
+    pub(crate) fn to_params(&self) -> rabby_core_client::HooksSubscribeParams {
+        rabby_core_client::HooksSubscribeParams {
             events: self.events.clone(),
             session_id: self.session_id.as_ref().map(|id| id.as_str().to_string()),
             profile_id: self.profile_id.as_ref().map(|id| id.as_str().to_string()),
@@ -214,8 +214,8 @@ pub struct HooksSubscribed {
     pub events: Vec<String>,
 }
 
-impl From<dotterm_core_client::HooksSubscribedResult> for HooksSubscribed {
-    fn from(value: dotterm_core_client::HooksSubscribedResult) -> Self {
+impl From<rabby_core_client::HooksSubscribedResult> for HooksSubscribed {
+    fn from(value: rabby_core_client::HooksSubscribedResult) -> Self {
         Self { events: value.events }
     }
 }

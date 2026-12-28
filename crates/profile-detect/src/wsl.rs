@@ -123,7 +123,7 @@ pub fn detect_wsl_profiles() -> Vec<AutoProfile> {
 
 #[cfg(windows)]
 fn list_wsl_distros() -> Vec<String> {
-    let skip_quiet = std::env::var("DOTTERM_WSL_LIST_VERBOSE")
+    let skip_quiet = std::env::var(rabby_brand::ENV_WSL_LIST_VERBOSE)
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
         .unwrap_or(false);
     if !skip_quiet {
@@ -246,11 +246,11 @@ mod tests {
     }
 
     fn validate(profile: &AutoProfile) {
-        let report = dotterm_profile::validate_text(
+        let report = rabby_profile::validate_text(
             &profile.content,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             &format!("auto://{}", profile.id),
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "invalid {}: {:?}", profile.id, report.diagnostics);
     }

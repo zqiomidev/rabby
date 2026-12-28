@@ -1,4 +1,4 @@
-# Dotterm GUI end-to-end tests (Windows, real window + real IPC + real PTY),
+# Rabby GUI end-to-end tests (Windows, real window + real IPC + real PTY),
 # split into independently runnable modules.
 #
 # Each module creates its own isolated temp HOME / Profiles / Logs / Core
@@ -188,9 +188,9 @@ foreach ($token in $tokens) {
 if ([string]::IsNullOrWhiteSpace($BinDir)) {
   if ($env:GUI_E2E_BIN_DIR) { $BinDir = $env:GUI_E2E_BIN_DIR } else { $BinDir = Join-Path $Root "target\debug" }
 }
-$Core = Join-Path $BinDir "dotterm-core.exe"
-$Cli = Join-Path $BinDir "dotterm.exe"
-$Gui = Join-Path $BinDir "dotterm-gui.exe"
+$Core = Join-Path $BinDir "rabby-daemon.exe"
+$Cli = Join-Path $BinDir "rabby.exe"
+$Gui = Join-Path $BinDir "rabby-gui.exe"
 
 if ([string]::IsNullOrWhiteSpace($ArtifactDir)) {
   $ArtifactDir = Join-Path $Root "target\gui-e2e"
@@ -248,7 +248,7 @@ foreach ($spec in $selectedSpecs) {
 if ($hasEnabled) {
   foreach ($bin in @($Core, $Cli, $Gui)) {
     if (-not (Test-Path -LiteralPath $bin)) {
-      Write-Host ("missing binary: {0} (build with: cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui)" -f $bin) -ForegroundColor Red
+      Write-Host ("missing binary: {0} (build with: cargo build -p rabby-core -p rabby-cli -p rabby-gui)" -f $bin) -ForegroundColor Red
       exit 2
     }
   }

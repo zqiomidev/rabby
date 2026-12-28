@@ -27,7 +27,7 @@ pub enum ClientSource {
     Gui,
     Cli,
     Mcp,
-    /// External programs/scripts using `dotterm-sdk` (fixed by the SDK), and
+    /// External programs/scripts using `rabby-sdk` (fixed by the SDK), and
     /// external plugin processes managed by the Core Plugin Host (requests from
     /// `Plugin` connections are checked against the bound manifest + grants).
     Sdk,
@@ -685,7 +685,7 @@ pub struct PluginCommandBarContribution {
     #[serde(default)]
     pub quick_commands: Vec<PluginQuickCommandItem>,
     /// Optional data file name inside the plugin data directory
-    /// (`dotterm_paths::plugin_data_dir(plugin_id)`), e.g. `quick_commands.json`.
+    /// (`rabby_paths::plugin_data_dir(plugin_id)`), e.g. `quick_commands.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_file: Option<String>,
 }
@@ -1261,7 +1261,7 @@ mod tests {
     fn data_plane_messages_roundtrip_and_session_open_background() {
         let info = DataPlaneInfo {
             session_id: "s1".into(),
-            segment_name: "Local\\dotterm-shm-1-2-3".into(),
+            segment_name: "Local\\rabby-shm-1-2-3".into(),
             slot_count: 32,
             slot_size: 65536,
             version: 1,

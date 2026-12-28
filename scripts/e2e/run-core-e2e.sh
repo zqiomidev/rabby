@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# End-to-end smoke test for dotterm Core + CLI.
+# End-to-end smoke test for rabby Core + CLI.
 #
 # Runs on Windows Git Bash (MINGW/MSYS) and Unix-like systems:
 #   scripts/e2e/run-core-e2e.sh
 #
-# Prerequisites: `cargo build -p dotterm-core -p dotterm-cli` (or set BIN_DIR=...).
+# Prerequisites: `cargo build -p rabby-core -p rabby-cli` (or set BIN_DIR=...).
 # Uses an isolated temp directory (--profile-dir + HOME override), a unique
 # Core socket name and always cleans up the Core process and temp files.
 # Covers: core status, profile list/validate/show/save/watch/import,
@@ -27,9 +27,9 @@ if [ -z "${BIN_DIR:-}" ]; then
       BIN_DIR="$TARGET_ROOT/debug"
     fi
   fi
-  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+  if [ ! -f "$BIN_DIR/rabby-daemon.exe" ] && [ ! -f "$BIN_DIR/rabby-daemon" ]; then
     for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
-      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+      if [ -f "$cand/rabby-daemon.exe" ] || [ -f "$cand/rabby-daemon" ]; then BIN_DIR="$cand"; break; fi
     done
   fi
 fi
@@ -39,12 +39,12 @@ case "$(uname -s)" in
   *) IS_WINDOWS=0 ;;
 esac
 
-if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
-CORE="$BIN_DIR/dotterm-core$EXE"
-CLI="$BIN_DIR/dotterm$EXE"
+if [ -x "$BIN_DIR/rabby-daemon.exe" ]; then EXE=".exe"; else EXE=""; fi
+CORE="$BIN_DIR/rabby-daemon$EXE"
+CLI="$BIN_DIR/rabby$EXE"
 for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
     exit 2
   fi
 done
@@ -71,7 +71,7 @@ kill_core_for_socket() {
   local sock="$1"
   [ -z "$sock" ] && return 0
   if [ "$IS_WINDOWS" = "1" ]; then
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'dotterm-core.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'rabby-daemon.exe' -and \$_.CommandLine -like '*$sock*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
   else
     pkill -f "$sock" >/dev/null 2>&1 || true
   fi
@@ -116,7 +116,7 @@ DATA_NATIVE="$(to_native "$DATA_DIR")"
 CORE_NATIVE="$(to_native "$CORE")"
 # Isolate the shared data layout (profiles/logs/state/plugins) for every
 # CLI/Core invocation in this script (including auto-started Core processes).
-export DOTTERM_DATA_DIR="$DATA_NATIVE"
+export RABBY_DATA_DIR="$DATA_NATIVE"
 
 # Run the CLI against our isolated Core socket; sets CLI_OUT / CLI_RC.
 run_cli() {
@@ -223,7 +223,7 @@ EOF
 # Start Core in the isolated temp directory
 # ---------------------------------------------------------------------------
 cd "$TMP" || exit 2
-HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" "$CORE" \
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info \
   >"$TMP/core.out" 2>"$TMP/core.log" &
 CORE_PID=$!
@@ -244,7 +244,7 @@ fi
 echo "Core ready on socket $SOCKET (pid $CORE_PID)"
 
 # ---------------------------------------------------------------------------
-# 0. unified data layout (DOTTERM_DATA_DIR override, docs/09 §4)
+# 0. unified data layout (RABBY_DATA_DIR override, docs/09 §4)
 # ---------------------------------------------------------------------------
 echo "[0] data layout"
 for sub in profiles logs state plugins; do
@@ -812,21 +812,21 @@ expect_out 'profile.semantic.mcp_forbidden_tool' "secret-like permission tool di
 # 8. CLI auto-start of Core (detached background launch)
 # ---------------------------------------------------------------------------
 echo "[8] CLI auto-start Core"
-CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET" core status 2>"$TMP/cli.err")"
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET" core status 2>"$TMP/cli.err")"
 CLI_RC=$?
 expect_rc 0 "core status auto-starts Core when not running"
 expect_out '"result": "coreStatus"' "auto-started Core answers status"
 expect_out '"protocol_version": 1' "auto-started Core handshake works"
 
-CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET" core status 2>"$TMP/cli.err")"
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET" core status 2>"$TMP/cli.err")"
 CLI_RC=$?
 expect_rc 0 "second core status connects directly to existing Core"
 expect_out '"result": "coreStatus"' "direct connection returns status"
 
 # Concurrent invocations race safely (single instance lock + socket wait).
-( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET2" core status >"$TMP/auto-a.out" 2>"$TMP/auto-a.err"; echo $? >"$TMP/auto-a.rc" ) &
+( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET2" core status >"$TMP/auto-a.out" 2>"$TMP/auto-a.err"; echo $? >"$TMP/auto-a.rc" ) &
 AUTO_PA=$!
-( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET2" core status >"$TMP/auto-b.out" 2>"$TMP/auto-b.err"; echo $? >"$TMP/auto-b.rc" ) &
+( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET2" core status >"$TMP/auto-b.out" 2>"$TMP/auto-b.err"; echo $? >"$TMP/auto-b.rc" ) &
 AUTO_PB=$!
 wait "$AUTO_PA" 2>/dev/null || true
 wait "$AUTO_PB" 2>/dev/null || true
@@ -845,7 +845,7 @@ else
 fi
 
 # Missing/broken Core binary produces a structured error (no panic).
-CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_CORE="$TMP_NATIVE/no-such-core" "$CLI" --socket "pt-e2e-nobin-$$-$RANDOM" core status 2>"$TMP/cli.err")"
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$TMP_NATIVE/no-such-core" "$CLI" --socket "pt-e2e-nobin-$$-$RANDOM" core status 2>"$TMP/cli.err")"
 CLI_RC=$?
 [ "$CLI_RC" != "0" ] && pass "missing core executable exits non-zero" || fail "missing core executable must fail"
 expect_out '"code": "core_not_found"' "missing core executable returns core_not_found"
@@ -855,7 +855,7 @@ expect_out '"code": "core_not_found"' "missing core executable returns core_not_
 # ---------------------------------------------------------------------------
 echo "[9] cli mcp does not start Core"
 MCP_MISSING_SOCKET="pt-e2e-mcp-missing-$$-$RANDOM"
-HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_CORE="$TMP_NATIVE/no-such-core" \
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$TMP_NATIVE/no-such-core" \
   "$CLI" --socket "$MCP_MISSING_SOCKET" mcp --profile local-e2e </dev/null \
   >"$TMP/cli-mcp.out" 2>"$TMP/cli-mcp.err"
 CLI_MCP_RC=$?

@@ -1,5 +1,5 @@
-//! Theme import: Dotterm `kind: theme` YAML validation and conversion of
-//! common terminal colour-scheme JSON/YAML files into Dotterm theme YAML.
+//! Theme import: Rabby `kind: theme` YAML validation and conversion of
+//! common terminal colour-scheme JSON/YAML files into Rabby theme YAML.
 //!
 //! Pure logic (GPUI-free) so it is unit-testable in `--no-default-features`
 //! builds. File access is limited to ordinary files ≤ 1 MiB with a `.yaml`,
@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use dotterm_theme::{
+use rabby_theme::{
     AnsiColor, Color, IconKey, MetricsKey, ResolvedTheme, ThemeDef, ThemeError, ThemeMode,
     ThemeRegistry, TokenKey,
 };
@@ -85,7 +85,7 @@ pub struct PreparedTheme {
 }
 
 impl PreparedTheme {
-    /// Canonical Dotterm theme YAML (deterministic key order, no comments).
+    /// Canonical Rabby theme YAML (deterministic key order, no comments).
     pub fn yaml(&self) -> String {
         theme_def_to_yaml(&self.def)
     }
@@ -151,7 +151,7 @@ pub fn parse_theme_import(
         ));
     };
     if mapping.contains_key(serde_yaml::Value::String("kind".into())) {
-        return parse_dotterm_theme(value, registry);
+        return parse_rabby_theme(value, registry);
     }
     if mapping.contains_key(serde_yaml::Value::String("schemes".into()))
         && !has_color_fields(mapping)
@@ -190,7 +190,7 @@ fn str_key(key: &serde_yaml::Value) -> Option<&str> {
     key.as_str()
 }
 
-fn parse_dotterm_theme(
+fn parse_rabby_theme(
     value: serde_yaml::Value,
     registry: &ThemeRegistry,
 ) -> Result<PreparedTheme, ThemeImportError> {
@@ -833,7 +833,7 @@ fn color_map(entries: Vec<(&str, Color)>) -> serde_yaml::Value {
     serde_yaml::Value::Mapping(map)
 }
 
-/// Serialize a `ThemeDef` as deterministic Dotterm theme YAML.
+/// Serialize a `ThemeDef` as deterministic Rabby theme YAML.
 pub fn theme_def_to_yaml(def: &ThemeDef) -> String {
     let mut map = serde_yaml::Mapping::new();
     let mut put = |key: &str, value: serde_yaml::Value| {

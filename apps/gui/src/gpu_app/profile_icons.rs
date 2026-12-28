@@ -15,7 +15,7 @@
 //! `terminal`, `local`, `server`); unknown names fall back to auto-detection.
 
 use gpui::{div, AnyElement, IntoElement, ParentElement, Styled as _};
-use dotterm_theme::{Color, IconKey, MetricsKey, ResolvedTheme, TokenKey};
+use rabby_theme::{Color, IconKey, MetricsKey, ResolvedTheme, TokenKey};
 
 use super::icons::{ui_custom_svg, ui_icon_inline};
 use super::util::{to_gpui, Palette};
@@ -86,7 +86,7 @@ fn palette_for(theme: Option<&ResolvedTheme>) -> Palette {
     match theme {
         Some(theme) => Palette::from_theme(theme),
         None => {
-            let registry = dotterm_theme::ThemeRegistry::with_builtins();
+            let registry = rabby_theme::ThemeRegistry::with_builtins();
             let resolved = registry
                 .resolve("graphite-dark")
                 .expect("builtin graphite-dark theme");
@@ -271,7 +271,7 @@ pub(super) fn badge(
 mod tests {
     use super::*;
     use crate::profile_parse::parse_profile_meta;
-    use dotterm_theme::{ThemeRegistry, GRAPHITE_DARK_YAML};
+    use rabby_theme::{ThemeRegistry, GRAPHITE_DARK_YAML};
 
     #[test]
     fn shell_icon_kinds_follow_profile_id_shell_and_connection() {
@@ -416,7 +416,7 @@ icons:
     fn theme_icons_can_be_defined_on_top_of_builtin_yaml() {
         // The built-in theme yaml must still parse without any `icons:` section
         // and every key resolves through the theme-crate fallback palette.
-        let theme = dotterm_theme::ThemeDef::from_yaml(GRAPHITE_DARK_YAML).unwrap();
+        let theme = rabby_theme::ThemeDef::from_yaml(GRAPHITE_DARK_YAML).unwrap();
         assert!(theme.icons.is_empty());
         // Fallback colors live in the theme crate; GUI keeps no local table.
         assert_eq!(IconKey::ShellGitBash.default_color().to_hex(), "#F05032");

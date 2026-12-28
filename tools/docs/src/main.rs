@@ -1,9 +1,9 @@
-//! Documentation metadata validator and index generator for Dotterm.
+//! Documentation metadata validator and index generator for Rabby.
 //!
 //! Usage:
-//!   cargo run -p dotterm-docs -- --write
-//!   cargo run -p dotterm-docs -- --check
-//!   cargo run -p dotterm-docs -- --check --root <repo-root>
+//!   cargo run -p rabby-docs -- --write
+//!   cargo run -p rabby-docs -- --check
+//!   cargo run -p rabby-docs -- --check --root <repo-root>
 
 use std::env;
 use std::fs;
@@ -84,7 +84,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Vec<String>> {
     let (mode, root) = parse_args().map_err(|msg| {
-        eprintln!("{msg}\nusage: dotterm-docs (--write | --check) [--root <dir>]");
+        eprintln!("{msg}\nusage: rabby-docs (--write | --check) [--root <dir>]");
         vec![]
     })?;
     let docs_dir = root.join("docs");
@@ -134,13 +134,13 @@ fn run() -> Result<(), Vec<String>> {
             let adr_current = read_utf8(&adr_index_path)?;
             if matrix_current != matrix_expected {
                 errors.push(format!(
-                    "stale index: {} (run `cargo run -p dotterm-docs -- --write`)",
+                    "stale index: {} (run `cargo run -p rabby-docs -- --write`)",
                     rel_path(&root, &matrix_path)
                 ));
             }
             if adr_current != adr_expected {
                 errors.push(format!(
-                    "stale index: {} (run `cargo run -p dotterm-docs -- --write`)",
+                    "stale index: {} (run `cargo run -p rabby-docs -- --write`)",
                     rel_path(&root, &adr_index_path)
                 ));
             }
@@ -188,7 +188,7 @@ fn parse_args() -> Result<(Mode, PathBuf), String> {
                 let value = args.next().ok_or("--root requires a path")?;
                 root = PathBuf::from(value);
             }
-            "-h" | "--help" => return Err("Dotterm docs validator/index generator".into()),
+            "-h" | "--help" => return Err("Rabby docs validator/index generator".into()),
             other => return Err(format!("unknown argument: {other}")),
         }
     }

@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use dotterm_protocol::{
+use rabby_protocol::{
     Event, HookEvent, Message, SessionState, HOOK_EVENT_VERSION,
 };
 use serde_json::{json, Value};
@@ -573,8 +573,8 @@ pub fn spawn_hook_forwarder(state: Arc<CoreState>) {
                             .store
                             .entry(&id)
                             .and_then(|e| e.value)
-                            .and_then(|v| dotterm_profile::kind_of(&v));
-                        if kind == Some(dotterm_profile::ProfileKind::Theme) {
+                            .and_then(|v| rabby_profile::kind_of(&v));
+                        if kind == Some(rabby_profile::ProfileKind::Theme) {
                             state.hooks.publish(
                                 "theme.updated",
                                 None,
@@ -615,7 +615,7 @@ pub fn spawn_hook_forwarder(state: Arc<CoreState>) {
     });
 }
 
-fn terminal_delta_text(delta: &dotterm_protocol::TerminalDelta) -> String {
+fn terminal_delta_text(delta: &rabby_protocol::TerminalDelta) -> String {
     let mut lines: Vec<String> = Vec::with_capacity(delta.lines.len());
     for line in &delta.lines {
         let text: String = line.runs.iter().map(|r| r.text.as_str()).collect();

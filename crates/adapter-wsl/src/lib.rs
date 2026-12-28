@@ -1,7 +1,7 @@
 //! WSL terminal adapter via `wsl.exe` + `portable-pty` (ConPTY) on Windows
 //! (docs/05 §5).
 //!
-//! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor owns all ANSI
+//! Implements [`rabby_session::TerminalIo`] so the Terminal Actor owns all ANSI
 //! parsing. Arguments are passed to `wsl.exe` as an argv array built from its
 //! existing switches (`--distribution` / `--user` / `--cd` / `--exec`);
 //! environment variables are forwarded with `WSLENV`, and path translation is
@@ -25,7 +25,7 @@ use std::io;
 use async_trait::async_trait;
 #[cfg(windows)]
 use portable_pty::PtySize;
-use dotterm_session::{TerminalIo, TransportStatus};
+use rabby_session::{TerminalIo, TransportStatus};
 
 pub use config::WslSpawnSpec;
 
@@ -666,8 +666,8 @@ mod tests {
     #[cfg(windows)]
     fn test_spec() -> WslSpawnSpec {
         let yaml = "schema_version: 1\nid: wsl-adapter-test\nkind: terminal\nconnection:\n  type: wsl\n  distro: Ubuntu-24.04\n  username: root\n  shell:\n    program: bash\n    args: [\"-l\"]\n  env:\n    PT_WSL_ADAPTER_ENV: adapter-env-ok\n";
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "wsl-adapter-test.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "wsl-adapter-test.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         WslSpawnSpec::from_profile(&profile, 80, 24).unwrap()
     }
 

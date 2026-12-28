@@ -14,14 +14,14 @@
 #   3. Releases the lock on exit and preserves cargo's exit status.
 #
 # Usage:
-#   bash scripts/dev/cargo-parallel.sh test -p dotterm-gui --lib
-#   DOTTERM_SKIP_TOUCH=1 bash scripts/dev/cargo-parallel.sh check -p dotterm-gui
+#   bash scripts/dev/cargo-parallel.sh test -p rabby-gui --lib
+#   RABBY_SKIP_TOUCH=1 bash scripts/dev/cargo-parallel.sh check -p rabby-gui
 #
 # Env:
 #   CARGO_TARGET_DIR          target dir (default D:/Workplace/Codes/.cargo-target)
-#   DOTTERM_CARGO_LOCK        lock dir (default D:/Workplace/Codes/.cargo-build.lock)
-#   DOTTERM_CARGO_LOCK_TIMEOUT seconds to wait for lock (default 1800)
-#   DOTTERM_SKIP_TOUCH=1      do not touch source files when stamp changes
+#   RABBY_CARGO_LOCK        lock dir (default D:/Workplace/Codes/.cargo-build.lock)
+#   RABBY_CARGO_LOCK_TIMEOUT seconds to wait for lock (default 1800)
+#   RABBY_SKIP_TOUCH=1      do not touch source files when stamp changes
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
@@ -31,8 +31,8 @@ fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 TARGET_DIR="${CARGO_TARGET_DIR:-D:/Workplace/Codes/.cargo-target}"
-LOCK="${DOTTERM_CARGO_LOCK:-D:/Workplace/Codes/.cargo-build.lock}"
-TIMEOUT="${DOTTERM_CARGO_LOCK_TIMEOUT:-1800}"
+LOCK="${RABBY_CARGO_LOCK:-D:/Workplace/Codes/.cargo-build.lock}"
+TIMEOUT="${RABBY_CARGO_LOCK_TIMEOUT:-1800}"
 
 mkdir -p "$TARGET_DIR"
 STAMP="$TARGET_DIR/.worktree-stamp"
@@ -54,7 +54,7 @@ trap cleanup EXIT INT TERM
 commit="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 stamp_val="$ROOT@$commit"
 prev="$(cat "$STAMP" 2>/dev/null || true)"
-if [ "$prev" != "$stamp_val" ] && [ "${DOTTERM_SKIP_TOUCH:-0}" != "1" ]; then
+if [ "$prev" != "$stamp_val" ] && [ "${RABBY_SKIP_TOUCH:-0}" != "1" ]; then
   echo "cargo-parallel.sh: shared target last used by '${prev:-none}', refreshing workspace source timestamps for $stamp_val" >&2
   for dir in "$ROOT/apps" "$ROOT/crates" "$ROOT/tools" "$ROOT/examples"; do
     [ -d "$dir" ] || continue

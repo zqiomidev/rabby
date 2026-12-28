@@ -2,7 +2,7 @@
 //! `PageShell`, grouped `section_card`, `section_header_row`, `list_card`,
 //! `FormRow`, `TabStrip` and modal field wrappers.
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,

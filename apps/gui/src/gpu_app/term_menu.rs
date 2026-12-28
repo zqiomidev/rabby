@@ -7,8 +7,8 @@ use gpui::{
     div, px, AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
     Styled as _, Window,
 };
-use dotterm_protocol::SessionState;
-use dotterm_theme::MetricsKey;
+use rabby_protocol::SessionState;
+use rabby_theme::MetricsKey;
 
 use super::util::{rp, Palette};
 use super::widgets::{menu_panel, menu_row, MenuRow};
@@ -149,9 +149,9 @@ impl GuiApp {
                         let rows = session.grid.rows().max(1);
                         let cols = session.grid.cols().max(1);
                         session.grid.scroll_to_bottom();
-                        session.selection = Some(dotterm_terminal_render::Selection::new(
-                            dotterm_terminal_render::CellPos::new(0, 0),
-                            dotterm_terminal_render::CellPos::new(rows - 1, cols - 1),
+                        session.selection = Some(rabby_terminal_render::Selection::new(
+                            rabby_terminal_render::CellPos::new(0, 0),
+                            rabby_terminal_render::CellPos::new(rows - 1, cols - 1),
                         ));
                         session.selecting = false;
                     }

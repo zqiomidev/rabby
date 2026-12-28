@@ -18,11 +18,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use dotterm_core_client::{
+use rabby_core_client::{
     HooksSubscribeParams, PluginActionParams, PluginHelloParams, PluginStatusParams,
     SessionInputParams, SessionReadParams,
 };
-use dotterm_protocol::{ClientSource, PLUGIN_API_MAJOR};
+use rabby_protocol::{ClientSource, PLUGIN_API_MAJOR};
 
 use crate::client::{Client, ClientOptions};
 use crate::error::{ErrorCode, SdkError};
@@ -56,16 +56,16 @@ pub enum PluginRuntimeState {
     Invalid,
 }
 
-impl From<dotterm_protocol::PluginRuntimeState> for PluginRuntimeState {
-    fn from(value: dotterm_protocol::PluginRuntimeState) -> Self {
+impl From<rabby_protocol::PluginRuntimeState> for PluginRuntimeState {
+    fn from(value: rabby_protocol::PluginRuntimeState) -> Self {
         match value {
-            dotterm_protocol::PluginRuntimeState::Disabled => Self::Disabled,
-            dotterm_protocol::PluginRuntimeState::Stopped => Self::Stopped,
-            dotterm_protocol::PluginRuntimeState::Starting => Self::Starting,
-            dotterm_protocol::PluginRuntimeState::Running => Self::Running,
-            dotterm_protocol::PluginRuntimeState::Restarting => Self::Restarting,
-            dotterm_protocol::PluginRuntimeState::Failed => Self::Failed,
-            dotterm_protocol::PluginRuntimeState::Invalid => Self::Invalid,
+            rabby_protocol::PluginRuntimeState::Disabled => Self::Disabled,
+            rabby_protocol::PluginRuntimeState::Stopped => Self::Stopped,
+            rabby_protocol::PluginRuntimeState::Starting => Self::Starting,
+            rabby_protocol::PluginRuntimeState::Running => Self::Running,
+            rabby_protocol::PluginRuntimeState::Restarting => Self::Restarting,
+            rabby_protocol::PluginRuntimeState::Failed => Self::Failed,
+            rabby_protocol::PluginRuntimeState::Invalid => Self::Invalid,
         }
     }
 }
@@ -82,8 +82,8 @@ pub struct PluginDiagnostic {
     pub path: String,
 }
 
-impl From<dotterm_protocol::PluginDiagnostic> for PluginDiagnostic {
-    fn from(value: dotterm_protocol::PluginDiagnostic) -> Self {
+impl From<rabby_protocol::PluginDiagnostic> for PluginDiagnostic {
+    fn from(value: rabby_protocol::PluginDiagnostic) -> Self {
         Self {
             severity: value.severity,
             code: value.code,
@@ -106,8 +106,8 @@ pub struct PluginToolbarItem {
     pub tooltip: Option<String>,
 }
 
-impl From<dotterm_protocol::PluginToolbarItem> for PluginToolbarItem {
-    fn from(value: dotterm_protocol::PluginToolbarItem) -> Self {
+impl From<rabby_protocol::PluginToolbarItem> for PluginToolbarItem {
+    fn from(value: rabby_protocol::PluginToolbarItem) -> Self {
         Self {
             id: value.id,
             label: value.label,
@@ -129,8 +129,8 @@ pub struct PluginActionItem {
     pub description: Option<String>,
 }
 
-impl From<dotterm_protocol::PluginActionItem> for PluginActionItem {
-    fn from(value: dotterm_protocol::PluginActionItem) -> Self {
+impl From<rabby_protocol::PluginActionItem> for PluginActionItem {
+    fn from(value: rabby_protocol::PluginActionItem) -> Self {
         Self {
             id: value.id,
             label: value.label,
@@ -150,11 +150,11 @@ pub enum PluginKind {
     Wasm,
 }
 
-impl From<dotterm_protocol::PluginKind> for PluginKind {
-    fn from(value: dotterm_protocol::PluginKind) -> Self {
+impl From<rabby_protocol::PluginKind> for PluginKind {
+    fn from(value: rabby_protocol::PluginKind) -> Self {
         match value {
-            dotterm_protocol::PluginKind::External => Self::External,
-            dotterm_protocol::PluginKind::Wasm => Self::Wasm,
+            rabby_protocol::PluginKind::External => Self::External,
+            rabby_protocol::PluginKind::Wasm => Self::Wasm,
         }
     }
 }
@@ -169,12 +169,12 @@ pub enum PluginTarget {
     Cli,
 }
 
-impl From<dotterm_protocol::PluginTarget> for PluginTarget {
-    fn from(value: dotterm_protocol::PluginTarget) -> Self {
+impl From<rabby_protocol::PluginTarget> for PluginTarget {
+    fn from(value: rabby_protocol::PluginTarget) -> Self {
         match value {
-            dotterm_protocol::PluginTarget::Core => Self::Core,
-            dotterm_protocol::PluginTarget::Gui => Self::Gui,
-            dotterm_protocol::PluginTarget::Cli => Self::Cli,
+            rabby_protocol::PluginTarget::Core => Self::Core,
+            rabby_protocol::PluginTarget::Gui => Self::Gui,
+            rabby_protocol::PluginTarget::Cli => Self::Cli,
         }
     }
 }
@@ -202,11 +202,11 @@ pub struct PluginStatusBarItem {
 }
 
 fn default_status_bar_slot_sdk() -> String {
-    dotterm_protocol::STATUS_BAR_SLOT_RIGHT.to_string()
+    rabby_protocol::STATUS_BAR_SLOT_RIGHT.to_string()
 }
 
-impl From<dotterm_protocol::PluginStatusBarItem> for PluginStatusBarItem {
-    fn from(value: dotterm_protocol::PluginStatusBarItem) -> Self {
+impl From<rabby_protocol::PluginStatusBarItem> for PluginStatusBarItem {
+    fn from(value: rabby_protocol::PluginStatusBarItem) -> Self {
         Self {
             id: value.id,
             text: value.text,
@@ -238,8 +238,8 @@ pub struct PluginQuickCommandItem {
     pub enabled: bool,
 }
 
-impl From<dotterm_protocol::PluginQuickCommandItem> for PluginQuickCommandItem {
-    fn from(value: dotterm_protocol::PluginQuickCommandItem) -> Self {
+impl From<rabby_protocol::PluginQuickCommandItem> for PluginQuickCommandItem {
+    fn from(value: rabby_protocol::PluginQuickCommandItem) -> Self {
         Self {
             id: value.id,
             name: value.name,
@@ -262,8 +262,8 @@ pub struct PluginCommandBarContribution {
     pub data_file: Option<String>,
 }
 
-impl From<dotterm_protocol::PluginCommandBarContribution> for PluginCommandBarContribution {
-    fn from(value: dotterm_protocol::PluginCommandBarContribution) -> Self {
+impl From<rabby_protocol::PluginCommandBarContribution> for PluginCommandBarContribution {
+    fn from(value: rabby_protocol::PluginCommandBarContribution) -> Self {
         Self {
             id: value.id,
             placeholder: value.placeholder,
@@ -283,8 +283,8 @@ pub struct PluginCliCommandItem {
     pub about: Option<String>,
 }
 
-impl From<dotterm_protocol::PluginCliCommandItem> for PluginCliCommandItem {
-    fn from(value: dotterm_protocol::PluginCliCommandItem) -> Self {
+impl From<rabby_protocol::PluginCliCommandItem> for PluginCliCommandItem {
+    fn from(value: rabby_protocol::PluginCliCommandItem) -> Self {
         Self {
             id: value.id,
             about: value.about,
@@ -310,8 +310,8 @@ pub struct PluginContributions {
     pub cli_commands: Vec<PluginCliCommandItem>,
 }
 
-impl From<dotterm_protocol::PluginContributions> for PluginContributions {
-    fn from(value: dotterm_protocol::PluginContributions) -> Self {
+impl From<rabby_protocol::PluginContributions> for PluginContributions {
+    fn from(value: rabby_protocol::PluginContributions) -> Self {
         Self {
             toolbar: value.toolbar.into_iter().map(Into::into).collect(),
             actions: value.actions.into_iter().map(Into::into).collect(),
@@ -338,8 +338,8 @@ pub struct PluginAuditEntry {
     pub detail: Option<String>,
 }
 
-impl From<dotterm_protocol::PluginAuditEntry> for PluginAuditEntry {
-    fn from(value: dotterm_protocol::PluginAuditEntry) -> Self {
+impl From<rabby_protocol::PluginAuditEntry> for PluginAuditEntry {
+    fn from(value: rabby_protocol::PluginAuditEntry) -> Self {
         Self {
             at_ms: value.at_ms,
             plugin_id: value.plugin_id,
@@ -380,8 +380,8 @@ pub struct PluginStatus {
     pub audit: Vec<PluginAuditEntry>,
 }
 
-impl From<dotterm_protocol::PluginStatus> for PluginStatus {
-    fn from(value: dotterm_protocol::PluginStatus) -> Self {
+impl From<rabby_protocol::PluginStatus> for PluginStatus {
+    fn from(value: rabby_protocol::PluginStatus) -> Self {
         Self {
             id: value.id,
             name: value.name,
@@ -416,8 +416,8 @@ pub struct PluginListResult {
     pub plugins: Vec<PluginStatus>,
 }
 
-impl From<dotterm_core_client::PluginListResult> for PluginListResult {
-    fn from(value: dotterm_core_client::PluginListResult) -> Self {
+impl From<rabby_core_client::PluginListResult> for PluginListResult {
+    fn from(value: rabby_core_client::PluginListResult) -> Self {
         Self {
             plugins: value.plugins.into_iter().map(Into::into).collect(),
         }
@@ -440,8 +440,8 @@ pub struct PluginActionResult {
     pub data: Option<serde_json::Value>,
 }
 
-impl From<dotterm_protocol::PluginActionResult> for PluginActionResult {
-    fn from(value: dotterm_protocol::PluginActionResult) -> Self {
+impl From<rabby_protocol::PluginActionResult> for PluginActionResult {
+    fn from(value: rabby_protocol::PluginActionResult) -> Self {
         Self {
             plugin_id: value.plugin_id,
             action_id: value.action_id,
@@ -533,8 +533,8 @@ pub struct PluginHelloResult {
     pub granted_events: Vec<String>,
 }
 
-impl From<dotterm_core_client::PluginHelloResult> for PluginHelloResult {
-    fn from(value: dotterm_core_client::PluginHelloResult) -> Self {
+impl From<rabby_core_client::PluginHelloResult> for PluginHelloResult {
+    fn from(value: rabby_core_client::PluginHelloResult) -> Self {
         Self {
             plugin_id: value.plugin_id,
             manifest_digest: value.manifest_digest,
@@ -647,7 +647,7 @@ impl<'a> PluginOps<'a> {
 /// caller stops polling an in-flight event future, drop the client instead of
 /// issuing another request on the same connection.
 pub struct PluginClient {
-    conn: dotterm_core_client::AsyncEventConnection,
+    conn: rabby_core_client::AsyncEventConnection,
     options: ClientOptions,
     socket: String,
     identity: PluginIdentity,
@@ -699,10 +699,10 @@ impl PluginClient {
         if !hello
             .capabilities
             .iter()
-            .any(|cap| cap == dotterm_protocol::CAP_SDK_SOURCE)
+            .any(|cap| cap == rabby_protocol::CAP_SDK_SOURCE)
         {
             return Err(SdkError::unsupported_capability(
-                dotterm_protocol::CAP_SDK_SOURCE,
+                rabby_protocol::CAP_SDK_SOURCE,
             ));
         }
         if !hello
@@ -799,7 +799,7 @@ impl PluginClient {
 
     fn gate_background(&self, background: bool) -> Result<(), SdkError> {
         if background {
-            self.require_capability(dotterm_protocol::CAP_SESSION_BACKGROUND)?;
+            self.require_capability(rabby_protocol::CAP_SESSION_BACKGROUND)?;
         }
         Ok(())
     }
@@ -825,7 +825,7 @@ impl PluginClient {
             .await
             .map_err(SdkError::from)?;
         let include_lines = matches!(options.format, crate::types::SnapshotFormat::Json);
-        Ok(dotterm_core_client::snapshot_payload(&snapshot, include_lines).into())
+        Ok(rabby_core_client::snapshot_payload(&snapshot, include_lines).into())
     }
 
     /// `session.snapshotSlice` on the plugin connection.
@@ -899,14 +899,14 @@ impl PluginClient {
         }
         match self
             .conn
-            .call(dotterm_protocol::Request::SessionLogging {
+            .call(rabby_protocol::Request::SessionLogging {
                 session_id: session_id.to_string(),
                 enabled,
             })
             .await
             .map_err(SdkError::from)?
         {
-            dotterm_protocol::Response::SessionLogging {
+            rabby_protocol::Response::SessionLogging {
                 session_id,
                 recording,
             } => Ok(crate::types::SessionLoggingResult {

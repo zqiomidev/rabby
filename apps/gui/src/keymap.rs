@@ -3,7 +3,7 @@
 //! Kept independent of GPUI types so it can be unit-tested without the `gpu`
 //! feature enabled.
 
-use dotterm_terminal_input::{Key, KeyEvent, Modifiers};
+use rabby_terminal_input::{Key, KeyEvent, Modifiers};
 
 /// Modifier state extracted from a GPUI keystroke.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -110,7 +110,7 @@ pub struct ShortcutContext {
 
 impl Shortcut {
     /// Canonical action name accepted in Profile `keymap.bindings[].action`
-    /// (mirrors `dotterm_profile::KEYMAP_ACTIONS`, docs/03 §5).
+    /// (mirrors `rabby_profile::KEYMAP_ACTIONS`, docs/03 §5).
     pub fn action_name(self) -> &'static str {
         match self {
             Shortcut::ProfilePicker => "profile.open",
@@ -591,7 +591,7 @@ mod tests {
         ] {
             assert_eq!(Shortcut::from_action(removed), None, "removed action {removed}");
             assert!(
-                !dotterm_profile::KEYMAP_ACTIONS.contains(&removed),
+                !rabby_profile::KEYMAP_ACTIONS.contains(&removed),
                 "removed action {removed} still in schema"
             );
         }

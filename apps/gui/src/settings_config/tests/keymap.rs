@@ -160,7 +160,7 @@ use serde_yaml::Value;
             assert!(parse_key_combo(spec.default_keys[0]).is_some(), "{}", spec.action);
             assert!(!spec.action.is_empty());
             assert!(
-                dotterm_profile::KEYMAP_ACTIONS.contains(&spec.action),
+                rabby_profile::KEYMAP_ACTIONS.contains(&spec.action),
                 "action not accepted by Core: {}",
                 spec.action
             );
@@ -168,7 +168,7 @@ use serde_yaml::Value;
         assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "profile.open"));
         assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "terminal.copy"));
         assert!(!HOTKEY_ACTIONS.iter().any(|s| s.action == "editor.format"));
-        assert!(!dotterm_profile::KEYMAP_ACTIONS.contains(&"editor.format"));
+        assert!(!rabby_profile::KEYMAP_ACTIONS.contains(&"editor.format"));
         for removed in [
             "profile.new",
             "profile.edit",
@@ -178,7 +178,7 @@ use serde_yaml::Value;
             "view.toggle_sidebar",
         ] {
             assert!(!HOTKEY_ACTIONS.iter().any(|s| s.action == removed));
-            assert!(!dotterm_profile::KEYMAP_ACTIONS.contains(&removed));
+            assert!(!rabby_profile::KEYMAP_ACTIONS.contains(&removed));
         }
     }
 

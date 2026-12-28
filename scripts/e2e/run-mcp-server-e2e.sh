@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test for dotterm MCP Server (stdio + Streamable HTTP).
+# End-to-end test for rabby MCP Server (stdio + Streamable HTTP).
 #
 # Runs on Windows Git Bash (MINGW/MSYS) and Unix-like systems:
 #   scripts/e2e/run-mcp-server-e2e.sh
@@ -16,10 +16,10 @@
 #   - core_unavailable without spawning Core (mcp-server and `cli mcp`)
 #
 # The shared MCP Server library lives in `crates/mcp-server`; tests drive stdio through
-# `dotterm mcp` and embedded Streamable HTTP through Core (no standalone mcp-server exe).
+# `rabby mcp` and embedded Streamable HTTP through Core (no standalone mcp-server exe).
 #
 # Env:
-#   SKIP_BUILD=1  skip `cargo build -p dotterm-core -p dotterm-cli`
+#   SKIP_BUILD=1  skip `cargo build -p rabby-core -p rabby-cli`
 #   KEEP_TMP=1    keep the temp directory (Core log + Profile fixtures)
 #   BIN_DIR=...   override the binary directory (default: target/debug)
 
@@ -38,9 +38,9 @@ if [ -z "${BIN_DIR:-}" ]; then
       BIN_DIR="$TARGET_ROOT/debug"
     fi
   fi
-  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+  if [ ! -f "$BIN_DIR/rabby-daemon.exe" ] && [ ! -f "$BIN_DIR/rabby-daemon" ]; then
     for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
-      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+      if [ -f "$cand/rabby-daemon.exe" ] || [ -f "$cand/rabby-daemon" ]; then BIN_DIR="$cand"; break; fi
     done
   fi
 fi
@@ -52,18 +52,18 @@ esac
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   echo "Building core and cli..."
-  (cd "$ROOT" && cargo build -p dotterm-core -p dotterm-cli) || {
+  (cd "$ROOT" && cargo build -p rabby-core -p rabby-cli) || {
     echo "cargo build failed" >&2
     exit 2
   }
 fi
 
-if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
-CORE="$BIN_DIR/dotterm-core$EXE"
-CLI="$BIN_DIR/dotterm$EXE"
+if [ -x "$BIN_DIR/rabby-daemon.exe" ]; then EXE=".exe"; else EXE=""; fi
+CORE="$BIN_DIR/rabby-daemon$EXE"
+CLI="$BIN_DIR/rabby$EXE"
 for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
     exit 2
   fi
 done
@@ -100,7 +100,7 @@ DATA_NATIVE="$(to_native "$DATA_DIR")"
 CLI_NATIVE="$(to_native "$CLI")"
 # Isolate the shared data layout (profiles/logs/state/plugins) for Core and the
 # MCP Server / CLI processes started by the cargo tests.
-export DOTTERM_DATA_DIR="$DATA_NATIVE"
+export RABBY_DATA_DIR="$DATA_NATIVE"
 
 if [ "$IS_WINDOWS" = "1" ]; then
   LOCAL_SHELL_YAML="  shell:
@@ -144,7 +144,7 @@ mcp_server:
 EOF
 
 echo "Starting isolated Core on socket $SOCKET (profiles: $PROFILE_DIR_NATIVE)"
-HOME="$HOME_DIR" DOTTERM_SOCKET="$SOCKET" "$CORE" \
+HOME="$HOME_DIR" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info \
   >"$TMP/core.log" 2>&1 &
 CORE_PID=$!
@@ -164,11 +164,11 @@ if [ "$READY" != "1" ]; then
 fi
 echo "Core ready (pid $CORE_PID)"
 
-echo "Running MCP Server e2e tests (dotterm mcp stdio + raw JSON-RPC + embedded Core HTTP + permissions + cli mcp)..."
+echo "Running MCP Server e2e tests (rabby mcp stdio + raw JSON-RPC + embedded Core HTTP + permissions + cli mcp)..."
 (cd "$ROOT" && \
   PT_E2E_SOCKET="$SOCKET" PT_E2E_PROFILE_ID="local-mcp" PT_E2E_REQUIRE_CORE=1 \
   PT_CORE_BIN="$CORE" PT_CLI_BIN="$CLI_NATIVE" \
-  cargo test -p dotterm-mcp-server --test e2e -- --nocapture --test-threads=1)
+  cargo test -p rabby-mcp-server --test e2e -- --nocapture --test-threads=1)
 TEST_RC=$?
 if [ "$TEST_RC" != "0" ]; then
   echo "MCP Server e2e tests FAILED (exit $TEST_RC)" >&2

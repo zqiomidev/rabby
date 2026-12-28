@@ -28,7 +28,7 @@ Profile 不描述运行状态。运行状态属于 Session。
 
 ## 2. 文件组织
 
-推荐目录（`<data-root>` 由共享的 `dotterm-paths` 解析，见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §4；Windows 默认用户数据目录 `%APPDATA%\dotterm`，仅便携版（`.portable` 或 `DOTTERM_PORTABLE=1`）使用 `<安装根>/data`，可用 `DOTTERM_DATA_DIR` 覆盖）：
+推荐目录（`<data-root>` 由共享的 `rabby-paths` 解析，见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §4；Windows 默认用户数据目录 `%APPDATA%\rabby`，仅便携版（`.portable` 或 `RABBY_PORTABLE=1`）使用 `<安装根>/data`，可用 `RABBY_DATA_DIR` 覆盖）：
 
   ```text
   <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
@@ -64,9 +64,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - 同一 `id` 冲突时，项目级覆盖用户级，用户级覆盖内置级。
 
-- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.dotterm/profiles`；`--profile-dir` 追加额外目录；不读取/不迁移旧版 `~/.config/dotterm` 数据。
+- 用户 Profile 默认目录为 `<data-root>/profiles`；项目级仍为 `.rabby/profiles`；`--profile-dir` 追加额外目录；不读取/不迁移旧版 `~/.config/rabby` 数据。
 
-- **模板格式规范**：内置/生成的用户可见 Profile YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）为最小化纯 YAML、**不带注释**，只保留生效字段；字段 key 保持英文。新建模板必须通过 `dotterm_profile::parse/validate_text` 校验。
+- **模板格式规范**：内置/生成的用户可见 Profile YAML（内置 Profile、GUI 新建连接/全局模板、示例插件与模板）为最小化纯 YAML、**不带注释**，只保留生效字段；字段 key 保持英文。新建模板必须通过 `rabby_profile::parse/validate_text` 校验。
 
 - **注释保留**：保存/写回路径不得丢弃注释。`profile.save`（Core 原样原子写回）、GUI 布局/主题行级 patch、`profile import`（含 `--id` 重写）、`plugin enable/disable`（`plugins.entries` 行级 patch）与快速命令 YAML helper 均保留原有注释与格式；新增 key 插入在所属块内，不插进后续 section 的头部注释块中间。
 
@@ -274,7 +274,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         events: [session.opened, session.state_changed]
       # com.example.wasm-hello:            # WASM 插件（Core 内嵌运行，无 UI 贡献）
       #   enabled: true
-      # 原 com.dotterm.builtin.logging / command-bar 已为 Core/GUI 原生功能；entries 中同名项不会匹配到插件
+      # 原 com.rabby.builtin.logging / command-bar 已为 Core/GUI 原生功能；entries 中同名项不会匹配到插件
 
   keymap:
     preset: default
@@ -355,12 +355,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
 - `wasm`：WASM 插件默认沙箱资源限制（可选；GUI 设置 → 插件页的三个输入框对应此段）。`timeout_ms`（100–60000，默认 5000）、`max_memory_bytes`（1–64 MiB，默认 16 MiB）、`max_fuel`（1000–10000000000，默认 500000000）。插件 `plugin.yaml` 的 `runtime.*` 显式声明对应字段时优先于这里的默认值；未声明时回退到本段，再回退到内置默认。越界报 `profile.semantic.plugin_wasm_limit`。
-- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.dotterm.builtin.logging` / `com.dotterm.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
+- `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.rabby.builtin.logging` / `com.rabby.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
 - 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组文档含 `enabled` 功能总开关，默认 `true`；每条命令带 `enabled`（缺省 `true`），`false` 表示休眠：保留配置与设置页可见、不出现在底部命令栏 chip；按会话 Profile id / 配置分组绑定，内置与 `~/.ssh/config` 导入分组以保留虚拟组 `__builtin__`/`__sshconfig__` 显示但默认不绑定，需用户手动绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
-- 编辑方式：手工编辑或 `dotterm plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
-- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `DOTTERM_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
+- 编辑方式：手工编辑或 `rabby plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
+- 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `RABBY_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
 `keymap` 规则：
 
@@ -619,7 +619,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 - `Include`（可选）：支持递归包含，相对路径按 `~/.ssh` 解析，文件名末尾支持简单 `*`/`?` 通配；深度上限 8、最多 64 个文件、忽略循环包含与不可读/超大（>512 KiB）文件。`Include` 位于 `Host` 块内时延续当前块上下文。
 - 文件不存在或无具体 `Host` 时无结果；解析过程不输出配置内容。
 
-环境覆盖（测试/定制）：`DOTTERM_SSH_CONFIG` 指定 ssh config 路径；`DOTTERM_AUTO_DETECT=0|false|off` 关闭全部自动检测；`DOTTERM_WSL_LIST_VERBOSE=1` 跳过 `--list --quiet` 仅走 verbose 回退。
+环境覆盖（测试/定制）：`RABBY_SSH_CONFIG` 指定 ssh config 路径；`RABBY_AUTO_DETECT=0|false|off` 关闭全部自动检测；`RABBY_WSL_LIST_VERBOSE=1` 跳过 `--list --quiet` 仅走 verbose 回退。
 
 ### 6.8 GUI「配置和连接」编辑范围
 
@@ -630,7 +630,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 - 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。
 - Telnet：`通用`（主机、端口、流处理输入模式/输入换行符/输出模式/输出换行符，默认 local-echo + crlf）、`登录脚本`、`输入`。
 - 本地终端：`通用`（命令行/argv 切换、以管理员身份运行（持久化）、工作目录+系统文件夹选择器、环境变量列表）、`色彩`；WSL：`通用`（发行版、用户名、Shell 预设/程序/参数、工作目录、环境变量）、`色彩`。
-- 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `dotterm-adapter-ssh` 执行。
+- 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `rabby-adapter-ssh` 执行。
 - 仍保留的限制：停止位 1.5 不暴露（底层 `serialport` 仅支持 1/2）；多跳板机在 GUI 仅编辑首个 `jump_hosts` 项；私钥 passphrase 界面暂未单独暴露（`passphrase_secret` 字段可经 YAML 维护）；`reuse_session`/`remember_cwd`/`skip_banner` 当前仅持久化（SSH 会话复用/远端 cwd 上报/横幅过滤尚待配套 Shell 集成）；本地「以管理员身份运行」当前仅持久化（Windows ConPTY 提权辅助进程未实现）；SOCKS5 仅无认证；X11 依赖本机 `DISPLAY`/`XAUTHORITY`。
 
 ## 7. `terminal` 公共配置
@@ -747,7 +747,7 @@ Profile 可以覆盖全局外观：
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `DOTTERM_STATE_DIR` 可覆盖；见 docs/09 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
 
 ## 11. `kind: theme`
 
@@ -864,7 +864,7 @@ Profile 可以覆盖全局外观：
 
 | 字段 | 类型 | 默认值 | 校验与诊断 | 热更新行为 | 安全语义 |
 | --- | --- | --- | --- | --- | --- |
-| `http.auto_start` | bool | `false` | 为 true 时必须 `mcp_server.enabled: true`、`transports` 含 `streamable-http`、`token_secret` 为合法 Token（引用或明文），否则 error：`mcp_autostart_requires_enabled` / `mcp_autostart_requires_http_transport` / `mcp_autostart_requires_token` | global 变化后即时启动/停止监听，无需重启；`--no-mcp-autostart`/`DOTTERM_NO_MCP_AUTOSTART` 可临时禁用 | 仅 embedded Core 行为；外部 `mcp-server` 进程不受影响 |
+| `http.auto_start` | bool | `false` | 为 true 时必须 `mcp_server.enabled: true`、`transports` 含 `streamable-http`、`token_secret` 为合法 Token（引用或明文），否则 error：`mcp_autostart_requires_enabled` / `mcp_autostart_requires_http_transport` / `mcp_autostart_requires_token` | global 变化后即时启动/停止监听，无需重启；`--no-mcp-autostart`/`RABBY_NO_MCP_AUTOSTART` 可临时禁用 | 仅 embedded Core 行为；外部 `mcp-server` 进程不受影响 |
 | `http.bind` | string | `127.0.0.1:8787` | `IP:PORT`，端口 1–65535，否则 `mcp_bind_invalid`；非 loopback 见下 | 改变触发停旧监听 + 重绑新端口 | 默认只绑定 loopback |
 | `http.allow_non_loopback` | bool | `false` | 非 loopback bind 需与合法 token 同时满足，否则 `mcp_bind_non_loopback`（error）；满足时为 warning（TLS/反向代理提示） | 改变触发重新校验/启停 | 显式风险确认 |
 | `http.auth.token_secret` | 字符串 | 无 | 合法 `secret://<ns>/<id>/<field>` 引用或随机生成的 64 位高熵 base64 Token（≥43 字符、≥12 种字符），否则 `mcp_token_secret`；HTTP 传输必须存在，否则 `mcp_http_token_required`（auto_start 另报 `mcp_autostart_requires_token`） | 改变触发重新解析 Token（`secret://` 读 keychain，明文直接用）并重建监听 | Bearer Token；常量时间比较；不写日志/错误/响应/状态；运行期 `secret://` 解析失败 `mcp_http_token_unavailable` 跳过监听且不崩溃 |
@@ -929,11 +929,11 @@ CLI 临时覆盖不写回文件。
 
 要求：
 
-- 密钥库服务名固定为应用 ID（`dotterm`）；账户名使用 `<namespace>/<id>/<field>`，与 `secret://` 引用一一对应（跨平台保持一致）。
+- 密钥库服务名固定为应用 ID（`rabby`）；账户名使用 `<namespace>/<id>/<field>`，与 `secret://` 引用一一对应（跨平台保持一致）。
 
 - 平台后端（已拍板方案，已实现）：统一使用 Rust `keyring` 3.6.x，并在 `crates/secrets` 中启用各平台原生后端——Windows Credential Manager（`windows-native`）、macOS/iOS Keychain（`apple-native`）、Linux/BSD D-Bus Secret Service（`sync-secret-service` + `crypto-rust` 纯 Rust 会话加密 + `vendored` 静态构建 libdbus，避免依赖系统 libdbus 头文件；不把内核易失的 `linux-native` keyutils 作为唯一持久化后端）。禁止落到 keyring mock 内存后端：`crates/secrets` 显式选择平台 credential builder（缺少特性会编译失败），并在启动/首次访问自检时校验 `CredentialPersistence::UntilDelete`，否则返回 `BackendUnavailable`（CLI 错误码 `secret_backend_unavailable`），绝不静默“保存成功”。
 
-- 实现抽象：`crate::SecretStore` 为稳定后端 trait（`SecretBackend` 标识 `windows-credential-manager` / `apple-keychain` / `secret-service` / `memory-mock` / `unsupported`）；默认 `KeyringStore` 包装原生 keyring；`SerializedSecretStore` 把所有键链调用投递到单一专用阻塞线程 `dotterm-keychain` 串行执行（FIFO），`SecretResolver` 保持既有同步公开 API（`resolve`/`set`/`delete`/`is_configured`）并额外提供 `backend()`/`self_check()`；异步调用方（如 `adapter-ssh`）通过 `spawn_blocking` 调用。
+- 实现抽象：`crate::SecretStore` 为稳定后端 trait（`SecretBackend` 标识 `windows-credential-manager` / `apple-keychain` / `secret-service` / `memory-mock` / `unsupported`）；默认 `KeyringStore` 包装原生 keyring；`SerializedSecretStore` 把所有键链调用投递到单一专用阻塞线程 `rabby-keychain` 串行执行（FIFO），`SecretResolver` 保持既有同步公开 API（`resolve`/`set`/`delete`/`is_configured`）并额外提供 `backend()`/`self_check()`；异步调用方（如 `adapter-ssh`）通过 `spawn_blocking` 调用。
 
 - 所有 keyring 读写必须串行化并放在 blocking worker/专用线程（Windows Credential Manager 并发访问不保证顺序，Linux Secret Service 为同步 DBus 调用，不能阻塞 Tokio 运行时）；值的生命周期尽量短，继续使用 `SecretString`/`zeroize` 脱敏。
 

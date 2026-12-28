@@ -7,8 +7,8 @@ use gpui::{
     Styled as _, Window,
 };
 use std::rc::Rc;
-use dotterm_protocol::SessionState;
-use dotterm_theme::{MetricsKey, TokenKey};
+use rabby_protocol::SessionState;
+use rabby_theme::{MetricsKey, TokenKey};
 
 use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings::SettingsPage;
@@ -72,7 +72,7 @@ impl GuiApp {
             .resolve_highlight_rules_for(&profile_id, profile_group.as_deref());
         let highlight_rules = self
             .highlight_cache
-            .get(&resolved, dotterm_logging::HighlightScopeKind::TerminalOutput);
+            .get(&resolved, rabby_logging::HighlightScopeKind::TerminalOutput);
         let state = session.info.state.clone();
         let frame = session.grid.frame();
         let selection = session.selection;
@@ -414,7 +414,7 @@ impl GuiApp {
                                 .child(
                                     OpenFolderField::new(
                                         "first-folder",
-                                        dotterm_paths::profiles_dir().to_string_lossy().to_string(),
+                                        rabby_paths::profiles_dir().to_string_lossy().to_string(),
                                         "",
                                         t("main.open_folder"),
                                     )

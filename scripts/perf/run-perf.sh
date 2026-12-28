@@ -2,12 +2,12 @@
 # Performance acceptance suite (docs/10 §8), runnable on Windows Git Bash:
 #   1. Profile 100 full load            <= 500 ms  (in-process Registry timing)
 #   2. Profile hot update               <= 300 ms  (external file write -> Registry event)
-#   3. Local Shell start                <= 1.5 s   (real dotterm-core.exe + dotterm.exe, 10-run median)
+#   3. Local Shell start                <= 1.5 s   (real rabby-daemon.exe + rabby.exe, 10-run median)
 #   4. Core shutdown -> client notified <= 3 s     (core.shutdown / IPC close seen by CLI stream)
 #   5. 10 SSH sessions                             (delegated to scripts/runtime/run-ssh-stress.sh;
 #                                                   set PT_PERF_SSH=1 to run it, not duplicated here)
 #
-# Prerequisites: cargo build -p dotterm-core -p dotterm-cli, Windows Git Bash for 3/4.
+# Prerequisites: cargo build -p rabby-core -p rabby-cli, Windows Git Bash for 3/4.
 #   bash scripts/perf/run-perf.sh
 # Set KEEP_TMP=1 to keep logs/profiles. Results template: scripts/perf/README.md.
 
@@ -37,7 +37,7 @@ check() { # name value target [unit]
 ms_now() { echo $(( $(date +%s%N) / 1000000 )); }
 
 echo "== [1/5] Profile 100 load + hot update (cargo test, ignored perf tests)"
-PERF_OUT="$(cd "$ROOT" && cargo test -p dotterm-core --bin dotterm-core perf_profile -- --ignored --nocapture --test-threads=1 2>&1)"
+PERF_OUT="$(cd "$ROOT" && cargo test -p rabby-daemon --bin rabby-daemon perf_profile -- --ignored --nocapture --test-threads=1 2>&1)"
 PERF_RC=$?
 echo "$PERF_OUT" | grep -E "PERF |^test result" | sed 's/^/  /'
 LOAD_MS="$(printf '%s\n' "$PERF_OUT" | sed -n 's/.*profile_load_100_ms=\([0-9.]*\).*/\1/p' | head -1)"
@@ -52,11 +52,11 @@ check "profile_hot_update" "$HOT_MS" 300
 if [ "$IS_WINDOWS" != "1" ]; then
   echo "SKIP  local shell start / core shutdown measurements (Windows Git Bash only)"
 else
-  CORE="$BIN_DIR/dotterm-core.exe"
-  CLI="$BIN_DIR/dotterm.exe"
+  CORE="$BIN_DIR/rabby-daemon.exe"
+  CLI="$BIN_DIR/rabby.exe"
   for bin in "$CORE" "$CLI"; do
     if [ ! -x "$bin" ]; then
-      echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+      echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
       exit 2
     fi
   done
@@ -68,7 +68,7 @@ else
   mkdir -p "$PROFILES" "$HOME_DIR"
   WIN_PROFILES="$(cygpath -m "$PROFILES")"
   # Isolate the shared data layout (logs/state/profiles/plugins) in this temp dir.
-  export DOTTERM_DATA_DIR="$(cygpath -m "$TMP/data")"
+  export RABBY_DATA_DIR="$(cygpath -m "$TMP/data")"
   mkdir -p "$TMP/data"
   CORE_WIN="$(cygpath -w "$CORE")"
   LAUNCH_PS1="$(cygpath -w "$RUNTIME_DIR/launch-core.ps1")"
@@ -118,7 +118,7 @@ EOF
   done
   [ "$READY" = "1" ] || { cat "$TMP/core.out" "$TMP/core.err" >&2; echo "Core not ready" >&2; exit 1; }
 
-  echo "== [2/5] Local Shell start (10 runs, real dotterm-core.exe + dotterm.exe)"
+  echo "== [2/5] Local Shell start (10 runs, real rabby-daemon.exe + rabby.exe)"
   TIMES=""
   for i in $(seq 1 10); do
     T0="$(ms_now)"

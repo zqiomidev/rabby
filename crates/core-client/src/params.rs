@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use dotterm_protocol::{
+use rabby_protocol::{
     Target, SESSION_READ_DEFAULT_BYTES, SESSION_READ_DEFAULT_LINES, SESSION_READ_MAX_BYTES,
     SESSION_READ_MAX_LINES,
 };

@@ -1,9 +1,9 @@
 ---
 name: self-improvement
-description: Dotterm 任务后自我复盘与持续优化流程。任何开发、重构、修复、审查、合并、波次编排或排障任务结束后使用：检查文档冲突、流程可提炼为 Skill、代码架构与共享组件可优化项、提示词/所有权/验证流程问题，自动记录/更新 docs/13-optimization-ledger.md，并把可复用的重复流程沉淀为项目 Skill。
+description: Rabby 任务后自我复盘与持续优化流程。任何开发、重构、修复、审查、合并、波次编排或排障任务结束后使用：检查文档冲突、流程可提炼为 Skill、代码架构与共享组件可优化项、提示词/所有权/验证流程问题，自动记录/更新 docs/13-optimization-ledger.md，并把可复用的重复流程沉淀为项目 Skill。
 ---
 
-# Dotterm 自我提升与优化复盘
+# Rabby 自我提升与优化复盘
 
 ## 概述
 
@@ -49,7 +49,7 @@ description: Dotterm 任务后自我复盘与持续优化流程。任何开发�
    - 把可复用修正写回对应提示词模板（`.agents/*_PROMPT.md`）并在账本记录；避免下次重复踩坑。
 7. **文档/Skill 漂移检查**
    - 若本次改变了 UI/配置/协议/命令/目录结构：核对 `docs/12-ui-design.md`、`docs/07-theme-design.md`、`docs/06-mcp-server.md`、`docs/02-architecture.md`、`AGENTS.md` 与相关 Skill 是否已同步；未同步项必须记入账本并标注冲突双方与建议真相源优先级（用户最新拍板 > 任务 prompt/mockup > docs/12 > 架构文档 > AGENTS/Skill/e2e）。
-   - 文档元信息改动后运行 `cargo run -p dotterm-docs -- --write` 与 `--check`。
+   - 文档元信息改动后运行 `cargo run -p rabby-docs -- --write` 与 `--check`。
 8. **收尾报告**
    - 在最终报告中用简短一段列出：本次新增/更新/关闭的账本条目（ID）、是否提炼/更新了 Skill、是否修改了提示词模板、以及需要用户拍板的条目；
    - 不泄露秘密、不伪造测试、不把未验证的变化写成已修复。

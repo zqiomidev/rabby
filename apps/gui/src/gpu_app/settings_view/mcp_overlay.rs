@@ -217,7 +217,7 @@ pub(super) fn mcp_has_error(errors: &[(String, bool)]) -> bool {
 
 pub(super) fn mcp_inline_errors(
     issues: &[McpIssue],
-    diagnostics: &[dotterm_protocol::Diagnostic],
+    diagnostics: &[rabby_protocol::Diagnostic],
 ) -> (
     HashMap<&'static str, Vec<(String, bool)>>,
     Vec<(String, bool)>,

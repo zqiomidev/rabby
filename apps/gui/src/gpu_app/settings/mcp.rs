@@ -644,7 +644,7 @@ impl GuiApp {
 impl GuiApp {
     pub(in crate::gpu_app) fn apply_mcp_status_response(
         &mut self,
-        mut servers: Vec<dotterm_protocol::McpServerStatus>,
+        mut servers: Vec<rabby_protocol::McpServerStatus>,
         pending: Pending,
         cx: &mut Context<Self>,
     ) {
@@ -652,7 +652,7 @@ impl GuiApp {
         let Some(status) = servers.pop() else {
             return;
         };
-        let failed = status.state == dotterm_protocol::McpState::Failed
+        let failed = status.state == rabby_protocol::McpState::Failed
             || status.error.is_some();
         let error = status.error.clone();
         self.settings_ui.mcp_status = Some(status);

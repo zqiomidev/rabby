@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, sync::OnceLock};
 
-use dotterm_protocol::Diagnostic;
+use rabby_protocol::Diagnostic;
 use serde_json::Value;
 
 use crate::{
@@ -745,7 +745,7 @@ fn validate_plugins(
     }
     for (id, entry) in &plugins.entries {
         let base = format!("/plugins/entries/{id}");
-        if !dotterm_protocol::is_valid_plugin_id(id) {
+        if !rabby_protocol::is_valid_plugin_id(id) {
             push(
                 "error",
                 "profile.semantic.plugin_id_invalid",
@@ -760,7 +760,7 @@ fn validate_plugins(
             for (i, raw) in list.iter().enumerate() {
                 let name = raw.trim();
                 let ptr = format!("{base}/{field}/{i}");
-                if dotterm_protocol::is_plugin_forbidden_permission(name)
+                if rabby_protocol::is_plugin_forbidden_permission(name)
                     || crate::operations::is_secret_like(name)
                 {
                     push(
@@ -781,25 +781,25 @@ fn validate_plugins(
                         out,
                     );
                 } else if field == "operations"
-                    && !dotterm_protocol::is_known_plugin_operation(name)
+                    && !rabby_protocol::is_known_plugin_operation(name)
                 {
                     push(
                         "warning",
                         "profile.semantic.plugin_unknown_permission",
                         format!(
                             "unknown plugin operation '{name}' (supported: {})",
-                            dotterm_protocol::PLUGIN_OPERATIONS.join(", ")
+                            rabby_protocol::PLUGIN_OPERATIONS.join(", ")
                         ),
                         &ptr,
                         out,
                     );
-                } else if field == "events" && !dotterm_protocol::is_known_plugin_event(name) {
+                } else if field == "events" && !rabby_protocol::is_known_plugin_event(name) {
                     push(
                         "warning",
                         "profile.semantic.plugin_unknown_permission",
                         format!(
                             "unknown plugin event '{name}' (supported: {})",
-                            dotterm_protocol::PLUGIN_EVENTS.join(", ")
+                            rabby_protocol::PLUGIN_EVENTS.join(", ")
                         ),
                         &ptr,
                         out,

@@ -180,7 +180,7 @@ impl FormField {
     }
 }
 
-/// Tabs of the Tabby-style edit modal. Only tabs with real Dotterm fields
+/// Tabs of the Tabby-style edit modal. Only tabs with real Rabby fields
 /// exist; unsupported Tabby tabs (ports, login scripts, colors, input) are
 /// intentionally absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

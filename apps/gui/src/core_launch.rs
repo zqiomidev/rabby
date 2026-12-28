@@ -11,22 +11,22 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Environment override pointing at the `core` executable.
-pub const CORE_ENV: &str = "DOTTERM_CORE";
+pub const CORE_ENV: &str = rabby_brand::ENV_CORE;
 /// Minimum delay between two launch attempts from one client.
 pub const LAUNCH_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// Name of the Core binary on this platform.
 pub const fn core_file_name() -> &'static str {
     if cfg!(windows) {
-        "dotterm-core.exe"
+        rabby_brand::DAEMON_BIN_EXE
     } else {
-        "dotterm-core"
+        rabby_brand::DAEMON_BIN
     }
 }
 
 /// Candidate Core binary locations in priority order.
 ///
-/// 1. `DOTTERM_CORE`
+/// 1. `RABBY_CORE`
 /// 2. `<dir of current exe>/core(.exe)`
 /// 3. `<parent of current exe dir>/core(.exe)`
 /// 4. `<workspace>/target/{debug,release}/core(.exe)` derived from the crate
@@ -187,7 +187,7 @@ pub fn attempt_hint(attempt: &LaunchAttempt) -> Option<String> {
 /// detached and wait for the socket to become ready. Any failure is returned
 /// to the caller, which shows a native error dialog and exits the GUI.
 pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
-    if dotterm_ipc::BlockingConnection::connect(socket).is_ok() {
+    if rabby_ipc::BlockingConnection::connect(socket).is_ok() {
         return Ok(());
     }
     let mut throttle = LaunchThrottle::default();
@@ -208,7 +208,7 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        match dotterm_ipc::BlockingConnection::connect(socket) {
+        match rabby_ipc::BlockingConnection::connect(socket) {
             Ok(_) => return Ok(()),
             Err(e) => {
                 if Instant::now() >= deadline {
@@ -264,9 +264,9 @@ mod tests {
         let manifest = Path::new("/src/terminal/apps/gui");
         let paths = candidate_core_paths(Some("/custom/core"), Some(exe_dir), Some(manifest));
         #[cfg(windows)]
-        let name = "dotterm-core.exe";
+        let name = "rabby-daemon.exe";
         #[cfg(not(windows))]
-        let name = "dotterm-core";
+        let name = "rabby-daemon";
         assert_eq!(paths[0], PathBuf::from("/custom/core"));
         assert_eq!(paths[1], exe_dir.join(name));
         assert!(paths.contains(&PathBuf::from("/src/terminal/target/debug").join(name)));

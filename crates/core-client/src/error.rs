@@ -113,9 +113,9 @@ impl From<ClientError> for Value {
     }
 }
 
-/// Human-readable wire name of a [`dotterm_protocol::Response`] variant.
-pub fn response_name(resp: &dotterm_protocol::Response) -> &'static str {
-    use dotterm_protocol::Response;
+/// Human-readable wire name of a [`rabby_protocol::Response`] variant.
+pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
+    use rabby_protocol::Response;
     match resp {
         Response::Ok => "ok",
         Response::Error { .. } => "error",
@@ -147,7 +147,7 @@ pub fn response_name(resp: &dotterm_protocol::Response) -> &'static str {
     }
 }
 
-pub fn unexpected_response(expected: &str, actual: &dotterm_protocol::Response) -> ClientError {
+pub fn unexpected_response(expected: &str, actual: &rabby_protocol::Response) -> ClientError {
     ClientError::new(
         "unexpected_response",
         format!(
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn response_name_covers_all_variants() {
-        use dotterm_protocol::Response;
+        use rabby_protocol::Response;
         assert_eq!(response_name(&Response::Ok), "ok");
         assert_eq!(response_name(&Response::McpHttpStatus { servers: vec![] }), "mcpHttpStatus");
         assert_eq!(

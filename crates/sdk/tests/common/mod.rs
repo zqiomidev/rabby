@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dotterm_ipc::{build_frame, IpcConnection, IpcListener};
-use dotterm_protocol::Message;
-use dotterm_protocol::{
+use rabby_ipc::{build_frame, IpcConnection, IpcListener};
+use rabby_protocol::Message;
+use rabby_protocol::{
     ClientSource, ConnectionType, CoreMetrics, Diagnostic, Event as ProtoEvent, GlyphRun, LineDelta,
     PluginActionResult, PluginContributions, PluginRuntimeState, PluginStatus, ProfileDocument,
     ProfileSummary, Request, Response, SessionInfo, SessionReadResult, SessionState, SessionStats,
@@ -94,7 +94,7 @@ pub struct FakeConfig {
     pub plugin_hello_error: Option<(String, String)>,
     /// When set, `dataPlane.attach` succeeds with this info (the test owns the
     /// real shared-memory segment); otherwise it returns `data_plane_unavailable`.
-    pub data_plane_info: Option<dotterm_protocol::DataPlaneInfo>,
+    pub data_plane_info: Option<rabby_protocol::DataPlaneInfo>,
     /// Raw JSON event frames written after the `dataPlane.attach` response.
     pub events_after_data_plane_attach: Vec<Value>,
 }
@@ -147,7 +147,7 @@ impl FakeCore {
 }
 
 pub async fn spawn_fake_core(config: FakeConfig) -> FakeCore {
-    let socket = unique_socket("dotterm-sdk-test");
+    let socket = unique_socket("rabby-sdk-test");
     let listener = IpcListener::bind(&socket).await.unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let state = Arc::new(FakeState {
@@ -652,8 +652,8 @@ fn sample_plugin_status(plugin_id: &str) -> PluginStatus {
         version: "1.2.3".into(),
         description: Some("fake plugin".into()),
         manifest_digest: "digest-abc".into(),
-        kind: dotterm_protocol::PluginKind::External,
-        targets: vec![dotterm_protocol::PluginTarget::Core, dotterm_protocol::PluginTarget::Gui],
+        kind: rabby_protocol::PluginKind::External,
+        targets: vec![rabby_protocol::PluginTarget::Core, rabby_protocol::PluginTarget::Gui],
         enabled: true,
         valid: true,
         state: PluginRuntimeState::Running,
@@ -665,7 +665,7 @@ fn sample_plugin_status(plugin_id: &str) -> PluginStatus {
         effective_events: vec!["session.opened".into()],
         diagnostics: vec![],
         contributions: PluginContributions {
-            toolbar: vec![dotterm_protocol::PluginToolbarItem {
+            toolbar: vec![rabby_protocol::PluginToolbarItem {
                 id: "demo-btn".into(),
                 label: "Demo".into(),
                 icon: Some("terminal".into()),
@@ -677,7 +677,7 @@ fn sample_plugin_status(plugin_id: &str) -> PluginStatus {
         },
         last_error: None,
         restart_count: 0,
-        audit: vec![dotterm_protocol::PluginAuditEntry {
+        audit: vec![rabby_protocol::PluginAuditEntry {
             at_ms: 1,
             plugin_id: plugin_id.to_string(),
             operation: "session.list".into(),

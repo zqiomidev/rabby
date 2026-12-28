@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-core"
+name = "rabby-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,24 +7,29 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "rabby-daemon"
+path = "src/main.rs"
+
 [dependencies]
-dotterm-paths.workspace = true
-dotterm-ipc.workspace = true
-dotterm-protocol.workspace = true
-dotterm-profile.workspace = true
-dotterm-profile-store.workspace = true
-dotterm-secrets.workspace = true
-dotterm-session.workspace = true
-dotterm-plugin.workspace = true
+rabby-brand.workspace = true
+rabby-paths.workspace = true
+rabby-ipc.workspace = true
+rabby-protocol.workspace = true
+rabby-profile.workspace = true
+rabby-profile-store.workspace = true
+rabby-secrets.workspace = true
+rabby-session.workspace = true
+rabby-plugin.workspace = true
 wasmtime.workspace = true
 async-trait.workspace = true
-dotterm-adapter-pty.workspace = true
-dotterm-adapter-ssh.workspace = true
-dotterm-adapter-serial = { path = "../../crates/adapter-serial" }
-dotterm-adapter-telnet = { path = "../../crates/adapter-telnet" }
-dotterm-adapter-wsl = { path = "../../crates/adapter-wsl" }
-dotterm-logging = { path = "../../crates/logging" }
-dotterm-mcp-server = { workspace = true }
+rabby-adapter-pty.workspace = true
+rabby-adapter-ssh.workspace = true
+rabby-adapter-serial = { path = "../../crates/adapter-serial" }
+rabby-adapter-telnet = { path = "../../crates/adapter-telnet" }
+rabby-adapter-wsl = { path = "../../crates/adapter-wsl" }
+rabby-logging = { path = "../../crates/logging" }
+rabby-mcp-server = { workspace = true }
 tokio.workspace = true
 clap.workspace = true
 anyhow.workspace = true

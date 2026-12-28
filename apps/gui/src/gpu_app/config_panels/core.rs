@@ -122,9 +122,9 @@ impl GuiApp {
                 .filter(|group| !group.is_empty())
                 .map(str::to_string),
             ConnectionOrigin::AutoSsh => {
-                Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string())
+                Some(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string())
             }
-            _ => Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN.to_string()),
+            _ => Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN.to_string()),
         }
     }
 
@@ -201,7 +201,7 @@ pub(in crate::gpu_app) fn feature_master_switch(
 
 pub(super) fn swatch_box(p: &Palette, color: &str) -> AnyElement {
     let color = color.trim();
-    let bg = match color.parse::<dotterm_theme::Color>() {
+    let bg = match color.parse::<rabby_theme::Color>() {
         Ok(c) => to_gpui(c),
         Err(_) => p.bg_active,
     };
@@ -222,14 +222,14 @@ pub(super) fn apply_highlight_style_flags(style: &mut HighlightStyle, dialog: &H
     style.underline = if dialog.underline { Some(true) } else { None };
 }
 
-pub(super) fn parse_color(raw: &str) -> Result<Option<dotterm_logging::HighlightColor>, String> {
+pub(super) fn parse_color(raw: &str) -> Result<Option<rabby_logging::HighlightColor>, String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Ok(None);
     }
     let value = serde_yaml::from_str::<serde_yaml::Value>(raw)
         .map_err(|_| t("settings.highlights.invalid_color"))?;
-    let color = serde_yaml::from_value::<dotterm_logging::HighlightColor>(value)
+    let color = serde_yaml::from_value::<rabby_logging::HighlightColor>(value)
         .map_err(|_| t("settings.highlights.invalid_color"))?;
     let _ = color.resolve().map_err(|_| t("settings.highlights.invalid_color"))?;
     Ok(Some(color))

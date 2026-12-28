@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeMap, env as std_env};
 
-use dotterm_profile::{ConnectionConfig, Profile, ShellConfig, ShellPreset};
+use rabby_profile::{ConnectionConfig, Profile, ShellConfig, ShellPreset};
 
 use crate::AdapterError;
 
@@ -400,8 +400,8 @@ mod tests {
     use super::*;
 
     fn profile_from_yaml(yaml: &str) -> Profile {
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "wsl-test.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "wsl-test.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     fn base_yaml(connection: &str) -> String {

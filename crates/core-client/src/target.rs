@@ -1,6 +1,6 @@
 //! Routing target parsing shared by `session_input` and `command_run`.
 
-use dotterm_protocol::Target;
+use rabby_protocol::Target;
 
 use crate::error::ClientError;
 

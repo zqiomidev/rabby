@@ -2,11 +2,11 @@
 
 fn main() {
     #[cfg(feature = "gpu")]
-    dotterm_gui::gpu_app::run();
+    rabby_gui::gpu_app::run();
 
     #[cfg(not(feature = "gpu"))]
     {
-        let client = dotterm_gui::ipc_client::IpcClient::default();
+        let client = rabby_gui::ipc_client::IpcClient::default();
         println!(
             "gui: GPUI disabled (build with --features gpu); \
              protocol v{} IPC client skeleton ready",

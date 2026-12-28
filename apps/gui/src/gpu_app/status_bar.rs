@@ -17,10 +17,10 @@ use gpui::{
     div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     Styled as _,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     ConnectionType, PluginStatusBarItem, SessionState, SessionStats, STATUS_BAR_SLOT_RIGHT,
 };
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 
 use super::quick_connect::ProfileConnection;
 use super::util::{mono_font, rp, status_dot, tip, Palette};

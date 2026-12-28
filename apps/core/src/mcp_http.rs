@@ -1,6 +1,6 @@
 //! Embedded MCP Streamable HTTP listener lifecycle (docs/06 §4).
 //!
-//! Core owns the listener inside its own process, reusing `dotterm-mcp-server`
+//! Core owns the listener inside its own process, reusing `rabby-mcp-server`
 //! (the same rmcp tools, `core-client` operation layer, permission policy and
 //! bearer auth as the external binary). Tool calls self-connect to Core over
 //! the local IPC socket with the fixed `source=mcp`, so audit semantics and
@@ -13,14 +13,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use dotterm_mcp_server::config::parse_settings;
-use dotterm_mcp_server::{
+use rabby_mcp_server::config::parse_settings;
+use rabby_mcp_server::{
     auth, resolve_runtime_config, start_http_listener, HttpListenerHandle, HttpRuntimeConfig,
     ServerContext, TransportMode,
 };
-use dotterm_profile::McpServerSettings;
-use dotterm_profile_store::{ProfileStore, StoreError};
-use dotterm_protocol::{McpHttpConnection, McpServerStatus, McpState};
+use rabby_profile::McpServerSettings;
+use rabby_profile_store::{ProfileStore, StoreError};
+use rabby_protocol::{McpHttpConnection, McpServerStatus, McpState};
 
 /// Identifier used for the embedded listener in `Response::McpHttpStatus`.
 pub const EMBEDDED_MCP_HTTP_ID: &str = "embedded";
@@ -70,7 +70,7 @@ fn base_status() -> McpServerStatus {
 
 impl McpHttpManager {
     /// Create a manager bound to Core's IPC socket. `disabled_by_override`
-    /// corresponds to `--no-mcp-autostart` / `DOTTERM_NO_MCP_AUTOSTART`. A
+    /// corresponds to `--no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART`. A
     /// manager without a socket (in-memory CoreState test fixtures) never
     /// listens.
     pub fn new(socket: Option<String>, disabled_by_override: bool) -> Self {
@@ -474,7 +474,7 @@ mod tests {
         std::fs::write(dir.path().join("global.yaml"), content).unwrap();
         let store = ProfileStore::with_dirs(vec![(
             PathBuf::from(dir.path()),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]);
         (dir, store)
     }

@@ -1,7 +1,7 @@
 //! Plugin directory discovery and asset/binary validation (docs/10 §6.1, §6.4).
 //!
 //! Discovery order: explicit `--plugin-dir` / caller directories, then
-//! `DOTTERM_PLUGIN_DIRS`, then the per-user directory
+//! `RABBY_PLUGIN_DIRS`, then the per-user directory
 //! (`<data-root>/plugins`, docs/09 §4), then the install/system directory
 //! (`<install-root>/plugins`). A directory may be a plugin root itself
 //! (contains `plugin.yaml`) or contain immediate child plugin directories.
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dotterm_protocol::PluginDiagnostic;
+use rabby_protocol::PluginDiagnostic;
 
 use crate::manifest::{
     is_safe_relative_path, parse_manifest, ManifestReport, PluginManifest, MAX_MANIFEST_BYTES,
@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_PLUGINS: usize = 64;
 pub const MAX_PROFILE_ASSET_BYTES: u64 = 1024 * 1024;
-pub const MAX_ICON_ASSET_BYTES: u64 = dotterm_profile::MAX_CUSTOM_ICON_BYTES;
+pub const MAX_ICON_ASSET_BYTES: u64 = rabby_profile::MAX_CUSTOM_ICON_BYTES;
 
 #[derive(Debug, Clone)]
 pub struct DiscoveryOptions {
@@ -74,12 +74,12 @@ impl DiscoveredPlugin {
 
 /// Per-user plugin directory (`<data-root>/plugins`, docs/09 §4).
 pub fn user_plugin_dir() -> Option<PathBuf> {
-    dotterm_paths::user_plugin_dir()
+    rabby_paths::user_plugin_dir()
 }
 
 /// System/install plugin directory (`<install-root>/plugins`).
 pub fn system_plugin_dir() -> Option<PathBuf> {
-    dotterm_paths::install_plugin_dir()
+    rabby_paths::install_plugin_dir()
 }
 
 /// Resolve plugin directories in priority order (first match wins on duplicate
@@ -94,7 +94,7 @@ pub fn default_plugin_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
     for dir in extra {
         push(dir.clone());
     }
-    if let Some(env_dirs) = std::env::var_os("DOTTERM_PLUGIN_DIRS") {
+    if let Some(env_dirs) = std::env::var_os(rabby_brand::ENV_PLUGIN_DIRS) {
         for dir in std::env::split_paths(&env_dirs) {
             push(dir);
         }
@@ -313,7 +313,7 @@ fn validate_assets(
         }
     };
 
-    if manifest.kind == dotterm_protocol::PluginKind::Wasm {
+    if manifest.kind == rabby_protocol::PluginKind::Wasm {
         validate_wasm_module(root, &canonical_root, manifest, diags);
     } else if opts.check_binary {
         if let Some(entry) = manifest.runtime.command.first() {
@@ -365,7 +365,7 @@ fn validate_assets(
                 &path,
             )),
             Ok(_) => match fs::read_to_string(&full) {
-                Ok(text) if dotterm_profile::is_safe_svg(&text) => {}
+                Ok(text) if rabby_profile::is_safe_svg(&text) => {}
                 Ok(_) => diags.push(error_diag(
                     "plugin.discovery.icon_unsafe",
                     format!(

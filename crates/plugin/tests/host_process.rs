@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dotterm_plugin::{parse_manifest, HostError, PluginHostOptions, PluginProcess};
-use dotterm_protocol::PluginRuntimeState as State;
+use rabby_plugin::{parse_manifest, HostError, PluginHostOptions, PluginProcess};
+use rabby_protocol::PluginRuntimeState as State;
 
 fn write_file(path: &Path, content: &str) {
     if let Some(parent) = path.parent() {
@@ -319,7 +319,7 @@ async fn repeated_handshake_failures_reach_failed_state_and_do_not_retry_forever
 #[tokio::test]
 async fn runtime_state_helpers_compile_for_external_callers() {
     // Guard against accidental renames of the protocol enum used by Core.
-    let _: fn(&PluginProcess) -> dotterm_plugin::PluginProcessStatus = |p| p.status();
+    let _: fn(&PluginProcess) -> rabby_plugin::PluginProcessStatus = |p| p.status();
 }
 
 #[tokio::test]

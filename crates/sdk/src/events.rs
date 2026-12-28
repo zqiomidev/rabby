@@ -175,9 +175,9 @@ impl Event {
     }
 }
 
-impl From<dotterm_protocol::Event> for Event {
-    fn from(value: dotterm_protocol::Event) -> Self {
-        use dotterm_protocol::Event as P;
+impl From<rabby_protocol::Event> for Event {
+    fn from(value: rabby_protocol::Event) -> Self {
+        use rabby_protocol::Event as P;
         match value {
             P::ProfileChanged { id, revision } => Self::ProfileChanged {
                 id: id.into(),
@@ -448,7 +448,7 @@ impl Subscription {
     }
 
     pub(crate) fn from_connection(
-        mut conn: dotterm_core_client::AsyncEventConnection,
+        mut conn: rabby_core_client::AsyncEventConnection,
         filter: EventFilter,
         capacity: usize,
     ) -> Self {
@@ -569,7 +569,7 @@ impl<'a> Events<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::HookEvent as ProtoHookEvent;
+    use rabby_protocol::HookEvent as ProtoHookEvent;
 
     fn hook(name: &str, session: Option<&str>, profile: Option<&str>) -> Event {
         Event::HookEvent(

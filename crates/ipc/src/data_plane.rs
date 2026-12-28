@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn windows_named_mapping_roundtrip_between_handles() {
         let unique = format!(
-            "Local\\dotterm-shm-test-{}-{}",
+            "Local\\rabby-shm-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

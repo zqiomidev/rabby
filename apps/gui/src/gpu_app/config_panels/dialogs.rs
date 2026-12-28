@@ -116,13 +116,13 @@ impl GuiApp {
             })
         });
         let pattern = d.pattern.clone();
-        if pattern.is_empty() || pattern.chars().count() > dotterm_logging::MAX_HIGHLIGHT_PATTERN_LEN {
+        if pattern.is_empty() || pattern.chars().count() > rabby_logging::MAX_HIGHLIGHT_PATTERN_LEN {
             d.error = Some(t("settings.highlights.invalid_pattern"));
             self.settings_ui.config_panels.hl_rule_dialog = Some(d);
             cx.notify();
             return;
         }
-        if let Err(e) = dotterm_logging::compile_highlight_pattern_for(
+        if let Err(e) = rabby_logging::compile_highlight_pattern_for(
             &pattern,
             d.match_mode,
         ) {
@@ -150,7 +150,7 @@ impl GuiApp {
                 return;
             }
         };
-        let scope = dotterm_logging::HighlightScope::parse(&d.scope);
+        let scope = rabby_logging::HighlightScope::parse(&d.scope);
         if !scope.is_valid() {
             d.error = Some(t("settings.highlights.invalid_scope"));
             self.settings_ui.config_panels.hl_rule_dialog = Some(d);
@@ -169,7 +169,7 @@ impl GuiApp {
             scope,
             style,
             priority,
-            action: dotterm_logging::HighlightAction::Highlight,
+            action: rabby_logging::HighlightAction::Highlight,
         };
         if group.is_empty() {
             if let Some(existing) = self.settings.highlights.iter_mut().find(|r| r.id == id) {
@@ -203,8 +203,8 @@ impl GuiApp {
     /// group `logging.highlights`; otherwise an existing named group id).
     pub(super) fn set_default_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
         let target = group.trim();
-        let next = if target.is_empty() || target == dotterm_logging::DEFAULT_HIGHLIGHT_GROUP {
-            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+        let next = if target.is_empty() || target == rabby_logging::DEFAULT_HIGHLIGHT_GROUP {
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
         } else if self.settings.highlight_groups.contains_key(target) {
             target.to_string()
         } else {
@@ -253,7 +253,7 @@ impl GuiApp {
                         let id = unique_id_from_name(&name, "hl-group", |candidate| {
                             self.settings.highlight_groups.contains_key(candidate)
                         });
-                        let cfg = dotterm_logging::HighlightGroupConfig {
+                        let cfg = rabby_logging::HighlightGroupConfig {
                             name: name.clone(),
                             enabled: true,
                             ..Default::default()

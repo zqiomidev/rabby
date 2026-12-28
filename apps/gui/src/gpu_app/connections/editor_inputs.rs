@@ -678,7 +678,7 @@ impl GuiApp {
         } else {
             current.password_secret.trim().to_string()
         };
-        let result = dotterm_secrets::SecretResolver::default().set(&secret_ref, &value);
+        let result = rabby_secrets::SecretResolver::default().set(&secret_ref, &value);
         if let Some(entity) = self.connections_ui.inputs.get("modal.password") {
             entity.update(cx, |state, cx| state.set_value(String::new(), window, cx));
         }
@@ -711,7 +711,7 @@ impl GuiApp {
         };
         let secret_ref = modal.password_secret.trim().to_string();
         if !secret_ref.is_empty() {
-            let _ = dotterm_secrets::SecretResolver::default().delete(&secret_ref);
+            let _ = rabby_secrets::SecretResolver::default().delete(&secret_ref);
         }
         modal.has_saved_password = false;
         modal.password_editor_open = false;

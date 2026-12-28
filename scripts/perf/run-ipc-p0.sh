@@ -23,7 +23,7 @@ step() {
   local title="$1"; shift
   echo "== $title"
   local log
-  log="$(mktemp "${TMPDIR:-/tmp}/dotterm-ipc-p0.XXXXXX.log")"
+  log="$(mktemp "${TMPDIR:-/tmp}/rabby-ipc-p0.XXXXXX.log")"
   if "$@" >"$log" 2>&1; then
     grep -E "PERF |^test result" "$log" | sed 's/^/  /'
   else
@@ -34,17 +34,17 @@ step() {
   rm -f "$log"
 }
 
-step "IPC transport + snapshot + backpressure (dotterm-core)" \
-  cargo test -p dotterm-core --bin dotterm-core perf_ipc_p0 -- --ignored --nocapture --test-threads=1
+step "IPC transport + snapshot + backpressure (rabby-daemon)" \
+  cargo test -p rabby-daemon --bin rabby-daemon perf_ipc_p0 -- --ignored --nocapture --test-threads=1
 
-step "Scrollback memory 1M lines (dotterm-terminal-model)" \
-  cargo test -p dotterm-terminal-model perf_scrollback -- --ignored --nocapture --test-threads=1
+step "Scrollback memory 1M lines (rabby-terminal-model)" \
+  cargo test -p rabby-terminal-model perf_scrollback -- --ignored --nocapture --test-threads=1
 
-step "GUI 100k scrolling frame p95 / coalescing (dotterm-gui, no-gpu)" \
-  cargo test -p dotterm-gui --no-default-features perf_gui_scroll -- --ignored --nocapture --test-threads=1
+step "GUI 100k scrolling frame p95 / coalescing (rabby-gui, no-gpu)" \
+  cargo test -p rabby-gui --no-default-features perf_gui_scroll -- --ignored --nocapture --test-threads=1
 
-step "Profile editor 10k lines (dotterm-gui, no-gpu)" \
-  cargo test -p dotterm-gui --no-default-features perf_editor_10k -- --ignored --nocapture --test-threads=1
+step "Profile editor 10k lines (rabby-gui, no-gpu)" \
+  cargo test -p rabby-gui --no-default-features perf_editor_10k -- --ignored --nocapture --test-threads=1
 
 echo "== IPC P0 perf summary: FAIL=$FAIL"
 [ "$FAIL" = "0" ] || exit 1

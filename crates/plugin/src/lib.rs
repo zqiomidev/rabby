@@ -1,4 +1,4 @@
-//! Dotterm plugin model: `plugin.yaml` manifest parsing/validation, curated
+//! Rabby plugin model: `plugin.yaml` manifest parsing/validation, curated
 //! permission allowlist, plugin directory discovery and the external-process
 //! Plugin Host (docs/10 §6).
 //!

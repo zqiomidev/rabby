@@ -1,4 +1,4 @@
-//! dotterm Core daemon: single instance, IPC server, Profile Registry,
+//! rabby Core daemon: single instance, IPC server, Profile Registry,
 //! Session Supervisor and unified Agent input routing.
 
 mod hooks;
@@ -25,13 +25,13 @@ use std::{
 use anyhow::{Context, Result};
 use clap::Parser;
 use fs2::FileExt;
-use dotterm_ipc::data_plane::{
+use rabby_ipc::data_plane::{
     DataPlaneError, PublishOutcome, ShmWriter, DEFAULT_SLOT_COUNT, DEFAULT_SLOT_SIZE,
     SHM_VERSION,
 };
-use dotterm_ipc::{read_frame_async_stats, resolve_socket_name, write_frame_async_stats, IpcListener};
-use dotterm_protocol::{DataPlaneInfo, Event, Message, Request, Response};
-use dotterm_session::{RuntimeStateStore, SessionSupervisor};
+use rabby_ipc::{read_frame_async_stats, resolve_socket_name, write_frame_async_stats, IpcListener};
+use rabby_protocol::{DataPlaneInfo, Event, Message, Request, Response};
+use rabby_session::{RuntimeStateStore, SessionSupervisor};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 use crate::outbox::{ClientOutbox, DEFAULT_DELTA_QUEUE_CAPACITY};
@@ -41,24 +41,24 @@ use crate::rpc::CoreState;
 /// Falls back to stderr-only when the log file cannot be opened so a bad log
 /// path never prevents Core from starting.
 fn init_core_logging(
-    global_logging: &dotterm_logging::LoggingConfig,
+    global_logging: &rabby_logging::LoggingConfig,
     filter: String,
-) -> Option<dotterm_logging::LoggingGuard> {
-    let options = dotterm_logging::AppLoggingOptions {
+) -> Option<rabby_logging::LoggingGuard> {
+    let options = rabby_logging::AppLoggingOptions {
         filter: filter.clone(),
         stderr: true,
         app_name: "core".into(),
         ..Default::default()
     };
-    match dotterm_logging::init_app_logging(global_logging, options) {
+    match rabby_logging::init_app_logging(global_logging, options) {
         Ok(guard) => Some(guard),
         Err(e) => {
             eprintln!("warning: failed to initialize logging ({e}); falling back to stderr only");
             let mut fallback = global_logging.clone();
             fallback.app.enabled = false;
-            dotterm_logging::init_app_logging(
+            rabby_logging::init_app_logging(
                 &fallback,
-                dotterm_logging::AppLoggingOptions {
+                rabby_logging::AppLoggingOptions {
                     filter,
                     stderr: true,
                     app_name: "core".into(),
@@ -71,25 +71,25 @@ fn init_core_logging(
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "dotterm-core", about = "dotterm Core daemon (single instance)")]
+#[command(name = rabby_brand::DAEMON_BIN, about = "Core daemon (single instance)")]
 struct Args {
-    /// Override IPC socket / named pipe name (default: DOTTERM_SOCKET or per-user name)
+    /// Override IPC socket / named pipe name (default: RABBY_SOCKET or per-user name)
     #[arg(long)]
     socket: Option<String>,
     /// Additional Profile directory to search (repeatable)
     #[arg(long = "profile-dir", value_name = "DIR")]
     profile_dirs: Vec<PathBuf>,
-    /// Additional plugin directory to search (repeatable; also DOTTERM_PLUGIN_DIRS)
+    /// Additional plugin directory to search (repeatable; also RABBY_PLUGIN_DIRS)
     #[arg(long = "plugin-dir", value_name = "DIR")]
     plugin_dirs: Vec<PathBuf>,
-    /// Runtime-state directory (default: DOTTERM_STATE_DIR or <data-root>/state)
+    /// Runtime-state directory (default: RABBY_STATE_DIR or <data-root>/state)
     #[arg(long = "state-dir", value_name = "DIR")]
     state_dir: Option<PathBuf>,
     /// On startup, re-open sessions recorded in the runtime-state file whose
     /// Profile enables `runtime.restore` (requires a state directory)
     #[arg(long = "restore-sessions")]
     restore_sessions: bool,
-    /// Tracing filter, e.g. debug or dotterm=debug
+    /// Tracing filter, e.g. debug or rabby=debug
     #[arg(long, default_value = "info")]
     log_level: String,
     /// Optional data plane for terminal deltas: json (default) keeps all
@@ -99,7 +99,7 @@ struct Args {
     data_plane: DataPlaneArg,
     /// Temporarily suppress auto-starting the embedded MCP Streamable HTTP
     /// listener even when `global.mcp_server.http.auto_start: true` (also
-    /// DOTTERM_NO_MCP_AUTOSTART=1). HTTP is served only by this embedded listener;
+    /// RABBY_NO_MCP_AUTOSTART=1). HTTP is served only by this embedded listener;
     /// unaffected.
     #[arg(long = "no-mcp-autostart")]
     no_mcp_autostart: bool,
@@ -129,12 +129,12 @@ async fn main() -> Result<()> {
 
     // Resolve the shared data layout (docs/09 §4) and create the standard
     // subdirectories before Profile discovery.
-    let ensured_layout = dotterm_paths::ensure_data_dirs();
+    let ensured_layout = rabby_paths::ensure_data_dirs();
 
     // Profile store must exist before logging init so `global.logging` can
     // configure the app (debug) log (docs/08 §4.1). Defaults apply when the
     // global Profile has no logging section.
-    let store = Arc::new(dotterm_profile_store::ProfileStore::new(args.profile_dirs));
+    let store = Arc::new(rabby_profile_store::ProfileStore::new(args.profile_dirs));
     let global_logging = store
         .resolve("global")
         .ok()
@@ -160,17 +160,17 @@ async fn main() -> Result<()> {
         .state_dir
         .clone()
         .or_else(|| {
-            std::env::var_os("DOTTERM_STATE_DIR")
+            std::env::var_os(rabby_brand::ENV_STATE_DIR)
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         })
-        .unwrap_or_else(dotterm_paths::state_dir);
+        .unwrap_or_else(rabby_paths::state_dir);
     let runtime_state = Some({
         info!(state_dir = %state_dir.display(), "runtime state persistence enabled");
         Arc::new(RuntimeStateStore::new(state_dir))
     });
     let data_plane_shm = matches!(args.data_plane, DataPlaneArg::Shm)
-        || std::env::var("DOTTERM_DATA_PLANE")
+        || std::env::var(rabby_brand::ENV_DATA_PLANE)
             .map(|v| v.eq_ignore_ascii_case("shm") || v == "1")
             .unwrap_or(false);
     if data_plane_shm {
@@ -178,10 +178,10 @@ async fn main() -> Result<()> {
     }
     // Plugin host: discovery runs now; enabled plugins start after the Profile
     // store is ready (before accepting IPC clients).
-    let plugin_dirs = dotterm_plugin::default_plugin_dirs(&args.plugin_dirs);
+    let plugin_dirs = rabby_plugin::default_plugin_dirs(&args.plugin_dirs);
     let plugin_manager = crate::plugins::PluginManager::new(
         plugin_dirs,
-        dotterm_plugin::PluginHostOptions::default(),
+        rabby_plugin::PluginHostOptions::default(),
         Some(socket_name.clone()),
     );
     let state = Arc::new(match runtime_state {
@@ -191,14 +191,14 @@ async fn main() -> Result<()> {
             .with_plugins(Arc::clone(&plugin_manager))
             .with_mcp_http(Arc::new(crate::mcp_http::McpHttpManager::new(
                 Some(socket_name.clone()),
-                args.no_mcp_autostart || env_truthy("DOTTERM_NO_MCP_AUTOSTART"),
+                args.no_mcp_autostart || env_truthy(rabby_brand::ENV_NO_MCP_AUTOSTART),
             ))),
         None => CoreState::new(Arc::clone(&store), Arc::clone(&supervisor), events.clone())
             .with_data_plane_shm(data_plane_shm)
             .with_plugins(Arc::clone(&plugin_manager))
             .with_mcp_http(Arc::new(crate::mcp_http::McpHttpManager::new(
                 Some(socket_name.clone()),
-                args.no_mcp_autostart || env_truthy("DOTTERM_NO_MCP_AUTOSTART"),
+                args.no_mcp_autostart || env_truthy(rabby_brand::ENV_NO_MCP_AUTOSTART),
             ))),
     });
     state.reload_plugins().await;
@@ -300,7 +300,7 @@ async fn shutdown_signal() {
     }
 }
 
-async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
+async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
     let (mut read_half, mut write_half) = tokio::io::split(conn);
     // Per-client control channel for request handler sidecar messages (e.g.
     // session.subscribe delta replay); the read loop drains it in request order
@@ -471,7 +471,7 @@ async fn serve_client(conn: dotterm_ipc::IpcConnection, state: Arc<CoreState>) {
             Ok((Message::Response { .. }, stats)) | Ok((Message::Event(_), stats)) => {
                 state.metrics.record_received(stats);
             }
-            Err(dotterm_ipc::IpcError::UnexpectedEof) | Err(dotterm_ipc::IpcError::Io(_)) => break,
+            Err(rabby_ipc::IpcError::UnexpectedEof) | Err(rabby_ipc::IpcError::Io(_)) => break,
             Err(e) => {
                 warn!(error = %e, "IPC read error");
                 break;
@@ -495,7 +495,7 @@ fn next_shm_segment_name() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("Local\\dotterm-shm-{}-{}-{}", std::process::id(), nanos, n)
+    format!("Local\\rabby-shm-{}-{}-{}", std::process::id(), nanos, n)
 }
 
 /// Handle data_plane.attach: create the segment, enqueue the response first
@@ -572,7 +572,7 @@ fn acquire_single_instance_lock(name: &str) -> Result<std::fs::File> {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    let path = std::env::temp_dir().join(format!("dotterm-{safe}.lock"));
+    let path = std::env::temp_dir().join(format!("{}-{safe}.lock", rabby_brand::SLUG));
     let file = OpenOptions::new()
         .create(true)
         .write(true)
@@ -589,8 +589,8 @@ fn acquire_single_instance_lock(name: &str) -> Result<std::fs::File> {
 mod ipc_integration_tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-    use dotterm_ipc::IpcConnection;
-    use dotterm_protocol::{ClientSource, Event, Request, Response, Target};
+    use rabby_ipc::IpcConnection;
+    use rabby_protocol::{ClientSource, Event, Request, Response, Target};
     use std::time::Instant;
 
     struct TestClient {
@@ -660,7 +660,7 @@ mod ipc_integration_tests {
         }
     }
 
-    fn delta_text(delta: &dotterm_protocol::TerminalDelta) -> String {
+    fn delta_text(delta: &rabby_protocol::TerminalDelta) -> String {
         delta
             .lines
             .iter()
@@ -669,7 +669,7 @@ mod ipc_integration_tests {
             .join("\n")
     }
 
-    fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {
+    fn snapshot_text(snap: &rabby_protocol::TerminalSnapshot) -> String {
         snap.lines
             .iter()
             .map(|l| l.runs.iter().map(|r| r.text.as_str()).collect::<String>())
@@ -700,9 +700,9 @@ mod ipc_integration_tests {
             "schema_version: 1\nid: local-p0\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
         );
         std::fs::write(dir.path().join("local-p0.yaml"), yaml).unwrap();
-        let store = Arc::new(dotterm_profile_store::ProfileStore::with_dirs(vec![(
+        let store = Arc::new(rabby_profile_store::ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel::<Event>(1024);
@@ -738,7 +738,7 @@ mod ipc_integration_tests {
                 c.call(Request::SystemHello {
                     client_name: "p0-test".into(),
                     client_source: ClientSource::Gui,
-                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                    protocol_version: rabby_protocol::PROTOCOL_VERSION,
                 })
                 .await,
                 Response::Hello { .. }
@@ -924,9 +924,9 @@ mod ipc_integration_tests {
             "schema_version: 1\nid: local-two\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
         );
         std::fs::write(dir.path().join("local-two.yaml"), yaml).unwrap();
-        let store = Arc::new(dotterm_profile_store::ProfileStore::with_dirs(vec![(
+        let store = Arc::new(rabby_profile_store::ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel::<Event>(1024);
@@ -962,7 +962,7 @@ mod ipc_integration_tests {
             .call(Request::SystemHello {
                 client_name: "gui-test".into(),
                 client_source: ClientSource::Gui,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             })
             .await;
         assert!(matches!(hello_a, Response::Hello { .. }));
@@ -970,7 +970,7 @@ mod ipc_integration_tests {
             .call(Request::SystemHello {
                 client_name: "cli-test".into(),
                 client_source: ClientSource::Cli,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             })
             .await;
         assert!(matches!(hello_b, Response::Hello { .. }));
@@ -1134,7 +1134,7 @@ mod ipc_integration_tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn shared_memory_data_plane_transports_deltas_and_falls_back_after_detach() {
-        use dotterm_ipc::data_plane::ShmReader;
+        use rabby_ipc::data_plane::ShmReader;
         #[cfg(windows)]
         let program = "cmd.exe";
         #[cfg(not(windows))]
@@ -1144,9 +1144,9 @@ mod ipc_integration_tests {
             "schema_version: 1\nid: local-shm\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n  cwd: \"~\"\n"
         );
         std::fs::write(dir.path().join("local-shm.yaml"), yaml).unwrap();
-        let store = Arc::new(dotterm_profile_store::ProfileStore::with_dirs(vec![(
+        let store = Arc::new(rabby_profile_store::ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel::<Event>(1024);
@@ -1182,7 +1182,7 @@ mod ipc_integration_tests {
             .call(Request::SystemHello {
                 client_name: "shm-test".into(),
                 client_source: ClientSource::Gui,
-                protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                protocol_version: rabby_protocol::PROTOCOL_VERSION,
             })
             .await;
         match hello {
@@ -1215,7 +1215,7 @@ mod ipc_integration_tests {
             other => panic!("unexpected attach: {other:?}"),
         };
         assert_eq!(info.session_id, sid);
-        assert_eq!(info.version, dotterm_ipc::data_plane::SHM_VERSION);
+        assert_eq!(info.version, rabby_ipc::data_plane::SHM_VERSION);
         let mut reader = ShmReader::open(&info.segment_name, info.slot_count, info.slot_size)
             .expect("open shared-memory segment");
 
@@ -1245,7 +1245,7 @@ mod ipc_integration_tests {
             if let Event::TerminalDeltaShm { session_id, seq: s } = ev {
                 assert_eq!(session_id, sid);
                 let payload = reader.read(s).expect("read shm payload for notified seq");
-                let delta: dotterm_protocol::TerminalDelta = serde_json::from_slice(&payload).unwrap();
+                let delta: rabby_protocol::TerminalDelta = serde_json::from_slice(&payload).unwrap();
                 assert_eq!(delta.seq, s);
                 seq = s;
                 let text: String = delta
@@ -1309,9 +1309,9 @@ mod ipc_integration_tests {
     #[tokio::test]
     async fn data_plane_attach_is_rejected_when_disabled() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(dotterm_profile_store::ProfileStore::with_dirs(vec![(
+        let store = Arc::new(rabby_profile_store::ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]));
         let supervisor = Arc::new(SessionSupervisor::new());
         let (events, _) = broadcast::channel::<Event>(16);
@@ -1323,7 +1323,7 @@ mod ipc_integration_tests {
                 Request::SystemHello {
                     client_name: "noshm".into(),
                     client_source: ClientSource::Cli,
-                    protocol_version: dotterm_protocol::PROTOCOL_VERSION,
+                    protocol_version: rabby_protocol::PROTOCOL_VERSION,
                 },
                 &out_tx,
             )

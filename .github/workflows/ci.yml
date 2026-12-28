@@ -1,10 +1,10 @@
 name: CI
 
 # 三平台编译与测试矩阵：
-#   - 强制：cargo check / cargo test --workspace --exclude dotterm-gui（Windows / macOS / Linux）
+#   - 强制：cargo check / cargo test --workspace --exclude rabby-gui（Windows / macOS / Linux）
 #   - GUI 构建策略：
-#       * Windows：`cargo check -p dotterm-gui` 为强制项（当前主要开发/验证平台）
-#       * Linux / macOS：`cargo check -p dotterm-gui` 为 best-effort（continue-on-error），
+#       * Windows：`cargo check -p rabby-gui` 为强制项（当前主要开发/验证平台）
+#       * Linux / macOS：`cargo check -p rabby-gui` 为 best-effort（continue-on-error），
 #         因为 GPUI 平台后端/系统图形依赖尚未在 CI 环境验证，不阻塞 Core/CLI 线；
 #         GUI 三平台实机验收仍按 ADR-01 在阶段 0 单独跟踪。
 #   - 真实环境测试（WSL e2e、Windows 生命周期、SSH 压测、性能）依赖本机 WSL/桌面环境，
@@ -37,11 +37,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: docs check --check
-        run: cargo run --quiet -p dotterm-docs -- --check
-      - name: cargo check --workspace --exclude dotterm-gui
-        run: cargo check --workspace --exclude dotterm-gui
-      - name: cargo test --workspace --exclude dotterm-gui
-        run: cargo test --workspace --exclude dotterm-gui
+        run: cargo run --quiet -p rabby-docs -- --check
+      - name: cargo check --workspace --exclude rabby-gui
+        run: cargo check --workspace --exclude rabby-gui
+      - name: cargo test --workspace --exclude rabby-gui
+        run: cargo test --workspace --exclude rabby-gui
 
   gui-check:
     name: gui check (${{ matrix.os }})
@@ -62,5 +62,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: cargo check -p dotterm-gui
-        run: cargo check -p dotterm-gui
+      - name: cargo check -p rabby-gui
+        run: cargo check -p rabby-gui

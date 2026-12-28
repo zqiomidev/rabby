@@ -1,4 +1,4 @@
-//! Agent-friendly CLI client for dotterm Core.
+//! Agent-friendly CLI client for rabby Core.
 //!
 //! All Core-backed commands talk to Core over the shared operation layer
 //! (`crates/core-client`) and print JSON. Ordinary commands (including `attach`)
@@ -16,7 +16,7 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use dotterm_core_client::{
+use rabby_core_client::{
     ensure_core_running, parse_target, recv_event, spawn_message_reader, stream_events,
     BlockingClient, ClientError, CommandRunParams, ProfileCreateParams, ProfileIdParams,
     ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
@@ -24,15 +24,15 @@ use dotterm_core_client::{
     SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams, SnapshotFormat, StreamOutcome,
 };
-use dotterm_ipc::resolve_socket_name;
-use dotterm_protocol::{ClientSource, Event, McpServerStatus, SessionState};
+use rabby_ipc::resolve_socket_name;
+use rabby_protocol::{ClientSource, Event, McpServerStatus, SessionState};
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "dotterm",
-    about = "Agent-friendly CLI client for dotterm Core",
-    long_about = "Talks to the local dotterm Core daemon through the shared operation layer.\n\
+    name = rabby_brand::CLI_BIN,
+    about = "Agent-friendly CLI client for rabby Core",
+    long_about = "Talks to the local rabby Core daemon through the shared operation layer.\n\
                   Every command prints JSON on stdout and exits non-zero on error with a structured \
                   {code, message} JSON object. Ordinary commands (including `attach`) auto-start Core \
                   when it is not running (detached background process); `mcp` and `secret` stay \
@@ -93,7 +93,7 @@ enum Commands {
     },
     /// List session log files (read-only native built-in command)
     Logs(LogsArgs),
-    /// Launch the Dotterm GUI (dotterm-gui) without changing the current directory
+    /// Launch the Rabby GUI (rabby-gui) without changing the current directory
     Gui,
 }
 
@@ -315,11 +315,11 @@ enum SnapshotFormatArg {
     Json,
 }
 
-impl From<SnapshotFormatArg> for dotterm_core_client::SnapshotFormat {
+impl From<SnapshotFormatArg> for rabby_core_client::SnapshotFormat {
     fn from(value: SnapshotFormatArg) -> Self {
         match value {
-            SnapshotFormatArg::Text => dotterm_core_client::SnapshotFormat::Text,
-            SnapshotFormatArg::Json => dotterm_core_client::SnapshotFormat::Json,
+            SnapshotFormatArg::Text => rabby_core_client::SnapshotFormat::Text,
+            SnapshotFormatArg::Json => rabby_core_client::SnapshotFormat::Json,
         }
     }
 }
@@ -779,7 +779,7 @@ fn execute(
                 print_json(&json!({"result": "pluginList", "data": result.plugins}))
             }
             PluginCommands::Status { id } => {
-                let result = client.plugin_status(dotterm_core_client::PluginStatusParams {
+                let result = client.plugin_status(rabby_core_client::PluginStatusParams {
                     plugin_id: id,
                 })?;
                 print_json(&json!({"result": "pluginStatus", "data": result}))
@@ -805,7 +805,7 @@ const MAX_LOGS_LIMIT: usize = 1000;
 fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
     let resolved = match &args.dir {
         Some(dir) => dir.clone(),
-        None => dotterm_logging::default_log_root().join("sessions"),
+        None => rabby_logging::default_log_root().join("sessions"),
     };
     let limit = args.limit.clamp(1, MAX_LOGS_LIMIT);
     let mut files: Vec<(u64, String, u64)> = Vec::new();
@@ -871,7 +871,7 @@ fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
 // ---------------------------------------------------------------------------
 
 fn user_global_profile_path() -> Result<PathBuf, ClientError> {
-    let dir = dotterm_profile_store::user_profiles_dir().ok_or_else(|| {
+    let dir = rabby_profile_store::user_profiles_dir().ok_or_else(|| {
         ClientError::new(
             "io_error",
             "cannot resolve the user Profile directory (HOME/USERPROFILE not set)",
@@ -889,7 +889,7 @@ fn read_global_profile_text(path: &Path) -> Result<String, ClientError> {
             )
         });
     }
-    dotterm_profile_store::BUILTIN_PROFILES
+    rabby_profile_store::BUILTIN_PROFILES
         .iter()
         .find(|(name, _)| *name == "global.yaml")
         .map(|(_, content)| (*content).to_string())
@@ -903,7 +903,7 @@ fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
             args.path.display()
         )));
     }
-    let discovered = dotterm_plugin::discover_root(&args.path);
+    let discovered = rabby_plugin::discover_root(&args.path);
     let report = &discovered.report;
     let wire = report
         .manifest
@@ -947,7 +947,7 @@ fn run_plugin_toggle(
     } else {
         None
     };
-    let updated = dotterm_plugin::set_plugin_enabled(&content, id, enabled, ops, evs)
+    let updated = rabby_plugin::set_plugin_enabled(&content, id, enabled, ops, evs)
         .map_err(ClientError::invalid_argument)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -957,9 +957,9 @@ fn run_plugin_toggle(
             )
         })?;
     }
-    dotterm_profile_store::atomic_write(&path, &updated)
+    rabby_profile_store::atomic_write(&path, &updated)
         .map_err(|e| ClientError::new("io_error", format!("failed to write {}: {e}", path.display())))?;
-    let cfg = dotterm_plugin::parse_plugins_yaml(&updated)
+    let cfg = rabby_plugin::parse_plugins_yaml(&updated)
         .map_err(ClientError::invalid_argument)?
         .unwrap_or_default();
     let entry = cfg.entries.get(id).cloned().unwrap_or_default();
@@ -990,7 +990,7 @@ fn run_plugin_action(
         }
         parsed.insert(key.trim().to_string(), value.to_string());
     }
-    let result = client.plugin_action(dotterm_core_client::PluginActionParams {
+    let result = client.plugin_action(rabby_core_client::PluginActionParams {
         plugin_id: args.plugin_id,
         action_id: args.action_id,
         session_id: args.session,
@@ -1328,7 +1328,7 @@ fn run_session_input(client: &mut BlockingClient, args: InputArgs) -> Result<(),
         std::io::stdin()
             .read_to_end(&mut bytes)
             .map_err(|e| ClientError::new("io_error", format!("failed to read stdin: {e}")))?;
-        (None, Some(dotterm_core_client::encode_base64(&bytes)), None)
+        (None, Some(rabby_core_client::encode_base64(&bytes)), None)
     } else {
         return Err(ClientError::invalid_argument(
             "provide one of --data, --base64 or --stdin",
@@ -1453,7 +1453,7 @@ struct ImportOutcome {
     path: PathBuf,
     format: &'static str,
     content: String,
-    diagnostics: Vec<dotterm_profile::Diagnostic>,
+    diagnostics: Vec<rabby_profile::Diagnostic>,
 }
 
 fn validate_import_id(id: &str) -> Result<(), ClientError> {
@@ -1498,9 +1498,9 @@ fn prepare_import(
             ))
         }
     }
-    let format = dotterm_profile::Format::Yaml;
+    let format = rabby_profile::Format::Yaml;
     let file_display = source_path.display().to_string();
-    let parsed = dotterm_profile::parse::parse(text, format, &file_display).map_err(|diagnostics| {
+    let parsed = rabby_profile::parse::parse(text, format, &file_display).map_err(|diagnostics| {
         ClientError::with_extra(
             "import_invalid",
             format!(
@@ -1536,13 +1536,13 @@ fn prepare_import(
         };
         object.insert("id".into(), Value::String(id.clone()));
     }
-    let (_, diagnostics) = dotterm_profile::validate_value(
+    let (_, diagnostics) = rabby_profile::validate_value(
         &value,
-        &dotterm_profile::SpanMap::empty(),
+        &rabby_profile::SpanMap::empty(),
         &file_display,
-        &dotterm_profile::SemanticContext::default(),
+        &rabby_profile::SemanticContext::default(),
     );
-    let errors: Vec<&dotterm_profile::Diagnostic> = diagnostics
+    let errors: Vec<&rabby_profile::Diagnostic> = diagnostics
         .iter()
         .filter(|d| d.severity == "error")
         .collect();
@@ -1595,7 +1595,7 @@ fn import_profile_into(
             ),
         ));
     }
-    if !target_path.exists() && dotterm_profile_store::builtin_profile_ids().contains(&outcome.id) {
+    if !target_path.exists() && rabby_profile_store::builtin_profile_ids().contains(&outcome.id) {
         return Err(ClientError::new(
             "profile_exists",
             format!(
@@ -1604,7 +1604,7 @@ fn import_profile_into(
             ),
         ));
     }
-    dotterm_profile_store::atomic_write(&target_path, &outcome.content).map_err(|e| {
+    rabby_profile_store::atomic_write(&target_path, &outcome.content).map_err(|e| {
         ClientError::new(
             "import_failed",
             format!("failed to write '{}': {e}", target_path.display()),
@@ -1621,7 +1621,7 @@ fn run_profile_import(args: ImportArgs) -> Result<(), ClientError> {
             format!("failed to read '{}': {e}", args.file.display()),
         )
     })?;
-    let user_dir = dotterm_profile_store::user_profiles_dir().ok_or_else(|| {
+    let user_dir = rabby_profile_store::user_profiles_dir().ok_or_else(|| {
         ClientError::new(
             "import_failed",
             "cannot determine the user Profile directory (HOME/USERPROFILE not set)",
@@ -1823,7 +1823,7 @@ fn run_session_open(
     print_session_open(&retry)
 }
 
-fn print_session_open(result: &dotterm_core_client::SessionOpenResult) -> Result<(), ClientError> {
+fn print_session_open(result: &rabby_core_client::SessionOpenResult) -> Result<(), ClientError> {
     print_json(&json!({"result": "session", "data": result}))
 }
 
@@ -1831,7 +1831,7 @@ fn print_session_open(result: &dotterm_core_client::SessionOpenResult) -> Result
 // attach: no-GUI streaming view with line input forwarding
 // ---------------------------------------------------------------------------
 
-fn render_screen(screen: &dotterm_core_client::Screen, clear: bool) -> String {
+fn render_screen(screen: &rabby_core_client::Screen, clear: bool) -> String {
     let text = screen.render_text();
     if clear {
         format!("\x1b[2J\x1b[H{text}")
@@ -1852,7 +1852,7 @@ fn resync_attach_screen(
     socket: &str,
     session_id: &str,
     sync: &mut AttachSync,
-    screen: &mut dotterm_core_client::Screen,
+    screen: &mut rabby_core_client::Screen,
     last_text: &mut String,
     clear: bool,
 ) -> Result<(), ClientError> {
@@ -1909,7 +1909,7 @@ fn run_attach(
         initial.as_ref().map(|s| s.seq).unwrap_or(0),
         ATTACH_MAX_RESYNC_ATTEMPTS,
     );
-    let mut screen = dotterm_core_client::Screen::new();
+    let mut screen = rabby_core_client::Screen::new();
     let clear = std::io::stdout().is_terminal();
     let mut last_text = String::new();
     if let Some(snapshot) = &initial {
@@ -2029,13 +2029,13 @@ fn run_attach(
 // mcp: run the stdio MCP Server (never starts Core)
 // ---------------------------------------------------------------------------
 
-const GUI_ENV_VAR: &str = "DOTTERM_GUI";
+const GUI_ENV_VAR: &str = rabby_brand::ENV_GUI;
 
 fn gui_exe_name() -> &'static str {
     if cfg!(windows) {
-        "dotterm-gui.exe"
+        rabby_brand::GUI_BIN_EXE
     } else {
-        "dotterm-gui"
+        rabby_brand::GUI_BIN
     }
 }
 
@@ -2121,15 +2121,15 @@ fn run_gui() -> Result<(), ClientError> {
 }
 
 fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
-    let options = dotterm_mcp_server::ServerOptions {
+    let options = rabby_mcp_server::ServerOptions {
         socket: socket.to_string(),
-        transport: dotterm_mcp_server::TransportKind::Stdio,
+        transport: rabby_mcp_server::TransportKind::Stdio,
         bind: None,
         profile: args.profile,
         close_on_exit: args.close_on_exit,
         background,
     };
-    match dotterm_mcp_server::run_stdio_blocking(options) {
+    match rabby_mcp_server::run_stdio_blocking(options) {
         Ok(()) => 0,
         Err(error) => {
             // stdout is reserved for MCP JSON-RPC frames; report startup
@@ -2150,22 +2150,22 @@ fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
 // Local secret commands (OS keychain)
 // ---------------------------------------------------------------------------
 
-fn secret_error(err: &dotterm_secrets::SecretsError) -> ClientError {
+fn secret_error(err: &rabby_secrets::SecretsError) -> ClientError {
     match err {
         // Never echo the raw argument: it may be a mistyped secret value.
-        dotterm_secrets::SecretsError::InvalidFormat(_) => ClientError::new(
+        rabby_secrets::SecretsError::InvalidFormat(_) => ClientError::new(
             "secret_invalid_format",
             "invalid secret reference, expected secret://<namespace>/<id>/<field>",
         ),
-        dotterm_secrets::SecretsError::NotFound(_) => ClientError::new(
+        rabby_secrets::SecretsError::NotFound(_) => ClientError::new(
             "secret_not_found",
             "secret is not configured in the OS keychain",
         ),
-        dotterm_secrets::SecretsError::BackendUnavailable { reference, detail } => ClientError::new(
+        rabby_secrets::SecretsError::BackendUnavailable { reference, detail } => ClientError::new(
             "secret_backend_unavailable",
             format!("OS keychain backend unavailable or inaccessible for '{reference}': {detail}"),
         ),
-        dotterm_secrets::SecretsError::Keychain { reference, detail } => ClientError::new(
+        rabby_secrets::SecretsError::Keychain { reference, detail } => ClientError::new(
             "secret_keychain_error",
             format!("OS keychain error for '{reference}': {detail}"),
         ),
@@ -2173,7 +2173,7 @@ fn secret_error(err: &dotterm_secrets::SecretsError) -> ClientError {
 }
 
 fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
-    let resolver = dotterm_secrets::SecretResolver::default();
+    let resolver = rabby_secrets::SecretResolver::default();
     match command {
         SecretCommands::Set(args) => {
             let raw = match &args.from_env {
@@ -2217,7 +2217,7 @@ fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
                 // The value is intentionally dropped here; only presence is reported.
                 print_json(&json!({"result": "secretStatus", "uri": uri, "configured": true}))
             }
-            Err(dotterm_secrets::SecretsError::NotFound(_)) => {
+            Err(rabby_secrets::SecretsError::NotFound(_)) => {
                 print_json(&json!({"result": "secretStatus", "uri": uri, "configured": false}))
             }
             Err(e) => Err(secret_error(&e)),
@@ -2227,7 +2227,7 @@ fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
 
 /// Used by tests to assert the target parser stays the shared one.
 #[allow(dead_code)]
-fn cli_parse_target(raw: &str, default_session: &str) -> Result<dotterm_protocol::Target, ClientError> {
+fn cli_parse_target(raw: &str, default_session: &str) -> Result<rabby_protocol::Target, ClientError> {
     parse_target(raw, default_session)
 }
 
@@ -2235,7 +2235,7 @@ fn cli_parse_target(raw: &str, default_session: &str) -> Result<dotterm_protocol
 mod tests {
     use super::*;
     use clap::CommandFactory;
-    use dotterm_protocol::{GlyphRun, LineDelta};
+    use rabby_protocol::{GlyphRun, LineDelta};
 
     #[test]
     fn help_is_available_and_lists_new_commands() {
@@ -2695,16 +2695,16 @@ mod tests {
 
     #[test]
     fn secret_error_mapping_is_safe() {
-        let err = secret_error(&dotterm_secrets::SecretsError::InvalidFormat("raw-secret-value".into()));
+        let err = secret_error(&rabby_secrets::SecretsError::InvalidFormat("raw-secret-value".into()));
         assert_eq!(err.code, "secret_invalid_format");
         assert!(!err.message.contains("raw-secret-value"));
         assert!(err.message.contains("secret://<namespace>/<id>/<field>"));
 
-        let err = secret_error(&dotterm_secrets::SecretsError::NotFound("secret://a/b/c".into()));
+        let err = secret_error(&rabby_secrets::SecretsError::NotFound("secret://a/b/c".into()));
         assert_eq!(err.code, "secret_not_found");
         assert!(err.message.contains("not configured"));
 
-        let err = secret_error(&dotterm_secrets::SecretsError::BackendUnavailable {
+        let err = secret_error(&rabby_secrets::SecretsError::BackendUnavailable {
             reference: "secret://a/b/c".into(),
             detail: "no secret service".into(),
         });
@@ -2712,7 +2712,7 @@ mod tests {
         assert!(err.message.contains("secret://a/b/c"));
         assert!(err.message.contains("no secret service"));
 
-        let err = secret_error(&dotterm_secrets::SecretsError::Keychain {
+        let err = secret_error(&rabby_secrets::SecretsError::Keychain {
             reference: "secret://a/b/c".into(),
             detail: "boom".into(),
         });
@@ -2733,10 +2733,10 @@ mod tests {
 
     #[test]
     fn shared_target_parser_is_used_by_cli() {
-        assert_eq!(cli_parse_target("active", "s-1").unwrap(), dotterm_protocol::Target::Active);
+        assert_eq!(cli_parse_target("active", "s-1").unwrap(), rabby_protocol::Target::Active);
         assert_eq!(
             cli_parse_target("session:s-9", "s-1").unwrap(),
-            dotterm_protocol::Target::Session("s-9".into())
+            rabby_protocol::Target::Session("s-9".into())
         );
         // Bare session ids are rejected by the shared strict parser.
         assert_eq!(cli_parse_target("s-3", "s-1").unwrap_err().code, "invalid_argument");
@@ -2751,7 +2751,7 @@ mod tests {
         assert!(out.contains("# tail comment"), "{out}");
         assert!(!out.contains("id: demo"));
         assert!(!out.contains("\n\n"), "blank lines should not be introduced: {out}");
-        let reparsed = dotterm_profile::parse::parse(&out, dotterm_profile::Format::Yaml, "x.yaml").unwrap();
+        let reparsed = rabby_profile::parse::parse(&out, rabby_profile::Format::Yaml, "x.yaml").unwrap();
         assert_eq!(reparsed.value["id"], "renamed");
 
         // Missing id: insert after schema_version without dropping comments.
@@ -2759,7 +2759,7 @@ mod tests {
         let out = rewrite_profile_id_text(no_id, "given");
         assert!(out.contains("# header"));
         assert!(out.contains("schema_version: 1 # schema\nid: given\nkind: terminal"), "{out}");
-        let reparsed = dotterm_profile::parse::parse(&out, dotterm_profile::Format::Yaml, "x.yaml").unwrap();
+        let reparsed = rabby_profile::parse::parse(&out, rabby_profile::Format::Yaml, "x.yaml").unwrap();
         assert_eq!(reparsed.value["id"], "given");
     }
 
@@ -3008,7 +3008,7 @@ mod tests {
 
     #[test]
     fn logs_command_parses_native_args() {
-        let cli = Cli::try_parse_from(["dotterm", "logs"]).unwrap();
+        let cli = Cli::try_parse_from(["rabby", "logs"]).unwrap();
         match cli.command {
             Commands::Logs(args) => {
                 assert!(args.dir.is_none());
@@ -3016,7 +3016,7 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
-        let cli = Cli::try_parse_from(["dotterm", "logs", "--dir", "logs/sessions", "--limit", "5"])
+        let cli = Cli::try_parse_from(["rabby", "logs", "--dir", "logs/sessions", "--limit", "5"])
             .unwrap();
         match cli.command {
             Commands::Logs(args) => {
@@ -3033,11 +3033,11 @@ mod tests {
 
     #[test]
     fn gui_command_resolves_sibling_and_env_override() {
-        assert!(Cli::try_parse_from(["dotterm", "gui"]).is_ok());
+        assert!(Cli::try_parse_from(["rabby", "gui"]).is_ok());
         let dir = tempfile::tempdir().unwrap();
         let bin_dir = dir.path().join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
-        let cli_path = bin_dir.join(if cfg!(windows) { "dotterm.exe" } else { "dotterm" });
+        let cli_path = bin_dir.join(if cfg!(windows) { "rabby.exe" } else { "rabby" });
         std::fs::write(&cli_path, b"").unwrap();
         let gui_path = dir.path().join(gui_exe_name());
         let candidates = gui_binary_candidates(Some(&cli_path), None);

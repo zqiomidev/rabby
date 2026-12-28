@@ -7,8 +7,8 @@
 //! "more" overflow menu instead of adding buttons to the main toolbar.
 
 use gpui::{div, px, AnyElement, Context, IntoElement, ParentElement, Styled as _};
-use dotterm_protocol::PluginToolbarItem;
-use dotterm_theme::MetricsKey;
+use rabby_protocol::PluginToolbarItem;
+use rabby_theme::MetricsKey;
 
 use super::util::rp;
 use super::widgets::{menu_panel, menu_row, status_segment, MenuRow, StatusSegment};
@@ -167,7 +167,7 @@ impl GuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{
+    use rabby_protocol::{
         PluginActionItem, PluginContributions, PluginKind, PluginRuntimeState, PluginStatus,
         PluginTarget,
     };

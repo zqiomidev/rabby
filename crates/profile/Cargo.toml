@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-profile"
+name = "rabby-profile"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-protocol.workspace = true
+rabby-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
@@ -16,4 +16,4 @@ schemars.workspace = true
 jsonschema = { workspace = true, features = ["draft202012"] }
 thiserror.workspace = true
 tracing.workspace = true
-dotterm-logging = { path = "../logging" }
+rabby-logging = { path = "../logging" }

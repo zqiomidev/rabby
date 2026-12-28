@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-plugin"
+name = "rabby-plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,10 @@ repository.workspace = true
 description = "Plugin manifest, permission model, discovery and external-process host (docs/10)"
 
 [dependencies]
-dotterm-paths.workspace = true
-dotterm-protocol.workspace = true
-dotterm-profile.workspace = true
+rabby-brand.workspace = true
+rabby-paths.workspace = true
+rabby-protocol.workspace = true
+rabby-profile.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true

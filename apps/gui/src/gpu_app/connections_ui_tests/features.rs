@@ -16,8 +16,8 @@ fn isolated_data_dirs() -> &'static Mutex<Vec<tempfile::TempDir>> {
 }
 
 fn open_env(cx: &mut TestAppContext) -> HeadlessConnectionsEnv {
-    let data_dir = tempfile::tempdir().expect("isolated DOTTERM_DATA_DIR");
-    std::env::set_var("DOTTERM_DATA_DIR", data_dir.path());
+    let data_dir = tempfile::tempdir().expect("isolated RABBY_DATA_DIR");
+    std::env::set_var("RABBY_DATA_DIR", data_dir.path());
     isolated_data_dirs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

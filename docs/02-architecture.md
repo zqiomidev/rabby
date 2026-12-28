@@ -95,9 +95,9 @@ GUI 直连会导致：
 
 - `global.mcp_server` 配置的校验与读取下发（认证 Token 引用、工具权限配置）；MCP Tool 调用统一经 `session.input` / `command.run` 路由并记录来源 `mcp` 审计。
 
-- 可选嵌入式 MCP Streamable HTTP 监听（docs/06 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `dotterm-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `dotterm core status`）与优雅退出释放端口；不在 GUI 显示/管理。
+- 可选嵌入式 MCP Streamable HTTP 监听（docs/06 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `rabby-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `rabby core status`）与优雅退出释放端口；不在 GUI 显示/管理。
 
-- 原生会话日志（`dotterm_logging::SessionLogSink`，Core 直接持有，见 docs/08）、Core 内嵌 WASM 插件运行时（Wasmtime，仅 Core）、外部插件 Host 与 Hook 分发（docs/10）：WASM 插件为单个 `.wasm` 模块，独立 `Store` + 内存/fuel/超时限制 + trap 隔离，无 UI 贡献；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/Hook 硬禁止。
+- 原生会话日志（`rabby_logging::SessionLogSink`，Core 直接持有，见 docs/08）、Core 内嵌 WASM 插件运行时（Wasmtime，仅 Core）、外部插件 Host 与 Hook 分发（docs/10）：WASM 插件为单个 `.wasm` 模块，独立 `Store` + 内存/fuel/超时限制 + trap 隔离，无 UI 贡献；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/Hook 硬禁止。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 
@@ -113,7 +113,7 @@ Core **不做**：
 
 - 持有 GUI 的本地布局。
 
-- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 由 `dotterm mcp`（CLI 内嵌库）提供；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `06-mcp-server.md` §4.5）。不再提供独立 MCP 可执行程序。
+- MCP 协议/传输实现位于共享库 `crates/mcp-server`：stdio 由 `rabby mcp`（CLI 内嵌库）提供；Streamable HTTP 由 Core 在 `mcp_server.http.auto_start: true` 时进程内嵌监听并通过本地 IPC 自连（`source=mcp`，详见 `06-mcp-server.md` §4.5）。不再提供独立 MCP 可执行程序。
 
 - 不做 MCP Client，不连接第三方 MCP Server。
 
@@ -172,11 +172,11 @@ GUI **不持有**：
 
 ### 2.4 MCP Server
 
-共享库 `crates/mcp-server`（`rmcp` Server），由 `dotterm mcp` stdio 入口与 Core 内嵌 HTTP 复用，负责：
+共享库 `crates/mcp-server`（`rmcp` Server），由 `rabby mcp` stdio 入口与 Core 内嵌 HTTP 复用，负责：
 
 - 以 **MCP Server** 身份向外部 Agent 提供 Tools：stdio（默认，含 `terminal mcp --profile <id>` CLI 集成入口）与 Streamable HTTP。
 
-- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 由 `dotterm mcp` 复用同一库。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `06-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
+- **嵌入式模式（Core 进程内）**：同一库被 Core 复用，在 `mcp_server.http.auto_start: true` 时由 Core 自动监听 `/mcp`，并自连 Core IPC（固定 `source=mcp`）；stdio 由 `rabby mcp` 复用同一库。访问守卫（IP/CIDR、可信代理、Host/Origin）、Bearer 鉴权与限额在库层共享；热更新/状态/优雅退出见 `06-mcp-server.md` §4。Core 通过 `apps/core → crates/mcp-server → core-client` 单一方向复用，不绕过操作层直连 `CoreState`。
 
 - **不启动 Core**：Core 未运行时返回 `core_unavailable` 并提示通过 GUI/CLI 启动；Core 自动拉起只由 GUI 与普通 CLI 命令负责（共享操作层提供启动能力，但 MCP 模式禁用）。
 
@@ -205,7 +205,7 @@ GUI **不持有**：
 - 持有/管理 IPC 连接；适配器只负责协议转换：
   - CLI：argv → operation；
   - MCP Server：tool call → operation；
-  - 外部 SDK（`dotterm-sdk`，docs/10）：稳定 DTO/选项 → operation，常规 `Client` 固定 `source=sdk`，插件侧 `PluginClient` 固定 `source=plugin`（`plugin.hello` 绑定 + 受限操作 + Hooks）；支持异步与阻塞门面、`Cancellation` 协作取消与可选共享内存数据面 `DataPlaneSession`；
+  - 外部 SDK（`rabby-sdk`，docs/10）：稳定 DTO/选项 → operation，常规 `Client` 固定 `source=sdk`，插件侧 `PluginClient` 固定 `source=plugin`（`plugin.hello` 绑定 + 受限操作 + Hooks）；支持异步与阻塞门面、`Cancellation` 协作取消与可选共享内存数据面 `DataPlaneSession`；
   - 各适配器固定各自的 `source`（`cli` / `mcp` / `sdk` / `plugin`），不接受调用方伪造。
 
 - 版本/能力协商：`system.hello` 是唯一握手，客户端报告 `client_name`、`client_source` 与 `protocol_version`；协议版本不匹配返回 `unsupported_protocol_version`，匹配返回 `Hello { protocol_version, capabilities }`。新增操作/事件必须登记 capability 并在客户端发送前门控（缺失返回 `unsupported_capability`），能力仅用于当前版本的运行时特性检查；IPC 帧与事件统一严格解码，无宽松解码/未知事件保留路径。
@@ -220,13 +220,13 @@ GUI **不持有**：
   apps/
     core/              # daemon 入口（组合根）
     gui/               # GPUI 入口
-    cli/               # clap 入口（共享操作层适配器；内嵌 dotterm mcp stdio）
+    cli/               # clap 入口（共享操作层适配器；内嵌 rabby mcp stdio）
 
   crates/
     protocol/          # IPC DTO、RPC、事件、版本、能力协商
     ipc/               # interprocess 封装、帧编解码、连接管理
     core-client/       # 共享操作层：CLI/MCP/SDK 共用的参数校验、操作、错误、结果
-    sdk/               # 外部 SDK `dotterm-sdk`：稳定 DTO、操作封装、事件订阅、plugin_runtime（docs/10）
+    sdk/               # 外部 SDK `rabby-sdk`：稳定 DTO、操作封装、事件订阅、plugin_runtime（docs/10）
     wasm-plugin-sdk/   # WASM 插件 `no_std` ABI SDK（docs/10 §6.5）
     plugin/            # 插件 Manifest/发现/权限/外部进程 Host（docs/10）
     logging/           # 日志配置、会话日志 sink/轮转/保留、正则高亮规则
@@ -263,7 +263,7 @@ GUI **不持有**：
 
 - `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块；`core` 作为组合根可依赖 `mcp-server` 库以启动嵌入式 Streamable HTTP（`source=mcp` 经自连 IPC，无反向依赖/环）。
 
-- `sdk`（`dotterm-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
+- `sdk`（`rabby-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
 - `plugin`、`wasm-plugin-sdk` 是 UI 无关的插件模型/ABI 层，不依赖 GPUI/适配器；WASM 运行时（`wasmtime`）仅由 `apps/core` 依赖，GUI/CLI 不嵌入。
 - `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`logging`，但不能依赖 `adapter-*` 或 `wasmtime`。
 
@@ -487,22 +487,22 @@ GUI **不持有**：
 - **只发脏行/可见视口 + 分块 snapshot**：`terminal-model` 只发送 damaged 行/列、snapshot 仅可见视口；新增 `session.snapshotSlice`（`start_row`/`max_rows`）分页响应与 `TerminalSnapshotSlice`/`SnapshotAssembler`（所有分片共享 seq，尺寸/行序校验，变更时重启）；80×24 整屏 snapshot 3092 B，8 行分片单帧最大 1155 B。
 - **有界最新态队列与背压**：`ClientOutbox` 默认容量 32；溢出丢弃中间 delta 并按会话折叠为单个 `terminal.resync` 标记（附 `latestSeq`），写循环永不阻塞 Session Actor/事件广播；客户端收到 `terminal.resync` 后请求 snapshot 恢复。压测 100 个 delta 拥堵 → 100 dropped/coalesced、1 个 resync 标记。
 - **GUI 后台解码 + 按帧合并**：IPC 读帧/JSON 解码已在独立 Tokio worker 线程；UI 线程新增 `FrameCoalescer`（8 ms 刷新周期前缘节流：距离上次 flush ≥8ms 立即 apply/notify，否则合并到周期结束，避免固定 8ms 延迟），`TerminalGrid` 按 `row_versions` 只重建脏行（`frame_build_stats`），`TerminalElement` 按行版本+样式 epoch 缓存 shaped 行并记录 prepaint+paint 耗时 p95。100k 行滚动模拟（4 delta/帧）：25k 帧、p95 0.97 ms（进程内模型帧构建，非真实 GPU 光栅化）、有效 1312 fps、合并率 0.75；真实 GUI 实测 `TerminalElement` prepaint+paint p50 由 9.20ms 降至 0.92ms。
-- **指标**：`system.metrics` + `dotterm core metrics` 输出帧数/字节、序列化/反序列化耗时、delta 发送/丢弃/合并、resync、snapshot 分片、连接客户端数与进程 RSS（无会话内容/秘密）；实测典型 2 脏行 × 80 列 delta 387 B，debug 下 JSON 编/解码平均约 22/23 µs、p95 约 34/38 µs；进程 RSS 约 9.9 MiB。
+- **指标**：`system.metrics` + `rabby core metrics` 输出帧数/字节、序列化/反序列化耗时、delta 发送/丢弃/合并、resync、snapshot 分片、连接客户端数与进程 RSS（无会话内容/秘密）；实测典型 2 脏行 × 80 列 delta 387 B，debug 下 JSON 编/解码平均约 22/23 µs、p95 约 34/38 µs；进程 RSS 约 9.9 MiB。
 - **滚动缓冲内存**：`terminal-model` 按每会话 12 MiB 预算封顶有效历史行数（80 列 10000 请求 → 6144 行）；1M 行持续输出 RSS 稳定（warm/end 均 18.9 MiB，单会话增量 14.2 MiB ≤ 16 MiB，额外 800k 行增长 0.0 MiB）。
 - **压测脚本**：`bash scripts/perf/run-ipc-p0.sh`（上述三项 ignore 测试 + 断言门槛）；`run-core-e2e.sh` 增加 `core metrics` 检查；Core 集成测试 `p0_visibility_filter_snapshot_resync_slices_and_metrics` 覆盖真实 IPC 过滤/分片/resync/指标。
 
-- **输入延迟优化（2026-12-24 第二轮实测）**：依据真实基准定位到瓶颈（非 JSON IPC：`session.input` RPC p50 0.23ms；而是 Actor 固定 20ms tick 合并等待 + GUI 每帧全量重新 shaping/绘制每行 glyph + 固定 8ms 合并定时器 + 输入 ACK 触发多余重绘）。措施：① Session Actor 低延迟自适应 flush（空闲后首块立即发，突发 2ms 空闲/20ms 上限）；② GUI `TerminalElement` 按 `row_versions`+样式 epoch 缓存已 shaping 行（prepaint 0.5ms）；③ Frame coalescer 前缘节流（距上次 flush ≥8ms 时立即应用，否则剩余时间合并；`frame_pipeline::flush_delay` 单测）；④ 输入/ACK 不再触发无变化重绘（`Pending::SessionInput`/`Ignore` 的 `Response::Ok` 静默、输入本地不发 `cx.notify`）；⑤ dev 构建对 GPUI 渲染热路径（`gpui-pre*`/`gpui-kit`/`gpui-base`/`dotterm-gui`）`opt-level=2`，避免 debug 未优化 glyph 绘制主导延迟。实测（debug 二进制，`scripts/perf/run-input-latency.sh`）：
+- **输入延迟优化（2026-12-24 第二轮实测）**：依据真实基准定位到瓶颈（非 JSON IPC：`session.input` RPC p50 0.23ms；而是 Actor 固定 20ms tick 合并等待 + GUI 每帧全量重新 shaping/绘制每行 glyph + 固定 8ms 合并定时器 + 输入 ACK 触发多余重绘）。措施：① Session Actor 低延迟自适应 flush（空闲后首块立即发，突发 2ms 空闲/20ms 上限）；② GUI `TerminalElement` 按 `row_versions`+样式 epoch 缓存已 shaping 行（prepaint 0.5ms）；③ Frame coalescer 前缘节流（距上次 flush ≥8ms 时立即应用，否则剩余时间合并；`frame_pipeline::flush_delay` 单测）；④ 输入/ACK 不再触发无变化重绘（`Pending::SessionInput`/`Ignore` 的 `Response::Ok` 静默、输入本地不发 `cx.notify`）；⑤ dev 构建对 GPUI 渲染热路径（`gpui-pre*`/`gpui-kit`/`gpui-base`/`rabby-gui`）`opt-level=2`，避免 debug 未优化 glyph 绘制主导延迟。实测（debug 二进制，`scripts/perf/run-input-latency.sh`）：
   - Core+PTY+JSON IPC `ll` 逐键（30 次）：首键→首字可见 p50 0.43ms / p95 14.99ms，首键→全部可见 p50 14.91ms / p95 30.80ms（优化前统一约 31.8ms p50；剩余主要为 ConPTY/cmd 回显批处理延迟）；`session.input` RPC p50 0.23ms。
   - 真实 GUI 窗口（SendInput `ll`，20 次，JSON 数据面）：GUI 内 input→首字绘制 p50 3.42ms，input→全部绘制 p50 23.23ms；优化前的探针实测 p50 分别为 50.90ms / 80.75ms；脚本感知首键→首字可见 p50 1.13ms，首键→全部可见 p50 21.46ms（优化前脚本粗时钟 p50 61.15/92.98ms；脚本 `GetSystemTimePreciseAsFileTime` 与 GUI 探针时钟噪声约 ±2ms，paint 为 GPUI prepaint+paint 完成，GPU present 未计入）；`TerminalElement` prepaint+paint p50 由 9.20ms 降至 0.92ms。GUI 共享内存数据面同条件 p50：首字 1.41ms / 全部 20.54ms（与 JSON 差异在噪声内）。
 
-- **共享内存数据面（可选，默认不启用；已实现并实测）**：按上述门槛完成了 Windows 优先的可选 ring/bounded queue 实现（`crates/ipc/src/data_plane.rs` + Core `--data-plane shm`/`DOTTERM_DATA_PLANE=shm` + GUI 自动 opt-in），默认仍全部走 JSON IPC。实测大数据量（1200 行约 99.6 KB 一次输出，3 次中位数）：JSON 模式 IPC 100,394 B / 31 delta / 70.0ms；SHM 模式 IPC 3,383 B（仅小通知）+ 共享内存负载 111,408 B / 35 帧 / 80.1ms（wall time 差异在噪声内，瓶颈在 PTY/Actor/渲染，不在 IPC 拷贝/JSON 体积）。因此**默认保持 JSON IPC**；共享内存适合后续多窗口/高吞吐/流式历史场景下作为可选加速（可将 IPC 传输字节降低约 97%），不改变控制面协议且失败自动回退（见下）。
+- **共享内存数据面（可选，默认不启用；已实现并实测）**：按上述门槛完成了 Windows 优先的可选 ring/bounded queue 实现（`crates/ipc/src/data_plane.rs` + Core `--data-plane shm`/`RABBY_DATA_PLANE=shm` + GUI 自动 opt-in），默认仍全部走 JSON IPC。实测大数据量（1200 行约 99.6 KB 一次输出，3 次中位数）：JSON 模式 IPC 100,394 B / 31 delta / 70.0ms；SHM 模式 IPC 3,383 B（仅小通知）+ 共享内存负载 111,408 B / 35 帧 / 80.1ms（wall time 差异在噪声内，瓶颈在 PTY/Actor/渲染，不在 IPC 拷贝/JSON 体积）。因此**默认保持 JSON IPC**；共享内存适合后续多窗口/高吞吐/流式历史场景下作为可选加速（可将 IPC 传输字节降低约 97%），不改变控制面协议且失败自动回退（见下）。
 
 #### 共享内存数据面（可选加速：实现与启用方式）
 
 启用条件：仅当需要把高吞吐终端输出从 IPC 管道负载中移走，或需要验证/压测可选传输路径时启用；默认关闭，所有客户端行为与正确性不依赖它。
 
-- **启用方式**：Core 启动加 `--data-plane shm`（或环境变量 `DOTTERM_DATA_PLANE=shm` / `1`），`system.hello` 能力列表才包含 `session.dataplane.shm`；GUI 检测到该能力后对可见会话自动发送 `dataPlaneAttach`（失败静默回退 JSON）。CLI/MCP 不 opt-in，继续 JSON IPC。可用 `dotterm core metrics` 查看 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`；对比脚本 `bash scripts/perf/run-input-latency.sh`（含 `-CoreDataPlane shm`）。
-- **传输契约**：控制面仍是长度前缀 JSON IPC；新增 `Request::DataPlaneAttach/DataPlaneDetach`、`Response::DataPlane(DataPlaneInfo{segment_name,slot_count,slot_size,version})`；数据面每段为 32 槽 × 64 KiB 的有界 SPSC ring（Windows `Local\dotterm-shm-<pid>-<nanos>-<n>`，owner-only DACL `D:P(A;;GA;;;OW)`；非 Windows 编译为 `Unsupported` 桩）。每槽携带 `seq` + 长度 + UTF-8 JSON `TerminalDelta` 负载（不引入新二进制协议）。
+- **启用方式**：Core 启动加 `--data-plane shm`（或环境变量 `RABBY_DATA_PLANE=shm` / `1`），`system.hello` 能力列表才包含 `session.dataplane.shm`；GUI 检测到该能力后对可见会话自动发送 `dataPlaneAttach`（失败静默回退 JSON）。CLI/MCP 不 opt-in，继续 JSON IPC。可用 `rabby core metrics` 查看 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`；对比脚本 `bash scripts/perf/run-input-latency.sh`（含 `-CoreDataPlane shm`）。
+- **传输契约**：控制面仍是长度前缀 JSON IPC；新增 `Request::DataPlaneAttach/DataPlaneDetach`、`Response::DataPlane(DataPlaneInfo{segment_name,slot_count,slot_size,version})`；数据面每段为 32 槽 × 64 KiB 的有界 SPSC ring（Windows `Local\rabby-shm-<pid>-<nanos>-<n>`，owner-only DACL `D:P(A;;GA;;;OW)`；非 Windows 编译为 `Unsupported` 桩）。每槽携带 `seq` + 长度 + UTF-8 JSON `TerminalDelta` 负载（不引入新二进制协议）。
 - **小通知与顺序**：Core 先发布负载到 ring，再经现有 IPC 发送极小 `terminalDeltaShm {session_id, seq}` 事件（about 100 B），payload 不经管道；Attach 响应先入 outbox 再激活 writer，避免通知早于客户端打开映射。
 - **背压与回退**：writer 不覆盖未读槽（`seq > read_seq + slot_count` 即满）；ring 满/负载超过单槽/读取 gap 时移除 writer 并发送 `terminalResync`，客户端请求 snapshot 恢复，后续 delta 自动回退 JSON IPC（`shm_fallbacks` 计数）；Detach 后立即恢复 JSON。读取方在 worker 线程解码 payload，不阻塞 UI。
 - **安全与生命周期**：仅本机同用户映射（owner-only DACL，命名不可预测）；校验 magic/version/布局与槽 tag；段随连接断开/Detach 释放（最后一个句柄关闭即销毁）；不包含秘密/会话内容以外的数据；Attach 需会话存在且 Core 启用数据面。
@@ -531,7 +531,7 @@ GUI **不持有**：
 
 ## 7. Workspace 归谁管
 
-- **统一数据布局（docs/09 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`dotterm-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`DOTTERM_DATA_DIR` 覆盖 > 显式便携 `<安装根>/data`（`.portable` 标记或 `DOTTERM_PORTABLE=1` 且安装根可写；只读自动回退）> 每用户数据目录（Windows `%APPDATA%\dotterm`；安装版与开发/测试二进制默认均使用用户目录）。不读取/不迁移旧版 `~/.config/dotterm` 数据。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `dotterm_paths::profiles_dir()`，插件私有数据使用 `dotterm_paths::plugin_data_dir(id)`，不得各自硬编码路径。
+- **统一数据布局（docs/09 §4）**：Core / CLI / GUI / MCP Server 共用 `crates/paths`（`rabby-paths`）解析唯一 `<data-root>/{profiles,logs,state,plugins}`：`RABBY_DATA_DIR` 覆盖 > 显式便携 `<安装根>/data`（`.portable` 标记或 `RABBY_PORTABLE=1` 且安装根可写；只读自动回退）> 每用户数据目录（Windows `%APPDATA%\rabby`；安装版与开发/测试二进制默认均使用用户目录）。不读取/不迁移旧版 `~/.config/rabby` 数据。GUI 打开配置文件夹与新建 Profile 写入均使用同一 `rabby_paths::profiles_dir()`，插件私有数据使用 `rabby_paths::plugin_data_dir(id)`，不得各自硬编码路径。
 
 - Core 只关心 Session，不关心 GUI 标签排列。
 
@@ -541,7 +541,7 @@ GUI **不持有**：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；
   - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则回退到检测到的具体本地 Shell / 首个终端 Profile）。
   - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
-- 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`DOTTERM_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
+- 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`RABBY_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
   - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
   - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
   - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表，`max_lines` 默认 0 表示全部，超过 IPC 单帧上限时保留最新行并置 `truncated`），可见网格仍由 `session.snapshot` 提供。GUI 在收到 snapshot 后若本地滚动历史为空则按本地滚动缓冲容量拉取一次 `session.history` 填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）；若拉取期间已有 delta 累积则按 `history.seq` 合并（覆盖或前置）；GUI 在 Core 声明 `session.history` 能力时拉取，未声明则不请求。
@@ -560,7 +560,7 @@ GUI **不持有**：
 
 - MCP 默认不自动执行高影响 Tool；按 Profile 配置审批策略。
 
-- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `08-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留是 Core 原生功能（`dotterm_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有）；会话录制支持状态栏实时开关（原生 `session.logging` RPC）、`global.logging.sessions.feature_enabled` 功能总开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
+- 日志不记录输入秘密、完整环境变量或敏感命令参数；日志记录/轮转与正则高亮规则见 `08-logging.md`（日志高亮是展示层叠加，不修改终端模型内容）。会话日志写盘/轮转/保留是 Core 原生功能（`rabby_logging::SessionLogSink` 直接由 `apps/core/src/rpc.rs` 持有）；会话录制支持状态栏实时开关（原生 `session.logging` RPC）、`global.logging.sessions.feature_enabled` 功能总开关与 `global.logging.sessions.enabled` 持久化默认开启标志；实时录制复用同一安全日志目录且默认不记录输入；任何日志/错误/界面都不得出现 keychain/密码/passphrase/`secret://` 解析值/MCP Token。
 
 - 子进程清理：Windows 使用 Job Object，Unix 使用进程组与父进程死亡信号。
 

@@ -25,9 +25,9 @@ export BIN_DIR
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   echo "== build (core, cli, gui) =="
-  cargo build -p dotterm-core -p dotterm-cli || exit 2
+  cargo build -p rabby-core -p rabby-cli || exit 2
   if [ "$IS_WINDOWS" = "1" ]; then
-    cargo build -p dotterm-gui || exit 2
+    cargo build -p rabby-gui || exit 2
   fi
 fi
 

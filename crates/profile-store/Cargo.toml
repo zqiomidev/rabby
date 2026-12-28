@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-profile-store"
+name = "rabby-profile-store"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,11 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-paths.workspace = true
-dotterm-profile.workspace = true
-dotterm-profile-detect.workspace = true
-dotterm-protocol.workspace = true
+rabby-brand.workspace = true
+rabby-paths.workspace = true
+rabby-profile.workspace = true
+rabby-profile-detect.workspace = true
+rabby-protocol.workspace = true
 notify.workspace = true
 fs2.workspace = true
 globset.workspace = true

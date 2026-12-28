@@ -1,22 +1,22 @@
 //! YAML comment coverage and comment-retention tests for GUI pure helpers.
 //!
-//! Runs without the `gpu` feature: `cargo test -p dotterm-gui --no-default-features --test yaml_comments`.
+//! Runs without the `gpu` feature: `cargo test -p rabby-gui --no-default-features --test yaml_comments`.
 
-use dotterm_gui::profile_templates::{
+use rabby_gui::profile_templates::{
     new_connection_template, new_profile_template, CONNECTION_TEMPLATES,
 };
-use dotterm_gui::quickbar_logic::{add_quick_command_yaml, update_quick_command_yaml};
-use dotterm_gui::workspace_config::{
+use rabby_gui::quickbar_logic::{add_quick_command_yaml, update_quick_command_yaml};
+use rabby_gui::workspace_config::{
     global_template_with_theme, parse_global_settings, patch_global_theme, patch_global_workspace,
 };
-use dotterm_ui_kit::WorkspaceLayout;
+use rabby_ui_kit::WorkspaceLayout;
 
 fn validate(yaml: &str, file: &str) {
-    let report = dotterm_profile::validate_text(
+    let report = rabby_profile::validate_text(
         yaml,
-        dotterm_profile::Format::Yaml,
+        rabby_profile::Format::Yaml,
         file,
-        &dotterm_profile::SemanticContext::default(),
+        &rabby_profile::SemanticContext::default(),
     );
     assert!(
         !report.has_errors(),
@@ -40,10 +40,10 @@ fn profile_templates_are_comment_free_and_valid() {
     for (kind, _, _) in CONNECTION_TEMPLATES {
         let template = new_connection_template("demo", kind);
         assert_comment_free(&template, &format!("{kind} template"));
-        // Parse + full dotterm_profile validation (L1/L2/L3).
-        let parsed = dotterm_profile::parse::parse(
+        // Parse + full rabby_profile validation (L1/L2/L3).
+        let parsed = rabby_profile::parse::parse(
             &template,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             &format!("{kind}.yaml"),
         )
         .unwrap_or_else(|e| panic!("template {kind} failed L1 parse: {e:?}"));
@@ -173,9 +173,9 @@ appearance:
         assert!(added.contains(comment), "add_quick_command_yaml lost comment {comment}:\n{added}");
     }
     validate(&added, "dev.yaml");
-    let parsed = dotterm_profile::parse::parse(
+    let parsed = rabby_profile::parse::parse(
         &added,
-        dotterm_profile::Format::Yaml,
+        rabby_profile::Format::Yaml,
         "dev.yaml",
     )
     .unwrap();
@@ -196,9 +196,9 @@ appearance:
         assert!(updated.contains(comment), "update_quick_command_yaml lost comment {comment}:\n{updated}");
     }
     validate(&updated, "dev.yaml");
-    let parsed = dotterm_profile::parse::parse(
+    let parsed = rabby_profile::parse::parse(
         &updated,
-        dotterm_profile::Format::Yaml,
+        rabby_profile::Format::Yaml,
         "dev.yaml",
     )
     .unwrap();

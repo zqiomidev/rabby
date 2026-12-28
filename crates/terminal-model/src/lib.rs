@@ -1,4 +1,4 @@
-//! `alacritty_terminal` + `vte` wrapper producing `dotterm_protocol::TerminalDelta` / `TerminalSnapshot`.
+//! `alacritty_terminal` + `vte` wrapper producing `rabby_protocol::TerminalDelta` / `TerminalSnapshot`.
 //!
 //! The model owns one `Term` per session (actor-per-session ownership per `docs/02` §4.2)
 //! and never touches PTYs, I/O or GPU.
@@ -13,7 +13,7 @@ use alacritty_terminal::{
     term::{point_to_viewport, Config, LineDamageBounds, Term, TermDamage},
     vte::ansi::Processor,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalSnapshot,
 };
 

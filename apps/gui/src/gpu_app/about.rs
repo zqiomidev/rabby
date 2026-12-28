@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled as _,
 };
@@ -74,7 +74,7 @@ fn fetch_latest_release() -> UpdateStatus {
                 "--max-time",
                 "8",
                 "-H",
-                "User-Agent: dotterm",
+                format!("User-Agent: {}", rabby_brand::USER_AGENT).as_str(),
                 "-H",
                 "Accept: application/vnd.github+json",
                 &api,
@@ -161,7 +161,7 @@ impl GuiApp {
         self.settings_ui.about.status = None;
         self.settings_ui.about.rx = Some(rx);
         std::thread::Builder::new()
-            .name("dotterm-update-check".into())
+            .name("rabby-update-check".into())
             .spawn(move || {
                 let _ = tx.send(fetch_latest_release());
             })
@@ -208,7 +208,7 @@ impl GuiApp {
         let auto_update = self.settings.auto_update;
         let checking = self.settings_ui.about.checking;
         let update_status = self.settings_ui.about.status.clone();
-        let log_dir = dotterm_logging::resolve_app_dir(&dotterm_logging::LoggingConfig::default());
+        let log_dir = rabby_logging::resolve_app_dir(&rabby_logging::LoggingConfig::default());
         let log_dir_text = log_dir.to_string_lossy().to_string();
         let version = current_version();
         let repo_url = env!("CARGO_PKG_REPOSITORY");
@@ -323,7 +323,7 @@ impl GuiApp {
                             .line_height(p.text_metric(MetricsKey::LineHeightHeading))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text_primary)
-                            .child(SharedString::from("Dotterm")),
+                            .child(SharedString::from(rabby_brand::DISPLAY_NAME)),
                     )
                     .child(
                         div()
@@ -454,7 +454,7 @@ impl GuiApp {
             .control(
                 OpenFolderField::new(
                     "settings-about-config-folder",
-                    dotterm_paths::profiles_dir().to_string_lossy().to_string(),
+                    rabby_paths::profiles_dir().to_string_lossy().to_string(),
                     "",
                     t("settings.about.open_config_folder"),
                 )

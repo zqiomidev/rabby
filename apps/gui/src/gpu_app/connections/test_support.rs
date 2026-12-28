@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use dotterm_theme::{Color, MetricsKey, ResolvedTheme};
+use rabby_theme::{Color, MetricsKey, ResolvedTheme};
 use gpui::{
     anchored, deferred, div, point, px, Anchor, AnyElement, Bounds, ClickEvent,
     Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,

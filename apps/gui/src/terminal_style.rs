@@ -1,13 +1,13 @@
-//! Pure mapping from `dotterm_terminal_render::ResolvedStyle` to concrete theme colors
+//! Pure mapping from `rabby_terminal_render::ResolvedStyle` to concrete theme colors
 //! and paint attributes. No GPUI or window types, so it is unit-tested without
 //! the `gpu` feature.
 
-use dotterm_logging::HighlightStyle;
-use dotterm_terminal_render::{
+use rabby_logging::HighlightStyle;
+use rabby_terminal_render::{
     resolve_highlight_color, xterm_256_color, HighlightOverlay, ResolvedStyle, StyleColor,
     StyleFlags,
 };
-use dotterm_theme::{Color, ResolvedTheme, TokenKey};
+use rabby_theme::{Color, ResolvedTheme, TokenKey};
 
 /// Concrete colors and attributes used to paint one terminal span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,8 +126,8 @@ pub fn resolve_highlight_overlay(style: &HighlightStyle, theme: &ResolvedTheme) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_terminal_render::EXTENDED_STYLE_FLAG;
-    use dotterm_theme::ThemeRegistry;
+    use rabby_terminal_render::EXTENDED_STYLE_FLAG;
+    use rabby_theme::ThemeRegistry;
 
     fn theme() -> ResolvedTheme {
         ThemeRegistry::with_builtins()
@@ -290,8 +290,8 @@ mod tests {
     fn highlight_overlay_resolves_hex_and_theme_tokens() {
         let theme = theme();
         let style = HighlightStyle {
-            fg: Some(dotterm_logging::HighlightColor::parse("#FF6B6B")),
-            bg: Some(dotterm_logging::HighlightColor::parse("token:status.danger")),
+            fg: Some(rabby_logging::HighlightColor::parse("#FF6B6B")),
+            bg: Some(rabby_logging::HighlightColor::parse("token:status.danger")),
             bold: Some(true),
             invert: Some(false),
             ..Default::default()

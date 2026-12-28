@@ -1,4 +1,4 @@
-//! YAML templates for creating new Dotterm configuration files (config files).
+//! YAML templates for creating new Rabby configuration files (config files).
 
 pub fn validate_profile_id(id: &str) -> bool {
     let mut chars = id.chars();
@@ -44,7 +44,7 @@ terminal:
 /// YAML skeleton for a new Profile of the given connection type.
 ///
 /// Only active minimal fields are emitted (no comments); every template
-/// validates cleanly with `dotterm_profile::validate_text`.
+/// validates cleanly with `rabby_profile::validate_text`.
 pub fn new_connection_template(id: &str, kind: &str) -> String {
     let head = match kind {
         "ssh" => format!(

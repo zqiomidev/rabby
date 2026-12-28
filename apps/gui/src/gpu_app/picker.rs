@@ -13,8 +13,8 @@ use gpui::{
     div, px, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
-use dotterm_theme::{Color, MetricsKey};
-use dotterm_ui_kit::{PickerGroup, PickerItem, PickerRow};
+use rabby_theme::{Color, MetricsKey};
+use rabby_ui_kit::{PickerGroup, PickerItem, PickerRow};
 
 use super::icons::ui_icon_inline;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color, ShellIconKind};

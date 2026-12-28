@@ -165,14 +165,16 @@ where
                     Ok(h) => h,
                     Err(_) => continue,
                 };
-                if let Ok(expected) = std::env::var("DOTTERM_PLUGIN_ID") {
+                if let Ok(expected) = std::env::var(rabby_brand::ENV_PLUGIN_ID) {
                     let expected = expected.trim();
                     if !expected.is_empty() && expected != parsed.plugin_id {
                         return Err(SdkError::new(
                             ErrorCode::InvalidArgument,
                             format!(
-                                "host hello plugin_id '{}' does not match DOTTERM_PLUGIN_ID '{}'",
-                                parsed.plugin_id, expected
+                                "host hello plugin_id '{}' does not match {} '{}'",
+                                parsed.plugin_id,
+                                rabby_brand::ENV_PLUGIN_ID,
+                                expected
                             ),
                         ));
                     }

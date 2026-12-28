@@ -8,16 +8,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use dotterm_plugin::{
+use rabby_plugin::{
     discover_plugins, DiscoveryOptions, DiscoveredPlugin, PermissionSet, PluginHostOptions,
     PluginProcess, RuntimeKind,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     is_valid_plugin_id, PluginActionResult, PluginAuditEntry, PluginContributions, PluginKind,
     PluginRuntimeState, PluginStatus, PLUGIN_API_MAJOR,
 };
-use dotterm_profile::{parse_plugins_strict, GlobalPluginsConfig};
-use dotterm_profile_store::ProfileStore;
+use rabby_profile::{parse_plugins_strict, GlobalPluginsConfig};
+use rabby_profile_store::ProfileStore;
 use sha2::Digest as _;
 
 use crate::wasm_plugins::{WasmActionError, WasmActionOutcome, WasmRuntime};
@@ -43,7 +43,7 @@ struct Registry {
 #[derive(Debug, Clone)]
 pub struct PluginAccess {
     pub plugin_id: String,
-    pub manifest: dotterm_plugin::PluginManifest,
+    pub manifest: rabby_plugin::PluginManifest,
     pub digest: String,
     pub enabled: bool,
     pub permissions: PermissionSet,
@@ -102,12 +102,12 @@ impl PluginManager {
         let discovered = discover_plugins(&self.dirs, &self.discovery_options);
         let config = plugins_config(store);
         let mut to_stop: Vec<PluginProcess> = Vec::new();
-        let mut to_load_wasm: Vec<(String, PathBuf, String, dotterm_plugin::WasmRuntimeSpec)> =
+        let mut to_load_wasm: Vec<(String, PathBuf, String, rabby_plugin::WasmRuntimeSpec)> =
             Vec::new();
         {
             let mut reg = self.registry.lock().expect("plugin registry lock");
             reg.discovered = discovered;
-            let mut desired_external: BTreeMap<String, (dotterm_plugin::PluginManifest, PathBuf, String)> =
+            let mut desired_external: BTreeMap<String, (rabby_plugin::PluginManifest, PathBuf, String)> =
                 BTreeMap::new();
             for plugin in &reg.discovered {
                 let Some(manifest) = plugin.manifest().cloned() else {
@@ -213,7 +213,7 @@ impl PluginManager {
         id: &str,
         dir: &PathBuf,
         digest: &str,
-        spec: &dotterm_plugin::WasmRuntimeSpec,
+        spec: &rabby_plugin::WasmRuntimeSpec,
     ) {
         let path = dir.join(spec.file.replace('\\', "/"));
         let bytes = match fs::read(&path) {
@@ -223,7 +223,7 @@ impl PluginManager {
                 return;
             }
         };
-        if bytes.len() > dotterm_plugin::MAX_WASM_BYTES as usize {
+        if bytes.len() > rabby_plugin::MAX_WASM_BYTES as usize {
             self.set_wasm_error(id, "WASM module exceeds size limit");
             return;
         }
@@ -672,7 +672,7 @@ impl PluginManager {
         &self,
         plugin_id: &str,
         access: &PluginAccess,
-        wasm_defaults: &dotterm_profile::GlobalWasmConfig,
+        wasm_defaults: &rabby_profile::GlobalWasmConfig,
         action_id: &str,
         session_id: Option<&str>,
         args: &BTreeMap<String, String>,
@@ -826,13 +826,13 @@ fn sanitize_grant_list(list: &[String], is_ops: bool) -> Vec<String> {
     let mut out = Vec::new();
     for raw in list {
         let name = raw.trim();
-        if dotterm_protocol::is_plugin_forbidden_permission(name) {
+        if rabby_protocol::is_plugin_forbidden_permission(name) {
             continue;
         }
         let known = if is_ops {
-            dotterm_protocol::is_known_plugin_operation(name)
+            rabby_protocol::is_known_plugin_operation(name)
         } else {
-            dotterm_protocol::is_known_plugin_event(name)
+            rabby_protocol::is_known_plugin_event(name)
         };
         if known && !out.iter().any(|x| x == name) {
             out.push(name.to_string());
@@ -876,7 +876,7 @@ mod tests {
         .unwrap();
         let store = ProfileStore::with_dirs(vec![(
             dir.path().to_path_buf(),
-            dotterm_profile_store::ProfileScope::Extra,
+            rabby_profile_store::ProfileScope::Extra,
         )]);
         let cfg = plugins_config(&store);
         assert_eq!(cfg.wasm.timeout_ms, Some(2500));

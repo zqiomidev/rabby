@@ -12,11 +12,11 @@
 //!       events: [session.state_changed]
 //! ```
 
-use dotterm_protocol::{
+use rabby_protocol::{
     is_known_plugin_event, is_known_plugin_operation, is_plugin_forbidden_permission,
     is_valid_plugin_id,
 };
-use dotterm_profile::{GlobalPluginEntry, GlobalPluginsConfig};
+use rabby_profile::{GlobalPluginEntry, GlobalPluginsConfig};
 
 #[derive(Debug, Clone, Default)]
 pub struct GlobalPluginEntryUpdate {
@@ -33,7 +33,7 @@ pub struct GlobalPluginEntryUpdate {
 pub fn parse_plugins_yaml(content: &str) -> Result<Option<GlobalPluginsConfig>, String> {
     let value: serde_json::Value =
         serde_yaml::from_str(content).map_err(|e| format!("invalid YAML: {e}"))?;
-    dotterm_profile::parse_plugins_strict(&value).map_err(|e| format!("invalid plugins section: {e}"))
+    rabby_profile::parse_plugins_strict(&value).map_err(|e| format!("invalid plugins section: {e}"))
 }
 
 fn validate_grant_list(list: &[String], is_ops: bool) -> Result<Vec<String>, String> {
@@ -43,7 +43,7 @@ fn validate_grant_list(list: &[String], is_ops: bool) -> Result<Vec<String>, Str
         if name.is_empty() {
             return Err("permission names must not be empty".into());
         }
-        if is_plugin_forbidden_permission(name) || dotterm_profile::is_secret_like(name) {
+        if is_plugin_forbidden_permission(name) || rabby_profile::is_secret_like(name) {
             return Err(format!(
                 "permission '{name}' touches secret/keychain material and can never be granted to a plugin"
             ));
@@ -55,9 +55,9 @@ fn validate_grant_list(list: &[String], is_ops: bool) -> Result<Vec<String>, Str
         };
         if !known {
             let supported = if is_ops {
-                dotterm_protocol::PLUGIN_OPERATIONS.join(", ")
+                rabby_protocol::PLUGIN_OPERATIONS.join(", ")
             } else {
-                dotterm_protocol::PLUGIN_EVENTS.join(", ")
+                rabby_protocol::PLUGIN_EVENTS.join(", ")
             };
             return Err(format!(
                 "unknown plugin {} '{name}' (supported: {supported})",
@@ -202,7 +202,7 @@ pub fn patch_global_plugins(
     root_map.insert(plugins_key, serde_yaml::Value::Mapping(plugins_map));
 
     // Prefer the line-based patch so comments in user global.yaml
-    // survive `dotterm plugin enable/disable`. Fall back to re-serializing only
+    // survive `rabby plugin enable/disable`. Fall back to re-serializing only
     // for uncommon flow-style documents that cannot be patched safely.
     if let Some(patched) = patch_plugins_text(content, id, &expected) {
         if let Ok(Some(cfg)) = parse_plugins_yaml(&patched) {

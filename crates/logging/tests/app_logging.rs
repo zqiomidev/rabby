@@ -8,7 +8,7 @@ use std::{
 };
 
 use chrono::{TimeZone as _, Utc};
-use dotterm_logging::{
+use rabby_logging::{
     init_app_logging, AppEventFormatter, AppLogFormat, AppLoggingOptions, LoggingConfig,
     ManualClock, Timezone,
 };

@@ -1,13 +1,13 @@
 //! Source ranges and structured diagnostics (L1 / L2 / L3).
 //!
-//! `dotterm_protocol::Diagnostic` carries 1-based line/column ranges. A lightweight
+//! `rabby_protocol::Diagnostic` carries 1-based line/column ranges. A lightweight
 //! line scanner builds a `JSON Pointer -> SourceRange` table from the original
 //! YAML text so that `jsonschema` pointer errors can be mapped back to
 //! precise source locations without adding a CST parser dependency.
 
 use std::collections::BTreeMap;
 
-pub use dotterm_protocol::Diagnostic;
+pub use rabby_protocol::Diagnostic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {

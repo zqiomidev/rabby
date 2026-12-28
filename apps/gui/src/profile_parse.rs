@@ -7,9 +7,9 @@
 
 use std::collections::HashMap;
 
-use dotterm_protocol::Target;
+use rabby_protocol::Target;
 use serde_yaml::Value;
-use dotterm_ui_kit::QuickChip;
+use rabby_ui_kit::QuickChip;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProfileMeta {

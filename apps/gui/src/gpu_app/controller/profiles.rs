@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use gpui::{
     Context, Window,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     Event, ProfileDocument, ProfileSummary, SessionState,
 };
 
@@ -532,7 +532,7 @@ impl GuiApp {
                 let mut meta = parse_profile_meta(&content);
                 if meta.path.is_none() {
                     meta.path = Some(
-                        dotterm_paths::profiles_dir()
+                        rabby_paths::profiles_dir()
                             .join(format!("{profile_id}.yaml"))
                             .to_string_lossy()
                             .into_owned(),

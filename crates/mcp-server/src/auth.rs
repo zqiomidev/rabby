@@ -1,7 +1,7 @@
 //! Streamable HTTP Bearer token authentication (docs/06 §3–§4).
 //!
 //! - The token comes from `global.mcp_server.http.auth.token_secret`
-//!   resolved through `dotterm_secrets::SecretResolver` (OS keychain) at startup and
+//!   resolved through `rabby_secrets::SecretResolver` (OS keychain) at startup and
 //!   held only in memory.
 //! - Verification is a constant-time comparison of the `Authorization:
 //!   Bearer <token>` value; missing/invalid credentials always return the same
@@ -15,8 +15,8 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use dotterm_core_client::ClientError;
-use dotterm_secrets::{SecretResolver, SecretValue};
+use rabby_core_client::ClientError;
+use rabby_secrets::{SecretResolver, SecretValue};
 
 /// Constant-time byte comparison. Length differences are folded into the
 /// accumulator and the loop still scans the longer input so timing does not
@@ -122,7 +122,7 @@ pub fn with_bearer_auth(router: axum::Router, token: SecretValue) -> axum::Route
 /// any secret value.
 pub fn resolve_bearer_token(reference: &str) -> Result<SecretValue, ClientError> {
     let reference = reference.trim();
-    if !dotterm_profile::is_valid_mcp_token(reference) {
+    if !rabby_profile::is_valid_mcp_token(reference) {
         return Err(ClientError::new(
             "mcp_http_token_required",
             "mcp_server.http.auth.token_secret must be a valid secret://<namespace>/<id>/<field> reference or a generated high-entropy base64 token",
@@ -135,14 +135,14 @@ pub fn resolve_bearer_token(reference: &str) -> Result<SecretValue, ClientError>
     let resolver = SecretResolver::default();
     resolver.resolve(reference).map_err(|error| {
         let detail = match &error {
-            dotterm_secrets::SecretsError::NotFound(_) => {
+            rabby_secrets::SecretsError::NotFound(_) => {
                 "secret is not configured in the OS keychain (set it with `cli secret set`)".to_string()
             }
-            dotterm_secrets::SecretsError::InvalidFormat(_) => "invalid secret reference".to_string(),
-            dotterm_secrets::SecretsError::BackendUnavailable { detail, .. } => {
+            rabby_secrets::SecretsError::InvalidFormat(_) => "invalid secret reference".to_string(),
+            rabby_secrets::SecretsError::BackendUnavailable { detail, .. } => {
                 format!("OS keychain backend unavailable: {detail}")
             }
-            dotterm_secrets::SecretsError::Keychain { detail, .. } => {
+            rabby_secrets::SecretsError::Keychain { detail, .. } => {
                 format!("OS keychain error: {detail}")
             }
         };

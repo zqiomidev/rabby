@@ -1,12 +1,12 @@
 //! Pure display-layer log highlight rendering (docs/08 §5).
 //!
-//! Rules come from `dotterm_logging` (typed config + compiled `regex` matchers).
+//! Rules come from `rabby_logging` (typed config + compiled `regex` matchers).
 //! This module maps text match spans to terminal cell columns (handling wide
 //! CJK/emoji cells and combining marks without splitting a cell) and overlays
 //! the resulting style on [`ResolvedStyle`]. It never mutates the terminal
 //! model or protocol data; the GUI simply paints the overlaid frame.
 
-use dotterm_logging::{
+use rabby_logging::{
     HighlightColor, HighlightRuleSet, HighlightStyle, ResolvedHighlightColor,
 };
 use unicode_width::UnicodeWidthChar;
@@ -416,7 +416,7 @@ pub fn highlighted_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_logging::{
+    use rabby_logging::{
         HighlightAction, HighlightRule, HighlightScope, HighlightScopeKind,
     };
 

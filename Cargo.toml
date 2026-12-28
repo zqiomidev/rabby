@@ -1,9 +1,10 @@
 # ============================================================================
-# 项目元信息唯一事实来源（Single Source of Truth）
+# 品牌与 Cargo 元信息
 # ----------------------------------------------------------------------------
-# 项目名字、版本、仓库、许可证、作者、Rust 版本等全部在此维护。
-# 所有 crate 通过 `*.workspace = true` 继承，禁止在各子 crate 重复写死。
-# 后续改名/升版/换仓库，只需修改本文件的 [workspace.package]。
+# 品牌唯一源：仓库根 brand.toml（运行时由 crates/brand 生成常量；整体改名用
+# `cargo run -p brand-tool -- rename <NewName>`）。
+# Cargo 包元信息仍在此 [workspace.package] 由各 crate 继承；
+# `cargo run -p brand-tool -- check` 校验两者一致。
 # ============================================================================
 [workspace]
 resolver = "2"
@@ -13,6 +14,7 @@ members = [
     "apps/cli",
     "apps/gui",
     "tools/docs",
+    "tools/brand",
 ]
 default-members = ["crates/*", "apps/core", "apps/cli"]
 
@@ -21,38 +23,39 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "Apache-2.0"
-authors = ["Dotterm Contributors"]
-repository = "https://github.com/dotterm/dotterm"
-homepage = "https://github.com/dotterm/dotterm"
-description = "Dotterm — a lightweight, file-centric terminal workspace driven by Profile manifests"
-keywords = ["dotterm", "terminal", "profile", "pty", "ssh", "mcp"]
+authors = ["Rabby Contributors"]
+repository = "https://github.com/rabby/rabby"
+homepage = "https://github.com/rabby/rabby"
+description = "Rabby — a lightweight, file-centric terminal workspace driven by Profile manifests"
+keywords = ["rabby", "terminal", "profile", "pty", "ssh", "mcp"]
 categories = ["command-line-utilities"]
 
 [workspace.metadata]
-brand = "Dotterm"
+brand = "Rabby"
 
 [workspace.dependencies]
 # 内部 crate
-dotterm-protocol = { path = "crates/protocol" }
-dotterm-paths = { path = "crates/paths" }
-dotterm-ipc = { path = "crates/ipc" }
-dotterm-core-client = { path = "crates/core-client" }
-dotterm-sdk = { path = "crates/sdk" }
-dotterm-profile = { path = "crates/profile" }
-dotterm-profile-store = { path = "crates/profile-store" }
-dotterm-profile-detect = { path = "crates/profile-detect" }
-dotterm-logging = { path = "crates/logging" }
-dotterm-session = { path = "crates/session" }
-dotterm-secrets = { path = "crates/secrets" }
-dotterm-terminal-model = { path = "crates/terminal-model" }
-dotterm-terminal-input = { path = "crates/terminal-input" }
-dotterm-terminal-render = { path = "crates/terminal-render" }
-dotterm-theme = { path = "crates/theme" }
-dotterm-ui-kit = { path = "crates/ui-kit" }
-dotterm-adapter-pty = { path = "crates/adapter-pty" }
-dotterm-adapter-ssh = { path = "crates/adapter-ssh" }
-dotterm-plugin = { path = "crates/plugin" }
-dotterm-mcp-server = { path = "crates/mcp-server" }
+rabby-brand = { path = "crates/brand" }
+rabby-protocol = { path = "crates/protocol" }
+rabby-paths = { path = "crates/paths" }
+rabby-ipc = { path = "crates/ipc" }
+rabby-core-client = { path = "crates/core-client" }
+rabby-sdk = { path = "crates/sdk" }
+rabby-profile = { path = "crates/profile" }
+rabby-profile-store = { path = "crates/profile-store" }
+rabby-profile-detect = { path = "crates/profile-detect" }
+rabby-logging = { path = "crates/logging" }
+rabby-session = { path = "crates/session" }
+rabby-secrets = { path = "crates/secrets" }
+rabby-terminal-model = { path = "crates/terminal-model" }
+rabby-terminal-input = { path = "crates/terminal-input" }
+rabby-terminal-render = { path = "crates/terminal-render" }
+rabby-theme = { path = "crates/theme" }
+rabby-ui-kit = { path = "crates/ui-kit" }
+rabby-adapter-pty = { path = "crates/adapter-pty" }
+rabby-adapter-ssh = { path = "crates/adapter-ssh" }
+rabby-plugin = { path = "crates/plugin" }
+rabby-mcp-server = { path = "crates/mcp-server" }
 
 # 序列化与配置
 serde = { version = "1", features = ["derive"] }
@@ -121,7 +124,7 @@ debug = "line-tables-only"
 
 # Performance: keep the GPU text/render hot path (GPUI glyph painting) optimized
 # even in `cargo build` dev binaries, so interactive input latency is not
-# dominated by unoptimized debug rendering in `target/debug/dotterm-gui.exe`.
+# dominated by unoptimized debug rendering in `target/debug/rabby-gui.exe`.
 [profile.dev.package.gpui-pre]
 opt-level = 2
 [profile.dev.package.gpui-pre-windows]
@@ -136,5 +139,5 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.gpui-base]
 opt-level = 2
-[profile.dev.package.dotterm-gui]
+[profile.dev.package.rabby-gui]
 opt-level = 2

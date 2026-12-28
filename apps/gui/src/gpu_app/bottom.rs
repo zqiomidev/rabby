@@ -11,8 +11,8 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
 };
-use dotterm_theme::MetricsKey;
-use dotterm_ui_kit::layout;
+use rabby_theme::MetricsKey;
+use rabby_ui_kit::layout;
 
 use super::icons::{ui_icon_inline, IconTier};
 use super::widgets::*;

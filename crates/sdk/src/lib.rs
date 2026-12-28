@@ -1,9 +1,9 @@
-//! # dotterm-sdk
+//! # rabby-sdk
 //!
 //! Stable Rust SDK for external programs, scripts and plugin processes to
-//! control Dotterm Core (docs/10-plugin-sdk.md).
+//! control Rabby Core (docs/10-plugin-sdk.md).
 //!
-//! The SDK is a thin facade over `dotterm-core-client`: parameter validation,
+//! The SDK is a thin facade over `rabby-core-client`: parameter validation,
 //! routing targets, snapshot rendering, wait polling and error codes are shared
 //! with the CLI and MCP Server, so behavior cannot drift.
 //!
@@ -14,9 +14,9 @@
 //! (`plugin` for [`PluginClient`]); secrets/keychain values are never exposed.
 //!
 //! ```no_run
-//! use dotterm_sdk::{Client, ClientOptions, SessionOpenOptions};
+//! use rabby_sdk::{Client, ClientOptions, SessionOpenOptions};
 //!
-//! # async fn demo() -> Result<(), dotterm_sdk::SdkError> {
+//! # async fn demo() -> Result<(), rabby_sdk::SdkError> {
 //! let client = Client::connect(ClientOptions::default()).await?;
 //! println!("core {} protocol {}", client.handshake().core_version, client.handshake().protocol_version);
 //!
@@ -32,8 +32,8 @@
 //! let mut sub = client.events().subscribe_all().await?;
 //! while let Some(event) = sub.next().await {
 //!     match event? {
-//!         dotterm_sdk::Event::SessionStateChanged { state, .. }
-//!             if state == dotterm_sdk::SessionState::Closed => break,
+//!         rabby_sdk::Event::SessionStateChanged { state, .. }
+//!             if state == rabby_sdk::SessionState::Closed => break,
 //!         _ => {}
 //!     }
 //! }
@@ -66,8 +66,8 @@ pub mod plugin_runtime;
 pub mod types;
 
 /// Public plugin model (manifest, permissions, discovery and external process
-/// runtime), re-exported from `dotterm-plugin` for plugin authors.
-pub use dotterm_plugin as plugin_api;
+/// runtime), re-exported from `rabby-plugin` for plugin authors.
+pub use rabby_plugin as plugin_api;
 
 pub use blocking::{
     BlockingClient, BlockingCommandOps, BlockingDataPlaneSession, BlockingEvents,

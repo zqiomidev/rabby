@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use dotterm_profile::{ConnectionConfig, Profile};
+use rabby_profile::{ConnectionConfig, Profile};
 
 use crate::AdapterError;
 
@@ -135,14 +135,14 @@ impl TelnetSpawnSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::Profile;
+    use rabby_profile::Profile;
 
     fn telnet_profile(connection_yaml: &str) -> Profile {
         let yaml = format!(
             "schema_version: 1\nid: core-switch\nkind: terminal\nconnection:\n  type: telnet\n{connection_yaml}"
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "core-switch.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "core-switch.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     #[test]
@@ -177,8 +177,8 @@ mod tests {
     #[test]
     fn falls_back_to_terminal_encoding() {
         let yaml = "schema_version: 1\nid: sw\nkind: terminal\nconnection:\n  type: telnet\n  host: sw.local\nterminal:\n  encoding: utf8\n";
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "sw.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "sw.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         let spec = TelnetSpawnSpec::from_profile(&profile, 80, 24).unwrap();
         assert_eq!(spec.encoding, TelnetEncoding::Utf8);
     }
@@ -202,8 +202,8 @@ mod tests {
     #[test]
     fn non_telnet_profile_is_rejected() {
         let yaml = "schema_version: 1\nid: local\nkind: terminal\nconnection:\n  type: local\n";
-        let parsed = dotterm_profile::parse::parse(yaml, dotterm_profile::Format::Yaml, "local.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "local.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         assert!(matches!(
             TelnetSpawnSpec::from_profile(&profile, 80, 24),
             Err(AdapterError::NotTelnet)

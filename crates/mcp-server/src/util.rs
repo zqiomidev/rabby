@@ -3,7 +3,7 @@
 //! Shared parameter parsing / target / snapshot / input logic lives in
 //! `crates/core-client`.
 
-use dotterm_core_client::ClientError;
+use rabby_core_client::ClientError;
 use rmcp::{
     handler::server::common::schema_for_input,
     model::{CallToolResult, ContentBlock, JsonObject},
@@ -135,7 +135,7 @@ pub fn error_json(code: &str, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_core_client::ClientError;
+    use rabby_core_client::ClientError;
 
     #[test]
     fn tool_error_serializes_code_and_extra() {
@@ -186,13 +186,13 @@ mod tests {
     #[test]
     fn parse_args_rejects_missing_and_unknown_fields() {
         let empty = JsonObject::new();
-        let err = parse_args::<dotterm_core_client::ProfileIdParams>(empty).unwrap_err();
+        let err = parse_args::<rabby_core_client::ProfileIdParams>(empty).unwrap_err();
         assert_eq!(err.code, "invalid_argument");
 
         let mut args = JsonObject::new();
         args.insert("id".into(), json!("demo"));
         args.insert("typo".into(), json!(1));
-        let err = parse_args::<dotterm_core_client::ProfileIdParams>(args).unwrap_err();
+        let err = parse_args::<rabby_core_client::ProfileIdParams>(args).unwrap_err();
         assert_eq!(err.code, "invalid_argument");
         assert!(err.message.contains("typo") || err.message.contains("unknown field"));
     }
@@ -202,14 +202,14 @@ mod tests {
         let mut args = JsonObject::new();
         args.insert("session_id".into(), json!("s1"));
         args.insert("format".into(), json!("json"));
-        let parsed = parse_args::<dotterm_core_client::SessionSnapshotParams>(args).unwrap();
+        let parsed = parse_args::<rabby_core_client::SessionSnapshotParams>(args).unwrap();
         assert_eq!(parsed.session_id, "s1");
-        assert_eq!(parsed.format, Some(dotterm_core_client::SnapshotFormat::Json));
+        assert_eq!(parsed.format, Some(rabby_core_client::SnapshotFormat::Json));
 
         let mut bad = JsonObject::new();
         bad.insert("session_id".into(), json!("s1"));
         bad.insert("format".into(), json!("yaml"));
-        let err = parse_args::<dotterm_core_client::SessionSnapshotParams>(bad).unwrap_err();
+        let err = parse_args::<rabby_core_client::SessionSnapshotParams>(bad).unwrap_err();
         assert_eq!(err.code, "invalid_argument");
     }
 
@@ -228,13 +228,13 @@ mod tests {
 
     #[test]
     fn schema_for_generates_strict_object_schema() {
-        let schema = schema_for::<dotterm_core_client::ProfileSaveParams>();
+        let schema = schema_for::<rabby_core_client::ProfileSaveParams>();
         assert_eq!(schema["type"], "object");
         assert_eq!(
             required(&schema),
             vec!["id", "expected_revision", "content"]
         );
-        let input = schema_for::<dotterm_core_client::SessionInputParams>();
+        let input = schema_for::<rabby_core_client::SessionInputParams>();
         assert!(required(&input).is_empty());
     }
 }

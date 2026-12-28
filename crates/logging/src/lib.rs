@@ -1,4 +1,4 @@
-//! Logging infrastructure for dotterm (docs/08 §1-§4, §6).
+//! Logging infrastructure for rabby (docs/08 §1-§4, §6).
 //!
 //! - [`config`]: serde/JsonSchema configuration model shared with
 //!   `crates/profile` (`global.logging`, `runtime.logging`) plus path resolution.
@@ -12,7 +12,7 @@
 //! - [`tracing_fmt`]: tracing subscriber integration for the app/debug log.
 //! - [`highlights`]: typed regex highlight rule model, validation and compiled
 //!   line matching (docs/08 §5). Rendering overlays live in
-//!   `dotterm-terminal-render`.
+//!   `rabby-terminal-render`.
 
 pub mod async_writer;
 pub mod config;
@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn dir_validation_rejects_empty_control_and_invalid_chars() {
         assert!(validate_log_dir("logs/sessions").is_ok());
-        assert!(validate_log_dir("~/.local/state/dotterm/logs").is_ok());
+        assert!(validate_log_dir("~/.local/state/rabby/logs").is_ok());
         assert!(validate_log_dir("C:\\Users\\me\\logs").is_ok());
         assert!(validate_log_dir("").is_err());
         assert!(validate_log_dir("   ").is_err());
@@ -481,11 +481,11 @@ mod tests {
     fn default_log_root_is_platform_specific_and_relative_dirs_anchor_to_base() {
         let root = default_log_root();
         let text = root.to_string_lossy().to_lowercase();
-        assert!(text.contains("dotterm"), "unexpected default log root: {text}");
+        assert!(text.contains("rabby"), "unexpected default log root: {text}");
         #[cfg(windows)]
-        assert!(text.ends_with("dotterm\\logs") || text.ends_with("dotterm/logs"), "{text}");
+        assert!(text.ends_with("rabby\\logs") || text.ends_with("rabby/logs"), "{text}");
         #[cfg(target_os = "linux")]
-        assert!(text.ends_with("dotterm/logs"), "{text}");
+        assert!(text.ends_with("rabby/logs"), "{text}");
 
         // Relative `logs/sessions` resolves under the base data dir.
         let resolved = resolve_dir_path("logs/sessions");

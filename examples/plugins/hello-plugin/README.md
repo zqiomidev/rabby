@@ -1,4 +1,4 @@
-# Hello Plugin（Dotterm 示例插件）
+# Hello Plugin（Rabby 示例插件）
 
 这是 `docs/10-plugin-sdk.md` §6.4「v1 精选插件能力面」的示例插件：独立外部进程、声明式 Manifest、最小权限、工具栏/动作与数据贡献。
 
@@ -16,16 +16,16 @@ hello-plugin/
 ## 本地验证
 
 ```bash
-dotterm plugin validate examples/plugins/hello-plugin
+rabby plugin validate examples/plugins/hello-plugin
 ```
 
 ## 安装与启用（Profile-first）
 
-1. 把 `hello-plugin/` 复制到用户插件目录 `<数据根>/plugins/`（Windows 默认 `%APPDATA%\dotterm\plugins`；便携版为 `<解压目录>/data/plugins`），或用 `dotterm-core --plugin-dir examples/plugins` 启动 Core。
+1. 把 `hello-plugin/` 复制到用户插件目录 `<数据根>/plugins/`（Windows 默认 `%APPDATA%\rabby\plugins`；便携版为 `<解压目录>/data/plugins`），或用 `rabby-daemon --plugin-dir examples/plugins` 启动 Core。
 2. 在用户 `global.yaml`（`<数据根>/profiles/global.yaml`）启用并显式授权（默认拒绝）：
 
    ```bash
-   dotterm plugin enable com.dotterm.example.hello \
+   rabby plugin enable com.rabby.example.hello \
      --operation session.list \
      --operation session.read \
      --operation hooks.subscribe \
@@ -34,7 +34,7 @@ dotterm plugin validate examples/plugins/hello-plugin
      --event session.state_changed
    ```
 
-   等价 YAML（`dotterm plugin enable/disable` 会保留 `global.yaml` 原有注释与其他配置段）：
+   等价 YAML（`rabby plugin enable/disable` 会保留 `global.yaml` 原有注释与其他配置段）：
 
    ```yaml
    # ============================================================================
@@ -43,7 +43,7 @@ dotterm plugin validate examples/plugins/hello-plugin
    # 有效权限 = 插件 Manifest 声明 ∩ 此处显式授权；secret/keychain 等能力硬禁止。
    plugins:
      entries:
-       com.dotterm.example.hello:
+       com.rabby.example.hello:
          # 是否启用该插件（默认 false）
          enabled: true
          # 授权的 Core 操作（按需最小化）
@@ -52,7 +52,7 @@ dotterm plugin validate examples/plugins/hello-plugin
          events: [session.opened, session.closed, session.state_changed]
    ```
 
-3. 查看状态与声明式贡献：`dotterm plugin list`。GUI 会话工具栏会在存在 `location: session_toolbar_more` 的工具栏项时显示「更多」菜单，点击由 Core 以有界超时向插件进程投递 `action`。
+3. 查看状态与声明式贡献：`rabby plugin list`。GUI 会话工具栏会在存在 `location: session_toolbar_more` 的工具栏项时显示「更多」菜单，点击由 Core 以有界超时向插件进程投递 `action`。
 
 ## 运行协议（Host ⇄ 插件进程）
 

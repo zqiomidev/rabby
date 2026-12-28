@@ -1,7 +1,7 @@
 //! SSH/stream modal tab rows and modal tab content dispatch.
 
 
-use dotterm_theme::{MetricsKey, ResolvedTheme};
+use rabby_theme::{MetricsKey, ResolvedTheme};
 use gpui::{
     div, AnyElement, ClickEvent,
     Context, FontWeight, IntoElement,

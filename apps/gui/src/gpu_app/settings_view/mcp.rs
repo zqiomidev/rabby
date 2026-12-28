@@ -51,20 +51,20 @@ impl GuiApp {
                 let state = mcp_status
                     .as_ref()
                     .map(|s| s.state)
-                    .unwrap_or(dotterm_protocol::McpState::Stopped);
-                let connected = state == dotterm_protocol::McpState::Connected;
-                let disabled = state == dotterm_protocol::McpState::Disabled;
+                    .unwrap_or(rabby_protocol::McpState::Stopped);
+                let connected = state == rabby_protocol::McpState::Connected;
+                let disabled = state == rabby_protocol::McpState::Disabled;
                 let (state_label, state_dot) = match state {
-                    dotterm_protocol::McpState::Connected => {
+                    rabby_protocol::McpState::Connected => {
                         (t("settings.mcp.state.running"), p.success)
                     }
-                    dotterm_protocol::McpState::Starting => {
+                    rabby_protocol::McpState::Starting => {
                         (t("settings.mcp.state.starting"), p.warning)
                     }
-                    dotterm_protocol::McpState::Failed => {
+                    rabby_protocol::McpState::Failed => {
                         (t("settings.mcp.state.failed"), p.danger)
                     }
-                    dotterm_protocol::McpState::Disabled => {
+                    rabby_protocol::McpState::Disabled => {
                         (t("settings.mcp.state.disabled"), p.text_muted)
                     }
                     _ => (t("settings.mcp.state.stopped"), p.text_muted),

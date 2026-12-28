@@ -1,9 +1,9 @@
 //! L3 semantic checks for `global.logging` and `runtime.logging` (docs/08 §4).
 
-use dotterm_logging::{
+use rabby_logging::{
     HighlightField, HighlightFindingKind, HighlightSeverity, MAX_HIGHLIGHT_RULES,
 };
-use dotterm_protocol::Diagnostic;
+use rabby_protocol::Diagnostic;
 
 use crate::{
     diagnostic::{diagnostic, SpanMap},
@@ -31,7 +31,7 @@ fn push(
 }
 
 fn validate_rotation(
-    rotation: &dotterm_logging::RotationConfig,
+    rotation: &rabby_logging::RotationConfig,
     base_ptr: &str,
     spans: &SpanMap,
     file: &str,
@@ -155,7 +155,7 @@ pub(crate) fn validate_logging(
             out,
         );
         if let Some(dir) = l.app.dir.as_deref() {
-            if let Err(msg) = dotterm_logging::validate_log_dir(dir) {
+            if let Err(msg) = rabby_logging::validate_log_dir(dir) {
                 push(
                     "error",
                     "profile.semantic.logging_dir",
@@ -168,7 +168,7 @@ pub(crate) fn validate_logging(
             }
         }
         if let Some(dir) = l.sessions.dir.as_deref() {
-            if let Err(msg) = dotterm_logging::validate_log_dir(dir) {
+            if let Err(msg) = rabby_logging::validate_log_dir(dir) {
                 push(
                     "error",
                     "profile.semantic.logging_dir",
@@ -283,7 +283,7 @@ fn validate_highlights_priority(
 /// all other rules remain usable. Disabled rules are still validated so
 /// configuration mistakes surface in `profile.validate`.
 fn validate_highlights(
-    logging: &dotterm_logging::LoggingConfig,
+    logging: &rabby_logging::LoggingConfig,
     spans: &SpanMap,
     file: &str,
     out: &mut Vec<Diagnostic>,
@@ -303,7 +303,7 @@ fn validate_highlights(
             out,
         );
     }
-    for finding in dotterm_logging::validate_highlight_rules(&logging.highlights) {
+    for finding in rabby_logging::validate_highlight_rules(&logging.highlights) {
         let severity = match finding.severity {
             HighlightSeverity::Error => "error",
             HighlightSeverity::Warning => "warning",
@@ -359,7 +359,7 @@ fn validate_highlights(
                 out,
             );
         }
-        for finding in dotterm_logging::validate_highlight_rules(&group.rules) {
+        for finding in rabby_logging::validate_highlight_rules(&group.rules) {
             let severity = match finding.severity {
                 HighlightSeverity::Error => "error",
                 HighlightSeverity::Warning => "warning",
@@ -464,7 +464,7 @@ logging:
   timezone: utc
   app:
     enabled: true
-    dir: ~/.local/state/dotterm/logs
+    dir: ~/.local/state/rabby/logs
     format: jsonl
   sessions:
     enabled: false
@@ -493,12 +493,12 @@ logging:
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         let p = report.profile.unwrap();
         let l = p.logging.expect("logging section");
-        assert_eq!(l.level, Some(dotterm_logging::LogLevel::Debug));
-        assert_eq!(l.timezone, dotterm_logging::Timezone::Utc);
-        assert_eq!(l.app.format, dotterm_logging::AppLogFormat::Jsonl);
-        assert_eq!(l.sessions.format, dotterm_logging::SessionLogFormat::Text);
+        assert_eq!(l.level, Some(rabby_logging::LogLevel::Debug));
+        assert_eq!(l.timezone, rabby_logging::Timezone::Utc);
+        assert_eq!(l.app.format, rabby_logging::AppLogFormat::Jsonl);
+        assert_eq!(l.sessions.format, rabby_logging::SessionLogFormat::Text);
         assert_eq!(l.sessions.timestamps, false);
-        assert_eq!(l.sessions.rotation.schedule, Some(dotterm_logging::RotationSchedule::Weekly));
+        assert_eq!(l.sessions.rotation.schedule, Some(rabby_logging::RotationSchedule::Weekly));
         assert_eq!(l.highlights.len(), 1);
         assert_eq!(l.highlights[0].id, "errors");
         assert_eq!(l.highlights[0].priority, 100);
@@ -529,9 +529,9 @@ runtime:
         let rl = p.runtime.unwrap().logging.unwrap();
         assert_eq!(rl.input, Some(false));
         assert_eq!(rl.output, Some(true));
-        assert_eq!(rl.format, Some(dotterm_logging::SessionLogFormat::Text));
+        assert_eq!(rl.format, Some(rabby_logging::SessionLogFormat::Text));
         let rot = rl.rotation.unwrap();
-        assert_eq!(rot.schedule, Some(dotterm_logging::RotationSchedule::Daily));
+        assert_eq!(rot.schedule, Some(rabby_logging::RotationSchedule::Daily));
         assert_eq!(rot.max_size_mb, Some(50));
         assert_eq!(rot.max_files, None);
         // output=true triggers the sensitivity warning, but is not an error.
@@ -564,14 +564,14 @@ runtime:
         assert!(resolved.enabled, "runtime.logging.output=true enables session logging");
         assert!(resolved.output);
         assert!(!resolved.input);
-        assert_eq!(resolved.format, dotterm_logging::SessionLogFormat::Raw);
+        assert_eq!(resolved.format, rabby_logging::SessionLogFormat::Raw);
         // Overridden field + inherited fields from global sessions rotation.
         assert_eq!(resolved.rotation.max_size_mb, 1);
-        assert_eq!(resolved.rotation.schedule, dotterm_logging::RotationSchedule::Weekly);
+        assert_eq!(resolved.rotation.schedule, rabby_logging::RotationSchedule::Weekly);
         assert_eq!(resolved.rotation.max_files, 8);
         assert_eq!(resolved.rotation.max_age_days, 0);
         assert!(!resolved.rotation.compress);
-        assert_eq!(resolved.timezone, dotterm_logging::Timezone::Utc);
+        assert_eq!(resolved.timezone, rabby_logging::Timezone::Utc);
         assert_eq!(resolved.timestamps, false);
         assert_eq!(resolved.dir.as_deref(), Some("logs/sessions"));
     }
@@ -647,7 +647,7 @@ logging:
 "#;
         let report = validate_text(bad, Format::Yaml, "global.yaml", &ctx());
         assert!(report.has_errors());
-        let dirs: Vec<&dotterm_protocol::Diagnostic> = report
+        let dirs: Vec<&rabby_protocol::Diagnostic> = report
             .diagnostics
             .iter()
             .filter(|d| d.code == "profile.semantic.logging_dir")
@@ -791,14 +791,14 @@ logging:
         let resolved = resolve("global", &nodes).expect("resolve extends");
         let merged = resolved.profile.logging.expect("merged logging");
         // Scalar overrides from base/child.
-        assert_eq!(merged.level, Some(dotterm_logging::LogLevel::Warn));
-        assert_eq!(merged.timezone, dotterm_logging::Timezone::Utc);
+        assert_eq!(merged.level, Some(rabby_logging::LogLevel::Warn));
+        assert_eq!(merged.timezone, rabby_logging::Timezone::Utc);
         // Deep-merged app section: child overrides format, base enabled survives.
-        assert_eq!(merged.app.format, dotterm_logging::AppLogFormat::Text);
+        assert_eq!(merged.app.format, rabby_logging::AppLogFormat::Text);
         assert!(merged.app.enabled);
         // Sessions: child fields overlay base format; rotation defaults apply at resolve.
         assert!(merged.sessions.enabled);
-        assert_eq!(merged.sessions.format, dotterm_logging::SessionLogFormat::Jsonl);
+        assert_eq!(merged.sessions.format, rabby_logging::SessionLogFormat::Jsonl);
         let rot = merged.sessions.resolved_rotation();
         assert_eq!(rot.max_files, 3);
         assert_eq!(rot.max_size_mb, 50);
@@ -871,9 +871,9 @@ logging:
         assert_eq!(action.start_line, 18);
 
         // Only the valid `good` rule compiles for terminal output.
-        let set = dotterm_logging::HighlightRuleSet::compile(
+        let set = rabby_logging::HighlightRuleSet::compile(
             &logging.highlights,
-            dotterm_logging::HighlightScopeKind::TerminalOutput,
+            rabby_logging::HighlightScopeKind::TerminalOutput,
         );
         assert_eq!(set.len(), 1);
         assert_eq!(set.rules()[0].id, "good");
@@ -920,7 +920,7 @@ logging:
     #[test]
     fn too_many_highlight_rules_emit_performance_warning_only() {
         let mut yaml = String::from("schema_version: 1\nid: global\nkind: global\nlogging:\n  highlights:\n");
-        for i in 0..=dotterm_logging::MAX_HIGHLIGHT_RULES {
+        for i in 0..=rabby_logging::MAX_HIGHLIGHT_RULES {
             yaml.push_str(&format!("    - id: r{i}\n      pattern: 'r{i}'\n"));
         }
         let report = validate_text(&yaml, Format::Yaml, "global.yaml", &ctx());

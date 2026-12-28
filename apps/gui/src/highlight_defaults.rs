@@ -5,7 +5,7 @@
 //! user edits or saves highlights they are written to `logging.highlights` as
 //! regular configuration, and clearing the list is respected.
 
-use dotterm_logging::{
+use rabby_logging::{
     HighlightAction, HighlightColor, HighlightMatchMode, HighlightRule, HighlightScope,
     HighlightStyle,
 };
@@ -91,7 +91,7 @@ pub fn default_highlight_rules() -> Vec<HighlightRule> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_logging::compile_highlight_pattern_for;
+    use rabby_logging::compile_highlight_pattern_for;
 
     #[test]
     fn default_rules_have_unique_ids_and_valid_patterns() {
@@ -113,7 +113,7 @@ mod tests {
                 rule.id,
                 rule.pattern
             );
-            assert!(rule.pattern.chars().count() <= dotterm_logging::MAX_HIGHLIGHT_PATTERN_LEN);
+            assert!(rule.pattern.chars().count() <= rabby_logging::MAX_HIGHLIGHT_PATTERN_LEN);
             if let Some(fg) = rule.style.fg.as_ref() {
                 assert!(fg.resolve().is_ok(), "bad fg for {}", rule.id);
             }

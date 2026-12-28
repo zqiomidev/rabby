@@ -1,7 +1,7 @@
 use super::*;
 use super::yaml_patch::{yaml_scalar, yaml_scalar_kind};
 use crate::profile_parse::ProfileMeta;
-use dotterm_protocol::ProfileSummary;
+use rabby_protocol::ProfileSummary;
 use crate::profile_templates::new_connection_template;
 use serde_yaml::Value;
 use std::collections::{HashMap, HashSet};
@@ -364,7 +364,7 @@ connection:
 
     #[test]
     fn new_connection_yaml_is_schema_valid_and_comment_free() {
-        // `dotterm-profile` is a dev-dependency; validate through Core's real
+        // `rabby-profile` is a dev-dependency; validate through Core's real
         // validator so every kind saved by the modal passes schema checks.
         for kind in ConnectionKind::ALL {
             let mut form = ConnectionForm::from_template(kind);
@@ -407,11 +407,11 @@ connection:
                 !yaml.lines().any(|line| line.trim_start().starts_with('#')),
                 "template must stay comment-free for {kind:?}:\n{yaml}"
             );
-            let report = dotterm_profile::validate_text(
+            let report = rabby_profile::validate_text(
                 &yaml,
-                dotterm_profile::Format::Yaml,
+                rabby_profile::Format::Yaml,
                 &format!("{id}.yaml"),
-                &dotterm_profile::SemanticContext::default(),
+                &rabby_profile::SemanticContext::default(),
             );
             let errors: Vec<_> = report
                 .diagnostics
@@ -570,11 +570,11 @@ connection:
             form.env = "EDITOR=nvim".into();
             form.validate().unwrap();
             let yaml = form.to_yaml_new("shell-test");
-            let report = dotterm_profile::validate_text(
+            let report = rabby_profile::validate_text(
                 &yaml,
-                dotterm_profile::Format::Yaml,
+                rabby_profile::Format::Yaml,
                 "shell-test.yaml",
-                &dotterm_profile::SemanticContext::default(),
+                &rabby_profile::SemanticContext::default(),
             );
             assert!(
                 !report.has_errors(),
@@ -787,11 +787,11 @@ connection:
     }
 
     fn assert_schema_valid(yaml: &str, name: &str) {
-        let report = dotterm_profile::validate_text(
+        let report = rabby_profile::validate_text(
             yaml,
-            dotterm_profile::Format::Yaml,
+            rabby_profile::Format::Yaml,
             name,
-            &dotterm_profile::SemanticContext::default(),
+            &rabby_profile::SemanticContext::default(),
         );
         let errors: Vec<_> = report
             .diagnostics

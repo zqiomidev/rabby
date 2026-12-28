@@ -28,7 +28,7 @@ use keyring::Entry;
 use secrecy::{ExposeSecret, SecretString};
 
 /// Fixed keyring service name (application ID).
-pub const SERVICE_NAME: &str = "dotterm";
+pub const SERVICE_NAME: &str = rabby_brand::KEYRING_SERVICE;
 
 /// Label used in [`SecretsError::BackendUnavailable`] when no concrete
 /// `secret://` reference is involved (e.g. backend self-check).
@@ -293,7 +293,7 @@ fn platform_builder() -> Option<Box<CredentialBuilder>> {
 /// Keyring call serialized onto a single dedicated worker thread.
 ///
 /// All requests are processed in FIFO order by one OS thread named
-/// `dotterm-keychain`, so concurrent callers cannot race inside Windows
+/// `rabby-keychain`, so concurrent callers cannot race inside Windows
 /// Credential Manager or the synchronous D-Bus Secret Service client.
 pub struct SerializedSecretStore {
     tx: mpsc::Sender<Request>,
@@ -339,7 +339,7 @@ impl SerializedSecretStore {
         }
         let (tx, rx) = mpsc::channel::<Request>();
         thread::Builder::new()
-            .name("dotterm-keychain".to_string())
+            .name(format!("{}-keychain", rabby_brand::SLUG))
             .spawn(move || worker_loop(store, rx))
             .map_err(|e| SecretsError::BackendUnavailable {
                 reference: KEYCHAIN_SCOPE.to_string(),
@@ -561,7 +561,7 @@ impl fmt::Display for SecretValue {
 /// Resolves `secret://` references against the OS keychain.
 ///
 /// Calls are synchronous from the caller's point of view but execute on the
-/// dedicated `dotterm-keychain` worker thread (serialized FIFO). Async callers
+/// dedicated `rabby-keychain` worker thread (serialized FIFO). Async callers
 /// should wrap them in `spawn_blocking` (as `adapter-ssh` does).
 #[derive(Debug, Clone)]
 pub struct SecretResolver {

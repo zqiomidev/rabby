@@ -6,7 +6,7 @@
 
 use std::{future::Future, io, pin::Pin, sync::Arc, time::Duration};
 
-use dotterm_profile::ReconnectConfig;
+use rabby_profile::ReconnectConfig;
 
 use crate::{io::TerminalIo, state::SessionState};
 

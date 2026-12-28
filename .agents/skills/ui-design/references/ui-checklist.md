@@ -1,4 +1,4 @@
-# Dotterm UI 实现与控件核验清单
+# Rabby UI 实现与控件核验清单
 
 ## 1. 控件核验表（必须产出）
 
@@ -47,19 +47,19 @@
 
 ```bash
 # 1) 编译与单测
-cargo check -p dotterm-gui --all-targets
-cargo test -p dotterm-gui --lib            # 默认 feature：覆盖 gpu_app 模块单测/结构测试
-cargo test -p dotterm-gui --no-default-features  # 仅非 GPU 逻辑/源码测试（不跑 gpu_app 模块测试）
-cargo test -p dotterm-gui
+cargo check -p rabby-gui --all-targets
+cargo test -p rabby-gui --lib            # 默认 feature：覆盖 gpu_app 模块单测/结构测试
+cargo test -p rabby-gui --no-default-features  # 仅非 GPU 逻辑/源码测试（不跑 gpu_app 模块测试）
+cargo test -p rabby-gui
 # 无头集成（真实 Core，耗时约分钟级，串行）：
-cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1
+cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1
 
-# 2) 重要：共享 target 下 --no-default-features 会覆盖 dotterm-gui.exe 为非 GPU 桩
+# 2) 重要：共享 target 下 --no-default-features 会覆盖 rabby-gui.exe 为非 GPU 桩
 #    跑真实 GUI 前必须重新构建默认 GPU 版本
-cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui
+cargo build -p rabby-core -p rabby-cli -p rabby-gui
 
 # 3) 并行槽位推荐（共享构建锁 + 刷新当前 worktree 源时间戳，避免共享 target 串用）
-bash scripts/dev/cargo-parallel.sh test -p dotterm-gui --lib
+bash scripts/dev/cargo-parallel.sh test -p rabby-gui --lib
 ```
 
 ### 真机 GUI e2e 串行锁（多个 Agent 共用同一桌面时强制）
@@ -67,7 +67,7 @@ bash scripts/dev/cargo-parallel.sh test -p dotterm-gui --lib
 运行任何 `scripts/e2e/run-gui-e2e.ps1` 前：
 
 ```bash
-LOCK="D:/Workplace/Codes/.dotterm-gui-e2e.lock"
+LOCK="D:/Workplace/Codes/.rabby-gui-e2e.lock"
 # 原子 mkdir 抢锁；已存在则等待重试（最多 20 分钟，每次 10s），不要删除别人的锁
 if ! mkdir "$LOCK" 2>/dev/null; then
   echo "GUI e2e lock busy: $(cat "$LOCK/owner" 2>/dev/null)"; exit 1
@@ -78,7 +78,7 @@ trap 'rm -rf "$LOCK"' EXIT
 ```
 
 - 只在持有锁期间启动 GUI/Core；失败退出也会自动释放；
-- 结束前确认没有遗留 `dotterm-gui`/e2e 临时 Core 进程；
+- 结束前确认没有遗留 `rabby-gui`/e2e 临时 Core 进程；
 - 锁路径位于仓库外共享目录，不进 git。
 
 ### 常用模块
@@ -99,7 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 2. 点击未生效：外部窗口抢焦点或渲染未完成；使用现有 `Ensure-Foreground`/效果轮询重试辅助，并写诊断，不要静默忽略。
 3. 表单未真正保存：检查 `patch_*` 函数是否包含该字段、`profile.show` 是否能回读、保存后界面是否重读刷新。
 4. 下拉/浮层遮挡：布局与点击截图检查，不覆盖字段/按钮；弹窗切换 Tab 保留未保存输入。
-5. 共享 target 覆盖：`--no-default-features` 测试后忘记重编 GPU，会导致 GUI 启动即退出 0；跑 e2e 前确认 `dotterm-gui.exe` 为默认 feature 构建；并行槽位用 `scripts/dev/cargo-parallel.sh` 或独立 `CARGO_TARGET_DIR`，确认测试产物来自当前 worktree；结束前清理残留 `dotterm-core.exe`/`dotterm-gui.exe`。
+5. 共享 target 覆盖：`--no-default-features` 测试后忘记重编 GPU，会导致 GUI 启动即退出 0；跑 e2e 前确认 `rabby-gui.exe` 为默认 feature 构建；并行槽位用 `scripts/dev/cargo-parallel.sh` 或独立 `CARGO_TARGET_DIR`，确认测试产物来自当前 worktree；结束前清理残留 `rabby-daemon.exe`/`rabby-gui.exe`。
 6. 不要修改其他 Agent 所有的文件/区域；locale 只改自己的 key 段；发现冲突在报告中说明。
 7. e2e 优先使用 `accessibility_id`/UIA 按 id 定位，减少 `lib.ps1` 静态坐标对布局（`content.max_width=680`、`nav.width=200`、12 项导航、3 Tab MCP、顶栏右侧选择配置/设置胶囊）的依赖；不再保留已删除的帮助浮层/颜色搜索/旧 5 Tab/旧保存按钮坐标。
 8. 任务结束按 `self-improvement` Skill 复盘：文档冲突、Skill 缺口、架构/共享组件、提示词/所有权、测试/构建摩擦记入 `docs/13-optimization-ledger.md`。

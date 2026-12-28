@@ -178,8 +178,8 @@ fn mcp_service_toggle_and_immediate_listen_auth_round_trip() {
     assert_eq!(McpClientAccess::default(), McpClientAccess::Http);
     let stdio: serde_json::Value =
         serde_json::from_str(&mcp_stdio_config_json()).expect("stdio json");
-    assert_eq!(stdio["mcpServers"]["dotterm"]["command"], "dotterm");
-    assert_eq!(stdio["mcpServers"]["dotterm"]["args"], serde_json::json!(["mcp"]));
+    assert_eq!(stdio["mcpServers"]["rabby"]["command"], "rabby");
+    assert_eq!(stdio["mcpServers"]["rabby"]["args"], serde_json::json!(["mcp"]));
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn mcp_client_preview_and_copy_match_http_and_stdio_modes() {
     assert_eq!(mcp_http_copy_config(&form).expect("http copy"), revealed);
     // stdio preview/copy never involve a token, bind address or listener.
     let stdio = mcp_client_preview_text(McpClientAccess::Stdio, &form, false);
-    assert!(stdio.contains("\"command\": \"dotterm\""), "{stdio}");
+    assert!(stdio.contains("\"command\": \"rabby\""), "{stdio}");
     assert!(stdio.contains("\"mcp\""), "{stdio}");
     assert!(!stdio.contains("Authorization"), "{stdio}");
     assert!(!stdio.contains("8787"), "{stdio}");
@@ -313,13 +313,13 @@ fn mcp_redesign_removes_legacy_switches_and_keeps_every_field() {
 
 #[test]
 fn settings_scheme_b_shell_offset_and_nav_width_are_decoupled_from_tab_width() {
-    let registry = dotterm_theme::ThemeRegistry::with_builtins();
+    let registry = rabby_theme::ThemeRegistry::with_builtins();
     let theme = registry.resolve("graphite-dark").unwrap();
     let p = crate::gpu_app::util::Palette::from_theme(&theme);
-    let nav_w = p.metric(dotterm_theme::MetricsKey::NavWidth);
-    let space_sm = p.metric(dotterm_theme::MetricsKey::SpaceSm);
+    let nav_w = p.metric(rabby_theme::MetricsKey::NavWidth);
+    let space_sm = p.metric(rabby_theme::MetricsKey::SpaceSm);
     assert_eq!(nav_w, 200.0);
-    assert_ne!(nav_w, dotterm_ui_kit::layout::TAB_WIDTH as f32);
+    assert_ne!(nav_w, rabby_ui_kit::layout::TAB_WIDTH as f32);
     // Outer gutter + embedded nav card + gap + fallback inset.
     assert_eq!(
         crate::gpu_app::settings_view::settings_dropdown_fallback_left(&p),
@@ -327,12 +327,12 @@ fn settings_scheme_b_shell_offset_and_nav_width_are_decoupled_from_tab_width() {
     );
     // At the 960px minimum window width the content column still has ample
     // room (content.max_width is 680; PageShell outer padding is 2 * space.xl).
-    let min_window = dotterm_ui_kit::layout::MIN_WINDOW_WIDTH as f32;
+    let min_window = rabby_ui_kit::layout::MIN_WINDOW_WIDTH as f32;
     let content_w = min_window - space_sm * 2.0 - nav_w - space_sm;
-    let max_w = p.metric(dotterm_theme::MetricsKey::ContentMaxWidth);
+    let max_w = p.metric(rabby_theme::MetricsKey::ContentMaxWidth);
     assert!(
         content_w >= max_w,
         "960px window leaves {content_w}px for a {max_w}px content column"
     );
-    assert!(content_w - p.metric(dotterm_theme::MetricsKey::SpaceXl) * 2.0 > 0.0);
+    assert!(content_w - p.metric(rabby_theme::MetricsKey::SpaceXl) * 2.0 > 0.0);
 }

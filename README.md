@@ -1,8 +1,8 @@
-# Dotterm
+# Rabby
 
 > 轻量级、以 Profile（YAML 配置文件）为唯一控制面的终端工作台。
 
-Dotterm 由常驻 **Core daemon** 与薄客户端组成：**GPUI 桌面 GUI**、**CLI**、**MCP Server**。所有连接与会话状态由 Core 持有，GUI/CLI/MCP 都通过本地 IPC 调用 Core；关闭或重启客户端不会中断终端会话。
+Rabby 由常驻 **Core daemon** 与薄客户端组成：**GPUI 桌面 GUI**、**CLI**、**MCP Server**。所有连接与会话状态由 Core 持有，GUI/CLI/MCP 都通过本地 IPC 调用 Core；关闭或重启客户端不会中断终端会话。
 
 ## 功能概览
 
@@ -17,14 +17,14 @@ Dotterm 由常驻 **Core daemon** 与薄客户端组成：**GPUI 桌面 GUI**、
 ## 架构
 
 ```text
-GPU GUI (GPUI)      CLI (dotterm)      External Agent / MCP Host
+GPU GUI (GPUI)      CLI (rabby)      External Agent / MCP Host
        │                  │                      │
        │                  └──── MCP Server ──────┘
        └──────────────────┬───────────────────────┘
                           ▼
                  本地 IPC（长度前缀 JSON）
                           ▼
-                 dotterm-core（唯一事实来源）
+                 rabby-daemon（唯一事实来源）
   Profile Registry · Session Supervisor · Terminal Actors · Event Bus · Secrets
                           │
         PTY / ConPTY · SSH · WSL · Serial · Telnet · OS Keychain
@@ -36,31 +36,31 @@ GPU GUI (GPUI)      CLI (dotterm)      External Agent / MCP Host
 
 ```bash
 # 构建
-cargo build --release -p dotterm-cli -p dotterm-core -p dotterm-gui
+cargo build --release -p rabby-cli -p rabby-core -p rabby-gui
 
 # 启动 GUI（Core 未运行时由 GUI/普通 CLI 自动拉起）
-target/release/dotterm-gui.exe
+target/release/rabby-gui.exe
 
 # CLI 示例
-target/release/dotterm.exe core status
-target/release/dotterm.exe profile list
-target/release/dotterm.exe session list
+target/release/rabby.exe core status
+target/release/rabby.exe profile list
+target/release/rabby.exe session list
 
 # stdio MCP Server（不会自动启动 Core；需先由 GUI/CLI 启动 Core）
-target/release/dotterm.exe mcp --profile windows-pwsh
+target/release/rabby.exe mcp --profile windows-pwsh
 ```
 
-打包（生成安装包 `dist/Dotterm-<version>-windows-x64-setup.exe`、便携 ZIP `dist/Dotterm-<version>-windows-x64-portable.zip` 与 `dist/SHA256SUMS.txt`；暂存布局位于 `dist/installer/Dotterm/` 与 `dist/portable/Dotterm/`）：
+打包（生成安装包 `dist/Rabby-<version>-windows-x64-setup.exe`、便携 ZIP `dist/Rabby-<version>-windows-x64-portable.zip` 与 `dist/SHA256SUMS.txt`；暂存布局位于 `dist/installer/Rabby/` 与 `dist/portable/Rabby/`）：
 
 ```bash
 bash scripts/packaging/package-windows.sh
 ```
 
-安装布局：`dotterm-gui.exe`（根目录，桌面/开始菜单快捷方式指向它）、`dotterm-core.exe`（根目录）、`bin/dotterm.exe`（唯一加入 PATH 的 CLI 入口）。Windows 默认运行数据在用户数据目录 `%APPDATA%\dotterm`（Roaming AppData；`{profiles,logs,state,plugins}`）；便携版 ZIP 带 `.portable` 标记，数据放在 `<解压目录>/data/`。安装包（NSIS per-user）安装时把 `<安装根>\bin` 加入用户 PATH 并广播生效，卸载时清理文件/快捷方式/PATH 条目但保留用户数据。详见 [docs/09-naming-and-packaging.md](docs/09-naming-and-packaging.md)。
+安装布局：`rabby-gui.exe`（根目录，桌面/开始菜单快捷方式指向它）、`rabby-daemon.exe`（根目录）、`bin/rabby.exe`（唯一加入 PATH 的 CLI 入口）。Windows 默认运行数据在用户数据目录 `%APPDATA%\rabby`（Roaming AppData；`{profiles,logs,state,plugins}`）；便携版 ZIP 带 `.portable` 标记，数据放在 `<解压目录>/data/`。安装包（NSIS per-user）安装时把 `<安装根>\bin` 加入用户 PATH 并广播生效，卸载时清理文件/快捷方式/PATH 条目但保留用户数据。详见 [docs/09-naming-and-packaging.md](docs/09-naming-and-packaging.md)。
 
 ## 配置与文档
 
-默认用户 Profile 目录：`<数据根>/profiles`（安装版与开发态默认 `%APPDATA%\dotterm\profiles`，便携版为 `<解压目录>/data/profiles`；可用 `DOTTERM_DATA_DIR` 覆盖；项目级 `.dotterm/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均为无注释最小 YAML（仅保留生效字段，字段 key 保持英文）。
+默认用户 Profile 目录：`<数据根>/profiles`（安装版与开发态默认 `%APPDATA%\rabby\profiles`，便携版为 `<解压目录>/data/profiles`；可用 `RABBY_DATA_DIR` 覆盖；项目级 `.rabby/profiles`），仅支持 YAML。所有生成的 Profile/全局配置模板均为无注释最小 YAML（仅保留生效字段，字段 key 保持英文）。
 
 - [docs/00-index.md](docs/00-index.md)：文档入口、文档规范与自动索引
 - [docs/PROGRESS.md](docs/PROGRESS.md)：当前开发进度、待办与优先级
@@ -69,13 +69,13 @@ bash scripts/packaging/package-windows.sh
 ## 开发与验证
 
 ```bash
-cargo check --workspace --exclude dotterm-gui
-cargo test  --workspace --exclude dotterm-gui
-cargo test  -p dotterm-gui --no-default-features
-cargo check -p dotterm-gui
+cargo check --workspace --exclude rabby-gui
+cargo test  --workspace --exclude rabby-gui
+cargo test  -p rabby-gui --no-default-features
+cargo check -p rabby-gui
 
 # 端到端测试（先构建二进制；GUI e2e 需 Windows 桌面交互会话）
-cargo build -p dotterm-core -p dotterm-cli
+cargo build -p rabby-core -p rabby-cli
 bash scripts/e2e/run-core-e2e.sh
 bash scripts/e2e/run-mcp-server-e2e.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke
@@ -91,8 +91,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `apps/core` | Core daemon 组合根：Profile、会话/终端 Actor、事件总线、IPC |
 | `apps/gui` | GPUI 桌面客户端（终端、设置 UI、配置和连接、插件界面） |
 | `apps/cli` | JSON CLI 薄客户端，自动拉起 Core（`mcp` 模式除外） |
-| `crates/mcp-server` | MCP Server 共享库（16 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `dotterm mcp` stdio 复用） |
-| `apps/cli`（`dotterm mcp`） | stdio MCP 入口（嵌入共享库，不启动 Core） |
+| `crates/mcp-server` | MCP Server 共享库（16 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `rabby mcp` stdio 复用） |
+| `apps/cli`（`rabby mcp`） | stdio MCP 入口（嵌入共享库，不启动 Core） |
 | `crates/protocol` / `crates/ipc` | 长度前缀 JSON IPC 协议与本地传输 |
 | `crates/core-client` | CLI/MCP/GUI 共享操作层（参数校验、错误码、超时） |
 | `crates/profile*` / `crates/theme` / `crates/logging` | Profile、主题与日志 |

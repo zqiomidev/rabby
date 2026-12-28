@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
     use super::*;
-    use dotterm_profile::{validate_text, Format, SemanticContext};
+    use rabby_profile::{validate_text, Format, SemanticContext};
 
     fn parse(query: &str) -> Option<QuickConnect> {
         parse_quick_connect_with_default_user(query, None, "dev")

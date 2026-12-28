@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-ui-kit"
+name = "rabby-ui-kit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,5 +8,5 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dotterm-protocol = { workspace = true }
+rabby-protocol = { workspace = true }
 serde = { workspace = true }

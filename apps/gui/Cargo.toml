@@ -1,5 +1,5 @@
 [package]
-name = "dotterm-gui"
+name = "rabby-gui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,17 +22,18 @@ gpu = [
 gpu-test = ["gpu", "gpui-kit/test-support"]
 
 [dependencies]
-dotterm-paths = { workspace = true }
-dotterm-profile = { workspace = true }
-dotterm-protocol = { workspace = true }
-dotterm-ipc = { workspace = true }
+rabby-brand.workspace = true
+rabby-paths = { workspace = true }
+rabby-profile = { workspace = true }
+rabby-protocol = { workspace = true }
+rabby-ipc = { workspace = true }
 interprocess = { workspace = true }
-dotterm-logging = { workspace = true }
-dotterm-terminal-input = { workspace = true }
-dotterm-terminal-render = { workspace = true }
-dotterm-theme = { workspace = true }
-dotterm-secrets = { workspace = true }
-dotterm-ui-kit = { workspace = true }
+rabby-logging = { workspace = true }
+rabby-terminal-input = { workspace = true }
+rabby-terminal-render = { workspace = true }
+rabby-theme = { workspace = true }
+rabby-secrets = { workspace = true }
+rabby-ui-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }

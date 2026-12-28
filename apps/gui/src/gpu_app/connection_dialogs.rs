@@ -5,7 +5,7 @@
 //! - Password dialog: masked input (`InputState::masked(true)` supports
 //!   IME/paste), "记住密码" checkbox (default follows Tabby: unchecked), OK /
 //!   Cancel, short error text. Writing the password to the OS keychain happens
-//!   in `submit_password_dialog` via `dotterm_secrets::SecretResolver::set`
+//!   in `submit_password_dialog` via `rabby_secrets::SecretResolver::set`
 //!   (write-only; the GUI never reads secrets or logs/echoes the value).
 //! - Baud dialog: Tabby selector-style panel listing `BAUD_RATES` with 115200
 //!   pre-selected; ↑/↓/PageUp/PageDown/Enter/Esc/click handled by
@@ -15,7 +15,7 @@
 //! connection picker (transparent backdrop without a dark scrim, `bg.elevated`,
 //! 8px radius, thin border and shadow).
 
-use dotterm_theme::MetricsKey;
+use rabby_theme::MetricsKey;
 use gpui::{
     div, AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -225,9 +225,9 @@ impl GuiApp {
         if dialog.submitted && !dialog.remember {
             let secret_ref = dialog.secret_ref;
             let _ = std::thread::Builder::new()
-                .name("dotterm-secret-cleanup".into())
+                .name("rabby-secret-cleanup".into())
                 .spawn(move || {
-                    let _ = dotterm_secrets::SecretResolver::default().delete(&secret_ref);
+                    let _ = rabby_secrets::SecretResolver::default().delete(&secret_ref);
                 });
         }
         self.clear_password_input(window, cx);
@@ -279,7 +279,7 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        let resolver = dotterm_secrets::SecretResolver::default();
+        let resolver = rabby_secrets::SecretResolver::default();
         if let Err(err) = resolver.set(&dialog.secret_ref, &password) {
             if let Some(active) = self.password_dialog.as_mut() {
                 active.error = Some(t_args(
@@ -333,7 +333,7 @@ impl GuiApp {
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
-        if session.info.connection_type != dotterm_protocol::ConnectionType::Serial {
+        if session.info.connection_type != rabby_protocol::ConnectionType::Serial {
             return;
         }
         let meta = self.profile_meta.get(profile_id);

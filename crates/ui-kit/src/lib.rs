@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use dotterm_protocol::{ConnectionType, ProfileSummary, SessionState, Target};
+use rabby_protocol::{ConnectionType, ProfileSummary, SessionState, Target};
 use serde::{Deserialize, Serialize};
 
 /// Logical pixel layout constants.

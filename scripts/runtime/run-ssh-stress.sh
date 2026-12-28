@@ -42,7 +42,7 @@ cd "$ROOT" || exit 1
 PT_STRESS_SSH_PORT="$PT_SSH_PORT" \
 PT_STRESS_SSH_USER="$PT_SSH_USER" \
 PT_STRESS_SSH_KEY="$KEY_WIN" \
-cargo test -p dotterm-core --bin dotterm-core stress_ten_ssh_sessions -- --ignored --nocapture --test-threads=1
+cargo test -p rabby-daemon --bin rabby-daemon stress_ten_ssh_sessions -- --ignored --nocapture --test-threads=1
 RC=$?
 if [ "$RC" != "0" ]; then
   echo "STRESS FAILED (cargo test rc=$RC)" >&2

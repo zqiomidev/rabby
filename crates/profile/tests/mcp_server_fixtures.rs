@@ -1,6 +1,6 @@
 //! Fixture-based validation of the `global.mcp_server` section (YAML).
 
-use dotterm_profile::{
+use rabby_profile::{
     mcp_server_from_value, parse_mcp_bind_addr, validate_text, Format, McpPermissionDefault,
     McpTransport, SemanticContext, DEFAULT_MCP_HTTP_BIND,
 };
@@ -36,7 +36,7 @@ fn yaml_fixture_validates_and_parses_mcp_server() {
 
 #[test]
 fn defaults_and_bind_helpers() {
-    let defaults = dotterm_profile::McpServerSettings::default();
+    let defaults = rabby_profile::McpServerSettings::default();
     assert!(defaults.enabled);
     assert!(defaults.stdio_enabled());
     assert!(!defaults.http_enabled());

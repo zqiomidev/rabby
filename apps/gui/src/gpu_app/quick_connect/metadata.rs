@@ -1,6 +1,6 @@
 //! Profile metadata extraction, quick-string conversion and password prompt decisions.
 
-use dotterm_secrets::SecretRef;
+use rabby_secrets::SecretRef;
 
 use super::model::*;
 use super::parse::is_com_port;

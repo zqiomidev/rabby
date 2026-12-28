@@ -5,11 +5,11 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dotterm_core_client::{
+use rabby_core_client::{
     AsyncClient, AsyncEventConnection, ClientError, HelloInfo, DEFAULT_CALL_TIMEOUT,
     DEFAULT_CONNECT_TIMEOUT,
 };
-use dotterm_protocol::{ClientSource, CAP_SDK_SOURCE};
+use rabby_protocol::{ClientSource, CAP_SDK_SOURCE};
 use tokio::sync::watch;
 
 use crate::error::{ErrorCode, SdkError};
@@ -65,11 +65,11 @@ impl RetryPolicy {
 /// launches a Core daemon implicitly (no hidden side effects); a missing Core
 /// returns the stable `core_unavailable` error. Set `auto_start_core(true)`
 /// explicitly for desktop/tooling embeds that want ordinary CLI-like
-/// auto-start semantics (`dotterm-core` located via `DOTTERM_CORE`/sibling).
+/// auto-start semantics (`rabby-daemon` located via `RABBY_CORE`/sibling).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ClientOptions {
-    /// Explicit socket/pipe name; `None` uses `DOTTERM_SOCKET` or the default
+    /// Explicit socket/pipe name; `None` uses `RABBY_SOCKET` or the default
     /// per-user local socket.
     pub socket: Option<String>,
     /// `client_name` reported in `system.hello`.
@@ -90,7 +90,7 @@ impl Default for ClientOptions {
     fn default() -> Self {
         Self {
             socket: None,
-            client_name: "dotterm-sdk".to_string(),
+            client_name: "rabby-sdk".to_string(),
             call_timeout: DEFAULT_CALL_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             event_queue_capacity: 256,
@@ -210,10 +210,10 @@ impl Cancellation {
     }
 }
 
-/// Resolve the socket/pipe name for `options` (explicit > `DOTTERM_SOCKET` >
+/// Resolve the socket/pipe name for `options` (explicit > `RABBY_SOCKET` >
 /// default per-user local socket).
 pub(crate) fn resolve_socket(options: &ClientOptions) -> String {
-    dotterm_core_client::resolve_socket_name(options.socket.as_deref())
+    rabby_core_client::resolve_socket_name(options.socket.as_deref())
 }
 
 /// Explicitly opt-in Core auto-start (`ensure_core_running`); default no-op.
@@ -225,7 +225,7 @@ pub(crate) async fn maybe_auto_start_core(
         return Ok(());
     }
     let probe_socket = socket.to_string();
-    tokio::task::spawn_blocking(move || dotterm_core_client::ensure_core_running(&probe_socket))
+    tokio::task::spawn_blocking(move || rabby_core_client::ensure_core_running(&probe_socket))
         .await
         .map_err(|e| {
             SdkError::new(
@@ -257,7 +257,7 @@ pub(crate) async fn connect_event_connection(
     Ok((conn, hello))
 }
 
-/// Dotterm SDK client. Cheap to clone; operations are safe to call
+/// Rabby SDK client. Cheap to clone; operations are safe to call
 /// concurrently (each request uses its own IPC connection in the shared
 /// operation layer, matching the MCP Server; event subscriptions hold a
 /// dedicated long-lived connection).
@@ -468,7 +468,7 @@ mod tests {
     #[tokio::test]
     async fn missing_core_returns_stable_core_unavailable_without_spawning() {
         let socket = format!(
-            "dotterm-sdk-missing-{}-{}",
+            "rabby-sdk-missing-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

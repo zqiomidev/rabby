@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-use dotterm_logging::{
+use rabby_logging::{
     ManualClock, ResolvedRotation, ResolvedSessionLog, RotationSchedule, SessionLogFormat,
     SessionLogSink, SessionLogTarget, Timezone,
 };
-use dotterm_protocol::ConnectionType;
+use rabby_protocol::ConnectionType;
 
 use crate::{
     actor::{spawn_actor_with_options_and_log, MockIo},
@@ -65,10 +65,10 @@ fn list_files(dir: &Path) -> Vec<PathBuf> {
     }
 }
 
-fn snapshot_text(snap: &dotterm_protocol::TerminalSnapshot) -> String {
+fn snapshot_text(snap: &rabby_protocol::TerminalSnapshot) -> String {
     snap.lines
         .iter()
-        .map(dotterm_terminal_model::line_text)
+        .map(rabby_terminal_model::line_text)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -343,7 +343,7 @@ async fn logging_failure_does_not_prevent_session_or_affect_seq_snapshot() {
     assert!(text.contains("one") && text.contains("two"), "{text}");
     assert!(snap.seq >= 1);
     // Input and deltas still work normally with logging failed.
-    sup.input(&id, &dotterm_protocol::Target::Session(id.clone()), b"echo ok\r".to_vec(), dotterm_protocol::ClientSource::Cli)
+    sup.input(&id, &rabby_protocol::Target::Session(id.clone()), b"echo ok\r".to_vec(), rabby_protocol::ClientSource::Cli)
         .await
         .unwrap();
     let snap2 = sup.snapshot(&id).await.unwrap();

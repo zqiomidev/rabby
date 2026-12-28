@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use dotterm_protocol::{
+use rabby_protocol::{
     is_known_plugin_event, is_known_plugin_operation, is_plugin_forbidden_permission,
 };
 

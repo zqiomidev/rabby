@@ -1,5 +1,5 @@
 use super::super::*;
-use dotterm_theme::{Color, MetricsKey, ThemeRegistry, TokenKey};
+use rabby_theme::{Color, MetricsKey, ThemeRegistry, TokenKey};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -8,7 +8,7 @@ fn registry() -> ThemeRegistry {
 }
 
 #[test]
-fn dotterm_theme_yaml_extends_builtin_and_infers_missing_mode() {
+fn rabby_theme_yaml_extends_builtin_and_infers_missing_mode() {
     let yaml = r##"
 schema_version: 1
 id: ocean-breeze
@@ -30,7 +30,7 @@ metrics:
         parse_theme_import(yaml, "ocean-breeze", ThemeImportFormat::Yaml, &registry()).unwrap();
     assert_eq!(prepared.id, "ocean-breeze");
     assert_eq!(prepared.name, "Ocean Breeze");
-    assert_eq!(prepared.mode, dotterm_theme::ThemeMode::Dark);
+    assert_eq!(prepared.mode, rabby_theme::ThemeMode::Dark);
     assert_eq!(
         prepared.resolved.token(TokenKey::BgCanvas),
         Color::rgb(0x0A, 0x10, 0x18)
@@ -45,7 +45,7 @@ metrics:
     assert!(out.contains("mode: dark"));
     assert!(out.contains("extends: graphite-dark"));
     // Canonical output parses back and resolves cleanly.
-    let def = dotterm_theme::ThemeDef::from_yaml(&out).unwrap();
+    let def = rabby_theme::ThemeDef::from_yaml(&out).unwrap();
     assert_eq!(def.id, "ocean-breeze");
     let mut temp = registry();
     temp.register(def).unwrap();
@@ -53,7 +53,7 @@ metrics:
 }
 
 #[test]
-fn dotterm_theme_yaml_accepts_single_parent_list_and_explicit_light_mode() {
+fn rabby_theme_yaml_accepts_single_parent_list_and_explicit_light_mode() {
     let yaml = r##"
 schema_version: 1
 id: paper-muted
@@ -65,7 +65,7 @@ tokens:
   bg.canvas: "#F7F5F0"
 "##;
     let prepared = parse_theme_import(yaml, "paper-muted", ThemeImportFormat::Yaml, &registry()).unwrap();
-    assert_eq!(prepared.mode, dotterm_theme::ThemeMode::Light);
+    assert_eq!(prepared.mode, rabby_theme::ThemeMode::Light);
     // Missing mode inherits the parent theme mode.
     let child = r##"
 schema_version: 1
@@ -77,11 +77,11 @@ tokens:
   accent.primary: "#112233"
 "##;
     let prepared = parse_theme_import(child, "paper-child", ThemeImportFormat::Yaml, &registry()).unwrap();
-    assert_eq!(prepared.mode, dotterm_theme::ThemeMode::Light);
+    assert_eq!(prepared.mode, rabby_theme::ThemeMode::Light);
 }
 
 #[test]
-fn dotterm_theme_yaml_rejects_unknown_top_level_fields_and_missing_required_fields() {
+fn rabby_theme_yaml_rejects_unknown_top_level_fields_and_missing_required_fields() {
     let reg = registry();
     for (yaml, expect_unknown) in [
         (
@@ -111,7 +111,7 @@ fn dotterm_theme_yaml_rejects_unknown_top_level_fields_and_missing_required_fiel
 }
 
 #[test]
-fn dotterm_theme_yaml_validation_rejects_invalid_values() {
+fn rabby_theme_yaml_validation_rejects_invalid_values() {
     let reg = registry();
     let base = |extra: &str| {
         format!(
@@ -183,7 +183,7 @@ fn dotterm_theme_yaml_validation_rejects_invalid_values() {
 }
 
 #[test]
-fn windows_terminal_json_scheme_converts_to_valid_dotterm_theme() {
+fn windows_terminal_json_scheme_converts_to_valid_rabby_theme() {
     let json = r##"{
       "name": "Campbell",
       "background": "#0C0C0C",
@@ -211,7 +211,7 @@ fn windows_terminal_json_scheme_converts_to_valid_dotterm_theme() {
         parse_theme_import(json, "campbell", ThemeImportFormat::Json, &registry()).unwrap();
     assert_eq!(prepared.id, "campbell");
     assert_eq!(prepared.name, "Campbell");
-    assert_eq!(prepared.mode, dotterm_theme::ThemeMode::Dark);
+    assert_eq!(prepared.mode, rabby_theme::ThemeMode::Dark);
     assert_eq!(
         prepared.resolved.token(TokenKey::BgTerminal),
         Color::rgb(0x0C, 0x0C, 0x0C)
@@ -236,7 +236,7 @@ fn windows_terminal_json_scheme_converts_to_valid_dotterm_theme() {
     );
     // Standalone output contains complete tokens + ANSI maps.
     let out = prepared.yaml();
-    let def = dotterm_theme::ThemeDef::from_yaml(&out).unwrap();
+    let def = rabby_theme::ThemeDef::from_yaml(&out).unwrap();
     assert_eq!(def.tokens.len(), TokenKey::ALL.len());
     assert_eq!(def.ansi.len(), 16);
 }
@@ -270,7 +270,7 @@ colors:
     let prepared = parse_theme_import(yaml, "paper-tabby.yaml", ThemeImportFormat::Yaml, &registry()).unwrap();
     assert_eq!(prepared.id, "paper-tabby");
     assert_eq!(prepared.name, "Paper Tabby");
-    assert_eq!(prepared.mode, dotterm_theme::ThemeMode::Light);
+    assert_eq!(prepared.mode, rabby_theme::ThemeMode::Light);
     assert_eq!(
         prepared.resolved.token(TokenKey::BgCanvas),
         Color::rgb(0xF5, 0xF5, 0xF5)
@@ -431,7 +431,7 @@ fn theme_ids_slugs_and_conflict_renames_produce_unique_suffixes() {
     assert_eq!(renamed.name, name);
     assert!(renamed.yaml().contains("id: ocean-breeze-3"));
     assert!(renamed.yaml().contains("name: Ocean Breeze 3"));
-    let roundtrip = dotterm_theme::ThemeDef::from_yaml(&renamed.yaml()).unwrap();
+    let roundtrip = rabby_theme::ThemeDef::from_yaml(&renamed.yaml()).unwrap();
     assert_eq!(roundtrip.id, "ocean-breeze-3");
 }
 

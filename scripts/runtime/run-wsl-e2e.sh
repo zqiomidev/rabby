@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # WSL connection adapter end-to-end acceptance (Windows Git Bash):
-#   - opens a real WSL Profile (Ubuntu-24.04) through Windows dotterm-core.exe + dotterm.exe
+#   - opens a real WSL Profile (Ubuntu-24.04) through Windows rabby-daemon.exe + rabby.exe
 #   - verifies Linux/WSL output, Profile env forwarding (WSLENV), resize, close
 #   - verifies the WSL process tree leaves no wsl.exe (Windows) or bash (WSL)
 #     behind after close
 #   - verifies default distro/user/shell profile and error paths
 #     (wsl_config_error / wsl_open_failed / wsl_unavailable)
 #
-# Prerequisites: cargo build -p dotterm-core -p dotterm-cli, and a WSL distribution with root
+# Prerequisites: cargo build -p rabby-core -p rabby-cli, and a WSL distribution with root
 # access (default Ubuntu-24.04; override with WSL_DISTRO=...).
 #   scripts/runtime/run-wsl-e2e.sh
 # Set KEEP_TMP=1 to keep logs/profiles for inspection.
@@ -26,11 +26,11 @@ if [ "$IS_WINDOWS" != "1" ]; then
   exit 0
 fi
 
-CORE="$BIN_DIR/dotterm-core.exe"
-CLI="$BIN_DIR/dotterm.exe"
+CORE="$BIN_DIR/rabby-daemon.exe"
+CLI="$BIN_DIR/rabby.exe"
 for bin in "$CORE" "$CLI"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-cli)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-cli)" >&2
     exit 2
   fi
 done
@@ -43,7 +43,7 @@ HOME_DIR="$TMP/home"
 mkdir -p "$PROFILES" "$HOME_DIR"
 WIN_PROFILES="$(cygpath -m "$PROFILES")"
 # Isolate the shared data layout (logs/state/profiles/plugins) in this temp dir.
-export DOTTERM_DATA_DIR="$(cygpath -m "$TMP/data")"
+export RABBY_DATA_DIR="$(cygpath -m "$TMP/data")"
 mkdir -p "$TMP/data"
 CORE_WIN="$(cygpath -w "$CORE")"
 LAUNCH_PS1="$(cygpath -w "$RUNTIME_DIR/launch-core.ps1")"

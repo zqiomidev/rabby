@@ -21,7 +21,7 @@ pub const DEFAULT_QUEUE_CAPACITY: usize = 8192;
 
 /// Environment override for the app log directory (used by Core tests and
 /// deployments). When set it takes precedence over `global.logging.app.dir`.
-pub const LOG_DIR_ENV: &str = "DOTTERM_LOG_DIR";
+pub const LOG_DIR_ENV: &str = rabby_brand::ENV_LOG_DIR;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -618,20 +618,20 @@ pub fn home_dir() -> Option<PathBuf> {
 
 /// Default log directory: `<data-root>/logs` (docs/08 §3, docs/09 §4).
 ///
-/// The shared [`dotterm_paths`] resolver chooses the data root: explicit
-/// `DOTTERM_DATA_DIR`, opt-in portable `<install-root>/data` (`.portable`
-/// marker or `DOTTERM_PORTABLE=1`), or the per-user data directory (Windows
-/// `%APPDATA%\dotterm`, macOS `~/Library/Application Support/dotterm`, Linux
-/// `$XDG_DATA_HOME/dotterm`).
+/// The shared [`rabby_paths`] resolver chooses the data root: explicit
+/// `RABBY_DATA_DIR`, opt-in portable `<install-root>/data` (`.portable`
+/// marker or `RABBY_PORTABLE=1`), or the per-user data directory (Windows
+/// `%APPDATA%\rabby`, macOS `~/Library/Application Support/rabby`, Linux
+/// `$XDG_DATA_HOME/rabby`).
 pub fn default_log_root() -> PathBuf {
-    dotterm_paths::logs_dir()
+    rabby_paths::logs_dir()
 }
 
 /// Base data directory used to anchor relative log directories
 /// (`<data-root>`; e.g. `<install-root>/data` for portable installs or
-/// `%APPDATA%\dotterm` for installed builds).
+/// `%APPDATA%\rabby` for installed builds).
 pub fn default_base_dir() -> PathBuf {
-    dotterm_paths::data_root()
+    rabby_paths::data_root()
 }
 
 fn is_var_start(c: char) -> bool {
@@ -735,7 +735,7 @@ fn env_override_dir() -> Option<PathBuf> {
         })
 }
 
-/// Resolve the app log directory: `DOTTERM_LOG_DIR` override, then
+/// Resolve the app log directory: `RABBY_LOG_DIR` override, then
 /// `logging.app.dir`, then the platform default.
 pub fn resolve_app_dir(cfg: &LoggingConfig) -> PathBuf {
     if let Some(dir) = env_override_dir() {
@@ -752,7 +752,7 @@ pub fn resolve_app_dir(cfg: &LoggingConfig) -> PathBuf {
 impl SessionLogConfig {
     /// Resolve the session log directory: `sessions.dir` (relative paths under
     /// the base data dir), else `<log root>/sessions` (with
-    /// `DOTTERM_LOG_DIR` respected for the root).
+    /// `RABBY_LOG_DIR` respected for the root).
     pub fn resolve_dir(&self) -> PathBuf {
         if let Some(dir) = self.dir.as_deref() {
             if !dir.trim().is_empty() {

@@ -1,21 +1,21 @@
 //! Canonical Core operations exposed by the SDK.
 //!
 //! Every operation delegates parameter validation, target parsing, snapshot
-//! rendering, wait polling and error codes to `dotterm-core-client`, so the
+//! rendering, wait polling and error codes to `rabby-core-client`, so the
 //! SDK cannot drift from the CLI/MCP Server. The audit source is fixed to
-//! [`dotterm_protocol::ClientSource::Sdk`] inside the shared client; there is
+//! [`rabby_protocol::ClientSource::Sdk`] inside the shared client; there is
 //! no parameter to forge it.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use dotterm_core_client::{
+use rabby_core_client::{
     CommandRunParams, ProfileIdParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams,
     SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
     SessionReadParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
     SessionStatsParams, SessionWaitParams, SnapshotFormat as CoreSnapshotFormat,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     CAP_SESSION_BACKGROUND, CAP_SESSION_FOCUS, CAP_SESSION_RECONNECT, CAP_SESSION_SUBSCRIBE,
 };
 
@@ -130,7 +130,7 @@ impl SessionInput {
     pub fn bytes(bytes: impl AsRef<[u8]>) -> Self {
         Self {
             data: None,
-            base64: Some(dotterm_core_client::encode_base64(bytes.as_ref())),
+            base64: Some(rabby_core_client::encode_base64(bytes.as_ref())),
             append_cr: None,
         }
     }
@@ -1025,7 +1025,7 @@ impl<'a> SessionOps<'a> {
             .data_plane_attach(&session_id)
             .await
             .map_err(SdkError::from)?;
-        let reader = dotterm_ipc::data_plane::ShmReader::open(
+        let reader = rabby_ipc::data_plane::ShmReader::open(
             &info.segment_name,
             info.slot_count,
             info.slot_size,

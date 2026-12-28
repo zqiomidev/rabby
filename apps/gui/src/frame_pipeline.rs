@@ -9,7 +9,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use dotterm_protocol::TerminalDelta;
+use rabby_protocol::TerminalDelta;
 
 /// Target UI refresh interval (~120 Hz) used to batch incoming deltas.
 pub const FRAME_FLUSH_INTERVAL: Duration = Duration::from_millis(8);
@@ -183,8 +183,8 @@ pub fn percentile_of(samples: impl IntoIterator<Item = f64>, percentile: f64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{GlyphRun, LineDelta};
-    use dotterm_terminal_render::TerminalGrid;
+    use rabby_protocol::{GlyphRun, LineDelta};
+    use rabby_terminal_render::TerminalGrid;
     use std::time::Instant;
 
     fn delta(session: &str, seq: u64) -> TerminalDelta {
@@ -318,7 +318,7 @@ mod tests {
                 })
                 .collect()
         };
-        let mut snapshot = dotterm_protocol::TerminalSnapshot {
+        let mut snapshot = rabby_protocol::TerminalSnapshot {
             session_id: "perf".into(),
             seq: 1,
             revision: 1,

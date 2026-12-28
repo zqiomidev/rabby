@@ -11,8 +11,8 @@ use tempfile::TempDir;
 
 pub(super) use super::super::harness::HeadlessConnectionsEnv;
 
-/// Isolated data root per test: `dotterm-core` always searches the user data
-/// directory in addition to `--profile-dir`, so point `DOTTERM_DATA_DIR` at a
+/// Isolated data root per test: `rabby-daemon` always searches the user data
+/// directory in addition to `--profile-dir`, so point `RABBY_DATA_DIR` at a
 /// fresh temp dir to keep the fixture deterministic (only fixture + auto
 /// detected profiles) and avoid cross-run leakage from real user profiles.
 pub(super) struct PageEnv {
@@ -26,7 +26,7 @@ impl PageEnv {
     pub(super) fn new(cx: &mut TestAppContext) -> Self {
         let lock = page_env_lock();
         let data_dir = tempfile::tempdir().expect("isolated data dir");
-        std::env::set_var("DOTTERM_DATA_DIR", data_dir.path());
+        std::env::set_var("RABBY_DATA_DIR", data_dir.path());
         let env = HeadlessConnectionsEnv::new(cx);
         Self {
             env,

@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use dotterm_core_client::{AsyncClient, ClientError};
-use dotterm_profile::McpServerSettings;
+use rabby_core_client::{AsyncClient, ClientError};
+use rabby_profile::McpServerSettings;
 use rmcp::{
     transport::{
         stdio,
@@ -138,7 +138,7 @@ pub fn run_stdio_blocking(options: ServerOptions) -> Result<(), ClientError> {
 pub async fn resolve_http_settings(
     client: &AsyncClient,
     bind_override: Option<&str>,
-) -> Result<(HttpRuntimeConfig, McpServerSettings, dotterm_secrets::SecretValue), ClientError> {
+) -> Result<(HttpRuntimeConfig, McpServerSettings, rabby_secrets::SecretValue), ClientError> {
     let settings = fetch_global_settings(client).await?;
     let config = security::resolve_runtime_config(&settings, bind_override)?;
     let token_ref = settings.token_secret().ok_or_else(|| {
@@ -162,7 +162,7 @@ pub async fn resolve_http_settings(
 /// bearer authentication (docs/06 §4.1).
 pub fn build_http_router_with_config(
     ctx: Arc<ServerContext>,
-    token: dotterm_secrets::SecretValue,
+    token: rabby_secrets::SecretValue,
     config: &HttpRuntimeConfig,
 ) -> Router {
     build_http_router_with_tracker(ctx, token, config, None)
@@ -172,7 +172,7 @@ pub fn build_http_router_with_config(
 /// tracker layered inside bearer authentication.
 pub fn build_http_router_with_tracker(
     ctx: Arc<ServerContext>,
-    token: dotterm_secrets::SecretValue,
+    token: rabby_secrets::SecretValue,
     config: &HttpRuntimeConfig,
     tracker: Option<Arc<ConnectionTracker>>,
 ) -> Router {
@@ -195,7 +195,7 @@ pub fn build_http_router_with_tracker(
 
 /// Build the Streamable HTTP router protected by bearer authentication using
 /// the default loopback access/limit configuration.
-pub fn build_http_router(ctx: Arc<ServerContext>, token: dotterm_secrets::SecretValue) -> Router {
+pub fn build_http_router(ctx: Arc<ServerContext>, token: rabby_secrets::SecretValue) -> Router {
     let config = HttpRuntimeConfig::default_loopback();
     build_http_router_with_config(ctx, token, &config)
 }
@@ -251,7 +251,7 @@ impl HttpListenerHandle {
 /// are recorded on the handle and never panic the caller (Core).
 pub async fn start_http_listener(
     ctx: Arc<ServerContext>,
-    token: dotterm_secrets::SecretValue,
+    token: rabby_secrets::SecretValue,
     config: HttpRuntimeConfig,
 ) -> Result<HttpListenerHandle, ClientError> {
     let addr = config.addr;
@@ -404,7 +404,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         );
-        let client = AsyncClient::new(socket, dotterm_protocol::ClientSource::Mcp);
+        let client = AsyncClient::new(socket, rabby_protocol::ClientSource::Mcp);
         let err = resolve_http_settings(&client, None).await.unwrap_err();
         assert_eq!(err.code, "core_unavailable");
     }

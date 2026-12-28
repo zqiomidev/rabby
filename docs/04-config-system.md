@@ -65,7 +65,7 @@ Profile 仅支持 YAML 单格式（不再支持 TOML，降低双格式维护成�
 
 1. 用户配置目录。
 
-1. 项目 `.dotterm/profiles`。
+1. 项目 `.rabby/profiles`。
 
 1. CLI `--profile-dir` 指定目录。
 

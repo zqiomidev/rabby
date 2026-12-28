@@ -316,8 +316,8 @@ impl fmt::Display for SdkError {
 
 impl std::error::Error for SdkError {}
 
-impl From<dotterm_core_client::ClientError> for SdkError {
-    fn from(error: dotterm_core_client::ClientError) -> Self {
+impl From<rabby_core_client::ClientError> for SdkError {
+    fn from(error: rabby_core_client::ClientError) -> Self {
         match ErrorCode::parse(&error.code) {
             Some(code) => {
                 let retryable = code.is_transient();
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn client_error_maps_to_structured_sdk_error() {
-        let err = dotterm_core_client::ClientError::with_extra(
+        let err = rabby_core_client::ClientError::with_extra(
             "wait_timeout",
             "text not found",
             json!({"session_id": "s1", "timeout_ms": 5}),
@@ -370,13 +370,13 @@ mod tests {
         assert!(!sdk.retryable);
 
         let transient: SdkError =
-            dotterm_core_client::ClientError::new("core_unavailable", "down").into();
+            rabby_core_client::ClientError::new("core_unavailable", "down").into();
         assert_eq!(transient.code, ErrorCode::CoreUnavailable);
         assert!(transient.retryable);
         assert!(transient.code.is_transient());
 
         let unknown: SdkError =
-            dotterm_core_client::ClientError::new("future_code", "later").into();
+            rabby_core_client::ClientError::new("future_code", "later").into();
         assert_eq!(unknown.code, ErrorCode::InternalError);
         assert_eq!(unknown.details.as_ref().unwrap()["wire_code"], "future_code");
         assert!(!unknown.retryable);

@@ -5,8 +5,8 @@
 //! `mcp_server` section client-side, so configuration changes made to the
 //! Profile take effect on the next tool call without restarting the server.
 
-use dotterm_core_client::{AsyncClient, ClientError, ProfileIdParams};
-use dotterm_profile::{Format, McpServerSettings};
+use rabby_core_client::{AsyncClient, ClientError, ProfileIdParams};
+use rabby_profile::{Format, McpServerSettings};
 
 /// Profile id holding the global settings.
 pub const GLOBAL_PROFILE_ID: &str = "global";
@@ -59,7 +59,7 @@ pub async fn fetch_profile_group(
         return Ok(Some(group));
     }
     Ok(
-        dotterm_profile::profile_binding_group_from_path(
+        rabby_profile::profile_binding_group_from_path(
             profile_id,
             Some(&shown.profile.path),
         )
@@ -73,7 +73,7 @@ pub fn profile_group_from_content(content: &str, format: &str, file: &str) -> Op
         "yaml" | "yml" => Format::Yaml,
         _ => return None,
     };
-    let parsed = dotterm_profile::parse::parse(content, format, file).ok()?;
+    let parsed = rabby_profile::parse::parse(content, format, file).ok()?;
     parsed
         .value
         .get("group")
@@ -99,7 +99,7 @@ pub fn parse_settings(
             ))
         }
     };
-    let parsed = dotterm_profile::parse::parse(content, format, file).map_err(|diagnostics| {
+    let parsed = rabby_profile::parse::parse(content, format, file).map_err(|diagnostics| {
         ClientError::new(
             "mcp_config_invalid",
             format!(
@@ -111,7 +111,7 @@ pub fn parse_settings(
             ),
         )
     })?;
-    let settings = dotterm_profile::parse_mcp_server_strict(&parsed.value).map_err(|e| {
+    let settings = rabby_profile::parse_mcp_server_strict(&parsed.value).map_err(|e| {
         ClientError::new("mcp_config_invalid", format!("invalid global Profile: {e}"))
     })?;
     Ok(settings.unwrap_or_default())
@@ -120,7 +120,7 @@ pub fn parse_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::McpPermissionDefault;
+    use rabby_profile::McpPermissionDefault;
 
     #[test]
     fn parse_settings_reads_mcp_server_section() {
@@ -161,7 +161,7 @@ mcp_server:
         assert!(settings.stdio_enabled());
         assert!(!settings.http_enabled());
         assert!(settings.transports.is_empty());
-        assert_eq!(settings.bind(), dotterm_profile::DEFAULT_MCP_HTTP_BIND);
+        assert_eq!(settings.bind(), rabby_profile::DEFAULT_MCP_HTTP_BIND);
         assert_eq!(settings.token_secret(), None);
         assert_eq!(settings.permissions().default, McpPermissionDefault::Allow);
     }
@@ -200,28 +200,28 @@ mcp_server:
         // Built-in / auto-detected Profiles map to reserved virtual groups;
         // user Profiles with real paths stay ungrouped unless `group` is set.
         assert_eq!(
-            dotterm_profile::profile_binding_group_from_path(
+            rabby_profile::profile_binding_group_from_path(
                 "windows-pwsh",
                 Some("builtin://windows-pwsh.yaml")
             ),
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
         );
         assert_eq!(
-            dotterm_profile::profile_binding_group_from_path(
+            rabby_profile::profile_binding_group_from_path(
                 "auto-ssh-dev",
                 Some("auto://auto-ssh-dev")
             ),
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG)
         );
         assert_eq!(
-            dotterm_profile::profile_binding_group_from_path(
+            rabby_profile::profile_binding_group_from_path(
                 "auto-shell-cmd",
                 Some("auto://auto-shell-cmd")
             ),
-            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+            Some(rabby_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
         );
         assert_eq!(
-            dotterm_profile::profile_binding_group_from_path("dev", Some("/profiles/dev.yaml")),
+            rabby_profile::profile_binding_group_from_path("dev", Some("/profiles/dev.yaml")),
             None
         );
     }

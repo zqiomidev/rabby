@@ -1,4 +1,4 @@
-# Dotterm 资源占用与发布体积基线
+# Rabby 资源占用与发布体积基线
 
 > 数据来自真实 Windows 11 桌面环境与真实二进制/进程采样，不伪造、不推算。脚本见
 > [`run-resources.ps1`](run-resources.ps1)，原始 JSON 输出在 `target/perf-resources/`
@@ -24,7 +24,7 @@
 采集命令：
 
 ```bash
-cargo build -p dotterm-core -p dotterm-cli -p dotterm-gui
+cargo build -p rabby-core -p rabby-cli -p rabby-gui
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf/run-resources.ps1 -Configuration debug
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf/run-resources.ps1 -Configuration release
 ```
@@ -36,26 +36,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf/run-resources.p
 
 ## 2. Release 二进制与安装包体积
 
-release 产物（`target/release`，与 `dist/Dotterm` 中文件一致）：
+release 产物（`target/release`，与 `dist/Rabby` 中文件一致）：
 
 | 二进制 | Release 字节 | Release MiB | Debug 字节 | Debug MiB | Release 相对 Debug |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `dotterm-core.exe` | 16,782,336 | 16.00 | 30,461,440 | 29.05 | ×0.55 |
-| `dotterm-gui.exe` | 19,992,064 | 19.07 | 33,518,080 | 31.97 | ×0.60 |
-| `bin/dotterm.exe`（CLI） | 12,273,664 | 11.71 | 21,505,024 | 20.51 | ×0.57 |
+| `rabby-daemon.exe` | 16,782,336 | 16.00 | 30,461,440 | 29.05 | ×0.55 |
+| `rabby-gui.exe` | 19,992,064 | 19.07 | 33,518,080 | 31.97 | ×0.60 |
+| `bin/rabby.exe`（CLI） | 12,273,664 | 11.71 | 21,505,024 | 20.51 | ×0.57 |
 | 三者合计 | 49,048,064 | 46.78 | 85,484,544 | 81.52 | ×0.57 |
 
 安装布局（`bash scripts/packaging/package-windows.sh`，docs/09 §2）：
 
-| `dist/Dotterm/` 文件 | 字节 | MiB |
+| `dist/Rabby/` 文件 | 字节 | MiB |
 | --- | ---: | ---: |
-| `dotterm-core.exe` | 16,782,336 | 16.00 |
-| `dotterm-gui.exe` | 19,992,064 | 19.07 |
-| `bin/dotterm.exe` | 12,273,664 | 11.71 |
+| `rabby-daemon.exe` | 16,782,336 | 16.00 |
+| `rabby-gui.exe` | 19,992,064 | 19.07 |
+| `bin/rabby.exe` | 12,273,664 | 11.71 |
 | `LICENSE` | 10,847 | 0.01 |
 | `README.md` | 5,753 | 0.01 |
 | **安装目录合计** | **49,064,664** | **46.79** |
-| `Dotterm-windows-x64.zip`（`Compress-Archive -CompressionLevel Optimal`） | 17,464,272 | 16.66 |
+| `Rabby-windows-x64.zip`（`Compress-Archive -CompressionLevel Optimal`） | 17,464,272 | 16.66 |
 
 `rust-objcopy --strip-all` 后三个二进制体积与 release 完全相同（16.00 / 19.07 / 11.71 MiB），
 说明当前 MSVC release 构建已不带可去除的符号；未单独评估 LTO / `codegen-units` /
@@ -166,7 +166,7 @@ release 基线 WS 18.50 MiB / Private 7.97 MiB）：
 - **release 选项**：未单独构建/测量 LTO、`codegen-units=1`、`strip=true`、`panic=abort`
   等组合；`strip` 一节仅用 `rust-objcopy --strip-all` 对现有 release 产物做无重建对照。
 - **打包依赖**：安装包测量使用 `scripts/packaging/package-windows.sh` 生成的
-  `dist/Dotterm/` + PowerShell `Compress-Archive -CompressionLevel Optimal`；不涉及
+  `dist/Rabby/` + PowerShell `Compress-Archive -CompressionLevel Optimal`；不涉及
   MSI/NSIS 安装器与代码签名。
 - **脚本记录修复**：本次采集期间修复了 `run-resources.ps1` 在 Windows PowerShell 5.1
   下打包步骤被原生 stderr 中断的问题；`release_size.binaries` 字段在两次完整运行之后

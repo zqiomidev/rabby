@@ -6,11 +6,11 @@ use std::collections::HashSet;
 use gpui::{
     Context, Window,
 };
-use dotterm_protocol::{
+use rabby_protocol::{
     ProfileSummary,
     Target,
 };
-use dotterm_ui_kit::{
+use rabby_ui_kit::{
     PickerGroup, PickerItem, PickerQuickItem, PickerRow,
 };
 

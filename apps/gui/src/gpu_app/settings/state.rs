@@ -122,7 +122,7 @@ pub(in crate::gpu_app) struct SettingsUi {
     /// Whether the MCP bearer token is shown in plaintext (eye toggle).
     pub mcp_token_revealed: bool,
     /// Latest Core embedded MCP HTTP listener status (never contains secrets).
-    pub mcp_status: Option<dotterm_protocol::McpServerStatus>,
+    pub mcp_status: Option<rabby_protocol::McpServerStatus>,
     /// Whether the MCP active-connections popup is open.
     pub mcp_connections_open: bool,
     /// A start/stop/restart request is in flight.
@@ -132,7 +132,7 @@ pub(in crate::gpu_app) struct SettingsUi {
     pub mcp_start_after_save: bool,
     pub config_text: String,
     pub config_dirty: bool,
-    pub diagnostics: Vec<dotterm_protocol::Diagnostic>,
+    pub diagnostics: Vec<rabby_protocol::Diagnostic>,
     /// Latest desired `global.yaml` content not yet confirmed by Core.
     pub desired_content: Option<String>,
     /// Monotonic local change counter (detects edits during in-flight saves).

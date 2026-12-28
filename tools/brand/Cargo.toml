@@ -1,0 +1,11 @@
+[package]
+name = "brand-tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Validate brand.toml consistency and apply a deterministic whole-repo brand rename"
+
+[dependencies]

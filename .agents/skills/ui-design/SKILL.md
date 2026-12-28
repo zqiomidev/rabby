@@ -1,13 +1,13 @@
 ---
 name: ui-design
-description: Dotterm GUI 设计系统与控件核验流程。用于任何设置页、配置和连接页/弹窗、控件、表单布局、Tab 分页、MCP/插件页面、状态栏或浮层的设计、实现、重构与验证；强制遵循方案 A 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、移除无效控件并逐项核验控件有效性。
+description: Rabby GUI 设计系统与控件核验流程。用于任何设置页、配置和连接页/弹窗、控件、表单布局、Tab 分页、MCP/插件页面、状态栏或浮层的设计、实现、重构与验证；强制遵循方案 A 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、移除无效控件并逐项核验控件有效性。
 ---
 
-# Dotterm UI 设计与控件核验
+# Rabby UI 设计与控件核验
 
 ## 概述
 
-本 Skill 约束 Dotterm GPUI 界面（设置页、配置和连接、MCP/插件页、弹窗、浮层、控件）的设计与实现。所有 UI 变更必须先遵循 [docs/12-ui-design.md](../../../docs/12-ui-design.md)，做到：**方案 A 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、低信息密度、统一对齐、长页面分 Tab、每个控件真实有效、无占位页/死控件**。
+本 Skill 约束 Rabby GPUI 界面（设置页、配置和连接、MCP/插件页、弹窗、浮层、控件）的设计与实现。所有 UI 变更必须先遵循 [docs/12-ui-design.md](../../../docs/12-ui-design.md)，做到：**方案 A 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全复用控件与模态框、禁止私造原生控件接口、颜色/尺寸/图标全令牌化零硬编码、禁止斜体、低信息密度、统一对齐、长页面分 Tab、每个控件真实有效、无占位页/死控件**。
 
 本 Skill 是唯一真相源，项目内 skill 目录（`.workbuddy/skills/ui-design`、`.qoder/skills/ui-design`）均软链接到此处，修改请改本目录。
 
@@ -90,7 +90,7 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
    - **绕过共享基础控件**：所有页面/弹窗/浮层是否都使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`（anchored dropdown）、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot`）等，有无页面私自拼装；
    - **可提炼基础控件**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `apps/gui/src/gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已完成迁移的旧兼容包装/旧常量应删除；
    - Review 结论（已修复项、保留项及理由、grep/测试证据）必须写入自测报告，发现即改，不得只在口头声明。
-9. **验证与报告**：运行 `cargo test -p dotterm-gui --lib`（默认 feature，覆盖 `gpu_app` 模块单测/结构测试）、`cargo test -p dotterm-gui --no-default-features`（仅非 GPU 逻辑/源码测试；注意共享 target 覆盖 exe 桩问题）、必要时 `cargo test -p dotterm-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1` 与相关真机 GUI e2e（持独占锁）；并行槽位建议用 `scripts/dev/cargo-parallel.sh`；报告中贴出真实结果、Review 结论与控件核验表。任务结束后按 `self-improvement` Skill 更新 `docs/13-optimization-ledger.md`。
+9. **验证与报告**：运行 `cargo test -p rabby-gui --lib`（默认 feature，覆盖 `gpu_app` 模块单测/结构测试）、`cargo test -p rabby-gui --no-default-features`（仅非 GPU 逻辑/源码测试；注意共享 target 覆盖 exe 桩问题）、必要时 `cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1` 与相关真机 GUI e2e（持独占锁）；并行槽位建议用 `scripts/dev/cargo-parallel.sh`；报告中贴出真实结果、Review 结论与控件核验表。任务结束后按 `self-improvement` Skill 更新 `docs/13-optimization-ledger.md`。
 
 ## 本项目的既定清理决策
 
@@ -103,15 +103,15 @@ description: Dotterm GUI 设计系统与控件核验流程。用于任何设置�
 
 ## 真机验证与协作约束
 
-- **多个 Agent/窗口禁止同时驱动真实 GUI**：运行任何 `run-gui-e2e.ps1` 前必须获得独占锁 `D:/Workplace/Codes/.dotterm-gui-e2e.lock`（原子创建目录，等待重试，结束删除）；细节见 `references/ui-checklist.md`。
-- 共享 target 下先 `cargo test -p dotterm-gui --no-default-features` 会覆盖 `dotterm-gui.exe` 为非 GPU 桩；跑 GUI e2e 前必须重新 `cargo build -p dotterm-gui`（默认 GPU）。并行槽位运行 cargo 用 `bash scripts/dev/cargo-parallel.sh <args>`（共享锁 + 刷新源时间戳）；结束前清理残留 `dotterm-core.exe`/`dotterm-gui.exe` 进程。
+- **多个 Agent/窗口禁止同时驱动真实 GUI**：运行任何 `run-gui-e2e.ps1` 前必须获得独占锁 `D:/Workplace/Codes/.rabby-gui-e2e.lock`（原子创建目录，等待重试，结束删除）；细节见 `references/ui-checklist.md`。
+- 共享 target 下先 `cargo test -p rabby-gui --no-default-features` 会覆盖 `rabby-gui.exe` 为非 GPU 桩；跑 GUI e2e 前必须重新 `cargo build -p rabby-gui`（默认 GPU）。并行槽位运行 cargo 用 `bash scripts/dev/cargo-parallel.sh <args>`（共享锁 + 刷新源时间戳）；结束前清理残留 `rabby-daemon.exe`/`rabby-gui.exe` 进程。
 - 不修改 `.cargo/config.toml`、不 push；提交格式 `<type>(<scope>): <中文摘要>`。任务结束后按 `.agents/skills/self-improvement/SKILL.md` 复盘并更新 `docs/13-optimization-ledger.md`。
-- 文档/进度/CHANGELOG 由主 Agent 统一更新（除非任务明确要求）；新增文档需遵守 `docs/00-index.md` 规范并运行 `cargo run -p dotterm-docs -- --write/--check`。
+- 文档/进度/CHANGELOG 由主 Agent 统一更新（除非任务明确要求）；新增文档需遵守 `docs/00-index.md` 规范并运行 `cargo run -p rabby-docs -- --write/--check`。
 
 ## 资源
 
 - `references/ui-checklist.md`：布局/控件/图标/令牌/文案/验证/真机锁与常见坑清单。
-- `references/tabby-reference.md`：Tabby 参考截图/源码位置与页面映射，以及 Dotterm 相对 Tabby 的偏离说明。
+- `references/tabby-reference.md`：Tabby 参考截图/源码位置与页面映射，以及 Rabby 相对 Tabby 的偏离说明。
 - `assets/settings-mockup-template.html`：仅在用户明确要求 mockup 时使用的自包含 HTML 模板（已内置居中卡片、分档 SVG 图标、即时生效无保存按钮与全令牌）。
 - 规范正文：`docs/12-ui-design.md`；主题令牌：`docs/07-theme-design.md`；已选定方案 A 的设计稿：`target/ui-mockups/settings-redesign.html`、`target/ui-mockups/mcp-redesign.html`（仅视觉参考，评审标注/搜索框/旧导航顺序不实现）。
 - 姊妹 Skill `.agents/skills/self-improvement/SKILL.md`：任务复盘与 `docs/13-optimization-ledger.md` 优化账本（每次任务结束必做）。

@@ -1,6 +1,6 @@
-//! rmcp-backed MCP Server exposing dotterm Core operations as tools.
+//! rmcp-backed MCP Server exposing rabby Core operations as tools.
 //!
-//! Every tool is a thin adapter over `dotterm_core_client::AsyncClient` with a fixed
+//! Every tool is a thin adapter over `rabby_core_client::AsyncClient` with a fixed
 //! audit source (`mcp`) and the shared canonical parameter/validation rules.
 //! The server **never launches Core**: when Core is unreachable tool calls
 //! return structured `core_unavailable` errors.
@@ -11,12 +11,12 @@
 
 use std::sync::{Arc, RwLock};
 
-use dotterm_core_client::permissions::{PermissionDenied, PermissionPolicy};
-use dotterm_core_client::{
+use rabby_core_client::permissions::{PermissionDenied, PermissionPolicy};
+use rabby_core_client::{
     AsyncClient, ClientError, ProfileIdParams, ProfileSaveParams, SessionOpenParams,
 };
-use dotterm_profile::McpServerSettings;
-use dotterm_protocol::ClientSource;
+use rabby_profile::McpServerSettings;
+use rabby_protocol::ClientSource;
 use rmcp::{
     handler::server::router::tool::ToolRouter,
     model::{CallToolResult, Implementation, JsonObject, ServerCapabilities, ServerConfig},
@@ -135,7 +135,7 @@ pub struct SessionSnapshotParams {
     pub session_id: Option<String>,
     /// `text` (default) or `json` (also returns raw `lines` / `styles`).
     #[serde(default)]
-    pub format: Option<dotterm_core_client::SnapshotFormat>,
+    pub format: Option<rabby_core_client::SnapshotFormat>,
     /// Background / non-focusing mode (default false): must not change Core's
     /// focused session or activate a GUI tab (explicit session_focus still focuses).
     #[serde(default)]
@@ -296,7 +296,7 @@ impl ServerContext {
             // so older Core versions and race conditions still agree.
             let _ = self
                 .client
-                .session_focus(dotterm_core_client::SessionFocusParams {
+                .session_focus(rabby_core_client::SessionFocusParams {
                     session_id: Some(opened.session_id.clone()),
                 })
                 .await;
@@ -316,7 +316,7 @@ impl ServerContext {
         for session_id in sessions {
             match self
                 .client
-                .session_close(dotterm_core_client::SessionCloseParams {
+                .session_close(rabby_core_client::SessionCloseParams {
                     session_id: session_id.clone(),
                 })
                 .await
@@ -419,7 +419,7 @@ impl McpServer {
         let focus = self
             .ctx
             .client()
-            .session_focus(dotterm_core_client::SessionFocusParams { session_id: None })
+            .session_focus(rabby_core_client::SessionFocusParams { session_id: None })
             .await?;
         if let Some(id) = focus.session_id {
             self.ctx.set_default_session(id.clone());
@@ -459,7 +459,7 @@ impl McpServer {
 
     #[tool(
         name = "terminal_status",
-        description = "Handshake with the local dotterm Core and return its version, uptime, active session count, protocol version and capabilities."
+        description = "Handshake with the local rabby Core and return its version, uptime, active session count, protocol version and capabilities."
     )]
     async fn terminal_status(&self) -> CallToolResult {
         finish(self.do_terminal_status().await)
@@ -605,7 +605,7 @@ impl McpServer {
     #[tool(
         name = "command_run",
         description = "Expand a Profile quick_commands template (parameter validation + shell escaping done by Core) and send it to a session with source=mcp. target defaults to 'active' (or the --profile default session when session_id is omitted); pass session_id (or target 'session' / 'session:<id>') to target a specific session. background=true guarantees the call does not change Core's focused session or GUI tabs.",
-        input_schema = schema_for::<dotterm_core_client::CommandRunParams>()
+        input_schema = schema_for::<rabby_core_client::CommandRunParams>()
     )]
     async fn command_run(&self, args: JsonObject) -> CallToolResult {
         finish(self.do_command_run(args).await)
@@ -694,7 +694,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_focus(dotterm_core_client::SessionFocusParams { session_id })
+            .session_focus(rabby_core_client::SessionFocusParams { session_id })
             .await?;
         match &result.session_id {
             Some(id) if result.focused => self.ctx.set_default_session(id.clone()),
@@ -711,7 +711,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_reconnect(dotterm_core_client::SessionReconnectParams { session_id })
+            .session_reconnect(rabby_core_client::SessionReconnectParams { session_id })
             .await?;
         dto_value(&result)
     }
@@ -724,7 +724,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_logging(dotterm_core_client::SessionLoggingParams {
+            .session_logging(rabby_core_client::SessionLoggingParams {
                 session_id,
                 enabled: params.enabled,
             })
@@ -740,7 +740,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_close(dotterm_core_client::SessionCloseParams {
+            .session_close(rabby_core_client::SessionCloseParams {
                 session_id: session_id.clone(),
             })
             .await?;
@@ -770,7 +770,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_input(dotterm_core_client::SessionInputParams {
+            .session_input(rabby_core_client::SessionInputParams {
                 session_id,
                 data: params.data,
                 base64: params.base64,
@@ -789,7 +789,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_resize(dotterm_core_client::SessionResizeParams {
+            .session_resize(rabby_core_client::SessionResizeParams {
                 session_id,
                 cols: params.cols,
                 rows: params.rows,
@@ -811,7 +811,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_snapshot(dotterm_core_client::SessionSnapshotParams {
+            .session_snapshot(rabby_core_client::SessionSnapshotParams {
                 session_id,
                 format: params.format,
             })
@@ -829,7 +829,7 @@ impl McpServer {
         let result = self
             .ctx
             .client()
-            .session_wait(dotterm_core_client::SessionWaitParams {
+            .session_wait(rabby_core_client::SessionWaitParams {
                 session_id,
                 text: params.text,
                 timeout_ms: params.timeout_ms,
@@ -841,7 +841,7 @@ impl McpServer {
 
     async fn do_command_run(&self, args: JsonObject) -> Result<Value, ToolError> {
         let settings = self.authorize("command_run").await?;
-        let mut params: dotterm_core_client::CommandRunParams = parse_args(args)?;
+        let mut params: rabby_core_client::CommandRunParams = parse_args(args)?;
         // In --profile mode, a missing session hint defaults to the profile's
         // default session instead of Core's `active`.
         if params.session_id.is_none() && params.target.is_none() {
@@ -896,12 +896,13 @@ impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
-                "dotterm-mcp",
+                format!("{}-mcp", rabby_brand::SLUG),
                 env!("CARGO_PKG_VERSION"),
             ))
-            .with_instructions(
-                "Controls dotterm Core (Profiles and terminal sessions). Every operation goes through Core RPC; all input tools record source=mcp in Core's audit log. Secret values are never exposed.",
-            )
+            .with_instructions(format!(
+                "Controls {} Core (Profiles and terminal sessions). Every operation goes through Core RPC; all input tools record source=mcp in Core's audit log. Secret values are never exposed.",
+                rabby_brand::DISPLAY_NAME
+            ))
     }
 }
 
@@ -1032,7 +1033,7 @@ mod tests {
         args.insert("profile_id".into(), json!("p"));
         args.insert("command_id".into(), json!("c"));
         args.insert("args".into(), json!({"name": "world"}));
-        let parsed: dotterm_core_client::CommandRunParams = parse_args(args).unwrap();
+        let parsed: rabby_core_client::CommandRunParams = parse_args(args).unwrap();
         assert_eq!(parsed.args.unwrap_or_default().get("name").map(String::as_str), Some("world"));
         let _ = BTreeMap::<String, String>::new();
     }

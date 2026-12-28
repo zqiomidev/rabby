@@ -442,9 +442,9 @@ impl GuiApp {
             if row.id == id {
                 row.enabled = enabled;
                 row.state = if enabled {
-                    dotterm_protocol::PluginRuntimeState::Running
+                    rabby_protocol::PluginRuntimeState::Running
                 } else {
-                    dotterm_protocol::PluginRuntimeState::Disabled
+                    rabby_protocol::PluginRuntimeState::Disabled
                 };
             }
         }

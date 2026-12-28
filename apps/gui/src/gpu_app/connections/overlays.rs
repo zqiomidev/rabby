@@ -1,7 +1,7 @@
 //! Overlay layers (modals/picker/menus/dropdowns) and connection-UI keyboard handling.
 
 
-use dotterm_theme::{Color, MetricsKey};
+use rabby_theme::{Color, MetricsKey};
 use gpui::{
     anchored, deferred, div, point, px, Anchor, AnyElement, Context, IntoElement, MouseButton,
     ParentElement, Rgba, SharedString,

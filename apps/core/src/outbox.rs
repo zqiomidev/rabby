@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
-use dotterm_protocol::{Event, Message, TerminalDelta};
+use rabby_protocol::{Event, Message, TerminalDelta};
 use tokio::sync::Notify;
 
 use crate::metrics::MetricsStore;
@@ -227,7 +227,7 @@ impl ClientOutbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_protocol::{GlyphRun, LineDelta};
+    use rabby_protocol::{GlyphRun, LineDelta};
     use std::sync::Arc;
 
     fn delta(session: &str, seq: u64) -> TerminalDelta {
@@ -264,11 +264,11 @@ mod tests {
         let visible: HashSet<String> = ["s-visible".to_string()].into_iter().collect();
         outbox.push_event(Event::TerminalDelta(delta("s-visible", 1)), &visible);
         outbox.push_event(Event::TerminalDelta(delta("s-hidden", 1)), &visible);
-        outbox.push_event(Event::SessionCreated(dotterm_protocol::SessionInfo {
+        outbox.push_event(Event::SessionCreated(rabby_protocol::SessionInfo {
             id: "s-hidden".into(),
             profile_id: "p".into(),
-            state: dotterm_protocol::SessionState::Connected,
-            connection_type: dotterm_protocol::ConnectionType::Local,
+            state: rabby_protocol::SessionState::Connected,
+            connection_type: rabby_protocol::ConnectionType::Local,
             profile_revision: 1,
             recording: false,
         }), &visible);
@@ -321,7 +321,7 @@ mod tests {
     fn overflow_marks_each_affected_session_and_control_is_never_dropped() {
         let metrics = Arc::new(MetricsStore::new());
         let outbox = ClientOutbox::new(2, metrics);
-        outbox.push_control(Message::Response { id: 7, body: dotterm_protocol::Response::Ok });
+        outbox.push_control(Message::Response { id: 7, body: rabby_protocol::Response::Ok });
         outbox.push_delta(delta("a", 1));
         outbox.push_delta(delta("b", 2));
         outbox.push_delta(delta("c", 3));
@@ -358,7 +358,7 @@ mod tests {
     }
 
     fn hook_event(seq: u64) -> Event {
-        Event::HookEvent(dotterm_protocol::HookEvent {
+        Event::HookEvent(rabby_protocol::HookEvent {
             id: format!("evt_{seq}"),
             seq,
             name: "session.opened".into(),

@@ -13,7 +13,7 @@ pub(super) use serde_yaml::Value as Yaml;
 pub(super) use super::super::harness::HeadlessConnectionsEnv;
 
 /// The headless harness passes an extra `--profile-dir`, but Core still writes
-/// user Profiles into the per-user data dir. Point `DOTTERM_DATA_DIR` at a
+/// user Profiles into the per-user data dir. Point `RABBY_DATA_DIR` at a
 /// fresh directory for the duration of each test so tests neither read stale
 /// user Profiles nor pollute the real user profile directory.
 pub(super) struct DataDirGuard {
@@ -23,10 +23,10 @@ pub(super) struct DataDirGuard {
 
 impl DataDirGuard {
     pub(super) fn new() -> Self {
-        let prev = std::env::var_os("DOTTERM_DATA_DIR");
+        let prev = std::env::var_os("RABBY_DATA_DIR");
         let dir = tempfile::tempdir().expect("isolated data dir tempdir");
         std::fs::create_dir_all(dir.path().join("profiles")).expect("create isolated profiles dir");
-        std::env::set_var("DOTTERM_DATA_DIR", dir.path());
+        std::env::set_var("RABBY_DATA_DIR", dir.path());
         Self { _dir: dir, prev }
     }
 }
@@ -34,8 +34,8 @@ impl DataDirGuard {
 impl Drop for DataDirGuard {
     fn drop(&mut self) {
         match &self.prev {
-            Some(value) => std::env::set_var("DOTTERM_DATA_DIR", value),
-            None => std::env::remove_var("DOTTERM_DATA_DIR"),
+            Some(value) => std::env::set_var("RABBY_DATA_DIR", value),
+            None => std::env::remove_var("RABBY_DATA_DIR"),
         }
     }
 }
@@ -353,13 +353,13 @@ pub(super) struct SecretCleanup {
 
 impl SecretCleanup {
     pub(super) fn new(uri: String) -> Self {
-        let _ = dotterm_secrets::SecretResolver::default().delete(&uri);
+        let _ = rabby_secrets::SecretResolver::default().delete(&uri);
         Self { uri }
     }
 }
 
 impl Drop for SecretCleanup {
     fn drop(&mut self) {
-        let _ = dotterm_secrets::SecretResolver::default().delete(&self.uri);
+        let _ = rabby_secrets::SecretResolver::default().delete(&self.uri);
     }
 }

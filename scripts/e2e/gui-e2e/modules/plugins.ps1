@@ -1,6 +1,6 @@
 # Module: plugins (native logging/command-bar + plugin list)
 # Logging and command-bar are native Core/GUI features (not plugins):
-#   - Core plugin.list does NOT list com.dotterm.builtin.* (removed)
+#   - Core plugin.list does NOT list com.rabby.builtin.* (removed)
 #   - Settings -> Plugins page renders without builtin rows (empty in this fixture)
 #   - native status-bar recording toggle calls Core session.logging RPC (source=gui)
 #   - native status-bar dock-toggle opens/closes the bottom command dock;
@@ -11,8 +11,8 @@ function Invoke-GuiE2EPlugins {
   $L = Get-UiLayout
   $recordPoint = Get-StatusSegmentPoint -Id "status-recording" -Fallback $L.StatusBar.Record
   $dockTogglePoint = Get-StatusSegmentPoint -Id "status-dock-toggle" -Fallback $L.StatusBar.DockToggle
-  $cbId = "com.dotterm.builtin.command-bar"
-  $lgId = "com.dotterm.builtin.logging"
+  $cbId = "com.rabby.builtin.command-bar"
+  $lgId = "com.rabby.builtin.logging"
 
   $startup = Wait-Until {
     $s = Get-Sessions
@@ -24,7 +24,7 @@ function Invoke-GuiE2EPlugins {
 
   Write-Host "[gui-e2e][plugins] Core plugin.list omits former builtin plugins"
   $statuses = Get-PluginStatuses
-  Check (@($statuses | Where-Object { $_.id -eq $cbId -or $_.id -eq $lgId }).Count -eq 0) "plugin.list omits com.dotterm.builtin.*"
+  Check (@($statuses | Where-Object { $_.id -eq $cbId -or $_.id -eq $lgId }).Count -eq 0) "plugin.list omits com.rabby.builtin.*"
   Check (@($statuses | Where-Object { $_.kind -eq "builtin" }).Count -eq 0) "plugin.list has no kind=builtin entries"
 
   Write-Host "[gui-e2e][plugins] native status-bar recording toggle calls Core session.logging"

@@ -158,7 +158,7 @@ impl GuiApp {
                 ));
             }
             LogTab::Rotate => {
-                let default_dir = dotterm_logging::default_log_root()
+                let default_dir = rabby_logging::default_log_root()
                     .join("sessions")
                     .to_string_lossy()
                     .to_string();

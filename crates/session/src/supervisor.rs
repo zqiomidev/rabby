@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use dotterm_protocol::{ClientSource, ConnectionType, SessionInfo, Target};
+use rabby_protocol::{ClientSource, ConnectionType, SessionInfo, Target};
 use tokio::sync::broadcast;
 
 use crate::{
@@ -26,7 +26,7 @@ use crate::{
 pub enum SupervisorEvent {
     StateChanged {
         session_id: String,
-        state: dotterm_protocol::SessionState,
+        state: rabby_protocol::SessionState,
     },
     Closed {
         session_id: String,
@@ -53,7 +53,7 @@ pub struct InputAudit {
 /// Deferred session-log sink opener. Called once the supervisor has assigned
 /// the session id; the builtin logging plugin opens the concrete sink.
 pub type SessionLogOpener =
-    Box<dyn FnOnce(&str, &str) -> Result<Box<dyn dotterm_logging::SessionLogTarget>, String> + Send>;
+    Box<dyn FnOnce(&str, &str) -> Result<Box<dyn rabby_logging::SessionLogTarget>, String> + Send>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -207,7 +207,7 @@ impl SessionSupervisor {
             reconnect,
             session_log,
             middleware,
-            dotterm_terminal_model::DEFAULT_HISTORY_LINES,
+            rabby_terminal_model::DEFAULT_HISTORY_LINES,
         )
     }
 
@@ -240,7 +240,7 @@ impl SessionSupervisor {
             sm.transition(initial_state)?;
         }
         let state_callback = self.actor_state_callback(&id);
-        let logger: Option<Box<dyn dotterm_logging::SessionLogTarget>> =
+        let logger: Option<Box<dyn rabby_logging::SessionLogTarget>> =
             session_log.and_then(|open| match open(&id, profile_id) {
                 Ok(sink) => Some(sink),
                 Err(e) => {
@@ -362,7 +362,7 @@ impl SessionSupervisor {
         let sessions = self.sessions.read().unwrap();
         let next = sessions
             .values()
-            .find(|r| r.info.state == dotterm_protocol::SessionState::Connected)
+            .find(|r| r.info.state == rabby_protocol::SessionState::Connected)
             .or_else(|| sessions.values().next())
             .map(|r| r.info.id.clone());
         drop(sessions);
@@ -396,7 +396,7 @@ impl SessionSupervisor {
         let sessions = self.sessions.read().unwrap();
         let connected: Vec<String> = sessions
             .values()
-            .filter(|r| r.info.state == dotterm_protocol::SessionState::Connected)
+            .filter(|r| r.info.state == rabby_protocol::SessionState::Connected)
             .map(|r| r.info.id.clone())
             .collect();
         match target {
@@ -476,7 +476,7 @@ impl SessionSupervisor {
         actor.resize(cols, rows, pixel_width, pixel_height).await
     }
 
-    pub async fn snapshot(&self, session_id: &str) -> Result<dotterm_protocol::TerminalSnapshot, SessionError> {
+    pub async fn snapshot(&self, session_id: &str) -> Result<rabby_protocol::TerminalSnapshot, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         actor.snapshot().await
     }
@@ -486,7 +486,7 @@ impl SessionSupervisor {
         session_id: &str,
         start_row: u16,
         max_rows: u16,
-    ) -> Result<dotterm_protocol::TerminalSnapshotSlice, SessionError> {
+    ) -> Result<rabby_protocol::TerminalSnapshotSlice, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         actor.snapshot_slice(start_row, max_rows).await
     }
@@ -495,7 +495,7 @@ impl SessionSupervisor {
         &self,
         session_id: &str,
         last_seq: u64,
-    ) -> Result<(Vec<dotterm_protocol::TerminalDelta>, bool), SessionError> {
+    ) -> Result<(Vec<rabby_protocol::TerminalDelta>, bool), SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         actor.deltas_since(last_seq).await
     }
@@ -505,7 +505,7 @@ impl SessionSupervisor {
         &self,
         session_id: &str,
         max_lines: u32,
-    ) -> Result<dotterm_protocol::TerminalHistory, SessionError> {
+    ) -> Result<rabby_protocol::TerminalHistory, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         actor.history(max_lines).await
     }
@@ -527,7 +527,7 @@ impl SessionSupervisor {
         actor.seed_scrollback(text).await
     }
 
-    pub fn subscribe_deltas(&self, session_id: &str) -> Result<broadcast::Receiver<dotterm_protocol::TerminalDelta>, SessionError> {
+    pub fn subscribe_deltas(&self, session_id: &str) -> Result<broadcast::Receiver<rabby_protocol::TerminalDelta>, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         Ok(actor.subscribe())
     }
@@ -544,7 +544,7 @@ impl SessionSupervisor {
     }
 
     /// Per-session I/O and control counters (no contents/secrets).
-    pub async fn stats(&self, session_id: &str) -> Result<dotterm_protocol::SessionStats, SessionError> {
+    pub async fn stats(&self, session_id: &str) -> Result<rabby_protocol::SessionStats, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         actor.stats().await
     }
@@ -556,7 +556,7 @@ impl SessionSupervisor {
         &self,
         session_id: &str,
         enabled: bool,
-        sink: Option<Box<dyn dotterm_logging::SessionLogTarget>>,
+        sink: Option<Box<dyn rabby_logging::SessionLogTarget>>,
     ) -> Result<bool, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         let recording = actor.set_logging(enabled, sink).await?;
@@ -582,7 +582,7 @@ impl SessionSupervisor {
                 .get_mut(session_id)
                 .ok_or_else(|| SessionError::NotFound(session_id.into()))?;
             record.state.close();
-            record.info.state = dotterm_protocol::SessionState::Closed;
+            record.info.state = rabby_protocol::SessionState::Closed;
             record.actor.clone()
         };
         actor.close().await?;
@@ -593,7 +593,7 @@ impl SessionSupervisor {
         self.clear_focus_for(session_id);
         self.emit(SupervisorEvent::StateChanged {
             session_id: session_id.to_string(),
-            state: dotterm_protocol::SessionState::Closed,
+            state: rabby_protocol::SessionState::Closed,
         });
         self.emit(SupervisorEvent::Closed {
             session_id: session_id.to_string(),
@@ -629,7 +629,7 @@ impl SessionSupervisor {
 mod tests {
     use super::*;
     use crate::actor::MockIo;
-    use dotterm_protocol::SessionState as ProtoState;
+    use rabby_protocol::SessionState as ProtoState;
 
     #[tokio::test]
     async fn create_list_state_close() {
@@ -771,7 +771,7 @@ mod tests {
             let text = snap
                 .lines
                 .iter()
-                .map(dotterm_terminal_model::line_text)
+                .map(rabby_terminal_model::line_text)
                 .collect::<Vec<_>>()
                 .join("\n");
             let state = sup.get_info(&id).unwrap().state;
@@ -867,7 +867,7 @@ mod tests {
                     let text = snap
                         .lines
                         .iter()
-                        .map(dotterm_terminal_model::line_text)
+                        .map(rabby_terminal_model::line_text)
                         .collect::<Vec<_>>()
                         .join("\n");
                     if text.contains(&marker) {

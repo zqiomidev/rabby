@@ -417,7 +417,7 @@ fn ssh_auth_methods_save_all_five_variants(cx: &mut TestAppContext) {
         "plaintext password must never be written to YAML: {content}"
     );
     assert!(
-        dotterm_secrets::SecretResolver::default().is_configured(&pw_uri),
+        rabby_secrets::SecretResolver::default().is_configured(&pw_uri),
         "password secret should exist in keychain"
     );
 
@@ -573,7 +573,7 @@ fn ssh_password_editor_validation_keychain_and_forget(cx: &mut TestAppContext) {
     assert!(env.exists(cx, "cu-input:modal.password"));
     assert!(modal_present(&mut env, cx));
     assert!(!env.app_read(cx, |app, _| app.test_connections_modal_has_saved_password()));
-    assert!(!dotterm_secrets::SecretResolver::default().is_configured(&pass_uri));
+    assert!(!rabby_secrets::SecretResolver::default().is_configured(&pass_uri));
 
     // Enter the real password and confirm: stored in keychain, UI switches to forget.
     let pw_value = unique_password("keychain");
@@ -598,7 +598,7 @@ fn ssh_password_editor_validation_keychain_and_forget(cx: &mut TestAppContext) {
     );
     assert_button_label(&mut env, cx, "ui-ssh-password-button", "忘记");
     assert!(
-        dotterm_secrets::SecretResolver::default().is_configured(&pass_uri),
+        rabby_secrets::SecretResolver::default().is_configured(&pass_uri),
         "confirmed password must exist in OS keychain"
     );
 
@@ -641,7 +641,7 @@ fn ssh_password_editor_validation_keychain_and_forget(cx: &mut TestAppContext) {
     assert_button_label(&mut env, cx, "ui-ssh-password-button", "设置密码");
     assert!(!env.exists(cx, "cu-input:modal.password"));
     assert!(
-        !dotterm_secrets::SecretResolver::default().is_configured(&pass_uri),
+        !rabby_secrets::SecretResolver::default().is_configured(&pass_uri),
         "forget must delete the keychain secret"
     );
     save_modal_and_wait_closed(&mut env, cx);

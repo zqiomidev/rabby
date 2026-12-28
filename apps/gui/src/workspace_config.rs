@@ -6,7 +6,7 @@
 //! unit-tested without the `gpu` feature.
 
 use serde_yaml::Value;
-use dotterm_ui_kit::{WorkspaceLayout, layout};
+use rabby_ui_kit::{WorkspaceLayout, layout};
 
 use crate::highlight_defaults::default_highlight_rules;
 
@@ -48,7 +48,7 @@ pub struct GuiSettings {
     /// Highlight rules from `logging.highlights` (default group, docs/08 §5).
     /// Parsed once per global document load; invalid entries are skipped here
     /// and reported by Core Profile diagnostics.
-    pub highlights: Vec<dotterm_logging::HighlightRule>,
+    pub highlights: Vec<rabby_logging::HighlightRule>,
     /// Master switch for terminal highlighting (`logging.highlights_enabled`).
     pub highlights_enabled: bool,
     /// Feature master switch for native session logging
@@ -57,7 +57,7 @@ pub struct GuiSettings {
     pub session_logging_enabled: bool,
     /// Named highlight groups from `logging.highlight_groups.<id>`, bound to
     /// non-builtin session (Profile) ids.
-    pub highlight_groups: std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
+    pub highlight_groups: std::collections::BTreeMap<String, rabby_logging::HighlightGroupConfig>,
     /// Default highlight group (`logging.highlight_default_group`): the
     /// implicit default group id (`"default"`) or an existing named group id.
     pub highlight_default_group: String,
@@ -77,7 +77,7 @@ impl GuiSettings {
     pub fn resolve_highlight_rules(
         &self,
         profile_id: &str,
-    ) -> Vec<dotterm_logging::HighlightRule> {
+    ) -> Vec<rabby_logging::HighlightRule> {
         self.resolve_highlight_rules_for(profile_id, None)
     }
 
@@ -86,11 +86,11 @@ impl GuiSettings {
         &self,
         profile_id: &str,
         profile_group: Option<&str>,
-    ) -> Vec<dotterm_logging::HighlightRule> {
+    ) -> Vec<rabby_logging::HighlightRule> {
         if !self.highlights_enabled {
             return Vec::new();
         }
-        let cfg = dotterm_logging::LoggingConfig {
+        let cfg = rabby_logging::LoggingConfig {
             highlights_enabled: self.highlights_enabled,
             highlights: self.highlights.clone(),
             highlight_groups: self.highlight_groups.clone(),
@@ -106,7 +106,7 @@ impl GuiSettings {
     /// or `None` when the implicit `logging.highlights` group is the default.
     pub fn named_default_highlight_group(&self) -> Option<&str> {
         let raw = self.highlight_default_group.trim();
-        if raw.is_empty() || raw == dotterm_logging::DEFAULT_HIGHLIGHT_GROUP {
+        if raw.is_empty() || raw == rabby_logging::DEFAULT_HIGHLIGHT_GROUP {
             return None;
         }
         self.highlight_groups.contains_key(raw).then_some(raw)
@@ -135,7 +135,7 @@ impl Default for GuiSettings {
             highlights_enabled: true,
             session_logging_enabled: true,
             highlight_groups: std::collections::BTreeMap::new(),
-            highlight_default_group: dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string(),
+            highlight_default_group: rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string(),
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
             keymap_bindings: Vec::new(),
@@ -318,10 +318,10 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             .map(str::trim)
             .unwrap_or("");
         settings.highlight_default_group = if raw_default.is_empty()
-            || raw_default == dotterm_logging::DEFAULT_HIGHLIGHT_GROUP
+            || raw_default == rabby_logging::DEFAULT_HIGHLIGHT_GROUP
             || !settings.highlight_groups.contains_key(raw_default)
         {
-            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
         } else {
             raw_default.to_string()
         };
@@ -333,7 +333,7 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         settings.session_logging_enabled = true;
         settings.highlight_groups.clear();
         settings.highlight_default_group =
-            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string();
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string();
         settings.highlight_disabled_groups.clear();
         settings.highlight_disabled_sessions.clear();
     }
@@ -379,26 +379,26 @@ fn string_values(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn parse_highlights_value(value: Option<&Value>) -> Vec<dotterm_logging::HighlightRule> {
+fn parse_highlights_value(value: Option<&Value>) -> Vec<rabby_logging::HighlightRule> {
     let Some(items) = value.and_then(Value::as_sequence) else {
         return Vec::new();
     };
     items
         .iter()
-        .filter_map(|item| serde_yaml::from_value::<dotterm_logging::HighlightRule>(item.clone()).ok())
+        .filter_map(|item| serde_yaml::from_value::<rabby_logging::HighlightRule>(item.clone()).ok())
         .collect()
 }
 
 fn parse_highlight_groups_value(
     value: Option<&Value>,
-) -> std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig> {
+) -> std::collections::BTreeMap<String, rabby_logging::HighlightGroupConfig> {
     let Some(map) = value.and_then(Value::as_mapping) else {
         return std::collections::BTreeMap::new();
     };
     let mut out = std::collections::BTreeMap::new();
     for (id, group) in map {
         let Some(id) = id.as_str() else { continue };
-        let Ok(mut cfg) = serde_yaml::from_value::<dotterm_logging::HighlightGroupConfig>(
+        let Ok(mut cfg) = serde_yaml::from_value::<rabby_logging::HighlightGroupConfig>(
             group.clone(),
         ) else {
             continue;
@@ -414,7 +414,7 @@ fn parse_highlight_groups_value(
 /// Parse only `logging.highlights` from a global Profile document (used for
 /// hot-reloading the renderer after saves/events). Missing `highlights` uses
 /// the default-group rules; an explicit list (including `[]`) is respected.
-pub fn parse_global_highlights(yaml: &str) -> Vec<dotterm_logging::HighlightRule> {
+pub fn parse_global_highlights(yaml: &str) -> Vec<rabby_logging::HighlightRule> {
     let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
         return Vec::new();
     };

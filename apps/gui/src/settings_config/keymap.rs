@@ -19,7 +19,7 @@ pub struct HotkeyActionSpec {
 }
 
 /// Actions supported by `keymap.rs` (`Shortcut`), in the order shown by the
-/// settings UI. Keep in sync with `dotterm_profile::KEYMAP_ACTIONS`.
+/// settings UI. Keep in sync with `rabby_profile::KEYMAP_ACTIONS`.
 pub const HOTKEY_ACTIONS: &[HotkeyActionSpec] = &[
     HotkeyActionSpec {
         action: "profile.open",

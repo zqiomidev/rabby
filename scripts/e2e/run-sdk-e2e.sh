@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# End-to-end smoke test for the external `dotterm-sdk` examples against a real
+# End-to-end smoke test for the external `rabby-sdk` examples against a real
 # isolated Core instance (docs/10 §4, §9).
 #
 #   scripts/e2e/run-sdk-e2e.sh
 #
-# Prerequisites: cargo build -p dotterm-core -p dotterm-sdk --examples
+# Prerequisites: cargo build -p rabby-core -p rabby-sdk --examples
 # Uses an isolated temp directory, unique socket name and always cleans up.
 # Covers: system/profile/session/plugin management operations, plugin-side
 # `plugin.hello` binding + observe-only Hooks + `session.read`, and the stable
@@ -25,9 +25,9 @@ if [ -z "${BIN_DIR:-}" ]; then
       BIN_DIR="$TARGET_ROOT/debug"
     fi
   fi
-  if [ ! -f "$BIN_DIR/dotterm-core.exe" ] && [ ! -f "$BIN_DIR/dotterm-core" ]; then
+  if [ ! -f "$BIN_DIR/rabby-daemon.exe" ] && [ ! -f "$BIN_DIR/rabby-daemon" ]; then
     for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
-      if [ -f "$cand/dotterm-core.exe" ] || [ -f "$cand/dotterm-core" ]; then BIN_DIR="$cand"; break; fi
+      if [ -f "$cand/rabby-daemon.exe" ] || [ -f "$cand/rabby-daemon" ]; then BIN_DIR="$cand"; break; fi
     done
   fi
 fi
@@ -37,13 +37,13 @@ case "$(uname -s)" in
   *) IS_WINDOWS=0 ;;
 esac
 
-if [ -x "$BIN_DIR/dotterm-core.exe" ]; then EXE=".exe"; else EXE=""; fi
-CORE="$BIN_DIR/dotterm-core$EXE"
+if [ -x "$BIN_DIR/rabby-daemon.exe" ]; then EXE=".exe"; else EXE=""; fi
+CORE="$BIN_DIR/rabby-daemon$EXE"
 SDK_EXAMPLE="$BIN_DIR/examples/quickstart$EXE"
 PLUGIN_EXAMPLE="$BIN_DIR/examples/plugin_hooks$EXE"
 for bin in "$CORE" "$SDK_EXAMPLE" "$PLUGIN_EXAMPLE"; do
   if [ ! -x "$bin" ]; then
-    echo "missing binary: $bin (run: cargo build -p dotterm-core -p dotterm-sdk --examples)" >&2
+    echo "missing binary: $bin (run: cargo build -p rabby-core -p rabby-sdk --examples)" >&2
     exit 2
   fi
 done
@@ -116,10 +116,10 @@ HOME_NATIVE="$(to_native "$HOME_DIR")"
 DATA_NATIVE="$(to_native "$DATA_DIR")"
 PLUGINS_NATIVE="$(to_native "$PLUGINS_DIR")"
 # Isolate the shared data layout (profiles/logs/state/plugins) for Core.
-export DOTTERM_DATA_DIR="$DATA_NATIVE"
+export RABBY_DATA_DIR="$DATA_NATIVE"
 
 run_sdk() {
-  SDK_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" \
+  SDK_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" \
     "$SDK_EXAMPLE" "$@" 2>"$TMP/sdk.err")"
   SDK_RC=$?
   printf '%s\n' "$SDK_OUT" >"$TMP/sdk.out"
@@ -145,7 +145,7 @@ logging:
     enabled: false
 plugins:
   entries:
-    com.dotterm.example.hello:
+    com.rabby.example.hello:
       enabled: true
       operations: [session.list, session.read, hooks.subscribe]
       events: [session.opened, session.closed]
@@ -165,7 +165,7 @@ terminal:
 EOF
 
 cd "$TMP" || exit 2
-HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" "$CORE" \
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" \
   --plugin-dir "$PLUGINS_NATIVE" --log-level info \
   >"$TMP/core.out" 2>"$TMP/core.log" &
@@ -206,7 +206,7 @@ expect_out "logging: recording=" "session.logging query works"
 expect_out "focus: session=" "session.focus query works"
 expect_out "resize: resized=true cols=80 rows=24" "session.resize operation works"
 expect_out "matched text at seq" "session.wait matched output"
-expect_out "DOTTERM_SDK_OK" "terminal output rendered in snapshot"
+expect_out "RABBY_SDK_OK" "terminal output rendered in snapshot"
 expect_out "stats: input_bytes=" "session.stats operation works"
 expect_out "read: lines=" "session.read operation works"
 expect_out "history: lines=" "session.history operation works"
@@ -226,12 +226,12 @@ else
 fi
 
 echo "[4] plugin management + plugin.hello + hooks + session.read via SDK"
-PLUGIN_ID="com.dotterm.example.hello"
+PLUGIN_ID="com.rabby.example.hello"
 PLUGIN_DIGEST="$(sha256_file "$PLUGINS_DIR/hello-plugin/plugin.yaml")"
 if [ -z "$PLUGIN_DIGEST" ]; then
   fail "could not compute manifest digest for the example plugin"
 fi
-HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" DOTTERM_SOCKET="$SOCKET" \
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" \
   "$PLUGIN_EXAMPLE" "$PLUGIN_ID" "$PLUGIN_DIGEST" sdk-e2e \
   >"$TMP/plugin.out" 2>"$TMP/plugin.err"
 PLUGIN_RC=$?
@@ -256,7 +256,7 @@ expect_plugin_out "hooks unsubscribed" "hooks.unsubscribe works"
 
 echo "[5] unreachable Core returns stable core_unavailable without spawning"
 SDK_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" \
-  DOTTERM_SOCKET="pt-sdk-e2e-missing-$$-$RANDOM" "$SDK_EXAMPLE" 2>&1)"
+  RABBY_SOCKET="pt-sdk-e2e-missing-$$-$RANDOM" "$SDK_EXAMPLE" 2>&1)"
 SDK_RC=$?
 if [ "$SDK_RC" != "0" ]; then
   pass "missing Core exits non-zero"

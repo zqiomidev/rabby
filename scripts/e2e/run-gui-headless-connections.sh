@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-LOCK="${DOTTERM_HEADLESS_TEST_LOCK_DIR:-/d/Workplace/Codes/.dotterm-cargo-gui-test.lock}"
+LOCK="${RABBY_HEADLESS_TEST_LOCK_DIR:-/d/Workplace/Codes/.rabby-cargo-gui-test.lock}"
 FILTER="${1:-connections_ui_tests}"
 shift || true
 
@@ -25,4 +25,4 @@ cleanup() { rmdir "$LOCK" 2>/dev/null || true; }
 trap cleanup EXIT
 
 cd "$ROOT"
-cargo test -p dotterm-gui --lib --features gpu-test "$FILTER" -- --nocapture --test-threads=1 "$@"
+cargo test -p rabby-gui --lib --features gpu-test "$FILTER" -- --nocapture --test-threads=1 "$@"

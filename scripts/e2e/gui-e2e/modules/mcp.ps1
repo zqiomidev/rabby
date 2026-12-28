@@ -191,9 +191,9 @@ function Invoke-GuiE2EMcp {
   Click-E2EUiaId "settings-mcp-install-prompt" 4000 | Out-Null
   $stdioClip = Wait-Until {
     $c = Get-Clipboard -Raw
-    if ($c -match '"command"\s*:\s*"dotterm"' -and $c -match '"args"\s*:\s*\[\s*"mcp"\s*\]') { $c } else { $null }
+    if ($c -match '"command"\s*:\s*"rabby"' -and $c -match '"args"\s*:\s*\[\s*"mcp"\s*\]') { $c } else { $null }
   } 4000 "stdio MCP config copied"
-  Check ($null -ne $stdioClip) "stdio segment copy config contains dotterm mcp client JSON"
+  Check ($null -ne $stdioClip) "stdio segment copy config contains rabby mcp client JSON"
   Shot "mcp-client-stdio"
   Click-E2EUiaId "settings-mcp-client-http" 4000 | Out-Null
   Start-Sleep -Milliseconds 180

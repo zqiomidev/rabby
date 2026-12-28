@@ -1,6 +1,6 @@
 //! SSH terminal adapter via `russh` (docs/05 §6).
 //!
-//! Implements [`dotterm_session::TerminalIo`] so the Terminal Actor stays transport
+//! Implements [`rabby_session::TerminalIo`] so the Terminal Actor stays transport
 //! agnostic: raw remote bytes are handed to the actor, which owns all ANSI/VT
 //! parsing. The adapter owns TCP + SSH handshake, host key verification
 //! (`known_hosts` policy incl. `@revoked`, `@cert-authority` / host
@@ -28,7 +28,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use dotterm_profile::KnownHostsPolicy;
+use rabby_profile::KnownHostsPolicy;
 use russh::{
     client::{self, ChannelOpenHandle, Handle, Msg},
     keys::{
@@ -37,8 +37,8 @@ use russh::{
     },
     ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelStream, ChannelWriteHalf, Disconnect,
 };
-use dotterm_secrets::{SecretResolver, SecretValue};
-use dotterm_session::{TerminalIo, TransportStatus};
+use rabby_secrets::{SecretResolver, SecretValue};
+use rabby_session::{TerminalIo, TransportStatus};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
@@ -1695,7 +1695,7 @@ impl Drop for SshAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dotterm_profile::Profile;
+    use rabby_profile::Profile;
     use russh::client::Handler;
     use russh::keys::PublicKey;
 
@@ -1703,8 +1703,8 @@ mod tests {
         let yaml = format!(
             "schema_version: 1\nid: ssh-test\nkind: terminal\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n{extra_connection}"
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-test.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-test.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     fn key_a_text() -> &'static str {
@@ -1900,8 +1900,8 @@ mod tests {
             addr.port(),
             known.display()
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-test.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-test.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
         let err = match SshAdapter::connect(&spec).await {
             Ok(_) => panic!("expected connect error"),
@@ -1925,8 +1925,8 @@ mod tests {
             "schema_version: 1\nid: ssh-test\nkind: terminal\nconnection:\n  type: ssh\n  host: 127.0.0.1\n  port: {port}\n  username: dev\n  connect_timeout_seconds: 1\n  auth:\n    method: agent\n  known_hosts:\n    policy: strict\n    path: '{}'\n",
             known.display()
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-test.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-test.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
         let err = match SshAdapter::connect(&spec).await {
             Ok(_) => panic!("expected connect error"),
@@ -2322,8 +2322,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-timeout.yaml").unwrap();
-        let profile = dotterm_profile::from_value(parsed.value).unwrap();
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-timeout.yaml").unwrap();
+        let profile = rabby_profile::from_value(parsed.value).unwrap();
         let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
         let started = std::time::Instant::now();
         let err = match SshAdapter::connect(&spec).await {
@@ -2355,8 +2355,8 @@ mod tests {
             client_key_path.display(),
             known_hosts_path.display()
         );
-        let parsed = dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-it.yaml").unwrap();
-        dotterm_profile::from_value(parsed.value).unwrap()
+        let parsed = rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-it.yaml").unwrap();
+        rabby_profile::from_value(parsed.value).unwrap()
     }
 
     async fn read_until(adapter: &mut SshAdapter, needle: &[u8]) -> Vec<u8> {
@@ -3019,8 +3019,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let bastion = dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&bastion_yaml, dotterm_profile::Format::Yaml, "bastion.yaml")
+        let bastion = rabby_profile::from_value(
+            rabby_profile::parse::parse(&bastion_yaml, rabby_profile::Format::Yaml, "bastion.yaml")
                 .unwrap()
                 .value,
         )
@@ -3030,8 +3030,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let target = dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&target_yaml, dotterm_profile::Format::Yaml, "target.yaml")
+        let target = rabby_profile::from_value(
+            rabby_profile::parse::parse(&target_yaml, rabby_profile::Format::Yaml, "target.yaml")
                 .unwrap()
                 .value,
         )
@@ -3083,8 +3083,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let bad_bastion = dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&bad_bastion_yaml, dotterm_profile::Format::Yaml, "bastion.yaml")
+        let bad_bastion = rabby_profile::from_value(
+            rabby_profile::parse::parse(&bad_bastion_yaml, rabby_profile::Format::Yaml, "bastion.yaml")
                 .unwrap()
                 .value,
         )
@@ -3094,8 +3094,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let target = dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&target_yaml, dotterm_profile::Format::Yaml, "target.yaml")
+        let target = rabby_profile::from_value(
+            rabby_profile::parse::parse(&target_yaml, rabby_profile::Format::Yaml, "target.yaml")
                 .unwrap()
                 .value,
         )
@@ -3162,8 +3162,8 @@ mod tests {
             key_path.display(),
             known_hosts_path.display()
         );
-        dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-fwd.yaml")
+        rabby_profile::from_value(
+            rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-fwd.yaml")
                 .unwrap()
                 .value,
         )
@@ -3483,8 +3483,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let profile = dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-reconnect.yaml")
+        let profile = rabby_profile::from_value(
+            rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-reconnect.yaml")
                 .unwrap()
                 .value,
         )
@@ -3616,8 +3616,8 @@ mod tests {
             key_path.display(),
             known.display()
         );
-        let profile = dotterm_profile::from_value(
-            dotterm_profile::parse::parse(&yaml, dotterm_profile::Format::Yaml, "ssh-proxy.yaml")
+        let profile = rabby_profile::from_value(
+            rabby_profile::parse::parse(&yaml, rabby_profile::Format::Yaml, "ssh-proxy.yaml")
                 .unwrap()
                 .value,
         )
