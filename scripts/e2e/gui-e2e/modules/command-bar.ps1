@@ -155,7 +155,8 @@ function Invoke-GuiE2ECommandBar {
   } 5000 "bottom_bar_height drag persisted"
   Pass "bottom bar drag resize persisted (height=$bottomH)"
   Shot "bottom-resized"
-  $resizedCardTop = $L.Height - $L.StatusBar.Height - $bottomH
+  $uiScale = $L.BottomDock.DefaultHeight / 108.0
+  $resizedCardTop = $L.Height - $L.StatusBar.Height - [int]($bottomH * $uiScale)
   DoubleClick-Rel 700 ($resizedCardTop + 2)
   $null = Wait-Until {
     $p = Invoke-Cli @("profile", "show", "global")

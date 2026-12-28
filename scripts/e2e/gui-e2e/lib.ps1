@@ -422,9 +422,19 @@ connection:
   $quickDir = Split-Path -Parent $e.QuickCommandsFile
   New-Item -ItemType Directory -Force -Path $quickDir | Out-Null
   $quickJson = @"
-[
-  { "id": "chip", "name": "Chip", "command": "echo CHIP_RESULT_%Q%" }
-]
+{
+  "version": 2,
+  "default_group": "default",
+  "groups": [
+    {
+      "id": "default",
+      "name": "Default",
+      "commands": [
+        { "id": "chip", "name": "Chip", "command": "echo CHIP_RESULT_%Q%" }
+      ]
+    }
+  ]
+}
 "@
   Write-Utf8NoBom $e.QuickCommandsFile $quickJson
   $helperBody = "@echo off`r`necho %*>> `"$($e.EditorMarker)`"`r`n"
@@ -444,6 +454,8 @@ logging:
     enabled: false
     dir: '$($e.LogsNative)'
     format: text
+mcp_server:
+  enabled: false
 "@
   Write-Utf8NoBom (Join-Path $e.Profiles "global.yaml") $globalYaml
 }
@@ -823,10 +835,10 @@ function Close-GuiWindow {
       if ($null -ne $r) { $closePt = @{ X = [int]($r.X + $r.W / 2); Y = [int]($r.Y + $r.H / 2) } }
     }
     if ($null -ne $closePt) {
-      Click-Rel $closePt.X $closePt.Y
+      Click-Rel $closePt.X $closePt.Y 0 -AllowFocusChange
     } else {
       $scale = 1.15
-      Click-Rel ($e.Width - [int](23 * $scale)) ([int](19 * $scale))
+      Click-Rel ($e.Width - [int](23 * $scale)) ([int](19 * $scale)) 0 -AllowFocusChange
     }
     for ($i = 0; $i -lt 25; $i++) {
       Start-Sleep -Milliseconds 100
@@ -913,7 +925,7 @@ function Type-Ascii([string]$text) {
   Start-Sleep -Milliseconds 100
 }
 
-function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
+function Click-Rel([int]$x, [int]$y, [int]$button = 0, [switch]$AllowFocusChange) {
   $e = $script:E2E
   for ($attempt = 1; $attempt -le 4; $attempt++) {
     Ensure-Foreground
@@ -943,7 +955,7 @@ function Click-Rel([int]$x, [int]$y, [int]$button = 0) {
     Start-Sleep -Milliseconds 150
     # Focus may be stolen mid-click (external overlay popping up); the press
     # then never reached the GUI. Retry instead of silently losing the click.
-    if ([DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
+    if (-not $AllowFocusChange -and [DottermGuiE2E]::GetForegroundWindow() -ne $e.Hwnd) {
       $e.FocusRetries++
       Write-Diag "foreground changed during click at $x,$y (attempt $attempt)"
       continue
@@ -1112,11 +1124,52 @@ function Get-E2EUiaPoint {
 }
 
 function Click-E2EUiaId {
-  param([string]$Id, [int]$TimeoutMs = 5000)
+  param([string]$Id, [int]$TimeoutMs = 5000, [switch]$AllowFocusChange)
   $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs $TimeoutMs
-  Click-Rel $pt.X $pt.Y
+  Click-Rel $pt.X $pt.Y 0 -AllowFocusChange:$AllowFocusChange
   Start-Sleep -Milliseconds 180
   return $pt
+}
+
+# Folder windows opened by the platform handler: Explorer (Shell COM) or a
+# third-party default file manager whose window title is "<leaf> - <app>".
+function Get-ExternalFolderWindowProcesses([string]$Path) {
+  $leaf = Split-Path -Leaf $Path
+  $guiPid = 0
+  if ($script:E2E -and $script:E2E.GuiProc) { $guiPid = $script:E2E.GuiProc.Id }
+  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Id -ne $guiPid -and $_.MainWindowHandle -ne 0 -and ([string]$_.MainWindowTitle).StartsWith("$leaf - ")
+  })
+}
+
+function Close-FolderWindowsForPath([string]$Path) {
+  try {
+    $sh = New-Object -ComObject Shell.Application
+    foreach ($w in @($sh.Windows())) {
+      try {
+        if ([string]$w.Document.Folder.Self.Path -ieq $Path) { $w.Quit() }
+      } catch { }
+    }
+  } catch { }
+  foreach ($p in @(Get-ExternalFolderWindowProcesses $Path)) {
+    try { [void]$p.CloseMainWindow() } catch { }
+  }
+}
+
+function Wait-FolderWindowForPath([string]$Path, [int]$TimeoutMs = 5000) {
+  return (Wait-For {
+    try {
+      $sh = New-Object -ComObject Shell.Application
+      foreach ($w in @($sh.Windows())) {
+        try {
+          if ([string]$w.Document.Folder.Self.Path -ieq $Path) { return $Path }
+        } catch { }
+      }
+    } catch { }
+    $procs = @(Get-ExternalFolderWindowProcesses $Path)
+    if ($procs.Count -gt 0) { return $Path }
+    return $null
+  } $TimeoutMs)
 }
 
 function Set-E2EUiaInput {
@@ -1674,9 +1727,10 @@ function Get-UiLayout {
     # Top-center region over the transparent top-floating dialogs (password /
     # baud), away from the terminal prompt text, used to detect open/close.
     TopDialogProbe = @{ X = [int]($w / 2 - 190); Y = 58; W = 220; H = 90 }
-    # Center-screen region used to prove the SSH password dialog is the top
-    # floating card (not a centered modal with scrim).
-    CenterProbe = @{ X = [int]($w / 2 - 100); Y = [int]($h / 2 - 60); W = 200; H = 100 }
+    # Right-center clear region used to prove the SSH password dialog is the
+    # top floating card (not a centered modal with scrim); avoids both the
+    # centered connecting placeholder card and the top dialog.
+    CenterProbe = @{ X = [int]($w * 0.75); Y = [int]($h / 2 - 60); W = 200; H = 100 }
     Probe = @{ X = $w - 220; Y = 60; W = 120; H = 80 }
   }
 }

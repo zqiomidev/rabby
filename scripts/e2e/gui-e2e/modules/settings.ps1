@@ -317,12 +317,12 @@ function Invoke-GuiE2ESettings {
   Open-SettingsPage "config-file"
   Start-Sleep -Milliseconds 300
   $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
-  Close-ExplorerWindowForPath $dataProfilesDir
+  Close-FolderWindowsForPath $dataProfilesDir
   Start-Sleep -Milliseconds 250
-  Click-E2EUiaId "settings-config-open-folder" 4000 | Out-Null
-  $configFolderOpened = Wait-ExplorerWindowForPath $dataProfilesDir 5000
-  Check ($null -ne $configFolderOpened) "config-file open-folder button opened the profiles folder in Explorer"
-  Close-ExplorerWindowForPath $dataProfilesDir
+  Click-E2EUiaId "settings-config-open-folder" 4000 -AllowFocusChange | Out-Null
+  $configFolderOpened = Wait-FolderWindowForPath $dataProfilesDir 5000
+  Check ($null -ne $configFolderOpened) "config-file open-folder button opened the profiles folder"
+  Close-FolderWindowsForPath $dataProfilesDir
   Start-Sleep -Milliseconds 300
   Ensure-Foreground
   Start-Sleep -Milliseconds 120

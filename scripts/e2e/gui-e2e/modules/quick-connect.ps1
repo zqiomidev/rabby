@@ -28,7 +28,7 @@ function Invoke-GuiE2EQuickConnect {
   # its max height, so the footer sits at a deterministic panel-bottom point.
   $dataProfilesDir = Join-Path $script:E2E.DataDir "profiles"
   $sessionsBeforeFolder = (Get-Sessions).data.Count
-  Click-E2EUiaId "picker-open-folder" 4000 | Out-Null
+  Click-E2EUiaId "picker-open-folder" 4000 -AllowFocusChange | Out-Null
   Start-Sleep -Milliseconds 900
   Shot "folder-opened"
   $script:E2E.GuiProc.Refresh()
@@ -36,6 +36,8 @@ function Invoke-GuiE2EQuickConnect {
   Check (Test-Path -LiteralPath $dataProfilesDir) "data-root profiles directory exists for open-folder ($dataProfilesDir)"
   Check ((Get-Sessions).data.Count -eq $sessionsBeforeFolder) "open-folder footer does not open a session"
   Pass "picker open-folder footer launches the platform file manager"
+  Close-FolderWindowsForPath $dataProfilesDir
+  Start-Sleep -Milliseconds 200
   Ensure-Foreground
   Start-Sleep -Milliseconds 300
   Key $VK.Esc
@@ -97,6 +99,7 @@ function Invoke-GuiE2EQuickConnect {
   $sshDialogCenter = Get-RegionHash $centerProbe.X $centerProbe.Y $centerProbe.W $centerProbe.H
   Check ($sshDialogProbe -ne $sshBaselineProbe) "SSH password top floating card is visible"
   Check ($sshDialogCenter -eq $centerBaselineProbe) "SSH password dialog is a top card (center of window stays clear)"
+  Check ($null -ne (Wait-E2EUiaId -Id "password-dialog-cancel" -TimeoutMs 2000)) "SSH password dialog is open"
   Check ((Get-Sessions).data.Count -eq $sessionsBeforeSsh) "SSH quick connect waits for password before opening a session"
   $sshProfiles = @(Wait-Until {
     $now = Get-Profiles
@@ -108,8 +111,7 @@ function Invoke-GuiE2EQuickConnect {
   Start-Sleep -Milliseconds 500
   Shot "ssh-password-dialog-cancelled"
   Check ((Get-Sessions).data.Count -eq $sessionsBeforeSsh) "cancelling SSH password leaves no session"
-  $sshAfterCancelProbe = Get-RegionHash $topProbe.X $topProbe.Y $topProbe.W $topProbe.H
-  Check ($sshAfterCancelProbe -eq $sshBaselineProbe) "SSH password dialog closes on Esc"
+  Check (Wait-E2EUiaAbsent -Id "password-dialog-cancel" -TimeoutMs 2500) "SSH password dialog closes on Esc"
   # The SSH quick-connect config stays in this module's isolated profile dir
   # (CLI has no profile delete subcommand; later checks snapshot the baseline).
   Start-Sleep -Milliseconds 300

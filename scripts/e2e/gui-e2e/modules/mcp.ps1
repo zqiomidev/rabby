@@ -50,6 +50,11 @@ function Set-McpEditValue([int]$Index, [string]$Value) {
   $edits = @(Get-E2EUiaEdits)
   if ($Index -ge $edits.Count) { Fail "MCP edit index $Index not available (found $($edits.Count) edits)" }
   $edit = $edits[$Index]
+  if (-not [string]::IsNullOrEmpty($edit.Id)) {
+    $pt = Get-E2EUiaPoint -Id $edit.Id -TimeoutMs 3000
+    $edit.CenterX = $pt.X
+    $edit.CenterY = $pt.Y
+  }
   Set-E2EEditAt -Edit $edit -Value $Value
   Key $VK.Enter
   Start-Sleep -Milliseconds 180
@@ -159,9 +164,13 @@ function Invoke-GuiE2EMcp {
   Check ($null -ne $regen) "token regenerate button immediately persists a new token"
   Check ($regen.data.content -notmatch "plain-token-value") "regenerated token is not the rejected plaintext value"
   $revBeforeBadToken = [int](Get-McpGlobalDoc).revision
-  Click-E2EUiaId "settings-mcp-token-eye" 4000 | Out-Null
-  Start-Sleep -Milliseconds 250
   $editsRevealed = @(Get-E2EUiaEdits)
+  if ($editsRevealed.Count -lt 3) {
+    # Regenerate already reveals the token; reveal explicitly only when still masked.
+    Click-E2EUiaId "settings-mcp-token-eye" 4000 | Out-Null
+    Start-Sleep -Milliseconds 250
+    $editsRevealed = @(Get-E2EUiaEdits)
+  }
   Check ($editsRevealed.Count -ge 3) "revealing token shows an editable token input ($($editsRevealed.Count) edits)"
   if ($editsRevealed.Count -ge 3) {
     Set-E2EEditAt -Edit $editsRevealed[2] -Value "plain-token-value"
