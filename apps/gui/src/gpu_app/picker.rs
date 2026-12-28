@@ -1,11 +1,13 @@
 //! Tabby-style connection selector dropdown (reference screenshot
 //! `ScreenShot_2026-12-26_112252_654.png` + `selectorModal.component.*`):
 //! large search box on top, grouped list (最近 / PC / SSH / 远程 / 内置 / 其他), selected-row blue highlight with `BACKSPACE` / `ENTER →` badges,
-//! `清除最近使用的配置` row, open-folder footer action, and quick-connect rows
+//! `清除最近使用的配置` row, and quick-connect rows
 //! (`连接到 "<输入>"...`) appended while the query is non-empty. No context menu.
 //!
 //! The panel floats below the top bar without a dark full-screen scrim (the
 //! page stays visible), matching Tabby; clicking outside or Esc closes it.
+//! There is no "open config folder" action in the selector (folder entries
+//! live in Settings → About & Help / Config File).
 
 use gpui::{
     div, px, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -384,22 +386,9 @@ impl GuiApp {
                 ..Default::default()
             },
         );
-        let folder_button = button(
-            &p,
-            "picker-open-folder",
-            t("picker.open_folder"),
-            ButtonOptions {
-                icon: Some("folder"),
-                ..Default::default()
-            },
-            cx,
-            |this, _window, cx| {
-                this.open_profiles_folder(cx);
-            },
-        );
         let list_max_height = Dialog::body_max_height(
             &p,
-            true,
+            false,
             p.metric(MetricsKey::ControlHeight) + p.metric(MetricsKey::SpaceSm),
         );
         let body = div()
@@ -431,7 +420,6 @@ impl GuiApp {
             .width(DialogWidth::Overlay)
             .max_height(max_height)
             .body(body)
-            .footer(div().flex().w_full().child(folder_button))
             .on_close(|this, window, cx| {
                 this.close_profile_picker(window, cx);
             })

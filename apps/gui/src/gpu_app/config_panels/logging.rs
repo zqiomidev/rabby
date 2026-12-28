@@ -165,35 +165,14 @@ impl GuiApp {
                 let dir_value = form.sessions_dir.trim().to_string();
                 let dir_error = field_err("dir");
                 let dir_invalid = dir_error.is_some();
-                let dir_box = readonly_field(
-                    p,
+                let dir_control = OpenFolderField::new(
+                    "log-sess-dir-choose",
                     &dir_value,
                     &default_dir,
-                    None,
-                    0.0,
-                    dir_invalid,
-                    true,
-                );
-                let choose_dir = icon_button(
-                    p,
-                    "log-sess-dir-choose",
-                    "folder",
-                    IconButtonOptions {
-                        tooltip: Some(t("settings.logging.dir_choose")),
-                        aria_label: Some(t("settings.logging.dir_choose")),
-                        ..Default::default()
-                    },
-                    cx,
-                    |this, _window, cx| this.choose_logging_dir(cx),
-                );
-                let dir_control = div()
-                    .flex()
-                    .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceXs))
-                    .w_full()
-                    .child(div().flex_1().min_w(rp(0.0)).child(dir_box))
-                    .child(choose_dir)
-                    .into_any_element();
+                    t("settings.logging.dir_choose"),
+                )
+                .invalid(dir_invalid)
+                .render(p, cx, |this, cx| this.choose_logging_dir(cx));
                 let storage_rows = vec![FormRow::new(t("settings.logging.dir"))
                     .description(t("settings.logging.dir_desc"))
                     .width(p.metric(MetricsKey::ControlWidth))

@@ -413,23 +413,19 @@ impl GuiApp {
                         )
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap(p.metric_rem(MetricsKey::SpaceSm))
                                 .mt(p.metric_rem(MetricsKey::SpaceSm))
-                                .child(button(
-                                    &p,
-                                    "first-folder",
-                                    t("main.open_folder"),
-                                    ButtonOptions {
-                                        variant: ButtonVariant::Primary,
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                    |this, _window, cx| {
+                                .child(
+                                    OpenFolderField::new(
+                                        "first-folder",
+                                        dotterm_paths::profiles_dir().to_string_lossy().to_string(),
+                                        "",
+                                        t("main.open_folder"),
+                                    )
+                                    .width(p.metric(MetricsKey::ControlWidth))
+                                    .render(&p, cx, |this, cx| {
                                         this.open_profiles_folder(cx);
-                                    },
-                                )),
+                                    }),
+                                ),
                         );
                     return center_card(p, card);
                 }

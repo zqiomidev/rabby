@@ -84,14 +84,13 @@ impl GuiApp {
                 |_, _, _| {},
             )
         };
-        let open_folder_button = secondary_button(
-            p,
+        let folder_field = OpenFolderField::new(
             "settings-config-open-folder",
+            dotterm_paths::profiles_dir().to_string_lossy().to_string(),
+            "",
             t("settings.config_file.show_folder"),
-            Some("folder"),
-            cx,
-            |this, _window, cx| this.open_profiles_folder(cx),
-        );
+        )
+        .render(p, cx, |this, cx| this.open_profiles_folder(cx));
 
         let mut diagnostic_rows: Vec<AnyElement> = Vec::new();
         for (severity, message) in diagnostics {
@@ -133,12 +132,12 @@ impl GuiApp {
                         div()
                             .flex()
                             .items_center()
-                            .justify_end()
+                            .justify_between()
                             .gap(p.metric_rem(MetricsKey::SpaceSm))
                             .w_full()
                             .mt(p.metric_rem(MetricsKey::SpaceMd))
                             .flex_shrink_0()
-                            .child(open_folder_button)
+                            .child(div().flex_1().min_w(rp(0.0)).child(folder_field))
                             .child(save_button),
                     )
                     .child(

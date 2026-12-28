@@ -410,10 +410,10 @@ impl GuiApp {
                                _event: &gpui::MouseDownEvent,
                                _window: &mut Window,
                                cx: &mut Context<GuiApp>| {
-            // The backdrop occludes the trigger, so a repeat click on the open
-            // trigger hits this handler rather than the trigger click listener.
-            // Close unconditionally instead of keeping the panel open (or
-            // closing here and letting the trigger reopen it).
+            // Single-toggle contract: triggers toggle on mouse-down and ignore
+            // mouse-up clicks; while open this occluding backdrop owns every
+            // press (including the trigger area) and only closes the panel, so
+            // one press never closes and reopens the dropdown.
             this.settings_ui.config_panels.dropdown = None;
             cx.notify();
         };

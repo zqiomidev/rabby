@@ -172,6 +172,144 @@ fn dropdown_trigger_click_reopens_and_collapses(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn overlay_triggers_toggle_once_per_press_and_close_sources(cx: &mut TestAppContext) {
+    let mut env = open_env(cx);
+
+    // --- New menu (shared button with `toggle_on_press`) ---
+    env.click(cx, "connections-new");
+    env.wait_element(cx, "connections-new-menu", true, 2500, "new menu open");
+    env.click(cx, "connections-new");
+    env.wait_element(
+        cx,
+        "connections-new-menu",
+        false,
+        2500,
+        "new menu collapsed by repeat press",
+    );
+    // The close must stick after the pointer release settles (no reopen).
+    env.frame(cx);
+    env.pump_ipc(cx);
+    assert!(!env.app_read(cx, |app, _| app.test_connections_new_menu_open()));
+
+    env.click(cx, "connections-new");
+    env.wait_element(cx, "connections-new-menu", true, 2500, "new menu reopened");
+    env.click_point(cx, 5.0, 5.0);
+    env.wait_element(
+        cx,
+        "connections-new-menu",
+        false,
+        2500,
+        "new menu closed by outside press",
+    );
+    env.click(cx, "connections-new");
+    env.wait_element(cx, "connections-new-menu", true, 2500, "new menu open for Esc");
+    env.press(cx, "escape");
+    env.wait_element(
+        cx,
+        "connections-new-menu",
+        false,
+        2500,
+        "new menu closed by Esc",
+    );
+
+    // --- Connections default-profile anchored select ---
+    env.click(cx, "connections-default-profile");
+    env.wait_element(cx, "ui-dropdown-row-1", true, 2500, "default profile dropdown open");
+    env.click(cx, "connections-default-profile");
+    env.wait_element(
+        cx,
+        "ui-dropdown-row-1",
+        false,
+        2500,
+        "default profile dropdown collapsed by repeat press",
+    );
+    env.frame(cx);
+    env.pump_ipc(cx);
+    assert_eq!(
+        env.app_read(cx, |app, _| app.test_connections_dropdown()),
+        None
+    );
+    env.click(cx, "connections-default-profile");
+    env.wait_element(cx, "ui-dropdown-row-1", true, 2500, "default profile reopened");
+    env.click_point(cx, 5.0, 5.0);
+    env.wait_element(
+        cx,
+        "ui-dropdown-row-1",
+        false,
+        2500,
+        "default profile closed by outside press",
+    );
+    env.click(cx, "connections-default-profile");
+    env.wait_element(cx, "ui-dropdown-row-1", true, 2500, "default profile open for Esc");
+    env.press(cx, "escape");
+    env.wait_element(cx, "ui-dropdown-row-1", false, 2500, "default profile closed by Esc");
+
+    // --- Settings page anchored select (`settings_ui.dropdown` overlay) ---
+    env.click(cx, "settings-nav-general");
+    env.wait_element(cx, "settings-language", true, 3000, "general settings page");
+    env.click(cx, "settings-language");
+    env.wait_element(cx, "settings-dropdown-0", true, 2500, "language dropdown open");
+    env.click(cx, "settings-language");
+    env.wait_element(
+        cx,
+        "settings-dropdown-0",
+        false,
+        2500,
+        "language dropdown collapsed by repeat press",
+    );
+    env.click(cx, "settings-language");
+    env.wait_element(cx, "settings-dropdown-0", true, 2500, "language dropdown reopened");
+    env.click_point(cx, 5.0, 5.0);
+    env.wait_element(
+        cx,
+        "settings-dropdown-0",
+        false,
+        2500,
+        "language dropdown closed by outside press",
+    );
+    env.click(cx, "settings-language");
+    env.wait_element(cx, "settings-dropdown-0", true, 2500, "language dropdown open for Esc");
+    env.press(cx, "escape");
+    env.wait_element(cx, "settings-dropdown-0", false, 2500, "language dropdown closed by Esc");
+
+    // --- Config panel anchored select (logging format overlay) ---
+    env.click(cx, "settings-nav-logging");
+    env.wait_element(cx, "log-sess-format", true, 3000, "logging record tab");
+    env.click(cx, "log-sess-format");
+    env.wait_element(
+        cx,
+        "config-panel-dropdown-row-0",
+        true,
+        2500,
+        "logging format dropdown open",
+    );
+    env.click(cx, "log-sess-format");
+    env.wait_element(
+        cx,
+        "config-panel-dropdown-row-0",
+        false,
+        2500,
+        "logging format collapsed by repeat press",
+    );
+    env.click(cx, "log-sess-format");
+    env.wait_element(
+        cx,
+        "config-panel-dropdown-row-0",
+        true,
+        2500,
+        "logging format reopened",
+    );
+    env.press(cx, "escape");
+    env.wait_element(
+        cx,
+        "config-panel-dropdown-row-0",
+        false,
+        2500,
+        "logging format closed by Esc",
+    );
+}
+
+#[gpui_kit::test]
 fn ssh_proxy_advanced_ciphers_theme_scripts_and_input_persist(cx: &mut TestAppContext) {
     let mut env = open_env(cx);
     env.open_new_template(cx, 0);

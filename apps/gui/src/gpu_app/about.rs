@@ -384,40 +384,18 @@ impl GuiApp {
                 .is_some_and(|open| open == &level_kind),
             cx,
         );
-        let open_folder = secondary_button(
-            p,
+        let log_path_control = OpenFolderField::new(
             "settings-about-open-log-folder",
+            &log_dir_text,
+            "",
             t("settings.about.open_log_folder"),
-            Some("folder"),
-            cx,
-            {
-                let dir = log_dir.clone();
-                move |this, _window, cx| {
-                    this.open_app_logs_folder(dir.clone(), cx);
-                }
-            },
-        );
-        let log_path_control = div()
-            .flex()
-            .items_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
-            .w_full()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(p.metric_rem(MetricsKey::SpaceXxs))
-                    .child(readonly_field(
-                        p,
-                        &log_dir_text,
-                        "",
-                        None,
-                        0.0,
-                        false,
-                        true,
-                    )),
-            )
-            .child(open_folder)
-            .into_any_element();
+        )
+        .render(p, cx, {
+            let dir = log_dir.clone();
+            move |this, cx| {
+                this.open_app_logs_folder(dir.clone(), cx);
+            }
+        });
         let diag_rows = vec![
             FormRow::new(t("settings.about.diagnostic_log"))
                 .control(log_enabled_toggle)
@@ -470,15 +448,19 @@ impl GuiApp {
             Some(&t("settings.about.project_section")),
             vec![github, issues, releases],
         );
-        let config_folder = link_card(
-            p,
-            "settings-about-config-folder",
-            "folder",
-            t("settings.about.open_config_folder"),
-            t("settings.about.open_config_folder_desc"),
-            cx,
-            |this, cx| this.open_profiles_folder(cx),
-        );
+        let config_folder = FormRow::new(t("settings.about.open_config_folder"))
+            .description(t("settings.about.open_config_folder_desc"))
+            .width(p.metric(MetricsKey::ControlWidthWide))
+            .control(
+                OpenFolderField::new(
+                    "settings-about-config-folder",
+                    dotterm_paths::profiles_dir().to_string_lossy().to_string(),
+                    "",
+                    t("settings.about.open_config_folder"),
+                )
+                .render(p, cx, |this, cx| this.open_profiles_folder(cx)),
+            )
+            .render(p);
         let local_card = section_card(
             p,
             Some(&t("settings.about.local_section")),

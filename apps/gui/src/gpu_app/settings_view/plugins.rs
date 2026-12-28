@@ -5,14 +5,14 @@ use super::*;
 impl GuiApp {
     pub(super) fn render_settings_plugins(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let plugins = self.plugins.clone();
-        let folder_button = secondary_button(
-            p,
+        let folder_field = OpenFolderField::new(
             "settings-plugins-folder",
+            dotterm_paths::plugins_dir().to_string_lossy().to_string(),
+            "",
             t("settings.plugins.folder"),
-            Some("folder"),
-            cx,
-            |this, _window, cx| this.open_plugins_folder(cx),
-        );
+        )
+        .width(p.metric(MetricsKey::ControlWidth))
+        .render(p, cx, |this, cx| this.open_plugins_folder(cx));
 
         let mut installed_rows: Vec<AnyElement> = Vec::new();
         for plugin in &plugins {
@@ -241,7 +241,7 @@ impl GuiApp {
             .into_any_element();
 
         PageShell::new(t("settings.nav.plugins"))
-            .action(folder_button)
+            .action(folder_field)
             .child(wasm_section)
             .child(installed_section)
             .render(p)

@@ -478,23 +478,14 @@ impl GuiApp {
             .into_any_element(),
         };
 
-        let trigger = target;
         let close_left = move |this: &mut GuiApp,
-                               event: &gpui::MouseDownEvent,
+                               _event: &gpui::MouseDownEvent,
                                _window: &mut gpui::Window,
                                cx: &mut Context<GuiApp>| {
-            let on_trigger = trigger.is_some_and(|bounds| {
-                let pos = event.position;
-                pos.x >= bounds.origin.x
-                    && pos.x <= bounds.origin.x + bounds.size.width
-                    && pos.y >= bounds.origin.y
-                    && pos.y <= bounds.origin.y + bounds.size.height
-            });
-            // The backdrop occludes the trigger, so a repeat click on the open
-            // trigger hits this handler instead of the trigger click listener.
-            // Close unconditionally (including `on_trigger`) so it collapses
-            // rather than staying open or reopening after mouse-down.
-            let _ = on_trigger;
+            // Single-toggle contract: triggers toggle on mouse-down and ignore
+            // mouse-up clicks; while open this occluding backdrop owns every
+            // press (including the trigger area) and only closes the menu, so
+            // one press never closes and reopens it.
             this.connections_ui.new_menu_open = false;
             cx.notify();
         };
@@ -1086,23 +1077,14 @@ impl GuiApp {
             .into_any_element(),
         };
 
-        let anchors = self.connections_ui.anchors.clone();
         let close_left = move |this: &mut GuiApp,
-                               event: &gpui::MouseDownEvent,
+                               _event: &gpui::MouseDownEvent,
                                _window: &mut gpui::Window,
                                cx: &mut Context<GuiApp>| {
-            // The backdrop occludes the trigger, so a repeat click on the open
-            // trigger hits this handler instead of the trigger click listener.
-            // Close unconditionally (including `on_trigger`) so it collapses
-            // rather than staying open or reopening after mouse-down.
-            let on_trigger = anchors.borrow().get(&kind).is_some_and(|bounds| {
-                let pos = event.position;
-                pos.x >= bounds.origin.x
-                    && pos.x <= bounds.origin.x + bounds.size.width
-                    && pos.y >= bounds.origin.y
-                    && pos.y <= bounds.origin.y + bounds.size.height
-            });
-            let _ = on_trigger;
+            // Single-toggle contract: triggers toggle on mouse-down and ignore
+            // mouse-up clicks; while open this occluding backdrop owns every
+            // press (including the trigger area) and only closes the panel, so
+            // one press never closes and reopens the dropdown.
             this.connections_ui.dropdown = None;
             cx.notify();
         };

@@ -596,6 +596,10 @@ pub(in crate::gpu_app) struct ButtonOptions {
     pub enabled: bool,
     pub tooltip: Option<String>,
     pub expanded: Option<bool>,
+    /// Overlay trigger: toggle on left mouse-down and keyboard activation;
+    /// mouse-up clicks are ignored so one press toggles exactly once and an
+    /// occluding backdrop close cannot be followed by a ghost reopen.
+    pub toggle_on_press: bool,
 }
 
 impl Default for ButtonOptions {
@@ -607,6 +611,7 @@ impl Default for ButtonOptions {
             enabled: true,
             tooltip: None,
             expanded: None,
+            toggle_on_press: false,
         }
     }
 }
@@ -629,6 +634,7 @@ pub(in crate::gpu_app) fn button(
         enabled,
         tooltip,
         expanded,
+        toggle_on_press,
     } = opts;
     let (bg, border, fg, icon_fg, weight) = match variant {
         ButtonVariant::Primary => (
@@ -657,6 +663,10 @@ pub(in crate::gpu_app) fn button(
     let id: SharedString = id.into();
     let palette = *p;
     let entity = cx.entity();
+    let press_entity = entity.clone();
+    let on_click: Rc<dyn Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>)> = Rc::new(on_click);
+    let click_handler = Rc::clone(&on_click);
+    let press_handler = Rc::clone(&on_click);
     let mut el = BaseButton::new(id.clone())
         .disabled(!enabled)
         .accessibility_label(label_for_aria)
@@ -696,13 +706,29 @@ pub(in crate::gpu_app) fn button(
         });
     }
     el = el.on_click(move |event, window, cx| {
-        if enabled {
-            entity.update(cx, |this, cx| {
-                pointer_click_focus_root(this, event, window, cx);
-                on_click(this, window, cx);
-            });
+        if !enabled || (toggle_on_press && matches!(event, ClickEvent::Mouse(_))) {
+            return;
         }
+        let handler = Rc::clone(&click_handler);
+        entity.update(cx, |this, cx| {
+            pointer_click_focus_root(this, event, window, cx);
+            handler(this, window, cx);
+        });
     });
+    if toggle_on_press {
+        el = el.on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+            if !enabled {
+                return;
+            }
+            let handler = Rc::clone(&press_handler);
+            press_entity.update(cx, |this, cx| {
+                if let Some(handle) = this.root_focus.clone() {
+                    window.focus(&handle, cx);
+                }
+                handler(this, window, cx);
+            });
+        });
+    }
     if let Some(icon_name) = icon_name {
         el = el.child(ui_icon_inline(
             icon_name,
@@ -918,6 +944,9 @@ pub(in crate::gpu_app) struct IconButtonOptions {
     /// Reveal only while hovering the named `group(...)` container.
     pub group_hover: Option<&'static str>,
     pub window_control_area: Option<WindowControlArea>,
+    /// Overlay trigger: toggle on left mouse-down and keyboard activation;
+    /// mouse-up clicks are ignored (single toggle per press, no ghost reopen).
+    pub toggle_on_press: bool,
 }
 
 impl Default for IconButtonOptions {
@@ -935,6 +964,7 @@ impl Default for IconButtonOptions {
             disabled: false,
             group_hover: None,
             window_control_area: None,
+            toggle_on_press: false,
         }
     }
 }
@@ -969,6 +999,7 @@ pub(in crate::gpu_app) fn icon_button(
         disabled,
         group_hover,
         window_control_area,
+        toggle_on_press,
     } = opts;
     let min_hit = p.metric(MetricsKey::IconButtonSizeSmall);
     let width = if width > 0.0 { width } else { p.metric(MetricsKey::IconButtonSize) }.max(min_hit);
@@ -985,6 +1016,10 @@ pub(in crate::gpu_app) fn icon_button(
     let hover_bg = if close_hover { p.danger } else { p.bg_hover };
     let palette = *p;
     let entity = cx.entity();
+    let press_entity = entity.clone();
+    let on_click: Rc<dyn Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>)> = Rc::new(on_click);
+    let click_handler = Rc::clone(&on_click);
+    let press_handler = Rc::clone(&on_click);
     let mut el = BaseButton::new(id.clone())
         .disabled(disabled)
         .accessibility_label(aria)
@@ -1024,13 +1059,29 @@ pub(in crate::gpu_app) fn icon_button(
             .window_control_area(area);
     } else {
         el = el.on_click(move |event, window, cx| {
-            if !disabled {
-                entity.update(cx, |this, cx| {
-                    pointer_click_focus_root(this, event, window, cx);
-                    on_click(this, window, cx);
-                });
+            if disabled || (toggle_on_press && matches!(event, ClickEvent::Mouse(_))) {
+                return;
             }
+            let handler = Rc::clone(&click_handler);
+            entity.update(cx, |this, cx| {
+                pointer_click_focus_root(this, event, window, cx);
+                handler(this, window, cx);
+            });
         });
+        if toggle_on_press {
+            el = el.on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                if disabled {
+                    return;
+                }
+                let handler = Rc::clone(&press_handler);
+                press_entity.update(cx, |this, cx| {
+                    if let Some(handle) = this.root_focus.clone() {
+                        window.focus(&handle, cx);
+                    }
+                    handler(this, window, cx);
+                });
+            });
+        }
     }
     el = el.child(ui_icon(icon_name, icon_tier, p, icon_color));
     match tooltip {

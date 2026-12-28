@@ -967,6 +967,7 @@ impl GuiApp {
                         tooltip: Some(t("connections_ui.scripts.options")),
                         aria_label: Some(t("connections_ui.scripts.options")),
                         outlined: open,
+                        toggle_on_press: true,
                         ..Default::default()
                     },
                     cx,

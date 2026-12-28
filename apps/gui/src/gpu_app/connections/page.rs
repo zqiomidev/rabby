@@ -307,6 +307,7 @@ impl GuiApp {
                 icon: Some("plus"),
                 trailing_icon: Some("caret-down"),
                 expanded: Some(open_new_menu),
+                toggle_on_press: true,
                 ..Default::default()
             },
             cx,
@@ -325,11 +326,15 @@ impl GuiApp {
                 }
             });
 
+        // `section_card` inserts the row divider directly above this row; match
+        // FormRow vertical padding so the divider keeps breathing room above
+        // the filter input and New button instead of touching them.
         let filter_row = div()
             .flex()
             .items_center()
             .gap(p.metric_rem(MetricsKey::SpaceMd))
             .w_full()
+            .py(p.metric_rem(MetricsKey::RowPaddingY))
             .child(search)
             .child(new_wrap);
         let top_card = section_card(p, None, vec![default_row, filter_row.into_any_element()]);

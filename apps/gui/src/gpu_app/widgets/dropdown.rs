@@ -47,6 +47,13 @@ where
 {
     let label: String = label.into();
     let id: SharedString = id.into();
+    // One toggle path per press: pointer presses toggle on mouse-down (the
+    // occluding backdrop and the trigger hitbox are mutually exclusive within
+    // a single hit-test snapshot), while click activation is reserved for
+    // keyboard/touch so mouse-up can never undo or repeat the press.
+    let on_toggle: Rc<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)> = Rc::new(on_toggle);
+    let toggle_press = Rc::clone(&on_toggle);
+    let toggle_click = Rc::clone(&on_toggle);
     let trigger = BaseButton::new(id.clone())
         .accessibility_id(id)
         .accessibility_label(label.clone())
@@ -73,9 +80,17 @@ where
         .opacity(if disabled { 0.6 } else { 1.0 })
         .focus_visible(move |style| style.border_color(p.focus_ring))
         .hover(move |style| style.border_color(if open { p.accent } else { p.border_strong }))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            if !disabled {
-                on_toggle(this, cx);
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &gpui::MouseDownEvent, _window, cx| {
+                if !disabled {
+                    toggle_press(this, cx);
+                }
+            }),
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+            if !disabled && !matches!(event, ClickEvent::Mouse(_)) {
+                toggle_click(this, cx);
             }
         }))
         .child(
@@ -141,11 +156,15 @@ pub(in crate::gpu_app) fn dropdown_panel(
         Rc::new(on_select);
     let rows = items.into_iter().enumerate().map(|(idx, item)| {
         if item.header {
+            // Section headers must keep their own intrinsic height when the
+            // panel hits `dropdown.max_height` and scrolls; without
+            // `flex_shrink_0` flexbox compresses them into thin lines.
             return div()
                 .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
                 .pt(p.metric_rem(MetricsKey::SpaceSm))
                 .pb(p.metric_rem(MetricsKey::SpaceXs))
                 .w_full()
+                .flex_shrink_0()
                 .truncate()
                 .text_size(p.text_metric(MetricsKey::TextDesc))
                 .line_height(p.text_metric(MetricsKey::LineHeightDesc))
@@ -215,6 +234,7 @@ pub(in crate::gpu_app) fn dropdown_panel(
             .items_center()
             .gap(p.metric_rem(MetricsKey::SpaceSm))
             .w_full()
+            .flex_shrink_0()
             .min_h(rp(row_height))
             .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
             .py(p.metric_rem(row_padding_y))
@@ -259,6 +279,15 @@ pub(in crate::gpu_app) fn dropdown_panel(
     } else {
         p.metric(MetricsKey::DropdownMaxHeight)
     };
+    // Wrap all rows/headers in a non-shrinking inner column: the outer panel
+    // owns `max_h` + scrolling, so the inner column keeps its natural height
+    // and flexbox never squeezes headers or rows.
+    let rows = div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .w_full()
+        .children(rows);
     floating_surface(p, MetricsKey::RadiusMd)
         .id(panel_id.into())
         .w(px(width))
@@ -267,7 +296,7 @@ pub(in crate::gpu_app) fn dropdown_panel(
         .p(p.metric_rem(MetricsKey::DropdownPadding))
         .border_color(p.border_default)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .children(rows)
+        .child(rows)
         .into_any_element()
 }
 
@@ -549,5 +578,49 @@ mod tests {
         assert!(panel.contains("text_color(p.text_secondary)"));
         assert!(panel.contains("MetricsKey::DropdownRowHeightDescription"));
         assert!(panel.contains("MetricsKey::SpaceXxs"));
+    }
+
+    #[test]
+    fn dropdown_panel_keeps_headers_and_rows_from_shrinking() {
+        let source = include_str!("dropdown.rs");
+        let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let panel = prod
+            .split("pub(in crate::gpu_app) fn dropdown_panel(")
+            .nth(1)
+            .and_then(|rest| rest.split("impl GuiApp").next())
+            .expect("dropdown_panel body");
+        // Header rows carry `flex_shrink_0` so a max-height panel never
+        // compresses group titles into thin lines.
+        let header = panel
+            .split("if item.header {")
+            .nth(1)
+            .and_then(|rest| rest.split("let is_highlighted").next())
+            .expect("header row body");
+        assert!(header.contains(".flex_shrink_0()"));
+        // Option rows do not shrink inside the internal column, and the whole
+        // column is a non-shrinking child of the scroll container.
+        assert!(panel.contains(".w_full()\n            .flex_shrink_0()\n            .min_h(rp(row_height))"));
+        assert!(panel.contains("let rows = div()\n        .flex()\n        .flex_col()\n        .flex_shrink_0()\n        .w_full()\n        .children(rows);"));
+        assert!(panel.contains(".overflow_y_scroll()"));
+        assert!(panel.contains(".child(rows)"));
+    }
+
+    #[test]
+    fn anchored_select_toggles_once_on_mouse_down_and_click_is_keyboard_only() {
+        let source = include_str!("dropdown.rs");
+        let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let trigger = prod
+            .split("pub(in crate::gpu_app) fn anchored_select<K>(")
+            .nth(1)
+            .and_then(|rest| rest.split("struct DropdownItem").next())
+            .expect("anchored_select body");
+        // Press toggles; click activation skips mouse clicks so the same press
+        // can never toggle twice or reopen after the backdrop closed.
+        assert!(trigger.contains(".on_mouse_down(\n            MouseButton::Left,"));
+        assert!(trigger.contains("toggle_press(this, cx)"));
+        assert!(trigger.contains("matches!(event, ClickEvent::Mouse(_))"));
+        assert!(trigger.contains("toggle_click(this, cx)"));
+        // Shared single-source toggle closure drives both entry points.
+        assert!(trigger.contains("let on_toggle: Rc<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)> = Rc::new(on_toggle);"));
     }
 }

@@ -37,7 +37,6 @@ picker:
   clear_recent: "Clear recent configs"
   new_profile: "New %{label} config"
   no_matching: "No matching configs"
-  open_folder: "Open config folder"
   group_recent: "Recent"
   group_ungrouped: "Ungrouped"
   group_favorites: "Favorites"

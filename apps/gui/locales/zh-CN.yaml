@@ -37,7 +37,6 @@ picker:
   clear_recent: "清除最近使用的配置"
   new_profile: "新建 %{label} 配置"
   no_matching: "没有匹配的配置"
-  open_folder: "打开配置文件夹"
   group_recent: "最近"
   group_ungrouped: "未分组"
   group_favorites: "收藏"
