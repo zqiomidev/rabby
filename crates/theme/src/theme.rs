@@ -73,6 +73,7 @@ ansi:
 metrics:
   icon.size.nav: 24
   icon.size.inline: 16
+  icon.size.nav_item: 20
   space.xxs: 2
   space.xs: 4
   space.sm: 8
@@ -85,7 +86,7 @@ metrics:
   radius.full: 999
   border.width: 1
   content.max_width: 680
-  nav.width: 190
+  nav.width: 200
   nav.item_height: 42
   nav.padding_x: 12
   nav.gap: 4
@@ -182,6 +183,9 @@ metrics:
   line_height.small: 16
   top_bar.height: 38
   top_bar.action_width: 38
+  top_bar.pill_height: 32
+  top_bar.pill_picker_width: 160
+  top_bar.pill_settings_width: 104
   window_control.width: 46
   status_bar.height: 26
   menu.width: 236
@@ -256,6 +260,7 @@ ansi:
 metrics:
   icon.size.nav: 24
   icon.size.inline: 16
+  icon.size.nav_item: 20
   space.xxs: 2
   space.xs: 4
   space.sm: 8
@@ -268,7 +273,7 @@ metrics:
   radius.full: 999
   border.width: 1
   content.max_width: 680
-  nav.width: 190
+  nav.width: 200
   nav.item_height: 42
   nav.padding_x: 12
   nav.gap: 4
@@ -365,6 +370,9 @@ metrics:
   line_height.small: 16
   top_bar.height: 38
   top_bar.action_width: 38
+  top_bar.pill_height: 32
+  top_bar.pill_picker_width: 160
+  top_bar.pill_settings_width: 104
   window_control.width: 46
   status_bar.height: 26
   menu.width: 236
@@ -1008,11 +1016,12 @@ extends: a
             // The docs/12 §2.1 baseline table.
             assert_eq!(theme.metric(MetricsKey::IconSizeNav), 24.0);
             assert_eq!(theme.metric(MetricsKey::IconSizeInline), 16.0);
+            assert_eq!(theme.metric(MetricsKey::IconSizeNavItem), 20.0);
             assert_eq!(theme.metric(MetricsKey::NavItemHeight), 42.0);
             assert_eq!(theme.metric(MetricsKey::ControlHeight), 36.0);
             assert_eq!(theme.metric(MetricsKey::RowMinHeight), 54.0);
             assert_eq!(theme.metric(MetricsKey::ContentMaxWidth), 680.0);
-            assert_eq!(theme.metric(MetricsKey::NavWidth), 190.0);
+            assert_eq!(theme.metric(MetricsKey::NavWidth), 200.0);
             assert_eq!(theme.metric(MetricsKey::CardPaddingX), 20.0);
             assert_eq!(theme.metric(MetricsKey::CardPaddingY), 8.0);
             assert_eq!(theme.metric(MetricsKey::CardGap), 20.0);
@@ -1057,6 +1066,7 @@ tokens:
         assert_eq!(resolved_plain.metric(MetricsKey::RadiusLg), 12.0);
         assert_eq!(resolved_plain.metric(MetricsKey::IconSizeNav), 24.0);
         assert_eq!(resolved_plain.metric(MetricsKey::IconSizeInline), 16.0);
+        assert_eq!(resolved_plain.metric(MetricsKey::IconSizeNavItem), 20.0);
 
         let parent = r##"
 schema_version: 1
@@ -1133,6 +1143,8 @@ metrics:
             ("icon.size.nav", "20", true),
             ("icon.size.inline", "12", true),
             ("icon.size.inline", "0", false),
+            ("icon.size.nav_item", "12", true),
+            ("icon.size.nav_item", "0", false),
         ] {
             let yaml = format!(
                 "schema_version: 1\nid: bad-metric\nkind: theme\nname: Bad\nmode: dark\nmetrics:\n  {metric_key}: {value}\n"

@@ -16,6 +16,8 @@ pub enum MetricsKey {
     IconSizeNav,
     #[serde(rename = "icon.size.inline")]
     IconSizeInline,
+    #[serde(rename = "icon.size.nav_item")]
+    IconSizeNavItem,
     #[serde(rename = "space.xxs")]
     SpaceXxs,
     #[serde(rename = "space.xs")]
@@ -234,6 +236,12 @@ pub enum MetricsKey {
     TopBarHeight,
     #[serde(rename = "top_bar.action_width")]
     TopBarActionWidth,
+    #[serde(rename = "top_bar.pill_height")]
+    TopBarPillHeight,
+    #[serde(rename = "top_bar.pill_picker_width")]
+    TopBarPillPickerWidth,
+    #[serde(rename = "top_bar.pill_settings_width")]
+    TopBarPillSettingsWidth,
     #[serde(rename = "window_control.width")]
     WindowControlWidth,
     #[serde(rename = "status_bar.height")]
@@ -252,9 +260,10 @@ pub enum MetricsKey {
 
 impl MetricsKey {
     /// Every metrics token, in documented order (must match enum declaration order).
-    pub const ALL: [Self; 118] = [
+    pub const ALL: [Self; 122] = [
         Self::IconSizeNav,
         Self::IconSizeInline,
+        Self::IconSizeNavItem,
         Self::SpaceXxs,
         Self::SpaceXs,
         Self::SpaceSm,
@@ -364,6 +373,9 @@ impl MetricsKey {
         Self::LineHeightSmall,
         Self::TopBarHeight,
         Self::TopBarActionWidth,
+        Self::TopBarPillHeight,
+        Self::TopBarPillPickerWidth,
+        Self::TopBarPillSettingsWidth,
         Self::WindowControlWidth,
         Self::StatusBarHeight,
         Self::MenuWidth,
@@ -379,6 +391,7 @@ impl MetricsKey {
         match self {
             Self::IconSizeNav => "icon.size.nav",
             Self::IconSizeInline => "icon.size.inline",
+            Self::IconSizeNavItem => "icon.size.nav_item",
             Self::SpaceXxs => "space.xxs",
             Self::SpaceXs => "space.xs",
             Self::SpaceSm => "space.sm",
@@ -488,6 +501,9 @@ impl MetricsKey {
             Self::LineHeightSmall => "line_height.small",
             Self::TopBarHeight => "top_bar.height",
             Self::TopBarActionWidth => "top_bar.action_width",
+            Self::TopBarPillHeight => "top_bar.pill_height",
+            Self::TopBarPillPickerWidth => "top_bar.pill_picker_width",
+            Self::TopBarPillSettingsWidth => "top_bar.pill_settings_width",
             Self::WindowControlWidth => "window_control.width",
             Self::StatusBarHeight => "status_bar.height",
             Self::MenuWidth => "menu.width",
@@ -512,6 +528,7 @@ impl MetricsKey {
         match self {
             Self::IconSizeNav => 24.0,
             Self::IconSizeInline => 16.0,
+            Self::IconSizeNavItem => 20.0,
             Self::SpaceXxs => 2.0,
             Self::SpaceXs => 4.0,
             Self::SpaceSm => 8.0,
@@ -524,7 +541,7 @@ impl MetricsKey {
             Self::RadiusFull => 999.0,
             Self::BorderWidth => 1.0,
             Self::ContentMaxWidth => 680.0,
-            Self::NavWidth => 190.0,
+            Self::NavWidth => 200.0,
             Self::NavItemHeight => 42.0,
             Self::NavPaddingX => 12.0,
             Self::NavGap => 4.0,
@@ -621,6 +638,9 @@ impl MetricsKey {
             Self::LineHeightSmall => 16.0,
             Self::TopBarHeight => 38.0,
             Self::TopBarActionWidth => 38.0,
+            Self::TopBarPillHeight => 32.0,
+            Self::TopBarPillPickerWidth => 160.0,
+            Self::TopBarPillSettingsWidth => 104.0,
             Self::WindowControlWidth => 46.0,
             Self::StatusBarHeight => 26.0,
             Self::MenuWidth => 236.0,
@@ -636,6 +656,7 @@ impl MetricsKey {
         match self {
             Self::IconSizeNav => Some(24.0),
             Self::IconSizeInline => Some(16.0),
+            Self::IconSizeNavItem => Some(16.0),
             _ => None,
         }
     }
@@ -690,7 +711,7 @@ mod tests {
 
     #[test]
     fn metric_count_and_lookup() {
-        assert_eq!(MetricsKey::ALL.len(), 118);
+        assert_eq!(MetricsKey::ALL.len(), 122);
         for (idx, key) in MetricsKey::ALL.into_iter().enumerate() {
             assert_eq!(key.index(), idx, "{} index mismatch", key.as_str());
             assert_eq!(MetricsKey::from_name(key.as_str()), Some(key));
@@ -705,11 +726,12 @@ mod tests {
         let expected = [
             (MetricsKey::IconSizeNav, 24.0),
             (MetricsKey::IconSizeInline, 16.0),
+            (MetricsKey::IconSizeNavItem, 20.0),
             (MetricsKey::NavItemHeight, 42.0),
             (MetricsKey::ControlHeight, 36.0),
             (MetricsKey::RowMinHeight, 54.0),
             (MetricsKey::ContentMaxWidth, 680.0),
-            (MetricsKey::NavWidth, 190.0),
+            (MetricsKey::NavWidth, 200.0),
             (MetricsKey::CardPaddingX, 20.0),
             (MetricsKey::CardPaddingY, 8.0),
             (MetricsKey::CardGap, 20.0),
@@ -725,6 +747,9 @@ mod tests {
             (MetricsKey::TextTitle, 24.0),
             (MetricsKey::TopBarHeight, 38.0),
             (MetricsKey::TopBarActionWidth, 38.0),
+            (MetricsKey::TopBarPillHeight, 32.0),
+            (MetricsKey::TopBarPillPickerWidth, 160.0),
+            (MetricsKey::TopBarPillSettingsWidth, 104.0),
             (MetricsKey::WindowControlWidth, 46.0),
             (MetricsKey::StatusBarHeight, 26.0),
             (MetricsKey::MenuWidth, 236.0),
@@ -738,6 +763,7 @@ mod tests {
         }
         assert_eq!(MetricsKey::IconSizeNav.min_value(), Some(24.0));
         assert_eq!(MetricsKey::IconSizeInline.min_value(), Some(16.0));
+        assert_eq!(MetricsKey::IconSizeNavItem.min_value(), Some(16.0));
         assert_eq!(MetricsKey::OverlayDimAlpha.max_value(), Some(1.0));
     }
 
@@ -768,11 +794,16 @@ mod tests {
             Err(ThemeError::MetricBelowMinimum { .. })
         ));
         assert!(matches!(
+            MetricsKey::IconSizeNavItem.validate_value(12.0),
+            Err(ThemeError::MetricBelowMinimum { .. })
+        ));
+        assert!(matches!(
             MetricsKey::OverlayDimAlpha.validate_value(1.5),
             Err(ThemeError::MetricAboveMaximum { .. })
         ));
         MetricsKey::IconSizeNav.validate_value(24.0).unwrap();
         MetricsKey::IconSizeInline.validate_value(16.0).unwrap();
+        MetricsKey::IconSizeNavItem.validate_value(20.0).unwrap();
         MetricsKey::OverlayDimAlpha.validate_value(1.0).unwrap();
     }
 }

@@ -22,6 +22,8 @@ fn bytes(name: &str) -> &'static [u8] {
         "linux" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.4" fill="none" stroke="black" stroke-width="1.3"/><circle cx="8" cy="3.9" r="1.15" fill="black"/><circle cx="4.5" cy="9.5" r="1.15" fill="black"/><circle cx="11.5" cy="9.5" r="1.15" fill="black"/></svg>"#,
         "folder" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.25 4.5a1.5 1.5 0 011.5-1.5h2.4c.4 0 .78.16 1.06.44l.8.8h4.24a1.5 1.5 0 011.5 1.5v5.76a1.5 1.5 0 01-1.5 1.5h-8.5a1.5 1.5 0 01-1.5-1.5V4.5z" fill="none" stroke="black" stroke-width="1.35" stroke-linejoin="round"/></svg>"#,
         "browsers" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="5.15" y="2.15" width="8.7" height="9.7" rx="1.6" fill="none" stroke="black" stroke-width="1.4"/><path d="M3.15 4.6v7.3a1.6 1.6 0 001.6 1.6h6.6" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round"/></svg>"#,
+        "plug" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.1 2.25v2.9M9.9 2.25v2.9M4.35 5.15h7.3v1.6a3.65 3.65 0 01-7.3 0V5.15zM8 10.4v1.65c0 .95-.75 1.7-1.7 1.7H5.1" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+        "highlighter" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M9.35 2.85l3.8 3.8-5.15 5.15H4.2V7.95l5.15-5.1z" fill="none" stroke="black" stroke-width="1.35" stroke-linejoin="round"/><path d="M7.35 4.95l3.7 3.7M2.5 13.4h11" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round"/></svg>"#,
         "ssh" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 5.5h10M11 3.5l2 2-2 2M13 10.5H3M5 8.5l-2 2 2 2" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
         "wsl" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="8" rx="1.6" fill="none" stroke="black" stroke-width="1.4"/><path d="M5.5 13.25h5M8 11.25v2" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round"/></svg>"#,
         "serial" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="4.25" y="4.25" width="7.5" height="7.5" rx="1.2" fill="none" stroke="black" stroke-width="1.4"/><path d="M6 2.25v2M10 2.25v2M6 11.75v2M10 11.75v2M2.25 6h2M2.25 10h2M11.75 6h2M11.75 10h2" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round"/></svg>"#,
@@ -62,17 +64,16 @@ fn bytes(name: &str) -> &'static [u8] {
         // Settings navigation / Tabby-style FontAwesome-compatible glyphs.
         "window-maximize" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path d="M.3 89.5C.1 91.6 0 93.8 0 96L0 224 0 416c0 35.3 28.7 64 64 64l384 0c35.3 0 64-28.7 64-64l0-192 0-128c0-35.3-28.7-64-64-64L64 32c-2.2 0-4.4 .1-6.5 .3c-9.2 .9-17.8 3.8-25.5 8.2C21.8 46.5 13.4 55.1 7.7 65.5c-3.9 7.3-6.5 15.4-7.4 24zM48 224l416 0 0 192c0 8.8-7.2 16-16 16L64 432c-8.8 0-16-7.2-16-16l0-192z"/></svg>"#,
         "font" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><path d="M254 52.8C249.3 40.3 237.3 32 224 32s-25.3 8.3-30 20.8L57.8 416 32 416c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-1.8 0 18-48 159.6 0 18 48-1.8 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-25.8 0L254 52.8zM279.8 304l-111.6 0L224 155.1 279.8 304z"/></svg>"#,
-        "window-restore" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path d="M432 48L208 48c-17.7 0-32 14.3-32 32l0 16-48 0 0-16c0-44.2 35.8-80 80-80L432 0c44.2 0 80 35.8 80 80l0 224c0 44.2-35.8 80-80 80l-16 0 0-48 16 0c17.7 0 32-14.3 32-32l0-224c0-17.7-14.3-32-32-32zM48 448c0 8.8 7.2 16 16 16l256 0c8.8 0 16-7.2 16-16l0-192L48 256l0 192zM64 128l256 0c35.3 0 64 28.7 64 64l0 256c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 192c0-35.3 28.7-64 64-64z"/></svg>"#,
         "palette" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2.2a5.8 5.8 0 100 11.6c1.1 0 1.8-.7 1.8-1.5 0-.5-.2-.8-.2-1.1 0-.5.4-.8 1-.8h1.2c.9 0 1.8-.7 1.8-1.9A6.1 6.1 0 008 2.2z" fill="none" stroke="black" stroke-width="1.3" stroke-linejoin="round"/><circle cx="5.2" cy="7" r=".85" fill="black"/><circle cx="7.3" cy="5.1" r=".85" fill="black"/><circle cx="10" cy="5.9" r=".85" fill="black"/></svg>"#,
         "cloud" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.6 12.4h6.9a2.5 2.5 0 00.4-5 3.7 3.7 0 00-7.1-.8A3 3 0 004.6 12.4z" fill="none" stroke="black" stroke-width="1.3" stroke-linejoin="round"/></svg>"#,
-        "keyboard" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><path d="M64 112c-8.8 0-16 7.2-16 16l0 256c0 8.8 7.2 16 16 16l448 0c8.8 0 16-7.2 16-16l0-256c0-8.8-7.2-16-16-16L64 112zM0 128C0 92.7 28.7 64 64 64l448 0c35.3 0 64 28.7 64 64l0 256c0 35.3-28.7 64-64 64L64 448c-35.3 0-64-28.7-64-64L0 128zM176 320l224 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-224 0c-8.8 0-16-7.2-16-16l0-16c0-8.8 7.2-16 16-16zm-72-72c0-8.8 7.2-16 16-16l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16zm16-96l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16c0-8.8 7.2-16 16-16zm64 96c0-8.8 7.2-16 16-16l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16zm16-96l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16c0-8.8 7.2-16 16-16zm64 96c0-8.8 7.2-16 16-16l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16zm16-96l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16c0-8.8 7.2-16 16-16zm64 96c0-8.8 7.2-16 16-16l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16zm16-96l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16c0-8.8 7.2-16 16-16zm64 96c0-8.8 7.2-16 16-16l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16zm16-96l16 0c8.8 0 16 7.2 16 16l0 16c0 8.8-7.2 16-16 16l-16 0c-8.8 0-16-7.2-16-16l0-16c0-8.8 7.2-16 16-16z"/></svg>"#,
+        "keyboard" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="1.9" y="3.75" width="12.2" height="8.5" rx="1.5" fill="none" stroke="black" stroke-width="1.35"/><circle cx="4.5" cy="6.2" r=".55" fill="black"/><circle cx="6.8" cy="6.2" r=".55" fill="black"/><circle cx="9.2" cy="6.2" r=".55" fill="black"/><circle cx="11.5" cy="6.2" r=".55" fill="black"/><circle cx="4.5" cy="8.5" r=".55" fill="black"/><circle cx="6.8" cy="8.5" r=".55" fill="black"/><circle cx="9.2" cy="8.5" r=".55" fill="black"/><circle cx="11.5" cy="8.5" r=".55" fill="black"/><path d="M5.2 10.55h5.6" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round"/></svg>"#,
         "list" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M5.6 3.8h8M5.6 8h8M5.6 12.2h8" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round"/><circle cx="2.7" cy="3.8" r="1" fill="black"/><circle cx="2.7" cy="8" r="1" fill="black"/><circle cx="2.7" cy="12.2" r="1" fill="black"/></svg>"#,
         "puzzle" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.2 6.3V3.4c0-.4.3-.7.7-.7h2.5c0-.9.6-1.5 1.5-1.5s1.5.6 1.5 1.5h2.4c.4 0 .7.3.7.7v2.5c.9 0 1.5.6 1.5 1.5s-.6 1.5-1.5 1.5v2.4c0 .4-.3.7-.7.7h-2.5c0 .9-.6 1.5-1.5 1.5s-1.5-.6-1.5-1.5H3.9c-.4 0-.7-.3-.7-.7v-2.4c-.9 0-1.5-.6-1.5-1.5s.6-1.5 1.5-1.5z" fill="none" stroke="black" stroke-width="1.25" stroke-linejoin="round"/></svg>"#,
         "bars" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"/></svg>"#,
         "globe" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="black" stroke-width="1.35"/><path d="M2.5 8h11M8 2.5c2 1.6 2 9.4 0 11M8 2.5c-2 1.6-2 9.4 0 11" fill="none" stroke="black" stroke-width="1.25"/></svg>"#,
         "key" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path d="M336 352c97.2 0 176-78.8 176-176S433.2 0 336 0S160 78.8 160 176c0 18.7 2.9 36.8 8.3 53.7L7 391c-4.5 4.5-7 10.6-7 17l0 80c0 13.3 10.7 24 24 24l80 0c13.3 0 24-10.7 24-24l0-40 40 0c13.3 0 24-10.7 24-24l0-40 40 0c6.4 0 12.5-2.5 17-7l33.3-33.3c16.9 5.4 35 8.3 53.7 8.3zM376 96a40 40 0 1 1 0 80 40 40 0 1 1 0-80z"/></svg>"#,
         "window" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.6" fill="none" stroke="black" stroke-width="1.35"/><path d="M2.25 6h11.5" fill="none" stroke="black" stroke-width="1.35"/><circle cx="4.4" cy="4.4" r=".55" fill="black"/><circle cx="6.2" cy="4.4" r=".55" fill="black"/></svg>"#,
-        "code" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><path d="M392.8 1.2c-17-4.9-34.7 5-39.6 22l-128 448c-4.9 17 5 34.7 22 39.6s34.7-5 39.6-22l128-448c4.9-17-5-34.7-22-39.6zm80.6 120.1c-12.5 12.5-12.5 32.8 0 45.3L562.7 256l-89.4 89.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l112-112c12.5-12.5 12.5-32.8 0-45.3l-112-112c-12.5-12.5-32.8-12.5-45.3 0zm-306.7 0c-12.5-12.5-32.8-12.5-45.3 0l-112 112c-12.5 12.5-12.5 32.8 0 45.3l112 112c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L77.3 256l89.4-89.4c12.5-12.5 12.5-32.8 0-45.3z"/></svg>"#,
+        "code" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M5.6 4.4L2.15 8l3.45 3.6M10.4 4.4L13.85 8l-3.45 3.6M9.1 3.15L6.9 12.85" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
         "bug" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path d="M256 0c53 0 96 43 96 96l0 3.6c0 15.7-12.7 28.4-28.4 28.4l-135.1 0c-15.7 0-28.4-12.7-28.4-28.4l0-3.6c0-53 43-96 96-96zM41.4 105.4c12.5-12.5 32.8-12.5 45.3 0l64 64c.7 .7 1.3 1.4 1.9 2.1c14.2-7.3 30.4-11.4 47.5-11.4l112 0c17.1 0 33.2 4.1 47.5 11.4c.6-.7 1.2-1.4 1.9-2.1l64-64c12.5-12.5 32.8-12.5 45.3 0s12.5 32.8 0 45.3l-64 64c-.7 .7-1.4 1.3-2.1 1.9c6.2 12 10.1 25.3 11.1 39.5l64.3 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c0 24.6-5.5 47.8-15.4 68.6c2.2 1.3 4.2 2.9 6 4.8l64 64c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0l-63.1-63.1c-24.5 21.8-55.8 36.2-90.3 39.6L272 240c0-8.8-7.2-16-16-16s-16 7.2-16 16l0 239.2c-34.5-3.4-65.8-17.8-90.3-39.6L86.6 502.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l64-64c1.9-1.9 3.9-3.4 6-4.8C101.5 367.8 96 344.6 96 320l-64 0c-17.7 0-32-14.3-32-32s14.3-32 32-32l64.3 0c1.1-14.1 5-27.5 11.1-39.5c-.7-.6-1.4-1.2-2.1-1.9l-64-64c-12.5-12.5-12.5-32.8 0-45.3z"/></svg>"#,
         "book" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><path d="M96 0C43 0 0 43 0 96L0 416c0 53 43 96 96 96l288 0 32 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l0-64c17.7 0 32-14.3 32-32l0-320c0-17.7-14.3-32-32-32L384 0 96 0zm0 384l256 0 0 64L96 448c-17.7 0-32-14.3-32-32s14.3-32 32-32zm32-240c0-8.8 7.2-16 16-16l192 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-192 0c-8.8 0-16-7.2-16-16zm16 48l192 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-192 0c-8.8 0-16-7.2-16-16s7.2-16 16-16z"/></svg>"#,
         "github" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg>"#,
@@ -84,14 +85,18 @@ fn bytes(name: &str) -> &'static [u8] {
     }
 }
 
-/// Icon visual tier (`docs/12-ui-design.md` §2.3): navigation/primary icons
-/// are 24px, inline/auxiliary icons are 16px. Visual size is independent of
-/// the clickable hit area (inline hit targets stay ≥32×32 / 36px affix cells).
+/// Icon visual tier (`docs/12-ui-design.md` §2.3): standalone primary icons
+/// are 24px, settings sidebar navigation items are 20px and inline/auxiliary
+/// icons are 16px. Visual size is independent of the clickable hit area
+/// (inline hit targets stay ≥32×32 / 36px affix cells).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum IconTier {
-    /// Navigation, first-level and standalone primary actions
-    /// (`metrics.icon.size.nav`, lower bound 24).
+    /// Standalone primary icons (About logo, empty states, `ui_custom_svg`
+    /// semantics; `metrics.icon.size.nav`, lower bound 24).
     Nav,
+    /// Settings sidebar navigation item icons
+    /// (`metrics.icon.size.nav_item`, default 20, lower bound 16).
+    NavItem,
     /// Input affixes, button icons, row actions and dropdown chevrons
     /// (`metrics.icon.size.inline`, lower bound 16, hit area ≥32).
     #[default]
@@ -102,13 +107,15 @@ impl IconTier {
     pub(super) fn metric_key(self) -> MetricsKey {
         match self {
             Self::Nav => MetricsKey::IconSizeNav,
+            Self::NavItem => MetricsKey::IconSizeNavItem,
             Self::Inline => MetricsKey::IconSizeInline,
         }
     }
 }
 
 /// Render a monochrome line icon at the size of `tier` (tokens
-/// `metrics.icon.size.nav` / `metrics.icon.size.inline`) tinted `color`.
+/// `metrics.icon.size.nav` / `metrics.icon.size.nav_item` /
+/// `metrics.icon.size.inline`) tinted `color`.
 pub(super) fn ui_icon(name: &str, tier: IconTier, p: &Palette, color: Rgba) -> Svg {
     svg()
         .data(bytes(name))
@@ -118,10 +125,15 @@ pub(super) fn ui_icon(name: &str, tier: IconTier, p: &Palette, color: Rgba) -> S
         .text_color(color)
 }
 
-/// Navigation / first-level / standalone action icon
-/// (`metrics.icon.size.nav`, 24×24).
+/// Standalone primary icon (`metrics.icon.size.nav`, 24×24).
 pub(super) fn ui_icon_nav(name: &str, p: &Palette, color: Rgba) -> Svg {
     ui_icon(name, IconTier::Nav, p, color)
+}
+
+/// Settings sidebar navigation item icon
+/// (`metrics.icon.size.nav_item`, default 20×20, linear 16-viewBox SVG).
+pub(super) fn ui_icon_nav_item(name: &str, p: &Palette, color: Rgba) -> Svg {
+    ui_icon(name, IconTier::NavItem, p, color)
 }
 
 /// Inline / auxiliary icon (input affix, button icon, row action, dropdown
@@ -142,3 +154,34 @@ pub(super) fn ui_custom_svg(data: &str, p: &Palette, color: Rgba) -> Svg {
         .text_color(color)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::settings::SettingsPage;
+
+    #[test]
+    fn settings_nav_icons_are_unique_line16_svgs() {
+        let mut seen = std::collections::HashSet::new();
+        for page in SettingsPage::ALL {
+            let name = page.icon();
+            assert!(seen.insert(name), "duplicate settings nav icon: {name}");
+            let svg = std::str::from_utf8(bytes(name)).expect("icon bytes must be utf-8");
+            assert!(
+                svg.contains("viewBox=\"0 0 16 16\""),
+                "{name} must use the unified 16x16 viewBox"
+            );
+            assert!(
+                svg.contains("stroke=\"black\""),
+                "{name} must be a stroked line icon"
+            );
+            assert!(
+                !svg.contains("viewBox=\"0 0 512 512\"")
+                    && !svg.contains("viewBox=\"0 0 576 512\"")
+                    && !svg.contains("viewBox=\"0 0 640 512\""),
+                "{name} must not use a solid FontAwesome glyph"
+            );
+        }
+        assert_eq!(seen.len(), SettingsPage::ALL.len());
+    }
+}

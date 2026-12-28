@@ -80,6 +80,7 @@ topbar:
   new_default_terminal_named: "新建默认终端：%{name}"
   new_default_terminal: "新建默认终端"
   select_profile: "选择配置"
+  select_profile_tip: "选择配置 (Ctrl+Shift+P)"
   hide_command_bar: "隐藏命令栏"
   show_command_bar: "显示命令栏"
   global_config: "设置"

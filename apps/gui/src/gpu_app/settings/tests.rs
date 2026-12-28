@@ -310,3 +310,29 @@ fn mcp_redesign_removes_legacy_switches_and_keeps_every_field() {
         assert!(en.contains(needle), "en MCP copy missing {needle}");
     }
 }
+
+#[test]
+fn settings_scheme_b_shell_offset_and_nav_width_are_decoupled_from_tab_width() {
+    let registry = dotterm_theme::ThemeRegistry::with_builtins();
+    let theme = registry.resolve("graphite-dark").unwrap();
+    let p = crate::gpu_app::util::Palette::from_theme(&theme);
+    let nav_w = p.metric(dotterm_theme::MetricsKey::NavWidth);
+    let space_sm = p.metric(dotterm_theme::MetricsKey::SpaceSm);
+    assert_eq!(nav_w, 200.0);
+    assert_ne!(nav_w, dotterm_ui_kit::layout::TAB_WIDTH as f32);
+    // Outer gutter + embedded nav card + gap + fallback inset.
+    assert_eq!(
+        crate::gpu_app::settings_view::settings_dropdown_fallback_left(&p),
+        space_sm * 3.0 + nav_w
+    );
+    // At the 960px minimum window width the content column still has ample
+    // room (content.max_width is 680; PageShell outer padding is 2 * space.xl).
+    let min_window = dotterm_ui_kit::layout::MIN_WINDOW_WIDTH as f32;
+    let content_w = min_window - space_sm * 2.0 - nav_w - space_sm;
+    let max_w = p.metric(dotterm_theme::MetricsKey::ContentMaxWidth);
+    assert!(
+        content_w >= max_w,
+        "960px window leaves {content_w}px for a {max_w}px content column"
+    );
+    assert!(content_w - p.metric(dotterm_theme::MetricsKey::SpaceXl) * 2.0 > 0.0);
+}

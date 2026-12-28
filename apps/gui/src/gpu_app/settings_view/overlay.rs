@@ -31,7 +31,7 @@ impl GuiApp {
         let panel = self.select_dropdown_panel(&p, dd.kind, width, options, dd.highlighted, cx);
         let offset_y = p.metric(MetricsKey::DropdownOffsetY);
         let snap_margin = p.metric(MetricsKey::SpaceSm);
-        let fallback_left = p.metric(MetricsKey::NavWidth) + p.metric(MetricsKey::SpaceSm);
+        let fallback_left = settings_dropdown_fallback_left(&p);
         let fallback_top = self.top_bar_height() + p.metric(MetricsKey::SpaceMd);
         let menu = match anchor {
             Some(target) => deferred(

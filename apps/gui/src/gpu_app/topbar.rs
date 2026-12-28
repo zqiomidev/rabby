@@ -1,6 +1,7 @@
 //! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
-//! overflow, 配置 selector button, settings gear (opens the built-in settings
-//! surface) and custom Windows caption buttons. Acts as the window title bar.
+//! overflow, `+` new-terminal action, right-side profile selector pill +
+//! settings pill (opens the built-in settings surface) and custom Windows
+//! caption buttons. Acts as the window title bar.
 //! Help moved into the dedicated About & Help settings page.
 //! Per-session actions (command-bar toggle / reconnect / log recording) live
 //! in the tmux-style segmented status bar at the bottom of the main column.
@@ -21,16 +22,49 @@ use super::{GuiApp, TabDrag};
 use crate::i18n::{t, t_args};
 use dotterm_protocol::ConnectionType;
 
+/// Base (unscaled) top-bar action sizes shared by layout math and rendering.
+#[derive(Clone, Copy, Debug)]
+struct TopBarActionSizes {
+    /// Width of the `+` new-terminal action and the overflow button.
+    action: f32,
+    /// Fixed width of the profile selector pill.
+    picker: f32,
+    /// Fixed width of the settings pill.
+    settings: f32,
+    /// Pill button height (≥32 hit target).
+    pill_height: f32,
+    /// OS caption button width.
+    window_control: f32,
+    /// Horizontal gap between right-side items and the divider.
+    gap: f32,
+    /// Divider stroke width.
+    divider: f32,
+}
+
+impl TopBarActionSizes {
+    /// Width of the right action group: profile pill + gap + settings pill +
+    /// gap + divider + trailing gap before the OS caption buttons.
+    fn right_group_width(self) -> f32 {
+        self.picker + self.settings + self.divider + self.gap * 3.0
+    }
+}
+
 impl GuiApp {
-    /// Base (unscaled) top-bar hit sizes derived from metrics tokens:
-    /// compact action buttons, the settings gear and OS caption buttons. All
-    /// layout math (tab overflow, picker rect) uses these same values.
-    fn top_bar_action_sizes(&self) -> (f32, f32, f32) {
+    /// Base (unscaled) top-bar hit sizes derived from metrics tokens. All
+    /// layout math (tab overflow, picker rect, overflow popup) uses these same
+    /// values and the rendered pills consume the exact same width/height
+    /// tokens, so there is a single source of truth.
+    fn top_bar_action_sizes(&self) -> TopBarActionSizes {
         let p = self.palette();
-        let action = p.metric(MetricsKey::TopBarActionWidth);
-        let gear = p.metric(MetricsKey::IconButtonSizeLarge);
-        let window_control = p.metric(MetricsKey::WindowControlWidth);
-        (action, gear, window_control)
+        TopBarActionSizes {
+            action: p.metric(MetricsKey::TopBarActionWidth),
+            picker: p.metric(MetricsKey::TopBarPillPickerWidth),
+            settings: p.metric(MetricsKey::TopBarPillSettingsWidth),
+            pill_height: p.metric(MetricsKey::TopBarPillHeight),
+            window_control: p.metric(MetricsKey::WindowControlWidth),
+            gap: p.metric(MetricsKey::SpaceSm),
+            divider: p.metric(MetricsKey::BorderWidth),
+        }
     }
 
     /// Visible/hidden tab split plus the computed x offset (in logical px) of
@@ -41,17 +75,17 @@ impl GuiApp {
         let p = self.palette();
         let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
         let tab_w = layout::TAB_WIDTH as f32 * factor;
-        let (action_w, gear_w, window_control_w) = self.top_bar_action_sizes();
+        let sizes = self.top_bar_action_sizes();
         let windows_controls = if cfg!(target_os = "windows") {
-            window_control_w * factor * 3.0
+            sizes.window_control * factor * 3.0
         } else {
             0.0
         };
-        let left_actions = action_w * factor * 2.0;
-        let right_actions = gear_w * factor + windows_controls;
+        let left_actions = sizes.action * factor;
+        let right_actions = sizes.right_group_width() * factor + windows_controls;
         let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
         let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
-        let overflow_button_width = action_w * factor;
+        let overflow_button_width = sizes.action * factor;
         let (visible, hidden) =
             self.tab_bar
                 .overflow_layout(avail, tab_w, overflow_button_width);
@@ -59,18 +93,25 @@ impl GuiApp {
         (visible, hidden, tab_w, bar_h, overflow_x)
     }
 
-    /// Window-space x/y/width/height of the top-bar profile-picker button.
+    /// Window-space x/y/width/height of the top-bar profile-picker pill.
+    /// The pill sits at the left edge of the right action group, immediately
+    /// before the settings pill, divider and OS caption buttons.
     pub(super) fn picker_button_rect(&self) -> (f32, f32, f32, f32) {
         let factor = self.ui_scale_factor();
-        let (action_w, _gear_w, _window_control_w) = self.top_bar_action_sizes();
-        let (_visible, hidden, _tab_w, bar_h, overflow_x) = self.tab_overflow_metrics();
-        let overflow_width = if hidden.is_empty() {
-            0.0
+        let p = self.palette();
+        let sizes = self.top_bar_action_sizes();
+        let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
+        let windows_controls = if cfg!(target_os = "windows") {
+            sizes.window_control * factor * 3.0
         } else {
-            action_w * factor
+            0.0
         };
-        let x = overflow_x + overflow_width + action_w * factor;
-        (x, 0.0, action_w * factor, bar_h)
+        let right_group = sizes.right_group_width() * factor;
+        let width = sizes.picker * factor;
+        let height = sizes.pill_height * factor;
+        let x = (self.viewport.0 - windows_controls - right_group).max(0.0);
+        let y = ((bar_h - height) * 0.5).max(0.0);
+        (x, y, width, height)
     }
 
     fn tab_display_rows(
@@ -129,9 +170,9 @@ impl GuiApp {
         let p = self.palette();
         let (vw, vh) = self.viewport;
         let factor = self.ui_scale_factor();
-        let (action_w, _gear_w, _window_control_w) = self.top_bar_action_sizes();
+        let sizes = self.top_bar_action_sizes();
         let space_sm = p.metric(MetricsKey::SpaceSm);
-        let overflow_button_width = action_w * factor;
+        let overflow_button_width = sizes.action * factor;
         let panel_w = p.metric(MetricsKey::MenuWidth).min(
             (vw - space_sm * 2.0).max(p.metric(MetricsKey::ControlWidthNumeric)),
         );
@@ -243,15 +284,17 @@ impl GuiApp {
         let factor = self.ui_scale_factor();
         let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
         let tab_w = layout::TAB_WIDTH as f32 * factor;
-        let (action_w, gear_w, window_control_w) = self.top_bar_action_sizes();
+        let sizes = self.top_bar_action_sizes();
+        let action_w = sizes.action;
+        let window_control_w = sizes.window_control;
         let tab_close_size = p.metric(MetricsKey::IconButtonSizeSmall);
         let windows_controls = if cfg!(target_os = "windows") {
             window_control_w * factor * 3.0
         } else {
             0.0
         };
-        let left_actions = action_w * factor * 2.0;
-        let right_actions = gear_w * factor + windows_controls;
+        let left_actions = action_w * factor;
+        let right_actions = sizes.right_group_width() * factor + windows_controls;
         let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
         let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
         let overflow_button_width = action_w * factor;
@@ -457,8 +500,8 @@ impl GuiApp {
             .bg(p.bg_canvas)
             .children(tab_elements)
             .children(overflow_button)
-            // `+` creates a new default terminal; the adjacent browsers button
-            // opens the quick Profile selector (Tabby-style split).
+            // Left side keeps only the `+` new-terminal action; profile
+            // selection and settings moved into labeled pills on the right.
             .child(icon_button(
                 &p,
                 "new-default-tab",
@@ -476,27 +519,6 @@ impl GuiApp {
                     this.open_default_terminal(window, cx);
                 },
             ))
-            .child(icon_button(
-                &p,
-                "open-profile-picker",
-                "browsers",
-                IconButtonOptions {
-                    width: action_w,
-                    height: top_bar_base_h,
-                    tooltip: Some(t("topbar.select_profile")),
-                    aria_label: Some(t("topbar.select_profile")),
-                    ..Default::default()
-                }
-                .tier(IconTier::Nav),
-                cx,
-                |this, window, cx| {
-                    if this.profile_picker_open {
-                        this.close_profile_picker(window, cx);
-                    } else {
-                        this.open_profile_picker(window, cx);
-                    }
-                },
-            ))
             // Empty title-bar area drags the window; double-click maximizes (OS).
             .child(
                 div()
@@ -506,26 +528,65 @@ impl GuiApp {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            // Settings gear sits next to the window controls and opens the
-            // built-in settings UI. The command-bar toggle lives in the
-            // bottom status-bar action segment instead of the top bar.
-            .child(icon_button(
-                &p,
-                "open-global",
-                "gear",
-                IconButtonOptions {
-                    width: gear_w,
-                    height: top_bar_base_h,
-                    tooltip: Some(t("topbar.global_config")),
-                    aria_label: Some(t("topbar.global_config")),
-                    ..Default::default()
-                }
-                .tier(IconTier::Nav),
-                cx,
-                |this, window, cx| {
-                    this.toggle_settings(window, cx);
-                },
-            ));
+            // Right action group: profile selector pill, settings pill and a
+            // subtle divider separating app actions from OS caption buttons.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .child(pill_button(
+                        &p,
+                        "open-profile-picker",
+                        t("topbar.select_profile"),
+                        PillButtonOptions {
+                            icon: "browsers",
+                            trailing_icon: Some("chevron-down"),
+                            width: sizes.picker,
+                            height: sizes.pill_height,
+                            active: self.profile_picker_open,
+                            tooltip: Some(t("topbar.select_profile_tip")),
+                            aria_label: Some(t("topbar.select_profile_tip")),
+                            expanded: Some(self.profile_picker_open),
+                        },
+                        cx,
+                        |this, window, cx| {
+                            if this.profile_picker_open {
+                                this.close_profile_picker(window, cx);
+                            } else {
+                                this.open_profile_picker(window, cx);
+                            }
+                        },
+                    ))
+                    .child(pill_button(
+                        &p,
+                        "open-global",
+                        t("topbar.global_config"),
+                        PillButtonOptions {
+                            icon: "gear",
+                            trailing_icon: None,
+                            width: sizes.settings,
+                            height: sizes.pill_height,
+                            active: self.settings_ui.open,
+                            tooltip: Some(t("topbar.global_config")),
+                            aria_label: Some(t("topbar.global_config")),
+                            expanded: None,
+                        },
+                        cx,
+                        |this, window, cx| {
+                            this.toggle_settings(window, cx);
+                        },
+                    ))
+                    .child(
+                        div()
+                            .w(p.metric_rem(MetricsKey::BorderWidth))
+                            .h(p.metric_rem(MetricsKey::SpaceLg))
+                            .flex_shrink_0()
+                            .bg(p.border_subtle)
+                            .mr(p.metric_rem(MetricsKey::SpaceSm)),
+                    ),
+            );
 
         if cfg!(target_os = "windows") {
             for (id, icon_name, area, close) in [
@@ -551,5 +612,102 @@ impl GuiApp {
         }
 
         bar.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dotterm_protocol::{ConnectionType, SessionState};
+
+    fn app_with_tabs(count: usize) -> GuiApp {
+        let mut app = GuiApp::new();
+        for idx in 0..count {
+            app.tab_bar.tabs.push(dotterm_ui_kit::TabItem::new(
+                format!("tab-{idx}"),
+                format!("Tab {idx}"),
+                SessionState::Connected,
+                ConnectionType::Local,
+            ));
+        }
+        app
+    }
+
+    fn windows_controls_width(app: &GuiApp, sizes: TopBarActionSizes) -> f32 {
+        if cfg!(target_os = "windows") {
+            sizes.window_control * app.ui_scale_factor() * 3.0
+        } else {
+            0.0
+        }
+    }
+
+    #[test]
+    fn top_bar_action_sizes_follow_metrics_tokens() {
+        let app = GuiApp::new();
+        let p = app.palette();
+        let sizes = app.top_bar_action_sizes();
+        assert_eq!(sizes.action, p.metric(MetricsKey::TopBarActionWidth));
+        assert_eq!(sizes.picker, p.metric(MetricsKey::TopBarPillPickerWidth));
+        assert_eq!(sizes.settings, p.metric(MetricsKey::TopBarPillSettingsWidth));
+        assert_eq!(sizes.pill_height, p.metric(MetricsKey::TopBarPillHeight));
+        assert_eq!(sizes.window_control, p.metric(MetricsKey::WindowControlWidth));
+        assert!(sizes.pill_height >= 32.0, "pill hit area must stay ≥32");
+        assert_eq!(
+            sizes.right_group_width(),
+            sizes.picker + sizes.settings + sizes.divider + sizes.gap * 3.0
+        );
+    }
+
+    #[test]
+    fn picker_button_rect_matches_right_group_layout() {
+        let mut app = GuiApp::new();
+        app.viewport = (1440.0, 900.0);
+        let factor = app.ui_scale_factor();
+        let p = app.palette();
+        let sizes = app.top_bar_action_sizes();
+        let (x, y, w, h) = app.picker_button_rect();
+        let expected_x =
+            1440.0 - windows_controls_width(&app, sizes) - sizes.right_group_width() * factor;
+        let expected_y =
+            ((p.metric(MetricsKey::TopBarHeight) - sizes.pill_height) * factor * 0.5).max(0.0);
+        assert!((x - expected_x).abs() < 0.01, "picker x {x} != {expected_x}");
+        assert!((y - expected_y).abs() < 0.01, "picker y {y} != {expected_y}");
+        assert!((w - sizes.picker * factor).abs() < 0.01);
+        assert!((h - sizes.pill_height * factor).abs() < 0.01);
+        // The picker pill sits to the left of the settings pill and divider,
+        // not next to the  action on the left side.
+        assert!(x + w < 1440.0 - windows_controls_width(&app, sizes) + 0.01);
+        assert!(x > sizes.action * factor);
+    }
+
+    #[test]
+    fn overflow_layout_reserves_only_plus_on_the_left_and_pills_on_the_right() {
+        let mut app = app_with_tabs(3);
+        let factor = app.ui_scale_factor();
+        let sizes = app.top_bar_action_sizes();
+        let tab_w = layout::TAB_WIDTH as f32 * factor;
+        let left = sizes.action * factor;
+        let right = sizes.right_group_width() * factor + windows_controls_width(&app, sizes);
+        // Just wide enough for 3 tabs + single left  + right pill group; a
+        // second left action would force overflow here.
+        let vw = tab_w * 3.0 + left + right + 1.0;
+        app.viewport = (vw, 900.0);
+        let (visible, hidden, _, _, overflow_x) = app.tab_overflow_metrics();
+        assert_eq!(visible.len(), 3);
+        assert!(hidden.is_empty());
+        assert!((overflow_x - tab_w * 3.0).abs() < 0.01);
+
+        // Narrowing by one tab forces the overflow button right after the
+        // visible tabs/settings tab slot.
+        app.viewport = (vw - tab_w, 900.0);
+        let (visible, hidden, _, _, overflow_x) = app.tab_overflow_metrics();
+        assert!(!hidden.is_empty());
+        assert_eq!(overflow_x, visible.len() as f32 * tab_w);
+
+        // The settings tab occupies the trailing tab slot before overflow.
+        app.settings_ui.tab_open = true;
+        let (visible_s, hidden_s, _, _, overflow_x_s) = app.tab_overflow_metrics();
+        assert!(!hidden_s.is_empty());
+        assert_eq!(overflow_x_s, visible_s.len() as f32 * tab_w + tab_w);
     }
 }

@@ -60,11 +60,23 @@ impl GuiApp {
             .min_h(rp(0.0))
             .overflow_hidden()
             .bg(p.bg_canvas)
+            // Scheme B: the settings surface insets the nav panel and the
+            // content column with a small canvas gutter; the nav renders as
+            // an independent rounded card instead of a flush edge column.
+            .p(p.metric_rem(MetricsKey::SpaceSm))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .child(nav)
             .child(right)
             .into_any_element()
     }
 
+}
+
+/// Fallback x offset (base logical px) for settings dropdown panels when no
+/// measured trigger anchor is available: outer gutter + embedded nav card +
+/// gap + a small visual inset.
+pub(in crate::gpu_app) fn settings_dropdown_fallback_left(p: &Palette) -> f32 {
+    p.metric(MetricsKey::SpaceSm) * 3.0 + p.metric(MetricsKey::NavWidth)
 }
 impl GuiApp {
     pub(super) fn render_settings_nav(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -134,7 +146,7 @@ impl GuiApp {
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select_settings_page(page, window, cx);
                 }))
-                .child(ui_icon_nav(page.icon(), p, icon_color))
+                .child(ui_icon_nav_item(page.icon(), p, icon_color))
                 .child(SharedString::from(title));
             items.push(row.into_any_element());
         }
@@ -144,12 +156,12 @@ impl GuiApp {
             .flex_col()
             .gap(p.metric_rem(MetricsKey::NavGap))
             .w(p.metric_rem(MetricsKey::NavWidth))
-            .h_full()
             .flex_shrink_0()
             .py(p.metric_rem(MetricsKey::SpaceMd))
             .px(p.metric_rem(MetricsKey::SpaceSm))
+            .rounded(p.metric_rem(MetricsKey::RadiusLg))
             .bg(p.bg_surface)
-            .border_r(p.metric_rem(MetricsKey::BorderWidth))
+            .border(border_w(p))
             .border_color(p.border_subtle)
             .overflow_hidden()
             .children(items)

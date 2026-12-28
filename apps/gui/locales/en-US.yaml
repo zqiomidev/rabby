@@ -80,6 +80,7 @@ topbar:
   new_default_terminal_named: "New default terminal: %{name}"
   new_default_terminal: "New default terminal"
   select_profile: "Select config"
+  select_profile_tip: "Select config (Ctrl+Shift+P)"
   hide_command_bar: "Hide command bar"
   show_command_bar: "Show command bar"
   global_config: "Settings"

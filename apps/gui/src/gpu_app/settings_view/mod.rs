@@ -22,7 +22,7 @@ use super::config_panels::{
     feature_master_switch, panel_binding_list, panel_binding_setting_row, panel_group_dot,
     PanelBindingChild, PanelBindingGroup,
 };
-use super::icons::{ui_icon_inline, ui_icon_nav};
+use super::icons::{ui_icon_inline, ui_icon_nav, ui_icon_nav_item};
 use super::settings::{
     cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
     ColorSchemeTab, McpClientAccess, McpTab, SaveStatus, SettingsDropdownKind, SettingsField,
