@@ -5,7 +5,7 @@ summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺
 type: spec
 status: current
 order: 7
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # 主题与设计令牌
@@ -709,6 +709,10 @@ UI 间距、行高、控件高度、圆角与字号由主题 `metrics:` 令牌�
 - GUI 启动时验证所有必需 Token 与 metrics 范围（`ResolvedTheme::validate_required`）。
 
 - 主题切换通过修改 Global Profile 的 `app.theme`，不通过设置窗口；修改配置文件中的 `tokens:` / `icons:` / `metrics:` 即可换肤与调整疏密。
+- **主题导入**：GUI「外观 → 配色方案」的「导入主题」按钮通过原生文件选择器选取 `.yaml` / `.yml` / `.json`（仅普通文件、UTF-8、≤ 1 MiB）。
+  - Dotterm 主题 YAML：要求 `schema_version: 1`、`kind: theme`、合法 `id`（字母/数字/`-`/`_`，≤128）与 `name`，可选 `mode`（`dark`/`light`，缺省按 `extends` 或背景亮度推断）、`extends`、`tokens`/`ansi`/`icons`/`metrics`；未知字段、未知 token/图标键/metrics、非法颜色/尺寸、缺失必需 token/ANSI/metrics、继承循环或父主题缺失均在落盘前拒绝。
+  - 常见终端配色 JSON/YAML：识别 Windows Terminal color scheme（含单元素 `schemes` 列表）与 Tabby 风格 `colors` 映射（`background`/`foreground`/`cursorColor`/`selectionBackground`/`black`..`brightWhite` 等），映射到语义 `tokens` 与 ANSI 16 色并规范化输出 `kind: theme` YAML；无法识别或颜色非法时给出明确错误且不落盘。
+  - 保存与冲突：生成的 Profile 经 Core `profile.create`/`profile.save` 保存（不直接写用户文件），成功后通过 Profile 事件与 `profile.read` 热加载到 `ThemeRegistry` 与主题卡片并立即生效；与内置或已有用户配置冲突时弹出确认对话框（展示主题名称与预览），支持覆盖（用户主题用最新 revision `profile.save`，内置主题以用户覆盖方式 `profile.create`）、重命名（生成唯一 id/name 后缀）或取消。
 
 ## 11. 与 GPUI Kit 的映射
 

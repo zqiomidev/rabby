@@ -86,8 +86,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `terminal` | 终端右键菜单（全选/复制/清屏，清屏仅本地且 Core 输出保留）、录制开关（状态栏 `status-recording` 原生段，调用 Core `session.logging`）、基础终端交互 |
 | `command-bar` | 原生命令栏 dock：命令发送（校验 Core `session.input` 审计 `source=Gui` 且整行一次发送）、历史上下与重发、Esc/Ctrl+L/状态栏 `status-dock-toggle` 显隐、快速命令 chip 直接发送、添加/编辑对话框写入 `<data-root>/state/quick_commands.json`（并断言不写 Profile YAML）、拖拽 resize 与双击复位 |
 | `workspace` | `+` 新建默认终端、选择器打开第二会话、`Ctrl+1/2` 与 `Alt+1/2` 焦点同步、活动标签输入隔离、`Ctrl+W` 关闭/回退/清空、`Ctrl+Shift+T` 使用配置的默认终端 |
-| `settings` | 齿轮打开设置页、所有分类页面遍历截图（插件页不展示内置插件）、应用页动画开关持久化到 `global.yaml` 且保留注释、配置文件页基础（不改 raw editor）、Esc 返回终端并可继续输入 |
-| `mcp` | 设置→MCP：3 个顶部 Tab（基本/访问控制/会话绑定）；基本页三张卡片（MCP 服务启用开关 + HTTP 状态/启停/当前连接；监听与认证即时防抖校验、无保存按钮；客户端接入 HTTP/stdio 分段预览与复制配置）；经 Core `profile.show`/`profile.validate` 验证 enabled/transports/auto_start/Token 联动、bind 即时写回、明文 Token 拒绝、access 5 列表、limits 4 数值、工具组、`allow_temporary`；`core status` 验证嵌入式 HTTP 热启停与 bind 绑定；离开/重开页面回显保存值 |
+| `settings` | 齿轮打开设置页、所有分类页面遍历截图（插件页不展示内置插件）、常规页语言/恢复布局、外观页「界面 / 终端 / 配色方案」三 Tab（系统字体下拉、主题导入入口、字体/光标/主题卡片）、会话日志/高亮/快速命令总开关关闭隐藏页面与状态栏段、配置文件页基础（不改 raw editor）、Esc 返回终端并可继续输入 |
+| `mcp` | 设置→MCP：总开关 `settings-mcp-enabled` 关闭后仅显示总开关卡片并隐藏 3 个 Tab/卡片、Core 停止监听，重新开启恢复；3 个顶部 Tab（基本/访问控制/会话绑定）；基本页卡片（HTTP 状态/启停/当前连接；监听与认证即时防抖校验、无保存按钮；客户端接入 HTTP/stdio 分段预览与复制配置）；经 Core `profile.show`/`profile.validate` 验证 enabled/transports/auto_start/Token 联动、bind 即时写回、明文 Token 拒绝、access 5 列表、limits 4 数值、工具组、`allow_temporary`；`core status` 验证嵌入式 HTTP 热启停与 bind 绑定；离开/重开页面回显保存值 |
 | `connections` | 真实 GPU 窗口 + Windows UIA AutomationId：配置和连接页定位、Local 编辑、SSH（密钥）/Serial（COM3 9600）/Telnet/WSL 通过真实弹窗新建或克隆并验证 Core YAML；通过行内启动按钮打开五类真实会话并验证输出（WSL sshd 2222 / telnetd 2323 自动拉起，临时 SSH 公钥测试后清理）。逐控件覆盖由 gpui-kit 无头测试承担 |
 | `quick-connect` | 连接选择器分组/筛选/Esc、打开配置文件夹（空查询满高面板底部 footer，真实唤起资源管理器）、单击连接已有配置、SSH 快速连接顶部密码浮层（顶部探测 + 窗口中心保持空白，取消无会话且已创建配置）、串口 `COM3` 顶部波特率浮层（取消无会话不新建；默认 115200 持久化验证） |
 | `reconnect` | 断开后状态栏 `status-reconnect`（最右）原地重连（保留 session id 与历史）、关闭 GUI 后重启附着现有会话、重启 Core 后恢复会话、自定义关闭按钮与最终进程状态 |
@@ -102,11 +102,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 优先使用 accessibility id（UIA AutomationId）驱动交互；`lib.ps1` 提供 `Wait-E2EUiaId` / `Click-E2EUiaId` / `Set-E2EUiaInput` / `Select-E2EUiaDropdownByName` / `Get-E2EUiaEdits` 等 helper，新代码不要再依赖大段静态坐标。`Get-UiLayout` 仅保留仍需坐标的浮动区域（状态栏段中心、底部 dock、选择器行、终端右键菜单、Toast 探针）：
 
 - 顶栏：`[tabs...] [+] [picker] ... [gear] [min][max][close]`；无帮助按钮、无底栏按钮。操作使用 id：`new-default-tab`、`open-profile-picker`、`open-global`、`win-close`。
-- 状态栏（高 30@115%）：右侧操作段从左到右 `dock-toggle` → `record` → `reconnect`（最右），宽度随文本与 padding 自适应（约 96/80/80）。
-- 底部命令 dock：默认高 108（按 115% 缩放），chip 行与 `+` 按钮使用布局近似坐标；添加/编辑命令弹窗统一为共享 `Dialog`，使用 id `quick-add`、`quick-dialog-name`、`quick-dialog-command`、`quick-dialog-save`。
-- 连接选择器：共享 `Dialog` Top（宽 `overlay.width=520` rem，顶部偏移 `top_bar_height`），过滤后首行中心约 `(w/2, 184)`；底部文件夹按钮使用 id `picker-open-folder`。
+- 状态栏（默认 100% 缩放高 26px）：右侧操作段从左到右 `dock-toggle` → `record` → `reconnect`（最右），宽度随文本与 padding 自适应；e2e 通过 UIA id（`status-dock-toggle`/`status-recording`/`status-reconnect`）动态取中心点，布局表仅作近似兜底。
+- 状态栏/dock 联动：`settings-logging-enabled` 关闭时 `status-recording` 不渲染；`settings-quick-commands-enabled` 关闭时 `status-dock-toggle` 不渲染、底部 dock 对全部会话隐藏且 `Ctrl+L` 安全无操作。
+- 底部命令 dock：默认高 108（按 `ui_scale` 缩放，默认 100%），chip 行与 `+` 按钮使用布局近似坐标；添加/编辑命令弹窗统一为共享 `Dialog`，使用 id `quick-add`、`quick-dialog-name`、`quick-dialog-command`、`quick-dialog-save`。
+- 连接选择器：共享 `Dialog` Top（宽 `overlay.width=520` rem，顶部偏移 `top_bar_height`），过滤后首行中心由布局表按 `scale=1.0` 计算（约 `(w/2, 154)`）；底部文件夹按钮使用 id `picker-open-folder`。
 - 顶部浮层弹窗（密码框/波特率选择）：共享 `Dialog` Top/Small，`TopDialogProbe` 检测顶部浮层出现，`CenterProbe` 证明不是居中模态/无全屏遮罩；波特率行 id `baud-row-115200`。
-- 设置页：左侧导航 13 项（`docs/12` §4 顺序），通过 id `settings-nav-<page-key>` 切换；页面内控件通过共享控件的 accessibility id 操作（`settings-window-density`、`settings-appearance-*`、`settings-terminal-*`、`settings-hotkeys-search`、`hotkey-add-*`、`settings-config-*`、`settings-mcp-*` 等），下拉选项行 id `settings-dropdown-<index>`。
+- 设置页：左侧导航 13 项（`docs/12` §4 顺序），通过 id `settings-nav-<page-key>` 切换；页面内控件通过共享控件的 accessibility id 操作（`settings-appearance-tab-interface/terminal/colors`、`settings-window-density`、`settings-window-ui-font/size/scale`、`settings-appearance-*`、`settings-theme-import`、`theme-import-dialog`、`settings-logging-enabled`、`settings-highlights-enabled`、`settings-quick-commands-enabled`、`settings-terminal-*`、`settings-hotkeys-search`、`hotkey-add-*`、`settings-config-*`、`settings-mcp-*` 等），下拉选项行 id `settings-dropdown-<index>`。
 - 设置→MCP 页：3 Tab（`settings-mcp-tab-basic/access/sessions`）；基本页三张卡片（`settings-mcp-enabled`、`settings-mcp-service-start/stop/restart`、`settings-mcp-connections`、`settings-mcp-token-eye/generate`、`settings-mcp-client-http/stdio`、`settings-mcp-install-prompt`）；无保存按钮。输入框按页面内 UIA Edit 顺序定位（`Get-E2EUiaEdits`）。
 - 配置和连接页：行与操作使用 UIA id（`connections-new`、`conn-row-<id>`、`conn-play/dup/edit/del-<id>`、`connection-modal-*` 等）。
 - 终端右键菜单：锚点 `(600, 300)`，行高 36 rem + 2 rem 间距（首行中心约 +25，步长约 44）；菜单项无 accessibility id 时按该几何点击。

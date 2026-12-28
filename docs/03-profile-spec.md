@@ -192,7 +192,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       font_weight: 400            # 正常字体粗细（100–900，默认 400）
       font_weight_bold: 700       # 粗体字体粗细（100–900，默认 700）
     density: compact
-    ui_scale: 1.15                # 放大模式：1.0 | 1.1 | 1.15 | 1.25 | 1.5（默认 115%；整体缩放界面/控件/操作栏，不影响终端网格与字体）
+    ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.15 | 1.25 | 1.5（默认 100%；整体缩放界面/控件/操作栏，不影响终端网格与字体）
     reduce_motion: false
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
@@ -755,6 +755,8 @@ Profile 可以覆盖全局外观：
 - `icons:`（可选）：Shell/Profile 徽标调色板，键如 `shell.git_bash`、`shell.bash`、`shell.cmd`、`shell.ssh`、`icon.foreground`；缺失键回退 `IconKey::default_color()` 默认色（docs/07 §2.6），主题 Profile 可只声明需要覆盖的键。
 - `metrics:`（可选）：GUI 数值尺寸/字号令牌，键为点分小写字符串（如 `icon.size.nav`、`icon.size.inline`、`radius.lg`、`card.padding_x`），值为正数（整数或小数）；`extends` 链上深合并，未声明键回退默认值，解析后的 `ResolvedTheme.metrics` 始终包含全部键；未知键/非法值（非数字、`<= 0`、图标档位低于下限等）由主题解析拒绝（docs/07 §2.7）。`ResolvedTheme` 当前格式序列化固定包含完整 `metrics` 与 `icons` map，反序列化缺字段直接报错、不做回退。
 - `extends:` 沿继承链对 `tokens`、`ansi`、`icons`、`metrics` 四类 map 都执行深合并（子主题覆盖同名键）。
+- `mode:`（可选）：`dark` 或 `light`，声明主题明暗归属；省略时 `extends` 继承父主题模式，否则按背景色亮度推断（`bg.canvas`/`bg.terminal`），GUI 主题导入会规范化写回该字段。
+- **主题导入**：GUI「外观 → 配色方案」可导入 `kind: theme` YAML（严格校验 `schema_version: 1`、上述字段与主题解析规则）或常见终端配色 JSON/YAML（Windows Terminal color scheme / Tabby `colors` 映射），转换为合法 `kind: theme` Profile 后经 Core `profile.create` / `profile.save` 保存；冲突时支持覆盖/重命名/取消（见 docs/07 §10、docs/12 §4）。
 
   ```yaml
   schema_version: 1
