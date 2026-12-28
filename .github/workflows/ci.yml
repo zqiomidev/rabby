@@ -1,5 +1,7 @@
 name: CI
 
+# 触发策略：仅在推送 tag 时运行 CI（普通分支 push 与 pull request 不触发）。
+#
 # 三平台编译与测试矩阵：
 #   - 强制：cargo check / cargo test --workspace --exclude rabby-gui（Windows / macOS / Linux）
 #   - GUI 构建策略：
@@ -14,8 +16,8 @@ name: CI
 
 on:
   push:
-    branches: [master]
-  pull_request:
+    tags:
+      - '*'
 
 env:
   CARGO_TERM_COLOR: always
