@@ -1417,10 +1417,6 @@ pub struct AppConfig {
     /// treated as `auto`.
     #[serde(default)]
     pub theme_mode: Option<ThemeModePreference>,
-    /// External editor command template for opening Profile files from the GUI
-    /// (`{path}` placeholder; otherwise the path is appended).
-    #[serde(default)]
-    pub editor: Option<String>,
     #[serde(default)]
     pub font: Option<AppFontConfig>,
     #[serde(default)]
@@ -1452,11 +1448,20 @@ pub enum ThemeSchemeMode {
     Light,
 }
 
+fn default_restore_sessions() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceConfig {
     #[serde(default)]
     pub restore_layout: bool,
+    /// Whether GUI startup restores the sessions recorded in `open_profiles`
+    /// (default `true`; `false` opens only the default terminal when Core has
+    /// no live sessions).
+    #[serde(default = "default_restore_sessions")]
+    pub restore_sessions: bool,
     #[serde(default)]
     pub bottom_bar_height: Option<u32>,
     #[serde(default)]

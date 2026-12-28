@@ -467,11 +467,25 @@ impl GuiApp {
             vec![config_folder],
         );
 
-        PageShell::new(t("settings.nav.about"))
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
             .child(hero_card)
             .child(diag_card)
             .child(project_card)
             .child(local_card)
-            .render(p)
+            .into_any_element()
+    }
+
+    /// Entering the General → About & Help tab: trigger the auto update check
+    /// once and keep the diagnostic log panel state synced with Core.
+    pub(super) fn sync_about_tab_on_enter(&mut self, cx: &mut Context<Self>) {
+        if self.settings.auto_update
+            && self.settings_ui.about.status.is_none()
+            && !self.settings_ui.about.checking
+        {
+            self.start_update_check(cx);
+        }
     }
 }

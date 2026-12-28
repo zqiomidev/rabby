@@ -51,6 +51,7 @@ pub(in crate::gpu_app) enum FocusLayer {
     McpConnectionsDialog,
     PendingPanelDelete,
     ThemeImportDialog,
+    ResetDefaultsDialog,
 }
 
 /// Where keyboard focus was before a layer opened. Known app controls are
@@ -303,6 +304,9 @@ impl GuiApp {
         if settings_open && self.settings_ui.theme_import.is_some() {
             layers.push(FocusLayer::ThemeImportDialog);
         }
+        if settings_open && self.settings_ui.reset_defaults_dialog {
+            layers.push(FocusLayer::ResetDefaultsDialog);
+        }
         layers
     }
 
@@ -357,6 +361,7 @@ impl GuiApp {
                 | FocusLayer::McpConnectionsDialog
                 | FocusLayer::ConnectionsDeleteConfirm
                 | FocusLayer::ThemeImportDialog
+                | FocusLayer::ResetDefaultsDialog
                 | FocusLayer::BaudDialog => {
                     self.focus_root(window, cx);
                 }
@@ -436,6 +441,7 @@ impl GuiApp {
                     | FocusLayer::McpConnectionsDialog
                     | FocusLayer::ConnectionsDeleteConfirm
                     | FocusLayer::ThemeImportDialog
+                    | FocusLayer::ResetDefaultsDialog
                     | FocusLayer::BaudDialog,
                 ) => {
                     if !self.modal_root_focus_valid(current.as_ref()) {
@@ -564,6 +570,10 @@ impl GuiApp {
             }
             if self.settings_ui.theme_import.is_some() {
                 self.settings_ui.theme_import = None;
+                changed = true;
+            }
+            if self.settings_ui.reset_defaults_dialog {
+                self.settings_ui.reset_defaults_dialog = false;
                 changed = true;
             }
         } else if !matches!(
@@ -739,6 +749,10 @@ impl GuiApp {
             }
             FocusLayer::ThemeImportDialog => {
                 self.cancel_theme_import(cx);
+                true
+            }
+            FocusLayer::ResetDefaultsDialog => {
+                self.cancel_reset_defaults(cx);
                 true
             }
             FocusLayer::McpConnectionsDialog => {

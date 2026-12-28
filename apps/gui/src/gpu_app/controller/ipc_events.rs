@@ -418,6 +418,40 @@ impl GuiApp {
                 self.notice_info(t("notices.global_builtin_readonly"), cx);
                 self.request_plugin_list();
             }
+            Pending::ResetDefaultsFetch { .. } => {
+                self.settings_save_in_flight = false;
+                self.settings_ui.save_status = settings::SaveStatus::Error;
+                self.notice_error(
+                    t_args("settings.general.reset_failed", &[("message", message.to_string())]),
+                    cx,
+                );
+            }
+            Pending::ResetDefaultsSave { attempt, created } => {
+                if code == "builtin_read_only" && !created {
+                    let template = crate::workspace_config::default_global_template();
+                    let rid = self.ipc.profile_create("global", &template);
+                    self.track(
+                        rid,
+                        Pending::ResetDefaultsSave {
+                            attempt,
+                            created: true,
+                        },
+                    );
+                    return;
+                }
+                if code == "revision_conflict" && attempt < 2 {
+                    // Re-read the latest revision and retry the reset once.
+                    let rid = self.ipc.profile_read("global");
+                    self.track(rid, Pending::ResetDefaultsFetch { attempt: attempt + 1 });
+                    return;
+                }
+                self.settings_save_in_flight = false;
+                self.settings_ui.save_status = settings::SaveStatus::Error;
+                self.notice_error(
+                    t_args("settings.general.reset_failed", &[("message", message.to_string())]),
+                    cx,
+                );
+            }
             Pending::SessionOpen { profile_id, placeholder_id } => {
                 // The password dialog is waiting on this attempt: keep it open
                 // with a short error (never echo the password).

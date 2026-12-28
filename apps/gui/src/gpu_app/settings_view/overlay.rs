@@ -7,6 +7,10 @@ impl GuiApp {
         if !self.settings_ui.open {
             return None;
         }
+        if self.settings_ui.reset_defaults_dialog {
+            let p = self.palette();
+            return Some(self.render_reset_defaults_dialog(&p, cx));
+        }
         if self.settings_ui.theme_import.is_some() {
             let p = self.palette();
             return Some(self.render_theme_import_dialog(&p, cx));

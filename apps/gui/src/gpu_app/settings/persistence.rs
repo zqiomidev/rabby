@@ -111,19 +111,20 @@ impl GuiApp {
         if page == SettingsPage::Plugins {
             self.request_plugin_list();
         }
-        if page == SettingsPage::About
-            && self.settings.auto_update
-            && self.settings_ui.about.status.is_none()
-            && !self.settings_ui.about.checking
-        {
-            self.start_update_check(cx);
+        if page == SettingsPage::General {
+            // Registry is the source of truth for system integration switches.
+            self.shell_integration_installed = crate::shell_integration::is_installed();
+            self.autostart_enabled = crate::shell_integration::autostart_is_installed();
+            if self.settings_ui.general_tab == GeneralTab::About {
+                self.sync_about_tab_on_enter(cx);
+            }
         }
         if matches!(
             page,
-            SettingsPage::Logging
+            SettingsPage::General
+                | SettingsPage::Logging
                 | SettingsPage::Highlights
                 | SettingsPage::QuickCommands
-                | SettingsPage::About
         ) {
             let yaml = self.ui_global_yaml();
             self.sync_config_panels(&yaml, cx);
@@ -259,10 +260,10 @@ impl GuiApp {
         self.refresh_quick_picker_items();
         if matches!(
             self.settings_ui.page,
-            SettingsPage::Logging
+            SettingsPage::General
+                | SettingsPage::Logging
                 | SettingsPage::Highlights
                 | SettingsPage::QuickCommands
-                | SettingsPage::About
         ) {
             self.sync_config_panels(content, cx);
         }

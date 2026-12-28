@@ -4,9 +4,10 @@ use super::*;
 
 /// Left navigation categories, in Tabby's settings order.
 ///
-/// Nine categories backed by real configuration/controls. The former
-/// Application + Window pages are merged into General; Color Scheme is a tab
-/// inside Appearance; Vault / Shell / SSH placeholders were removed.
+/// Twelve categories backed by real configuration/controls. The former
+/// Application + Window pages are merged into General; About & Help is a tab
+/// inside General; Color Scheme is a tab inside Appearance; Vault / Shell / SSH
+/// placeholders were removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::gpu_app) enum SettingsPage {
     General,
@@ -21,14 +22,12 @@ pub(in crate::gpu_app) enum SettingsPage {
     Highlights,
     QuickCommands,
     Mcp,
-    About,
 }
 
 impl SettingsPage {
     /// Navigation order: regular settings first, then the bottom group
-    /// (日志 / 高亮 / 快速命令 / MCP) separated by a blank gap, with About pinned
-    /// at the bottom.
-    pub const ALL: [SettingsPage; 13] = [
+    /// (日志 / 高亮 / 快速命令 / MCP) separated by a blank gap.
+    pub const ALL: [SettingsPage; 12] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Connections,
@@ -41,7 +40,6 @@ impl SettingsPage {
         SettingsPage::Highlights,
         SettingsPage::QuickCommands,
         SettingsPage::Mcp,
-        SettingsPage::About,
     ];
 
     pub fn id(self) -> &'static str {
@@ -58,7 +56,6 @@ impl SettingsPage {
             Self::Highlights => "highlights",
             Self::QuickCommands => "quick-commands",
             Self::Mcp => "mcp",
-            Self::About => "about",
         }
     }
 
@@ -76,7 +73,6 @@ impl SettingsPage {
             Self::Highlights => "settings.nav.highlights",
             Self::QuickCommands => "settings.nav.quick_commands",
             Self::Mcp => "settings.nav.mcp",
-            Self::About => "settings.nav.about",
         }
     }
 
@@ -94,7 +90,33 @@ impl SettingsPage {
             Self::Highlights => "highlighter",
             Self::QuickCommands => "lightbulb",
             Self::Mcp => "list",
-            Self::About => "help",
+        }
+    }
+}
+
+/// Top-level tabs of the General settings page: basic startup/restore/system
+/// settings and the former About & Help navigation page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::gpu_app) enum GeneralTab {
+    #[default]
+    Basic,
+    About,
+}
+
+impl GeneralTab {
+    pub const ALL: [GeneralTab; 2] = [GeneralTab::Basic, GeneralTab::About];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Basic => "basic",
+            Self::About => "about",
+        }
+    }
+
+    pub fn title_key(self) -> &'static str {
+        match self {
+            Self::Basic => "settings.general.tab.basic",
+            Self::About => "settings.nav.about",
         }
     }
 }

@@ -338,9 +338,31 @@ impl GuiApp {
 
 }
 impl GuiApp {
+    pub(in crate::gpu_app) fn set_general_tab(
+        &mut self,
+        tab: GeneralTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.general_tab != tab {
+            self.settings_ui.general_tab = tab;
+            self.release_settings_transient_focus(window, cx);
+            if tab == GeneralTab::About {
+                self.sync_about_tab_on_enter(cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(in crate::gpu_app) fn set_restore_layout(&mut self, restore: bool, cx: &mut Context<Self>) {
         self.settings_apply_patch(cx, true, move |yaml| {
             patch_workspace_restore_layout(yaml, restore)
+        });
+    }
+
+    pub(in crate::gpu_app) fn set_restore_sessions(&mut self, restore: bool, cx: &mut Context<Self>) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            crate::workspace_config::patch_workspace_restore_sessions(yaml, restore)
         });
     }
 
@@ -509,3 +531,61 @@ impl GuiApp {
 
 }
 
+
+impl GuiApp {
+    /// Restore default settings (destructive): ask for confirmation first.
+    pub(in crate::gpu_app) fn open_reset_defaults_dialog(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.reset_defaults_dialog = true;
+        self.settings_ui.dropdown = None;
+        cx.notify();
+    }
+
+    pub(in crate::gpu_app) fn cancel_reset_defaults(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.reset_defaults_dialog = false;
+        cx.notify();
+    }
+
+    /// Write the authoritative default global template through Core, then
+    /// reset the native quick-commands store. User connection profiles and
+    /// keychain secrets are never touched.
+    pub(in crate::gpu_app) fn confirm_reset_defaults(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.reset_defaults_dialog = false;
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("settings.core_offline"), cx);
+            cx.notify();
+            return;
+        }
+        // Drop any optimistic local edits so Core's authoritative template
+        // becomes the single source of truth.
+        self.settings_ui.desired_content = None;
+        self.settings_ui.save_debounce_at = None;
+        self.settings_ui.save_status = SaveStatus::Idle;
+        self.settings_ui.save_error = None;
+        self.settings_ui.field_errors.clear();
+        self.settings_save_in_flight = false;
+        self.settings_dirty = false;
+        self.settings_save_at = None;
+        let rid = self.ipc.profile_read("global");
+        self.track(rid, Pending::ResetDefaultsFetch { attempt: 0 });
+        cx.notify();
+    }
+
+    /// Called after Core confirms the default global template landed.
+    pub(in crate::gpu_app) fn finish_reset_defaults(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.quick_commands_store.reset_to_defaults() {
+            self.notice_error(
+                t_args("notices.reset_quick_commands_failed", &[("message", err)]),
+                cx,
+            );
+        }
+        self.sync_config_panels(&crate::workspace_config::default_global_template(), cx);
+        self.refresh_quick_picker_items();
+        self.rebuild_picker_items();
+        if self.settings_ui.page == SettingsPage::Mcp {
+            self.sync_mcp_form_from_doc();
+            self.request_mcp_status();
+        }
+        self.notice_info(t("settings.general.reset_done"), cx);
+        cx.notify();
+    }
+}

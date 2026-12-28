@@ -322,6 +322,11 @@ impl QuickCommandsStore {
         file
     }
 
+    /// Reset `<data-root>/state/quick_commands.json` to the built-in defaults.
+    pub fn reset_to_defaults(&self) -> Result<(), String> {
+        self.save_quick_commands_file(&Self::default_quick_commands_file())
+    }
+
     /// Load quick-command groups from the native state path; missing or
     /// invalid content falls back to defaults containing the built-in
     /// clear/help commands.
@@ -546,6 +551,24 @@ mod tests {
         let reloaded = QuickCommandsStore::with_data_dir(dir.path());
         assert_eq!(reloaded.quick_commands(), items);
         assert!(dir.path().join(QUICK_COMMANDS_FILE).is_file());
+    }
+
+    #[test]
+    fn reset_to_defaults_restores_builtin_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = QuickCommandsStore::with_data_dir(dir.path());
+        store
+            .save_quick_commands(&[PluginQuickCommandItem {
+                id: "custom".into(),
+                name: Some("Custom".into()),
+                command: "echo custom".into(),
+                description: None,
+                enabled: true,
+            }])
+            .unwrap();
+        store.reset_to_defaults().unwrap();
+        let reloaded = QuickCommandsStore::with_data_dir(dir.path());
+        assert_eq!(reloaded.quick_commands(), QuickCommandsStore::default_quick_commands());
     }
 
     #[test]

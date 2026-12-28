@@ -421,6 +421,7 @@ impl GuiApp {
         self.settings_ui.hotkey_capture.is_some().hash(&mut hasher);
         self.settings_ui.mcp_connections_open.hash(&mut hasher);
         self.settings_ui.theme_import.is_some().hash(&mut hasher);
+        self.settings_ui.reset_defaults_dialog.hash(&mut hasher);
         self.profile_picker_open.hash(&mut hasher);
         self.connections_ui.modal.is_some().hash(&mut hasher);
         if let Some(modal) = &self.connections_ui.modal {

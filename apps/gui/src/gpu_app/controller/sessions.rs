@@ -363,6 +363,29 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Toggle Windows launch-at-startup (HKCU Run). Registry is authoritative:
+    /// re-read after the write so a failure cannot leave a stale UI switch.
+    pub(crate) fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !crate::shell_integration::autostart_is_supported() {
+            self.autostart_enabled = false;
+            cx.notify();
+            return;
+        }
+        let result = if enabled {
+            crate::shell_integration::autostart_enable()
+        } else {
+            crate::shell_integration::autostart_disable()
+        };
+        self.autostart_enabled = crate::shell_integration::autostart_is_installed();
+        if let Err(err) = result {
+            self.notice_error(
+                t_args("notices.autostart_failed", &[("message", err)]),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     pub(crate) fn open_profiles_folder(&mut self, cx: &mut Context<Self>) {
         let dir = dotterm_paths::profiles_dir();
         if let Err(err) = std::fs::create_dir_all(&dir) {

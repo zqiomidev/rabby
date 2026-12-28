@@ -39,7 +39,6 @@ impl GuiApp {
                 SettingsPage::Logging => self.render_config_logging(&p, window, cx),
                 SettingsPage::Highlights => self.render_config_highlights(&p, window, cx),
                 SettingsPage::QuickCommands => self.render_config_quick_commands(&p, window, cx),
-                SettingsPage::About => self.render_settings_about(&p, cx),
             };
             div()
                 .id("settings-content")
@@ -88,14 +87,6 @@ impl GuiApp {
                         .h(p.metric_rem(MetricsKey::SpaceLg))
                         .w_full()
                         .flex_shrink_0()
-                        .into_any_element(),
-                );
-            } else if page == SettingsPage::About {
-                items.push(
-                    div()
-                        .flex_1()
-                        .min_h(p.metric_rem(MetricsKey::SpaceSm))
-                        .w_full()
                         .into_any_element(),
                 );
             }

@@ -213,17 +213,12 @@ impl GuiApp {
         }
         let existing: HashSet<String> =
             self.profile_summaries.iter().map(|p| p.id.clone()).collect();
-        let mut desired: Vec<String> = Vec::new();
-        for id in &self.settings.layout.open_profiles {
-            if existing.contains(id) {
-                desired.push(id.clone());
-            }
-        }
-        if desired.is_empty() {
-            if let Some(default) = self.resolve_default_profile() {
-                desired.push(default);
-            }
-        }
+        let desired = startup_desired_profiles(
+            self.settings.restore_sessions,
+            &self.settings.layout.open_profiles,
+            &existing,
+            self.resolve_default_profile().as_deref(),
+        );
         for profile_id in desired {
             self.open_session_for_profile_inner(&profile_id, false, cx);
         }
@@ -259,7 +254,6 @@ impl GuiApp {
             let parsed = parse_global_settings(&doc.content);
             // Hot-switch UI language without restart (docs/11-i18n.md).
             apply_locale(parsed.locale.as_deref());
-            self.settings.editor = parsed.editor.clone();
             self.settings.highlights = parsed.highlights.clone();
             self.settings.highlights_enabled = parsed.highlights_enabled;
             self.settings.session_logging_enabled = parsed.session_logging_enabled;
@@ -339,6 +333,27 @@ impl GuiApp {
                     self.save_settings_now(cx);
                 }
                 self.maybe_restore_startup_sessions(cx);
+            }
+            Pending::ResetDefaultsFetch { attempt } => {
+                let template = crate::workspace_config::default_global_template();
+                let builtin = doc.path.starts_with("builtin://");
+                self.settings_ui.desired_content = None;
+                self.settings_save_in_flight = true;
+                self.settings_ui.save_status = settings::SaveStatus::Saving;
+                self.settings_ui.save_error = None;
+                let rid = if builtin {
+                    self.ipc.profile_create("global", &template)
+                } else {
+                    self.ipc.profile_save("global", doc.revision, &template)
+                };
+                self.track(
+                    rid,
+                    Pending::ResetDefaultsSave {
+                        attempt,
+                        created: builtin,
+                    },
+                );
+                cx.notify();
             }
             Pending::GlobalSave { .. } | Pending::GlobalCreate { .. } => {}
             Pending::ThemeDoc { id } => {
@@ -533,6 +548,10 @@ impl GuiApp {
             }
             Pending::GlobalCreate { content, .. } => {
                 self.on_global_saved(content, revision, true, cx);
+            }
+            Pending::ResetDefaultsSave { created, .. } => {
+                self.on_global_saved(crate::workspace_config::default_global_template(), revision, created, cx);
+                self.finish_reset_defaults(cx);
             }
             Pending::ThemeImportSave { theme, .. } => {
                 let id = theme.id.clone();
@@ -750,5 +769,79 @@ impl GuiApp {
                 self.notice_warning(t("notices.core_shutting_down"), cx);
             }
         }
+    }
+}
+
+/// Pure startup session decision (Core already-live sessions are adopted
+/// before this runs, so this function only chooses which profiles to open).
+///
+/// - `restore_sessions = true`: reopen saved `open_profiles` that still exist,
+///   falling back to the default terminal when none survive.
+/// - `restore_sessions = false`: ignore saved `open_profiles`; open only the
+///   default terminal (when available).
+fn startup_desired_profiles(
+    restore_sessions: bool,
+    open_profiles: &[String],
+    existing: &HashSet<String>,
+    default_profile: Option<&str>,
+) -> Vec<String> {
+    let mut desired: Vec<String> = Vec::new();
+    if restore_sessions {
+        for id in open_profiles {
+            if existing.contains(id) && !desired.contains(id) {
+                desired.push(id.clone());
+            }
+        }
+    }
+    if desired.is_empty() {
+        if let Some(default) = default_profile {
+            desired.push(default.to_string());
+        }
+    }
+    desired
+}
+
+#[cfg(test)]
+mod startup_restore_tests {
+    use super::*;
+
+    fn set(items: &[&str]) -> HashSet<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn restore_sessions_enabled_reopens_saved_profiles_and_falls_back_to_default() {
+        let existing = set(&["work", "home", "default"]);
+        let saved = vec!["work".to_string(), "missing".to_string(), "home".to_string()];
+        assert_eq!(
+            startup_desired_profiles(true, &saved, &existing, Some("default")),
+            vec!["work".to_string(), "home".to_string()]
+        );
+        assert_eq!(
+            startup_desired_profiles(true, &["missing".to_string()], &existing, Some("default")),
+            vec!["default".to_string()]
+        );
+        assert!(startup_desired_profiles(true, &[], &existing, None).is_empty());
+        // Duplicates in the saved list never launch the same profile twice.
+        assert_eq!(
+            startup_desired_profiles(
+                true,
+                &["work".to_string(), "work".to_string()],
+                &existing,
+                Some("default")
+            ),
+            vec!["work".to_string()]
+        );
+    }
+
+    #[test]
+    fn restore_sessions_disabled_ignores_saved_profiles_and_opens_only_default() {
+        let existing = set(&["work", "home", "default"]);
+        let saved = vec!["work".to_string(), "home".to_string()];
+        assert_eq!(
+            startup_desired_profiles(false, &saved, &existing, Some("default")),
+            vec!["default".to_string()]
+        );
+        assert!(startup_desired_profiles(false, &saved, &existing, None).is_empty());
     }
 }

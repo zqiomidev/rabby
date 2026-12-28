@@ -85,6 +85,10 @@ pub(super) enum Pending {
     GlobalRead,
     GlobalSave { content: String, layout: WorkspaceLayout, theme: String, settings_seq: u64 },
     GlobalCreate { content: String, layout: WorkspaceLayout, theme: String, settings_seq: u64 },
+    /// Read the latest `global` revision before resetting to defaults.
+    ResetDefaultsFetch { attempt: u32 },
+    /// Core `profile.save` / `profile.create` of the default global template.
+    ResetDefaultsSave { attempt: u32, created: bool },
     SettingsValidate,
     ThemeDoc { id: String },
     /// Read a conflicting existing Profile before offering overwrite/rename/cancel
@@ -332,6 +336,9 @@ pub struct GuiApp {
     pub(super) window_handle: Option<gpui::AnyWindowHandle>,
     /// Whether Windows Explorer Shell integration entries are installed.
     pub(super) shell_integration_installed: bool,
+    /// Whether the current GUI executable is registered for launch at startup
+    /// (HKCU Run on Windows; always false on other platforms).
+    pub(super) autostart_enabled: bool,
     /// Folder-launch requests waiting for Core to come online.
     pub(super) pending_open_directories: VecDeque<String>,
     /// Effective `plugins.wasm` default limits shown on the Plugins page.
@@ -492,6 +499,7 @@ impl GuiApp {
             cursor_blink_visible: true,
             window_handle: None,
             shell_integration_installed: crate::shell_integration::is_installed(),
+            autostart_enabled: crate::shell_integration::autostart_is_installed(),
             pending_open_directories: VecDeque::new(),
             wasm_defaults: WasmDefaults::default(),
             keymap_bindings: KeymapBindings::default(),

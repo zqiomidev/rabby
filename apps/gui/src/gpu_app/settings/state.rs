@@ -108,6 +108,7 @@ pub(in crate::gpu_app) struct SettingsUi {
     /// Window-space bounds of each select trigger, used to anchor its panel.
     pub dropdown_anchors: DropdownAnchors,
     pub appearance_tab: AppearanceTab,
+    pub general_tab: GeneralTab,
     pub color_tab: ColorSchemeTab,
     pub hotkey_filter: String,
     /// Action id whose next key combo is being captured.
@@ -147,6 +148,8 @@ pub(in crate::gpu_app) struct SettingsUi {
     pub config_panels: super::super::config_panels::ConfigPanelsUi,
     /// Open theme-import conflict dialog (None when no import is pending).
     pub theme_import: Option<ThemeImportDialog>,
+    /// Confirmation dialog for the destructive "restore default settings" action.
+    pub reset_defaults_dialog: bool,
     /// About page state (update check).
     pub about: super::super::about::AboutUi,
 }
@@ -160,6 +163,7 @@ impl SettingsUi {
             dropdown: None,
             dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
             appearance_tab: AppearanceTab::Interface,
+            general_tab: GeneralTab::Basic,
             color_tab: ColorSchemeTab::Dark,
             hotkey_filter: String::new(),
             hotkey_capture: None,
@@ -187,6 +191,7 @@ impl SettingsUi {
             field_errors: HashMap::new(),
             config_panels: super::super::config_panels::ConfigPanelsUi::new(),
             theme_import: None,
+            reset_defaults_dialog: false,
             about: super::super::about::AboutUi::default(),
         }
     }

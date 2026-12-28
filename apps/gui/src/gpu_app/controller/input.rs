@@ -398,6 +398,14 @@ impl GuiApp {
         // layered above it; while the picker is open, picker shortcuts (Esc,
         // Enter, Up/Down, Ctrl+Shift+P) must win over settings hotkeys.
         if self.settings_ui.open && !self.profile_picker_open {
+            if self.settings_ui.reset_defaults_dialog {
+                if key == "escape" {
+                    self.cancel_reset_defaults(cx);
+                }
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if self.settings_ui.theme_import.is_some() {
                 if key == "escape" {
                     self.cancel_theme_import(cx);
