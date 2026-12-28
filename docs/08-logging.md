@@ -63,6 +63,7 @@ logging:
   highlights_enabled: true    # 终端高亮总开关（默认 true）
   highlights: []              # 默认组规则，见 §6
   highlight_groups: {}        # 命名高亮组（按非内置会话绑定），见 §6
+  highlight_default_group: default  # 默认高亮组：缺省/空/default=隐式默认组 logging.highlights；命名组 id=该组作为默认组
 ```
 
 `logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
@@ -94,7 +95,8 @@ logging:
 
 - 默认 `enabled: true`、`scope: both`、`priority: 0`、`action: highlight`；`name` 可选；`id` 非空且唯一（重复后续禁用）。
 - `match_mode` 默认 `regex`（Rust `regex` 线性时间引擎）或 `literal`（按字面量子串匹配，特殊字符自动转义）；`pattern` ≤512 字符，空/无效/超长在 `profile.validate` 产生 `profile.semantic.logging_highlight_*` 诊断并禁用该规则，不影响其它规则；零宽匹配渲染忽略。
-- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）：按会话 Profile id 或配置分组匹配组，组内规则覆盖默认规则；配置文件中的 `enabled: false` 可为绑定会话关闭高亮（GUI 不提供每组开关，统一在「会话绑定」中选择「关闭高亮」）；未命中任何组及内置会话使用默认 `logging.highlights`；`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
+- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）：按会话 Profile id 或配置分组匹配组，组内规则覆盖默认规则；配置文件中的 `enabled: false` 可为绑定会话关闭高亮（GUI 不提供每组开关，统一在「会话绑定」中选择「关闭高亮」）；未命中任何组及内置会话使用默认组规则；`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
+- 默认组可配置（`logging.highlight_default_group`）：缺省/空/`"default"` 表示使用隐式默认组 `logging.highlights`；值为命名组 id 时，未绑定会话（含内置会话）使用该命名组的规则（尊重该组 `enabled: false`，此时关闭高亮）；显式会话/配置分组绑定仍优先于默认组；指向不存在的命名组时回退 `logging.highlights`。GUI 高亮组行通过星标设置默认组（隐式默认组写回 `"default"`，命名为该组 id）；当前默认的命名组不可删除，需先将其他组设为默认。
 - 默认组 `logging.highlights` 缺省时带有常用默认规则（时间戳、IPv4/IPv6、MAC 地址、日志级别 ERROR/WARN/INFO/DEBUG、URL、UUID）；这些规则与用户规则完全一致，可在「高亮组 → 默认组」中直接编辑/删除，显式写入 `highlights: []` 可清空默认组。不存在独立的“内置高亮组/内置模板”概念。
 - 匹配按渲染逻辑行（去尾部空白）；子串按显示列宽映射回 cell span，正确处理 CJK/emoji/组合字符。多规则按 `priority` 降序、同级配置顺序，先匹配优先，不重复叠加；未指定样式属性保留原 ANSI/主题样式；三态属性 `true` 强制开启、`false` 强制关闭、省略保留。
 - `action` 仅 `highlight` 生效；`alert`/`badge` 产生 warning 并忽略；未知值为 error。规则数 >50 产生性能 warning。
