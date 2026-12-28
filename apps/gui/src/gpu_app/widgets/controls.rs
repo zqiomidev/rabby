@@ -115,6 +115,11 @@ pub(in crate::gpu_app) fn input_box_styled(
     if mono {
         el = el.font_family(mono_font());
     }
+    let accessibility_id = id.clone().or_else(|| {
+        entity.as_ref().map(|input| {
+            SharedString::from(format!("input-{}", input.entity_id()))
+        })
+    });
     let content = div()
         .flex_1()
         .min_w(rp(0.0))
@@ -124,7 +129,7 @@ pub(in crate::gpu_app) fn input_box_styled(
     if let Some(slot) = end_slot {
         base = base.child(slot);
     }
-    match id {
+    match accessibility_id {
         Some(id) => base
             .id(id.clone())
             .accessibility_id(id)
@@ -206,6 +211,11 @@ pub(in crate::gpu_app) fn textarea_box(
     if mono {
         el = el.font_family(mono_font());
     }
+    let accessibility_id = id.clone().or_else(|| {
+        entity.as_ref().map(|input| {
+            SharedString::from(format!("textarea-{}", input.entity_id()))
+        })
+    });
     let content = div()
         .flex()
         .flex_1()
@@ -214,7 +224,7 @@ pub(in crate::gpu_app) fn textarea_box(
         .min_h(rp(0.0))
         .items_start()
         .children(entity.map(|input| super::super::util::textarea_widget(&input)));
-    match id {
+    match accessibility_id {
         Some(id) => el.id(id.clone()).accessibility_id(id).role(Role::TextInput).test_support().child(content).into_any_element(),
         None => el.child(content).into_any_element(),
     }
