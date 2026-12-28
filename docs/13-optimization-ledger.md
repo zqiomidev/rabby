@@ -76,7 +76,7 @@ tags: [process, ledger, improvement]
 | 2026-12-28 | 主分支整合修复与验证（P1） | `34eec08`（顶栏胶囊抽取 `widgets/pill.rs` 满足 1200 行守护、下拉 `test_support`、无头/源码断言适配、文案调整）、`8db41ed`（e2e 夹具移除 `app.editor`、12 导航/About Tab/选择器无文件夹适配）；验证 GUI 默认 lib 223 passed/1 ignored、gpu-test 272 passed/1 ignored、源码守护 27 passed、非 GUI workspace 测试与 docs 校验通过；最新 UI 真机全量待独占锁重跑 |
 | 2026-12-28 | 全仓品牌改名 Rabby 与品牌单一源（P1） | 全仓工作树切换为 Rabby/rabby（crate/二进制/环境变量/数据目录/keyring/IPC/打包/脚本/文档/CI/示例/e2e），无旧名兼容；新增 `brand.toml`、`crates/brand`（生成常量）与 `tools/brand`（`brand-tool check/rename`），运行时品牌值改为引用常量，业务代码不再散写产品名；Core 二进制改名 `rabby-daemon`（包仍 `rabby-core`）；同步 AGENTS/docs/09；验证 brand-tool、docs、非 GUI workspace、GUI 默认 lib/源码守护/gpu-test 全套通过 |
 | 2026-12-28 | PowerShell 名称与顶栏/快速命令栏微调（P2） | `660ced2` + 本次微调：自动检测名 `PowerShell`；顶栏胶囊宽度 128/96 且选择配置去掉尾部箭头；快速命令 chip 间距 `space.sm`、加号图标改内联 16px；同步 docs/03/07/12、源码守护与 e2e 坐标 |
-| 2026-12-28 | 真机 GUI e2e 全量回归与脚本修复（P1） | `1f23bb5`：MCP 模块按 master 开关关闭的默认夹具先启用再验证 3 Tab；下拉辅助增加打开/关闭重试避免切换竞态；真机 11 模块 / 351 checks 全通过，debug/release 重建完成 |
+| 2026-12-28 | 真机 GUI e2e 全量回归与脚本修复（P1） | `1f23bb5`：MCP 模块按 master 开关关闭的默认夹具先启用再验证 3 Tab；下拉辅助增加打开/关闭重试避免切换竞态；真机 11 模块 / 351 checks 全通过，无头子 Agent 复跑 749/223/272/27 全通过，debug/release 重建完成 |
 
 ## 5. 新增条目模板
 
