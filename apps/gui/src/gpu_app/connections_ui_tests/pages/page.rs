@@ -212,6 +212,7 @@ fn default_profile_dropdown_persists_to_workspace(cx: &mut TestAppContext) {
     if builtin.len() > 1 {
         env.click(cx, "connections-default-profile");
         wait_dropdown_open(&mut env, cx, "default profile dropdown second builtin");
+        env.scroll_element(cx, "connections-ui-dropdown", 0.0, -2000.0);
         let second_builtin_idx = custom.len() + 3;
         env.click(cx, &format!("ui-dropdown-row-{second_builtin_idx}"));
         wait_dropdown_closed(&mut env, cx, "default profile dropdown second builtin closed");

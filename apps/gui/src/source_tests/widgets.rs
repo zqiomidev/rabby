@@ -325,7 +325,7 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     assert!(!panels.contains("log-sess-dir-reset"));
     assert!(panels.contains("prompt_for_paths"));
     assert!(panels.contains("directories: true"));
-    assert!(panels.contains("readonly_field("));
+    assert!(panels.contains("OpenFolderField::new("));
     assert!(panels.contains("set_logging_group_default"));
     assert!(panels.contains("set_logging_profile_default"));
     assert!(panels.contains("log-group-enabled-"));

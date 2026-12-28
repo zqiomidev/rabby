@@ -126,6 +126,7 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
     let topbar = source("gpu_app/topbar.rs");
     let main_panel = source("gpu_app/main_panel.rs");
     let settings = source("gpu_app/settings");
+    let settings_model = source("gpu_app/settings/model.rs");
     let settings_view = source("gpu_app/settings_view");
     let settings_widgets = source("gpu_app/widgets");
     let about = source("gpu_app/about.rs");
@@ -159,8 +160,8 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
     assert!(topbar.contains("close_settings"));
 
     // Tabby category order + icons. Application + Window are merged into
-    // General and Color scheme moved into Appearance tabs; Vault / Shell /
-    // SSH placeholder pages were removed.
+    // General, About & Help is a General tab, and Color scheme moved into
+    // Appearance tabs; Vault / Shell / SSH placeholder pages were removed.
     let order = [
         "General",
         "Appearance",
@@ -174,12 +175,11 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
         "Highlights",
         "QuickCommands",
         "Mcp",
-        "About",
     ];
     let mut last = 0usize;
     for page in order {
         let needle = format!("SettingsPage::{page}");
-        let idx = settings
+        let idx = settings_model
             .find(&needle)
             .unwrap_or_else(|| panic!("missing nav category {needle}"));
         assert!(idx >= last, "navigation order broken at {needle}");
@@ -192,9 +192,10 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
         "Application",
         "ColorScheme",
         "Window",
+        "About",
     ] {
         assert!(
-            !settings.contains(&format!("SettingsPage::{removed}")),
+            !settings_model.contains(&format!("SettingsPage::{removed}")),
             "removed placeholder/merged page still present: {removed}"
         );
     }

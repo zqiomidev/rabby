@@ -13,6 +13,7 @@
 //!   icon buttons, badges, key hints, chips and row action buttons;
 //! - [`dropdown`]: anchored select, dropdown panel, popup `menu_panel`/`menu_row`;
 //! - [`path_field`]: shared read-only path + open-folder icon button control;
+//! - [`pill`]: labeled pill action buttons (top-bar profile selector / settings);
 //! - [`dialog`]: backdrops, elevated surfaces, toast surface and `Dialog`;
 //! - [`cards`]: link/info cards;
 //! - [`status`]: flat status-bar segments.
@@ -23,6 +24,7 @@ mod dialog;
 mod dropdown;
 mod layout;
 mod path_field;
+mod pill;
 mod status;
 
 pub(super) use cards::*;
@@ -31,4 +33,5 @@ pub(super) use dialog::*;
 pub(super) use dropdown::*;
 pub(super) use layout::*;
 pub(super) use path_field::*;
+pub(super) use pill::*;
 pub(super) use status::*;

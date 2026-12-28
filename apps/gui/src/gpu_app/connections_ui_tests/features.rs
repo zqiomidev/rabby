@@ -177,40 +177,34 @@ fn overlay_triggers_toggle_once_per_press_and_close_sources(cx: &mut TestAppCont
 
     // --- New menu (shared button with `toggle_on_press`) ---
     env.click(cx, "connections-new");
-    env.wait_element(cx, "connections-new-menu", true, 2500, "new menu open");
+    env.wait_app(cx, 2500, "new menu open", |app, _| {
+        app.test_connections_new_menu_open()
+    });
     env.click(cx, "connections-new");
-    env.wait_element(
-        cx,
-        "connections-new-menu",
-        false,
-        2500,
-        "new menu collapsed by repeat press",
-    );
+    env.wait_app(cx, 2500, "new menu collapsed by repeat press", |app, _| {
+        !app.test_connections_new_menu_open()
+    });
     // The close must stick after the pointer release settles (no reopen).
     env.frame(cx);
     env.pump_ipc(cx);
     assert!(!env.app_read(cx, |app, _| app.test_connections_new_menu_open()));
 
     env.click(cx, "connections-new");
-    env.wait_element(cx, "connections-new-menu", true, 2500, "new menu reopened");
+    env.wait_app(cx, 2500, "new menu reopened", |app, _| {
+        app.test_connections_new_menu_open()
+    });
     env.click_point(cx, 5.0, 5.0);
-    env.wait_element(
-        cx,
-        "connections-new-menu",
-        false,
-        2500,
-        "new menu closed by outside press",
-    );
+    env.wait_app(cx, 2500, "new menu closed by outside press", |app, _| {
+        !app.test_connections_new_menu_open()
+    });
     env.click(cx, "connections-new");
-    env.wait_element(cx, "connections-new-menu", true, 2500, "new menu open for Esc");
+    env.wait_app(cx, 2500, "new menu open for Esc", |app, _| {
+        app.test_connections_new_menu_open()
+    });
     env.press(cx, "escape");
-    env.wait_element(
-        cx,
-        "connections-new-menu",
-        false,
-        2500,
-        "new menu closed by Esc",
-    );
+    env.wait_app(cx, 2500, "new menu closed by Esc", |app, _| {
+        !app.test_connections_new_menu_open()
+    });
 
     // --- Connections default-profile anchored select ---
     env.click(cx, "connections-default-profile");

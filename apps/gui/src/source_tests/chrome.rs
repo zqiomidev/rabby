@@ -67,20 +67,21 @@ fn bottom_command_bar_is_vertical_with_full_width_input_block() {
     assert!(!picker.contains("Built-in"));
     assert!(!picker.contains("connection_templates_localized"));
     assert!(!picker.contains("new-connection-"));
-    assert!(picker.contains("picker-open-folder"));
-    assert!(picker.contains("picker.open_folder"));
+    assert!(!picker.contains("picker-open-folder"));
+    assert!(!picker.contains("picker.open_folder"));
     assert!(!picker.contains("picker-menu"));
     assert!(!picker.contains("render_picker_menu"));
     assert!(!picker.contains("open_profile_in_editor"));
     assert!(!picker.contains("MouseButton::Right"));
-    assert!(picker.contains("open_profiles_folder"));
+    assert!(!picker.contains("open_profiles_folder"));
     assert!(picker.contains("BACKSPACE"));
     assert!(picker.contains("ENTER →"));
     assert!(picker.contains("picker.clear_recent"));
     // External editor + folder helpers are wired through a pure module.
     assert!(source("lib.rs").contains("pub mod external_open;"));
-    assert!(source("external_open.rs").contains("DOTTERM_EDITOR"));
-    assert!(source("workspace_config.rs").contains("pub editor: Option<String>"));
+    assert!(!source("external_open.rs").contains("DOTTERM_EDITOR"));
+    assert!(source("external_open.rs").contains("open_folder"));
+    assert!(!source("workspace_config.rs").contains("pub editor: Option<String>"));
 }
 
 #[test]
@@ -191,7 +192,8 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(status_bar.contains("font_family(mono_font())"));
     assert!(!topbar.contains("top-reconnect-session"));
     assert!(!topbar.contains("top-recording-toggle"));
-    assert!(topbar.contains("MetricsKey::IconButtonSizeLarge"));
+    assert!(topbar.contains("pill_button("));
+    assert!(topbar.contains("MetricsKey::TopBarPillHeight"));
     let icons = source("gpu_app/icons.rs");
     assert!(icons.contains("\"pause\""));
     assert!(icons.contains("\"folder\""));

@@ -72,7 +72,7 @@ fn tabby_picker_quick_connect_password_and_baud_sources() {
         assert!(zh.contains(key), "missing zh key {key}");
         assert!(en.contains(key), "missing en key {key}");
     }
-    assert!(picker.contains("picker.open_folder"));
+    assert!(!picker.contains("picker.open_folder"));
     assert!(!picker.contains("picker-menu-edit"));
     assert!(!picker.contains("PickerMenu"));
     assert!(picker.contains("BACKSPACE"));

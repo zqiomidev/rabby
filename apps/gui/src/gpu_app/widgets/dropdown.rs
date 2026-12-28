@@ -12,6 +12,7 @@ use gpui::{
     Styled as _, Window,
 };
 use gpui_kit::base::Button as BaseButton;
+use gpui_kit::TestSupportExt as _;
 
 use super::super::icons::ui_icon_inline;
 use super::super::settings::SettingsDropdownKind;
@@ -290,6 +291,7 @@ pub(in crate::gpu_app) fn dropdown_panel(
         .children(rows);
     floating_surface(p, MetricsKey::RadiusMd)
         .id(panel_id.into())
+        .test_support()
         .w(px(width))
         .max_h(rp(max_height))
         .overflow_y_scroll()

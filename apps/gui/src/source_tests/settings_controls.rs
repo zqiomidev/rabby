@@ -18,15 +18,15 @@ fn ui_feedback_controls_use_uniform_select_width_and_trigger_toggle() {
     assert!(view.contains("t(\"settings.plugins.empty\")"));
     assert!(!view.contains(".children(status),"));
     assert_eq!(view.matches("render_save_status(").count(), 0);
-    assert!(connections.contains("let on_trigger = anchors.borrow().get(&kind)"));
+    // Overlay triggers toggle once on mouse-down (mouse-up clicks ignored)
+    // while the occluding backdrop closes unconditionally, so a repeat press
+    // cannot close and reopen the same panel.
+    assert!(widgets.contains("toggle_on_press"));
+    assert!(widgets.contains("matches!(event, ClickEvent::Mouse(_))"));
+    assert!(connections.contains("toggle_on_press: true"));
     assert!(connections.contains("MetricsKey::DropdownOffsetY"));
-    // All other toggle-trigger overlays share the same trigger-aware
-    // backdrop behavior instead of closing on mouse-down and reopening.
     let picker = source("gpu_app/picker.rs");
     let topbar = source("gpu_app/topbar.rs");
-    for source in [connections, picker, topbar] {
-        assert!(source.contains("on_trigger"));
-    }
     assert!(picker.contains("picker_button_rect"));
     assert!(topbar.contains("fn picker_button_rect("));
     assert!(!topbar.contains("open-help"));

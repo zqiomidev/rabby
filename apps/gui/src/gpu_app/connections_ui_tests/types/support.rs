@@ -15,7 +15,7 @@ pub(super) use super::super::harness::HeadlessConnectionsEnv;
 ///
 /// The shared harness passes its temp profiles dir as an `Extra` profile dir,
 /// but Core's `ProfileStore::new` also always mounts the default user data
-/// dir and writes new profiles there (`%LOCALAPPDATA%\dotterm\profiles`). This
+/// dir and writes new profiles there (`%APPDATA%\dotterm\profiles`). This
 /// is a harness/Core isolation hook gap: without `DOTTERM_DATA_DIR`, parallel
 /// worktrees and earlier tests pollute each other's profile lists. Each test
 /// gets its own `DOTTERM_DATA_DIR` so Core writes into a private directory.
