@@ -3,17 +3,21 @@
 
 use dotterm_theme::MetricsKey;
 use gpui::{
-    div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Rgba, Role,
+    div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Rgba,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
+use gpui_kit::base::Button;
 use gpui_kit::TestSupportExt as _;
 
 use super::super::icons::ui_icon_inline;
 use super::super::util::{mono_font, tip, Palette};
 use super::super::GuiApp;
+use super::layout::focus_ring_shadow;
 
 /// Flat status-bar segment: optional inline 16px icon + label, full-height
-/// clickable hit area, left divider, hover/active surface and tooltip.
+/// hit area, left divider, hover/active surface and tooltip. Segments with an
+/// `on_click` handler render as a keyboard-focusable button; read-only
+/// segments stay non-interactive chrome.
 pub(in crate::gpu_app) struct StatusSegment {
     id: SharedString,
     label: String,
@@ -91,43 +95,77 @@ pub(in crate::gpu_app) fn status_segment(
     } = segment;
     let color = color.unwrap_or(p.text_secondary);
     let aria = aria_label.unwrap_or_else(|| label.clone());
-    let mut el = div()
-        .id(id.clone())
-        .accessibility_id(id)
-        .test_support()
-        .role(Role::Button)
-        .aria_label(aria)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(p.metric_rem(MetricsKey::SpaceXs))
-        .h_full()
-        .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-        .flex_shrink_0()
-        .border_l(p.metric_rem(MetricsKey::BorderWidth))
-        .border_color(p.border_subtle)
-        .cursor_pointer()
-        .font_family(mono_font())
-        .hover(|s| s.bg(p.bg_hover));
-    if let Some(background) = background {
-        el = el.bg(background);
-    }
-    if let Some(handler) = on_click {
-        el = el.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            handler(this, window, cx);
-        }));
-    }
+    let mut children: Vec<AnyElement> = Vec::new();
     if let Some(icon) = icon {
-        el = el.child(ui_icon_inline(&icon, p, color));
+        children.push(ui_icon_inline(&icon, p, color).into_any_element());
     }
-    el = el.child(
+    children.push(
         div()
             .text_size(p.text_metric(MetricsKey::TextDesc))
             .text_color(color)
-            .child(SharedString::from(label)),
+            .child(SharedString::from(label))
+            .into_any_element(),
     );
-    match tooltip {
-        Some(text) => tip(el, text, p).into_any_element(),
-        None => el.into_any_element(),
+    match on_click {
+        // Clickable segments use the keyboard-focusable base Button (Enter /
+        // Space activation, focus-visible ring) while keeping the flat status
+        // bar look and full-height hit area.
+        Some(handler) => {
+            let entity = cx.weak_entity();
+            let mut el = Button::new(id.clone())
+                .accessibility_id(id)
+                .accessibility_label(aria)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
+                .h_full()
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                .flex_shrink_0()
+                .border_l(p.metric_rem(MetricsKey::BorderWidth))
+                .border_color(p.border_subtle)
+                .cursor_pointer()
+                .font_family(mono_font())
+                .hover(move |s| s.bg(p.bg_hover))
+                .focus_visible(move |style| style.shadow(vec![focus_ring_shadow(p)]))
+                .on_click(move |_event, window, cx| {
+                    let _ = entity.update(cx, |this, cx| handler(this, window, cx));
+                })
+                .children(children);
+            if let Some(background) = background {
+                el = el.bg(background);
+            }
+            match tooltip {
+                Some(text) => tip(el, text, p).into_any_element(),
+                None => el.into_any_element(),
+            }
+        }
+        // Read-only segments stay non-interactive chrome (no pointer, hover
+        // or focus stop).
+        None => {
+            let mut el = div()
+                .id(id.clone())
+                .accessibility_id(id)
+                .test_support()
+                .aria_label(aria)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
+                .h_full()
+                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                .flex_shrink_0()
+                .border_l(p.metric_rem(MetricsKey::BorderWidth))
+                .border_color(p.border_subtle)
+                .font_family(mono_font())
+                .children(children);
+            if let Some(background) = background {
+                el = el.bg(background);
+            }
+            match tooltip {
+                Some(text) => tip(el, text, p).into_any_element(),
+                None => el.into_any_element(),
+            }
+        }
     }
 }

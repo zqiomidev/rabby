@@ -4,10 +4,10 @@
 
 use dotterm_theme::MetricsKey;
 use gpui::{
-    div, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
-use gpui_kit::TestSupportExt as _;
+use gpui_kit::base::{Tab, Tabs};
 
 use super::super::util::{rp, Palette};
 use super::super::GuiApp;
@@ -447,6 +447,18 @@ impl FormRow {
 // TabStrip
 // ---------------------------------------------------------------------------
 
+/// Keyboard focus-visible ring using the `focus.ring` token: a zero-blur
+/// shadow spread by `metrics.border.width` so focus never shifts layout.
+pub(super) fn focus_ring_shadow(p: &Palette) -> gpui::BoxShadow {
+    gpui_kit::base::box_shadow(
+        gpui::px(0.0),
+        gpui::px(0.0),
+        gpui::px(0.0),
+        gpui::px(p.metric(MetricsKey::BorderWidth)),
+        p.focus_ring.into(),
+    )
+}
+
 /// One tab in a [`tab_strip`].
 pub(in crate::gpu_app) struct TabStripItem {
     pub id: String,
@@ -482,20 +494,40 @@ impl TabStripItem {
 /// Tabby-style underline tab strip (metrics `tab.height`, labels ≥13px, accent
 /// underline for the active tab). Reusable by settings pages, MCP and
 /// connection modals.
+///
+/// Rendered with `gpui_kit::base::Tabs`/`Tab` for the ARIA tab-list keyboard
+/// contract: one tab stop per list (entering on the selected tab), Left/Right
+/// move focus across enabled tabs with wrap, Home/End jump to the outer tabs,
+/// Enter/Space activate, and activation keeps focus. Every tab keeps its stable
+/// UIA AutomationId (`item.id`) on the tab root.
 pub(in crate::gpu_app) fn tab_strip(
     p: &Palette,
     items: Vec<TabStripItem>,
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
-    let tabs = items.into_iter().map(|item| {
+    // Stable list id derived from the first tab so multiple strips on one
+    // page (e.g. appearance tabs + dark/light color tabs) never share state.
+    let strip_id = SharedString::from(format!(
+        "tab-strip:{}",
+        items
+            .first()
+            .map(|item| item.id.as_str())
+            .unwrap_or("empty")
+    ));
+    let count = items.len();
+    let entity = cx.weak_entity();
+    let tabs = items.into_iter().enumerate().map(move |(index, item)| {
         let on_click = item.on_click;
-        let tab = div()
-            .id(SharedString::from(item.id.clone()))
+        let entity = entity.clone();
+        let item_id = SharedString::from(item.id.clone());
+        Tab::new(item_id)
+            .selected(item.active)
+            .set_position(index + 1, count)
+            .accessibility_label(item.label.clone())
             .accessibility_id(item.id)
-            .test_support()
-            .role(Role::Button)
-            .aria_label(item.label.clone())
-            .aria_selected(item.active)
+            .on_click(move |_event, window, cx| {
+                let _ = entity.update(cx, |this, cx| on_click(this, window, cx));
+            })
             .relative()
             .flex()
             .items_center()
@@ -514,38 +546,35 @@ pub(in crate::gpu_app) fn tab_strip(
             } else {
                 p.text_secondary
             })
-            .hover(|style| style.text_color(p.text_primary))
+            .hover(move |style| style.text_color(p.text_primary))
+            .focus_visible(move |style| style.shadow(vec![focus_ring_shadow(p)]))
             .px(p.metric_rem(MetricsKey::TabPaddingX))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx);
-            }));
-        tab.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::SpaceXs))
-                .child(SharedString::from(item.label))
-                .children(item.error.then(|| {
-                    div()
-                        .w(p.metric_rem(MetricsKey::TabDot))
-                        .h(p.metric_rem(MetricsKey::TabDot))
-                        .rounded_full()
-                        .bg(p.danger)
-                })),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(rp(0.0))
-                .right(rp(0.0))
-                .bottom(rp(0.0))
-                .h(p.metric_rem(MetricsKey::TabUnderlineHeight))
-                .rounded_full()
-                .bg(if item.active { p.accent } else { p.bg_canvas }),
-        )
-        .into_any_element()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(p.metric_rem(MetricsKey::SpaceXs))
+                    .child(SharedString::from(item.label))
+                    .children(item.error.then(|| {
+                        div()
+                            .w(p.metric_rem(MetricsKey::TabDot))
+                            .h(p.metric_rem(MetricsKey::TabDot))
+                            .rounded_full()
+                            .bg(p.danger)
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(rp(0.0))
+                    .right(rp(0.0))
+                    .bottom(rp(0.0))
+                    .h(p.metric_rem(MetricsKey::TabUnderlineHeight))
+                    .rounded_full()
+                    .bg(if item.active { p.accent } else { p.bg_canvas }),
+            )
     });
-    div()
+    Tabs::new(strip_id)
         .flex()
         .items_center()
         .gap(p.metric_rem(MetricsKey::TabGap))

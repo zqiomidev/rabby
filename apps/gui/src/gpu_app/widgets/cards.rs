@@ -2,15 +2,16 @@
 
 use dotterm_theme::MetricsKey;
 use gpui::{
-    div, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    div, AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled as _,
 };
-use gpui_kit::TestSupportExt as _;
+use gpui_kit::base::Button;
 
 use super::super::icons::{ui_icon_nav};
 use super::super::util::{rp, Palette};
 use super::super::GuiApp;
 use super::border_w;
+use super::layout::focus_ring_shadow;
 
 // ---------------------------------------------------------------------------
 // Cards / links / status
@@ -26,12 +27,11 @@ pub(in crate::gpu_app) fn link_card(
     cx: &mut Context<GuiApp>,
     on_click: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
 ) -> AnyElement {
-    div()
-        .id(id)
+    let entity = cx.weak_entity();
+    Button::new(SharedString::from(id))
         .accessibility_id(id)
-        .test_support()
-        .role(Role::Button)
-        .aria_label(title.clone())
+        .accessibility_label(title.clone())
+        .justify_start()
         .flex()
         .items_center()
         .gap(p.metric_rem(MetricsKey::LinkCardGap))
@@ -40,8 +40,11 @@ pub(in crate::gpu_app) fn link_card(
         .px(p.metric_rem(MetricsKey::LinkCardPaddingX))
         .rounded(p.metric_rem(MetricsKey::RadiusMd))
         .cursor_pointer()
-        .hover(|style| style.bg(p.bg_hover))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| on_click(this, cx)))
+        .hover(move |style| style.bg(p.bg_hover))
+        .focus_visible(move |style| style.shadow(vec![focus_ring_shadow(p)]))
+        .on_click(move |_event, _window, cx| {
+            let _ = entity.update(cx, |this, cx| on_click(this, cx));
+        })
         .child(
             div()
                 .flex()
