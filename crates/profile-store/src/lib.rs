@@ -92,8 +92,6 @@ connection:
   shell:
     preset: pwsh
     args: ["-NoLogo"]
-terminal:
-  scrollback_lines: 10000
 "##,
     ),
     (
@@ -106,8 +104,6 @@ connection:
   type: local
   shell:
     preset: git-bash
-terminal:
-  scrollback_lines: 10000
 "##,
     ),
     (
@@ -120,8 +116,6 @@ connection:
   type: local
   shell:
     preset: bash
-terminal:
-  scrollback_lines: 10000
 "##,
     ),
     (
@@ -1419,7 +1413,7 @@ quick_commands:
             other => panic!("unexpected connection: {other:?}"),
         }
         let term = resolved.profile.terminal.unwrap();
-        assert_eq!(term.scrollback_lines, 2000);
+        assert_eq!(term.scrollback_lines, Some(2000));
         assert_eq!(resolved.profile.quick_commands.len(), 1);
 
         // Atomic save bumps the revision and re-parses.
@@ -1488,7 +1482,7 @@ quick_commands:
         assert_eq!(p.display_name(), "Child YAML");
         let term = p.terminal.unwrap();
         assert_eq!(term.cwd.as_deref(), Some("~/projects/base"));
-        assert_eq!(term.scrollback_lines, 500);
+        assert_eq!(term.scrollback_lines, Some(500));
         assert_eq!(p.quick_commands.len(), 1);
         assert!(matches!(p.connection, Some(dotterm_profile::ConnectionConfig::Ssh { .. })));
         // Field origins point back to the file that defined them.
@@ -1541,7 +1535,7 @@ quick_commands:
             "Hot V2".to_string(),
             "reloaded content must reflect the edited YAML"
         );
-        assert_eq!(store.resolve("hot").unwrap().profile.terminal.unwrap().scrollback_lines, 1234);
+        assert_eq!(store.resolve("hot").unwrap().profile.terminal.unwrap().scrollback_lines, Some(1234));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1707,7 +1701,7 @@ quick_commands:
         assert_eq!(p.display_name(), "Child");
         let term = p.terminal.as_ref().unwrap();
         assert_eq!(term.cwd.as_deref(), Some("/mid"));
-        assert_eq!(term.scrollback_lines, 2000);
+        assert_eq!(term.scrollback_lines, Some(2000));
         let ids: Vec<&str> = p.quick_commands.iter().map(|q| q.id.as_str()).collect();
         assert_eq!(ids, vec!["logs", "deploy"]);
         assert_eq!(p.quick_commands[0].command, "tail child.log");

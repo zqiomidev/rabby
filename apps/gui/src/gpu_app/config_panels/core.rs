@@ -90,26 +90,46 @@ impl GuiApp {
         }
     }
 
-    /// True when `profile_id` is a user/non-builtin session eligible for
-    /// highlight / quick-command group bindings.
+    /// True when `profile_id` is a real (non-synthetic) terminal Profile
+    /// eligible for highlight / quick-command / logging / MCP session
+    /// bindings. Built-in and auto-detected Profiles are included; the four
+    /// synthetic builtin templates and platform-duplicate Bash are excluded.
     pub(in crate::gpu_app) fn profile_is_bindable_session(&self, profile_id: &str) -> bool {
-        if profile_id.trim().is_empty() {
+        let id = profile_id.trim();
+        if id.is_empty() || super::super::is_platform_duplicate_bash(id) {
             return false;
         }
-        if let Some(summary) = self.profile_summaries.iter().find(|s| s.id == profile_id) {
-            if summary.auto {
-                return false;
-            }
-        }
-        !self
-            .profile_meta
-            .get(profile_id)
-            .and_then(|m| m.path.as_deref())
-            .is_some_and(|p| p.starts_with("builtin://") || p.starts_with("auto://"))
+        self.profile_summaries.iter().any(|summary| summary.id == id)
     }
 
-    /// Non-builtin sessions (Profile id + display name) eligible for group
-    /// bindings. Built-in / auto-detected profiles are excluded.
+    /// Effective session-binding group for a Profile: explicit user `group`
+    /// for user Profiles, or the reserved virtual group key for built-in /
+    /// auto-detected (`__builtin__`) and `~/.ssh/config` imports
+    /// (`__sshconfig__`) Profiles.
+    pub(in crate::gpu_app) fn profile_binding_group(&self, profile_id: &str) -> Option<String> {
+        let id = profile_id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        let summary = self.profile_summaries.iter().find(|summary| summary.id == id);
+        let meta = self.profile_meta.get(id);
+        let auto = summary.is_some_and(|summary| summary.auto);
+        let path = meta.and_then(|meta| meta.path.as_deref());
+        match profile_origin(id, auto, path) {
+            ConnectionOrigin::User => meta
+                .and_then(|meta| meta.group.as_deref())
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .map(str::to_string),
+            ConnectionOrigin::AutoSsh => {
+                Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string())
+            }
+            _ => Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN.to_string()),
+        }
+    }
+
+    /// Real terminal sessions (Profile id + display name) eligible for group
+    /// bindings, including built-in and auto-detected Profiles.
     pub(in crate::gpu_app) fn bindable_sessions(&self) -> Vec<(String, String)> {
         self.profile_summaries
             .iter()

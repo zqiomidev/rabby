@@ -222,7 +222,7 @@ pub fn wsl_profiles_from_distros(distros: &[String]) -> Vec<AutoProfile> {
         yaml.push_str("connection:\n  type: wsl\n");
         yaml.push_str(&format!("  distro: {}\n", yaml_str(distro)));
         yaml.push_str("  shell:\n    preset: auto\n");
-        yaml.push_str("terminal:\n  scrollback_lines: 10000\n  encoding: utf-8\n");
+        yaml.push_str("terminal:\n  encoding: utf-8\n");
         out.push(AutoProfile {
             id,
             name,

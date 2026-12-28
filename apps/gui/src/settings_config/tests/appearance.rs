@@ -139,3 +139,41 @@ terminal:
         assert!(!extra.terminal.cursor_blink);
     }
 
+    #[test]
+    fn terminal_scrollback_lines_parse_validate_and_patch_preserves_comments() {
+        assert_eq!(parse_scrollback_lines("1000"), Some(1_000));
+        assert_eq!(parse_scrollback_lines(" 10000 "), Some(10_000));
+        assert_eq!(parse_scrollback_lines("100000"), Some(100_000));
+        assert_eq!(parse_scrollback_lines("999"), None);
+        assert_eq!(parse_scrollback_lines("100001"), None);
+        assert_eq!(parse_scrollback_lines("1000.5"), None);
+        assert_eq!(parse_scrollback_lines("abc"), None);
+        assert_eq!(parse_scrollback_lines(""), None);
+
+        // Missing/out-of-range YAML values fall back to the 10000 default.
+        let default_extra = parse_extra_settings("terminal:\n  scroll_on_input: true\n");
+        assert_eq!(default_extra.terminal.scrollback_lines, 10_000);
+        let invalid_extra = parse_extra_settings("terminal:\n  scrollback_lines: 500\n");
+        assert_eq!(invalid_extra.terminal.scrollback_lines, 10_000);
+        let huge_extra = parse_extra_settings("terminal:\n  scrollback_lines: 200000\n");
+        assert_eq!(huge_extra.terminal.scrollback_lines, 10_000);
+        let explicit = parse_extra_settings("terminal:\n  scrollback_lines: 25000\n");
+        assert_eq!(explicit.terminal.scrollback_lines, 25_000);
+
+        // Patch writes the integer while preserving comments and unrelated
+        // sections; parsing the result restores the value (reload/restart).
+        let patched = patch_terminal_scrollback_lines(GLOBAL, 4_000);
+        assert!(patched.contains("# header doc"));
+        assert!(patched.contains("# keep this comment"));
+        assert!(patched.contains("# logging comment"));
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["terminal"]["scrollback_lines"].as_u64(), Some(4_000));
+        assert_eq!(parse_extra_settings(&patched).terminal.scrollback_lines, 4_000);
+
+        // An existing inline comment on the same line survives replacement.
+        let existing = "schema_version: 1\nid: global\nkind: global\nterminal:\n  scrollback_lines: 10000 # cache\n";
+        let patched = patch_terminal_scrollback_lines(existing, 20_000);
+        assert!(patched.contains("scrollback_lines: 20000 # cache"), "{patched}");
+        assert_eq!(parse_extra_settings(&patched).terminal.scrollback_lines, 20_000);
+    }
+

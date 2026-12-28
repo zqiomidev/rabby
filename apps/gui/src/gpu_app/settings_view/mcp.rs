@@ -597,7 +597,9 @@ impl GuiApp {
                 let ungrouped = self.panel_group_sessions(None);
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for group in groups {
-                    let group_allowed = form.session_groups.get(&group.id).copied().unwrap_or(true);
+                    // Built-in / imported virtual groups are closed by default
+                    // (not auto-allowed); user groups keep the existing default.
+                    let group_allowed = mcp_binding_group_allowed(&form, &group.id);
                     let group_id = group.id.clone();
                     let group_toggle = toggle_switch(
                         SharedString::from(format!("settings-mcp-session-group-{}", group.id)),
@@ -611,16 +613,7 @@ impl GuiApp {
                     let mut children = Vec::new();
                     let sessions = self.panel_group_sessions(Some(&group.id));
                     for (id, name) in sessions {
-                        let inherited = form
-                            .session_groups
-                            .get(&group.id)
-                            .copied()
-                            .unwrap_or(true);
-                        let allowed = form
-                            .session_profiles
-                            .get(&id)
-                            .copied()
-                            .unwrap_or(inherited);
+                        let allowed = mcp_binding_profile_allowed(&form, Some(&group.id), &id);
                         let profile_id = id.clone();
                         let toggle = toggle_switch(
                             SharedString::from(format!("settings-mcp-session-profile-{id}")),
@@ -647,11 +640,7 @@ impl GuiApp {
                 if !ungrouped.is_empty() {
                     let mut children = Vec::new();
                     for (id, name) in ungrouped {
-                        let allowed = form
-                            .session_profiles
-                            .get(&id)
-                            .copied()
-                            .unwrap_or(form.allow_temporary_sessions);
+                        let allowed = mcp_binding_profile_allowed(&form, None, &id);
                         let profile_id = id.clone();
                         let toggle = toggle_switch(
                             SharedString::from(format!("settings-mcp-session-profile-{id}")),

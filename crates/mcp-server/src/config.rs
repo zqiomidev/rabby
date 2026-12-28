@@ -28,8 +28,11 @@ pub async fn fetch_global_settings(client: &AsyncClient) -> Result<McpServerSett
     parse_settings(&document.content, &document.format, &document.path)
 }
 
-/// Fetch a Profile's `group` id from Core (`profile.show`). Returns `None`
-/// when the Profile has no group or cannot be resolved (treated as temporary).
+/// Fetch a Profile's effective session-binding group from Core
+/// (`profile.show`): explicit `group:` for user Profiles, or the reserved
+/// virtual group (`__builtin__` / `__sshconfig__`) for built-in and
+/// auto-detected Profiles. Returns `None` for truly ungrouped/temporary
+/// Profiles or when the Profile cannot be resolved.
 pub async fn fetch_profile_group(
     client: &AsyncClient,
     profile_id: &str,
@@ -48,11 +51,20 @@ pub async fn fetch_profile_group(
         Err(error) if error.code == "not_found" => return Ok(None),
         Err(error) => return Err(error),
     };
-    Ok(profile_group_from_content(
+    if let Some(group) = profile_group_from_content(
         &shown.profile.content,
         &shown.profile.format,
         &shown.profile.path,
-    ))
+    ) {
+        return Ok(Some(group));
+    }
+    Ok(
+        dotterm_profile::profile_binding_group_from_path(
+            profile_id,
+            Some(&shown.profile.path),
+        )
+        .map(str::to_string),
+    )
 }
 
 /// Parse the root `group` field from raw YAML Profile text.
@@ -183,6 +195,33 @@ mcp_server:
         );
         assert_eq!(
             profile_group_from_content("schema_version: 1\nid: local\nkind: terminal\n", "yaml", "local.yaml"),
+            None
+        );
+        // Built-in / auto-detected Profiles map to reserved virtual groups;
+        // user Profiles with real paths stay ungrouped unless `group` is set.
+        assert_eq!(
+            dotterm_profile::profile_binding_group_from_path(
+                "windows-pwsh",
+                Some("builtin://windows-pwsh.yaml")
+            ),
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(
+            dotterm_profile::profile_binding_group_from_path(
+                "auto-ssh-dev",
+                Some("auto://auto-ssh-dev")
+            ),
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+        );
+        assert_eq!(
+            dotterm_profile::profile_binding_group_from_path(
+                "auto-shell-cmd",
+                Some("auto://auto-shell-cmd")
+            ),
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(
+            dotterm_profile::profile_binding_group_from_path("dev", Some("/profiles/dev.yaml")),
             None
         );
     }

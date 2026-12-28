@@ -31,63 +31,84 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// User profile groups from the current global document (`profiles.groups`).
+    /// User profile groups from the current global document
+    /// (`profiles.groups`) followed by the fixed virtual groups (`sshconfig`,
+    /// `builtin`; omitted when they have no real sessions). Fixed groups are
+    /// display/binding groups only (not editable or deletable).
     pub(in crate::gpu_app) fn panel_profile_groups(&self) -> Vec<PanelGroup> {
         let yaml = self.ui_global_yaml();
         let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&yaml) else {
             return Vec::new();
         };
-        let Some(groups) = value
+        let groups = value
             .get("profiles")
             .and_then(|profiles| profiles.get("groups"))
-            .and_then(|groups| groups.as_mapping())
-        else {
-            return Vec::new();
-        };
+            .and_then(|groups| groups.as_mapping());
         let mut out: Vec<PanelGroup> = groups
-            .iter()
-            .filter_map(|(key, group)| {
-                let id = key.as_str()?.trim();
-                if id.is_empty() {
-                    return None;
-                }
-                let name = group
-                    .get("name")
-                    .and_then(|name| name.as_str())
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or(id)
-                    .to_string();
-                let color = group
-                    .get("color")
-                    .and_then(|color| color.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                Some(PanelGroup {
-                    id: id.to_string(),
-                    name,
-                    color,
-                })
+            .map(|groups| {
+                groups
+                    .iter()
+                    .filter_map(|(key, group)| {
+                        let id = key.as_str()?.trim();
+                        if id.is_empty() || dotterm_profile::is_virtual_profile_group(id) {
+                            return None;
+                        }
+                        let name = group
+                            .get("name")
+                            .and_then(|name| name.as_str())
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or(id)
+                            .to_string();
+                        let color = group
+                            .get("color")
+                            .and_then(|color| color.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        Some(PanelGroup {
+                            id: id.to_string(),
+                            name,
+                            color,
+                        })
+                    })
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        for (key, label_key) in [
+            (
+                dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+                "connections_ui.group_ssh_config",
+            ),
+            (
+                dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
+                "connections_ui.group_builtin",
+            ),
+        ] {
+            let has_sessions = self
+                .bindable_sessions()
+                .iter()
+                .any(|(id, _)| self.profile_binding_group(id).as_deref() == Some(key));
+            if has_sessions {
+                out.push(PanelGroup {
+                    id: key.to_string(),
+                    name: t(label_key),
+                    color: String::new(),
+                });
+            }
+        }
         out
     }
 
     pub(in crate::gpu_app) fn panel_session_group(&self, profile_id: &str) -> Option<String> {
-        self.profile_meta
-            .get(profile_id)
-            .and_then(|meta| meta.group.as_deref())
-            .map(str::trim)
-            .filter(|group| !group.is_empty())
-            .map(str::to_string)
+        self.profile_binding_group(profile_id)
     }
 
     /// Bindable sessions whose Profile belongs to `group_id` (`None` = ungrouped).
     pub(in crate::gpu_app) fn panel_group_sessions(&self, group_id: Option<&str>) -> Vec<(String, String)> {
         self.bindable_sessions()
             .into_iter()
-            .filter(|(id, _)| self.panel_session_group(id).as_deref() == group_id)
+            .filter(|(id, _)| self.profile_binding_group(id).as_deref() == group_id)
             .collect()
     }
 

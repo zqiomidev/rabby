@@ -281,11 +281,16 @@ impl GuiApp {
                 let ungrouped = self.panel_group_sessions(None);
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for (group, sessions) in group_sessions {
-                    let group_enabled = form
-                        .sessions_group_defaults
-                        .get(&group.id)
-                        .copied()
-                        .unwrap_or(form.sessions_enabled);
+                    // Built-in / imported virtual groups stay off by default
+                    // even when global default recording is enabled; only an
+                    // explicit user toggle turns them on.
+                    let group_enabled =
+                        form.sessions_group_defaults
+                            .get(&group.id)
+                            .copied()
+                            .unwrap_or_else(|| {
+                                logging_binding_group_default(&form, &group.id)
+                            });
                     let gid = group.id.clone();
                     let group_toggle = toggle_switch(
                         SharedString::from(format!("log-group-enabled-{}", group.id)),
@@ -298,16 +303,11 @@ impl GuiApp {
                     );
                     let mut children = Vec::new();
                     for (id, name) in sessions {
-                        let inherited = form
-                            .sessions_group_defaults
-                            .get(&group.id)
-                            .copied()
-                            .unwrap_or(form.sessions_enabled);
-                        let enabled = form
-                            .sessions_profile_defaults
-                            .get(&id)
-                            .copied()
-                            .unwrap_or(inherited);
+                        let enabled = logging_binding_profile_default(
+                            &form,
+                            Some(&group.id),
+                            &id,
+                        );
                         let pid = id.clone();
                         let toggle = toggle_switch(
                             SharedString::from(format!("log-profile-enabled-{id}")),
@@ -333,11 +333,7 @@ impl GuiApp {
                 }
                 let mut ungrouped_children = Vec::new();
                 for (id, name) in ungrouped {
-                    let enabled = form
-                        .sessions_profile_defaults
-                        .get(&id)
-                        .copied()
-                        .unwrap_or(form.sessions_enabled);
+                    let enabled = logging_binding_profile_default(&form, None, &id);
                     let pid = id.clone();
                     let toggle = toggle_switch(
                         SharedString::from(format!("log-profile-enabled-{id}")),

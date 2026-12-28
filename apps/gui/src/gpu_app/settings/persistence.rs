@@ -571,6 +571,27 @@ impl GuiApp {
                     cx.notify();
                 }
             },
+            SettingsField::ScrollbackLines => match parse_scrollback_lines(&value) {
+                Some(lines) => {
+                    self.set_field_error("scrollback_lines", None);
+                    self.settings_apply_patch(cx, false, move |yaml| {
+                        patch_terminal_scrollback_lines(yaml, lines)
+                    });
+                }
+                None => {
+                    self.set_field_error(
+                        "scrollback_lines",
+                        Some(t_args(
+                            "settings.terminal.scrollback_invalid",
+                            &[
+                                ("min", MIN_SCROLLBACK_LINES.to_string()),
+                                ("max", MAX_SCROLLBACK_LINES.to_string()),
+                            ],
+                        )),
+                    );
+                    cx.notify();
+                }
+            },
             SettingsField::WasmDefaultMemory => match parse_wasm_memory_mib(&value) {
                 Some(bytes) => {
                     self.set_field_error("wasm_memory", None);

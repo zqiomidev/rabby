@@ -87,7 +87,7 @@ fn shell_profile(candidate: &ShellCandidate) -> AutoProfile {
     yaml.push_str(&format!("icon: {}\n", yaml_str(candidate.icon)));
     yaml.push_str("connection:\n  type: local\n  shell:\n");
     yaml.push_str(&format!("    preset: {}\n", candidate.preset));
-    yaml.push_str("terminal:\n  scrollback_lines: 10000\n  encoding: utf-8\n");
+    yaml.push_str("terminal:\n  encoding: utf-8\n");
     AutoProfile {
         id: candidate.id.to_string(),
         name: candidate.name.to_string(),

@@ -43,6 +43,9 @@ pub use model::{
     MAX_MCP_HTTP_MAX_CONCURRENT_REQUESTS, MAX_MCP_HTTP_RATE_LIMIT_PER_MINUTE,
     MAX_MCP_HTTP_REQUEST_TIMEOUT_MS, MIN_MCP_HTTP_MAX_BODY_BYTES,
     MIN_MCP_HTTP_MAX_CONCURRENT_REQUESTS, MIN_MCP_HTTP_REQUEST_TIMEOUT_MS, SUPPORTED_SCHEMA_VERSION,
+    DEFAULT_SCROLLBACK_LINES, MAX_SCROLLBACK_LINES, MIN_SCROLLBACK_LINES,
+    VIRTUAL_PROFILE_GROUP_BUILTIN, VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+    effective_scrollback_lines, is_virtual_profile_group, profile_binding_group_from_path,
 };
 pub use model::{
     mcp_server_from_value, parse_mcp_server_strict, parse_plugins_strict, plugins_config_from_value,
@@ -260,7 +263,7 @@ quick_commands:
         let p = resolved.profile;
         let term = p.terminal.unwrap();
         assert_eq!(term.cwd.as_deref(), Some("/home/base"));
-        assert_eq!(term.scrollback_lines, 1000);
+        assert_eq!(term.scrollback_lines, Some(1000));
         assert_eq!(term.env.get("A").map(String::as_str), Some("1"));
         assert_eq!(term.env.get("B").map(String::as_str), Some("20"));
         assert_eq!(term.env.get("C").map(String::as_str), Some("30"));
@@ -1226,7 +1229,7 @@ quick_commands:
         assert_eq!(p.display_name(), "Child");
         let term = p.terminal.as_ref().unwrap();
         assert_eq!(term.cwd.as_deref(), Some("/child"));
-        assert_eq!(term.scrollback_lines, 1000);
+        assert_eq!(term.scrollback_lines, Some(1000));
         // By-id merged quick_commands: base order preserved, new appended.
         let qc_ids: Vec<&str> = p.quick_commands.iter().map(|q| q.id.as_str()).collect();
         assert_eq!(qc_ids, vec!["logs", "status", "deploy"]);
@@ -1806,6 +1809,21 @@ metrics:
         assert!(!settings.allows_session("prod-other", Some("prod")));
         assert!(!settings.allows_session("other", Some("other")));
         assert!(settings.allows_session("ungrouped", None));
+        // Built-in / SSH-import virtual groups are denied by default even when
+        // temporary sessions are allowed; manual group/profile opt-in works.
+        assert!(!settings.allows_session("windows-pwsh", Some(VIRTUAL_PROFILE_GROUP_BUILTIN)));
+        assert!(!settings.allows_session("auto-ssh-dev", Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)));
+        let text = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  session_access:\n    groups:\n      __builtin__: true\n    profiles:\n      auto-ssh-dev: true\n    allow_temporary: false\n";
+        let report = validate_text(text, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let settings = mcp_server_from_value(report.value.as_ref().unwrap()).unwrap();
+        assert!(settings.allows_session("windows-pwsh", Some(VIRTUAL_PROFILE_GROUP_BUILTIN)));
+        assert!(settings.allows_session("auto-ssh-dev", Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)));
+        assert!(!settings.allows_session(
+            "auto-ssh-other",
+            Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+        ));
+        assert!(!settings.allows_session("ungrouped", None));
     }
 
 }

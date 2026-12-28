@@ -39,10 +39,11 @@ pub(in crate::gpu_app) enum SettingsField {
     WasmDefaultMemory,
     WasmDefaultFuel,
     WasmDefaultTimeout,
+    ScrollbackLines,
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 21] = [
+    pub const ALL: [SettingsField; 22] = [
         SettingsField::HotkeySearch,
         SettingsField::FontFamily,
         SettingsField::FontSize,
@@ -64,6 +65,7 @@ impl SettingsField {
         SettingsField::WasmDefaultMemory,
         SettingsField::WasmDefaultFuel,
         SettingsField::WasmDefaultTimeout,
+        SettingsField::ScrollbackLines,
     ];
 
     pub(super) fn placeholder(self) -> String {
@@ -90,6 +92,7 @@ impl SettingsField {
             Self::WasmDefaultMemory => literal("16"),
             Self::WasmDefaultFuel => literal("500000000"),
             Self::WasmDefaultTimeout => literal("5000"),
+            Self::ScrollbackLines => literal("10000"),
         }
     }
 }

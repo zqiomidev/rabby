@@ -223,6 +223,39 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
     errs
 }
 
+/// Default recording toggle for a binding group before any explicit user
+/// choice. Built-in / `~/.ssh/config` virtual groups stay off by default even
+/// when global default recording is enabled; user groups keep inheriting
+/// `logging.sessions.enabled`.
+pub fn logging_binding_group_default(form: &LoggingForm, group_id: &str) -> bool {
+    if dotterm_profile::is_virtual_profile_group(group_id) {
+        false
+    } else {
+        form.sessions_enabled
+    }
+}
+
+/// Resolved recording toggle for a bound Profile: explicit profile default
+/// wins, then explicit group default, then the group fallback.
+pub fn logging_binding_profile_default(
+    form: &LoggingForm,
+    group_id: Option<&str>,
+    profile_id: &str,
+) -> bool {
+    let inherited = match group_id.map(str::trim).filter(|group| !group.is_empty()) {
+        Some(group) => form
+            .sessions_group_defaults
+            .get(group)
+            .copied()
+            .unwrap_or_else(|| logging_binding_group_default(form, group)),
+        None => form.sessions_enabled,
+    };
+    form.sessions_profile_defaults
+        .get(profile_id)
+        .copied()
+        .unwrap_or(inherited)
+}
+
 fn patch_optional_dir(yaml: String, path: &[&str], dir: &str) -> String {
     let dir = dir.trim();
     if dir.is_empty() {

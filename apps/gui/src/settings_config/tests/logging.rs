@@ -149,6 +149,51 @@ use serde_yaml::Value;
     }
 
     #[test]
+    fn logging_binding_defaults_keep_builtin_and_ssh_groups_closed() {
+        let mut form = LoggingForm::default();
+        form.sessions_enabled = true;
+        // User groups keep inheriting logging.sessions.enabled.
+        assert!(logging_binding_group_default(&form, "prod"));
+        assert!(logging_binding_profile_default(&form, Some("prod"), "prod-ssh"));
+        // Built-in / SSH-import virtual groups stay off until manually toggled.
+        for group in [
+            dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
+            dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+        ] {
+            assert!(!logging_binding_group_default(&form, group));
+            assert!(!logging_binding_profile_default(&form, Some(group), "profile-x"));
+            form.sessions_group_defaults.insert(group.to_string(), true);
+            assert!(logging_binding_profile_default(&form, Some(group), "profile-x"));
+        }
+        // Explicit per-profile toggle overrides group/global defaults.
+        form.sessions_profile_defaults
+            .insert("auto-ssh-dev".to_string(), true);
+        assert!(logging_binding_profile_default(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            "auto-ssh-dev"
+        ));
+        form.sessions_group_defaults
+            .insert(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string(), false);
+        form.sessions_profile_defaults
+            .insert("auto-ssh-dev".to_string(), false);
+        assert!(!logging_binding_profile_default(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            "auto-ssh-dev"
+        ));
+        // Building/patching forms never writes a default binding on its own.
+        let base = "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: true\n";
+        let parsed = parse_logging_form(base);
+        assert!(parsed.sessions_group_defaults.is_empty());
+        assert!(parsed.sessions_profile_defaults.is_empty());
+        let patched = patch_logging_form(base, &parsed);
+        let value: Value = serde_yaml::from_str(&patched).unwrap();
+        assert!(value["logging"]["sessions"]["group_defaults"].as_mapping().unwrap().is_empty());
+        assert!(value["logging"]["sessions"]["profile_defaults"].as_mapping().unwrap().is_empty());
+    }
+
+    #[test]
     fn unique_id_from_name_slugs_and_deduplicates() {
         let existing = std::collections::HashSet::from([
             "view-logs".to_string(),

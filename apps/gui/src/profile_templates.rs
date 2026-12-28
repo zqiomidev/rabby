@@ -38,7 +38,6 @@ pub fn new_profile_template(id: &str) -> String {
 /// Shared terminal section emitted for generated terminal Profiles.
 const PROFILE_COMMON_TAIL: &str = r#"
 terminal:
-  scrollback_lines: 10000
   encoding: utf-8
 "#;
 

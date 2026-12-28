@@ -347,7 +347,7 @@ pub fn serial_profiles_from_devices(devices: &[SerialDevice]) -> Vec<AutoProfile
         yaml.push_str("  flow_control: none\n");
         yaml.push_str("  encoding: utf-8\n");
         yaml.push_str("  line_ending: crlf\n");
-        yaml.push_str("terminal:\n  scrollback_lines: 10000\n  encoding: utf-8\n");
+        yaml.push_str("terminal:\n  encoding: utf-8\n");
         out.push(AutoProfile {
             id,
             name,

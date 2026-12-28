@@ -187,6 +187,8 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .get("cursor_blink")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        extra.terminal.scrollback_lines =
+            super::terminal::parse_scrollback_lines_yaml(terminal.get("scrollback_lines"));
     }
     extra.wasm_defaults = parse_wasm_defaults(yaml);
     extra

@@ -758,7 +758,7 @@ pub fn ssh_profiles_from_hosts(hosts: &[SshHost]) -> Vec<AutoProfile> {
                 yaml.push_str(&format!("    - id: {}\n", yaml_str(target)));
             }
         }
-        yaml.push_str("terminal:\n  scrollback_lines: 10000\n  encoding: utf-8\n");
+        yaml.push_str("terminal:\n  encoding: utf-8\n");
         profiles.push(AutoProfile {
             id,
             name,

@@ -645,9 +645,44 @@ impl TerminalActor {
         logger: Option<Box<dyn SessionLogTarget>>,
         middleware: SessionMiddleware,
     ) -> ActorHandle {
+        Self::spawn_with_history(
+            session_id,
+            revision,
+            io,
+            cols,
+            rows,
+            ring_capacity,
+            coalesce_ms,
+            cmd_buffer,
+            broadcast_capacity,
+            reconnect,
+            state_callback,
+            logger,
+            middleware,
+            dotterm_terminal_model::DEFAULT_HISTORY_LINES,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_with_history(
+        session_id: String,
+        revision: u64,
+        io: Box<dyn TerminalIo>,
+        cols: u16,
+        rows: u16,
+        ring_capacity: usize,
+        coalesce_ms: u64,
+        cmd_buffer: usize,
+        broadcast_capacity: usize,
+        reconnect: Option<ReconnectSetup>,
+        state_callback: Option<StateCallback>,
+        logger: Option<Box<dyn SessionLogTarget>>,
+        middleware: SessionMiddleware,
+        history_lines: usize,
+    ) -> ActorHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel(cmd_buffer);
         let (delta_tx, _) = broadcast::channel(broadcast_capacity);
-        let mut terminal = Terminal::new(session_id.clone(), cols, rows);
+        let mut terminal = Terminal::with_history(session_id.clone(), cols, rows, history_lines);
         terminal.set_revision(revision);
         let actor = Self {
             state: ActorState {
@@ -1412,6 +1447,40 @@ pub fn spawn_actor_with_hooks_and_log_and_middleware(
         state_callback,
         logger,
         middleware,
+    )
+}
+
+/// Spawn a Terminal Actor with lifecycle hooks, an optional session log sink,
+/// a session middleware instance and an explicit terminal scrollback line
+/// capacity (Core resolves the effective `terminal.scrollback_lines`).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_actor_with_hooks_and_log_and_middleware_and_history(
+    session_id: String,
+    revision: u64,
+    io: Box<dyn TerminalIo>,
+    cols: u16,
+    rows: u16,
+    reconnect: Option<ReconnectSetup>,
+    state_callback: Option<StateCallback>,
+    logger: Option<Box<dyn SessionLogTarget>>,
+    middleware: SessionMiddleware,
+    history_lines: usize,
+) -> ActorHandle {
+    TerminalActor::spawn_with_history(
+        session_id,
+        revision,
+        io,
+        cols,
+        rows,
+        DEFAULT_DELTA_RING_CAPACITY,
+        DELTA_COALESCE_MS,
+        64,
+        512,
+        reconnect,
+        state_callback,
+        logger,
+        middleware,
+        history_lines,
     )
 }
 

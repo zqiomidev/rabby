@@ -2,6 +2,28 @@
 
 use super::yaml_patch::{patch_yaml_path, PatchValue};
 
+pub const DEFAULT_SCROLLBACK_LINES: u32 = dotterm_profile::DEFAULT_SCROLLBACK_LINES;
+pub const MIN_SCROLLBACK_LINES: u32 = dotterm_profile::MIN_SCROLLBACK_LINES;
+pub const MAX_SCROLLBACK_LINES: u32 = dotterm_profile::MAX_SCROLLBACK_LINES;
+
+/// Parse `terminal.scrollback_lines`: an integer in 1000–100000 (lines).
+pub fn parse_scrollback_lines(raw: &str) -> Option<u32> {
+    let value = raw.trim().parse::<u32>().ok()?;
+    (MIN_SCROLLBACK_LINES..=MAX_SCROLLBACK_LINES)
+        .contains(&value)
+        .then_some(value)
+}
+
+/// Parse a YAML `terminal.scrollback_lines` value, accepting only the
+/// documented 1000–100000 integer range (out-of-range falls back to default).
+pub fn parse_scrollback_lines_yaml(value: Option<&serde_yaml::Value>) -> u32 {
+    value
+        .and_then(serde_yaml::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| (MIN_SCROLLBACK_LINES..=MAX_SCROLLBACK_LINES).contains(v))
+        .unwrap_or(DEFAULT_SCROLLBACK_LINES)
+}
+
 /// `terminal.right_click` behaviour on the GUI terminal surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RightClickMode {
@@ -72,6 +94,9 @@ pub struct TerminalUiSettings {
     pub scroll_on_output: bool,
     pub cursor_shape: CursorShapePref,
     pub cursor_blink: bool,
+    /// Single terminal scrollback capacity in lines (`terminal.scrollback_lines`,
+    /// default 10000, range 1000–100000; applies to newly opened sessions).
+    pub scrollback_lines: u32,
 }
 
 impl Default for TerminalUiSettings {
@@ -84,6 +109,7 @@ impl Default for TerminalUiSettings {
             scroll_on_output: true,
             cursor_shape: CursorShapePref::Block,
             cursor_blink: true,
+            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
         }
     }
 }
@@ -141,5 +167,13 @@ pub fn patch_terminal_scroll_on_output(yaml: &str, enabled: bool) -> String {
         yaml,
         &["terminal", "scroll_on_output"],
         PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_terminal_scrollback_lines(yaml: &str, lines: u32) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "scrollback_lines"],
+        PatchValue::Int(i64::from(lines)),
     )
 }

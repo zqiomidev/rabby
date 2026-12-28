@@ -107,10 +107,7 @@ impl GuiApp {
             .or_else(|| self.profiles.selected.clone())
             .unwrap_or_default();
         let commands = if self.profile_is_bindable_session(&profile_id) {
-            let profile_group = self
-                .profile_meta
-                .get(&profile_id)
-                .and_then(|meta| meta.group.clone());
+            let profile_group = self.profile_binding_group(&profile_id);
             self.quick_commands_store
                 .resolve_commands_for(&profile_id, profile_group.as_deref())
         } else {
@@ -144,10 +141,7 @@ impl GuiApp {
         if profile_id.is_empty() || !self.profile_is_bindable_session(profile_id) {
             return file.default_group.clone();
         }
-        let profile_group = self
-            .profile_meta
-            .get(profile_id)
-            .and_then(|meta| meta.group.clone());
+        let profile_group = self.profile_binding_group(profile_id);
         file.resolve_group_for(profile_id, profile_group.as_deref())
             .map(|group| group.id.clone())
             .unwrap_or(file.default_group)

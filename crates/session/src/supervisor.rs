@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     actor::{
-        spawn_actor_with_hooks_and_log_and_middleware, ActorHandle,
+        spawn_actor_with_hooks_and_log_and_middleware_and_history, ActorHandle,
     },
     io::{TerminalIo, TransportStatus},
     middleware::SessionMiddleware,
@@ -180,9 +180,10 @@ impl SessionSupervisor {
         )
     }
 
-    /// Create a session with an optional session log sink opener (docs/08)
+    /// Create a session with an optional session log sink opener (docs/08),
     /// and a Tabby-style session middleware (stream processing, input
     /// backspace mapping and login scripts). An empty middleware is a no-op.
+    /// Uses the default terminal scrollback capacity.
     #[allow(clippy::too_many_arguments)]
     pub fn create_with_logging_and_middleware(
         &self,
@@ -195,6 +196,37 @@ impl SessionSupervisor {
         reconnect: Option<ReconnectSetup>,
         session_log: Option<SessionLogOpener>,
         middleware: SessionMiddleware,
+    ) -> Result<SessionInfo, SessionError> {
+        self.create_with_scrollback(
+            profile_id,
+            connection_type,
+            profile_revision,
+            io_factory,
+            cols,
+            rows,
+            reconnect,
+            session_log,
+            middleware,
+            dotterm_terminal_model::DEFAULT_HISTORY_LINES,
+        )
+    }
+
+    /// Create a session with an explicit terminal scrollback line capacity
+    /// (`terminal.scrollback_lines` effective value resolved by Core; the
+    /// terminal model still applies the per-session memory budget cap).
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_scrollback(
+        &self,
+        profile_id: &str,
+        connection_type: ConnectionType,
+        profile_revision: u64,
+        io_factory: impl FnOnce() -> io::Result<Box<dyn TerminalIo>>,
+        cols: u16,
+        rows: u16,
+        reconnect: Option<ReconnectSetup>,
+        session_log: Option<SessionLogOpener>,
+        middleware: SessionMiddleware,
+        history_lines: usize,
     ) -> Result<SessionInfo, SessionError> {
         let id = format!("s-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let io = io_factory()?;
@@ -222,7 +254,7 @@ impl SessionSupervisor {
                 }
             });
         let recording = logger.is_some();
-        let actor = spawn_actor_with_hooks_and_log_and_middleware(
+        let actor = spawn_actor_with_hooks_and_log_and_middleware_and_history(
             id.clone(),
             profile_revision,
             io,
@@ -232,6 +264,7 @@ impl SessionSupervisor {
             Some(state_callback),
             logger,
             middleware,
+            history_lines,
         );
         let info = SessionInfo {
             id: id.clone(),
@@ -813,6 +846,83 @@ mod tests {
             Err(SessionError::NoTarget(Target::AllSplits))
         ));
         sup.close(&id).await.unwrap();
+        assert_eq!(sup.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn create_with_scrollback_caps_history_by_configuration() {
+        let sup = SessionSupervisor::new();
+        let payload = |start: usize| -> Vec<u8> {
+            (start..start + 1500)
+                .map(|i| format!("line-{i}\r\n"))
+                .collect::<String>()
+                .into_bytes()
+        };
+        let wait_last = |id: String, marker: String| {
+            let sup = &sup;
+            async move {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+                loop {
+                    let snap = sup.snapshot(&id).await.unwrap();
+                    let text = snap
+                        .lines
+                        .iter()
+                        .map(dotterm_terminal_model::line_text)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if text.contains(&marker) {
+                        break;
+                    }
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "marker {marker} never rendered"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }
+        };
+
+        let info = sup
+            .create_with_scrollback(
+                "windows-pwsh",
+                ConnectionType::Local,
+                1,
+                || Ok(Box::new(MockIo::new(vec![payload(0)]))),
+                80,
+                24,
+                None,
+                None,
+                SessionMiddleware::default(),
+                1_000,
+            )
+            .unwrap();
+        wait_last(info.id.clone(), "line-1499".into()).await;
+        let history = sup.history(&info.id, 0).await.unwrap();
+        assert_eq!(history.total_lines, 1_000, "configured 1000-line history must be enforced");
+        sup.close(&info.id).await.unwrap();
+
+        let info2 = sup
+            .create_with_scrollback(
+                "windows-pwsh",
+                ConnectionType::Local,
+                1,
+                || Ok(Box::new(MockIo::new(vec![payload(2_000)]))),
+                80,
+                24,
+                None,
+                None,
+                SessionMiddleware::default(),
+                100_000,
+            )
+            .unwrap();
+        wait_last(info2.id.clone(), "line-3499".into()).await;
+        let history2 = sup.history(&info2.id, 0).await.unwrap();
+        assert!(
+            history2.total_lines > 1_000 && history2.total_lines < 1_500,
+            "larger configured capacity keeps more history, got {}",
+            history2.total_lines
+        );
+        sup.close(&info2.id).await.unwrap();
         assert_eq!(sup.session_count(), 0);
     }
 

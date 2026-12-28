@@ -34,8 +34,9 @@ use super::GuiApp;
 use crate::i18n::{t, t_args};
 use crate::keymap::parse_key_combo;
 use crate::settings_config::{
-    format_float, hotkey_action_label, masked_mcp_token, mcp_stdio_config_json, split_mcp_bind,
-    CursorShapePref, McpIssue, RightClickMode, ThemeModePref, HOTKEY_ACTIONS,
+    format_float, hotkey_action_label, masked_mcp_token, mcp_binding_group_allowed,
+    mcp_binding_profile_allowed, mcp_stdio_config_json, split_mcp_bind, CursorShapePref,
+    McpIssue, RightClickMode, ThemeModePref, HOTKEY_ACTIONS,
 };
 use crate::terminal_layout::cursor_rect;
 use crate::workspace_config::GuiSettings;

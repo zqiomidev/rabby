@@ -788,6 +788,20 @@ mod tests {
         // Narrow terminals can keep the full requested lines.
         let narrow = Terminal::with_history("s", 20, 4, 2_000);
         assert_eq!(narrow.history_lines(), 2_000);
+        // Configured 1000-line minimum and 100000-line maximum (capped by the
+        // per-session 12 MiB budget at 80 columns).
+        let min = Terminal::with_history("s", 80, 24, 1_000);
+        assert_eq!(min.history_lines(), 1_000);
+        let max = Terminal::with_history("s", 80, 24, 100_000);
+        assert!(max.history_lines() < 100_000, "max request must respect memory budget");
+        assert_eq!(
+            max.history_lines(),
+            default.history_lines(),
+            "both requests hit the same 12 MiB per-session budget at 80 columns"
+        );
+        let narrow_max = Terminal::with_history("s", 20, 4, 100_000);
+        assert!(narrow_max.history_lines() <= 100_000);
+        assert!(narrow_max.history_lines() > default.history_lines());
     }
 
     #[test]

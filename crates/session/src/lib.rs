@@ -15,9 +15,10 @@ mod actor_logging_tests;
 
 pub use actor::{
     spawn_actor, spawn_actor_with_hooks, spawn_actor_with_hooks_and_log,
-    spawn_actor_with_hooks_and_log_and_middleware, spawn_actor_with_middleware,
-    spawn_actor_with_options, spawn_actor_with_reconnect, ActorCommand, ActorHandle,
-    DELTA_COALESCE_MS, DEFAULT_DELTA_RING_CAPACITY,
+    spawn_actor_with_hooks_and_log_and_middleware,
+    spawn_actor_with_hooks_and_log_and_middleware_and_history,
+    spawn_actor_with_middleware, spawn_actor_with_options, spawn_actor_with_reconnect,
+    ActorCommand, ActorHandle, DELTA_COALESCE_MS, DEFAULT_DELTA_RING_CAPACITY,
 };
 pub use io::{TerminalIo, TransportStatus};
 pub use middleware::{

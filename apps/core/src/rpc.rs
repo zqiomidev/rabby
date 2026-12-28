@@ -1445,6 +1445,44 @@ impl CoreState {
         }
     }
 
+    /// Effective terminal scrollback line capacity for a Profile: explicit
+    /// `terminal.scrollback_lines` wins, otherwise `global.terminal.scrollback_lines`
+    /// (default 10000, valid range 1000–100000). The terminal model still
+    /// applies the per-session memory budget cap.
+    fn effective_scrollback_lines(&self, profile: &dotterm_profile::Profile) -> usize {
+        let global = self
+            .store
+            .resolve("global")
+            .ok()
+            .and_then(|resolved| resolved.profile.terminal)
+            .and_then(|terminal| terminal.scrollback_lines);
+        let profile_value = profile
+            .terminal
+            .as_ref()
+            .and_then(|terminal| terminal.scrollback_lines);
+        dotterm_profile::effective_scrollback_lines(global, profile_value)
+    }
+
+    /// Effective binding group for a terminal Profile: an explicit user
+    /// `group` wins; built-in / auto-detected Profiles fall back to the
+    /// reserved virtual binding groups (docs/03 §5, docs/08 §6).
+    fn effective_profile_binding_group(&self, profile: &dotterm_profile::Profile) -> Option<String> {
+        if let Some(group) = profile
+            .group
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+        {
+            return Some(group.to_string());
+        }
+        let path = self
+            .store
+            .entry(&profile.id)
+            .map(|entry| entry.path.to_string_lossy().into_owned());
+        dotterm_profile::profile_binding_group_from_path(&profile.id, path.as_deref())
+            .map(str::to_string)
+    }
+
     /// Resolve the effective session log configuration for a terminal Profile:
     /// `global.logging` + `global.logging.sessions` overlaid with the Profile's
     /// `runtime.logging` (docs/08 §4). `force_enabled` is used by the live
@@ -1463,12 +1501,29 @@ impl CoreState {
             .unwrap_or_default();
         let terminal_override = profile.and_then(|p| p.runtime.as_ref().and_then(|r| r.logging.as_ref()));
         let profile_id = profile.map(|p| p.id.as_str()).unwrap_or("");
-        let profile_group = profile.and_then(|p| p.group.as_deref());
+        let profile_group = profile.and_then(|p| self.effective_profile_binding_group(p));
+        let profile_group_ref = profile_group.as_deref();
         let mut resolved = global_logging.resolve_session_log_for(
             terminal_override,
             profile_id,
-            profile_group,
+            profile_group_ref,
         );
+        // Built-in / imported Profiles stay off by default even when
+        // `logging.sessions.enabled` is on; recording must be opted in
+        // explicitly via group/profile defaults (or runtime.logging).
+        if profile_group_ref.is_some_and(dotterm_profile::is_virtual_profile_group) {
+            let explicit_group = profile_group_ref.is_some_and(|group| {
+                global_logging.sessions.group_defaults.contains_key(group)
+            });
+            let explicit_profile = !profile_id.is_empty()
+                && global_logging.sessions.profile_defaults.contains_key(profile_id);
+            let explicit_override = terminal_override.is_some_and(|over| {
+                over.enabled.is_some() || over.output == Some(true) || over.input == Some(true)
+            });
+            if !explicit_group && !explicit_profile && !explicit_override {
+                resolved.enabled = false;
+            }
+        }
         if force_enabled {
             resolved.enabled = true;
             resolved.output = true;
@@ -1593,7 +1648,8 @@ impl CoreState {
                 }) as IoConnectFuture
             })
         };
-        let info = match self.supervisor.create_with_logging(
+        let scrollback_lines = self.effective_scrollback_lines(profile);
+        let info = match self.supervisor.create_with_scrollback(
             profile_id,
             ConnectionType::Local,
             revision,
@@ -1604,6 +1660,8 @@ impl CoreState {
             24,
             Some(reconnect),
             session_log,
+            SessionMiddleware::default(),
+            scrollback_lines,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1673,7 +1731,8 @@ impl CoreState {
                 }) as IoConnectFuture
             })
         };
-        let info = match self.supervisor.create_with_logging(
+        let scrollback_lines = self.effective_scrollback_lines(profile);
+        let info = match self.supervisor.create_with_scrollback(
             profile_id,
             ConnectionType::Wsl,
             revision,
@@ -1682,6 +1741,8 @@ impl CoreState {
             24,
             Some(reconnect),
             session_log,
+            SessionMiddleware::default(),
+            scrollback_lines,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1742,7 +1803,8 @@ impl CoreState {
         };
         let session_log = self.session_log_opener(Some(profile), false);
         let middleware = SessionMiddleware::from_profile(profile);
-        let info = match self.supervisor.create_with_logging_and_middleware(
+        let scrollback_lines = self.effective_scrollback_lines(profile);
+        let info = match self.supervisor.create_with_scrollback(
             profile_id,
             ConnectionType::Ssh,
             revision,
@@ -1752,6 +1814,7 @@ impl CoreState {
             Some(reconnect),
             session_log,
             middleware,
+            scrollback_lines,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1806,7 +1869,8 @@ impl CoreState {
         };
         let session_log = self.session_log_opener(Some(profile), false);
         let middleware = SessionMiddleware::from_profile(profile);
-        let info = match self.supervisor.create_with_logging_and_middleware(
+        let scrollback_lines = self.effective_scrollback_lines(profile);
+        let info = match self.supervisor.create_with_scrollback(
             profile_id,
             ConnectionType::Serial,
             revision,
@@ -1816,6 +1880,7 @@ impl CoreState {
             Some(reconnect),
             session_log,
             middleware,
+            scrollback_lines,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1863,7 +1928,8 @@ impl CoreState {
         };
         let session_log = self.session_log_opener(Some(profile), false);
         let middleware = SessionMiddleware::from_profile(profile);
-        let info = match self.supervisor.create_with_logging_and_middleware(
+        let scrollback_lines = self.effective_scrollback_lines(profile);
+        let info = match self.supervisor.create_with_scrollback(
             profile_id,
             ConnectionType::Telnet,
             revision,
@@ -1873,6 +1939,7 @@ impl CoreState {
             Some(reconnect),
             session_log,
             middleware,
+            scrollback_lines,
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -4636,6 +4703,242 @@ mod tests {
         assert_eq!(info.connection_type, ConnectionType::Local);
         let close = call(&state, Request::SessionClose { session_id: info.id }).await;
         assert!(matches!(close, Response::Ok), "unexpected close response: {close:?}");
+    }
+
+    struct HistoryIo {
+        chunks: std::collections::VecDeque<Vec<u8>>,
+        status: dotterm_session::TransportStatus,
+    }
+
+    #[async_trait::async_trait]
+    impl TerminalIo for HistoryIo {
+        async fn read_bytes(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+            if let Some(chunk) = self.chunks.pop_front() {
+                Ok(Some(chunk))
+            } else {
+                std::future::pending::<std::io::Result<Option<Vec<u8>>>>().await
+            }
+        }
+        async fn write_bytes(&mut self, _data: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn resize(
+            &mut self,
+            _cols: u16,
+            _rows: u16,
+            _pixel_width: u16,
+            _pixel_height: u16,
+        ) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn close(&mut self) -> std::io::Result<()> {
+            self.status = dotterm_session::TransportStatus::Closed;
+            Ok(())
+        }
+        fn status(&self) -> dotterm_session::TransportStatus {
+            self.status
+        }
+    }
+
+    fn local_profile_yaml(id: &str, extra: &str) -> String {
+        format!(
+            "schema_version: 1\nid: {id}\nkind: terminal\nname: {id}\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n{extra}"
+        )
+    }
+
+    async fn wait_snapshot_marker(
+        state: &Arc<CoreState>,
+        session_id: &str,
+        marker: &str,
+    ) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let snap = state.supervisor.snapshot(session_id).await.unwrap();
+            if snapshot_text(&snap).contains(marker) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "marker {marker} never rendered"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn scrollback_resolution_and_session_history_follow_global_and_profile() {
+        let global = "schema_version: 1\nid: global\nkind: global\nterminal:\n  scrollback_lines: 1000\n";
+        let (_dir, state) = core_state(&[
+            ("global.yaml", global),
+            ("hist-default.yaml", &local_profile_yaml("hist-default", "")),
+            (
+                "hist-override.yaml",
+                &local_profile_yaml("hist-override", "terminal:\n  scrollback_lines: 100000\n"),
+            ),
+            (
+                "hist-invalid.yaml",
+                &local_profile_yaml("hist-invalid", "terminal:\n  scrollback_lines: 50\n"),
+            ),
+        ]);
+        let resolve = |id: &str| state.store.resolve(id).unwrap().profile;
+        assert_eq!(state.effective_scrollback_lines(&resolve("hist-default")), 1_000);
+        assert_eq!(state.effective_scrollback_lines(&resolve("hist-override")), 100_000);
+        // Invalid Profile override falls back to the valid global value.
+        assert_eq!(state.effective_scrollback_lines(&resolve("hist-invalid")), 1_000);
+
+        // Core resolution feeds the session actor terminal model directly.
+        let lines = |start: usize| -> Vec<u8> {
+            (start..start + 1_500)
+                .map(|i| format!("line-{i}\r\n"))
+                .collect::<String>()
+                .into_bytes()
+        };
+        let requested = state.effective_scrollback_lines(&resolve("hist-default"));
+        let io = HistoryIo {
+            chunks: std::collections::VecDeque::from(vec![lines(0)]),
+            status: dotterm_session::TransportStatus::Connected,
+        };
+        let info = state
+            .supervisor
+            .create_with_scrollback(
+                "hist-default",
+                ConnectionType::Local,
+                1,
+                || Ok(Box::new(io) as Box<dyn TerminalIo>),
+                80,
+                24,
+                None,
+                None,
+                SessionMiddleware::default(),
+                requested,
+            )
+            .unwrap();
+        wait_snapshot_marker(&state, &info.id, "line-1499").await;
+        let history = state.supervisor.history(&info.id, 0).await.unwrap();
+        assert_eq!(history.total_lines, 1_000);
+        state.supervisor.close(&info.id).await.unwrap();
+
+        let requested = state.effective_scrollback_lines(&resolve("hist-override"));
+        let io2 = HistoryIo {
+            chunks: std::collections::VecDeque::from(vec![lines(2_000)]),
+            status: dotterm_session::TransportStatus::Connected,
+        };
+        let info2 = state
+            .supervisor
+            .create_with_scrollback(
+                "hist-override",
+                ConnectionType::Local,
+                1,
+                || Ok(Box::new(io2) as Box<dyn TerminalIo>),
+                80,
+                24,
+                None,
+                None,
+                SessionMiddleware::default(),
+                requested,
+            )
+            .unwrap();
+        wait_snapshot_marker(&state, &info2.id, "line-3499").await;
+        let history2 = state.supervisor.history(&info2.id, 0).await.unwrap();
+        assert!(
+            history2.total_lines > 1_000 && history2.total_lines < 1_500,
+            "Profile override must increase retained history, got {}",
+            history2.total_lines
+        );
+        state.supervisor.close(&info2.id).await.unwrap();
+
+        // Invalid global value falls back to the default 10000.
+        let (_dir2, state2) = core_state(&[
+            ("global.yaml", "schema_version: 1\nid: global\nkind: global\nterminal:\n  scrollback_lines: 500\n"),
+            ("hist-default.yaml", &local_profile_yaml("hist-default", "")),
+        ]);
+        let profile = state2.store.resolve("hist-default").unwrap().profile;
+        assert_eq!(state2.effective_scrollback_lines(&profile), 10_000);
+    }
+
+    #[tokio::test]
+    async fn logging_binding_resolves_builtin_and_ssh_import_virtual_groups() {
+        let auto_profiles = vec![
+            dotterm_profile_store::AutoProfile {
+                id: "auto-ssh-dev".into(),
+                name: "Dev".into(),
+                origin: dotterm_profile_store::AutoOrigin::SshConfig,
+                content: "schema_version: 1\nid: auto-ssh-dev\nkind: terminal\nname: Dev\nconnection:\n  type: ssh\n  host: example.com\n  username: dev\n".into(),
+            },
+            dotterm_profile_store::AutoProfile {
+                id: "auto-shell-test".into(),
+                name: "Shell".into(),
+                origin: dotterm_profile_store::AutoOrigin::Shell,
+                content: "schema_version: 1\nid: auto-shell-test\nkind: terminal\nname: Shell\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n".into(),
+            },
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("global.yaml"),
+            "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("local-user.yaml"),
+            local_profile_yaml("local-user", ""),
+        )
+        .unwrap();
+        let store = Arc::new(
+            ProfileStore::with_dirs(vec![(
+                dir.path().to_path_buf(),
+                dotterm_profile_store::ProfileScope::Extra,
+            )])
+            .with_auto_detector(Arc::new(move || auto_profiles.clone())),
+        );
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel(64);
+        let state = Arc::new(CoreState::new(store, supervisor, events));
+
+        let builtin = state.store.resolve("windows-pwsh").unwrap().profile;
+        let auto_ssh = state.store.resolve("auto-ssh-dev").unwrap().profile;
+        let auto_shell = state.store.resolve("auto-shell-test").unwrap().profile;
+        let user = state.store.resolve("local-user").unwrap().profile;
+        assert_eq!(
+            state.effective_profile_binding_group(&builtin).as_deref(),
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(
+            state.effective_profile_binding_group(&auto_ssh).as_deref(),
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+        );
+        assert_eq!(
+            state.effective_profile_binding_group(&auto_shell).as_deref(),
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(state.effective_profile_binding_group(&user), None);
+
+        // Global default-on recording must not auto-enable built-in/SSH groups.
+        assert!(!state.resolve_session_log(Some(&builtin), false).enabled);
+        assert!(!state.resolve_session_log(Some(&auto_ssh), false).enabled);
+        assert!(!state.resolve_session_log(Some(&auto_shell), false).enabled);
+        assert!(state.resolve_session_log(Some(&user), false).enabled);
+        // Live status-bar forced enable still works for any session.
+        assert!(state.resolve_session_log(Some(&builtin), true).enabled);
+
+        let reload_global = |yaml: &str| {
+            std::fs::write(dir.path().join("global.yaml"), yaml).unwrap();
+            state.store.reload().unwrap();
+        };
+        reload_global(
+            "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: true\n    group_defaults:\n      __builtin__: true\n      __sshconfig__: true\n",
+        );
+        assert!(state.resolve_session_log(Some(&builtin), false).enabled);
+        assert!(state.resolve_session_log(Some(&auto_ssh), false).enabled);
+        reload_global(
+            "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    profile_defaults:\n      windows-pwsh: true\n      auto-ssh-dev: true\n",
+        );
+        assert!(state.resolve_session_log(Some(&builtin), false).enabled);
+        assert!(state.resolve_session_log(Some(&auto_ssh), false).enabled);
+        assert!(!state.resolve_session_log(Some(&auto_shell), false).enabled);
+        reload_global(
+            "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n    profile_defaults:\n      windows-pwsh: true\n",
+        );
+        assert!(!state.resolve_session_log(Some(&builtin), false).enabled);
     }
 }
 

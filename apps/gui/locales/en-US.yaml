@@ -503,6 +503,7 @@ settings:
       keyboard: "Keyboard"
       mouse: "Mouse"
       clipboard: "Clipboard"
+      scrollback: "Scrollback"
     scroll_on_input: "Scroll on input"
     scroll_on_input_desc: "Scroll the terminal to the bottom on user input"
     scroll_on_output: "Scroll on output"
@@ -515,6 +516,9 @@ settings:
       clipboard: "Paste if no selection, else copy"
     paste_on_middle_click: "Paste on middle-click"
     copy_on_select: "Copy on select"
+    scrollback_lines: "Scrollback lines per terminal"
+    scrollback_lines_desc: "Range 1000–100000 lines; applies to newly opened terminals, open sessions keep their capacity."
+    scrollback_invalid: "Scrollback lines must be an integer between %{min} and %{max}"
   colors:
     switch: "Switch color scheme"
     mode:

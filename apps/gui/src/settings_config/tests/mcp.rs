@@ -592,3 +592,73 @@ logging:
         assert_eq!(mcp_issue_field_for_pointer("/mcp_server/unknown"), None);
     }
 
+    #[test]
+    fn mcp_binding_defaults_close_builtin_and_ssh_virtual_groups() {
+        let mut form = McpForm::default();
+        // User groups keep the existing default-allowed behaviour.
+        assert!(mcp_binding_group_allowed(&form, "prod"));
+        assert!(mcp_binding_profile_allowed(&form, Some("prod"), "prod-ssh"));
+        // Built-in / SSH-import virtual groups default closed.
+        for group in [
+            dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN,
+            dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG,
+        ] {
+            assert!(!mcp_binding_group_default(group));
+            assert!(!mcp_binding_group_allowed(&form, group));
+            assert!(!mcp_binding_profile_allowed(&form, Some(group), "profile-x"));
+        }
+        // Global allow_temporary_sessions does not auto-allow virtual groups.
+        form.allow_temporary_sessions = true;
+        assert!(!mcp_binding_profile_allowed(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            "windows-pwsh"
+        ));
+        // Ungrouped user profiles still follow allow_temporary_sessions.
+        assert!(mcp_binding_profile_allowed(&form, None, "user-ungrouped"));
+        // Manual opt-in via profile or group override works and patches
+        // preserve comments/unrelated sections.
+        form.session_profiles
+            .insert("windows-pwsh".to_string(), true);
+        assert!(mcp_binding_profile_allowed(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            "windows-pwsh"
+        ));
+        form.session_groups
+            .insert(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG.to_string(), true);
+        assert!(mcp_binding_profile_allowed(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            "auto-ssh-dev"
+        ));
+        assert!(!mcp_binding_profile_allowed(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            "git-bash"
+        ));
+        form.session_groups
+            .insert(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN.to_string(), true);
+        assert!(mcp_binding_profile_allowed(
+            &form,
+            Some(dotterm_profile::VIRTUAL_PROFILE_GROUP_BUILTIN),
+            "git-bash"
+        ));
+        let base = "# keep\nschema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n";
+        let patched = patch_mcp_session_groups(base, &form.session_groups);
+        let patched = patch_mcp_session_profiles(&patched, &form.session_profiles);
+        assert!(patched.contains("# keep"));
+        let parsed = parse_mcp_settings(&patched);
+        assert_eq!(
+            parsed
+                .session_groups
+                .get(dotterm_profile::VIRTUAL_PROFILE_GROUP_SSHCONFIG),
+            Some(&true)
+        );
+        assert_eq!(parsed.session_profiles.get("windows-pwsh"), Some(&true));
+        // Merely rendering/opening the form never writes default entries.
+        let untouched = McpForm::default();
+        assert!(untouched.session_groups.is_empty());
+        assert!(untouched.session_profiles.is_empty());
+    }
+

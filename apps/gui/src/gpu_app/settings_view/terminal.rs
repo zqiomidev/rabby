@@ -89,6 +89,30 @@ impl GuiApp {
             ))
             .render(p);
 
+        let scrollback_error = self.settings_field_error("scrollback_lines");
+        let scrollback_invalid = scrollback_error.is_some();
+        let numeric_width = p.metric(MetricsKey::ControlWidthNumeric);
+        let scrollback_input = input_box_styled(
+            p,
+            self.settings_input(SettingsField::ScrollbackLines),
+            InputBoxStyle {
+                id: Some(SharedString::from("settings-terminal-scrollback")),
+                width: Some(numeric_width),
+                invalid: scrollback_invalid,
+                ..Default::default()
+            },
+        );
+        let scrollback_row = FormRow::new(t("settings.terminal.scrollback_lines"))
+            .description(t("settings.terminal.scrollback_lines_desc"))
+            .width(numeric_width)
+            .control(scrollback_input)
+            .errors(
+                scrollback_error
+                    .map(|msg| vec![(msg, true)])
+                    .unwrap_or_default(),
+            )
+            .render(p);
+
         PageShell::new(t("settings.nav.terminal"))
             .child(section_card(
                 p,
@@ -104,6 +128,11 @@ impl GuiApp {
                 p,
                 Some(&t("settings.terminal.group.clipboard")),
                 vec![cos_row],
+            ))
+            .child(section_card(
+                p,
+                Some(&t("settings.terminal.group.scrollback")),
+                vec![scrollback_row],
             ))
             .render(p)
     }

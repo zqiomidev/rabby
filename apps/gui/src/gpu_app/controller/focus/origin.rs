@@ -176,6 +176,7 @@ impl GuiApp {
                 page == SettingsPage::Appearance
                     && self.settings_ui.appearance_tab == AppearanceTab::Interface
             }
+            SettingsField::ScrollbackLines => page == SettingsPage::Terminal,
             SettingsField::McpBind
             | SettingsField::McpBindPort
             | SettingsField::McpTokenSecret => {

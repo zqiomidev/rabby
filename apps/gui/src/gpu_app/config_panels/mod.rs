@@ -41,11 +41,13 @@ use super::icons::ui_icon_inline;
 use super::widgets::*;
 use super::util::{mono_font, rp, to_gpui, Palette};
 use super::GuiApp;
+use crate::config_file_edit::{profile_origin, ConnectionOrigin};
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
 use crate::settings_config::{
-    parse_logging_form, patch_logging_form, render_highlight_groups_yaml,
-    render_highlight_rules_yaml, unique_id_from_name, validate_logging_form, LoggingForm,
+    logging_binding_group_default, logging_binding_profile_default, parse_logging_form,
+    patch_logging_form, render_highlight_groups_yaml, render_highlight_rules_yaml,
+    unique_id_from_name, validate_logging_form, LoggingForm,
 };
 
 mod commands;

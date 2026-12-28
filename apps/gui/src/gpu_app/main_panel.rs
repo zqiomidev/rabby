@@ -66,10 +66,7 @@ impl GuiApp {
         // Resolve the highlight group bound to this session's profile id,
         // then compile/cache by rule fingerprint (multiple groups coexist).
         let profile_id = session.info.profile_id.clone();
-        let profile_group = self
-            .profile_meta
-            .get(&profile_id)
-            .and_then(|meta| meta.group.clone());
+        let profile_group = self.profile_binding_group(&profile_id);
         let resolved = self
             .settings
             .resolve_highlight_rules_for(&profile_id, profile_group.as_deref());

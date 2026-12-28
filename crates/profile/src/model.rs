@@ -10,6 +10,72 @@ use serde::{Deserialize, Serialize};
 
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
+/// Default scrollback capacity for a single terminal when neither the Profile
+/// nor `global.terminal.scrollback_lines` specifies one.
+pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
+/// Minimum accepted `terminal.scrollback_lines` value (docs/03 §7).
+pub const MIN_SCROLLBACK_LINES: u32 = 1_000;
+/// Maximum accepted `terminal.scrollback_lines` value (docs/03 §7).
+pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
+
+/// Virtual session-binding group key reserved for built-in and auto-detected
+/// Profiles (docs/03 §5, docs/08 §6). Prefixed so it cannot collide with
+/// user-defined `profiles.groups.<id>` ids.
+pub const VIRTUAL_PROFILE_GROUP_BUILTIN: &str = "__builtin__";
+/// Virtual session-binding group key reserved for `~/.ssh/config` imports.
+pub const VIRTUAL_PROFILE_GROUP_SSHCONFIG: &str = "__sshconfig__";
+
+/// True when `group` is one of the reserved virtual binding group keys.
+pub fn is_virtual_profile_group(group: &str) -> bool {
+    matches!(
+        group.trim(),
+        VIRTUAL_PROFILE_GROUP_BUILTIN | VIRTUAL_PROFILE_GROUP_SSHCONFIG
+    )
+}
+
+/// Resolve the effective scrollback line capacity from the global default and
+/// an optional explicit Profile override. Out-of-range values are ignored and
+/// fall back to [`DEFAULT_SCROLLBACK_LINES`].
+pub fn effective_scrollback_lines(global: Option<u32>, profile: Option<u32>) -> usize {
+    let in_range = |value: Option<u32>| {
+        value.filter(|v| (MIN_SCROLLBACK_LINES..=MAX_SCROLLBACK_LINES).contains(v))
+    };
+    in_range(profile)
+        .or_else(|| in_range(global))
+        .unwrap_or(DEFAULT_SCROLLBACK_LINES) as usize
+}
+
+/// Map a terminal Profile's id + document path to its virtual binding group
+/// (built-in / auto-detected vs `~/.ssh/config` import). User profiles with a
+/// real file path return `None` so their explicit `group` field applies.
+pub fn profile_binding_group_from_path(
+    profile_id: &str,
+    path: Option<&str>,
+) -> Option<&'static str> {
+    if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(rest) = path.strip_prefix("auto://") {
+            return Some(if rest.starts_with("auto-ssh-") {
+                VIRTUAL_PROFILE_GROUP_SSHCONFIG
+            } else {
+                VIRTUAL_PROFILE_GROUP_BUILTIN
+            });
+        }
+        if path.starts_with("builtin://") {
+            return Some(VIRTUAL_PROFILE_GROUP_BUILTIN);
+        }
+        return None;
+    }
+    if profile_id.starts_with("auto-ssh-") {
+        Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+    } else if profile_id.starts_with("auto-")
+        || matches!(profile_id, "windows-pwsh" | "git-bash" | "local-bash")
+    {
+        Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ProfileKind {
@@ -459,8 +525,10 @@ pub struct TerminalConfig {
     pub cwd: Option<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    #[serde(default = "default_scrollback_lines")]
-    pub scrollback_lines: u32,
+    /// Explicit scrollback override. `None` inherits the global
+    /// `terminal.scrollback_lines` value (default 10000, range 1000–100000).
+    #[serde(default)]
+    pub scrollback_lines: Option<u32>,
     #[serde(default = "default_encoding")]
     pub encoding: String,
     #[serde(default)]
@@ -504,9 +572,6 @@ pub enum TerminalRightClick {
     Clipboard,
 }
 
-fn default_scrollback_lines() -> u32 {
-    10_000
-}
 fn default_encoding() -> String {
     "utf-8".into()
 }
@@ -527,7 +592,7 @@ impl Default for TerminalConfig {
         Self {
             cwd: None,
             env: BTreeMap::new(),
-            scrollback_lines: default_scrollback_lines(),
+            scrollback_lines: None,
             encoding: default_encoding(),
             local_echo: false,
             line_ending: LineEnding::Auto,
@@ -1922,6 +1987,60 @@ mod tests {
         assert!(minimal.theme_mode.is_none());
         assert!(minimal.theme_light.is_none());
         assert!(!minimal.reduce_motion);
+    }
+
+    #[test]
+    fn scrollback_lines_optional_override_and_effective_resolution() {
+        let default_terminal: TerminalConfig =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(default_terminal.scrollback_lines, None);
+        let explicit: TerminalConfig =
+            serde_json::from_value(serde_json::json!({"scrollback_lines": 25000})).unwrap();
+        assert_eq!(explicit.scrollback_lines, Some(25000));
+        assert_eq!(effective_scrollback_lines(None, None), 10_000);
+        assert_eq!(effective_scrollback_lines(Some(20_000), None), 20_000);
+        assert_eq!(effective_scrollback_lines(Some(20_000), Some(5_000)), 5_000);
+        // Out-of-range global falls back to the default; an invalid explicit
+        // Profile override falls back to the valid global value.
+        assert_eq!(effective_scrollback_lines(Some(500), None), 10_000);
+        assert_eq!(effective_scrollback_lines(Some(200_000), None), 10_000);
+        assert_eq!(effective_scrollback_lines(Some(20_000), Some(50)), 20_000);
+        assert_eq!(effective_scrollback_lines(Some(20_000), Some(500_000)), 20_000);
+        assert_eq!(effective_scrollback_lines(Some(1_000), Some(100_000)), 100_000);
+    }
+
+    #[test]
+    fn binding_group_maps_builtin_and_ssh_imports() {
+        assert!(is_virtual_profile_group(VIRTUAL_PROFILE_GROUP_BUILTIN));
+        assert!(is_virtual_profile_group(VIRTUAL_PROFILE_GROUP_SSHCONFIG));
+        assert!(!is_virtual_profile_group("prod"));
+        assert_eq!(
+            profile_binding_group_from_path("windows-pwsh", Some("builtin://windows-pwsh.yaml")),
+            Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(
+            profile_binding_group_from_path("auto-shell-powershell", Some("auto://auto-shell-powershell")),
+            Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(
+            profile_binding_group_from_path("auto-ssh-dev", Some("auto://auto-ssh-dev")),
+            Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+        );
+        // User Profiles with real files stay ungrouped (explicit `group` wins).
+        assert_eq!(
+            profile_binding_group_from_path("dev", Some("/data/profiles/dev.yaml")),
+            None
+        );
+        // Fallback by id when no path is available.
+        assert_eq!(
+            profile_binding_group_from_path("git-bash", None),
+            Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
+        );
+        assert_eq!(
+            profile_binding_group_from_path("auto-ssh-prod", None),
+            Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)
+        );
+        assert_eq!(profile_binding_group_from_path("my-profile", None), None);
     }
 
     #[test]

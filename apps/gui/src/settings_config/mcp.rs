@@ -428,6 +428,37 @@ impl Default for McpForm {
     }
 }
 
+/// Default session permission for a binding group before any explicit user
+/// choice. Built-in / `~/.ssh/config` virtual groups are closed by default;
+/// user groups keep the existing default-allowed behaviour.
+pub fn mcp_binding_group_default(group_id: &str) -> bool {
+    !dotterm_profile::is_virtual_profile_group(group_id)
+}
+
+/// Effective group permission toggle from the MCP form.
+pub fn mcp_binding_group_allowed(form: &McpForm, group_id: &str) -> bool {
+    form.session_groups
+        .get(group_id)
+        .copied()
+        .unwrap_or_else(|| mcp_binding_group_default(group_id))
+}
+
+/// Effective profile permission toggle: explicit profile override wins, then
+/// the bound group (or `allow_temporary_sessions` for ungrouped profiles).
+pub fn mcp_binding_profile_allowed(
+    form: &McpForm,
+    group_id: Option<&str>,
+    profile_id: &str,
+) -> bool {
+    if let Some(allowed) = form.session_profiles.get(profile_id) {
+        return *allowed;
+    }
+    match group_id.map(str::trim).filter(|group| !group.is_empty()) {
+        Some(group) => mcp_binding_group_allowed(form, group),
+        None => form.allow_temporary_sessions,
+    }
+}
+
 impl McpForm {
     pub fn from_data(data: &McpSettingsData) -> Self {
         Self {

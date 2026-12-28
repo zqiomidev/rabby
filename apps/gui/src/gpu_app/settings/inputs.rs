@@ -85,6 +85,7 @@ impl GuiApp {
                         | SettingsField::WasmDefaultMemory
                         | SettingsField::WasmDefaultFuel
                         | SettingsField::WasmDefaultTimeout
+                        | SettingsField::ScrollbackLines
                 ) {
                     self.flush_global_save(cx);
                 }
@@ -132,6 +133,10 @@ impl GuiApp {
             (SettingsField::LineHeight, format_float(self.settings.line_height)),
             (SettingsField::UiFont, self.settings.ui_font.clone()),
             (SettingsField::UiSize, format_float(self.settings.ui_size)),
+            (
+                SettingsField::ScrollbackLines,
+                self.terminal_ui.scrollback_lines.to_string(),
+            ),
         ];
         let form = self.settings_ui.mcp_form.clone();
         values.extend([
