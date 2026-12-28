@@ -411,6 +411,8 @@ pub struct GuiApp {
     pub(super) password_input: Option<Entity<InputState>>,
     pub(super) root_focus: Option<FocusHandle>,
     pub(super) terminal_focus: Option<FocusHandle>,
+    /// App-level focus stack/layer orchestration (restore + Tab/Esc routing).
+    pub(in crate::gpu_app) focus_flow: controller::FocusOrchestrator,
     pub(super) pending_focus: Option<FocusTarget>,
     pub(super) subscriptions: Vec<Subscription>,
     pub(super) input_config: EncodingConfig,
@@ -535,6 +537,7 @@ impl GuiApp {
             password_input: None,
             root_focus: None,
             terminal_focus: None,
+            focus_flow: controller::FocusOrchestrator::default(),
             pending_focus: None,
             subscriptions: Vec::new(),
             input_config: EncodingConfig::default(),

@@ -369,7 +369,9 @@ impl GuiApp {
 
     pub(crate) fn close_terminal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.term_search.close();
-        self.focus_terminal(window, cx);
+        if !self.restore_closed_layer(super::focus::FocusLayer::TerminalSearch, window, cx) {
+            self.focus_terminal(window, cx);
+        }
         cx.notify();
     }
 

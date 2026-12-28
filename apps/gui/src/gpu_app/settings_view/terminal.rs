@@ -3,6 +3,20 @@
 use super::*;
 
 impl GuiApp {
+    /// Color-scheme tab switch: release hidden input/dropdown/capture state and
+    /// move focus to the page root before changing the active color tab.
+    pub(super) fn switch_color_scheme_tab(
+        &mut self,
+        tab: ColorSchemeTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.release_settings_transient_focus(window, cx);
+        self.toggle_color_tab(tab, cx);
+    }
+}
+
+impl GuiApp {
     pub(super) fn render_settings_terminal(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let scroll = self.terminal_ui.scroll_on_input;
         let scroll_row = FormRow::new(t("settings.terminal.scroll_on_input"))
@@ -176,13 +190,17 @@ impl GuiApp {
                     "settings-colors-tab-dark",
                     t("settings.colors.tab.dark"),
                     tab == ColorSchemeTab::Dark,
-                    |this, _window, cx| this.toggle_color_tab(ColorSchemeTab::Dark, cx),
+                    |this, window, cx| {
+                        this.switch_color_scheme_tab(ColorSchemeTab::Dark, window, cx)
+                    },
                 ),
                 TabStripItem::new(
                     "settings-colors-tab-light",
                     t("settings.colors.tab.light"),
                     tab == ColorSchemeTab::Light,
-                    |this, _window, cx| this.toggle_color_tab(ColorSchemeTab::Light, cx),
+                    |this, window, cx| {
+                        this.switch_color_scheme_tab(ColorSchemeTab::Light, window, cx)
+                    },
                 ),
             ],
             cx,

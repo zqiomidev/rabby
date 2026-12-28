@@ -651,6 +651,10 @@ fn center_card(p: Palette, card: gpui::Div) -> AnyElement {
 
 impl Render for GuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Reconcile app-level focus layers before pending focus is applied so
+        // newly opened layers capture the previous focus origin; the post
+        // pass (after overlays create their input entities) lands focus.
+        self.sync_focus_pre(window, cx);
         self.apply_pending(window, cx);
         // P0: declare the visible session before drawing; newly visible
         // sessions request a catch-up snapshot.
@@ -717,6 +721,7 @@ impl Render for GuiApp {
         let quick_dialog = self.render_quick_dialog_overlay(cx);
         let connection_dialogs = self.render_connection_dialogs(cx);
         let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);
+        self.sync_focus_post(window, cx);
         let root_focus = self.root_focus.clone();
 
         // Main column: terminal body + flat bottom command dock + tmux-style
@@ -763,6 +768,7 @@ impl Render for GuiApp {
         if let Some(handle) = root_focus {
             root = root
                 .track_focus(&handle)
+                .capture_key_down(cx.listener(GuiApp::on_focus_key_capture))
                 .capture_key_down(cx.listener(GuiApp::on_root_key_down));
         }
         root.children(picker)

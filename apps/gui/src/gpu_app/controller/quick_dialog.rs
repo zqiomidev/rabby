@@ -294,17 +294,19 @@ impl GuiApp {
         let Some(dialog) = self.quick_dialog.take() else {
             return;
         };
-        if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.open {
-            self.focus_root(window, cx);
-        } else if self.bottom_bar_visible() {
-            self.focus_command_input(window, cx);
-        } else {
-            self.focus_terminal(window, cx);
+        if !self.restore_closed_layer(super::focus::FocusLayer::QuickCommandDialog, window, cx) {
+            if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.open {
+                self.focus_root(window, cx);
+            } else if self.bottom_bar_visible() {
+                self.focus_command_input(window, cx);
+            } else {
+                self.focus_terminal(window, cx);
+            }
         }
         cx.notify();
     }
 
-    pub(crate) fn submit_quick_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit_quick_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.quick_dialog.clone() else {
             return;
         };
@@ -378,15 +380,21 @@ impl GuiApp {
                 self.quick_dialog = None;
                 self.applied_chip = None;
                 self.quick_bar.set_chips(Vec::new());
-                self.pending_focus = Some(if origin == QuickDialogOrigin::Settings
-                    || self.settings_ui.open
-                {
-                    FocusTarget::Root
-                } else if self.bottom_bar_visible() {
-                    FocusTarget::Command
-                } else {
-                    FocusTarget::Terminal
-                });
+                if !self.restore_closed_layer(
+                    super::focus::FocusLayer::QuickCommandDialog,
+                    window,
+                    cx,
+                ) {
+                    self.pending_focus = Some(
+                        if origin == QuickDialogOrigin::Settings || self.settings_ui.open {
+                            FocusTarget::Root
+                        } else if self.bottom_bar_visible() {
+                            FocusTarget::Command
+                        } else {
+                            FocusTarget::Terminal
+                        },
+                    );
+                }
                 if origin == QuickDialogOrigin::Settings {
                     self.notice_success(t("settings.quick_commands.saved"), cx);
                 } else {

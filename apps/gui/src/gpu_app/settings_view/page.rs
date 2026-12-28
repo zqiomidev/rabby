@@ -132,7 +132,7 @@ impl GuiApp {
                     }
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.set_settings_page(page, window, cx);
+                    this.select_settings_page(page, window, cx);
                 }))
                 .child(ui_icon_nav(page.icon(), p, icon_color))
                 .child(SharedString::from(title));
@@ -154,6 +154,24 @@ impl GuiApp {
             .overflow_hidden()
             .children(items)
             .into_any_element()
+    }
+}
+
+impl GuiApp {
+    /// Nav click entry point: drop transient config-panel dropdown state and
+    /// hidden focus before switching pages, then focus the new page root.
+    pub(in crate::gpu_app) fn select_settings_page(
+        &mut self,
+        page: SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.page != page {
+            self.settings_ui.config_panels.dropdown = None;
+        }
+        self.set_settings_page(page, window, cx);
+        self.focus_root(window, cx);
+        cx.notify();
     }
 
     // ------------------------------------------------------------------
