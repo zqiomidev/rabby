@@ -20,10 +20,10 @@ tags: [process, ledger, improvement]
 > 状态：`open` / `in-progress` / `done` / `deferred` / `needs-decision`
 > 优先级：`P0` 阻塞或规范冲突（立即修） / `P1` 基础设施与验证（近期修） / `P2` 工程优化（排期修） / `P3` 需产品/架构拍板或长期项
 
-- 最后更新：2026-12-27
+- 最后更新：2026-12-28
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
 - 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
-- 待处理：P2 13 项 + P3 7 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 覆盖，待合并后核对关闭。
+- 待处理：P2 13 项 + P3 7 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4），其余条目保持待处理。
 
 ## 2. 待处理优化项（P2-P3）
 
@@ -67,6 +67,13 @@ tags: [process, ledger, improvement]
 | 2026-12-27 | 兼容清理阶段 1（WT2/P3 部分） | 合并 `8146423`/`39b382c`：删除旧数据目录迁移层、CLI `profile migrate`/`--source`/旧 `data.id`、低风险别名与 SDK 死错误码，`runtime-state.json` 严格反序列化；同步 docs/02、03、06、08、09、10 与 README；验证非 GUI 全量测试、core e2e 236 断言、plugin e2e 42 checks |
 | 2026-12-27 | 兼容清理阶段 2/3 与三方整合（P3 OPT-014） | 整合 `chore/compat-cleanup-a23-local-default`（`b6b3266`）与 `chore/compat-cleanup-docs-theme`（`d2ad695`、`f7d6029`）：插件/manifest 严格化、协议/IPC/Core/SDK 严格握手与可见集/结构化错误、主题回退移除、`theme_mode` 默认 auto、MCP 会话组默认拒绝、删除 `local-default`/`hidden_compat_profile`、全部内置/生成 Profile 模板无注释；整合修复 `c68e05c`/`f2a60bb`/`93564a8`/`35cf74d`（GUI 源码断言、plugin e2e 用户注释与 YAML 校验、mcp-server e2e 共享 target 定位、死代码清理）；验证非 GUI 全量测试、GUI lib/源码断言/`yaml_comments`/`connections_ui_tests`、docs 校验、core e2e 236 断言、plugin e2e 48 checks 通过 |
 | 2026-12-27 | GUI e2e 脚本适配新 UI（P1） | `lib.ps1` UIA helper/新布局、`settings.ps1`/`mcp.ps1` 按新 13 项导航/3 Tab/即时生效流程重写，相关模块按需修正；`settings` 真机模块已通过 84 checks（`mcp` 模块脚本已迁移，按用户要求暂缓后续真机测试）；真实结果记录在 PROGRESS/CHANGELOG |
+| 2026-12-28 | 设置侧栏方案 B、20 档线性图标与顶栏胶囊（P1/P2） | 合并 `f27b22d`/`b2ac0d5`：`settings-nav` 改为圆角面板（宽 200 与标签解耦）、导航图标统一 16-viewBox 线性 SVG 20 档、顶栏右侧「选择配置」「设置」胶囊抽到 `widgets/pill.rs`；同步 AGENTS/docs/07/docs/12/Skill，验证 GUI lib 与源码断言 |
+| 2026-12-28 | 下拉交互修复、统一路径控件与选择器清理（P1/P2） | 合并 `6452eaa`/`c85c75f`：`dropdown_panel` 分组头/行 `flex_shrink_0` + 内部非收缩列修复截断；anchored select 改 mouse-down 切换并忽略鼠标 click 重复触发；连接页筛选行补垂直间距；新增共享 `OpenFolderField` 统一 about/logging/plugins/config-file/主面板空态；选择器移除底部打开文件夹栏；同步测试/docs/e2e |
+| 2026-12-28 | 高亮与快速命令统一行布局、默认星标与休眠（P2） | 合并 `5c7a0b7`/`ba72b45`/`e10fd82`：新增 `panel_group_row`/`panel_item_row`，高亮组与快速命令组/命令统一行布局与默认星标；快速命令 v2 支持单命令 `enabled=false` 休眠且过滤生效；高亮默认组 `logging.highlight_default_group`；四功能总开关短文案；补充配置与 GUI 测试 |
+| 2026-12-28 | 终端缓存行数与内置/SSH 虚拟会话绑定组（P2） | 合并 `33d481f`/`713112d`：`terminal.scrollback_lines` 默认 10000（1000–100000，Profile 显式覆盖）贯通 GUI/Core/Session/终端模型；`__builtin__`/`__sshconfig__` 分组默认不启用/默认拒绝 MCP 与日志，需手动启用绑定；同步测试 docs/03/08 |
+| 2026-12-28 | 常规页合并关于/恢复会话/自启动/重置与移除外部编辑器（P2） | 合并 `35d90e6`/`2f67e72`：导航 13→12，「关于与帮助」并入常规 Basic/About Tab；新增 `workspace.restore_sessions`、HKCU Run 开机自启动、恢复默认设置确认与落盘/快速命令重置流程；彻底移除外部编辑器配置与模板；更新 locale/源码断言/docs/AGENTS/e2e |
+| 2026-12-28 | Windows 安装包/便携打包与 Roaming 数据目录（P2） | 合并 `e1c1d85`/`a145382`/`4dd9cfa`：默认数据目录改 `%APPDATA%\dotterm`，仅 `.portable`/`DOTTERM_PORTABLE=1` 便携；core-client 支持 `<install-root>\bin` 定位 Core；新增 NSIS 安装脚本、PATH 注册 ps1 与 `package-windows.sh`，产出 setup EXE + portable ZIP + SHA256SUMS；静默安装/卸载/PATH/Roaming 验证 44 checks 通过 |
+| 2026-12-28 | 主分支整合修复与验证（P1） | `34eec08`（顶栏胶囊抽取 `widgets/pill.rs` 满足 1200 行守护、下拉 `test_support`、无头/源码断言适配、文案调整）、`8db41ed`（e2e 夹具移除 `app.editor`、12 导航/About Tab/选择器无文件夹适配）；验证 GUI 默认 lib 223 passed/1 ignored、gpu-test 272 passed/1 ignored、源码守护 27 passed、非 GUI workspace 测试与 docs 校验通过；最新 UI 真机全量待独占锁重跑 |
 
 ## 5. 新增条目模板
 

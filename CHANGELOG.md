@@ -2,6 +2,16 @@
 
 > Dotterm 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-28（设置侧栏方案 B、常规页合并关于/自启动/重置、高亮与快速命令统一、缓存行数与虚拟会话组、Windows 安装包）
+
+- **设置与顶栏 UI**：设置页左侧改为方案 B 圆角卡片面板（宽 `metrics.nav.width=200`，与标签宽度解耦），导航图标统一为 20 档线性 SVG（`ui_icon_nav_item`、`metrics.icon.size.nav_item`）；顶栏右侧改为「选择配置」「设置」胶囊按钮（共享 `widgets/pill.rs`，左侧标签/溢出/`+`）；导航由 13 项收敛为 12 项，「关于与帮助」并入「常规」页作为第二个 Tab（`基础` / `关于与帮助`）。
+- **常规页增强与清理**：新增 `workspace.restore_sessions` 启动恢复开关、Windows 开机自启动（HKCU Run，随删除同步清理）、恢复默认设置确认弹窗（重置 `global.yaml` 全局设置与内置快速命令，保留连接配置/用户主题/密钥串）；彻底移除外部编辑器配置（`app.editor`、`DOTTERM_EDITOR`/`EDITOR` 模板及相关 helper）。
+- **交互修复与统一控件**：修复 anchored dropdown 分组头/行被压缩截断、鼠标按下与释放重复触发导致点击立即收起、连接页筛选行与分隔线贴得过近；统一所有「打开文件夹」为共享 `OpenFolderField`（只读路径 input + tooltip + 尾部图标按钮）；连接选择器移除底部「打开配置文件夹」操作栏。
+- **日志高亮与快速命令**：高亮规则/组与快速命令组/命令统一为「名称左、说明中、操作右」行布局并支持默认组星标；快速命令支持休眠（`enabled=false` 保留配置但不显示于底栏）；高亮默认组可配置（`logging.highlight_default_group`）；四类功能总开关说明文案收敛；面板统一使用共享 `panel_group_row`/`panel_item_row` 并遵循颜色/尺寸令牌。
+- **终端缓存行数与虚拟会话绑定**：新增全局 `terminal.scrollback_lines`（默认 10000，范围 1000–100000，Profile 可显式覆盖）并贯通 GUI/配置/Core/Session/终端模型；会话绑定分组展示内置（`__builtin__`）与 SSH 导入（`__sshconfig__`）虚拟组，默认不启用/默认拒绝 MCP 与日志，由用户手动启用绑定。
+- **打包与数据目录**：Windows 默认数据目录改为 Roaming AppData（`%APPDATA%\dotterm`），便携仅由 `.portable` 或 `DOTTERM_PORTABLE=1` 触发；`crates/core-client` 支持安装布局 `<install-root>\bin\dotterm.exe` 定位父目录 Core；新增 `scripts/packaging/package-windows.sh`、`windows-installer.nsi`、`dotterm-path-env.ps1`，产出 NSIS 安装包与便携 ZIP（含 SHA256SUMS），安装器注册用户 PATH 并支持静默安装/卸载清理且保留用户数据。
+- **测试与脚本**：GUI 默认 lib 223 passed / 1 ignored、gpu-test 无头全套 272 passed / 1 ignored、源码守护 27 passed、非 GUI workspace 测试与 docs 校验通过；真机 e2e 脚本适配 12 导航/关于 Tab/选择器无文件夹/移除 `app.editor` 夹具，最新 UI 真机全量待在独占锁下重跑；打包在 `terminal-wt-4/dist` 产出安装包与便携版并完成 44 checks 验证。
+
 ### 2026-12-27（兼容清理收尾：插件/协议/主题/文档与三方整合）
 
 - **插件与 Manifest**：`PluginKind` 严格为 `external`/`wasm`（未知值反序列化失败），`kind` 与 `targets` 必填，`api_version` 仅接受字符串；删除贡献别名 `gui.status_bar`/`gui.command_bar` 与旧内置插件 ID 兼容过滤；删除 `run-compat-matrix.sh` 与旧/未来协议夹具，插件 e2e 改为校验用户已有 `global.yaml` 注释经行级 patch 保留且 YAML 合法（48 checks 通过）。

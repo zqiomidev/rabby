@@ -340,7 +340,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
-- 配置选择器不提供打开配置文件夹入口（也不保留底部操作栏）；用户 Profile 目录入口在设置 → 关于与帮助与配置文件页的统一打开文件夹路径控件；不再提供选择器右键菜单或齿轮右键外部编辑入口。
+- 配置选择器不提供打开配置文件夹入口（也不保留底部操作栏）；用户 Profile 目录入口在设置 → 常规 → 关于与帮助 Tab 与配置文件页的统一打开文件夹路径控件；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 - 顶部栏选择器分组与「配置和连接」页一致：`最近`（按 `show_recent`）、`收藏`（如有）、`未分组`、用户自定义分组（显示完整父子路径，如 `父 / 子`，按名称排序）、`从 ~/.ssh/config 导入`、`内置`（静态内置与其余自动检测项）；`~/.ssh/config` 自动 Profile 名称为 Host 别名，目标 `user@host:port` 作为次级描述显示，不重复。
 - 打开配置（行内启动或顶部栏选择器）后立即新建会话标签并显示「正在连接 <名称>…」；同一 Profile 已有连接尝试时仅聚焦该标签，不会重复并发发起；成功后在该标签就地替换为真实会话，失败时错误原因、重试与「打开配置」直接显示在该标签内（不再仅依赖 toast）。
 
