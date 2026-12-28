@@ -48,7 +48,7 @@ tags: [ui, design, tabby, tokens]
 | `metrics.control.height` | `36` | 输入/下拉/按钮高度 |
 | `metrics.row.min_height` | `54` | 表单行最小高度 |
 | `metrics.content.max_width` | `680` | 居中内容列最大宽度 |
-| `metrics.nav.width` | `236` | 侧边栏宽度 |
+| `metrics.nav.width` | `190` | 侧边栏宽度（与顶部单个标签宽度 190 对齐） |
 | `metrics.card.padding_x` / `padding_y` | `20` / `8` | 分组卡片内边距 |
 | `metrics.card.gap` | `20` | 分组卡片间距 |
 | `metrics.radius.sm` / `md` / `lg` | `6` / `8` / `12` | 输入徽标 / 按钮导航项 / 卡片弹窗圆角 |

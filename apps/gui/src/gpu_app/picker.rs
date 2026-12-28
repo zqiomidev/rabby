@@ -436,18 +436,19 @@ impl GuiApp {
                 this.close_profile_picker(window, cx);
             })
             .on_backdrop(|this, event, window, cx| {
-                // Trigger-aware: clicking the top-bar selector button itself
-                // must not close-and-reopen; the button's own toggle closes the
-                // panel. Clicks outside the trigger close it.
+                // The backdrop occludes (`BlockMouse`) the top-bar selector
+                // button, so clicking it while the picker is open reaches this
+                // handler instead of the button's own click listener. Close in
+                // every case (including `on_trigger`), otherwise repeat clicks
+                // leave the picker open instead of collapsing it.
                 let (x, y, w, h) = this.picker_button_rect();
                 let pos = event.position;
                 let on_trigger = pos.x >= px(x)
                     && pos.x <= px(x + w)
                     && pos.y >= px(y)
                     && pos.y <= px(y + h);
-                if !on_trigger {
-                    this.close_profile_picker(window, cx);
-                }
+                let _ = on_trigger;
+                this.close_profile_picker(window, cx);
             })
             .render(&p, vw, vh, cx)
     }

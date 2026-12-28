@@ -294,7 +294,7 @@ impl GuiApp {
             .items_center()
             .justify_between()
             .w_full()
-            .mt(p.metric_rem(MetricsKey::SpaceXxs))
+            .pt(p.metric_rem(MetricsKey::SpaceSm))
             .child(div().flex().child(secondary_button(
                 p,
                 "ui-env-add",

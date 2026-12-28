@@ -85,7 +85,7 @@ metrics:
   radius.full: 999
   border.width: 1
   content.max_width: 680
-  nav.width: 236
+  nav.width: 190
   nav.item_height: 42
   nav.padding_x: 12
   nav.gap: 4
@@ -268,7 +268,7 @@ metrics:
   radius.full: 999
   border.width: 1
   content.max_width: 680
-  nav.width: 236
+  nav.width: 190
   nav.item_height: 42
   nav.padding_x: 12
   nav.gap: 4
@@ -1012,7 +1012,7 @@ extends: a
             assert_eq!(theme.metric(MetricsKey::ControlHeight), 36.0);
             assert_eq!(theme.metric(MetricsKey::RowMinHeight), 54.0);
             assert_eq!(theme.metric(MetricsKey::ContentMaxWidth), 680.0);
-            assert_eq!(theme.metric(MetricsKey::NavWidth), 236.0);
+            assert_eq!(theme.metric(MetricsKey::NavWidth), 190.0);
             assert_eq!(theme.metric(MetricsKey::CardPaddingX), 20.0);
             assert_eq!(theme.metric(MetricsKey::CardPaddingY), 8.0);
             assert_eq!(theme.metric(MetricsKey::CardGap), 20.0);

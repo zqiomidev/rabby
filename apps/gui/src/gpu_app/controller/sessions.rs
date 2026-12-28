@@ -515,6 +515,65 @@ impl GuiApp {
         self.track(rid, Pending::SessionStats { session_id });
     }
 
+    /// Reopen the current tab's profile after a serial baud-rate change.
+    ///
+    /// Core binds Serial adapter parameters (`SerialSpawnSpec`) when opening
+    /// the session and captures them in the reconnect factory, so a same-id
+    /// `session.reconnect` would keep the old baud rate. Close the old Core
+    /// session and open a fresh one in the same tab slot (tab order and active
+    /// tab state preserved); the new adapter uses the updated Profile.
+    pub(crate) fn restart_session_with_profile(
+        &mut self,
+        old_session_id: &str,
+        profile_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(old) = self.sessions.remove(old_session_id) else {
+            return;
+        };
+        let old_index = self
+            .tab_bar
+            .tabs
+            .iter()
+            .position(|tab| tab.session_id == old_session_id);
+        let active_before = self.active_session_id();
+        let old_was_active = active_before.as_deref() == Some(old_session_id);
+        self.tab_bar.close(old_session_id);
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.session_close(old_session_id);
+            self.track(rid, Pending::Ignore);
+        }
+        let placeholder_id = self.create_pending_session_tab(profile_id);
+        if let Some(view) = self.sessions.get_mut(&placeholder_id) {
+            view.bottom_bar_visible = old.bottom_bar_visible;
+        }
+        if let Some(index) = old_index {
+            self.tab_bar.reorder(&placeholder_id, index);
+        }
+        if old_was_active {
+            self.tab_bar.activate(&placeholder_id);
+        } else if let Some(active_id) = active_before {
+            self.tab_bar.activate(&active_id);
+        }
+        self.failed_open = None;
+        self.pending_focus = Some(FocusTarget::Terminal);
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.session_open(profile_id);
+            self.track(
+                rid,
+                Pending::SessionOpen {
+                    profile_id: profile_id.to_string(),
+                    placeholder_id,
+                },
+            );
+        }
+        self.stats_session = None;
+        self.stats_last_poll = None;
+        self.stats_in_flight = false;
+        self.refresh_theme(cx);
+        cx.notify();
+    }
+
     /// Request an in-place reconnect (same session id/tab/history).
     pub(crate) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {

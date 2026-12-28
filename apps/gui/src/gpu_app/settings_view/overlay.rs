@@ -49,26 +49,17 @@ impl GuiApp {
             .with_priority(10)
             .into_any_element(),
         };
-        let anchors = self.settings_ui.dropdown_anchors.clone();
-        let kind = dd.kind;
-        let close_left = move |this: &mut GuiApp,
-                               event: &gpui::MouseDownEvent,
-                               _window: &mut Window,
-                               cx: &mut Context<GuiApp>| {
-            // Clicking the open trigger must let its own click handler toggle
-            // the panel closed; closing on mouse-down here would make the
-            // click immediately reopen the panel ("refresh").
-            let on_trigger = anchors.borrow().get(&kind).is_some_and(|bounds| {
-                let pos = event.position;
-                pos.x >= bounds.origin.x
-                    && pos.x <= bounds.origin.x + bounds.size.width
-                    && pos.y >= bounds.origin.y
-                    && pos.y <= bounds.origin.y + bounds.size.height
-            });
-            if !on_trigger {
-                this.settings_ui.dropdown = None;
-                cx.notify();
-            }
+        let close_left = |this: &mut GuiApp,
+                           _event: &gpui::MouseDownEvent,
+                           _window: &mut Window,
+                           cx: &mut Context<GuiApp>| {
+            // The full-window backdrop occludes (`BlockMouse`) the trigger
+            // underneath, so a click on the open trigger reaches this handler
+            // instead of the trigger's own click listener. Close on mouse-down
+            // in every case (including inside the trigger bounds): closing here
+            // cannot be followed by a trigger click that reopens the panel.
+            this.settings_ui.dropdown = None;
+            cx.notify();
         };
         let close_right = |this: &mut GuiApp,
                            _event: &gpui::MouseDownEvent,

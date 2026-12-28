@@ -490,10 +490,13 @@ impl GuiApp {
                     && pos.y >= bounds.origin.y
                     && pos.y <= bounds.origin.y + bounds.size.height
             });
-            if !on_trigger {
-                this.connections_ui.new_menu_open = false;
-                cx.notify();
-            }
+            // The backdrop occludes the trigger, so a repeat click on the open
+            // trigger hits this handler instead of the trigger click listener.
+            // Close unconditionally (including `on_trigger`) so it collapses
+            // rather than staying open or reopening after mouse-down.
+            let _ = on_trigger;
+            this.connections_ui.new_menu_open = false;
+            cx.notify();
         };
         overlay_backdrop(vw, vh, false)
             .id("connections-new-menu-backdrop")
@@ -1088,9 +1091,10 @@ impl GuiApp {
                                event: &gpui::MouseDownEvent,
                                _window: &mut gpui::Window,
                                cx: &mut Context<GuiApp>| {
-            // Clicking the open trigger must let its own click handler toggle
-            // the panel closed; closing on mouse-down here would make the
-            // click immediately reopen the panel ("refresh").
+            // The backdrop occludes the trigger, so a repeat click on the open
+            // trigger hits this handler instead of the trigger click listener.
+            // Close unconditionally (including `on_trigger`) so it collapses
+            // rather than staying open or reopening after mouse-down.
             let on_trigger = anchors.borrow().get(&kind).is_some_and(|bounds| {
                 let pos = event.position;
                 pos.x >= bounds.origin.x
@@ -1098,10 +1102,9 @@ impl GuiApp {
                     && pos.y >= bounds.origin.y
                     && pos.y <= bounds.origin.y + bounds.size.height
             });
-            if !on_trigger {
-                this.connections_ui.dropdown = None;
-                cx.notify();
-            }
+            let _ = on_trigger;
+            this.connections_ui.dropdown = None;
+            cx.notify();
         };
         let close_right = |this: &mut GuiApp,
                            _event: &gpui::MouseDownEvent,

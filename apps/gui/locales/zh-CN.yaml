@@ -65,6 +65,10 @@ connection:
   kind_serial: "串口"
   kind_telnet: "Telnet"
 
+statusbar:
+  change_baud: "修改波特率"
+  change_baud_tip: "修改当前串口会话的波特率（保存配置后重新打开会话）"
+
 quick:
   connect_to: "连接到 \"%{query}\"..."
   parse_failed: "无法解析地址：%{query}"
@@ -195,6 +199,7 @@ notices:
   pending_args: "待填参数：%{names}"
   params: "参数：%{params}"
   open_url_failed: "打开链接失败：%{message}"
+  serial_baud_updated: "波特率已更新为 %{baud}"
 
 help:
   github: "GitHub 仓库"

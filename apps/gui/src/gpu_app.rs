@@ -141,6 +141,18 @@ pub(super) enum Pending {
     },
     /// Read an auto-detected serial Profile before showing the baud selector.
     SerialBaudFetch { profile_id: String },
+    /// Read the active serial session's Profile before patching `baud_rate`.
+    SerialBaudChangeFetch {
+        session_id: String,
+        profile_id: String,
+        baud_rate: u32,
+    },
+    /// The serial Profile baud rate was saved; reopen the session with it.
+    SerialBaudSave {
+        session_id: String,
+        profile_id: String,
+        baud_rate: u32,
+    },
 }
 
 pub(super) struct SessionView {

@@ -1039,25 +1039,41 @@ impl GuiApp {
             }
             col = col.child(row);
         }
-        col = col.child(div().flex().child(secondary_button(
-            p,
-            "ui-script-add",
-            t("connections_ui.scripts.new_item"),
-            Some("plus"),
-            cx,
-            |this, _, cx| {
-                if let Some(m) = this.connections_ui.modal.as_mut() {
-                    m.scripts.push(UiScript {
-                        expect: String::new(),
-                        send: String::new(),
-                        is_regex: false,
-                        optional: false,
-                    });
-                }
-                this.connections_ui.sync_inputs = true;
-                cx.notify();
-            },
-        )));
+        // Keep the shared add button visually separated from the tab strip
+        // when the list is empty (FormRow uses `row.padding_y`, 16) and from
+        // the last script row otherwise; the button keeps its own 36px hit
+        // area and shared secondary-button padding.
+        let add_top = if modal.scripts.is_empty() {
+            p.metric_rem(MetricsKey::SpaceMd)
+        } else {
+            p.metric_rem(MetricsKey::SpaceXs)
+        };
+        col = col.child(
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .pt(add_top)
+                .child(secondary_button(
+                    p,
+                    "ui-script-add",
+                    t("connections_ui.scripts.new_item"),
+                    Some("plus"),
+                    cx,
+                    |this, _, cx| {
+                        if let Some(m) = this.connections_ui.modal.as_mut() {
+                            m.scripts.push(UiScript {
+                                expect: String::new(),
+                                send: String::new(),
+                                is_regex: false,
+                                optional: false,
+                            });
+                        }
+                        this.connections_ui.sync_inputs = true;
+                        cx.notify();
+                    },
+                )),
+        );
         rows.push(col.into_any_element());
         rows
     }

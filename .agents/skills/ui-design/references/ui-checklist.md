@@ -101,5 +101,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 4. 下拉/浮层遮挡：布局与点击截图检查，不覆盖字段/按钮；弹窗切换 Tab 保留未保存输入。
 5. 共享 target 覆盖：`--no-default-features` 测试后忘记重编 GPU，会导致 GUI 启动即退出 0；跑 e2e 前确认 `dotterm-gui.exe` 为默认 feature 构建；并行槽位用 `scripts/dev/cargo-parallel.sh` 或独立 `CARGO_TARGET_DIR`，确认测试产物来自当前 worktree；结束前清理残留 `dotterm-core.exe`/`dotterm-gui.exe`。
 6. 不要修改其他 Agent 所有的文件/区域；locale 只改自己的 key 段；发现冲突在报告中说明。
-7. e2e 优先使用 `accessibility_id`/UIA 按 id 定位，减少 `lib.ps1` 静态坐标对布局（`content.max_width=680`、`nav.width=236`、13 项导航、3 Tab MCP）的依赖；不再保留已删除的帮助浮层/颜色搜索/旧 5 Tab/旧保存按钮坐标。
+7. e2e 优先使用 `accessibility_id`/UIA 按 id 定位，减少 `lib.ps1` 静态坐标对布局（`content.max_width=680`、`nav.width=190`、13 项导航、3 Tab MCP）的依赖；不再保留已删除的帮助浮层/颜色搜索/旧 5 Tab/旧保存按钮坐标。
 8. 任务结束按 `self-improvement` Skill 复盘：文档冲突、Skill 缺口、架构/共享组件、提示词/所有权、测试/构建摩擦记入 `docs/13-optimization-ledger.md`。

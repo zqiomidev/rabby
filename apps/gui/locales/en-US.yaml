@@ -65,6 +65,10 @@ connection:
   kind_serial: "SERIAL"
   kind_telnet: "TELNET"
 
+statusbar:
+  change_baud: "Change baud rate"
+  change_baud_tip: "Change the current serial session baud rate (saves the config and reopens the session)"
+
 quick:
   connect_to: "Connect to \"%{query}\"..."
   parse_failed: "Could not parse \"%{query}\""
@@ -195,6 +199,7 @@ notices:
   pending_args: "Arguments pending: %{names}"
   params: "Arguments: %{params}"
   open_url_failed: "Could not open link: %{message}"
+  serial_baud_updated: "Baud rate updated to %{baud}"
 
 help:
   github: "GitHub repository"

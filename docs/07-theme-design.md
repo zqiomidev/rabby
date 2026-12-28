@@ -134,7 +134,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.radius.full` | `999` | 胶囊/圆形控件（开关、状态点、色点） |
 | `metrics.border.width` | `1` | 细边框与分隔线宽度 |
 | `metrics.content.max_width` | `680` | 设置/配置页居中内容列最大宽度 |
-| `metrics.nav.width` | `236` | 设置导航侧边栏宽度 |
+| `metrics.nav.width` | `190` | 设置导航侧边栏宽度（与顶部单个标签宽度一致） |
 | `metrics.nav.item_height` | `42` | 导航项高度（含 24 图标留白） |
 | `metrics.nav.padding_x` | `12` | 导航项水平内边距 |
 | `metrics.nav.gap` | `4` | 导航项之间的垂直间距 |
@@ -328,7 +328,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     radius.full: 999
     border.width: 1
     content.max_width: 680
-    nav.width: 236
+    nav.width: 190
     nav.item_height: 42
     nav.padding_x: 12
     nav.gap: 4
@@ -504,7 +504,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     radius.full: 999
     border.width: 1
     content.max_width: 680
-    nav.width: 236
+    nav.width: 190
     nav.item_height: 42
     nav.padding_x: 12
     nav.gap: 4

@@ -91,6 +91,10 @@ pub(crate) enum BaudSource {
         base_content: String,
         name: String,
     },
+    /// Change the baud rate of an active serial session: patch its Profile in
+    /// Core and reopen the session so the new transport parameters take effect
+    /// (Core captures serial adapter parameters at `session.open`).
+    ActiveSession { session_id: String, profile_id: String },
 }
 
 /// State of the serial baud-rate selector.
@@ -131,6 +135,27 @@ impl BaudDialog {
             },
             device,
             selected: default_baud_index(),
+            busy: false,
+            error: None,
+        }
+    }
+
+    pub fn new_active(
+        session_id: String,
+        profile_id: String,
+        device: String,
+        current_rate: Option<u32>,
+    ) -> Self {
+        let selected = current_rate
+            .and_then(|rate| BAUD_RATES.iter().position(|candidate| *candidate == rate))
+            .unwrap_or_else(default_baud_index);
+        Self {
+            source: BaudSource::ActiveSession {
+                session_id,
+                profile_id,
+            },
+            device,
+            selected,
             busy: false,
             error: None,
         }
@@ -291,6 +316,46 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Open the shared baud selector for the active serial session. The
+    /// confirmed rate is persisted to the session's Profile and the session is
+    /// reopened (Core binds serial parameters when opening the adapter, so a
+    /// same-id `session.reconnect` would keep the old baud rate).
+    pub(super) fn open_active_serial_baud_dialog(
+        &mut self,
+        session_id: &str,
+        profile_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_read_profile"), cx);
+            return;
+        }
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        if session.info.connection_type != dotterm_protocol::ConnectionType::Serial {
+            return;
+        }
+        let meta = self.profile_meta.get(profile_id);
+        let conn = self.connection_info.get(profile_id);
+        let device = meta
+            .and_then(|m| m.device.clone())
+            .or_else(|| conn.and_then(|c| c.device.clone()))
+            .map(|device| device.trim().to_string())
+            .filter(|device| !device.is_empty())
+            .unwrap_or_else(|| self.profile_display_name(profile_id));
+        let current_rate = meta
+            .and_then(|m| m.baud_rate)
+            .or_else(|| conn.and_then(|c| c.baud_rate));
+        let dialog = BaudDialog::new_active(
+            session_id.to_string(),
+            profile_id.to_string(),
+            device,
+            current_rate,
+        );
+        self.open_baud_dialog(dialog, cx);
+    }
+
     pub(super) fn cancel_baud_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.baud_dialog.take().is_none() {
             return;
@@ -332,6 +397,26 @@ impl GuiApp {
                     baud_rate: rate,
                 };
                 self.submit_profile_draft(draft, cx);
+            }
+            BaudSource::ActiveSession {
+                session_id,
+                profile_id,
+            } => {
+                if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
+                    self.notice_error(t("notices.core_offline_read_profile"), cx);
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                } else {
+                    let rid = self.ipc.profile_read(&profile_id);
+                    self.track(
+                        rid,
+                        super::Pending::SerialBaudChangeFetch {
+                            session_id,
+                            profile_id,
+                            baud_rate: rate,
+                        },
+                    );
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                }
             }
         }
         cx.notify();
@@ -537,6 +622,29 @@ mod tests {
         dialog.move_selection(10_000);
         assert!(BAUD_RATES.contains(&dialog.selected_rate()));
         assert_eq!(dialog.device, "COM3");
+    }
+
+    #[test]
+    fn active_session_baud_dialog_selects_current_rate() {
+        let dialog = BaudDialog::new_active(
+            "s1".into(),
+            "serial-com3".into(),
+            "COM3".into(),
+            Some(9600),
+        );
+        assert_eq!(dialog.selected_rate(), 9600);
+        assert!(matches!(
+            dialog.source,
+            BaudSource::ActiveSession { .. }
+        ));
+        // Unknown/absent current rates fall back to the default highlighted rate.
+        let fallback = BaudDialog::new_active(
+            "s1".into(),
+            "serial-com3".into(),
+            "COM3".into(),
+            Some(12345),
+        );
+        assert_eq!(fallback.selected_rate(), 115200);
     }
 
     #[test]

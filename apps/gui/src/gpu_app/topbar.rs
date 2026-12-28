@@ -210,17 +210,18 @@ impl GuiApp {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
-                        // Clicking the overflow trigger itself must let its
-                        // click handler toggle closed instead of reopening.
+                        // The backdrop occludes the overflow trigger, so a
+                        // repeat click on it hits this handler rather than the
+                        // trigger click listener; close unconditionally so the
+                        // popup collapses instead of staying open/reopening.
                         let pos = event.position;
                         let on_trigger = pos.x >= px(overflow_x)
                             && pos.x <= px(overflow_x + overflow_button_width)
                             && pos.y >= px(0.0)
                             && pos.y <= px(bar_h);
-                        if !on_trigger {
-                            this.overflow_open = false;
-                            cx.notify();
-                        }
+                        let _ = on_trigger;
+                        this.overflow_open = false;
+                        cx.notify();
                     }),
                 )
                 .on_mouse_down(

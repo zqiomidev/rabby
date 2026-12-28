@@ -406,24 +406,16 @@ impl GuiApp {
             .with_priority(10)
             .into_any_element(),
         };
-        let anchors = self.settings_ui.config_panels.dropdown_anchors.clone();
-        let close_kind = kind.clone();
         let close_left = move |this: &mut GuiApp,
-                               event: &gpui::MouseDownEvent,
+                               _event: &gpui::MouseDownEvent,
                                _window: &mut Window,
                                cx: &mut Context<GuiApp>| {
-            let key = PanelAnchorKey::from_kind(&close_kind);
-            let on_trigger = anchors.borrow().get(&key).is_some_and(|bounds| {
-                let pos = event.position;
-                pos.x >= bounds.origin.x
-                    && pos.x <= bounds.origin.x + bounds.size.width
-                    && pos.y >= bounds.origin.y
-                    && pos.y <= bounds.origin.y + bounds.size.height
-            });
-            if !on_trigger {
-                this.settings_ui.config_panels.dropdown = None;
-                cx.notify();
-            }
+            // The backdrop occludes the trigger, so a repeat click on the open
+            // trigger hits this handler rather than the trigger click listener.
+            // Close unconditionally instead of keeping the panel open (or
+            // closing here and letting the trigger reopen it).
+            this.settings_ui.config_panels.dropdown = None;
+            cx.notify();
         };
         let close_right = |this: &mut GuiApp,
                            _event: &gpui::MouseDownEvent,

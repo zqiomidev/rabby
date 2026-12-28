@@ -370,6 +370,43 @@ impl GuiApp {
                     None => self.notice_error(t("connection.serial_no_device"), cx),
                 }
             }
+            Pending::SerialBaudChangeFetch {
+                session_id,
+                profile_id,
+                baud_rate,
+            } => {
+                // Patch only `connection.baud_rate` (comments and every other
+                // field preserved), then save via Core; the save completion
+                // reopens this serial session so the adapter binds the new baud.
+                let current = quick_connect::parse_profile_connection(&doc.content).baud_rate;
+                if current == Some(baud_rate) {
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                    cx.notify();
+                } else if matches!(self.connection, ConnectionStatus::Online { .. }) {
+                    let updated = quick_connect::patch_serial_baud_and_id(
+                        &doc.content,
+                        &doc_id,
+                        baud_rate,
+                    );
+                    if updated == doc.content {
+                        self.pending_focus = Some(FocusTarget::Terminal);
+                        cx.notify();
+                    } else {
+                        let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
+                        self.track(
+                            rid,
+                            Pending::SerialBaudSave {
+                                session_id,
+                                profile_id,
+                                baud_rate,
+                            },
+                        );
+                    }
+                } else {
+                    self.notice_error(t("notices.core_offline_read_profile"), cx);
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                }
+            }
             Pending::AuthPromptFetch {
                 profile_id,
                 placeholder_id,
@@ -521,6 +558,27 @@ impl GuiApp {
             Pending::ConnectionsGroupMoveSave { id } => {
                 let _ = revision;
                 self.on_connections_ui_group_move_saved(id, cx);
+            }
+            Pending::SerialBaudSave {
+                session_id,
+                profile_id,
+                baud_rate,
+            } => {
+                let _ = revision;
+                if let Some(meta) = self.profile_meta.get_mut(&profile_id) {
+                    meta.baud_rate = Some(baud_rate);
+                }
+                if let Some(conn) = self.connection_info.get_mut(&profile_id) {
+                    conn.baud_rate = Some(baud_rate);
+                }
+                self.restart_session_with_profile(&session_id, &profile_id, cx);
+                self.notice_success(
+                    t_args(
+                        "notices.serial_baud_updated",
+                        &[("baud", baud_rate.to_string())],
+                    ),
+                    cx,
+                );
             }
             _ => {}
         }

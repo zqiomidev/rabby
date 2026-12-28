@@ -158,13 +158,56 @@ pub(in crate::gpu_app) fn dropdown_panel(
         let is_selected = item.selected;
         let label = item.label.clone();
         let label_for_click = label.clone();
+        let description = item.description.clone();
         let callback = Rc::clone(&on_select);
-        let row_height = if item.description.is_some() {
+        let has_description = description.is_some();
+        let row_height = if has_description {
             p.metric(MetricsKey::DropdownRowHeightDescription)
         } else {
             p.metric(MetricsKey::DropdownRowHeight)
         };
-        let mut row = BaseButton::new(SharedString::from(format!("{row_id_prefix}-{idx}")))
+        // Two-line rows fit label (20) + gap (2) + description (18) plus 2px
+        // vertical padding inside `dropdown.row_height_description` (44), so a
+        // five-item select still fits `dropdown.max_height` without scrolling.
+        let row_padding_y = if has_description {
+            MetricsKey::SpaceXxs
+        } else {
+            MetricsKey::DropdownRowPaddingY
+        };
+        let mut text_col = div()
+            .flex()
+            .flex_col()
+            .gap(p.metric_rem(MetricsKey::SpaceXxs))
+            .flex_1()
+            .min_w(rp(0.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w(rp(0.0))
+                    .truncate()
+                    .text_size(p.text_metric(MetricsKey::TextBody))
+                    .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                    .font_weight(if is_selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(label.clone())),
+            );
+        if let Some(desc) = description {
+            text_col = text_col.child(
+                div()
+                    .w_full()
+                    .min_w(rp(0.0))
+                    .truncate()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(desc)),
+            );
+        }
+        let row = BaseButton::new(SharedString::from(format!("{row_id_prefix}-{idx}")))
             .accessibility_id(format!("{row_id_prefix}-{idx}"))
             .accessibility_label(label.clone())
             .aria_selected(is_selected)
@@ -174,14 +217,10 @@ pub(in crate::gpu_app) fn dropdown_panel(
             .w_full()
             .min_h(rp(row_height))
             .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
-            .py(p.metric_rem(MetricsKey::DropdownRowPaddingY))
+            .py(p.metric_rem(row_padding_y))
             .rounded(p.metric_rem(MetricsKey::RadiusSm))
             .text_size(p.text_metric(MetricsKey::TextBody))
-            .text_color(if is_selected || is_highlighted {
-                p.text_primary
-            } else {
-                p.text_secondary
-            })
+            .text_color(p.text_primary)
             .bg(if is_highlighted {
                 p.bg_hover
             } else {
@@ -212,38 +251,7 @@ pub(in crate::gpu_app) fn dropdown_panel(
                         div().into_any_element()
                     }),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(p.metric_rem(MetricsKey::SpaceXxs))
-                    .flex_1()
-                    .min_w(rp(0.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w(rp(0.0))
-                            .truncate()
-                            .text_size(p.text_metric(MetricsKey::TextBody))
-                            .text_color(if is_selected {
-                                p.text_primary
-                            } else {
-                                p.text_secondary
-                            })
-                            .child(SharedString::from(label)),
-                    ),
-            );
-        if let Some(desc) = item.description {
-            row = row.child(
-                div()
-                    .min_w(rp(0.0))
-                    .truncate()
-                    .text_size(p.text_metric(MetricsKey::TextDesc))
-                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(desc)),
-            );
-        }
+            .child(text_col);
         row.into_any_element()
     });
     let max_height = if max_height > 0.0 {
@@ -518,5 +526,28 @@ mod tests {
         assert!(prod.contains("pub(in crate::gpu_app) fn dropdown_panel("));
         assert!(prod.contains("pub(in crate::gpu_app) fn menu_panel("));
         assert!(prod.contains("pub(in crate::gpu_app) fn menu_row("));
+    }
+
+    #[test]
+    fn dropdown_panel_stacks_description_below_label() {
+        let source = include_str!("dropdown.rs");
+        let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let panel = prod
+            .split("pub(in crate::gpu_app) fn dropdown_panel(")
+            .nth(1)
+            .and_then(|rest| rest.split("impl GuiApp").next())
+            .expect("dropdown_panel body");
+        // Both label and optional description live inside one vertical text
+        // column (`text_col`), so long descriptions no longer sit beside the
+        // label as a sibling and squeeze/truncate it to zero width.
+        assert!(panel.contains("let mut text_col = div()"));
+        assert!(panel.contains(".flex_col()"));
+        assert!(panel.contains("text_col = text_col.child("));
+        assert!(panel.contains(".child(text_col)"));
+        assert!(!panel.contains("row = row.child("));
+        assert!(panel.contains("text_color(p.text_primary)"));
+        assert!(panel.contains("text_color(p.text_secondary)"));
+        assert!(panel.contains("MetricsKey::DropdownRowHeightDescription"));
+        assert!(panel.contains("MetricsKey::SpaceXxs"));
     }
 }

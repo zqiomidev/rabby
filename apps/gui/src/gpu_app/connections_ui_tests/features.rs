@@ -121,6 +121,57 @@ fn modal_backdrop_blocks_main_page_clicks(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn dropdown_trigger_click_reopens_and_collapses(cx: &mut TestAppContext) {
+    let mut env = open_env(cx);
+    env.open_new_template(cx, 0);
+    env.wait_element(cx, "cu-input:modal.host", true, 3000, "ssh modal");
+
+    // Clicking the trigger opens the anchored panel.
+    env.click(cx, "ui-select-ConnectionMode");
+    env.wait_element(cx, "ui-dropdown-row-0", true, 2500, "connection mode open");
+
+    // Repeat click on the same trigger collapses it (the backdrop occludes
+    // the trigger, so it must close on that press instead of staying open or
+    // closing then being reopened by the trigger click).
+    env.click(cx, "ui-select-ConnectionMode");
+    env.wait_element(
+        cx,
+        "ui-dropdown-row-0",
+        false,
+        2500,
+        "connection mode collapsed by trigger",
+    );
+    assert_eq!(
+        env.app_read(cx, |app, _| app.test_connections_dropdown()),
+        None
+    );
+
+    // It can be opened again and a row click still selects/closes.
+    env.click(cx, "ui-select-ConnectionMode");
+    env.wait_element(cx, "ui-dropdown-row-0", true, 2500, "connection mode reopened");
+    env.click(cx, "ui-dropdown-row-2");
+    env.wait_element(cx, "ui-dropdown-row-0", false, 2500, "connection mode row selected");
+    assert_eq!(
+        env.app_read(cx, |app, _| app.test_connections_modal_connection_mode()),
+        Some("jump_host")
+    );
+
+    // The script options gear button (shared anchored trigger + popup panel)
+    // collapses on repeat click too.
+    click_tab(&mut env, cx, "login-scripts");
+    env.click(cx, "ui-script-add");
+    env.wait_element(cx, "ui-script-menu-0", true, 2500, "script menu trigger");
+    env.click(cx, "ui-script-menu-0");
+    env.wait_element(cx, "ui-dropdown-row-0", true, 2500, "script menu open");
+    env.click(cx, "ui-script-menu-0");
+    env.wait_element(cx, "ui-dropdown-row-0", false, 2500, "script menu collapsed by trigger");
+    assert_eq!(
+        env.app_read(cx, |app, _| app.test_connections_dropdown()),
+        None
+    );
+}
+
+#[gpui_kit::test]
 fn ssh_proxy_advanced_ciphers_theme_scripts_and_input_persist(cx: &mut TestAppContext) {
     let mut env = open_env(cx);
     env.open_new_template(cx, 0);

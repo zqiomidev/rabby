@@ -537,6 +537,23 @@ impl GuiApp {
                 );
                 self.pending_focus = Some(FocusTarget::Terminal);
             }
+            Pending::SerialBaudChangeFetch { .. } => {
+                self.notice_error(
+                    t_args("notices.profile_read_failed", &[("message", message.to_string())]),
+                    cx,
+                );
+                self.pending_focus = Some(FocusTarget::Terminal);
+            }
+            Pending::SerialBaudSave { .. } => {
+                self.notice_error(
+                    t_args(
+                        "notices.save_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+                self.pending_focus = Some(FocusTarget::Terminal);
+            }
             Pending::SessionSnapshot { session_id } => {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.snapshot_in_flight = false;
