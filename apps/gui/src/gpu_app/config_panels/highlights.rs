@@ -20,6 +20,23 @@ impl GuiApp {
         let enabled = self.settings.highlights_enabled;
         let open_kind = self.settings_ui.config_panels.dropdown.clone();
         let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
+        let master_card = feature_master_switch(
+            p,
+            "settings-highlights-enabled",
+            t("settings.highlights.enabled"),
+            t("settings.highlights.master_desc"),
+            enabled,
+            Vec::new(),
+            cx,
+            |this, cx| this.toggle_highlights_enabled(cx),
+        );
+        if !enabled {
+            // Master switch off: terminal highlighting is inactive and the
+            // groups/binding configuration is hidden (retained in config).
+            return PageShell::new(t("settings.nav.highlights"))
+                .child(master_card)
+                .render(p);
+        }
 
         let tabs = panel_tabs(
             p,
@@ -506,19 +523,9 @@ impl GuiApp {
             }
         }
 
-        let master_row = FormRow::new(t("settings.highlights.enabled"))
-            .description(t("settings.highlights.master_desc"))
-            .control(toggle_switch(
-                "settings-highlights-enabled",
-                p,
-                enabled,
-                cx,
-                |this, cx| this.toggle_highlights_enabled(cx),
-            ))
-            .render(p);
         PageShell::new(t("settings.nav.highlights"))
+            .child(master_card)
             .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tabs))
-            .child(section_card(p, None, vec![master_row]))
             .children(body)
             .render(p)
     }

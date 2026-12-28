@@ -587,6 +587,11 @@ impl GuiApp {
             }
             Shortcut::SwitchSurface(index) => self.switch_surface(index, window, cx),
             Shortcut::FocusCommand => {
+                if !self.quick_commands_enabled() {
+                    // Bottom command dock is hidden while the feature master
+                    // switch is off; consume the shortcut as a safe no-op.
+                    return true;
+                }
                 if self.focus_mode {
                     self.focus_mode = false;
                 }

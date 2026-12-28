@@ -517,7 +517,7 @@ settings:
       access: "访问控制"
       sessions: "会话绑定"
     enabled: "启用 MCP 服务"
-    enabled_desc: "开启后随软件在本机提供 HTTP MCP 服务，供外部 Agent 调用"
+    enabled_desc: "开启后在本机提供 HTTP MCP 服务；关闭后隐藏其余设置并停止监听"
     bind_ip: "监听地址"
     bind_ip_desc: "默认 127.0.0.1，仅本机可访问"
     bind_port: "监听端口"
@@ -679,6 +679,8 @@ settings:
 
   logging:
     description: "保存终端会话的输入输出记录；默认关闭，可按分组开启。"
+    feature_enabled: "启用会话日志"
+    feature_enabled_desc: "关闭后隐藏会话日志设置与状态栏录制入口，新建会话不再自动录制"
     tab:
       record: "录制"
       rotate: "轮转与保留"
@@ -748,7 +750,7 @@ settings:
       scope: "分组 / 会话"
       group: "高亮组"
     group_name_required: "组名称不能为空"
-    master_desc: "总开关；可在「会话绑定」中为分组或会话单独关闭高亮"
+    master_desc: "总开关；关闭后隐藏高亮设置且终端高亮不生效"
     default_group: "默认组"
     groups: "高亮组"
     rules: "高亮规则"
@@ -799,6 +801,8 @@ settings:
       both: "两者"
   quick_commands:
     description: "配置底部命令栏的快捷命令；按分组或会话指定使用的命令组。"
+    enabled: "启用快速命令"
+    enabled_desc: "关闭后隐藏底部命令栏与状态栏命令栏入口，已保存的命令组保留"
     tab:
       groups: "命令组"
       binding: "会话绑定"

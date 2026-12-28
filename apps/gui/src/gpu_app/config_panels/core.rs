@@ -154,6 +154,31 @@ pub(super) fn panel_line(
         .render(p)
 }
 
+/// Shared top-of-page feature master switch row used by the session logging,
+/// highlights, quick commands and MCP settings pages: one section card with a
+/// FormRow (title + short description on the left, toggle on the right). Pages
+/// render this card alone when the switch is off and hide their tabs/content.
+pub(in crate::gpu_app) fn feature_master_switch(
+    p: &Palette,
+    id: &'static str,
+    title: impl Into<String>,
+    description: impl Into<String>,
+    enabled: bool,
+    errors: Vec<(String, bool)>,
+    cx: &mut Context<GuiApp>,
+    on_toggle: impl Fn(&mut GuiApp, &mut Context<GuiApp>) + 'static,
+) -> AnyElement {
+    let align_start = !errors.is_empty();
+    let mut row = FormRow::new(title)
+        .description(description)
+        .control(toggle_switch(id, p, enabled, cx, on_toggle))
+        .errors(errors);
+    if align_start {
+        row = row.align_start();
+    }
+    section_card(p, None, vec![row.render(p)])
+}
+
 pub(super) fn swatch_box(p: &Palette, color: &str) -> AnyElement {
     let color = color.trim();
     let bg = match color.parse::<dotterm_theme::Color>() {

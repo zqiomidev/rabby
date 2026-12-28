@@ -71,6 +71,11 @@ impl Default for QuickCommandGroup {
 pub struct QuickCommandsFile {
     #[serde(default = "default_version")]
     pub version: u32,
+    /// Feature master switch for quick commands / the bottom command dock
+    /// (default `true`). When `false`, groups are preserved on disk but the
+    /// dock and status-bar toggle are hidden.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     #[serde(default = "default_group_id")]
     pub default_group: String,
     #[serde(default)]
@@ -81,6 +86,10 @@ fn default_version() -> u32 {
     QUICK_COMMANDS_VERSION
 }
 
+fn default_enabled() -> bool {
+    true
+}
+
 fn default_group_id() -> String {
     DEFAULT_GROUP_ID.to_string()
 }
@@ -89,6 +98,7 @@ impl Default for QuickCommandsFile {
     fn default() -> Self {
         Self {
             version: QUICK_COMMANDS_VERSION,
+            enabled: true,
             default_group: DEFAULT_GROUP_ID.to_string(),
             groups: vec![QuickCommandGroup::default()],
         }
@@ -164,6 +174,7 @@ impl QuickCommandsFile {
         };
         Ok(Self {
             version: QUICK_COMMANDS_VERSION,
+            enabled: self.enabled,
             default_group,
             groups,
         })
@@ -382,6 +393,34 @@ impl QuickCommandsStore {
         self.save_quick_commands_file(&file)
     }
 
+    /// Feature master switch (`quick_commands.json` `enabled`). Reads the
+    /// cached flag without cloning the command groups.
+    pub fn feature_enabled(&self) -> bool {
+        let mut state = lock_or_recover(&self.state);
+        if state.quick_commands.is_none() {
+            state.quick_commands = Some(
+                self.load_from_disk()
+                    .unwrap_or_else(Self::default_quick_commands_file),
+            );
+        }
+        state
+            .quick_commands
+            .as_ref()
+            .map(|file| file.enabled)
+            .unwrap_or(true)
+    }
+
+    /// Persist the feature master switch while preserving every command group
+    /// and per-session visibility state.
+    pub fn set_feature_enabled(&self, enabled: bool) -> Result<(), String> {
+        let mut file = self.quick_commands_file();
+        if file.enabled == enabled {
+            return Ok(());
+        }
+        file.enabled = enabled;
+        self.save_quick_commands_file(&file)
+    }
+
     pub fn visible_for(&self, session_id: &str) -> bool {
         lock_or_recover(&self.state)
             .visible
@@ -505,6 +544,69 @@ mod tests {
     }
 
     #[test]
+    fn enabled_master_switch_defaults_true_and_round_trips() {
+        // Documents without `enabled` default to true (feature on).
+        let file = QuickCommandsFile::parse(
+            r#"{"version":2,"default_group":"default","groups":[{"id":"default","commands":[{"id":"d","command":"echo d"}]}]}"#,
+        )
+        .unwrap();
+        assert!(file.enabled);
+        let json = file.to_json().unwrap();
+        assert!(json.contains("\"enabled\": true"), "{json}");
+
+        // Disabled document round-trips and keeps its groups.
+        let file = QuickCommandsFile::parse(
+            r#"{"version":2,"enabled":false,"default_group":"default","groups":[{"id":"default","commands":[{"id":"d","command":"echo d"}]},{"id":"ops","name":"Ops","commands":[{"id":"o","command":"echo o"}]}]}"#,
+        )
+        .unwrap();
+        assert!(!file.enabled);
+        assert_eq!(file.groups.len(), 2);
+        let reloaded = QuickCommandsFile::parse(&file.to_json().unwrap()).unwrap();
+        assert_eq!(reloaded, file);
+    }
+
+    #[test]
+    fn store_feature_toggle_persists_and_preserves_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = QuickCommandsStore::with_data_dir(dir.path());
+        assert!(store.feature_enabled());
+        let mut file = store.quick_commands_file();
+        file.groups.push(QuickCommandGroup {
+            id: "ops".into(),
+            name: "Ops".into(),
+            commands: vec![PluginQuickCommandItem {
+                id: "deploy".into(),
+                name: Some("Deploy".into()),
+                command: "make deploy".into(),
+                description: None,
+            }],
+            ..Default::default()
+        });
+        store.save_quick_commands_file(&file).unwrap();
+        store.set_feature_enabled(false).unwrap();
+        assert!(!store.feature_enabled());
+        let path = dir.path().join(QUICK_COMMANDS_FILE);
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(on_disk["enabled"], serde_json::Value::Bool(false));
+        assert_eq!(on_disk["groups"].as_array().unwrap().len(), 2);
+
+        // A fresh store (restart) reads the persisted disabled flag and keeps groups.
+        let reloaded = QuickCommandsStore::with_data_dir(dir.path());
+        assert!(!reloaded.feature_enabled());
+        assert!(reloaded
+            .quick_commands_file()
+            .groups
+            .iter()
+            .any(|g| g.id == "ops"));
+
+        // Re-enabling restores availability with groups intact.
+        reloaded.set_feature_enabled(true).unwrap();
+        assert!(reloaded.feature_enabled());
+        assert_eq!(reloaded.quick_commands_file().groups.len(), 2);
+    }
+
+    #[test]
     fn v2_groups_resolve_by_session_and_default_fallback() {
         let file = QuickCommandsFile::parse(
             r#"{
@@ -533,6 +635,7 @@ mod tests {
             version: 2,
             default_group: "default".into(),
             groups: vec![QuickCommandGroup::default(), QuickCommandGroup::default()],
+            ..Default::default()
         };
         assert!(dup.sanitize().is_err());
         let bad = QuickCommandsFile {
@@ -547,6 +650,7 @@ mod tests {
                 }],
                 ..Default::default()
             }],
+            ..Default::default()
         };
         assert!(bad.sanitize().is_err());
     }

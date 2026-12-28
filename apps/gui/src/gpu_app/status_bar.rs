@@ -67,6 +67,27 @@ pub(super) fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Native right-side action segments rendered before external plugin items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct StatusActionSegments {
+    pub command_bar: bool,
+    pub recording: bool,
+}
+
+/// Visibility of the native right-side action segments from the two feature
+/// master switches: quick commands (`quick_commands.json` `enabled`) controls
+/// the command-bar toggle, session logging (`logging.sessions.feature_enabled`)
+/// controls the recording toggle. Order stays `command_bar` then `recording`.
+pub(super) fn status_action_segments(
+    quick_commands_enabled: bool,
+    session_logging_enabled: bool,
+) -> StatusActionSegments {
+    StatusActionSegments {
+        command_bar: quick_commands_enabled,
+        recording: session_logging_enabled,
+    }
+}
+
 pub(super) fn format_rate(bytes_per_sec: f64) -> String {
     let rounded = if bytes_per_sec.is_finite() && bytes_per_sec > 0.0 {
         bytes_per_sec.round() as u64
@@ -388,9 +409,19 @@ impl GuiApp {
 
         // Native command-bar toggle (order 30) + native logging recording
         // segment (order 40), followed by external plugin data contributions.
+        // Each native segment is omitted entirely when its feature master
+        // switch is off; remaining segments keep the same right-aligned order.
+        let segments = status_action_segments(
+            self.quick_commands_enabled(),
+            self.settings.session_logging_enabled,
+        );
         let mut plugin_segments: Vec<AnyElement> = Vec::new();
-        plugin_segments.push(self.render_command_bar_segment(&p, cx));
-        plugin_segments.push(self.render_recording_segment(&session_id, recording, &p, cx));
+        if segments.command_bar {
+            plugin_segments.push(self.render_command_bar_segment(&p, cx));
+        }
+        if segments.recording {
+            plugin_segments.push(self.render_recording_segment(&session_id, recording, &p, cx));
+        }
         let mut external_entries: Vec<(String, PluginStatusBarItem)> = Vec::new();
         for plugin in &self.plugins {
             for item in &plugin.contributions.status_bar {
@@ -565,6 +596,38 @@ mod tests {
         assert_eq!(format_rate(0.0), "0 B/s");
         assert_eq!(format_rate(2048.0), "2.0 KB/s");
         assert_eq!(format_rate(-5.0), "0 B/s");
+    }
+
+    #[test]
+    fn status_action_segments_follow_feature_master_switches() {
+        assert_eq!(
+            status_action_segments(true, true),
+            StatusActionSegments {
+                command_bar: true,
+                recording: true
+            }
+        );
+        assert_eq!(
+            status_action_segments(false, true),
+            StatusActionSegments {
+                command_bar: false,
+                recording: true
+            }
+        );
+        assert_eq!(
+            status_action_segments(true, false),
+            StatusActionSegments {
+                command_bar: true,
+                recording: false
+            }
+        );
+        assert_eq!(
+            status_action_segments(false, false),
+            StatusActionSegments {
+                command_bar: false,
+                recording: false
+            }
+        );
     }
 
     #[test]

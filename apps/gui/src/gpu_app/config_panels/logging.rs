@@ -17,6 +17,25 @@ impl GuiApp {
         let field_err = |key: &str| err_map.get(key).cloned();
         let numeric_width = p.metric(MetricsKey::ControlWidthNumeric);
         let select_width = p.metric(MetricsKey::SelectWidth);
+        let enabled = form.sessions_feature_enabled;
+        let master_card = feature_master_switch(
+            p,
+            "settings-logging-enabled",
+            t("settings.logging.feature_enabled"),
+            t("settings.logging.feature_enabled_desc"),
+            enabled,
+            Vec::new(),
+            cx,
+            |this, cx| this.toggle_logging_enabled(cx),
+        );
+        if !enabled {
+            // Master switch off: show only the switch card (sub-config and
+            // session-binding settings stay persisted and return on re-enable).
+            return PageShell::new(t("settings.nav.logging"))
+                .description(t("settings.logging.description"))
+                .child(master_card)
+                .render(p);
+        }
 
         let tabs = panel_tabs(
             p,
@@ -378,9 +397,16 @@ impl GuiApp {
 
         PageShell::new(t("settings.nav.logging"))
             .description(t("settings.logging.description"))
+            .child(master_card)
             .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tabs))
             .children(body)
             .render(p)
+    }
+
+    pub(in crate::gpu_app) fn toggle_logging_enabled(&mut self, cx: &mut Context<Self>) {
+        let current = self.settings_ui.config_panels.logging.sessions_feature_enabled;
+        self.settings_ui.config_panels.logging.sessions_feature_enabled = !current;
+        self.commit_logging(cx);
     }
 
     pub(in crate::gpu_app) fn commit_logging(&mut self, cx: &mut Context<Self>) {

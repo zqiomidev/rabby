@@ -256,6 +256,8 @@ impl GuiApp {
             self.settings.editor = parsed.editor.clone();
             self.settings.highlights = parsed.highlights.clone();
             self.settings.highlights_enabled = parsed.highlights_enabled;
+            self.settings.session_logging_enabled = parsed.session_logging_enabled;
+            self.sync_session_logging_feature_gate();
             self.settings.highlight_groups = parsed.highlight_groups.clone();
             self.settings.highlight_disabled_groups = parsed.highlight_disabled_groups.clone();
             self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();

@@ -205,6 +205,19 @@ impl GuiApp {
 
 }
 impl GuiApp {
+    /// Clear local recording indicators when the session-logging feature master
+    /// switch is off. Core stops active recordings on global reload; clearing
+    /// the local flag keeps the UI consistent (the recording segment is hidden
+    /// and a later re-enable starts from the real stopped state).
+    pub(in crate::gpu_app) fn sync_session_logging_feature_gate(&mut self) {
+        if self.settings.session_logging_enabled {
+            return;
+        }
+        for session in self.sessions.values_mut() {
+            session.info.recording = false;
+        }
+    }
+
     /// Re-apply locally parsed settings after a settings patch or a saved /
     /// reloaded `global` document. Preserves in-flight workspace layout edits.
     pub(in crate::gpu_app) fn apply_global_content_locally(
@@ -220,6 +233,7 @@ impl GuiApp {
         if preserve_layout {
             self.settings.layout = previous_layout;
         }
+        self.sync_session_logging_feature_gate();
         self.keymap_bindings = KeymapBindings::from_profile(
             &self.settings.keymap_bindings,
             &self.settings.keymap_disabled_bindings,

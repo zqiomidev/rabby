@@ -3,6 +3,26 @@
 use super::*;
 
 impl GuiApp {
+    pub(in crate::gpu_app) fn toggle_quick_commands_enabled(&mut self, cx: &mut Context<Self>) {
+        let next = !self.quick_commands_store.feature_enabled();
+        match self.quick_commands_store.set_feature_enabled(next) {
+            Ok(()) => {
+                if !next {
+                    self.bottom_menu_open = false;
+                    self.quick_dialog = None;
+                }
+                self.notice_success(t("settings.quick_commands.saved"), cx);
+            }
+            Err(message) => {
+                self.notice_error(
+                    t_args("settings.quick_commands.save_failed", &[("message", message)]),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
     pub(in crate::gpu_app) fn render_config_quick_commands(
         &mut self,
         p: &Palette,
@@ -10,6 +30,24 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let file = self.quick_commands_store.quick_commands_file();
+        let enabled = file.enabled;
+        let master_card = feature_master_switch(
+            p,
+            "settings-quick-commands-enabled",
+            t("settings.quick_commands.enabled"),
+            t("settings.quick_commands.enabled_desc"),
+            enabled,
+            Vec::new(),
+            cx,
+            |this, cx| this.toggle_quick_commands_enabled(cx),
+        );
+        if !enabled {
+            // Master switch off: the dock and status-bar entry are hidden and
+            // command groups stay persisted without being shown here.
+            return PageShell::new(t("settings.nav.quick_commands"))
+                .child(master_card)
+                .render(p);
+        }
         let selected = self.settings_ui.config_panels.cmd_group.clone();
         let selected = if file.groups.iter().any(|g| g.id == selected) {
             selected
@@ -424,6 +462,7 @@ impl GuiApp {
         }
 
         PageShell::new(t("settings.nav.quick_commands"))
+            .child(master_card)
             .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tabs))
             .children(body)
             .render(p)

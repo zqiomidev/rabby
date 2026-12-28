@@ -432,11 +432,20 @@ impl GuiApp {
         }
     }
 
+    /// Feature master switch for quick commands / the bottom command dock
+    /// (`quick_commands.json` `enabled`, default `true`).
+    pub(crate) fn quick_commands_enabled(&self) -> bool {
+        self.quick_commands_store.feature_enabled()
+    }
+
     /// Whether the bottom command dock is visible for the active session: it
     /// is hidden by default and each session keeps its own toggle state
-    /// (follows the session when switching tabs). Also hidden in focus mode.
+    /// (follows the session when switching tabs). Also hidden in focus mode
+    /// and whenever the quick-commands feature master switch is off (the
+    /// per-session toggle state is preserved, not cleared).
     pub(crate) fn bottom_bar_visible(&self) -> bool {
-        !self.focus_mode
+        self.quick_commands_enabled()
+            && !self.focus_mode
             && self
                 .active_session_id()
                 .and_then(|id| self.sessions.get(&id))

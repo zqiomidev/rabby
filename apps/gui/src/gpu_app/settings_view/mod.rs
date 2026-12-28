@@ -19,7 +19,7 @@ use gpui::{
 use gpui_kit::TestSupportExt as _;
 
 use super::config_panels::{
-    panel_binding_list, panel_binding_setting_row, panel_group_dot,
+    feature_master_switch, panel_binding_list, panel_binding_setting_row, panel_group_dot,
     PanelBindingChild, PanelBindingGroup,
 };
 use super::icons::{ui_icon_inline, ui_icon_nav};

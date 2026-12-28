@@ -20,6 +20,29 @@ impl GuiApp {
             }
         }
 
+        let enabled = form.enabled;
+        let mut enabled_errors = mcp_errors_for(&inline_errors, "enabled");
+        enabled_errors.extend(mcp_errors_for(&inline_errors, "transports"));
+        enabled_errors.extend(mcp_errors_for(&inline_errors, "auto_start"));
+        let master_card = feature_master_switch(
+            p,
+            "settings-mcp-enabled",
+            t("settings.mcp.enabled"),
+            t("settings.mcp.enabled_desc"),
+            enabled,
+            enabled_errors,
+            cx,
+            move |this, cx| this.set_mcp_enabled(!enabled, cx),
+        );
+        if !enabled {
+            // Master switch off: Core keeps the listener stopped/disabled and
+            // the page shows only the switch card (tabs/cards hidden).
+            return PageShell::new(t("settings.nav.mcp"))
+                .description(t("settings.mcp.description"))
+                .child(master_card)
+                .render(p);
+        }
+
         let mut rows: Vec<AnyElement> = Vec::new();
         match active_tab {
             McpTab::Basic => {
@@ -200,27 +223,10 @@ impl GuiApp {
                             .child(SharedString::from(mcp_service_error_text(&raw))),
                     );
                 }
-                let enabled = form.enabled;
-                let mut enabled_errors = mcp_errors_for(&inline_errors, "enabled");
-                enabled_errors.extend(mcp_errors_for(&inline_errors, "transports"));
-                enabled_errors.extend(mcp_errors_for(&inline_errors, "auto_start"));
-                let enabled_row = mcp_form_row(
-                    p,
-                    t("settings.mcp.enabled"),
-                    Some(t("settings.mcp.enabled_desc")),
-                    toggle_switch(
-                        "settings-mcp-enabled",
-                        p,
-                        enabled,
-                        cx,
-                        move |this, cx| this.set_mcp_enabled(!enabled, cx),
-                    ),
-                    enabled_errors,
-                );
                 rows.push(section_card(
                     p,
                     Some(&t("settings.mcp.section.service")),
-                    vec![enabled_row, status_block.into_any_element()],
+                    vec![status_block.into_any_element()],
                 ));
 
                 // ---- 卡片 2: 监听与认证（HTTP 专属，即时生效） ----
@@ -711,6 +717,7 @@ impl GuiApp {
 
         let mut shell = PageShell::new(t("settings.nav.mcp"))
             .description(t("settings.mcp.description"))
+            .child(master_card)
             .child(
                 div()
                     .mb(p.metric_rem(MetricsKey::SpaceMd))

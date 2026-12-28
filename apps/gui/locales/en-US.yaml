@@ -517,7 +517,7 @@ settings:
       access: "Access control"
       sessions: "Session binding"
     enabled: "Enable MCP service"
-    enabled_desc: "Serve a local HTTP MCP service for external agents while Dotterm is running"
+    enabled_desc: "Serve a local HTTP MCP service while enabled; when off, other settings are hidden and the listener stops"
     bind_ip: "Bind address"
     bind_ip_desc: "Defaults to 127.0.0.1 (loopback only)"
     bind_port: "Bind port"
@@ -679,6 +679,8 @@ settings:
 
   logging:
     description: "Save terminal session input/output records; off by default, can be enabled per group."
+    feature_enabled: "Enable session logging"
+    feature_enabled_desc: "When off, hides session logging settings and the status-bar recording entry; new sessions no longer auto-record"
     tab:
       record: "Recording"
       rotate: "Rotation & retention"
@@ -748,7 +750,7 @@ settings:
       scope: "Group / Session"
       group: "Highlight group"
     group_name_required: "Group name is required"
-    master_desc: "Master switch; turn highlighting off per config group or session in Session binding"
+    master_desc: "Master switch; when off, highlight settings are hidden and highlighting is inactive"
     default_group: "Default group"
     groups: "Highlight groups"
     rules: "Highlight rules"
@@ -799,6 +801,8 @@ settings:
       both: "Both"
   quick_commands:
     description: "Configure quick commands for the bottom command bar; choose the command group per config group or session."
+    enabled: "Enable quick commands"
+    enabled_desc: "When off, hides the bottom command bar and status-bar toggle; saved command groups are kept"
     tab:
       groups: "Command groups"
       binding: "Session binding"

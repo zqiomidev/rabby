@@ -23,6 +23,11 @@ use crate::quickbar_logic::draft_args_hint;
 
 impl GuiApp {
     pub(super) fn toggle_bottom_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.quick_commands_enabled() {
+            // Feature master switch off: keep per-session state untouched and
+            // never reveal a hidden dock.
+            return;
+        }
         let Some(active_id) = self.active_session_id() else {
             return;
         };
