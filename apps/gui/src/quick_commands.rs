@@ -66,6 +66,19 @@ impl Default for QuickCommandGroup {
     }
 }
 
+impl QuickCommandGroup {
+    /// Commands that are not sleeping, in configuration order. Sleeping
+    /// commands stay persisted and visible in Settings but never render as
+    /// bottom command bar chips.
+    pub fn active_commands(&self) -> Vec<PluginQuickCommandItem> {
+        self.commands
+            .iter()
+            .filter(|command| command.enabled)
+            .cloned()
+            .collect()
+    }
+}
+
 /// Versioned quick-commands file (`quick_commands.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuickCommandsFile {
@@ -181,20 +194,21 @@ impl QuickCommandsFile {
     }
 
     /// Commands for the default group (used by the quick-command add dialog
-    /// and legacy callers).
+    /// and legacy callers). Sleeping commands are filtered out.
     pub fn default_commands(&self) -> Vec<PluginQuickCommandItem> {
         self.groups
             .iter()
             .find(|g| g.id == self.default_group)
             .or_else(|| self.groups.first())
-            .map(|g| g.commands.clone())
+            .map(QuickCommandGroup::active_commands)
             .unwrap_or_default()
     }
 
     /// Commands for the group bound to `profile_id`, or the default group.
+    /// Sleeping commands are filtered out.
     pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
         self.resolve_group(profile_id)
-            .map(|g| g.commands.clone())
+            .map(QuickCommandGroup::active_commands)
             .unwrap_or_default()
     }
 
@@ -290,12 +304,14 @@ impl QuickCommandsStore {
                 name: Some("清屏".into()),
                 command: "clear".into(),
                 description: None,
+                enabled: true,
             },
             PluginQuickCommandItem {
                 id: "help".into(),
                 name: Some("帮助".into()),
                 command: "help".into(),
                 description: None,
+                enabled: true,
             },
         ]
     }
@@ -349,7 +365,7 @@ impl QuickCommandsStore {
     ) -> Vec<PluginQuickCommandItem> {
         self.quick_commands_file()
             .resolve_group_for(profile_id, profile_group)
-            .map(|g| g.commands.clone())
+            .map(QuickCommandGroup::active_commands)
             .unwrap_or_default()
     }
 
@@ -498,6 +514,7 @@ pub fn sanitize_quick_commands(
             name,
             command,
             description,
+            enabled: item.enabled,
         });
     }
     Ok(out)
@@ -523,6 +540,7 @@ mod tests {
             name: Some("My".into()),
             command: "echo hi".into(),
             description: None,
+            enabled: true,
         }];
         store.save_quick_commands(&items).unwrap();
         let reloaded = QuickCommandsStore::with_data_dir(dir.path());
@@ -579,6 +597,7 @@ mod tests {
                 name: Some("Deploy".into()),
                 command: "make deploy".into(),
                 description: None,
+                enabled: true,
             }],
             ..Default::default()
         });
@@ -630,6 +649,66 @@ mod tests {
     }
 
     #[test]
+    fn sleeping_commands_persist_and_are_filtered_from_resolved_commands() {
+        let file = QuickCommandsFile::parse(
+            r#"{
+                "version": 2,
+                "default_group": "default",
+                "groups": [
+                    {"id":"default","name":"默认","commands":[
+                        {"id":"clear","command":"clear"},
+                        {"id":"sleepy","command":"echo sleepy","enabled":false}
+                    ]},
+                    {"id":"ops","name":"运维","sessions":["prod-ssh"],"commands":[
+                        {"id":"all-sleep","command":"echo off","enabled":false}
+                    ]}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let default_group = file.groups.iter().find(|g| g.id == "default").unwrap();
+        // Missing `enabled` defaults to true; sleeping commands stay persisted.
+        assert!(default_group.commands.iter().find(|c| c.id == "clear").unwrap().enabled);
+        assert!(!default_group.commands.iter().find(|c| c.id == "sleepy").unwrap().enabled);
+        assert_eq!(
+            file.default_commands()
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>(),
+            vec!["clear"]
+        );
+        assert_eq!(
+            file.resolve_commands("windows-pwsh")
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>(),
+            vec!["clear"]
+        );
+        // A bound group whose commands are all sleeping resolves to an empty
+        // chip list without losing the group binding/selection.
+        assert!(file.resolve_commands("prod-ssh").is_empty());
+        assert_eq!(
+            file.resolve_group_for("prod-ssh", None).map(|g| g.id.as_str()),
+            Some("ops")
+        );
+        // Round-trip keeps the sleeping flag.
+        let json = file.to_json().unwrap();
+        assert!(json.contains("\"enabled\": false"), "{json}");
+        let reparsed = QuickCommandsFile::parse(&json).unwrap();
+        assert_eq!(reparsed, file);
+
+        // Sanitizing keeps the sleeping flag intact.
+        let sanitized = sanitize_quick_commands(&default_group.commands).unwrap();
+        assert_eq!(
+            sanitized
+                .iter()
+                .find(|c| c.id == "sleepy")
+                .map(|c| c.enabled),
+            Some(false)
+        );
+    }
+
+    #[test]
     fn sanitize_rejects_duplicate_group_ids_and_invalid_commands() {
         let dup = QuickCommandsFile {
             version: 2,
@@ -647,6 +726,7 @@ mod tests {
                     name: None,
                     command: "   ".into(),
                     description: None,
+                    enabled: true,
                 }],
                 ..Default::default()
             }],

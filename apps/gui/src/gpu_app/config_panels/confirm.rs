@@ -45,10 +45,17 @@ pub(super) fn pending_highlight_rule_delete(
     })
 }
 
+pub(super) fn is_default_highlight_group(settings: &GuiSettings, group: &str) -> bool {
+    settings.named_default_highlight_group() == Some(group)
+}
+
 pub(super) fn pending_highlight_group_delete(
     settings: &GuiSettings,
     group_id: &str,
 ) -> Option<PendingPanelDelete> {
+    if is_default_highlight_group(settings, group_id) {
+        return None;
+    }
     let cfg = settings.highlight_groups.get(group_id)?;
     Some(PendingPanelDelete::HighlightGroup {
         group_id: group_id.to_string(),
@@ -112,6 +119,9 @@ pub(super) fn apply_highlight_rule_delete(
 }
 
 pub(super) fn apply_highlight_group_delete(settings: &mut GuiSettings, group_id: &str) -> bool {
+    if is_default_highlight_group(settings, group_id) {
+        return false;
+    }
     settings.highlight_groups.remove(group_id).is_some()
 }
 
@@ -151,6 +161,10 @@ impl GuiApp {
     }
 
     pub(super) fn request_delete_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        if is_default_highlight_group(&self.settings, group) {
+            self.notice_warning(t("settings.highlights.cannot_delete_default_group"), cx);
+            return;
+        }
         if let Some(pending) = pending_highlight_group_delete(&self.settings, group) {
             self.settings_ui.config_panels.pending_delete = Some(pending);
             cx.notify();

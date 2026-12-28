@@ -220,6 +220,10 @@ impl From<dotterm_protocol::PluginStatusBarItem> for PluginStatusBarItem {
     }
 }
 
+fn default_quick_command_enabled() -> bool {
+    true
+}
+
 /// One quick command contributed by a plugin command bar.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -229,6 +233,9 @@ pub struct PluginQuickCommandItem {
     pub name: Option<String>,
     pub command: String,
     pub description: Option<String>,
+    /// Per-command enabled state (default `true`; `false` = sleeping).
+    #[serde(default = "default_quick_command_enabled")]
+    pub enabled: bool,
 }
 
 impl From<dotterm_protocol::PluginQuickCommandItem> for PluginQuickCommandItem {
@@ -238,6 +245,7 @@ impl From<dotterm_protocol::PluginQuickCommandItem> for PluginQuickCommandItem {
             name: value.name,
             command: value.command,
             description: value.description,
+            enabled: value.enabled,
         }
     }
 }

@@ -58,6 +58,9 @@ pub struct GuiSettings {
     /// Named highlight groups from `logging.highlight_groups.<id>`, bound to
     /// non-builtin session (Profile) ids.
     pub highlight_groups: std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
+    /// Default highlight group (`logging.highlight_default_group`): the
+    /// implicit default group id (`"default"`) or an existing named group id.
+    pub highlight_default_group: String,
     /// Profile group ids whose sessions explicitly disable highlighting.
     pub highlight_disabled_groups: Vec<String>,
     /// Profile ids whose sessions explicitly disable highlighting.
@@ -91,11 +94,22 @@ impl GuiSettings {
             highlights_enabled: self.highlights_enabled,
             highlights: self.highlights.clone(),
             highlight_groups: self.highlight_groups.clone(),
+            highlight_default_group: self.highlight_default_group.clone(),
             highlight_disabled_groups: self.highlight_disabled_groups.clone(),
             highlight_disabled_sessions: self.highlight_disabled_sessions.clone(),
             ..Default::default()
         };
         cfg.resolve_highlight_rules_for(profile_id, profile_group)
+    }
+
+    /// Existing named highlight group currently acting as the default group,
+    /// or `None` when the implicit `logging.highlights` group is the default.
+    pub fn named_default_highlight_group(&self) -> Option<&str> {
+        let raw = self.highlight_default_group.trim();
+        if raw.is_empty() || raw == dotterm_logging::DEFAULT_HIGHLIGHT_GROUP {
+            return None;
+        }
+        self.highlight_groups.contains_key(raw).then_some(raw)
     }
 }
 
@@ -121,6 +135,7 @@ impl Default for GuiSettings {
             highlights_enabled: true,
             session_logging_enabled: true,
             highlight_groups: std::collections::BTreeMap::new(),
+            highlight_default_group: dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string(),
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
             keymap_bindings: Vec::new(),
@@ -300,6 +315,19 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         settings.highlight_groups = parse_highlight_groups_value(
             logging.get("highlight_groups"),
         );
+        let raw_default = logging
+            .get("highlight_default_group")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        settings.highlight_default_group = if raw_default.is_empty()
+            || raw_default == dotterm_logging::DEFAULT_HIGHLIGHT_GROUP
+            || !settings.highlight_groups.contains_key(raw_default)
+        {
+            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+        } else {
+            raw_default.to_string()
+        };
         settings.highlight_disabled_groups = string_values(logging.get("highlight_disabled_groups"));
         settings.highlight_disabled_sessions = string_values(logging.get("highlight_disabled_sessions"));
     } else {
@@ -307,6 +335,8 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         settings.highlights_enabled = true;
         settings.session_logging_enabled = true;
         settings.highlight_groups.clear();
+        settings.highlight_default_group =
+            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string();
         settings.highlight_disabled_groups.clear();
         settings.highlight_disabled_sessions.clear();
     }
@@ -1077,6 +1107,53 @@ logging:
             settings.resolve_highlight_rules_for("plain", None)[0].id,
             "default"
         );
+    }
+
+    #[test]
+    fn highlight_default_group_parses_and_resolves_named_fallback() {
+        let yaml = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  highlights:
+    - id: default
+      pattern: DEFAULT
+  highlight_groups:
+    prod:
+      name: Prod
+      rules:
+        - id: prod
+          pattern: PROD
+    ops:
+      name: Ops
+      rules:
+        - id: ops
+          pattern: OPS
+  highlight_default_group: prod
+"#;
+        let settings = parse_global_settings(yaml);
+        assert_eq!(settings.highlight_default_group, "prod");
+        assert_eq!(settings.named_default_highlight_group(), Some("prod"));
+        // Unbound sessions use the named default group's rules.
+        assert_eq!(settings.resolve_highlight_rules("plain")[0].id, "prod");
+        // Unknown or sentinel values normalize to the implicit default group.
+        let missing = parse_global_settings(
+            "logging:\n  highlight_groups:\n    prod:\n      name: Prod\n      rules: []\n  highlight_default_group: missing\n",
+        );
+        assert_eq!(
+            missing.highlight_default_group,
+            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP
+        );
+        assert!(missing.named_default_highlight_group().is_none());
+        let sentinel = parse_global_settings("logging:\n  highlight_default_group: default\n");
+        assert_eq!(
+            sentinel.highlight_default_group,
+            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP
+        );
+        assert!(sentinel
+            .resolve_highlight_rules("plain")
+            .iter()
+            .any(|rule| rule.id == "timestamp"));
     }
 
 }

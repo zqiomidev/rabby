@@ -29,6 +29,7 @@ fn quick_command(id: &str, name: Option<&str>) -> PluginQuickCommandItem {
         name: name.map(str::to_string),
         command: "echo hi".to_string(),
         description: None,
+        enabled: true,
     }
 }
 
@@ -127,6 +128,41 @@ fn highlight_delete_waits_for_confirmation_and_cancel_keeps_rules() {
     assert!(!apply_highlight_rule_delete(&mut settings, "", "missing"));
     assert!(!apply_highlight_rule_delete(&mut settings, "grp", "gr1"));
     assert!(!apply_highlight_group_delete(&mut settings, "grp"));
+}
+
+#[test]
+fn highlight_default_named_group_cannot_be_deleted() {
+    let mut settings = GuiSettings::default();
+    settings.highlight_groups.insert(
+        "prod".to_string(),
+        HighlightGroupConfig {
+            name: "Prod".to_string(),
+            rules: vec![hl_rule("p1", Some("Prod rule"))],
+            ..Default::default()
+        },
+    );
+    settings.highlight_groups.insert(
+        "ops".to_string(),
+        HighlightGroupConfig {
+            name: "Ops".to_string(),
+            rules: vec![hl_rule("o1", Some("Ops rule"))],
+            ..Default::default()
+        },
+    );
+    settings.highlight_default_group = "prod".to_string();
+    assert!(is_default_highlight_group(&settings, "prod"));
+    assert!(!is_default_highlight_group(&settings, "ops"));
+    assert!(pending_highlight_group_delete(&settings, "prod").is_none());
+    assert!(!apply_highlight_group_delete(&mut settings, "prod"));
+    assert!(settings.highlight_groups.contains_key("prod"));
+
+    // Non-default named groups still delete with confirmation and become
+    // eligible once the implicit group is the default again.
+    assert!(pending_highlight_group_delete(&settings, "ops").is_some());
+    settings.highlight_default_group = "default".to_string();
+    assert!(!is_default_highlight_group(&settings, "prod"));
+    assert!(apply_highlight_group_delete(&mut settings, "prod"));
+    assert!(!settings.highlight_groups.contains_key("prod"));
 }
 
 #[test]

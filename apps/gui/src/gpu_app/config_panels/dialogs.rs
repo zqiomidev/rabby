@@ -192,9 +192,29 @@ impl GuiApp {
 
     pub(super) fn delete_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
         if apply_highlight_group_delete(&mut self.settings, group) {
-            self.settings_ui.config_panels.hl_group.clear();
+            if self.settings_ui.config_panels.hl_group == group {
+                self.settings_ui.config_panels.hl_group.clear();
+            }
             self.commit_highlights(cx);
         }
+    }
+
+    /// Set the default highlight group (`""` / `"default"` = implicit default
+    /// group `logging.highlights`; otherwise an existing named group id).
+    pub(super) fn set_default_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let target = group.trim();
+        let next = if target.is_empty() || target == dotterm_logging::DEFAULT_HIGHLIGHT_GROUP {
+            dotterm_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+        } else if self.settings.highlight_groups.contains_key(target) {
+            target.to_string()
+        } else {
+            return;
+        };
+        if self.settings.highlight_default_group == next {
+            return;
+        }
+        self.settings.highlight_default_group = next;
+        self.commit_highlights(cx);
     }
 
     pub(super) fn submit_group_dialog(&mut self, kind: GroupDialogKind, cx: &mut Context<Self>) {
@@ -322,10 +342,33 @@ impl GuiApp {
 
     pub(super) fn set_default_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
         let mut file = self.quick_commands_store.quick_commands_file();
+        if file.default_group == group {
+            return;
+        }
         if file.groups.iter().any(|g| g.id == group) {
             file.default_group = group.to_string();
             self.commit_command_groups(file, cx);
         }
+    }
+
+    /// Toggle one quick command between enabled and sleeping. Sleeping keeps
+    /// the command persisted in `quick_commands.json` while filtering it out
+    /// of the bottom command bar chips.
+    pub(super) fn toggle_quick_command_sleeping(
+        &mut self,
+        group: &str,
+        command_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut file = self.quick_commands_store.quick_commands_file();
+        let Some(group_cfg) = file.groups.iter_mut().find(|g| g.id == group) else {
+            return;
+        };
+        let Some(command) = group_cfg.commands.iter_mut().find(|c| c.id == command_id) else {
+            return;
+        };
+        command.enabled = !command.enabled;
+        self.commit_command_groups(file, cx);
     }
 
     pub(super) fn delete_command_group(&mut self, group: &str, cx: &mut Context<Self>) {

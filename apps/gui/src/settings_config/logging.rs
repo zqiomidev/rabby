@@ -26,6 +26,9 @@ pub struct LoggingForm {
     pub sessions_max_age_days: String,
     pub sessions_compress: bool,
     pub highlights_enabled: bool,
+    /// Default highlight group (`logging.highlight_default_group`): empty or
+    /// `"default"` means the implicit default group `logging.highlights`.
+    pub highlight_default_group: String,
     /// Explicit per-profile-group recording defaults (missing = inherit).
     pub sessions_group_defaults: std::collections::BTreeMap<String, bool>,
     /// Explicit per-profile recording defaults (missing = inherit group/global).
@@ -51,6 +54,7 @@ impl Default for LoggingForm {
             sessions_max_age_days: "30".into(),
             sessions_compress: false,
             highlights_enabled: true,
+            highlight_default_group: String::new(),
             sessions_group_defaults: std::collections::BTreeMap::new(),
             sessions_profile_defaults: std::collections::BTreeMap::new(),
         }
@@ -150,6 +154,7 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         terminal_input: yaml_bool(logging, "terminal_input", false),
         environment: yaml_bool(logging, "environment", false),
         highlights_enabled: yaml_bool(logging, "highlights_enabled", true),
+        highlight_default_group: yaml_str(logging, "highlight_default_group").to_string(),
         ..Default::default()
     };
     if form.level.is_empty() {
@@ -255,6 +260,14 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
         &["logging", "highlights_enabled"],
         PatchValue::Bool(form.highlights_enabled),
     );
+    let default_group = form.highlight_default_group.trim();
+    if !default_group.is_empty() {
+        p(
+            &mut out,
+            &["logging", "highlight_default_group"],
+            PatchValue::Str(default_group.to_string()),
+        );
+    }
     p(
         &mut out,
         &["logging", "app", "enabled"],

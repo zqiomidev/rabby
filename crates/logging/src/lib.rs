@@ -29,7 +29,7 @@ pub use config::{
     safe_file_prefix, sanitize_prefix, validate_log_dir, AppLogConfig, AppLogFormat, HighlightGroupConfig,
     LogLevel, LoggingConfig, ResolvedAppLog, ResolvedRotation, ResolvedSessionLog, RotationConfig,
     RotationSchedule, SessionLogConfig, SessionLogFormat, TerminalLoggingConfig, Timezone,
-    DEFAULT_QUEUE_CAPACITY, LOG_DIR_ENV,
+    DEFAULT_HIGHLIGHT_GROUP, DEFAULT_QUEUE_CAPACITY, LOG_DIR_ENV,
 };
 pub use highlights::{
     compile_highlight_pattern, compile_highlight_pattern_for, validate_highlight_rules,
@@ -392,6 +392,58 @@ mod tests {
         assert!(cfg.resolve_highlight_rules_for("plain", Some("quiet-group")).is_empty());
         // Unmatched sessions fall back to default rules.
         assert_eq!(cfg.resolve_highlight_rules_for("plain", None)[0].id, "default");
+    }
+
+    #[test]
+    fn highlight_default_group_can_point_to_a_named_group() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{
+                "highlights": [{"id":"default","pattern":"DEFAULT"}],
+                "highlight_groups": {
+                    "prod": {
+                        "name": "Prod",
+                        "rules": [{"id":"prod","pattern":"PROD"}]
+                    },
+                    "quiet": {
+                        "name": "Quiet",
+                        "enabled": false,
+                        "rules": [{"id":"never","pattern":"NEVER"}]
+                    },
+                    "ops": {
+                        "name": "Ops",
+                        "sessions": ["ops-box"],
+                        "rules": [{"id":"ops","pattern":"OPS"}]
+                    }
+                },
+                "highlight_default_group": "prod"
+            }"##,
+        )
+        .unwrap();
+        // Unbound sessions (including built-in ones) use the named default.
+        assert_eq!(cfg.resolve_highlight_rules("windows-pwsh")[0].id, "prod");
+        assert_eq!(cfg.resolve_highlight_rules_for("plain", None)[0].id, "prod");
+        assert_eq!(
+            cfg.resolve_highlight_rules_for("other-group", Some("unbound-group"))[0].id,
+            "prod"
+        );
+        // Explicit session binding still wins over the default group.
+        assert_eq!(cfg.resolve_highlight_rules("ops-box")[0].id, "ops");
+
+        // A disabled named default group turns highlighting off.
+        let mut quiet = cfg.clone();
+        quiet.highlight_default_group = "quiet".into();
+        assert!(quiet.resolve_highlight_rules("windows-pwsh").is_empty());
+
+        // Unknown / empty / "default" values fall back to `logging.highlights`.
+        let mut missing = cfg.clone();
+        missing.highlight_default_group = "missing".into();
+        assert_eq!(missing.resolve_highlight_rules("windows-pwsh")[0].id, "default");
+        let mut default_sentinel = cfg.clone();
+        default_sentinel.highlight_default_group = "default".into();
+        assert_eq!(
+            default_sentinel.resolve_highlight_rules("windows-pwsh")[0].id,
+            "default"
+        );
     }
 
     #[test]

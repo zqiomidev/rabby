@@ -238,6 +238,7 @@ impl GuiApp {
         let default_rules = self.settings.highlights.clone();
         let groups = self.settings.highlight_groups.clone();
         let enabled = self.settings.highlights_enabled;
+        let default_group = self.settings.highlight_default_group.clone();
         let disabled_groups = self.settings.highlight_disabled_groups.clone();
         let disabled_sessions = self.settings.highlight_disabled_sessions.clone();
         let default_yaml = render_highlight_rules_yaml(&default_rules);
@@ -257,6 +258,11 @@ impl GuiApp {
                 &out,
                 &["logging", "highlights_enabled"],
                 crate::settings_config::PatchValue::Bool(enabled),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_default_group"],
+                crate::settings_config::PatchValue::Str(default_group.clone()),
             );
             out = crate::settings_config::patch_yaml_path(
                 &out,

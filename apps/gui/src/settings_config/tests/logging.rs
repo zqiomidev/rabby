@@ -30,6 +30,21 @@ use serde_yaml::Value;
     }
 
     #[test]
+    fn logging_form_round_trips_highlight_default_group_without_losing_comments() {
+        let base = "# keep global comment\nlogging:\n  # keep logging comment\n  highlights_enabled: true\n  highlight_default_group: prod\n  highlights: []\n";
+        let mut form = parse_logging_form(base);
+        assert_eq!(form.highlight_default_group, "prod");
+        form.highlight_default_group = "ops".into();
+        let patched = patch_logging_form(base, &form);
+        assert!(patched.contains("# keep global comment"), "{patched}");
+        assert!(patched.contains("# keep logging comment"), "{patched}");
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["logging"]["highlight_default_group"].as_str(), Some("ops"));
+        let reparsed = parse_logging_form(&patched);
+        assert_eq!(reparsed.highlight_default_group, "ops");
+    }
+
+    #[test]
     fn patch_yaml_block_replaces_nested_section() {
         let base = "logging:\n  # keep\n  highlights:\n    - id: old\n      pattern: OLD\n  timezone: utc\n";
         let groups = std::collections::BTreeMap::from([(

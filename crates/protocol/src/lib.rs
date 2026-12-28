@@ -665,6 +665,10 @@ pub struct PluginQuickCommandItem {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Per-command enabled state (default `true`; `false` = sleeping: kept in
+    /// configuration but hidden from the bottom command bar chips).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 /// Declarative command-bar contribution (pure data; GUI renders it and routes

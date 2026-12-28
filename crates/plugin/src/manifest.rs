@@ -334,6 +334,7 @@ impl PluginManifest {
                             name: q.name.clone(),
                             command: q.command.clone(),
                             description: q.description.clone(),
+                            enabled: true,
                         })
                         .collect(),
                     data_file: c.data_file.clone(),

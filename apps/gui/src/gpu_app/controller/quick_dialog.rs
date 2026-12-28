@@ -366,6 +366,7 @@ impl GuiApp {
                     name: Some(name),
                     command,
                     description: None,
+                    enabled: true,
                 });
                 id
             }

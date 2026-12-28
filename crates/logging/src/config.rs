@@ -203,6 +203,10 @@ fn default_true() -> bool {
     true
 }
 
+/// Sentinel/group value meaning the implicit default highlight group
+/// (`logging.highlights`).
+pub const DEFAULT_HIGHLIGHT_GROUP: &str = "default";
+
 /// Debug / application log (`global.logging.app`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -382,6 +386,13 @@ pub struct LoggingConfig {
     /// Named highlight groups bound to config groups / profiles.
     #[serde(default)]
     pub highlight_groups: BTreeMap<String, HighlightGroupConfig>,
+    /// Default highlight group for sessions without an explicit session /
+    /// profile-group binding: empty / `"default"` uses the implicit default
+    /// group `logging.highlights`; a named group id uses
+    /// `logging.highlight_groups.<id>` instead (falling back to
+    /// `logging.highlights` when the named group does not exist).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub highlight_default_group: String,
     /// Profile group ids whose sessions explicitly disable highlighting.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub highlight_disabled_groups: Vec<String>,
@@ -402,6 +413,7 @@ impl Default for LoggingConfig {
             highlights_enabled: true,
             highlights: Vec::new(),
             highlight_groups: BTreeMap::new(),
+            highlight_default_group: String::new(),
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
         }
@@ -464,6 +476,24 @@ impl LoggingConfig {
                         Vec::new()
                     };
                 }
+            }
+        }
+        self.resolve_default_highlight_rules()
+    }
+
+    /// Rules for the configurable default highlight group: a named group id
+    /// in `highlight_default_group` (when it exists) wins, otherwise the
+    /// implicit default group `logging.highlights`. A named default group with
+    /// `enabled: false` turns highlighting off for fallback sessions.
+    pub fn resolve_default_highlight_rules(&self) -> Vec<HighlightRule> {
+        let target = self.highlight_default_group.trim();
+        if !target.is_empty() && target != DEFAULT_HIGHLIGHT_GROUP {
+            if let Some(group) = self.highlight_groups.get(target) {
+                return if group.enabled {
+                    group.rules.clone()
+                } else {
+                    Vec::new()
+                };
             }
         }
         self.highlights.clone()

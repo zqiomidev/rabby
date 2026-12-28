@@ -265,6 +265,7 @@ impl GuiApp {
             self.settings.session_logging_enabled = parsed.session_logging_enabled;
             self.sync_session_logging_feature_gate();
             self.settings.highlight_groups = parsed.highlight_groups.clone();
+            self.settings.highlight_default_group = parsed.highlight_default_group.clone();
             self.settings.highlight_disabled_groups = parsed.highlight_disabled_groups.clone();
             self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();
             self.settings.auto_update = parsed.auto_update;
