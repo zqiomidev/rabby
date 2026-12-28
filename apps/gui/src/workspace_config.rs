@@ -51,6 +51,10 @@ pub struct GuiSettings {
     pub highlights: Vec<dotterm_logging::HighlightRule>,
     /// Master switch for terminal highlighting (`logging.highlights_enabled`).
     pub highlights_enabled: bool,
+    /// Feature master switch for native session logging
+    /// (`logging.sessions.feature_enabled`, default `true`). When off, the
+    /// status bar recording segment is hidden and Core does not auto-record.
+    pub session_logging_enabled: bool,
     /// Named highlight groups from `logging.highlight_groups.<id>`, bound to
     /// non-builtin session (Profile) ids.
     pub highlight_groups: std::collections::BTreeMap<String, dotterm_logging::HighlightGroupConfig>,
@@ -115,6 +119,7 @@ impl Default for GuiSettings {
             font_weight_bold: 700,
             highlights: default_highlight_rules(),
             highlights_enabled: true,
+            session_logging_enabled: true,
             highlight_groups: std::collections::BTreeMap::new(),
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
@@ -287,6 +292,11 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
             .get("highlights_enabled")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        settings.session_logging_enabled = logging
+            .get("sessions")
+            .and_then(|sessions| sessions.get("feature_enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         settings.highlight_groups = parse_highlight_groups_value(
             logging.get("highlight_groups"),
         );
@@ -295,6 +305,7 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
     } else {
         settings.highlights = default_highlight_rules();
         settings.highlights_enabled = true;
+        settings.session_logging_enabled = true;
         settings.highlight_groups.clear();
         settings.highlight_disabled_groups.clear();
         settings.highlight_disabled_sessions.clear();
@@ -1012,6 +1023,24 @@ logging:
         let cleared = "logging:\n  highlights: []\n";
         assert!(parse_global_settings(cleared).highlights.is_empty());
         assert!(parse_global_highlights(cleared).is_empty());
+    }
+
+    #[test]
+    fn parses_session_logging_feature_master_switch_default_true() {
+        assert!(parse_global_settings(GLOBAL).session_logging_enabled);
+        assert!(parse_global_settings("logging:\n  sessions:\n    enabled: true\n")
+            .session_logging_enabled);
+        assert!(parse_global_settings("logging:\n  sessions: {}\n").session_logging_enabled);
+        assert!(!parse_global_settings(
+            "logging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n"
+        )
+        .session_logging_enabled);
+        // Highlights switch is independent.
+        let settings = parse_global_settings(
+            "logging:\n  highlights_enabled: false\n  sessions:\n    feature_enabled: false\n",
+        );
+        assert!(!settings.highlights_enabled);
+        assert!(!settings.session_logging_enabled);
     }
 
     #[test]

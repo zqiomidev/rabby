@@ -605,6 +605,32 @@ impl CoreState {
         self.mcp_http.reload(&self.store).await;
     }
 
+    /// True when the native session-logging feature master switch
+    /// (`global.logging.sessions.feature_enabled`) is on (defaults to `true`).
+    pub(crate) fn session_logging_feature_enabled(&self) -> bool {
+        self.store
+            .resolve("global")
+            .ok()
+            .and_then(|resolved| resolved.profile.logging)
+            .map(|logging| logging.sessions.feature_enabled)
+            .unwrap_or(true)
+    }
+
+    /// Stop active recordings when the session-logging feature master switch
+    /// is turned off so disabling it never leaves sessions recording silently.
+    pub async fn reload_session_logging(self: &Arc<Self>) {
+        if self.session_logging_feature_enabled() {
+            return;
+        }
+        for info in self.supervisor.list() {
+            if info.recording {
+                if let Err(err) = self.supervisor.set_logging(&info.id, false, None).await {
+                    warn!(session = %info.id, error = %err, "failed to stop session logging");
+                }
+            }
+        }
+    }
+
     /// Spawn the observe-only hook event mapper task (Core startup / tests).
     pub fn start_hook_forwarder(self: &Arc<Self>) {
         crate::hooks::spawn_hook_forwarder(Arc::clone(self));
@@ -637,6 +663,7 @@ impl CoreState {
                         tokio::spawn(async move {
                             st.reload_mcp_http().await;
                             st.reload_plugins().await;
+                            st.reload_session_logging().await;
                         });
                     }
                 }
@@ -898,6 +925,7 @@ impl CoreState {
                             tokio::spawn(async move {
                                 st.reload_mcp_http().await;
                                 st.reload_plugins().await;
+                                st.reload_session_logging().await;
                             });
                         }
                         Response::Saved { revision }
@@ -929,6 +957,7 @@ impl CoreState {
                             tokio::spawn(async move {
                                 st.reload_mcp_http().await;
                                 st.reload_plugins().await;
+                                st.reload_session_logging().await;
                             });
                         }
                         Response::Saved { revision }
@@ -955,6 +984,7 @@ impl CoreState {
                             tokio::spawn(async move {
                                 st.reload_mcp_http().await;
                                 st.reload_plugins().await;
+                                st.reload_session_logging().await;
                             });
                         }
                         Response::Ok
@@ -1481,6 +1511,12 @@ impl CoreState {
                 .await
                 .map_err(rpc_err),
             Some(flag) => {
+                if flag && !self.session_logging_feature_enabled() {
+                    return Err(error(
+                        "logging_disabled",
+                        "session logging is disabled in global configuration",
+                    ));
+                }
                 let profile = if flag {
                     self.store.resolve(&info.profile_id).ok().map(|r| r.profile)
                 } else {
@@ -3281,6 +3317,91 @@ mod tests {
             Response::SessionLogging { recording: true, .. } => {}
             other => panic!("unexpected logging query: {other:?}"),
         }
+        call(&state, Request::SessionClose { session_id: info2.id.clone() }).await;
+    }
+
+    #[tokio::test]
+    async fn session_logging_feature_master_switch_blocks_auto_and_explicit_recording() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let yaml = format!(
+            "schema_version: 1\nid: local-log-master\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let logs = tempfile::tempdir().unwrap();
+        let log_dir = logs.path().display().to_string().replace('\\', "/");
+        let global_off = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n"
+        );
+        let (dir, state) = core_state(&[
+            ("global.yaml", global_off.as_str()),
+            ("local-log-master.yaml", yaml.as_str()),
+        ]);
+        let info = match call(
+            &state,
+            Request::SessionOpen {
+                profile_id: "local-log-master".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(
+            !info.recording,
+            "feature_enabled=false must suppress default-on auto recording"
+        );
+        let (code, _) = expect_error(
+            call(
+                &state,
+                Request::SessionLogging {
+                    session_id: info.id.clone(),
+                    enabled: Some(true),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "logging_disabled");
+        match call(&state, Request::SessionLogging { session_id: info.id.clone(), enabled: None }).await {
+            Response::SessionLogging { recording: false, .. } => {}
+            other => panic!("unexpected logging query: {other:?}"),
+        }
+
+        // Hot reload: enabling the feature lets a new session auto-record;
+        // turning the master switch off again stops active recordings.
+        let global_on = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n"
+        );
+        std::fs::write(dir.path().join("global.yaml"), &global_on).unwrap();
+        state.store.reload().unwrap();
+        assert!(state.session_logging_feature_enabled());
+        let info2 = match call(
+            &state,
+            Request::SessionOpen {
+                profile_id: "local-log-master".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(info2.recording, "feature_enabled=true restores auto recording");
+        let global_stop = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n"
+        );
+        std::fs::write(dir.path().join("global.yaml"), &global_stop).unwrap();
+        state.store.reload().unwrap();
+        state.reload_session_logging().await;
+        match call(&state, Request::SessionLogging { session_id: info2.id.clone(), enabled: None }).await {
+            Response::SessionLogging { recording: false, .. } => {}
+            other => panic!("master switch off did not stop active recording: {other:?}"),
+        }
+        call(&state, Request::SessionClose { session_id: info.id.clone() }).await;
         call(&state, Request::SessionClose { session_id: info2.id.clone() }).await;
     }
 

@@ -72,6 +72,7 @@ mod tests {
         assert_eq!(app_rot.max_age_days, 0);
         assert!(!app_rot.compress);
         assert!(!cfg.sessions.enabled);
+        assert!(cfg.sessions.feature_enabled);
         assert!(cfg.sessions.dir.is_none());
         assert_eq!(cfg.sessions.format, SessionLogFormat::Raw);
         assert!(cfg.sessions.timestamps);
@@ -324,6 +325,41 @@ mod tests {
         assert!(!cfg
             .resolve_session_log_for(Some(&off), "prod-a", Some("prod"))
             .enabled);
+    }
+
+    #[test]
+    fn session_log_feature_master_switch_blocks_auto_recording() {
+        // Missing field defaults to enabled (existing documents unchanged).
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{"sessions":{"enabled":true}}"#,
+        )
+        .unwrap();
+        assert!(cfg.sessions.feature_enabled);
+        assert!(cfg.resolve_session_log(None).enabled);
+
+        // Master switch off overrides default-on, group/profile flags and
+        // runtime.logging overrides.
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{
+                "sessions": {
+                    "feature_enabled": false,
+                    "enabled": true,
+                    "group_defaults": {"prod": true},
+                    "profile_defaults": {"prod-a": true}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(!cfg.sessions.feature_enabled);
+        assert!(!cfg.resolve_session_log(None).enabled);
+        assert!(!cfg.resolve_session_log_for(None, "prod-a", Some("prod")).enabled);
+        let on: TerminalLoggingConfig =
+            serde_json::from_str(r#"{"enabled":true,"output":true}"#).unwrap();
+        assert!(!cfg.resolve_session_log_for(Some(&on), "prod-a", Some("prod")).enabled);
+        // Sub-configuration format/rotation is preserved while disabled.
+        let resolved = cfg.resolve_session_log(None);
+        assert_eq!(resolved.format, SessionLogFormat::Raw);
+        assert_eq!(resolved.rotation.max_size_mb, 50);
     }
 
     #[test]

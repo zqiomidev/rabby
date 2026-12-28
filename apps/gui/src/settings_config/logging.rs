@@ -14,6 +14,8 @@ pub struct LoggingForm {
     pub terminal_input: bool,
     pub environment: bool,
     pub app_enabled: bool,
+    /// Feature master switch (`logging.sessions.feature_enabled`, default true).
+    pub sessions_feature_enabled: bool,
     pub sessions_enabled: bool,
     pub sessions_format: String,
     pub sessions_timestamps: bool,
@@ -38,6 +40,7 @@ impl Default for LoggingForm {
             terminal_input: false,
             environment: false,
             app_enabled: true,
+            sessions_feature_enabled: true,
             sessions_enabled: false,
             sessions_format: "raw".into(),
             sessions_timestamps: true,
@@ -159,6 +162,7 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         form.app_enabled = yaml_bool(app, "enabled", true);
     }
     if let Some(sessions) = sessions {
+        form.sessions_feature_enabled = yaml_bool(sessions, "feature_enabled", true);
         form.sessions_enabled = yaml_bool(sessions, "enabled", false);
         form.sessions_format = yaml_str(sessions, "format").to_string();
         form.sessions_timestamps = yaml_bool(sessions, "timestamps", true);
@@ -255,6 +259,11 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
         &mut out,
         &["logging", "app", "enabled"],
         PatchValue::Bool(form.app_enabled),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "feature_enabled"],
+        PatchValue::Bool(form.sessions_feature_enabled),
     );
     p(
         &mut out,

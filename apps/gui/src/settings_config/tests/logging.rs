@@ -74,6 +74,42 @@ use serde_yaml::Value;
     }
 
     #[test]
+    fn logging_form_feature_master_switch_defaults_true_and_preserves_comments() {
+        // Missing `feature_enabled` defaults to true (existing documents).
+        let base = "# keep global comment\nlogging:\n  sessions:\n    # keep sessions comment\n    enabled: true\n    format: text\n";
+        let form = parse_logging_form(base);
+        assert!(form.sessions_feature_enabled);
+        assert!(form.sessions_enabled);
+
+        let mut form = form;
+        form.sessions_feature_enabled = false;
+        let patched = patch_logging_form(base, &form);
+        assert!(patched.contains("# keep global comment"), "{patched}");
+        assert!(patched.contains("# keep sessions comment"), "{patched}");
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(
+            parsed["logging"]["sessions"]["feature_enabled"].as_bool(),
+            Some(false)
+        );
+        // Disabling the feature switch keeps the existing session sub-config.
+        assert_eq!(parsed["logging"]["sessions"]["enabled"].as_bool(), Some(true));
+        assert_eq!(parsed["logging"]["sessions"]["format"].as_str(), Some("text"));
+
+        // Re-parse reflects the persisted switch; re-enabling restores true.
+        let reparsed = parse_logging_form(&patched);
+        assert!(!reparsed.sessions_feature_enabled);
+        let mut reparsed = reparsed;
+        reparsed.sessions_feature_enabled = true;
+        let repatched = patch_logging_form(&patched, &reparsed);
+        let parsed: Value = serde_yaml::from_str(&repatched).unwrap();
+        assert_eq!(
+            parsed["logging"]["sessions"]["feature_enabled"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(parsed["logging"]["sessions"]["enabled"].as_bool(), Some(true));
+    }
+
+    #[test]
     fn logging_form_round_trips_session_group_and_profile_defaults() {
         let base = "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    group_defaults:\n      prod: true\n      dev: false\n    profile_defaults:\n      prod-db: false\n";
         let mut form = parse_logging_form(base);

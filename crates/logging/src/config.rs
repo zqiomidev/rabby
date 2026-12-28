@@ -242,6 +242,13 @@ impl AppLogConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionLogConfig {
+    /// Feature master switch for native session logging (default `true`).
+    /// When `false`, no session starts recording automatically (including
+    /// `runtime.logging` / default-on flags) and Core rejects explicit
+    /// `session.logging` enable requests; user sub-config is preserved.
+    #[serde(default = "default_true")]
+    pub feature_enabled: bool,
+    /// Persistent "record new sessions by default" flag (default `false`).
     #[serde(default)]
     pub enabled: bool,
     /// `None` uses `<platform log dir>/sessions`.
@@ -266,6 +273,7 @@ pub struct SessionLogConfig {
 impl Default for SessionLogConfig {
     fn default() -> Self {
         Self {
+            feature_enabled: true,
             enabled: false,
             dir: None,
             format: SessionLogFormat::Raw,
@@ -532,6 +540,11 @@ impl LoggingConfig {
                 resolved.format = format;
             }
         }
+        // Feature master switch: when off, never auto-record regardless of
+        // default flags, bindings or `runtime.logging` overrides.
+        if !base.feature_enabled {
+            resolved.enabled = false;
+        }
         resolved
     }
 }
@@ -725,6 +738,7 @@ impl ResolvedSessionLog {
     /// Resolve the effective session log directory from this merged config.
     pub fn resolve_dir(&self) -> PathBuf {
         let cfg = SessionLogConfig {
+            feature_enabled: true,
             enabled: self.enabled,
             dir: self.dir.clone(),
             format: self.format,
