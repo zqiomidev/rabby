@@ -3,14 +3,15 @@
 use super::*;
 
 #[test]
-fn ui_default_zoom_115_and_font_size_decoupled_from_rem_layout() {
+fn ui_default_zoom_100_and_font_size_decoupled_from_rem_layout() {
     let app = source("gpu_app");
     let util = source("gpu_app/util.rs");
     let main_panel = source("gpu_app/main_panel.rs");
     let settings = source("gpu_app/settings");
     let config = source("settings_config");
-    // Default zoom is 115% for missing/invalid/Default values.
-    assert!(config.contains("pub const DEFAULT_UI_SCALE: f32 = 1.15"));
+    // Default zoom is 100% for missing/invalid/Default values.
+    assert!(config.contains("pub const DEFAULT_UI_SCALE: f32 = 1.0"));
+    assert!(!config.contains("pub const DEFAULT_UI_SCALE: f32 = 1.15"));
     assert!(config.contains("ui_scale: DEFAULT_UI_SCALE"));
     assert!(config.contains(".unwrap_or(DEFAULT_UI_SCALE)"));
     assert!(app.contains("ui_scale: crate::settings_config::DEFAULT_UI_SCALE"));

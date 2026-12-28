@@ -11,6 +11,9 @@
 function Invoke-GuiE2EStatusBar {
   $L = Get-UiLayout
   $S = $L.StatusBar
+  $dockTogglePoint = Get-StatusSegmentPoint -Id "status-dock-toggle" -Fallback $S.DockToggle
+  $recordPoint = Get-StatusSegmentPoint -Id "status-recording" -Fallback $S.Record
+  $reconnectPoint = Get-StatusSegmentPoint -Id "status-reconnect" -Fallback $S.Reconnect
   $startup = Wait-Until {
     $s = Get-Sessions
     if ($s.data.Count -ge 1) { $s } else { $null }
@@ -29,21 +32,21 @@ function Invoke-GuiE2EStatusBar {
   Write-Host ("  dock-toggle=({0},{1}) record=({2},{3}) reconnect=({4},{5})" -f $S.DockToggle.X, $S.DockToggle.Y, $S.Record.X, $S.Record.Y, $S.Reconnect.X, $S.Reconnect.Y)
 
   Write-Host "[gui-e2e][status-bar] recording toggle (native session.logging segment)"
-  Test-StatusRecordingToggle -SessionId $sid1 -Marker "GUI_REC_MARKER_SB" -Point $S.Record -ShotPrefix "status-"
+  Test-StatusRecordingToggle -SessionId $sid1 -Marker "GUI_REC_MARKER_SB" -Point $recordPoint -ShotPrefix "status-"
 
   Write-Host "[gui-e2e][status-bar] dock-toggle segment toggles the bottom command dock"
   # The dock starts hidden; the native dock-toggle segment reveals it and
   # hides it again, while reconnect stays rightmost.
   $dockRegion = @{ X = 40; Y = $L.BottomDock.CardTop + 14; W = 360; H = 70 }
   $dockHiddenHash = Get-RegionHash $dockRegion.X $dockRegion.Y $dockRegion.W $dockRegion.H
-  $dockShown = Click-Until -Point $S.DockToggle -Attempts 3 -TimeoutMs 2500 -What "status-bar dock toggle show dock" -Cond {
+  $dockShown = Click-Until -Point $dockTogglePoint -Attempts 3 -TimeoutMs 2500 -What "status-bar dock toggle show dock" -Cond {
     $h = Get-RegionHash $dockRegion.X $dockRegion.Y $dockRegion.W $dockRegion.H
     if ($h -ne $dockHiddenHash) { $h } else { $null }
   }
   Start-Sleep -Milliseconds 150
   Shot "status-dock-shown"
   Check ($null -ne $dockShown) "dock-toggle segment shows the bottom command dock"
-  $dockRestored = Click-Until -Point $S.DockToggle -Attempts 3 -TimeoutMs 2500 -What "status-bar dock toggle hide dock" -Cond {
+  $dockRestored = Click-Until -Point $dockTogglePoint -Attempts 3 -TimeoutMs 2500 -What "status-bar dock toggle hide dock" -Cond {
     $h = Get-RegionHash $dockRegion.X $dockRegion.Y $dockRegion.W $dockRegion.H
     if ($h -eq $dockHiddenHash) { "hidden" } else { $null }
   }
@@ -67,7 +70,7 @@ function Invoke-GuiE2EStatusBar {
   Check ([bool]($disc.data | Where-Object { $_.id -eq $sid1 })) "local process exit shows Disconnected (session kept)"
   Start-Sleep -Milliseconds 400
   Shot "status-disconnected"
-  $reconnected = Click-Until -Point $S.Reconnect -Attempts 3 -TimeoutMs 5000 -What "status-bar reconnect" -Cond {
+  $reconnected = Click-Until -Point $reconnectPoint -Attempts 3 -TimeoutMs 5000 -What "status-bar reconnect" -Cond {
     $s = Get-Sessions
     $hit = $s.data | Where-Object { $_.id -eq $sid1 -and $_.state -eq "Connected" }
     if ($hit) { $s } else { $null }

@@ -62,7 +62,7 @@ function Invoke-GuiE2EReconnect {
   Start-Sleep -Milliseconds 400
   Shot "status-disconnected"
 
-  $reconnectPoint = $L.StatusBar.Reconnect
+  $reconnectPoint = Get-StatusSegmentPoint -Id "status-reconnect" -Fallback $L.StatusBar.Reconnect
   $reconnected = Click-Until -Point $reconnectPoint -Attempts 3 -TimeoutMs 5000 -What "status-bar reconnect" -Cond {
     $s = Get-Sessions
     $hit = $s.data | Where-Object { $_.id -eq $sid2 -and $_.state -eq "Connected" }

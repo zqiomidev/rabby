@@ -202,6 +202,7 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
 
 #[test]
 fn regular_settings_controls_are_wired_and_inert_ones_removed() {
+    let app = source("gpu_app");
     let settings = source("gpu_app/settings");
     let view = source("gpu_app/settings_view");
     let config = source("settings_config");
@@ -220,16 +221,25 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
             ],
         ),
         (
-            "general/controls",
+            "general/layout-controls",
             &[
-                "\"settings-window-density\"",
                 "\"settings-window-restore-layout\"",
-                "SettingsField::UiFont",
-                "SettingsField::UiSize",
-                "set_density",
-                "patch_app_density",
                 "set_restore_layout",
                 "patch_workspace_restore_layout",
+            ],
+        ),
+        (
+            "appearance/interface-controls",
+            &[
+                "\"settings-window-density\"",
+                "\"settings-window-ui-font\"",
+                "\"settings-window-ui-size\"",
+                "\"settings-window-ui-scale\"",
+                "SettingsField::UiFont",
+                "SettingsField::UiSize",
+                "SettingsDropdownKind::UiScale",
+                "set_density",
+                "patch_app_density",
                 "patch_font_ui",
                 "patch_font_ui_size",
             ],
@@ -241,6 +251,7 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
                 "appearance_tab",
                 "set_appearance_tab",
                 "\"settings-appearance-tab-{}\"",
+                "settings.appearance.tab.interface",
                 "settings.appearance.tab.font",
                 "settings.appearance.tab.colors",
             ],
@@ -256,6 +267,31 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
                 "patch_font_mono",
                 "patch_font_mono_size",
                 "patch_font_line_height",
+            ],
+        ),
+        (
+            "appearance/system-fonts",
+            &[
+                "installed_system_fonts",
+                "merge_font_family_choices",
+                "merge_ui_font_choices",
+                "windows_font_registry_names",
+                "OnceLock",
+            ],
+        ),
+        (
+            "appearance/theme-import",
+            &[
+                "\"settings-theme-import\"",
+                "\"theme-import-dialog\"",
+                "\"theme-import-overwrite\"",
+                "\"theme-import-rename\"",
+                "\"theme-import-cancel\"",
+                "choose_theme_import_file",
+                "read_theme_import",
+                "Pending::ThemeImportSave",
+                "Pending::ThemeImportConflictFetch",
+                "register_yaml",
             ],
         ),
         (
@@ -347,7 +383,7 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
     ];
     for (name, needles) in wired {
         for needle in *needles {
-            let haystacks = [settings, view, config, topbar, about];
+            let haystacks = [app, settings, view, config, topbar, about];
             assert!(
                 haystacks.iter().any(|source| source.contains(needle)),
                 "{name}: control/wiring missing: {needle}"
@@ -487,6 +523,87 @@ fn shell_integration_and_terminal_appearance_controls_are_wired() {
             "shell_integration_failed:",
         ] {
             assert!(text.contains(key), "missing locale key {key}");
+        }
+    }
+}
+
+#[test]
+fn feature_master_switches_gate_pages_status_segments_and_dock() {
+    let app = source("gpu_app");
+    let panels = source("gpu_app/config_panels");
+    let settings = source("gpu_app/settings");
+    let view = source("gpu_app/settings_view");
+    let status_bar = source("gpu_app/status_bar.rs");
+    let bottom = source("gpu_app/bottom.rs");
+    let input = source("gpu_app/controller/input.rs");
+    let qc = source("quick_commands.rs");
+    let logging_cfg = file("../../crates/logging/src/config.rs");
+    let core_rpc = file("../../apps/core/src/rpc.rs");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+
+    // One shared master-switch helper renders the same top-of-page card for
+    // all four feature pages; turning a switch off returns the page with only
+    // that card (tabs/configuration hidden) while keeping persisted settings.
+    assert!(panels.contains("fn feature_master_switch("));
+    for (id, source_name) in [
+        ("settings-logging-enabled", "config_panels/logging.rs"),
+        ("settings-highlights-enabled", "config_panels/highlights.rs"),
+        ("settings-quick-commands-enabled", "config_panels/commands.rs"),
+        ("settings-mcp-enabled", "settings_view/mcp.rs"),
+    ] {
+        let page = source(&format!("gpu_app/{source_name}"));
+        assert!(
+            page.contains(id),
+            "missing feature master switch id {id} in {source_name}"
+        );
+        assert!(
+            page.contains("return PageShell::new("),
+            "master switch off must hide page content in {source_name}"
+        );
+    }
+    assert!(view.contains("settings-mcp-enabled"));
+    assert!(panels.contains("toggle_logging_enabled"));
+    assert!(panels.contains("toggle_highlights_enabled"));
+    assert!(panels.contains("toggle_quick_commands_enabled"));
+    assert!(settings.contains("session_logging_enabled"));
+
+    // Session logging master switch: Core config field, default true,
+    // auto-record + explicit enable gate (`logging_disabled`) and hot reload.
+    assert!(logging_cfg.contains("pub feature_enabled: bool"));
+    assert!(logging_cfg.contains("feature_enabled: true"));
+    assert!(core_rpc.contains("session_logging_feature_enabled"));
+    assert!(core_rpc.contains("reload_session_logging"));
+    assert!(core_rpc.contains("logging_disabled"));
+
+    // Quick commands master switch: persisted `enabled` default true, and
+    // gates the bottom dock, status-bar segment and Ctrl+L shortcut.
+    assert!(qc.contains("pub enabled: bool"));
+    assert!(qc.contains("fn feature_enabled("));
+    assert!(qc.contains("fn set_feature_enabled("));
+    assert!(app.contains("fn quick_commands_enabled("));
+    assert!(bottom.contains("if !self.quick_commands_enabled()"));
+    assert!(input.contains("if !self.quick_commands_enabled()"));
+
+    // Status bar hides the command-bar and recording segments from the same
+    // master switches while keeping their strict left-to-right order.
+    assert!(status_bar.contains("fn status_action_segments("));
+    assert!(status_bar.contains("struct StatusActionSegments"));
+    assert!(status_bar.contains("if segments.command_bar"));
+    assert!(status_bar.contains("if segments.recording"));
+
+    // Session-logging navigation icon uses the monochrome log document icon.
+    assert!(settings.contains("Self::Logging => \"file-text\""));
+    assert!(source("gpu_app/icons.rs").contains("\"file-text\" =>"));
+
+    for text in [zh, en] {
+        for key in [
+            "feature_enabled:",
+            "feature_enabled_desc:",
+            "master_desc:",
+            "enabled_desc:",
+        ] {
+            assert!(text.contains(key), "missing master-switch locale key {key}");
         }
     }
 }

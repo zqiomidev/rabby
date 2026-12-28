@@ -71,6 +71,23 @@ function Invoke-E2ESettingsSelect {
   Check ($null -ne $hit) $What
 }
 
+function Click-E2ESettingsToggleUntil {
+  param([string]$Id, [scriptblock]$Cond, [string]$What)
+  $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs 4000
+  $hit = Click-Until -Point $pt -Attempts 3 -TimeoutMs 4500 -What $What -Cond $Cond
+  Check ($null -ne $hit) $What
+  return $hit
+}
+
+function Wait-E2EQuickCommandsEnabled([bool]$Expected, [int]$TimeoutMs = 4000) {
+  return (Wait-For {
+    try {
+      $parsed = (Get-Content -LiteralPath $script:E2E.QuickCommandsFile -Raw -ErrorAction Stop) | ConvertFrom-Json
+      if ([bool]$parsed.enabled -eq $Expected) { $parsed } else { $null }
+    } catch { $null }
+  } $TimeoutMs)
+}
+
 function Invoke-GuiE2ESettings {
   $startup = Wait-Until {
     $s = Get-Sessions
@@ -143,29 +160,36 @@ function Invoke-GuiE2ESettings {
   Check ($null -ne $autoSaved) "language dropdown auto option saved app.locale: null"
   Start-Sleep -Milliseconds 200
 
+  Check ($null -eq (Find-E2EUiaId -Id "settings-window-density" -TimeoutMs 300)) "density control moved out of General into Appearance -> Interface"
+  Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*false" -What "restore-layout toggle saved workspace.restore_layout: false"
+  Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*true" -What "restore-layout toggle restored workspace.restore_layout: true"
+  Shot "settings-general-edited"
+
+  # ------------------------------------------------------------------
+  # Appearance: Interface (window/UI) tab, Terminal font tab and Color scheme tab
+  # ------------------------------------------------------------------
+  Write-Host "[gui-e2e][settings] appearance interface controls moved from General"
+  Open-SettingsPage "appearance"
+  Start-Sleep -Milliseconds 250
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-appearance-tab-interface" -TimeoutMs 2500)) "appearance Interface tab is rendered"
+  Click-E2EUiaId "settings-appearance-tab-interface" 3000 | Out-Null
+  Start-Sleep -Milliseconds 200
+  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-font" -TimeoutMs 800)) "UI font select is rendered on Appearance -> Interface"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-size" -TimeoutMs 800)) "UI font size select is rendered on Appearance -> Interface"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-scale" -TimeoutMs 800)) "UI scale select is rendered on Appearance -> Interface"
   Select-E2EUiaDropdown -TriggerId "settings-window-density" -RowIndex 2
   $densityComfort = Wait-E2ESettingsGlobal "density:\s*comfortable" 4000
   Check ($null -ne $densityComfort) "density dropdown saved app.density: comfortable"
   Select-E2EUiaDropdown -TriggerId "settings-window-density" -RowIndex 0
   $densityCompact = Wait-E2ESettingsGlobal "density:\s*compact" 4000
   Check ($null -ne $densityCompact) "density dropdown restored app.density: compact"
-  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-font" -TimeoutMs 500)) "UI font select is rendered"
-  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-size" -TimeoutMs 500)) "UI font size select is rendered"
-  Check ($null -ne (Find-E2EUiaId -Id "settings-window-ui-scale" -TimeoutMs 500)) "UI scale select is rendered"
-  Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*false" -What "restore-layout toggle saved workspace.restore_layout: false"
-  Invoke-E2ESettingsToggle -Id "settings-window-restore-layout" -Pattern "restore_layout:\s*true" -What "restore-layout toggle restored workspace.restore_layout: true"
-  Shot "settings-general-edited"
+  Shot "settings-appearance-interface"
 
-  # ------------------------------------------------------------------
-  # Appearance: Font tab selects/toggles and Color scheme tab
-  # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] appearance font selects and toggles"
-  Open-SettingsPage "appearance"
-  Start-Sleep -Milliseconds 250
-  Click-E2EUiaId "settings-appearance-tab-font" 3000 | Out-Null
+  Write-Host "[gui-e2e][settings] appearance terminal font selects and toggles"
+  Click-E2EUiaId "settings-appearance-tab-terminal" 3000 | Out-Null
   Start-Sleep -Milliseconds 200
-  # Long dropdown lists scroll; select by keyboard offset from the current row.
-  Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-font" -DownCount 3
+  # Font dropdown enumerates installed system fonts; select a pinned known family by name.
+  Select-E2EUiaDropdownByName -TriggerId "settings-appearance-font" -OptionName "Consolas"
   $fontSaved = Wait-E2ESettingsGlobal "mono:\s*Consolas" 3500
   Check ($null -ne $fontSaved) "appearance font select saved app.font.mono: Consolas"
   Select-E2EUiaDropdownByDown -TriggerId "settings-appearance-font-size" -DownCount 9
@@ -199,6 +223,7 @@ function Invoke-GuiE2ESettings {
   Write-Host "[gui-e2e][settings] appearance color scheme tab: mode, tabs and theme cards"
   Click-E2EUiaId "settings-appearance-tab-colors" 3000 | Out-Null
   Start-Sleep -Milliseconds 300
+  Check ($null -ne (Find-E2EUiaId -Id "settings-theme-import" -TimeoutMs 1200)) "color scheme tab exposes the theme import entry"
   Click-E2EUiaId "settings-color-mode-2" 3000 | Out-Null
   $lightMode = Wait-E2ESettingsGlobal "theme_mode:\s*light" 3500
   Check ($null -ne $lightMode) "color scheme mode saved app.theme_mode: light"
@@ -220,7 +245,7 @@ function Invoke-GuiE2ESettings {
   $autoMode = Wait-E2ESettingsGlobal "theme_mode:\s*auto" 3500
   Check ($null -ne $autoMode) "color scheme mode restored app.theme_mode: auto"
   Shot "settings-colors-light-tab"
-  Click-E2EUiaId "settings-appearance-tab-font" 3000 | Out-Null
+  Click-E2EUiaId "settings-appearance-tab-terminal" 3000 | Out-Null
   Start-Sleep -Milliseconds 200
 
   # ------------------------------------------------------------------
@@ -259,9 +284,107 @@ function Invoke-GuiE2ESettings {
   Shot "settings-terminal-edited"
 
   # ------------------------------------------------------------------
+  # Feature master switches: logging / highlights / quick commands
+  # (MCP master switch is exercised by the mcp module)
+  # ------------------------------------------------------------------
+  Write-Host "[gui-e2e][settings] session logging master switch hides page and status-bar recording"
+  Open-SettingsPage "logging"
+  Start-Sleep -Milliseconds 250
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-logging-enabled" -TimeoutMs 2500)) "logging master switch is rendered"
+  Check ($null -ne (Find-E2EUiaId -Id "config-tab-log-record" -TimeoutMs 1200)) "logging tabs visible while enabled"
+  Check ($null -ne (Find-E2EUiaId -Id "log-sess-enabled" -TimeoutMs 1200)) "logging sub-controls visible while enabled"
+  $logOff = Click-E2ESettingsToggleUntil -Id "settings-logging-enabled" -What "logging master switch saved logging.sessions.feature_enabled: false" -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match "feature_enabled:\s*false") { $c } else { $null }
+  }
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "config-tab-log-record" -TimeoutMs 2500)) "logging tabs hidden when master switch is off"
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "log-sess-enabled" -TimeoutMs 2500)) "logging sub-controls hidden when master switch is off"
+  Shot "settings-logging-disabled"
+  Ensure-Foreground
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 450
+  Check ($null -eq (Find-E2EUiaId -Id "status-recording" -TimeoutMs 600)) "status-bar recording segment hidden when logging master switch is off"
+  Check ($null -ne (Find-E2EUiaId -Id "status-dock-toggle" -TimeoutMs 600)) "status-bar dock toggle stays visible when only logging is off"
+  Open-Settings
+  Open-SettingsPage "logging"
+  Start-Sleep -Milliseconds 250
+  $logOn = Click-E2ESettingsToggleUntil -Id "settings-logging-enabled" -What "logging master switch re-enabled logging.sessions.feature_enabled: true" -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match "feature_enabled:\s*true") { $c } else { $null }
+  }
+  Check ($null -ne (Wait-E2EUiaId -Id "log-sess-enabled" -TimeoutMs 2500)) "logging sub-controls return after re-enabling"
+  Ensure-Foreground
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 450
+  Check ($null -ne (Wait-E2EUiaId -Id "status-recording" -TimeoutMs 1500)) "status-bar recording segment returns after re-enabling logging"
+
+  Write-Host "[gui-e2e][settings] highlights master switch hides page"
+  Open-Settings
+  Open-SettingsPage "highlights"
+  Start-Sleep -Milliseconds 250
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-highlights-enabled" -TimeoutMs 2500)) "highlights master switch is rendered"
+  Check ($null -ne (Find-E2EUiaId -Id "config-tab-hl-groups" -TimeoutMs 1200)) "highlights tabs visible while enabled"
+  $highlightsOff = Click-E2ESettingsToggleUntil -Id "settings-highlights-enabled" -What "highlights master switch saved logging.highlights_enabled: false" -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match "highlights_enabled:\s*false") { $c } else { $null }
+  }
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "config-tab-hl-groups" -TimeoutMs 2500)) "highlights tabs hidden when master switch is off"
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "settings-highlights-add-group" -TimeoutMs 2500)) "highlights controls hidden when master switch is off"
+  Shot "settings-highlights-disabled"
+  $highlightsOn = Click-E2ESettingsToggleUntil -Id "settings-highlights-enabled" -What "highlights master switch re-enabled logging.highlights_enabled: true" -Cond {
+    $c = Get-E2ESettingsGlobalContent
+    if ($c -match "highlights_enabled:\s*true") { $c } else { $null }
+  }
+  Check ($null -ne (Wait-E2EUiaId -Id "config-tab-hl-groups" -TimeoutMs 2500)) "highlights tabs return after re-enabling"
+
+  Write-Host "[gui-e2e][settings] quick commands master switch hides page, dock and status-bar toggle"
+  Open-SettingsPage "quick-commands"
+  Start-Sleep -Milliseconds 250
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-quick-commands-enabled" -TimeoutMs 2500)) "quick commands master switch is rendered"
+  Check ($null -ne (Find-E2EUiaId -Id "config-tab-qcmd-groups" -TimeoutMs 1200)) "quick commands tabs visible while enabled"
+  $qcOff = Click-E2ESettingsToggleUntil -Id "settings-quick-commands-enabled" -What "quick commands master switch saved enabled: false in quick_commands.json" -Cond {
+    try {
+      $parsed = (Get-Content -LiteralPath $script:E2E.QuickCommandsFile -Raw -ErrorAction Stop) | ConvertFrom-Json
+      if ([bool]$parsed.enabled -eq $false) { $parsed } else { $null }
+    } catch { $null }
+  }
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "config-tab-qcmd-groups" -TimeoutMs 2500)) "quick commands tabs hidden when master switch is off"
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "settings-quick-commands-add-group" -TimeoutMs 2500)) "quick commands controls hidden when master switch is off"
+  Shot "settings-quick-commands-disabled"
+  Ensure-Foreground
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 450
+  Check ($null -eq (Find-E2EUiaId -Id "status-dock-toggle" -TimeoutMs 600)) "status-bar dock toggle hidden when quick commands master switch is off"
+  Check ($null -ne (Find-E2EUiaId -Id "status-recording" -TimeoutMs 600)) "status-bar recording stays visible when only quick commands is off"
+  $Ldock = Get-UiLayout
+  $dockProbe = @{ X = 20; Y = $Ldock.BottomDock.CardTop + 8; W = 300; H = 60 }
+  $dockHashBefore = Get-RegionHash $dockProbe.X $dockProbe.Y $dockProbe.W $dockProbe.H
+  Click-Rel $Ldock.Terminal.Focus.X $Ldock.Terminal.Focus.Y
+  Start-Sleep -Milliseconds 150
+  Combo @($VK.Ctrl) ([byte][char]'L')
+  Start-Sleep -Milliseconds 400
+  $dockHashAfter = Get-RegionHash $dockProbe.X $dockProbe.Y $dockProbe.W $dockProbe.H
+  Check ($dockHashAfter -eq $dockHashBefore) "Ctrl+L does not reveal the hidden command dock while quick commands is off"
+  Open-Settings
+  Open-SettingsPage "quick-commands"
+  Start-Sleep -Milliseconds 250
+  $qcOn = Click-E2ESettingsToggleUntil -Id "settings-quick-commands-enabled" -What "quick commands master switch re-enabled enabled: true in quick_commands.json" -Cond {
+    try {
+      $parsed = (Get-Content -LiteralPath $script:E2E.QuickCommandsFile -Raw -ErrorAction Stop) | ConvertFrom-Json
+      if ([bool]$parsed.enabled -eq $true) { $parsed } else { $null }
+    } catch { $null }
+  }
+  Check ($null -ne (Wait-E2EUiaId -Id "config-tab-qcmd-groups" -TimeoutMs 2500)) "quick commands tabs return after re-enabling"
+  Ensure-Foreground
+  Key $VK.Esc
+  Start-Sleep -Milliseconds 450
+  Check ($null -ne (Wait-E2EUiaId -Id "status-dock-toggle" -TimeoutMs 1500)) "status-bar dock toggle returns after re-enabling quick commands"
+
+  # ------------------------------------------------------------------
   # Hotkeys: filter, capture add, duplicate conflict, remove
   # ------------------------------------------------------------------
   Write-Host "[gui-e2e][settings] hotkeys search, capture, conflict and removal"
+  Open-Settings
   Open-SettingsPage "hotkeys"
   Start-Sleep -Milliseconds 250
   Set-E2EUiaInput -Id "settings-hotkeys-search" -Value "terminal.copy"

@@ -837,7 +837,7 @@ function Close-GuiWindow {
     if ($null -ne $closePt) {
       Click-Rel $closePt.X $closePt.Y 0 -AllowFocusChange
     } else {
-      $scale = 1.15
+      $scale = 1.0
       Click-Rel ($e.Width - [int](23 * $scale)) ([int](19 * $scale)) 0 -AllowFocusChange
     }
     for ($i = 0; $i -lt 25; $i++) {
@@ -1395,6 +1395,8 @@ function Test-StatusRecordingToggle {
     [string]$ShotPrefix = ""
   )
   $L = Get-UiLayout
+  $livePoint = Get-StatusSegmentPoint -Id "status-recording" -Fallback $null
+  if ($null -ne $livePoint) { $Point = $livePoint }
   if ($null -eq $Point) { $Point = $L.StatusBar.Record }
   $recBefore = Invoke-Cli @("session", "logging", $SessionId)
   Check (-not $recBefore.data.recording) "recording is off before clicking status-bar toggle"
@@ -1448,8 +1450,24 @@ function Get-TopPickerX([int]$TabCount) {
   return $TabCount * 190 + 38 + 19
 }
 
+# Live UIA center of a status-bar action segment (falls back to the static
+# layout table when the segment is not currently rendered/found).
+function Get-StatusSegmentPoint {
+  param([string]$Id, [hashtable]$Fallback = $null, [int]$TimeoutMs = 500)
+  $el = Find-E2EUiaId -Id $Id -TimeoutMs $TimeoutMs
+  if ($null -ne $el) {
+    $r = Get-E2EUiaRect $el
+    if ($null -ne $r) {
+      return @{ X = [int]($r.X + $r.W / 2); Y = [int]($r.Y + $r.H / 2) }
+    }
+  }
+  return $Fallback
+}
+
 function Get-BottomDockTogglePoint {
   $L = Get-UiLayout
+  $live = Get-StatusSegmentPoint -Id "status-dock-toggle" -Fallback $null
+  if ($null -ne $live) { return $live }
   if ($L.StatusBar.Segments.ContainsKey("dock-toggle")) {
     return $L.StatusBar.Segments["dock-toggle"]
   }
@@ -1471,13 +1489,13 @@ function Get-UiLayout {
   # --- status bar: right-aligned action segments; last entry is rightmost ---
   # Strict left -> right order (status_bar.rs):
   #   [plugin more (when present)] -> [dock toggle] -> [record] -> [reconnect]
-  # Segments are content+padding sized (~96/80/80 px at 115% zoom).
-  $statusH = 30
+  # Segments are content+padding sized (~84/70/70 px at 100% zoom).
+  $statusH = 26
   $statusY = [int]($h - ($statusH / 2))
   $statusSegments = @(
-    @{ Name = "dock-toggle"; Width = 96 },
-    @{ Name = "record"; Width = 80 },
-    @{ Name = "reconnect"; Width = 80 }
+    @{ Name = "dock-toggle"; Width = 84 },
+    @{ Name = "record"; Width = 70 },
+    @{ Name = "reconnect"; Width = 70 }
   )
   $segmentPositions = @{}
   $cursorX = $w
@@ -1489,10 +1507,10 @@ function Get-UiLayout {
   $statusOrder = @($statusSegments | ForEach-Object { $_.Name })
 
   # --- bottom command dock (base default height 108 at 100%; scales with rem) ---
-  $scale = 1.15
+  $scale = 1.0
   $defaultBottomH = [int](108 * $scale)
   $cardTop = $h - $statusH - $defaultBottomH
-  $quickChipY = $cardTop + [int]((5 + 16) * $scale)
+  $quickChipY = $cardTop + [int]((4 + 16) * $scale)
   $quickChipX = [int]((12 + 16) * $scale)
 
   # --- terminal context menu (anchored at right-click point) ---
@@ -1506,13 +1524,13 @@ function Get-UiLayout {
   }
 
   # --- connection selector (picker): shared Dialog Top (width overlay 520 rem) ---
-  # card top ~50, body padding x/y 24/20 rem, search 36 rem, gap 8 rem,
-  # group header ~30 rem, row 44 rem (all scaled by 1.15).
+  # card top = top bar (38), body padding y 20, search 36, gap 8,
+  # group header 30, row 44 (all scaled by $scale).
   $pickerW = [int](520 * $scale)
   $pickerLeft = [int](($w - $pickerW) / 2)
   $pickerMaxH = [int](720 * $scale)
   $pickerHeaderH = [int](30 * $scale)
-  $pickerRow = @{ X = [int]($w / 2); Y = 184 }
+  $pickerRow = @{ X = [int]($w / 2); Y = [int](38 + (20 + 36 + 8 + 30 + 22) * $scale) }
   $pickerFolder = @{ X = [int]($pickerLeft + 30); Y = [int]($h - 80) }
 
   # --- settings navigation (y centers for the 1440x900 compact density) ---

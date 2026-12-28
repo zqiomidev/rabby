@@ -206,7 +206,7 @@ function Invoke-GuiE2EMcp {
   Check ($null -ne $httpClip) "HTTP segment copy config contains http url + Authorization header"
   Shot "mcp-client-http"
 
-  Write-Host "[gui-e2e][mcp] enabled toggle off stops the embedded listener"
+  Write-Host "[gui-e2e][mcp] enabled toggle off stops the embedded listener and hides page content"
   Click-E2EUiaId "settings-mcp-enabled" 4000 | Out-Null
   $null = Wait-McpSaved 'enabled: false' 8000 "MCP disabled"
   $httpDisabled = Wait-Until {
@@ -214,6 +214,18 @@ function Invoke-GuiE2EMcp {
     if ($h.enabled -eq $false) { $h } else { $null }
   } 8000 "Core mcp_http disabled"
   Check ($httpDisabled.enabled -eq $false) "enabled=false persists and Core reports disabled"
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "settings-mcp-tab-basic" -TimeoutMs 3000)) "MCP master switch off hides the tab strip"
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "settings-mcp-token-generate" -TimeoutMs 3000)) "MCP master switch off hides the service/auth cards"
+  Shot "mcp-master-off"
+  Ensure-Foreground
+  Click-E2EUiaId "settings-mcp-enabled" 4000 | Out-Null
+  $savedReenabled = Wait-McpSaved 'enabled: true' 8000 "MCP re-enabled for access tests"
+  Check ($null -ne $savedReenabled) "MCP master switch re-enables the page and listener linkage"
+  $null = Wait-Until {
+    $h = Get-McpHttpStatus
+    if ($h.enabled -eq $true -and $h.state -eq "connected") { $h } else { $null }
+  } 12000 "Core mcp_http reconnected after re-enable"
+  Check ($null -ne (Wait-E2EUiaId -Id "settings-mcp-tab-basic" -TimeoutMs 4000)) "MCP tabs return after re-enable"
 
   Write-Host "[gui-e2e][mcp] access control lists, tool groups and limits"
   Click-McpTab "access"
@@ -283,14 +295,22 @@ function Invoke-GuiE2EMcp {
   Open-SettingsPage "mcp"
   Start-Sleep -Milliseconds 300
   Check ($null -ne (Find-E2EUiaId -Id "settings-mcp-enabled" -TimeoutMs 2500)) "MCP page reopens cleanly"
+  Check ($null -ne (Find-E2EUiaId -Id "settings-mcp-tab-basic" -TimeoutMs 2000)) "MCP tabs render after reopening enabled page"
+  Ensure-Foreground
+  Click-E2EUiaId "settings-mcp-enabled" 4000 | Out-Null
+  $null = Wait-McpSaved 'enabled: false' 8000 "MCP disabled for final state"
+  Check ($null -ne (Wait-E2EUiaAbsent -Id "settings-mcp-tab-basic" -TimeoutMs 3000)) "MCP master switch off hides tabs for the final disabled state"
+  $finalHTTPDisabled = Wait-Until {
+    $h = Get-McpHttpStatus
+    if ($h.enabled -eq $false) { $h } else { $null }
+  } 8000 "Core mcp_http disabled for final state"
+  Check ($finalHTTPDisabled.enabled -eq $false) "final Core mcp_http listener is not left running"
   $finalVal = Invoke-Cli @("profile", "validate", "global")
   $finalErrs = @($finalVal.data | Where-Object { $_.severity -eq "error" })
   Check ($finalErrs.Count -eq 0) "final Core profile.validate global has no MCP errors"
   $finalContent = (Get-McpGlobalDoc).content
   Check ($finalContent -match "# e2e-global-comment") "YAML comments preserved through all MCP saves"
   Check ($finalContent -notmatch "plain-token-value") "no plaintext token was ever persisted"
-  $finalHttp = Get-McpHttpStatus
-  Check ($finalHttp.enabled -eq $false -or $finalHttp.state -ne "connected") "final Core mcp_http listener is not left running"
   Shot "mcp-final"
 
   Ensure-Foreground

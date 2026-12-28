@@ -9,6 +9,8 @@
 
 function Invoke-GuiE2EPlugins {
   $L = Get-UiLayout
+  $recordPoint = Get-StatusSegmentPoint -Id "status-recording" -Fallback $L.StatusBar.Record
+  $dockTogglePoint = Get-StatusSegmentPoint -Id "status-dock-toggle" -Fallback $L.StatusBar.DockToggle
   $cbId = "com.dotterm.builtin.command-bar"
   $lgId = "com.dotterm.builtin.logging"
 
@@ -26,13 +28,13 @@ function Invoke-GuiE2EPlugins {
   Check (@($statuses | Where-Object { $_.kind -eq "builtin" }).Count -eq 0) "plugin.list has no kind=builtin entries"
 
   Write-Host "[gui-e2e][plugins] native status-bar recording toggle calls Core session.logging"
-  Click-Rel $L.StatusBar.Record.X $L.StatusBar.Record.Y
+  Click-Rel $recordPoint.X $recordPoint.Y
   $null = Wait-Until {
     $r = Invoke-Cli @("session", "logging", $sid1)
     if ($r.data.recording -eq $true) { $r } else { $null }
   } 5000 "native session logging started recording"
   Pass "status-bar native recording toggle started recording (source=gui)"
-  Click-Rel $L.StatusBar.Record.X $L.StatusBar.Record.Y
+  Click-Rel $recordPoint.X $recordPoint.Y
   $null = Wait-Until {
     $r = Invoke-Cli @("session", "logging", $sid1)
     if ($r.data.recording -eq $false) { $r } else { $null }
@@ -54,7 +56,7 @@ function Invoke-GuiE2EPlugins {
   Start-Sleep -Milliseconds 350
 
   Write-Host "[gui-e2e][plugins] native command dock toggle and quick-command source=gui"
-  Click-Rel $L.StatusBar.DockToggle.X $L.StatusBar.DockToggle.Y
+  Click-Rel $dockTogglePoint.X $dockTogglePoint.Y
   Start-Sleep -Milliseconds 300
   Pass "native status-bar dock-toggle opened the command dock"
   Shot "plugins-native-dock-open"
