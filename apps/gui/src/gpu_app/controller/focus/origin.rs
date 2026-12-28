@@ -170,9 +170,12 @@ impl GuiApp {
             SettingsField::HotkeySearch => page == SettingsPage::Hotkeys,
             SettingsField::FontFamily | SettingsField::FontSize | SettingsField::LineHeight => {
                 page == SettingsPage::Appearance
-                    && self.settings_ui.appearance_tab == AppearanceTab::Font
+                    && self.settings_ui.appearance_tab == AppearanceTab::Terminal
             }
-            SettingsField::UiFont | SettingsField::UiSize => page == SettingsPage::General,
+            SettingsField::UiFont | SettingsField::UiSize => {
+                page == SettingsPage::Appearance
+                    && self.settings_ui.appearance_tab == AppearanceTab::Interface
+            }
             SettingsField::McpBind
             | SettingsField::McpBindPort
             | SettingsField::McpTokenSecret => {
@@ -416,6 +419,7 @@ impl GuiApp {
         self.settings_ui.dropdown.is_some().hash(&mut hasher);
         self.settings_ui.hotkey_capture.is_some().hash(&mut hasher);
         self.settings_ui.mcp_connections_open.hash(&mut hasher);
+        self.settings_ui.theme_import.is_some().hash(&mut hasher);
         self.profile_picker_open.hash(&mut hasher);
         self.connections_ui.modal.is_some().hash(&mut hasher);
         if let Some(modal) = &self.connections_ui.modal {

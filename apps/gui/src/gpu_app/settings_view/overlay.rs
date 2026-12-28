@@ -7,6 +7,10 @@ impl GuiApp {
         if !self.settings_ui.open {
             return None;
         }
+        if self.settings_ui.theme_import.is_some() {
+            let p = self.palette();
+            return Some(self.render_theme_import_dialog(&p, cx));
+        }
         let dd = self.settings_ui.dropdown?;
         let p = self.palette();
         let (vw, vh) = self.viewport;

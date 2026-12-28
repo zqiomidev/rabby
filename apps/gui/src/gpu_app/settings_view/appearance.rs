@@ -21,18 +21,120 @@ impl GuiApp {
             cx,
         );
         let body = match active_tab {
-            AppearanceTab::Font => self.render_appearance_font_tab(p, cx),
+            AppearanceTab::Interface => self.render_appearance_interface_tab(p, cx),
+            AppearanceTab::Terminal => self.render_appearance_terminal_tab(p, cx),
             AppearanceTab::Colors => self.render_color_scheme_tab(p, cx),
         };
-        PageShell::new(t("settings.nav.appearance"))
+        let mut shell = PageShell::new(t("settings.nav.appearance"));
+        if active_tab == AppearanceTab::Colors {
+            shell = shell.action(secondary_button(
+                p,
+                "settings-theme-import",
+                t("settings.appearance.theme_import.button"),
+                Some("upload"),
+                cx,
+                |this, _window, cx| this.choose_theme_import_file(cx),
+            ));
+        }
+        shell
             .child(div().mb(p.metric_rem(MetricsKey::SpaceLg)).child(tabs))
             .child(body)
             .render(p)
     }
-
 }
+
 impl GuiApp {
-    pub(super) fn render_appearance_font_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// Appearance → Interface: window/UI chrome settings moved from General.
+    pub(super) fn render_appearance_interface_tab(
+        &mut self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui_font_error = self.settings_field_error("ui_font");
+        let ui_size_error = self.settings_field_error("ui_size");
+        let open_kind = self.settings_ui.dropdown.map(|dd| dd.kind);
+
+        let ui_font_select = self.select_dropdown(
+            p,
+            "settings-window-ui-font",
+            ui_font_label(&self.settings.ui_font),
+            SettingsDropdownKind::UiFont,
+            open_kind == Some(SettingsDropdownKind::UiFont),
+            false,
+            cx,
+        );
+        let ui_font_row = FormRow::new(t("settings.window.ui_font"))
+            .description(t("settings.window.ui_font_desc"))
+            .width(p.metric(MetricsKey::SelectWidth))
+            .control(ui_font_select)
+            .errors(ui_font_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+            .render(p);
+
+        let ui_size_select = self.select_dropdown(
+            p,
+            "settings-window-ui-size",
+            pixel_label(self.settings.ui_size),
+            SettingsDropdownKind::UiSize,
+            open_kind == Some(SettingsDropdownKind::UiSize),
+            false,
+            cx,
+        );
+        let ui_size_row = FormRow::new(t("settings.window.ui_size"))
+            .description(t("settings.window.ui_size_desc"))
+            .width(p.metric(MetricsKey::SelectWidth))
+            .control(ui_size_select)
+            .errors(ui_size_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+            .render(p);
+
+        let ui_scale = self.ui_scale.clamp(1.0, 1.5);
+        let ui_scale_select = self.select_dropdown(
+            p,
+            "settings-window-ui-scale",
+            ui_scale_label(ui_scale),
+            SettingsDropdownKind::UiScale,
+            open_kind == Some(SettingsDropdownKind::UiScale),
+            false,
+            cx,
+        );
+        let ui_scale_row = FormRow::new(t("settings.window.ui_scale"))
+            .description(t("settings.window.ui_scale_desc"))
+            .width(p.metric(MetricsKey::SelectWidth))
+            .control(ui_scale_select)
+            .render(p);
+
+        let density_select = self.select_dropdown(
+            p,
+            "settings-window-density",
+            density_label(self.density),
+            SettingsDropdownKind::Density,
+            open_kind == Some(SettingsDropdownKind::Density),
+            false,
+            cx,
+        );
+        let density_row = FormRow::new(t("settings.window.density"))
+            .description(t("settings.window.density_desc"))
+            .width(p.metric(MetricsKey::SelectWidth))
+            .control(density_select)
+            .render(p);
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(section_card(
+                p,
+                Some(&t("settings.appearance.section.interface")),
+                vec![ui_font_row, ui_size_row, ui_scale_row, density_row],
+            ))
+            .into_any_element()
+    }
+
+    /// Appearance → Terminal: terminal font, style, cursor and live preview.
+    pub(super) fn render_appearance_terminal_tab(
+        &mut self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let font_error = self.settings_field_error("font_family");
         let size_error = self.settings_field_error("font_size");
         let line_error = self.settings_field_error("line_height");
@@ -188,10 +290,4 @@ impl GuiApp {
             ));
         out.into_any_element()
     }
-
-    // ------------------------------------------------------------------
-    // Terminal
-    // ------------------------------------------------------------------
-
 }
-

@@ -51,6 +51,7 @@ mod page;
 mod plugins;
 mod preview;
 mod terminal;
+mod theme_import;
 
 pub(super) use appearance::*;
 pub(super) use config::*;
@@ -63,3 +64,4 @@ pub(super) use page::*;
 pub(super) use plugins::*;
 pub(super) use preview::*;
 pub(super) use terminal::*;
+pub(super) use theme_import::*;

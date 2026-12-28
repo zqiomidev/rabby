@@ -65,6 +65,7 @@ mod mcp;
 mod model;
 mod persistence;
 mod state;
+mod theme_import;
 #[cfg(test)]
 mod tests;
 
@@ -76,3 +77,4 @@ pub(super) use mcp::*;
 pub(super) use model::*;
 pub(super) use persistence::*;
 pub(super) use state::*;
+pub(super) use theme_import::*;

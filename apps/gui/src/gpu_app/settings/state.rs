@@ -142,6 +142,8 @@ pub(in crate::gpu_app) struct SettingsUi {
     pub field_errors: HashMap<&'static str, String>,
     /// State for the Logging / Highlights / Quick Commands config panels.
     pub config_panels: super::super::config_panels::ConfigPanelsUi,
+    /// Open theme-import conflict dialog (None when no import is pending).
+    pub theme_import: Option<ThemeImportDialog>,
     /// About page state (update check).
     pub about: super::super::about::AboutUi,
 }
@@ -154,7 +156,7 @@ impl SettingsUi {
             page: SettingsPage::General,
             dropdown: None,
             dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
-            appearance_tab: AppearanceTab::Font,
+            appearance_tab: AppearanceTab::Interface,
             color_tab: ColorSchemeTab::Dark,
             hotkey_filter: String::new(),
             hotkey_capture: None,
@@ -181,6 +183,7 @@ impl SettingsUi {
             config_input: None,
             field_errors: HashMap::new(),
             config_panels: super::super::config_panels::ConfigPanelsUi::new(),
+            theme_import: None,
             about: super::super::about::AboutUi::default(),
         }
     }

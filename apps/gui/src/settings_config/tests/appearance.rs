@@ -9,9 +9,9 @@ use serde_yaml::Value;
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(!extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Compact);
-        // UI zoom defaults to 115% for missing/invalid values.
-        assert!((extra.ui_scale - 1.15).abs() < 1e-6);
-        assert!((ExtraSettings::default().ui_scale - 1.15).abs() < 1e-6);
+        // UI zoom defaults to 100% for missing/invalid values.
+        assert!((extra.ui_scale - 1.0).abs() < 1e-6);
+        assert!((ExtraSettings::default().ui_scale - 1.0).abs() < 1e-6);
         assert_eq!(extra.terminal, TerminalUiSettings::default());
         assert!(!extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Menu);
@@ -37,7 +37,7 @@ terminal:
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Comfortable);
-        assert_eq!(extra.ui_scale, 1.15);
+        assert_eq!(extra.ui_scale, 1.0);
         assert!(extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
         assert!(extra.terminal.paste_on_middle_click);
@@ -48,12 +48,12 @@ terminal:
         // Explicit valid ui_scale is honored.
         let scaled = parse_extra_settings("app:\n  ui_scale: 1.25\n");
         assert!((scaled.ui_scale - 1.25).abs() < 1e-6);
-        // Unknown/invalid values fall back to defaults (including ui_scale 115%).
+        // Unknown/invalid values fall back to defaults (including ui_scale 100%).
         let invalid = "app:\n  density: huge\n  theme_mode: sideways\n  ui_scale: 9.0\n";
         let extra = parse_extra_settings(invalid);
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert_eq!(extra.density, UiDensity::Compact);
-        assert!((extra.ui_scale - 1.15).abs() < 1e-6);
+        assert!((extra.ui_scale - 1.0).abs() < 1e-6);
     }
 
 

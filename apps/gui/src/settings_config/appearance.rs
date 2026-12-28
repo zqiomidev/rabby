@@ -90,9 +90,9 @@ impl UiDensity {
     }
 }
 
-/// Default overall UI zoom (`app.ui_scale`, 115%). Missing/invalid values
+/// Default overall UI zoom (`app.ui_scale`, 100%). Missing/invalid values
 /// fall back to this default.
-pub const DEFAULT_UI_SCALE: f32 = 1.15;
+pub const DEFAULT_UI_SCALE: f32 = 1.0;
 
 /// Extra global settings not covered by `workspace_config::GuiSettings`.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,7 +101,7 @@ pub struct ExtraSettings {
     pub theme_mode: ThemeModePref,
     pub reduce_motion: bool,
     pub density: UiDensity,
-    /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.15).
+    /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.0).
     pub ui_scale: f32,
     pub terminal: TerminalUiSettings,
     pub wasm_defaults: WasmDefaults,

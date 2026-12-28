@@ -87,6 +87,17 @@ pub(super) enum Pending {
     GlobalCreate { content: String, layout: WorkspaceLayout, theme: String, settings_seq: u64 },
     SettingsValidate,
     ThemeDoc { id: String },
+    /// Read a conflicting existing Profile before offering overwrite/rename/cancel
+    /// for an imported theme.
+    ThemeImportConflictFetch {
+        theme: crate::settings_config::PreparedTheme,
+        target_id: String,
+    },
+    /// Core `profile.create` / `profile.save` for an imported theme.
+    ThemeImportSave {
+        theme: crate::settings_config::PreparedTheme,
+        action: settings::ThemeImportSaveAction,
+    },
     SessionOpen { profile_id: String, placeholder_id: String },
     SessionOpenDirectory { directory: String },
     SessionClose { session_id: String },
@@ -834,26 +845,26 @@ mod tests {
     }
 
     #[test]
-    fn ui_scale_defaults_to_115_and_is_decoupled_from_ui_font_size() {
+    fn ui_scale_defaults_to_100_and_is_decoupled_from_ui_font_size() {
         let mut app = GuiApp::new();
-        // Default zoom 115%, default UI font size 13px.
-        assert!((app.ui_scale - 1.15).abs() < 1e-6);
+        // Default zoom 100%, default UI font size 13px.
+        assert!((app.ui_scale - 1.0).abs() < 1e-6);
         assert_eq!(app.settings.ui_size, 13.0);
-        assert!((app.ui_scale_factor() - 1.15).abs() < 1e-6);
-        assert!((app.ui_text_scale() - 1.15).abs() < 1e-6);
+        assert!((app.ui_scale_factor() - 1.0).abs() < 1e-6);
+        assert!((app.ui_text_scale() - 1.0).abs() < 1e-6);
         // Text helper = base px * ui_size/13 * ui_scale.
         let base_text = f32::from(app.palette().text(13.0));
-        assert!((base_text - 13.0 * 1.15).abs() < 1e-3, "{base_text}");
+        assert!((base_text - 13.0).abs() < 1e-3, "{base_text}");
 
         // Changing the UI font size changes text only; the layout factor stays
         // pinned to `app.ui_scale` (no bubble zoom / double scaling).
         app.settings.ui_size = 18.0;
-        assert!((app.ui_scale_factor() - 1.15).abs() < 1e-6);
-        assert!((app.ui_text_scale() - (18.0 / 13.0) * 1.15).abs() < 1e-4);
+        assert!((app.ui_scale_factor() - 1.0).abs() < 1e-6);
+        assert!((app.ui_text_scale() - (18.0 / 13.0)).abs() < 1e-4);
         let larger_text = f32::from(app.palette().text(13.0));
-        assert!((larger_text - 18.0 * 1.15).abs() < 1e-3, "{larger_text}");
+        assert!((larger_text - 18.0).abs() < 1e-3, "{larger_text}");
         let larger_line = f32::from(app.palette().text(20.0));
-        assert!((larger_line - 20.0 * (18.0 / 13.0) * 1.15).abs() < 1e-3);
+        assert!((larger_line - 20.0 * (18.0 / 13.0)).abs() < 1e-3);
 
         // Changing zoom scales both layout and text; values clamp to 1.0..=1.5.
         app.settings.ui_size = 13.0;

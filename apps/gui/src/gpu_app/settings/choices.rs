@@ -65,8 +65,8 @@ pub(super) const UI_SIZE_CHOICES: &[f32] = &[
     8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
 ];
 
-/// Preset levels for the overall UI zoom (`app.ui_scale`). 115% is the
-/// default; the standard 100% remains selectable.
+/// Preset levels for the overall UI zoom (`app.ui_scale`). 100% is the
+/// default; 110/115/125/150% remain selectable.
 pub(super) const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.15, 1.25, 1.5];
 
 pub(in crate::gpu_app) fn pixel_label(value: f32) -> String {
@@ -121,20 +121,17 @@ pub(in crate::gpu_app) fn ui_font_label(current: &str) -> String {
 }
 
 /// `(display label, stored value)` pairs: system default first, then the
-/// current custom value, then presets.
+/// current custom value, then installed system fonts (curated UI fonts pinned
+/// first; curated fallback when enumeration is unavailable).
 pub(super) fn ui_font_choices(current: &str) -> Vec<(String, String)> {
+    let installed = crate::settings_config::installed_system_fonts();
     let system_label = t("settings.window.ui_font_system");
-    let mut out: Vec<(String, String)> = vec![(system_label, String::new())];
-    let current = current.trim();
-    if !is_system_ui_font(current) {
-        out.push((current.to_string(), current.to_string()));
-    }
-    for choice in UI_FONT_CHOICES {
-        if *choice != current && !out.iter().any(|(label, _)| label == choice) {
-            out.push(((*choice).to_string(), (*choice).to_string()));
-        }
-    }
-    out
+    crate::settings_config::merge_ui_font_choices(
+        current,
+        installed,
+        UI_FONT_CHOICES,
+        &system_label,
+    )
 }
 
 pub(super) fn density_choices() -> Vec<(String, UiDensity)> {
@@ -153,20 +150,12 @@ pub(in crate::gpu_app) fn density_label(density: UiDensity) -> String {
     }
 }
 
-/// Current value first (so the selected row is visible in the anchored
-/// panel), followed by the preset choices in order.
+/// Current configured family first (so the selected row is visible in the
+/// anchored panel), followed by installed system fonts (common monospace
+/// families pinned first, sorted) or the curated fallback list.
 pub(super) fn font_family_choices(current: &str) -> Vec<String> {
-    let current = current.trim();
-    let mut out: Vec<String> = Vec::with_capacity(FONT_FAMILY_CHOICES.len() + 1);
-    if !current.is_empty() {
-        out.push(current.to_string());
-    }
-    for choice in FONT_FAMILY_CHOICES {
-        if *choice != current {
-            out.push((*choice).to_string());
-        }
-    }
-    out
+    let installed = crate::settings_config::installed_system_fonts();
+    crate::settings_config::merge_font_family_choices(current, installed, FONT_FAMILY_CHOICES)
 }
 
 pub(super) fn numeric_choices(presets: &[f32], current: f32) -> Vec<String> {

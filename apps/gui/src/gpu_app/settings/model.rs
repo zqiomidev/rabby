@@ -90,7 +90,7 @@ impl SettingsPage {
             Self::Hotkeys => "keyboard",
             Self::Plugins => "puzzle",
             Self::ConfigFile => "code",
-            Self::Logging => "book",
+            Self::Logging => "file-text",
             Self::Highlights => "palette",
             Self::QuickCommands => "lightbulb",
             Self::Mcp => "list",
@@ -105,27 +105,38 @@ pub(in crate::gpu_app) enum ColorSchemeTab {
     Light,
 }
 
-/// Top-level tabs of the Appearance settings page (docs/12 §4).
+/// Top-level tabs of the Appearance settings page (docs/12 §4): window/UI
+/// chrome settings (`Interface`), terminal font/cursor settings (`Terminal`)
+/// and color schemes (`Colors`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::gpu_app) enum AppearanceTab {
     #[default]
-    Font,
+    Interface,
+    Terminal,
     Colors,
 }
 
 impl AppearanceTab {
-    pub const ALL: [AppearanceTab; 2] = [AppearanceTab::Font, AppearanceTab::Colors];
+    pub const ALL: [AppearanceTab; 3] = [
+        AppearanceTab::Interface,
+        AppearanceTab::Terminal,
+        AppearanceTab::Colors,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::Font => "font",
+            Self::Interface => "interface",
+            Self::Terminal => "terminal",
             Self::Colors => "colors",
         }
     }
 
     pub fn title_key(self) -> &'static str {
         match self {
-            Self::Font => "settings.appearance.tab.font",
+            // `settings.appearance.tab.font` is retained as the Terminal tab's
+            // locale key (existing tooling/e2e references it by name).
+            Self::Interface => "settings.appearance.tab.interface",
+            Self::Terminal => "settings.appearance.tab.font",
             Self::Colors => "settings.appearance.tab.colors",
         }
     }

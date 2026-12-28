@@ -1,17 +1,19 @@
 use super::{AppearanceTab, McpTab};
+use crate::i18n::t;
 use crate::settings_config::CursorShapePref;
 
 #[test]
 fn appearance_tab_ids_and_titles_are_complete() {
-    assert_eq!(AppearanceTab::ALL.len(), 2);
-    assert_eq!(AppearanceTab::default(), AppearanceTab::Font);
+    assert_eq!(AppearanceTab::ALL.len(), 3);
+    assert_eq!(AppearanceTab::default(), AppearanceTab::Interface);
     let mut ids: Vec<&str> = AppearanceTab::ALL.iter().map(|tab| tab.id()).collect();
     ids.sort();
     ids.dedup();
-    assert_eq!(ids, vec!["colors", "font"]);
+    assert_eq!(ids, vec!["colors", "interface", "terminal"]);
     for tab in AppearanceTab::ALL {
         assert!(!tab.title_key().is_empty());
     }
+    assert_eq!(AppearanceTab::Terminal.title_key(), "settings.appearance.tab.font");
 }
 
 #[test]
@@ -54,7 +56,7 @@ fn font_size_choices_include_px_unit_and_accept_px_input() {
     let ui_choices = super::pixel_choices(super::UI_SIZE_CHOICES, 13.0);
     assert_eq!(ui_choices[0], "13 px");
     assert!(ui_choices.contains(&"15 px".to_string()));
-    // Zoom levels keep 100/110/115/125/150 with 115% selectable.
+    // Zoom levels keep 100/110/115/125/150 with 100% as the default.
     assert_eq!(
         super::UI_SCALE_CHOICES,
         &[1.0, 1.1, 1.15, 1.25, 1.5]
@@ -63,6 +65,8 @@ fn font_size_choices_include_px_unit_and_accept_px_input() {
     assert!(scale_choices.iter().any(|(label, scale)| {
         label == "115%" && (*scale - 1.15).abs() < 1e-6
     }));
+    assert!(scale_choices.iter().any(|(_, scale)| (*scale - 1.0).abs() < 1e-6));
+    assert!((crate::settings_config::DEFAULT_UI_SCALE - 1.0).abs() < 1e-6);
 
     assert_eq!(super::parse_px_f32("18 px", 6.0, 48.0), Some(18.0));
     assert_eq!(super::parse_px_f32("18px", 6.0, 48.0), Some(18.0));
@@ -72,6 +76,34 @@ fn font_size_choices_include_px_unit_and_accept_px_input() {
     assert_eq!(super::parse_px_f32("5 px", 6.0, 48.0), None);
     assert_eq!(super::parse_px_f32("汉字", 6.0, 48.0), None);
     assert_eq!(super::parse_px_f32("px", 6.0, 48.0), None);
+}
+
+#[test]
+fn font_dropdowns_keep_current_value_and_system_default_consistent_with_indexes() {
+    let mono = super::font_family_choices("JetBrains Mono");
+    assert_eq!(mono.first().map(String::as_str), Some("JetBrains Mono"));
+    assert_eq!(
+        mono.iter().filter(|choice| choice.as_str() == "JetBrains Mono").count(),
+        1
+    );
+    // The index used by the dropdown panel and the apply callback resolve to
+    // the same option list.
+    let apply_index = mono
+        .iter()
+        .position(|choice| choice == "Cascadia Code")
+        .expect("curated Cascadia Code present");
+    assert_eq!(mono[apply_index], "Cascadia Code");
+
+    let ui = super::ui_font_choices("Noto Sans");
+    assert_eq!(ui[0], (t("settings.window.ui_font_system"), String::new()));
+    assert_eq!(ui[1], ("Noto Sans".to_string(), "Noto Sans".to_string()));
+    let ui_choices = super::ui_font_choices("");
+    assert_eq!(ui_choices[0].1, "");
+    let index = ui_choices
+        .iter()
+        .position(|(_, value)| value == "Inter")
+        .expect("curated Inter present");
+    assert_eq!(ui_choices[index].1, "Inter");
 }
 
 #[test]

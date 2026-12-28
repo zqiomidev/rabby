@@ -1377,6 +1377,16 @@ pub enum ThemeModePreference {
     Light,
 }
 
+/// Appearance mode of a `kind: theme` Profile (`mode: dark | light`,
+/// docs/07 §2). Optional in the Profile schema so hand-written minimal themes
+/// still parse; the theme loader infers it when omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeSchemeMode {
+    Dark,
+    Light,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceConfig {
@@ -1607,6 +1617,8 @@ pub struct Profile {
     pub secrets: BTreeMap<String, String>,
 
     // kind: theme
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ThemeSchemeMode>,
     #[serde(default)]
     pub tokens: BTreeMap<String, String>,
     #[serde(default)]
@@ -1665,6 +1677,8 @@ struct ProfileDe {
     logging: Option<GlobalLoggingConfig>,
     #[serde(default)]
     mcp_server: Option<McpServerSettings>,
+    #[serde(default)]
+    mode: Option<ThemeSchemeMode>,
     #[serde(default)]
     profiles: Option<GlobalProfilesConfig>,
     #[serde(default)]
@@ -1729,6 +1743,7 @@ impl<'de> Deserialize<'de> for Profile {
             quick_commands: de.quick_commands,
             runtime: de.runtime,
             secrets: de.secrets,
+            mode: de.mode,
             tokens: de.tokens,
             ansi: de.ansi,
             icons: de.icons,
@@ -1932,6 +1947,7 @@ mod tests {
             "id": "my-theme",
             "kind": "theme",
             "name": "My Theme",
+            "mode": "dark",
             "tokens": { "bg.card": "#1F1F1F", "accent.primary": "#3794FF" },
             "ansi": { "black": "#000000" },
             "icons": { "shell.ssh": "#2F855A", "icon.foreground": "#FFFFFF" },
@@ -1944,6 +1960,7 @@ mod tests {
         });
         let profile: Profile = serde_json::from_value(value).unwrap();
         assert_eq!(profile.kind, ProfileKind::Theme);
+        assert_eq!(profile.mode, Some(ThemeSchemeMode::Dark));
         assert_eq!(profile.tokens["bg.card"], "#1F1F1F");
         assert_eq!(profile.ansi["black"], "#000000");
         assert_eq!(profile.icons["shell.ssh"], "#2F855A");

@@ -1748,6 +1748,7 @@ schema_version: 1
 id: custom-theme
 kind: theme
 name: Custom Theme
+mode: dark
 tokens:
   bg.card: "#1F1F1F"
 ansi:
@@ -1765,6 +1766,7 @@ metrics:
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         let profile = report.profile.expect("profile");
         assert_eq!(profile.kind, ProfileKind::Theme);
+        assert_eq!(profile.mode, Some(crate::model::ThemeSchemeMode::Dark));
         assert_eq!(profile.icons.get("shell.ssh").map(String::as_str), Some("#2F855A"));
         assert_eq!(profile.icons.get("icon.foreground").map(String::as_str), Some("#FFFFFF"));
         assert_eq!(profile.metrics.get("icon.size.nav"), Some(&24.0));

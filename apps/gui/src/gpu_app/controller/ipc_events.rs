@@ -52,6 +52,11 @@ impl GuiApp {
                             | Pending::ConnectionsGroupMoveSave { .. }
                     ) {
                         self.on_connections_ui_request_error(pending, message, cx);
+                    } else if matches!(
+                        &pending,
+                        Pending::ThemeImportConflictFetch { .. } | Pending::ThemeImportSave { .. }
+                    ) {
+                        self.on_theme_import_request_error(pending, message, cx);
                     } else if !message.is_empty() {
                         self.notice_error(message, cx);
                     }
@@ -625,6 +630,9 @@ impl GuiApp {
                 self.on_connections_ui_delete_error(code, message, cx);
             }
             Pending::ConnectionsValidate { .. } => {}
+            Pending::ThemeImportConflictFetch { .. } | Pending::ThemeImportSave { .. } => {
+                self.on_theme_import_error(pending, code, message, cx);
+            }
             _ => {
                 self.notice_error(format!("{code}: {message}"), cx);
             }

@@ -146,13 +146,19 @@
         assert!(app.settings_field_visible(SettingsField::HotkeySearch));
         app.settings_ui.page = SettingsPage::General;
         assert!(!app.settings_field_visible(SettingsField::HotkeySearch));
-        assert!(app.settings_field_visible(SettingsField::UiFont));
-        // Appearance font fields follow the Appearance tab.
+        // UI font/size moved to Appearance → Interface.
+        assert!(!app.settings_field_visible(SettingsField::UiFont));
         app.settings_ui.page = SettingsPage::Appearance;
-        app.settings_ui.appearance_tab = AppearanceTab::Font;
+        app.settings_ui.appearance_tab = AppearanceTab::Interface;
+        assert!(app.settings_field_visible(SettingsField::UiFont));
+        assert!(app.settings_field_visible(SettingsField::UiSize));
+        assert!(!app.settings_field_visible(SettingsField::FontFamily));
+        // Terminal font fields follow the Appearance → Terminal tab.
+        app.settings_ui.appearance_tab = AppearanceTab::Terminal;
         assert!(app.settings_field_visible(SettingsField::FontFamily));
         app.settings_ui.appearance_tab = AppearanceTab::Colors;
         assert!(!app.settings_field_visible(SettingsField::FontFamily));
+        assert!(!app.settings_field_visible(SettingsField::UiFont));
         // MCP fields follow the MCP tab.
         app.settings_ui.page = SettingsPage::Mcp;
         app.settings_ui.mcp_tab = McpTab::Basic;

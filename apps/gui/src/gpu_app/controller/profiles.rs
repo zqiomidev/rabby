@@ -79,8 +79,14 @@ impl GuiApp {
             let rid = self.ipc.profile_read(&profile_id);
             self.track(rid, Pending::ProfileMeta { id: profile_id });
         }
+        // Always reload theme documents so user themes (including user
+        // overrides of built-in theme ids and freshly imported/saved themes)
+        // stay in sync with Core; invalid documents fail registration silently.
         for theme_id in theme_profiles {
-            if self.theme_registry.get(&theme_id).is_none() {
+            let already_pending = self.pending.values().any(|pending| {
+                matches!(pending, Pending::ThemeDoc { id } if id == &theme_id)
+            });
+            if !already_pending {
                 let rid = self.ipc.profile_read(&theme_id);
                 self.track(rid, Pending::ThemeDoc { id: theme_id });
             }
@@ -335,19 +341,25 @@ impl GuiApp {
             }
             Pending::GlobalSave { .. } | Pending::GlobalCreate { .. } => {}
             Pending::ThemeDoc { id } => {
-                if self.theme_registry.get(&id).is_none() {
-                    let _ = self.theme_registry.register_yaml(&doc.content);
-                }
+                let _ = self.theme_registry.register_yaml(&doc.content);
                 let base = self.resolve_base_theme_id();
+                let active_override = self
+                    .active_profile_id()
+                    .and_then(|profile_id| self.profile_meta.get(&profile_id))
+                    .and_then(|meta| meta.theme.clone());
                 if id == self.base_theme_id
                     || id == self.theme_id
                     || id == base
                     || self.theme_light.as_deref() == Some(id.as_str())
+                    || active_override.as_deref() == Some(id.as_str())
                 {
                     self.theme_id.clear();
                     self.refresh_theme(cx);
                 }
                 self.rebuild_picker_items();
+            }
+            Pending::ThemeImportConflictFetch { theme, target_id } => {
+                self.on_theme_import_conflict_document(theme, target_id, doc, cx);
             }
             Pending::SerialBaudFetch { profile_id } => {
                 let conn = quick_connect::parse_profile_connection(&doc.content);
@@ -520,6 +532,11 @@ impl GuiApp {
             }
             Pending::GlobalCreate { content, .. } => {
                 self.on_global_saved(content, revision, true, cx);
+            }
+            Pending::ThemeImportSave { theme, .. } => {
+                let id = theme.id.clone();
+                let name = theme.name.clone();
+                self.on_theme_import_saved(id, name, cx);
             }
             Pending::QuickCommandSave { profile_id, command_id } => {
                 if self.quick_dialog.is_some() {

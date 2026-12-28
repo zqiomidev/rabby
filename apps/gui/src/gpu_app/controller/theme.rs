@@ -11,7 +11,7 @@ use crate::settings_config::ThemeModePref;
 
 
 impl GuiApp {
-    /// Overall UI scale (`app.ui_scale`, default 1.15). Layout/chrome sizes are
+    /// Overall UI scale (`app.ui_scale`, default 1.0). Layout/chrome sizes are
     /// expressed in rems relative to the 13px baseline or multiplied by this
     /// factor; the UI font size (`app.font.ui_size`) is decoupled and only
     /// scales text through [`util::Palette::text`].
