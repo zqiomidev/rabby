@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use dotterm_theme::MetricsKey;
 use gpui::{
-    div, px, relative, AnyElement, Context, Div, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Rgba, SharedString,
+    div, px, relative, AnyElement, App, Context, Div, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement, RenderOnce, Rgba, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
 };
+use gpui_kit::base::FocusTrapElement as _;
 
 use super::super::util::{rp, Palette};
 use super::super::GuiApp;
@@ -153,6 +154,12 @@ type DialogBackdropCallback =
 ///   Callers mount the returned element in the existing root overlay chain
 ///   (after page content, before anchored dropdown layers that must paint
 ///   above it).
+/// - **Focus**: the card is wrapped in `gpui_base`'s focus trap
+///   (`FocusTrapElement::focus_trap`), receives initial focus when the dialog
+///   opens unless a child control already holds focus, and paints a
+///   `p.focus_ring` border when focus-visible; Tab/Shift+Tab cycle inside the
+///   dialog instead of leaking to the page underneath. App-level focus restore
+///   on close follows the existing close callbacks.
 /// - **Caller-provided actions**: build footer buttons with the shared
 ///   `button` / `primary_button` / `secondary_button` / `danger_button`
 ///   helpers and pass them via [`Dialog::footer`] / [`Dialog::footer_items`];
@@ -203,6 +210,77 @@ pub(in crate::gpu_app) struct Dialog {
     close_on_backdrop: bool,
     on_close: Option<DialogCallback>,
     on_backdrop: Option<DialogBackdropCallback>,
+}
+
+/// Per-dialog focus state retained across consecutive rendered frames:
+/// a stable focus handle for the focus trap and whether initial focus has been
+/// requested since the dialog opened.
+struct DialogFocusState {
+    focus: gpui::FocusHandle,
+    auto_focused: bool,
+}
+
+/// Dialog card host: wraps the card in `gpui_base`'s focus trap and moves
+/// initial focus into the dialog when it opens (unless a child already holds
+/// focus, e.g. the password prompt input).
+#[derive(IntoElement)]
+struct DialogHost {
+    p: Palette,
+    id: SharedString,
+    title: Option<String>,
+    width_rem: gpui::Rems,
+    max_height: f32,
+    card_children: Vec<AnyElement>,
+    backdrop: gpui::Stateful<Div>,
+}
+
+impl RenderOnce for DialogHost {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let state = window.use_keyed_state(
+            SharedString::from(format!("{id}-dialog-focus")),
+            cx,
+            |_, cx| DialogFocusState {
+                focus: cx.focus_handle(),
+                auto_focused: false,
+            },
+        );
+        let (focus, focus_now) = state.update(cx, |state, _| {
+            if state.auto_focused {
+                (state.focus.clone(), false)
+            } else {
+                state.auto_focused = true;
+                (state.focus.clone(), true)
+            }
+        });
+        if focus_now {
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| {
+                if !focus.contains_focused(window, cx) {
+                    focus.focus(window, cx);
+                }
+            });
+        }
+        let p = self.p;
+        let mut card = elevated_card(&p)
+            .id(id.clone())
+            .w(self.width_rem)
+            .max_w(relative(1.0))
+            .max_h(rp(self.max_height))
+            .border_color(p.border_subtle)
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .role(Role::Dialog);
+        if let Some(title) = self.title {
+            card = card.aria_label(title);
+        }
+        let card = card
+            .focus_visible(move |style| style.border_color(p.focus_ring))
+            .children(self.card_children)
+            .focus_trap(id, &focus);
+        let backdrop = self.backdrop;
+        backdrop.child(card).into_any_element()
+    }
 }
 
 #[allow(dead_code)]
@@ -354,6 +432,7 @@ impl Dialog {
         let max_height = max_height.unwrap_or_else(|| p.metric(MetricsKey::DialogMaxHeight));
         let show_close = show_close.unwrap_or(title.is_some() && on_close.is_some());
         let title_text = title.filter(|t| !t.trim().is_empty());
+        let title_a11y = title_text.clone();
 
         let mut header = div()
             .flex()
@@ -423,22 +502,15 @@ impl Dialog {
             .border_color(p.border_subtle)
             .children(footer);
 
-        let mut card = elevated_card(p)
-            .id(id.clone())
-            .w(width_rem)
-            .max_w(relative(1.0))
-            .max_h(rp(max_height))
-            .border_color(p.border_subtle)
-            .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let mut card_children: Vec<AnyElement> = Vec::new();
         if header_has_content {
-            card = card.child(header);
+            card_children.push(header.into_any_element());
         }
         if !body_is_empty {
-            card = card.child(body_el);
+            card_children.push(body_el.into_any_element());
         }
         if !footer_is_empty {
-            card = card.child(footer_el);
+            card_children.push(footer_el.into_any_element());
         }
 
         let dim_alpha = match placement {
@@ -480,7 +552,16 @@ impl Dialog {
                 );
             }
         }
-        backdrop.child(card).into_any_element()
+        DialogHost {
+            p: *p,
+            id,
+            title: title_a11y,
+            width_rem,
+            max_height,
+            card_children,
+            backdrop,
+        }
+        .into_any_element()
     }
 }
 
@@ -533,5 +614,21 @@ mod tests {
         let dialog = Dialog::new("trigger-overlay").on_backdrop(|_, _, _, _| {});
         assert!(dialog.on_backdrop.is_some());
         assert!(dialog.on_close.is_none());
+    }
+
+    #[test]
+    fn dialog_card_uses_gpui_base_focus_trap_and_focus_ring() {
+        let source = include_str!("dialog.rs");
+        let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(prod.contains("use gpui_kit::base::FocusTrapElement as _;"));
+        assert!(prod.contains("window.use_keyed_state("));
+        assert!(prod.contains("focus.contains_focused(window, cx)"));
+        assert!(prod.contains(".focus_visible(move |style| style.border_color(p.focus_ring))"));
+        assert!(prod.contains(".focus_trap(id, &focus)"));
+        // Existing stable ids and close/backdrop semantics remain intact.
+        assert!(prod.contains("format!(\"{}-backdrop\", id)"));
+        assert!(prod.contains("format!(\"{}-close\", id)"));
+        assert!(prod.contains("close_on_backdrop"));
+        assert!(prod.contains("on_backdrop"));
     }
 }
