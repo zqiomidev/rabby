@@ -441,6 +441,11 @@ name: Global
 # e2e-global-comment
 app:
   locale: null
+  # Keep the pre-existing "close GUI, Core stays" attach/restart checks
+  # deterministic (tray hides the window instead of exiting; the new default
+  # exit_daemon_on_gui_close=true is verified explicitly by the reconnect module).
+  close_behavior: exit
+  exit_daemon_on_gui_close: false
 workspace:
   default_profile: gui-local
 logging:
