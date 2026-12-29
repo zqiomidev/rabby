@@ -10,4 +10,5 @@ mod harness;
 mod pages;
 mod smoke;
 mod ssh;
+mod theme_import;
 mod types;
