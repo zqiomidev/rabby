@@ -1,0 +1,76 @@
+---
+id: 15-sftp
+title: "SFTP 文件侧边栏"
+summary: "仅 SSH 会话的 Core SFTP v3 后端、RPC/事件/错误码、安全与传输边界及 GUI 侧边栏与拖拽交互"
+type: spec
+status: current
+order: 15
+updated: 2026-12-29
+tags: [sftp, ssh, gui, transfer]
+related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-design]
+---
+
+# SFTP 文件侧边栏
+
+## 1. 范围与定位
+
+- SFTP 是 **GUI 文件管理体验**，后端完全由 Core 持有；CLI / MCP Server 不暴露 SFTP 工具，外部插件对 `sftp.*` RPC 一律拒绝（`plugin_decision` 返回 `Denied("sftp")`）。
+- 仅对 `ConnectionType::Ssh` 的活跃会话可用；非 SSH 会话状态栏不显示 SFTP 按钮，GUI 不渲染侧边栏，Core 返回 `sftp_unavailable`。
+- 按 [01 产品原则](01-product-principles.md) 与 [02 架构](02-architecture.md)：Core 是唯一事实来源，GUI 是薄客户端，不持有 SSH/SFTP 连接、不读取密钥、不直接访问远程文件系统。
+
+## 2. 依赖与连接策略
+
+- `russh` 固定在 `0.67.1`；`russh-sftp` 最新版要求 `russh ^0.65.1`，与其互斥，故不引入新外部依赖，而是在 `crates/adapter-ssh/src/sftp/` 实现最小 **SFTP v3**（draft-ietf-secsh-filexfer-02）客户端子集，跑在 `Channel::request_subsystem(true, "sftp")` 打开的 `ChannelStream<Msg>`（`AsyncRead + AsyncWrite`）上。
+- **独立 SSH 连接**：`SftpSession::connect` 复用 `adapter-ssh` 的 `establish_chain`（ProxyJump、proxy command、known_hosts 校验、密码/私钥/passphrase/agent/keyboard-interactive 认证），在 `spec.connect_timeout` 内建立独立 SFTP SSH 连接，不干扰终端 actor 与 reconnect 生命周期，也不共享终端 PTY channel。
+- `CoreState::sftp: Arc<SftpManager>` 按 `session_id` 缓存 `Arc<SftpSession>`；会话关闭、重连、连接丢失或 Core 优雅退出时调用 `close_session` / `close_all`，断开 SSH 连接、取消所有在途传输、删除 staging 目录。
+
+## 3. SFTP v3 客户端能力
+
+`crates/adapter-ssh/src/sftp/` 分 `protocol.rs`（二进制帧编解码、路径安全、权限字符串）、`client.rs`（请求/响应串行化、64 KiB 分块）、`session.rs`（独立 SSH 连接生命周期）：
+
+- `SSH_FXP_INIT/VERSION`（v3）、`OPEN/CLOSE/READ/WRITE`、`OPENDIR/READDIR`、`STAT/LSTAT`、`MKDIR/RMDIR/REMOVE/RENAME`、`REALPATH/READLINK`。
+- 目录条目解析 `name/fullPath/is_dir/is_symlink/size/modified/mode/mode_string`；列表按「目录优先 + 名称」排序；符号链接不递归，防止目录循环。
+- 远程路径统一 POSIX 规范化（`normalize_remote_path`），拒绝 NUL 与 ASCII 控制字符；`join_remote_path` 拒绝含 `/`、`..`、`.` 的子名。
+
+## 4. Core RPC、事件与错误码
+
+协议定义在 `crates/protocol/src/lib.rs`，全部为 camelCase `method`、snake_case 字段、无兼容别名。
+
+| 方法 | 结果 | 说明 |
+| --- | --- | --- |
+| `sftp.open` | `sftpListed` | 懒加载建立连接，返回 `realpath(".")` 主目录及列表 |
+| `sftp.close` | `ok` | 关闭会话连接、取消传输、清理 staging |
+| `sftp.list` | `sftpListed` | 列目录 |
+| `sftp.mkdir` / `sftp.rename` / `sftp.delete` | `ok` | 建目录 / 重命名（`overwrite` 控制覆盖）/ 删除（`recursive` 递归目录） |
+| `sftp.upload` / `sftp.download` | `sftpTransfer` | 异步传输，立即返回 `transfer_id`；多选、目录递归、64 KiB 分块 |
+| `sftp.stageDownload` | `sftpStaged` | 下载到 `<data-root>/cache/sftp-drag` 并返回真实本地路径（供拖出） |
+| `sftp.cancel` / `sftp.transfers` | `ok` / `sftpTransfers` | 取消指定 `transfer_id` / 查询在途传输 |
+
+- 事件：`Event::SftpTransferProgress(SftpTransferInfo)`，含 `session_id/transfer_id/direction/source/target/transferred/total/state/error_code/error_message`，按 150 ms 节流发送，完成/失败/取消立即发送终态；不含任何秘密。
+- 稳定错误码：`sftp_unavailable`、`sftp_connect_failed`、`sftp_invalid_path`、`sftp_not_found`、`sftp_permission_denied`、`sftp_conflict`、`sftp_cancelled`、`sftp_io_error`、`sftp_unsupported`、`sftp_protocol_error`、`sftp_connection_lost`、`sftp_limit_exceeded`，以及透传 `ssh_*`。
+
+## 5. 传输、并发与冲突
+
+- `SftpManager` 信号量限制同时最多 2 个传输、待处理上限 8 个；每个传输由 `TransferControl` 原子取消标志协作取消，取消后清理临时文件并发出 `Cancelled` 终态。
+- 上传采用远端临时文件 `<target>.rabby-upload` 写满后 `rename` 原子替换；下载/staging 采用本地临时文件 `.rabby-download` / `.rabby-stage` 写满后替换；失败或取消删除半成品。
+- `overwrite: false` 且目标已存在时返回 `sftp_conflict`，GUI 弹出共享覆盖确认弹窗，用户确认后以 `overwrite: true` 重试；绝不静默覆盖。
+- 本地路径校验拒绝控制字符与非法 Windows 字符；`safe_local_join` 阻止 `..` 逃逸；递归深度限 32、条目限 20000。完成/失败/取消后 Core 与 GUI 通过终态事件+目录刷新保持一致。
+
+## 6. 安全与秘密边界
+
+- 认证/known_hosts/代理/跳板与终端会话共用 `establish_chain`；秘密仅由 Core 的 `SecretResolver` 解析并注入连接层，永不进入日志、错误、IPC 响应、UI tooltip 或 staging 路径/文件名。
+- 拖拽 staging 目录 `<data-root>/cache/sftp-drag/s-<path-hash>/` 只放远程文件的本地副本，文件名由远端 basename 与路径哈希构成（清理非法字符），会话结束即删除。
+- 路径与文件名中的秘密文本不会被 Core 记录；`Response::Error.message` 仅来自 SFTP 服务器状态或通用提示。
+
+## 7. GUI 侧边栏与拖拽交互
+
+- 状态栏右侧操作段顺序为 `[插件更多] → [SFTP 文件（仅 SSH）] → [命令栏显隐] → [日志录制] → [重新连接（最右）]`；按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
+- 右侧 dock 侧边栏（`apps/gui/src/gpu_app/sftp/`）与终端并排、不遮挡终端；宽度走 `metrics.sftp.sidebar_width/min/max`（默认 320 / 240 / 560），可拖拽调宽，按会话记忆；`sync_terminal_size` 扣除侧栏宽度并重发 `session.resize`，开关侧栏不影响终端输入输出。
+- 头部：面包屑路径 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新 + 新建目录 + 上传文件/文件夹（`prompt_for_paths`）+ 关闭；列表：目录优先、名称/大小/修改时间/权限、进入目录/向上、下载/重命名/删除确认、传输队列进度与取消、错误提示。全部复用 `widgets/` 共享控件与 `Dialog`，颜色/尺寸/图标全令牌化。
+- **拖入上传**：侧边栏监听 gpui `on_drop::<ExternalPaths>`（由 `FileDropEvent::Entered` 合成），拖入时高亮提示，支持多文件与文件夹递归上传至当前远程目录。
+- **拖出下载**：文件/文件夹行 `on_drag` + `external_drag_payload` 提供真实本地 staging 路径（需先由 Core `sftp.stageDownload` 准备；行悬停时预取）。由于 gpui-pre 仅在指针离开窗口时同步解析外部拖拽载荷，远程文件无法在按下瞬间同步下载完成，因此拖出仅对已 staging 完成的行生效；首次悬停后需等待准备完成再拖出，否则提示稍后重试。始终提供可靠的「下载」按钮（`prompt_for_paths` 选择目标目录）作为兜底，文件与目录均支持递归下载。
+
+## 8. 测试矩阵与限制
+
+- 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射；`rabby-core` SFTP RPC 路由、错误码、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护。
+- 未做真机 GUI e2e（并行构建冲突）；拖出下载依赖 staging 预取，存在上述平台时序限制；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。

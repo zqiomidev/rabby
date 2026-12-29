@@ -58,6 +58,7 @@ tags: [ui, design, tabby, tokens]
 | `metrics.radius.sm` / `md` / `lg` | `6` / `8` / `12` | 输入徽标 / 按钮导航项 / 卡片弹窗圆角 |
 | `metrics.space.sm` / `md` / `lg` / `xl` | `8` / `16` / `24` / `32` | 通用间距刻度 |
 | `metrics.text.body` / `desc` / `title` | `14` / `13` / `24` | 正文 / 说明 / 页标题字号 |
+| `metrics.sftp.sidebar_width` / `sidebar_min_width` / `sidebar_max_width` | `320` / `240` / `560` | 右侧 SFTP 文件侧边栏默认 / 最小 / 最大拖拽宽度 |
 
 - 圆角仅用 `sm`/`md`/`lg` 三档令牌（胶囊/圆形仅用于开关、状态点、色点与顶栏胶囊按钮，走 `radius.full` 语义），不得各处写死其他值。
 - 上表为核心基线摘要；完整 metrics 键集、默认值、校验与消费规则以 [docs/07-theme-design.md](07-theme-design.md) §2.7 与 `crates/theme` 为准。表中数值是**逻辑基准值**，最终像素受 `app.ui_scale`（界面放大模式）与 `app.font.ui_size`（界面字号）缩放，不是绝对窗口 px。
@@ -158,6 +159,7 @@ tags: [ui, design, tabby, tokens]
   - 密码只通过`secret://`引用与系统钥匙串设置/忘记，明文字段使用掩码输入并在提交/取消/关闭后销毁，不进入日志或错误文案。
 - **常规设置页**：删除空分组/空说明块（如终端页仅说明的“渲染”区）；所有控件落入统一 FormRow。
 - **终端设置页**：键盘分组提供「输入时滚动」（`scroll_on_input`）与「有输出时滚动」（`scroll_on_output`）开关；关闭「有输出时滚动」后可在查看历史日志时保持当前位置，不被新输出拉到底部。缓存分组提供「单个终端缓存行数」（`terminal.scrollback_lines`，默认 `10000`，范围 `1000–100000`，整数校验、即时写回 `global.yaml` 保留注释；对新打开终端生效，已打开会话保持原容量；稳定 id `settings-terminal-scrollback`）。终端内容区右侧提供轻量垂直滚动条（仅保留历史时显示，滑块位置反映 `offset / history_len`，支持点击轨道与拖动滑块跳转，颜色/尺寸全部走主题 tokens）；不渲染「已回滚 N 行 / 回到底部」浮动指示条。
+- **右侧 SFTP 文件侧边栏**（仅 SSH 会话，docs/15 §7）：与终端主列并排 dock（不遮挡终端、不遮挡全宽状态栏），可关闭、可拖拽水平分隔条调宽（走 `metrics.sftp.sidebar_width/min/max`，按会话记忆；开关不重连、不影响终端输入焦点），扣减宽度后重算终端 `cols` 与 `session.resize`。头部为可点击面包屑 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新/新建目录/上传文件/上传文件夹/关闭（复用共享 `icon_button`）；列表目录优先 + 名称排序，展示名称/大小/修改时间/权限，行操作含下载/重命名/删除（共享 `Dialog` 二次确认，目录递归说明）与覆盖确认；底部有界传输队列（进度/取消/错误）。拖入上传走 `on_drop::<ExternalPaths>` 并高亮 drop 目标；拖出下载走 `on_drag` + `external_drag_payload` 提供 Core staging 的真实本地路径（需先 `sftp.stageDownload`），并提供「下载」按钮选目录作为可靠兜底。状态栏右侧操作段新增仅 SSH 显示的 `status-sftp` 段（位于 `[插件更多]` 之后、命令栏段之前，`重新连接` 保持最右），激活态 `bg.active`、tooltip/aria 与中英文齐全；全部颜色/尺寸/图标走令牌与共享控件，不私造控件或弹窗。
 - **插件页**：顶部仅页面标题 + 统一插件目录路径控件（`OpenFolderField`，id `settings-plugins-folder`：只读路径 + 文件夹图标按钮，显示并打开用户插件目录，作为插件安装入口）；下方依次为「WASM 资源限制」与「已安装的插件」两个栏目。WASM 资源限制用统一 FormRow 提供默认内存上限（MiB）、CPU 配额（Fuel）、执行超时（ms），每项带 1 行简短说明，写入 `global.yaml` `plugins.wasm.*` 并保留注释，非法值就地红框报错；「已安装的插件」栏目标题始终显示，标题下方始终显示容器框（无插件时为空框），有插件时每个插件在框内显示为独立卡片（名称/版本/类型/状态/诊断/启停开关）。删除过时的“日志/命令栏插件”“状态保存在 global.yaml”“本产品不提供 MCP Client”等提示语。
 
 ## 5. 文案与信息密度

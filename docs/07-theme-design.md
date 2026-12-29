@@ -210,6 +210,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.tooltip.padding_y` | `4` | 提示气泡垂直内边距 |
 | `metrics.tooltip.font_size` | `13` | 提示气泡字号 |
 | `metrics.preview.height` | `180` | 终端字体/配色预览区高度 |
+| `metrics.sftp.sidebar_width` | `320` | SFTP 文件侧边栏默认宽度（逻辑 px） |
+| `metrics.sftp.sidebar_min_width` | `240` | SFTP 文件侧边栏可拖拽最小宽度 |
+| `metrics.sftp.sidebar_max_width` | `560` | SFTP 文件侧边栏可拖拽最大宽度 |
 | `metrics.preview.padding` | `16` | 预览区内容内边距 |
 | `metrics.link_card.height` | `56` | 链接卡片行高度 |
 | `metrics.link_card.padding_x` | `12` | 链接卡片水平内边距 |
@@ -408,6 +411,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     tooltip.padding_y: 4
     tooltip.font_size: 13
     preview.height: 180
+    sftp.sidebar_width: 320
+    sftp.sidebar_min_width: 240
+    sftp.sidebar_max_width: 560
     preview.padding: 16
     link_card.height: 56
     link_card.padding_x: 12
@@ -588,6 +594,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     tooltip.padding_y: 4
     tooltip.font_size: 13
     preview.height: 180
+    sftp.sidebar_width: 320
+    sftp.sidebar_min_width: 240
+    sftp.sidebar_max_width: 560
     preview.padding: 16
     link_card.height: 56
     link_card.padding_x: 12

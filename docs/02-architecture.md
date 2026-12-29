@@ -99,6 +99,8 @@ GUI 直连会导致：
 
 - 原生会话日志（`rabby_logging::SessionLogSink`，Core 直接持有，见 docs/08）、Core 内嵌 WASM 插件运行时（Wasmtime，仅 Core）、外部插件 Host 与 Hook 分发（docs/10）：WASM 插件为单个 `.wasm` 模块，独立 `Store` + 内存/fuel/超时限制 + trap 隔离，无 UI 贡献；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/Hook 硬禁止。
 
+- SSH 会话的 SFTP 文件后端（docs/15）：`CoreState::sftp: Arc<SftpManager>` 按 `session_id` 管理独立 SFTP SSH 连接（复用 `adapter-ssh` 的 `establish_chain` 认证/known_hosts/代理/跳板链），提供 `sftp.*` RPC 与 `sftpTransferProgress` 事件，后台执行 64 KiB 分块传输、目录递归、覆盖冲突、协作取消与会话生命周期清理；秘密不进入响应/事件/staging 路径；GUI 是唯一消费方，CLI/MCP 不暴露 SFTP，插件对 `sftp.*` 一律拒绝。
+
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 
 - 结构化日志、指标与审计（时间戳与轮转、日志分类与脱敏规则见 [08-logging.md](08-logging.md)）。
@@ -124,7 +126,8 @@ GPUI 进程，负责：
 - 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、单实例锁、等 socket 就绪），已运行则直连；GUI 关闭不停止 Core/Session。
 - **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。
 
-- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段顺序 `[插件更多?] → [命令栏显隐] → [日志录制] → [重新连接(最右)]`）；水平/垂直分屏暂缓。
+- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段顺序 `[插件更多?] → [SFTP 文件(仅 SSH)] → [命令栏显隐] → [日志录制] → [重新连接(最右)]`）；水平/垂直分屏暂缓。
+- SSH 会话的右侧停靠 SFTP 文件侧边栏（`apps/gui/src/gpu_app/sftp/`，docs/15）：只经 `sftp.*` RPC 与 `sftpTransferProgress` 事件读写远程文件，不持有 SSH/SFTP 连接或密钥；支持外部文件拖入上传与已 staging 文件的拖出下载（真实本地路径由 Core 准备）。
 - 内置 GUI 插件注册表（`GuiPluginRegistry`）与外部插件声明式贡献的渲染（「更多」菜单等）；不加载插件 UI/DOM 代码。
 - 终端网格渲染与输入编码。
 

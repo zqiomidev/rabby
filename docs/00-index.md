@@ -35,6 +35,7 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 | 11 | [国际化（i18n）](11-i18n.md) | 语言资源、locale 解析优先级、热切换与测试约束 | 当前 | 2026-12-26 |
 | 12 | [UI 设计规范](12-ui-design.md) | 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范 | 当前 | 2026-12-29 |
 | 13 | [Rabby 优化账本（Optimization Ledger）](13-optimization-ledger.md) | 跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单 | 当前 | 2026-12-29 |
+| 15 | [SFTP 文件侧边栏](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 后端、RPC/事件/错误码、安全与传输边界及 GUI 侧边栏与拖拽交互 | 当前 | 2026-12-29 |
 | — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-29 |
 
 <!-- DOC_INDEX:END -->
@@ -100,7 +101,7 @@ related: [02-architecture, 04-config-system]
 | UI | GPUI（gpui-pre 0.3.12）；不引入 WebView/代码编辑器框架；设置与连接管理采用 Tabby 风格原生 GPUI UI；硬性原则见 AGENTS.md §3 |
 | 核心形态 | 单用户本地 daemon；GUI / CLI / MCP Server 为薄客户端；CLI 与 MCP 共用 `crates/core-client` |
 | 配置 | YAML 单格式；用户界面统一称「配置 / 配置和连接 / 配置文件」；保留注释的行级补丁保存 |
-| 终端模型 | `alacritty_terminal` + `vte`；PTY `portable-pty`；SSH `russh`；串口 `tokio-serial`；Telnet 自研受控子集 |
+| 终端模型 | `alacritty_terminal` + `vte`；PTY `portable-pty`；SSH `russh`（含基于 channel 的最小 SFTP v3 客户端，见 docs/15）；串口 `tokio-serial`；Telnet 自研受控子集 |
 | MCP | 本产品是 **MCP Server**；16 个工具；stdio 与 Streamable HTTP（Bearer Token）；可选内嵌 Core Streamable HTTP（`auto_start` 默认关，完整安全配置）；不做 MCP Client/管理面板；密钥读取硬禁止 |
 | 插件体系 | **两类可安装插件**：`kind: external`（独立进程 + `rabby-sdk` + 声明式贡献）与 `kind: wasm`（单个 `.wasm`，Core 内嵌 Wasmtime 沙箱执行，无 UI 贡献、零 host 导入）；不加载 DLL；权限默认拒绝、密钥硬禁止 |
 | 原生功能 | 会话日志写盘/轮转/保留（Core 原生 `session.logging` + CLI `logs`）、底部快速命令/输入栏与状态栏录制段/命令栏显隐段（GUI 原生，快捷命令数据存 `<data-root>/state/quick_commands.json`） |
@@ -111,7 +112,7 @@ related: [02-architecture, 04-config-system]
 
 ## 6. 当前边界与已知限制
 
-- 分屏暂缓；不做内置 AI 对话/聊天 UI；不做 SFTP 文件管理器（作为后续适配器评估）。
+- 分屏暂缓；不做内置 AI 对话/聊天 UI；SFTP 文件侧边栏仅对 SSH 会话开放（见 [15 SFTP 文件侧边栏](15-sftp.md)），CLI/MCP 不暴露 SFTP 工具。
 - 设置页部分 Tabby 字段因 Rabby 无对应能力被裁剪（不渲染无效控件）。
 - 不做第三方动态库插件；外部插件以独立进程运行，WASM 插件以 `.wasm` 模块在 Core 内嵌 Wasmtime 运行且暂不提供 UI 贡献；日志录制与底部命令栏为原生功能。
 - 验证与待办状态以 [PROGRESS.md](PROGRESS.md) 为准。

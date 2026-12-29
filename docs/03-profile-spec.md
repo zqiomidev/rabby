@@ -441,6 +441,8 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
 
 ### 6.3 SSH
 
+SSH 会话的 SFTP 文件侧边栏（docs/15）完全复用本节的连接参数与秘密引用（含 `auth`、`known_hosts`、代理、跳板），**不新增任何 Profile 字段**；Core 用同一 `SshSpawnSpec` 建立独立 SFTP 连接，GUI 侧栏宽度等非持久化状态仅存内存。
+
   ```yaml
   schema_version: 1
   id: dev-server

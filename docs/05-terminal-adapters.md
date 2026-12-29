@@ -293,6 +293,11 @@ Windows 上通过：
 
 正式架构以 `russh` 为主。
 
+### 6.8 SFTP 子系统扩展
+
+- `crates/adapter-ssh/src/sftp/` 是基于 `russh 0.67.1` channel 的最小 SFTP v3 客户端（不升级已钉版本 `russh`，不引入 `russh-sftp`，因其要求 russh ^0.65.1 互斥）；`SftpSession::connect` 复用 §6.2–§6.4 的 `establish_chain` 认证/known_hosts/代理/跳板链，为文件面板建立**独立** SFTP SSH 连接，通过 `Channel::request_subsystem(true, "sftp")` 打开 `ChannelStream<Msg>` 承载 SFTP 帧。
+- `TerminalIo` 契约不变；SFTP 不嵌入 Terminal Actor，按 `session_id` 由 Core 的 `SftpManager` 缓存并在会话关闭/重连/退出时清理（详见 [15 SFTP 文件侧边栏](15-sftp.md)）。
+
 ## 7. Serial
 
 ### 7.1 库

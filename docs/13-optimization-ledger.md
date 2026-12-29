@@ -79,6 +79,7 @@ tags: [process, ledger, improvement]
 | 2026-12-28 | CLI 薄壳化与 Release 体积优化（P1） | `rabby mcp` 改为启动 `rabby-daemon --mcp-stdio`；mcp-server HTTP feature 仅 Core 启用；新增 `profile.import` Core RPC（cli import 改为 Core 校验/写入）；profile `validation` feature 可选、内置模板移至 profile、移除 CLI profile-store/logging/serde_yaml 直接依赖；CLI Release 11,293,696→3,396,608 字节（-69.9%）；core e2e 236 + mcp e2e 24 + workspace/GUI 测试通过 |
 | 2026-12-28 | 真机 GUI e2e 全量回归与脚本修复（P1） | `1f23bb5`：MCP 模块按 master 开关关闭的默认夹具先启用再验证 3 Tab；下拉辅助增加打开/关闭重试避免切换竞态；真机 11 模块 / 351 checks 全通过，无头子 Agent 复跑 749/223/272/27 全通过，debug/release 重建完成 |
 | 2026-12-29 | 终端 scrollback 连续滚动与轻量滚动条（P1/P2） | `TerminalGrid::frame` 修正滚动窗口（原 offset>rows 后固定显示最新历史行导致滑不动）；GUI 本地 scrollback 容量与 `session.history` 请求改按 `terminal.scrollback_lines`（Profile 覆盖优先，移除 1000 硬编码），向上滚动按 `history.seq` 刷新 Core 完整历史；删除「已回滚 N 行 / 回到底部」指示条及 locale/测试；新增令牌化轻量垂直滚动条（点击/拖动跳转）；补充 terminal-render 滚动/边界测试与 GUI 源码守护 |
+| 2026-12-29 | SSH SFTP 文件侧边栏与依赖选型（P2） | `russh` 钉 0.67.1 与 `russh-sftp` 4.0（要求 ^0.65.1）互斥，选择复用 `adapter-ssh::establish_chain` + 自实现最小 SFTP v3 客户端（零新增依赖）；抽取 `establish_chain` 供终端/SFTP 复用认证与 known_hosts，避免复制认证代码；gpui-pre 外部拖出仅在指针离开窗口时同步解析 payload，采用 Core staging 预取 + 按钮下载兜底并如实记录平台限制；新增 3 个 metrics 令牌与 docs/15；验证非 GUI/GUI 全量测试与 docs 校验通过 |
 
 ## 5. 新增条目模板
 

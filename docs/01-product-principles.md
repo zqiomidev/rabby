@@ -50,7 +50,7 @@ updated: 2026-12-28
 - 顶栏「设置」胶囊打开 Tabby 风格设置页（标签栏出现「设置」标签；Esc/Ctrl+W/点击终端返回），左侧 12 项分类：常规（基础 / 关于与帮助 Tab）、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP。
 - 无传统独立设置窗口/侧边栏/内置代码编辑器；只保留主流程必需控件，次要操作放菜单/tooltip/hover。
 - 连接选择器、快速连接、SSH 密码框、串口波特率选择统一为 Tabby 顶部浮层风格；选择器无右键菜单。
-- 状态栏最右固定「重新连接」，左侧依次「日志录制」「命令栏显隐」（对应功能总开关关闭时该段不渲染）；日志录制调用 Core 原生 `session.logging`，底部快速命令/输入栏为 GUI 原生功能（数据存 `<data-root>/state/quick_commands.json`）。
+- 状态栏最右固定「重新连接」，左侧依次「日志录制」「命令栏显隐」（对应功能总开关关闭时该段不渲染），SSH 会话额外显示「SFTP 文件」按钮（打开右侧文件侧边栏）；日志录制调用 Core 原生 `session.logging`，底部快速命令/输入栏为 GUI 原生功能（数据存 `<data-root>/state/quick_commands.json`），SFTP 由 Core 统一后端、GUI 仅展示与请求（docs/15）。
 - 秘密（Keychain、SSH 密码/passphrase、MCP Token、`secret://` 解析值）永远不进入界面明文、日志、错误、MCP/SDK/插件载荷。
 
 ## 3. 用户任务
@@ -70,10 +70,10 @@ updated: 2026-12-28
 | 任意脚本注入 Core / 第三方动态库插件 | 安全边界与可校验性；外部插件独立进程、WASM 插件沙箱执行（内存/fuel/超时、零 host 导入） |
 | 自研 ANSI/VT / 完整终端模拟器 | 非差异化且易错 |
 | 多用户远程 Core / 云端同步 / 账号体系 | 单用户本地 daemon 定位；配置同步页仅保留说明/占位 |
-| SFTP 文件管理器、内置 AI 对话 | 超出当前范围，未来单独评估 |
+| 内置 AI 对话 | 超出当前范围，未来单独评估 |
 | 插件市场 / 在线商店 | 先稳定插件 Target/SDK 与本地分发 |
 
 ## 5. 当前范围与暂缓
 
-- **已交付/本期**：Core + GUI/CLI/MCP Server；YAML 配置；Tabby 风格设置 UI / 配置和连接；连接选择器 + SSH 快速连接/密码框/串口波特率；PTY/SSH/WSL/Serial/Telnet；MCP 16 工具（stdio/HTTP/可选内嵌）；SDK 全量覆盖；Core 内嵌 WASM 插件运行时与原生日志/命令栏；分模块 GUI e2e。
+- **已交付/本期**：Core + GUI/CLI/MCP Server；YAML 配置；Tabby 风格设置 UI / 配置和连接；连接选择器 + SSH 快速连接/密码框/串口波特率；PTY/SSH/WSL/Serial/Telnet；MCP 16 工具（stdio/HTTP/可选内嵌）；SDK 全量覆盖；Core 内嵌 WASM 插件运行时与原生日志/命令栏；SSH 会话的 SFTP 文件侧边栏（目录浏览、上传/下载、拖拽、传输管理，见 docs/15）；分模块 GUI e2e。
 - **暂缓/后续**：终端分屏；三平台实机矩阵完善；读屏人工复核；MCP 流式通知/Resources；插件市场与多语言绑定；SSH 高级认证实机项（Pageant/agent 等）。
