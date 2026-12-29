@@ -5,7 +5,7 @@ summary: "对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配�
 type: spec
 status: current
 order: 6
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # MCP Server
@@ -115,7 +115,7 @@ rabby mcp --profile dev-server --background
 - **启动**：软件启动时读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `RABBY_NO_MCP_AUTOSTART=1` 强制 `disabled`。
 - **Token 解析**：明文高熵 Token 直接载入内存；`secret://` 引用复用 `rabby-secrets` 从 keychain 解析；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且软件继续正常运行。
 - **启动失败**：配置非法（`mcp_http_config_invalid`）、非 loopback 未显式允许（`mcp_http_non_loopback_not_allowed`）、端口占用/绑定失败（`http_bind_failed`）均不崩溃 Core，记录结构化日志与状态 `failed` + `error`（绝不含 Token）。
-- **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。
+- **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。GUI 点击「启动服务」时会先按启用联动补齐并持久化 `enabled` + `transports: [stdio, streamable-http]` + `http.auto_start` + 合法 Token（默认 `global.yaml` 没有 `mcp_server` 段时不会因 `mcp_transport_disabled` 失败），保存成功后再调用 `mcp.httpControl start`。
 - **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
 - **优雅退出**：Core shutdown 先停止 HTTP 监听（释放端口、等待/中止在途请求），再停止插件、保存状态并关闭会话；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
 - **与 stdio 关系**：嵌入式 HTTP 与 `rabby mcp`（`rabby-daemon --mcp-stdio`）共用 `crates/mcp-server` 的工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`crates/mcp-server/src/security.rs`），HTTP 依赖通过 `http` feature 只编入 Core/daemon，CLI 不携带 `rmcp`/`axum` 依赖栈。
