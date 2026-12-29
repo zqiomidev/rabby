@@ -5,14 +5,19 @@ summary: "当前开发快照、已完成模块、待办与验证命令（唯一�
 type: progress
 status: current
 order: 90
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # 开发进度
 
-## 1. 当前快照（2026-12-28）
+## 1. 当前快照（2026-12-29）
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
+
+- **最新（2026-12-29，Windows CI/Release、分支保护与规范校验、主题导入完善）**：
+  - CI 修复 Linux/macOS 编译与 Windows 测试并发碰撞后，按用户要求收敛为仅推送 tag 时运行 Windows；启用 `Swatinem/rust-cache` 缓存并构建 release 可执行文件发布 GitHub Release；已推送内测 tag `v0.1.0-beta.1`，Release 资产包含便携 ZIP、`SHA256SUMS.txt` 与三个 exe；CI 流水线后续改为仅 Windows（Linux/macOS 平台校验不再跑）。
+  - 仓库改为 public 并开启 `master` 分支保护：只允许 PR 合并、线性历史、禁 force push/删除、管理员受限并要求 `pr-conventions` 状态检查；新增 `CONTRIBUTING.md` 规范、`.github/pull_request_template.md`、`.github/workflows/pr-conventions.yml` 与 `scripts/dev/check-conventions.mjs`，校验分支命名、提交信息、PR 描述模板/检查项与 CHANGELOG 格式；已通过 PR #1/#3/#4 合入并验证规范工作流。
+  - GUI 主题导入完善：原生选择器提示并校验 `.yaml`/`.yml`/`.json`（缺失/非法扩展名不读取不落盘）、规范化 `.theme.yaml`/多后缀/大小写/非 ASCII 文件名的主题 id/name、补强 YAML/JSON 语法与 schema 字段形状/颜色/继承/未知键校验；新增无头 GUI 测试覆盖导入入口、合法导入经 Core 持久化、非法语法/扩展名与冲突取消/重命名；验证 GUI lib 226 passed/1 ignored、theme_import 15 passed、headless connections theme_import 2 passed、docs 校验通过。
 
 - **最新优化（2026-12-28，CLI 薄壳化，Release 11.29 MB → 3.40 MB，未推送）**：
   - `rabby mcp` 改为薄 launcher，启动 `rabby-daemon --mcp-stdio`（隐藏内部模式，不启动 Core daemon/socket）复用 `crates/mcp-server` stdio 适配器；`crates/mcp-server` 增加默认开启的 `http` feature，只由 Core 启用，CLI 不再链接 `rmcp`/`axum`/`hyper`/`tower` 等 MCP/HTTP 栈；
