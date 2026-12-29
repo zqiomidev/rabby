@@ -182,6 +182,18 @@ pub(super) struct SessionView {
     /// failed on an older Core that does not advertise `session.history`).
     pub history_loaded: bool,
     pub history_in_flight: bool,
+    /// True when output was applied since the last complete history snapshot,
+    /// so local heuristic scrollback capture may have gaps (fast output can
+    /// scroll more than a viewport between deltas). Upward scrolling refreshes
+    /// the complete history from Core.
+    pub history_dirty: bool,
+    /// History response waiting for the grid to reach its `seq` before it can
+    /// replace the local scrollback without duplicating rows.
+    pub pending_history: Option<rabby_protocol::TerminalHistory>,
+    /// Effective `terminal.scrollback_lines` capacity captured when this
+    /// session opened (Profile override > global default); applies to the
+    /// local scrollback grid for the lifetime of the session.
+    pub scrollback_lines: usize,
     pub sent_size: Option<(u16, u16)>,
     pub selection: Option<Selection>,
     pub selecting: bool,
@@ -284,9 +296,15 @@ pub(super) struct TermContextMenu {
     pub y: f32,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub(super) enum DragKind {
     BottomBarResize,
+    TerminalScrollbar {
+        session_id: String,
+        /// Track top/height in window logical pixels.
+        track_top: f32,
+        track_height: f32,
+    },
 }
 
 #[derive(Clone)]

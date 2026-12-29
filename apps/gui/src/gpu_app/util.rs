@@ -186,32 +186,43 @@ pub(super) fn mono_font() -> &'static str {
 pub(super) struct DragGhost {
     label: SharedString,
     accent: bool,
+    hidden: bool,
     palette: Palette,
 }
 
 impl DragGhost {
     pub fn new(label: impl Into<SharedString>, p: &Palette) -> Self {
-        Self { label: label.into(), accent: false, palette: *p }
+        Self { label: label.into(), accent: false, hidden: false, palette: *p }
     }
 
     pub fn resize(p: &Palette) -> Self {
-        Self { label: "⇔".into(), accent: true, palette: *p }
+        Self { label: "⇔".into(), accent: true, hidden: false, palette: *p }
+    }
+
+    /// Invisible drag payload for controls that track the pointer directly
+    /// (e.g. the terminal scrollbar thumb/track).
+    pub fn hidden(p: &Palette) -> Self {
+        Self { label: SharedString::default(), accent: false, hidden: true, palette: *p }
     }
 }
 
 impl Render for DragGhost {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        div()
-            .px(p.metric_rem(MetricsKey::SpaceSm))
-            .py(p.metric_rem(MetricsKey::SpaceXs))
-            .rounded(p.metric_rem(MetricsKey::RadiusMd))
-            .bg(if self.accent { p.accent } else { p.bg_elevated })
-            .text_color(if self.accent { p.text_inverse } else { p.text_primary })
-            .text_size(p.text_metric(MetricsKey::TextDesc))
-            .opacity(0.92)
-            .shadow_md()
-            .child(self.label.clone())
+        let mut root = div();
+        if !self.hidden {
+            root = root
+                .px(p.metric_rem(MetricsKey::SpaceSm))
+                .py(p.metric_rem(MetricsKey::SpaceXs))
+                .rounded(p.metric_rem(MetricsKey::RadiusMd))
+                .bg(if self.accent { p.accent } else { p.bg_elevated })
+                .text_color(if self.accent { p.text_inverse } else { p.text_primary })
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .opacity(0.92)
+                .shadow_md()
+                .child(self.label.clone());
+        }
+        root
     }
 }
 

@@ -5,7 +5,7 @@ summary: "跨任务工程、流程、文档、Skill 与架构优化项的持续�
 type: process
 status: current
 order: 13
-updated: 2026-12-27
+updated: 2026-12-29
 tags: [process, ledger, improvement]
 ---
 
@@ -20,7 +20,7 @@ tags: [process, ledger, improvement]
 > 状态：`open` / `in-progress` / `done` / `deferred` / `needs-decision`
 > 优先级：`P0` 阻塞或规范冲突（立即修） / `P1` 基础设施与验证（近期修） / `P2` 工程优化（排期修） / `P3` 需产品/架构拍板或长期项
 
-- 最后更新：2026-12-28
+- 最后更新：2026-12-29
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
 - 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
 - 待处理：P2 13 项 + P3 7 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4），其余条目保持待处理。
@@ -78,6 +78,7 @@ tags: [process, ledger, improvement]
 | 2026-12-28 | PowerShell 名称与顶栏/快速命令栏微调（P2） | `660ced2` + 本次微调：自动检测名 `PowerShell`；顶栏胶囊宽度 128/96 且选择配置去掉尾部箭头；快速命令 chip 间距 `space.sm`、加号图标改内联 16px；同步 docs/03/07/12、源码守护与 e2e 坐标 |
 | 2026-12-28 | CLI 薄壳化与 Release 体积优化（P1） | `rabby mcp` 改为启动 `rabby-daemon --mcp-stdio`；mcp-server HTTP feature 仅 Core 启用；新增 `profile.import` Core RPC（cli import 改为 Core 校验/写入）；profile `validation` feature 可选、内置模板移至 profile、移除 CLI profile-store/logging/serde_yaml 直接依赖；CLI Release 11,293,696→3,396,608 字节（-69.9%）；core e2e 236 + mcp e2e 24 + workspace/GUI 测试通过 |
 | 2026-12-28 | 真机 GUI e2e 全量回归与脚本修复（P1） | `1f23bb5`：MCP 模块按 master 开关关闭的默认夹具先启用再验证 3 Tab；下拉辅助增加打开/关闭重试避免切换竞态；真机 11 模块 / 351 checks 全通过，无头子 Agent 复跑 749/223/272/27 全通过，debug/release 重建完成 |
+| 2026-12-29 | 终端 scrollback 连续滚动与轻量滚动条（P1/P2） | `TerminalGrid::frame` 修正滚动窗口（原 offset>rows 后固定显示最新历史行导致滑不动）；GUI 本地 scrollback 容量与 `session.history` 请求改按 `terminal.scrollback_lines`（Profile 覆盖优先，移除 1000 硬编码），向上滚动按 `history.seq` 刷新 Core 完整历史；删除「已回滚 N 行 / 回到底部」指示条及 locale/测试；新增令牌化轻量垂直滚动条（点击/拖动跳转）；补充 terminal-render 滚动/边界测试与 GUI 源码守护 |
 
 ## 5. 新增条目模板
 

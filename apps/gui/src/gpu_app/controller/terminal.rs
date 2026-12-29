@@ -200,23 +200,62 @@ impl GuiApp {
     }
 
     pub(crate) fn scroll_active_terminal(&mut self, lines: isize, cx: &mut Context<Self>) {
+        if lines == 0 {
+            return;
+        }
         let Some(session_id) = self.active_session_id() else {
             return;
         };
-        let history = self
-            .sessions
-            .get(&session_id)
-            .map(|s| s.grid.history_len())
-            .unwrap_or(0);
-        if history == 0 {
-            return;
+        let (before, history) = match self.sessions.get(&session_id) {
+            Some(session) => (session.grid.scroll_offset(), session.grid.history_len()),
+            None => return,
+        };
+        // New output may have scrolled multiple viewport rows between deltas,
+        // so local heuristic capture can have gaps; refresh the complete Core
+        // scrollback when the user scrolls up (also pulls history when local
+        // capture is still empty).
+        if lines > 0 && (before == 0 || history == 0) {
+            self.refresh_scrollback_if_stale(&session_id);
         }
-        let _offset = self
+        let offset = self
             .sessions
             .get_mut(&session_id)
             .map(|s| s.grid.scroll_lines(lines))
             .unwrap_or(0);
+        if lines > 0 && offset >= history && history > 0 {
+            self.refresh_scrollback_if_stale(&session_id);
+        }
         self.refresh_term_search_keep_query();
+        cx.notify();
+    }
+
+    /// Set the active terminal scroll offset from a vertical scrollbar pointer
+    /// position (`y` in window coordinates).
+    pub(crate) fn seek_terminal_scrollbar(
+        &mut self,
+        session_id: &str,
+        y: f32,
+        track_top: f32,
+        track_height: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if track_height <= 0.0 || !track_height.is_finite() || !track_top.is_finite() {
+            return;
+        }
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let history = session.grid.history_len();
+        if history == 0 {
+            return;
+        }
+        let fraction = ((y - track_top) / track_height).clamp(0.0, 1.0);
+        let offset = ((1.0 - fraction) * history as f32).round() as usize;
+        session.grid.set_scroll_offset(offset);
+        if self.active_session_id().as_deref() == Some(session_id) {
+            self.refresh_term_search_keep_query();
+            self.refresh_scrollback_if_stale(session_id);
+        }
         cx.notify();
     }
 
