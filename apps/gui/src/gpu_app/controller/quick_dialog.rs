@@ -356,12 +356,13 @@ impl GuiApp {
                 let id = unique_id_from_name(&name, "cmd", |candidate| {
                     existing_ids.iter().any(|existing| existing == candidate)
                 });
-                group.commands.push(rabby_protocol::PluginQuickCommandItem {
+                group.commands.push(crate::quick_commands::QuickCommandItem {
                     id: id.clone(),
                     name: Some(name),
                     command,
                     description: None,
                     enabled: true,
+                    extra: Default::default(),
                 });
                 id
             }

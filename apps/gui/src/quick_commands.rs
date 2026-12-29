@@ -14,10 +14,9 @@
 //! Per-session dock visibility is kept in memory; command submission always
 //! goes through the GUI Core client (`session.input`, `source=gui`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use rabby_protocol::PluginQuickCommandItem;
 use serde::{Deserialize, Serialize};
 
 /// Singleton Profile id/kind holding all quick-command settings.
@@ -39,8 +38,28 @@ fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// One quick command inside a `kind: quick-commands` Profile.
+///
+/// The GUI edits `id` / `name` / `command` / `description` / `enabled`; optional
+/// `QuickCommand` fields it does not edit (`parameters`, `confirm`, `target`,
+/// `shortcut` and any future fields) are preserved verbatim in `extra` so a
+/// GUI save never drops hand-authored Profile data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuickCommandItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
+}
+
 /// One named quick-command group bound to non-builtin session (Profile) ids.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuickCommandGroup {
     pub id: String,
     #[serde(default)]
@@ -54,7 +73,7 @@ pub struct QuickCommandGroup {
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default)]
-    pub commands: Vec<PluginQuickCommandItem>,
+    pub commands: Vec<QuickCommandItem>,
 }
 
 impl Default for QuickCommandGroup {
@@ -73,7 +92,7 @@ impl QuickCommandGroup {
     /// Commands that are not sleeping, in configuration order. Sleeping
     /// commands stay persisted and visible in Settings but never render as
     /// bottom command bar chips.
-    pub fn active_commands(&self) -> Vec<PluginQuickCommandItem> {
+    pub fn active_commands(&self) -> Vec<QuickCommandItem> {
         self.commands
             .iter()
             .filter(|command| command.enabled)
@@ -83,7 +102,7 @@ impl QuickCommandGroup {
 }
 
 /// Parsed quick-commands Profile document (`kind: quick-commands`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuickCommandsProfile {
     /// Feature master switch for quick commands / the bottom command dock
     /// (default `true`). When `false`, groups are preserved in the Profile but
@@ -140,18 +159,7 @@ struct GroupDoc<'a> {
     sessions: &'a Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     groups: &'a Vec<String>,
-    commands: Vec<CommandDoc<'a>>,
-}
-
-#[derive(Serialize)]
-struct CommandDoc<'a> {
-    id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<&'a str>,
-    command: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
-    enabled: bool,
+    commands: &'a [QuickCommandItem],
 }
 
 impl QuickCommandsProfile {
@@ -253,7 +261,7 @@ impl QuickCommandsProfile {
 
     /// Commands for the default group (used by the quick-command add dialog
     /// and legacy callers). Sleeping commands are filtered out.
-    pub fn default_commands(&self) -> Vec<PluginQuickCommandItem> {
+    pub fn default_commands(&self) -> Vec<QuickCommandItem> {
         self.groups
             .iter()
             .find(|g| g.id == self.default_group)
@@ -264,7 +272,7 @@ impl QuickCommandsProfile {
 
     /// Commands for the group bound to `profile_id`, or the default group.
     /// Sleeping commands are filtered out.
-    pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
+    pub fn resolve_commands(&self, profile_id: &str) -> Vec<QuickCommandItem> {
         self.resolve_group(profile_id)
             .map(QuickCommandGroup::active_commands)
             .unwrap_or_default()
@@ -320,17 +328,7 @@ impl QuickCommandsProfile {
                     name: &group.name,
                     sessions: &group.sessions,
                     groups: &group.groups,
-                    commands: group
-                        .commands
-                        .iter()
-                        .map(|cmd| CommandDoc {
-                            id: &cmd.id,
-                            name: cmd.name.as_deref(),
-                            command: &cmd.command,
-                            description: cmd.description.as_deref(),
-                            enabled: cmd.enabled,
-                        })
-                        .collect(),
+                    commands: &group.commands,
                 })
                 .collect(),
         };
@@ -384,21 +382,23 @@ impl QuickCommandsStore {
         true
     }
 
-    pub fn default_quick_commands() -> Vec<PluginQuickCommandItem> {
+    pub fn default_quick_commands() -> Vec<QuickCommandItem> {
         vec![
-            PluginQuickCommandItem {
+            QuickCommandItem {
                 id: "clear".into(),
                 name: Some("清屏".into()),
                 command: "clear".into(),
                 description: None,
                 enabled: true,
+                extra: BTreeMap::new(),
             },
-            PluginQuickCommandItem {
+            QuickCommandItem {
                 id: "help".into(),
                 name: Some("帮助".into()),
                 command: "help".into(),
                 description: None,
                 enabled: true,
+                extra: BTreeMap::new(),
             },
         ]
     }
@@ -483,12 +483,12 @@ impl QuickCommandsStore {
     }
 
     /// Default-group quick commands (legacy callers / quick-command add dialog).
-    pub fn quick_commands(&self) -> Vec<PluginQuickCommandItem> {
+    pub fn quick_commands(&self) -> Vec<QuickCommandItem> {
         self.profile().default_commands()
     }
 
     /// Resolve quick commands for a session's profile id.
-    pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
+    pub fn resolve_commands(&self, profile_id: &str) -> Vec<QuickCommandItem> {
         self.profile().resolve_commands(profile_id)
     }
 
@@ -497,7 +497,7 @@ impl QuickCommandsStore {
         &self,
         profile_id: &str,
         profile_group: Option<&str>,
-    ) -> Vec<PluginQuickCommandItem> {
+    ) -> Vec<QuickCommandItem> {
         self.profile()
             .resolve_group_for(profile_id, profile_group)
             .map(QuickCommandGroup::active_commands)
@@ -548,8 +548,8 @@ fn session_id_key(session_id: &str) -> &str {
 }
 
 pub fn sanitize_quick_commands(
-    items: &[PluginQuickCommandItem],
-) -> Result<Vec<PluginQuickCommandItem>, String> {
+    items: &[QuickCommandItem],
+) -> Result<Vec<QuickCommandItem>, String> {
     if items.len() > MAX_COMMANDS_PER_GROUP {
         return Err(format!(
             "too many commands in a group (max {MAX_COMMANDS_PER_GROUP})"
@@ -581,12 +581,13 @@ pub fn sanitize_quick_commands(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(512).collect::<String>());
-        out.push(PluginQuickCommandItem {
+        out.push(QuickCommandItem {
             id,
             name,
             command,
             description,
             enabled: item.enabled,
+            extra: item.extra.clone(),
         });
     }
     Ok(out)
@@ -613,12 +614,13 @@ mod tests {
                     name: "运维".into(),
                     sessions: vec!["prod-ssh".into()],
                     groups: vec!["prod".into()],
-                    commands: vec![PluginQuickCommandItem {
+                    commands: vec![QuickCommandItem {
                         id: "deploy".into(),
                         name: Some("Deploy".into()),
                         command: "make deploy".into(),
                         description: Some("部署".into()),
                         enabled: true,
+                        extra: BTreeMap::new(),
                     }],
                 },
             ],
@@ -658,6 +660,49 @@ mod tests {
                 .map(|c| c.id)
                 .collect::<Vec<_>>(),
             vec!["clear"]
+        );
+    }
+
+    #[test]
+    fn profile_yaml_roundtrip_preserves_optional_quick_command_fields() {
+        let yaml = r#"schema_version: 1
+id: quick-commands
+kind: quick-commands
+enabled: true
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: deploy
+        name: Deploy
+        command: ./deploy.sh ${env}
+        description: 部署
+        parameters:
+          - name: env
+            description: 目标环境
+            required: true
+            choices: [staging, prod]
+        confirm: true
+        target: all-splits
+        shortcut: Ctrl+Shift+D
+"#;
+        let profile = QuickCommandsProfile::parse(yaml).unwrap();
+        let out = profile.to_yaml().unwrap();
+        let value: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let command = &value["groups"][0]["commands"][0];
+        assert_eq!(command["parameters"][0]["name"].as_str(), Some("env"));
+        assert_eq!(command["parameters"][0]["required"].as_bool(), Some(true));
+        assert_eq!(command["confirm"].as_bool(), Some(true));
+        assert_eq!(command["target"].as_str(), Some("all-splits"));
+        assert_eq!(command["shortcut"].as_str(), Some("Ctrl+Shift+D"));
+        // Equality is part of roundtrip (extra fields included).
+        let reparsed = QuickCommandsProfile::parse(&out).unwrap();
+        assert_eq!(reparsed, profile);
+        assert!(
+            reparsed.groups[0].commands[0].extra.contains_key("parameters"),
+            "{:?}",
+            reparsed.groups[0].commands[0].extra
         );
     }
 
@@ -714,12 +759,13 @@ mod tests {
     fn reset_local_to_defaults_restores_builtin_commands() {
         let store = QuickCommandsStore::new();
         let mut profile = sample_profile();
-        profile.groups[0].commands = vec![PluginQuickCommandItem {
+        profile.groups[0].commands = vec![QuickCommandItem {
             id: "custom".into(),
             name: Some("Custom".into()),
             command: "echo custom".into(),
             description: None,
             enabled: true,
+            extra: BTreeMap::new(),
         }];
         store.apply_local(profile).unwrap();
         let reset = store.reset_local_to_defaults();
@@ -865,23 +911,25 @@ groups:
             enabled: true,
             default_group: "default".into(),
             groups: vec![QuickCommandGroup {
-                commands: vec![PluginQuickCommandItem {
+                commands: vec![QuickCommandItem {
                     id: "x".into(),
                     name: None,
                     command: "   ".into(),
                     description: None,
                     enabled: true,
+                    extra: BTreeMap::new(),
                 }],
                 ..Default::default()
             }],
         };
         assert!(bad.sanitize().is_err());
-        let sanitized = sanitize_quick_commands(&[PluginQuickCommandItem {
+        let sanitized = sanitize_quick_commands(&[QuickCommandItem {
             id: "x".into(),
             name: Some("X".into()),
             command: "echo x".into(),
             description: Some("desc".into()),
             enabled: false,
+            extra: BTreeMap::new(),
         }])
         .unwrap();
         assert!(!sanitized[0].enabled);
