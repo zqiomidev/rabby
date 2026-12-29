@@ -110,6 +110,9 @@ sys-locale = "0.3"
 proptest = "1"
 criterion = "0.5"
 
+# Windows GUI 资源（应用图标/版本资源）嵌入
+embed-resource = "3"
+
 # Release size: a single codegen unit is the dominant safe win (fewer
 # duplicated monomorphizations / unused code); fat LTO trims a bit more at the
 # cost of longer release links.

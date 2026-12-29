@@ -41,6 +41,7 @@ updated: 2026-12-29
 - 运行数据默认使用**用户数据目录**（Windows `%APPDATA%\rabby`，即 Roaming AppData）；只有显式便携模式（安装根存在 `.portable` 标记或 `RABBY_PORTABLE=1`）才使用 `<安装根目录>/data/{profiles,logs,state,plugins}`（便携版 ZIP 带 `.portable` 标记，安装包**不带**）；详见 §4。开发/测试二进制（`target/debug|release` 或共享 target）默认使用用户数据目录，不污染源码或构建目录。
 - 打包脚本：`scripts/packaging/package-windows.sh`（默认 release；`--debug` 使用 debug 产物）同时生成标准安装包 `dist/Rabby-<version>-windows-x64-setup.exe` 与便携 ZIP `dist/Rabby-<version>-windows-x64-portable.zip`（附 `dist/SHA256SUMS.txt`）；构建产物不入库（`/dist/` 已在 `.gitignore`）。脚本识别 `CARGO_TARGET_DIR` 与 `.cargo/config.toml` 的 `target-dir`（共享 target），详见 §5。
 - 开发环境产物：`target/debug/rabby.exe`、`target/debug/rabby-daemon.exe`、`target/debug/rabby-gui.exe`（Cargo 包名 `rabby-cli` 的 `[[bin]]` 名为 `rabby`；MCP 为 `crates/mcp-server` 共享库，无独立可执行文件）；共享 target 时实际位于配置的 `target-dir` 下同名路径。
+- GUI 子系统：Windows 下 `rabby-gui.exe` 使用 `windows_subsystem = "windows"`（测试构建除外），启动时不会弹出黑色控制台窗口；Core daemon 仍由 GUI 以 `CREATE_NO_WINDOW` 后台拉起。
 
 ## 3. `bin\rabby.exe` 行为
 
@@ -120,7 +121,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - Rust 工具链（`cargo`）；release 构建继续分别编译 `rabby-cli`+`rabby-core` 与 `rabby-gui`，避免 GUI 专属 feature 统一进 Core/CLI。
 - NSIS 3（`makensis`）：脚本按 `$MAKENSIS` → `PATH` → `%LOCALAPPDATA%\tauri\NSIS-*`（Tauri 随附）→ 标准安装目录顺序检测；缺失时明确报错并提示 `winget install --id NSIS.NSIS -e` 或设置 `MAKENSIS`，不会静默生成假安装器。仅构建便携 ZIP 可用 `--portable-only`。
 - 生成便携 ZIP 优先用 `zip`；无 `zip` 时用 PowerShell（`System.IO.Compression.ZipFile`）。安装/卸载时更新 PATH 由安装器内置的 `scripts/packaging/rabby-path-env.ps1`（Windows PowerShell 5.1+）完成。
-- 仓库暂无独立 `.ico` 应用图标资源：安装器沿用 NSIS 默认图标，快捷方式使用 `rabby-gui.exe` 自身图标，不伪造额外图标。
+- 应用图标：`apps/gui/assets/rabby.svg` 为唯一矢量源，`apps/gui/assets/icons/rabby-<16|20|24|32|40|48|64|128|256|512>.png` 为多尺寸位图，`apps/gui/assets/rabby.ico` 为包含 16/20/24/32/40/48/64/128/256 九个尺寸的多分辨率 Windows 图标；`apps/gui/build.rs` 在 Windows 下通过 `embed-resource` 将其以资源 ID 1 嵌入 `rabby-gui.exe`（供 GPUI 窗口/任务栏与快捷方式使用），NSIS 安装器通过 `ICON_PATH` 复用同一 `.ico` 作为安装/卸载程序与界面图标。
 
 ```bash
 # 默认：release 构建 + 安装包 + 便携 ZIP + SHA256SUMS
