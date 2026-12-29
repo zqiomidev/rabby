@@ -8,6 +8,7 @@ mod outbox;
 mod plugins;
 mod profile_import;
 mod rpc;
+mod sftp;
 mod wasm_plugins;
 #[cfg(test)]
 mod perf_tests;

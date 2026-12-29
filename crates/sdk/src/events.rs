@@ -63,6 +63,14 @@ pub enum Event {
     /// Observe-only Hook event delivered on a plugin-bound connection
     /// (`hookEvent`; docs/10 §7). `data` is never printed by `Debug`.
     HookEvent(HookEvent),
+    /// SFTP transfer progress (GUI file panel; contains no secrets).
+    SftpTransferProgress {
+        session_id: SessionId,
+        transfer_id: String,
+        transferred: u64,
+        total: u64,
+        state: String,
+    },
     CoreShutdown,
     /// The SDK subscription queue overflowed and dropped `dropped` events.
     Lagged { dropped: u64 },
@@ -111,6 +119,20 @@ impl std::fmt::Debug for Event {
                 .field("seq", seq)
                 .finish(),
             Self::HookEvent(hook) => f.debug_tuple("HookEvent").field(hook).finish(),
+            Self::SftpTransferProgress {
+                session_id,
+                transfer_id,
+                transferred,
+                total,
+                state,
+            } => f
+                .debug_struct("SftpTransferProgress")
+                .field("session_id", session_id)
+                .field("transfer_id", transfer_id)
+                .field("transferred", transferred)
+                .field("total", total)
+                .field("state", state)
+                .finish(),
             Self::CoreShutdown => f.write_str("CoreShutdown"),
             Self::Lagged { dropped } => f
                 .debug_struct("Lagged")
@@ -134,6 +156,7 @@ impl Event {
             Self::TerminalBell { .. } => "terminalBell",
             Self::TerminalDeltaShm { .. } => "terminalDeltaShm",
             Self::HookEvent(_) => "hookEvent",
+            Self::SftpTransferProgress { .. } => "sftpTransferProgress",
             Self::CoreShutdown => "coreShutdown",
             Self::Lagged { .. } => "lagged",
         }
@@ -212,6 +235,13 @@ impl From<rabby_protocol::Event> for Event {
                 seq,
             },
             P::HookEvent(hook) => Self::HookEvent(hook.into()),
+            P::SftpTransferProgress(info) => Self::SftpTransferProgress {
+                session_id: info.session_id.into(),
+                transfer_id: info.transfer_id,
+                transferred: info.transferred,
+                total: info.total,
+                state: format!("{:?}", info.state),
+            },
             P::CoreShutdown => Self::CoreShutdown,
         }
     }

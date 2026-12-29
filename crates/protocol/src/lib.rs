@@ -864,6 +864,65 @@ pub struct HookEvent {
     pub data: serde_json::Value,
 }
 
+/// One remote file/directory entry returned by `sftp.list` (docs/15 §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SftpFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    /// Unix epoch seconds.
+    pub modified: u32,
+    /// Permission bits (POSIX low 12 bits).
+    pub mode: u32,
+    /// POSIX-style mode string, e.g. `drwxr-xr-x`.
+    pub mode_string: String,
+}
+
+/// Direction of an SFTP transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SftpTransferDirection {
+    Upload,
+    Download,
+}
+
+/// Lifecycle state of an SFTP transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SftpTransferState {
+    Running,
+    Done,
+    Cancelled,
+    Error,
+}
+
+/// Transfer progress / final state (never carries secrets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SftpTransferInfo {
+    pub transfer_id: String,
+    pub session_id: String,
+    pub direction: SftpTransferDirection,
+    pub source: String,
+    pub target: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub state: SftpTransferState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+}
+
+/// A remote entry downloaded into a local staging path for outbound drag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SftpStagedPath {
+    pub remote_path: String,
+    pub local_path: String,
+    pub is_dir: bool,
+}
+
 /// Client -> Core requests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
@@ -1045,6 +1104,60 @@ pub enum Request {
     },
     /// Remove the hook subscription for this connection.
     HooksUnsubscribe,
+
+    // ---- SFTP file panel (SSH sessions only; docs/15) ----
+    /// Open (or lazily establish) the SFTP subsystem for an SSH session and
+    /// return the initial directory listing (realpath(".")).
+    SftpOpen { session_id: String },
+    /// Close the session's SFTP connection and cancel all its transfers.
+    SftpClose { session_id: String },
+    /// List a remote directory.
+    SftpList { session_id: String, path: String },
+    /// Create a remote directory.
+    SftpMkdir { session_id: String, path: String },
+    /// Rename a remote file or directory. `overwrite: false` rejects when target exists.
+    SftpRename {
+        session_id: String,
+        from: String,
+        to: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Delete a remote file or directory (`recursive` required for non-empty dirs).
+    SftpDelete {
+        session_id: String,
+        path: String,
+        #[serde(default)]
+        recursive: bool,
+    },
+    /// Upload local files/directories (recursive) into a remote directory.
+    SftpUpload {
+        session_id: String,
+        local_paths: Vec<String>,
+        remote_dir: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Download remote files/directories (recursive) into a local directory.
+    SftpDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+        local_dir: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Stage remote entries into a local cache directory for outbound drag.
+    SftpStageDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+    },
+    /// Cancel a running transfer and clean up partial/temporary files.
+    SftpCancel {
+        session_id: String,
+        transfer_id: String,
+    },
+    /// Query currently active transfers for a session.
+    SftpTransfers { session_id: String },
 }
 
 /// Core -> Client responses.
@@ -1120,6 +1233,18 @@ pub enum Response {
     SessionRead(SessionReadResult),
     /// Result of `Request::HooksSubscribe`.
     HooksSubscribed { events: Vec<String> },
+    /// Result of `Request::SftpOpen` / `Request::SftpList`.
+    SftpListed {
+        session_id: String,
+        path: String,
+        files: Vec<SftpFileEntry>,
+    },
+    /// Result of `Request::SftpUpload` / `Request::SftpDownload`.
+    SftpTransfer { transfer: SftpTransferInfo },
+    /// Result of `Request::SftpStageDownload`.
+    SftpStaged { entries: Vec<SftpStagedPath> },
+    /// Result of `Request::SftpTransfers`.
+    SftpTransfers { transfers: Vec<SftpTransferInfo> },
 }
 
 /// Core -> Client asynchronous events.
@@ -1142,6 +1267,8 @@ pub enum Event {
     TerminalDeltaShm { session_id: String, seq: u64 },
     /// Observe-only hook event delivered to a subscribed connection (docs/10 §7).
     HookEvent(HookEvent),
+    /// Throttled progress or final state of an SFTP transfer (docs/15 §5).
+    SftpTransferProgress(SftpTransferInfo),
     CoreShutdown,
 }
 

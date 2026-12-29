@@ -38,6 +38,7 @@ use crate::mcp_http::McpHttpManager;
 use crate::metrics::MetricsStore;
 use crate::outbox::ClientOutbox;
 use crate::plugins::PluginManager;
+use crate::sftp::SftpManager;
 
 /// Shell escaping dialect for `command.run` (docs/03 §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +218,17 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
         Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
         Request::SessionHistory { .. } => PluginDecision::Denied("session.history"),
+        Request::SftpOpen { .. }
+        | Request::SftpClose { .. }
+        | Request::SftpList { .. }
+        | Request::SftpMkdir { .. }
+        | Request::SftpRename { .. }
+        | Request::SftpDelete { .. }
+        | Request::SftpUpload { .. }
+        | Request::SftpDownload { .. }
+        | Request::SftpStageDownload { .. }
+        | Request::SftpCancel { .. }
+        | Request::SftpTransfers { .. } => PluginDecision::Denied("sftp"),
     }
 }
 
@@ -261,6 +273,17 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::HooksSubscribe { .. } => "hooks.subscribe",
         Request::HooksUnsubscribe => "hooks.unsubscribe",
         Request::SessionHistory { .. } => "session.history",
+        Request::SftpOpen { .. } => "sftp.open",
+        Request::SftpClose { .. } => "sftp.close",
+        Request::SftpList { .. } => "sftp.list",
+        Request::SftpMkdir { .. } => "sftp.mkdir",
+        Request::SftpRename { .. } => "sftp.rename",
+        Request::SftpDelete { .. } => "sftp.delete",
+        Request::SftpUpload { .. } => "sftp.upload",
+        Request::SftpDownload { .. } => "sftp.download",
+        Request::SftpStageDownload { .. } => "sftp.stageDownload",
+        Request::SftpCancel { .. } => "sftp.cancel",
+        Request::SftpTransfers { .. } => "sftp.transfers",
     }
 }
 
@@ -301,6 +324,8 @@ pub struct CoreState {
     pub plugins: Arc<PluginManager>,
     /// Optional embedded Streamable HTTP MCP listener lifecycle (docs/06 §4).
     pub mcp_http: Arc<McpHttpManager>,
+    /// SFTP sessions and transfers for SSH sessions (docs/15).
+    pub sftp: Arc<SftpManager>,
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
@@ -334,11 +359,12 @@ impl CoreState {
         Self {
             store,
             supervisor,
-            events,
+            events: events.clone(),
             metrics,
             hooks,
             plugins,
             mcp_http: Arc::new(McpHttpManager::new(None, false)),
+            sftp: Arc::new(SftpManager::new(events)),
             started_at: Instant::now(),
             data_plane_shm: false,
             runtime_state: None,
@@ -589,6 +615,7 @@ impl CoreState {
         // terminal teardown.
         self.persist_runtime_state_with_scrollback().await;
         self.plugins.stop_all().await;
+        self.sftp.close_all().await;
         let closed = self.supervisor.close_all().await;
         info!(sessions_closed = closed, "Core shutdown complete");
         closed
@@ -681,7 +708,8 @@ impl CoreState {
                         let _ = core.events.send(Event::SessionStateChanged { session_id, state });
                         core.persist_runtime_state();
                     }
-                    Ok(SupervisorEvent::Closed { .. }) => {
+                    Ok(SupervisorEvent::Closed { session_id }) => {
+                        core.sftp.close_session(&session_id).await;
                         core.persist_runtime_state();
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -1038,6 +1066,7 @@ impl CoreState {
             Request::SessionList => Response::Sessions(self.supervisor.list()),
             Request::SessionClose { session_id } => match self.supervisor.close(&session_id).await {
                 Ok(()) => {
+                    self.sftp.close_session(&session_id).await;
                     self.persist_runtime_state();
                     Response::Ok
                 }
@@ -1135,6 +1164,7 @@ impl CoreState {
                             state = ?session.state,
                             "session reconnect requested"
                         );
+                        self.sftp.close_session(&session.id).await;
                         Response::SessionReconnect { accepted: true, session }
                     }
                     Err(e) => rpc_err(e),
@@ -1323,7 +1353,109 @@ impl CoreState {
                 },
                 Err((code, message)) => error(code, message),
             },
+            Request::SftpOpen { session_id } => match self.sftp_connect_spec(&session_id).await {
+                Ok((spec, resolver)) => match self.sftp.open(&session_id, &spec, &resolver).await {
+                    Ok((path, files)) => Response::SftpListed {
+                        session_id,
+                        path,
+                        files,
+                    },
+                    Err(e) => e.into_response(),
+                },
+                Err(e) => e.into_response(),
+            },
+            Request::SftpClose { session_id } => {
+                self.sftp.close_session(&session_id).await;
+                Response::Ok
+            }
+            Request::SftpList { session_id, path } => match self.sftp.list(&session_id, &path).await {
+                Ok(files) => Response::SftpListed {
+                    session_id,
+                    path,
+                    files,
+                },
+                Err(e) => e.into_response(),
+            },
+            Request::SftpMkdir { session_id, path } => match self.sftp.mkdir(&session_id, &path).await {
+                Ok(()) => Response::Ok,
+                Err(e) => e.into_response(),
+            },
+            Request::SftpRename { session_id, from, to, overwrite } => {
+                match self.sftp.rename(&session_id, &from, &to, overwrite).await {
+                    Ok(()) => Response::Ok,
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpDelete { session_id, path, recursive } => {
+                match self.sftp.delete(&session_id, &path, recursive).await {
+                    Ok(()) => Response::Ok,
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpUpload { session_id, local_paths, remote_dir, overwrite } => {
+                match self.sftp.upload(&session_id, &local_paths, &remote_dir, overwrite).await {
+                    Ok(transfer) => Response::SftpTransfer { transfer },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpDownload { session_id, remote_paths, local_dir, overwrite } => {
+                match self.sftp.download(&session_id, &remote_paths, &local_dir, overwrite).await {
+                    Ok(transfer) => Response::SftpTransfer { transfer },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpStageDownload { session_id, remote_paths } => {
+                match self.sftp.stage_download(&session_id, &remote_paths).await {
+                    Ok(entries) => Response::SftpStaged { entries },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpCancel { session_id, transfer_id } => {
+                match self.sftp.cancel(&session_id, &transfer_id) {
+                    Ok(()) => Response::Ok,
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpTransfers { session_id } => Response::SftpTransfers {
+                transfers: self.sftp.active_transfers(&session_id),
+            },
         }
+    }
+
+    /// Build the SSH spawn spec + secret resolver for an existing SSH session.
+    /// Reuses `adapter-ssh`'s profile parsing so SFTP authentication, host key
+    /// checks, proxy and jump host handling match the terminal session exactly.
+    async fn sftp_connect_spec(
+        &self,
+        session_id: &str,
+    ) -> Result<(SshSpawnSpec, rabby_secrets::SecretResolver), crate::sftp::SftpRpcError> {
+        use crate::sftp::SftpRpcError;
+        let info = self.supervisor.get_info(session_id).ok_or_else(|| {
+            SftpRpcError::new("sftp_unavailable", "session not found")
+        })?;
+        if info.connection_type != ConnectionType::Ssh {
+            return Err(SftpRpcError::new(
+                "sftp_unavailable",
+                "SFTP is only available for SSH sessions",
+            ));
+        }
+        let resolved = self.store.resolve(&info.profile_id).map_err(|e| {
+            SftpRpcError::new("sftp_unavailable", format!("cannot resolve SSH Profile: {e}"))
+        })?;
+        let resolve_profile = |id: &str| -> Result<rabby_profile::Profile, String> {
+            self.store
+                .resolve(id)
+                .map(|r| r.profile)
+                .map_err(|e| e.to_string())
+        };
+        let spec = SshSpawnSpec::from_profile_with_resolver(
+            &resolved.profile,
+            80,
+            24,
+            &resolve_profile,
+        )
+        .map_err(|e| SftpRpcError::new("sftp_connect_failed", e.to_string()))?;
+        Ok((spec, rabby_secrets::SecretResolver::default()))
     }
 
     async fn session_open(self: &Arc<Self>, profile_id: &str) -> Response {
@@ -4963,6 +5095,39 @@ mod tests {
             "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n    profile_defaults:\n      windows-pwsh: true\n",
         );
         assert!(!state.resolve_session_log(Some(&builtin), false).enabled);
+    }
+    #[tokio::test]
+    async fn sftp_rpcs_reject_missing_session_without_leaking_secrets() {
+        let (_dir, state) = core_state(&[]);
+        let requests = vec![
+            Request::SftpOpen { session_id: "s-missing".into() },
+            Request::SftpList { session_id: "s-missing".into(), path: "/".into() },
+            Request::SftpMkdir { session_id: "s-missing".into(), path: "/x".into() },
+            Request::SftpRename { session_id: "s-missing".into(), from: "/a".into(), to: "/b".into(), overwrite: false },
+            Request::SftpDelete { session_id: "s-missing".into(), path: "/a".into(), recursive: false },
+            Request::SftpUpload { session_id: "s-missing".into(), local_paths: vec!["C:/a".into()], remote_dir: "/".into(), overwrite: false },
+            Request::SftpDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()], local_dir: "C:/tmp".into(), overwrite: false },
+            Request::SftpStageDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()] },
+            Request::SftpCancel { session_id: "s-missing".into(), transfer_id: "t-1".into() },
+            Request::SftpTransfers { session_id: "s-missing".into() },
+        ];
+        for req in requests {
+            let name = audit_operation_name(&req);
+            assert!(name.starts_with("sftp."), "audit name for {name}");
+            assert!(matches!(plugin_decision(&req), PluginDecision::Denied("sftp")));
+            let resp = call(&state, req).await;
+            if let Response::Error { code, message, .. } = resp {
+                assert!(
+                    code == "sftp_unavailable" || (code == "sftp_not_found" && name == "sftp.cancel"),
+                    "unexpected error code {code} for {name}"
+                );
+                assert!(!message.contains("secret://"));
+            } else if let Response::SftpTransfers { transfers } = resp {
+                assert!(transfers.is_empty());
+            } else {
+                panic!("unexpected response for SFTP RPC");
+            }
+        }
     }
 }
 

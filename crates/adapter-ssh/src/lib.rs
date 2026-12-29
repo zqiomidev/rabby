@@ -13,6 +13,7 @@
 mod config;
 mod forward;
 mod known_hosts;
+pub mod sftp;
 mod proxy;
 mod x11;
 
@@ -133,12 +134,18 @@ pub enum AdapterError {
     SessionSetup(String),
     #[error("SSH I/O error: {0}")]
     Io(#[from] io::Error),
+    #[error("SFTP error ({code}): {message}")]
+    Sftp {
+        code: &'static str,
+        message: String,
+    },
 }
 
 impl AdapterError {
-    /// Stable RPC error code surfaced by `apps/core` (`session.open`).
+    /// Stable RPC error code surfaced by `apps/core` (`session.open`, `sftp.*`).
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Sftp { code, .. } => code,
             Self::NotSsh | Self::Config(_) | Self::PassphraseRequired { .. } => "ssh_config_error",
             Self::KnownHosts(_) => "ssh_known_hosts_error",
             Self::Connect { .. } => "ssh_connect_failed",
@@ -830,13 +837,22 @@ fn certificate_algorithms() -> Vec<Algorithm> {
     ]
 }
 
-/// Establish the full SSH chain: optional ProxyJump hops, then the target
-/// session channel with PTY/env/shell and the initial cwd command.
-async fn establish(
+/// Established TCP+SSH transport chain (target session and all ProxyJump hops),
+/// before any session channel (PTY shell or SFTP subsystem) is opened.
+pub(crate) struct EstablishedChain {
+    pub(crate) session: Arc<Handle<ClientHandler>>,
+    pub(crate) jumps: Vec<Arc<Handle<ClientHandler>>>,
+    pub(crate) x11_spec: Option<x11::X11Spec>,
+}
+
+/// Establish the full SSH chain: optional ProxyJump hops, target handshake and
+/// authentication. Shared by the interactive terminal adapter and the SFTP
+/// subsystem client so auth / known_hosts / proxy / jump handling stay identical.
+async fn establish_chain(
     spec: &SshSpawnSpec,
     resolver: &SecretResolver,
     remote_registry: forward::RemoteForwardMap,
-) -> Result<Established, AdapterError> {
+) -> Result<EstablishedChain, AdapterError> {
     let target_endpoint = endpoint_from_spec(spec);
     let x11_spec = if spec.x11 {
         Some(x11::resolve().map_err(AdapterError::Config)?)
@@ -1000,6 +1016,26 @@ async fn establish(
             "internal error: target SSH session was not established".into(),
         ));
     };
+
+    Ok(EstablishedChain {
+        session,
+        jumps,
+        x11_spec,
+    })
+}
+
+/// Establish the full SSH chain: optional ProxyJump hops, then the target
+/// session channel with PTY/env/shell and the initial cwd command.
+async fn establish(
+    spec: &SshSpawnSpec,
+    resolver: &SecretResolver,
+    remote_registry: forward::RemoteForwardMap,
+) -> Result<Established, AdapterError> {
+    let EstablishedChain {
+        session,
+        jumps,
+        x11_spec,
+    } = establish_chain(spec, resolver, remote_registry).await?;
 
     // 2d. Open the target session channel, request a PTY, env, and a shell.
     let channel = session.channel_open_session().await.map_err(|e| {

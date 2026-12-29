@@ -145,6 +145,10 @@ pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
         Response::PluginAction(_) => "pluginAction",
         Response::SessionRead(_) => "sessionRead",
         Response::HooksSubscribed { .. } => "hooksSubscribed",
+        Response::SftpListed { .. } => "sftpListed",
+        Response::SftpTransfer { .. } => "sftpTransfer",
+        Response::SftpStaged { .. } => "sftpStaged",
+        Response::SftpTransfers { .. } => "sftpTransfers",
     }
 }
 
