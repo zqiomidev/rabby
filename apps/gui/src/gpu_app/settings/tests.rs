@@ -370,3 +370,22 @@ fn settings_scheme_b_shell_offset_and_nav_width_are_decoupled_from_tab_width() {
     );
     assert!(content_w - p.metric(rabby_theme::MetricsKey::SpaceXl) * 2.0 > 0.0);
 }
+
+#[test]
+fn sync_phase_keys_cover_every_status_phase() {
+    for (phase, key) in [
+        ("disabled", "settings.config_sync.phase.disabled"),
+        ("idle", "settings.config_sync.phase.idle"),
+        ("syncing", "settings.config_sync.phase.syncing"),
+        ("ok", "settings.config_sync.phase.ok"),
+        ("conflict", "settings.config_sync.phase.conflict"),
+        ("error", "settings.config_sync.phase.error"),
+    ] {
+        assert_eq!(super::sync_phase_key(phase), key, "phase={phase}");
+        assert!(!t(key).is_empty());
+    }
+    assert_eq!(
+        super::sync_phase_key("unexpected"),
+        "settings.config_sync.phase.disabled"
+    );
+}

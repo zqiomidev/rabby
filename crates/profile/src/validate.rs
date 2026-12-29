@@ -523,6 +523,11 @@ fn semantic_checks(
         );
     }
 
+    // Manual folder / WebDAV configuration sync (docs/03 §5, docs/14-config-sync).
+    if let Some(sync) = &p.sync {
+        validate_sync(p.kind, sync, out, &push);
+    }
+
     if let Some(font) = p.app.as_ref().and_then(|app| app.font.as_ref()) {
         for (field, value) in [
             ("font_weight", font.font_weight),
@@ -698,6 +703,159 @@ fn semantic_checks(
         }
     }
 
+}
+
+fn validate_sync(
+    kind: ProfileKind,
+    sync: &crate::model::SyncConfig,
+    out: &mut Vec<Diagnostic>,
+    push: &dyn Fn(&'static str, String, &str, &mut Vec<Diagnostic>),
+) {
+    if kind != ProfileKind::Global {
+        push(
+            "profile.semantic.sync_kind",
+            "the 'sync' section is only valid in a kind: global Profile".into(),
+            "/sync",
+            out,
+        );
+        return;
+    }
+    if let Some(folder) = sync.folder.as_deref() {
+        let trimmed = folder.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            push(
+                "profile.semantic.sync_folder_invalid",
+                "sync.folder must be a non-empty directory path".into(),
+                "/sync/folder",
+                out,
+            );
+        }
+    }
+    if let Some(webdav) = &sync.webdav {
+        let url = webdav.url.trim();
+        if let Err(message) = validate_sync_webdav_url(url) {
+            push(
+                "profile.semantic.sync_webdav_url",
+                format!("sync.webdav.url: {message}"),
+                "/sync/webdav/url",
+                out,
+            );
+        }
+        if let Some(remote_path) = webdav.remote_path.as_deref() {
+            if let Err(message) = validate_sync_remote_path(remote_path) {
+                push(
+                    "profile.semantic.sync_webdav_remote_path",
+                    format!("sync.webdav.remote_path: {message}"),
+                    "/sync/webdav/remote_path",
+                    out,
+                );
+            }
+        }
+        match webdav.password_secret.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() && !is_valid_secret_ref(raw) => {
+                // Never echo the value: a plaintext password must not be stored
+                // in global.yaml or appear in diagnostics.
+                push(
+                    "profile.semantic.sync_webdav_password_secret",
+                    "sync.webdav.password_secret must be a valid secret://<namespace>/<id>/<field> reference (stored in the OS keychain; plaintext passwords are rejected)".into(),
+                    "/sync/webdav/password_secret",
+                    out,
+                );
+            }
+            _ => {}
+        }
+    }
+    if sync.enabled {
+        match sync.mode {
+            crate::model::SyncMode::Folder => {
+                if sync
+                    .folder
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_none()
+                {
+                    push(
+                        "profile.semantic.sync_folder_required",
+                        "sync.enabled with mode 'folder' requires sync.folder".into(),
+                        "/sync/folder",
+                        out,
+                    );
+                }
+            }
+            crate::model::SyncMode::Webdav => match &sync.webdav {
+                None => push(
+                    "profile.semantic.sync_webdav_required",
+                    "sync.enabled with mode 'webdav' requires sync.webdav".into(),
+                    "/sync/webdav",
+                    out,
+                ),
+                Some(webdav) => {
+                    if webdav.url.trim().is_empty() {
+                        push(
+                            "profile.semantic.sync_webdav_url",
+                            "sync.webdav.url must be a non-empty http(s) URL".into(),
+                            "/sync/webdav/url",
+                            out,
+                        );
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// Validate a WebDAV remote sub-directory: relative, forward slashes only,
+/// no `.`/`..` segments, control characters or NUL. Empty is allowed (the
+/// remote path is optional).
+pub fn validate_sync_remote_path(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err("must be a relative path".into());
+    }
+    if trimmed.contains('\\') || trimmed.contains('\0') || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("must use forward slashes without control characters".into());
+    }
+    if trimmed.split('/').any(|seg| seg == ".." || seg == ".") {
+        return Err("must not contain '.' or '..' segments".into());
+    }
+    Ok(())
+}
+
+/// Validate a WebDAV base URL: `http://` or `https://`, non-empty host,
+/// no inline userinfo (`user:password@host` is rejected so credentials never
+/// leak into global.yaml/logs), no query or fragment.
+pub fn validate_sync_webdav_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("must not be empty".into());
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return Err("expected an http:// or https:// URL".into());
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("only http:// and https:// URLs are supported".into());
+    }
+    if rest.is_empty()
+        || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+        || rest.contains('?')
+        || rest.contains('#')
+    {
+        return Err("URL contains whitespace, query or fragment".into());
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("URL must include a host and must not embed credentials".into());
+    }
+    if authority.starts_with(':') {
+        return Err("URL must include a host".into());
+    }
+    Ok(())
 }
 
 fn validate_plugins(

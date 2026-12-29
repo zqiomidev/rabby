@@ -100,7 +100,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - 默认用户 Profile 目录：`<data-root>/profiles`（便携 `<安装根>/data/profiles`）；项目级：`.rabby/profiles`；`--profile-dir` 追加。发现顺序：内置 < 用户 < 项目 < 显式额外目录。
 - 默认插件目录（docs/10 §6.4.1）：用户 `<data-root>/plugins`；安装/系统 `<install-root>/plugins`（存在时加载）；`rabby-daemon --plugin-dir DIR`（可重复）与 `RABBY_PLUGIN_DIRS`（平台路径分隔符）追加，优先级：显式目录 → 环境变量 → 用户 → 安装目录（重复 id 取先发现者并报错）。插件启用/授权状态保存在用户 `global.yaml` 的 `plugins.entries`。
 - 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/08 §3）。
-- 默认状态目录：`<data-root>/state`（`runtime-state.json`；`--state-dir` / `RABBY_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。
+- 默认状态目录：`<data-root>/state`（`runtime-state.json` 与配置同步状态 `sync-status.json`；`--state-dir` / `RABBY_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。
 - keyring 服务名：`rabby`（**不做旧服务名回退**）。
 - GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`rabby_paths::profiles_dir()` / `rabby_paths::plugin_data_dir(id)` → `<data-root>/plugins/<plugin_id>`），保证与 Core 监听目录一致。
 

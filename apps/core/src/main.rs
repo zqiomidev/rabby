@@ -8,6 +8,7 @@ mod outbox;
 mod plugins;
 mod profile_import;
 mod rpc;
+mod sync;
 mod wasm_plugins;
 #[cfg(test)]
 mod perf_tests;
@@ -205,8 +206,12 @@ async fn main() -> Result<()> {
         .unwrap_or_else(rabby_paths::state_dir);
     let runtime_state = Some({
         info!(state_dir = %state_dir.display(), "runtime state persistence enabled");
-        Arc::new(RuntimeStateStore::new(state_dir))
+        Arc::new(RuntimeStateStore::new(state_dir.clone()))
     });
+    let sync_manager = Arc::new(crate::sync::SyncManager::new(
+        rabby_paths::profiles_dir(),
+        state_dir.clone(),
+    ));
     let data_plane_shm = matches!(args.data_plane, DataPlaneArg::Shm)
         || std::env::var(rabby_brand::ENV_DATA_PLANE)
             .map(|v| v.eq_ignore_ascii_case("shm") || v == "1")
@@ -227,6 +232,7 @@ async fn main() -> Result<()> {
             .with_runtime_state(rs)
             .with_data_plane_shm(data_plane_shm)
             .with_plugins(Arc::clone(&plugin_manager))
+            .with_sync(Arc::clone(&sync_manager))
             .with_mcp_http(Arc::new(crate::mcp_http::McpHttpManager::new(
                 Some(socket_name.clone()),
                 args.no_mcp_autostart || env_truthy(rabby_brand::ENV_NO_MCP_AUTOSTART),
@@ -234,6 +240,7 @@ async fn main() -> Result<()> {
         None => CoreState::new(Arc::clone(&store), Arc::clone(&supervisor), events.clone())
             .with_data_plane_shm(data_plane_shm)
             .with_plugins(Arc::clone(&plugin_manager))
+            .with_sync(Arc::clone(&sync_manager))
             .with_mcp_http(Arc::new(crate::mcp_http::McpHttpManager::new(
                 Some(socket_name.clone()),
                 args.no_mcp_autostart || env_truthy(rabby_brand::ENV_NO_MCP_AUTOSTART),
@@ -247,6 +254,9 @@ async fn main() -> Result<()> {
         .watch(watch_tx)
         .context("failed to start Profile file watcher")?;
     state.start_event_forwarders(watch_rx);
+    // Change-triggered configuration sync (no-op unless sync.enabled and
+    // sync.auto_sync are configured in global.yaml).
+    state.schedule_auto_sync();
 
     if args.restore_sessions {
         let summary = state.restore_from_state_store().await;

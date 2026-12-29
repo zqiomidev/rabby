@@ -124,6 +124,13 @@ impl GuiApp {
                 .into_iter()
                 .map(|(label, behavior)| (label, behavior == self.close_behavior))
                 .collect(),
+            SettingsDropdownKind::SyncMode => {
+                let current = self.settings_ui.sync_form.mode;
+                SyncMethod::ALL
+                    .into_iter()
+                    .map(|method| (t(method.label_key()), method == current))
+                    .collect()
+            }
         }
     }
 
@@ -292,6 +299,11 @@ impl GuiApp {
                     _ => CloseBehavior::Exit,
                 };
                 self.set_close_behavior(behavior, cx);
+            }
+            SettingsDropdownKind::SyncMode => {
+                if let Some(method) = SyncMethod::ALL.get(index).copied() {
+                    self.set_sync_mode(method, cx);
+                }
             }
         }
         cx.notify();
@@ -605,6 +617,10 @@ impl GuiApp {
         if self.settings_ui.page == SettingsPage::Mcp {
             self.sync_mcp_form_from_doc();
             self.request_mcp_status();
+        }
+        if self.settings_ui.page == SettingsPage::ConfigSync {
+            self.sync_sync_form_from_doc();
+            self.request_sync_status();
         }
         self.notice_info(t("settings.general.reset_done"), cx);
         cx.notify();

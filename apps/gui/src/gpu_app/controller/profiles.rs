@@ -767,6 +767,18 @@ impl GuiApp {
             // shared-memory ring; never expected directly on the UI thread.
             Event::TerminalDeltaShm { .. } => {}
             Event::HookEvent(_) => {}
+            Event::SyncStatus(status) => {
+                let phase = status.phase.clone();
+                self.settings_ui.sync_status = Some(status);
+                if phase != "syncing" {
+                    self.settings_ui.sync_in_flight = false;
+                }
+                if self.settings_ui.open
+                    && self.settings_ui.page == crate::gpu_app::settings::SettingsPage::ConfigSync
+                {
+                    cx.notify();
+                }
+            }
             Event::CoreShutdown => {
                 self.notice_warning(t("notices.core_shutting_down"), cx);
             }

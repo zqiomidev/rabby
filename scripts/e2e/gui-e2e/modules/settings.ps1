@@ -480,13 +480,18 @@ function Invoke-GuiE2ESettings {
   Shot "settings-config-file-saved"
 
   # ------------------------------------------------------------------
-  # Config sync info-only page and About page
+  # Config sync page (real folder / WebDAV controls) and About page
   # ------------------------------------------------------------------
-  Write-Host "[gui-e2e][settings] config sync info-only page"
+  Write-Host "[gui-e2e][settings] config sync page controls"
   Open-SettingsPage "config-sync"
   Start-Sleep -Milliseconds 300
   Shot "settings-config-sync-page"
   Check ($null -ne (Find-E2EUiaId -Id "settings-nav-config-sync" -TimeoutMs 500)) "config-sync page rendered"
+  foreach ($syncId in @(
+      "settings-sync-enabled", "settings-sync-mode", "settings-sync-auto",
+      "settings-config-sync-folder", "settings-sync-now")) {
+    Check ($null -ne (Find-E2EUiaId -Id $syncId -TimeoutMs 1500)) "config sync page renders $syncId"
+  }
   Start-Sleep -Milliseconds 150
 
   Write-Host "[gui-e2e][settings] About tab carries help/config-folder links"

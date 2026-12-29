@@ -136,6 +136,9 @@ pub(super) enum Pending {
     PluginAction { plugin_id: String, action_id: String },
     McpHttpStatus,
     McpHttpControl { action: String },
+    SyncStatus,
+    SyncRun,
+    SyncSetPassword,
     /// Builtin logging `toggle-recording` action (executed by Core, fixed
     /// `source=gui`); response data carries `{recording: bool}`.
     LoggingToggle { session_id: String },

@@ -7328,6 +7328,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rabby-config-sync"
+version = "0.1.0"
+dependencies = [
+ "rabby-profile",
+ "rabby-protocol",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tracing",
+]
+
+[[package]]
 name = "rabby-core"
 version = "0.1.0"
 dependencies = [
@@ -7342,6 +7358,7 @@ dependencies = [
  "rabby-adapter-telnet",
  "rabby-adapter-wsl",
  "rabby-brand",
+ "rabby-config-sync",
  "rabby-ipc",
  "rabby-logging",
  "rabby-mcp-server",
@@ -7354,6 +7371,7 @@ dependencies = [
  "rabby-session",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.23",
@@ -7985,6 +8003,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",

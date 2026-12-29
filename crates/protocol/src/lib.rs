@@ -587,6 +587,98 @@ pub struct McpServerStatus {
     pub connections: Vec<McpHttpConnection>,
 }
 
+/// Write-only secret value carried by a local IPC request (e.g. the WebDAV
+/// sync password sent via `sync.setPassword`). Serializes transparently as a
+/// JSON string so the wire format stays an ordinary string, but `Debug`
+/// always redacts the value so it can never leak through logs/diagnostics.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretInput(String);
+
+impl SecretInput {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Expose the plaintext only at the point of use (keychain write / auth).
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// One conflict detected during a sync run: both local and remote versions
+/// changed relative to the last synced base. Neither side is overwritten;
+/// the user resolves the conflict manually and syncs again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncConflict {
+    pub file: String,
+    #[serde(default)]
+    pub base_hash: Option<String>,
+    pub local_hash: String,
+    pub remote_hash: String,
+}
+
+/// Read-only configuration sync status (`sync.status` / `Event::SyncStatus`).
+/// Never contains passwords, tokens or file contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncStatus {
+    #[serde(default)]
+    pub enabled: bool,
+    /// `folder` or `webdav`.
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub auto_sync: bool,
+    /// `disabled` | `idle` | `syncing` | `ok` | `conflict` | `error`.
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sync_unix_secs: Option<u64>,
+    #[serde(default)]
+    pub uploaded: u32,
+    #[serde(default)]
+    pub downloaded: u32,
+    #[serde(default)]
+    pub deleted_local: u32,
+    #[serde(default)]
+    pub deleted_remote: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<SyncConflict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+    /// Whether the WebDAV password exists in the OS keychain (boolean only).
+    #[serde(default)]
+    pub password_configured: bool,
+}
+
+impl Default for SyncStatus {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: "folder".to_string(),
+            auto_sync: true,
+            phase: "disabled".to_string(),
+            last_sync_unix_secs: None,
+            uploaded: 0,
+            downloaded: 0,
+            deleted_local: 0,
+            deleted_remote: 0,
+            conflicts: Vec::new(),
+            error_code: None,
+            error_message: None,
+            password_configured: false,
+        }
+    }
+}
+
 /// Plugin validation/runtime diagnostic surfaced by `plugin.list`/`plugin.status`
 /// and CLI `plugin validate`. Never contains secrets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -997,6 +1089,17 @@ pub enum Request {
         action: String,
     },
 
+    /// Read Core-managed configuration sync status (user Profile YAML sync).
+    SyncStatus,
+    /// Trigger a bidirectional configuration sync immediately. Returns the
+    /// updated `Response::SyncStatus` (also broadcast via `Event::SyncStatus`).
+    SyncRun,
+    /// Store the WebDAV sync password in the OS keychain (never persisted in
+    /// global.yaml, logs or responses) and mark `password_secret` configured.
+    SyncSetPassword {
+        password: SecretInput,
+    },
+
     /// Plugin identity handshake on a `ClientSource::Plugin` connection
     /// (docs/10 §6.2): validates the discovered manifest digest / api_version
     /// and binds this connection to the plugin for permission checks + audit.
@@ -1100,6 +1203,8 @@ pub enum Response {
     Metrics(CoreMetrics),
     /// Result of `Request::McpHttpStatus` / `Request::McpHttpControl` (docs/06 §9).
     McpHttpStatus { servers: Vec<McpServerStatus> },
+    /// Result of `Request::SyncStatus` / `Request::SyncRun`.
+    SyncStatus(SyncStatus),
     /// Result of `Request::DataPlaneAttach`.
     DataPlane(DataPlaneInfo),
     /// Result of `Request::PluginHello`: granted effective permissions.
@@ -1142,6 +1247,8 @@ pub enum Event {
     TerminalDeltaShm { session_id: String, seq: u64 },
     /// Observe-only hook event delivered to a subscribed connection (docs/10 §7).
     HookEvent(HookEvent),
+    /// Configuration sync status changed (never contains secrets).
+    SyncStatus(SyncStatus),
     CoreShutdown,
 }
 
@@ -1959,5 +2066,51 @@ mod tests {
         assert_eq!(SESSION_READ_MAX_BYTES, 64 * 1024);
         assert!(SESSION_READ_DEFAULT_LINES <= SESSION_READ_MAX_LINES);
         assert!(SESSION_READ_DEFAULT_BYTES <= SESSION_READ_MAX_BYTES);
+    }
+
+    #[test]
+    fn sync_requests_redact_password_in_debug_and_serialize_status() {
+        let secret = "hunter2-sync-secret";
+        let request = Request::SyncSetPassword {
+            password: SecretInput::new(secret),
+        };
+        let debug = format!("{request:?}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(!debug.contains(secret), "debug leaked password: {debug}");
+        let wire = serde_json::to_string(&request).unwrap();
+        assert!(wire.contains(r#""method":"syncSetPassword""#), "{wire}");
+        assert!(wire.contains(secret), "wire must carry the password to Core");
+        match serde_json::from_str::<Request>(&wire).unwrap() {
+            Request::SyncSetPassword { password } => assert_eq!(password.expose(), secret),
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let status = SyncStatus {
+            enabled: true,
+            mode: "webdav".into(),
+            auto_sync: false,
+            phase: "conflict".into(),
+            last_sync_unix_secs: Some(1_700_000_000),
+            uploaded: 1,
+            downloaded: 2,
+            deleted_local: 3,
+            deleted_remote: 4,
+            conflicts: vec![SyncConflict {
+                file: "work.yaml".into(),
+                base_hash: Some("a".repeat(64)),
+                local_hash: "b".repeat(64),
+                remote_hash: "c".repeat(64),
+            }],
+            error_code: Some("sync_auth_failed".into()),
+            error_message: Some("WebDAV authentication failed (HTTP 401)".into()),
+            password_configured: true,
+        };
+        let wire = serde_json::to_string(&Event::SyncStatus(status.clone())).unwrap();
+        assert!(wire.contains(r#""event":"syncStatus""#), "{wire}");
+        assert!(!wire.contains(secret));
+        match serde_json::from_str::<Event>(&wire).unwrap() {
+            Event::SyncStatus(back) => assert_eq!(back, status),
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }

@@ -5,7 +5,7 @@ summary: "外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限�
 type: spec
 status: current
 order: 10
-updated: 2026-12-28
+updated: 2026-12-29
 related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server, 08-logging]
 ---
 
@@ -175,7 +175,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 - 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；缺失时不发送请求，能力检查仅针对当前版本 Core。
 - 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
 - 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait/stats/logging` 查询、`session.history/read/snapshotSlice`、`plugin.list/status`）与 `session.reconnect`、`Client::connect` 握手可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`session.logging` 开关、`command.run`、`plugin.action`）永不自动重试，避免重复输入/动作。
-- 事件语义：`Event` 覆盖当前版本全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`CoreShutdown`）；IPC 统一严格解码，未知事件直接解码失败（SDK 无 `Event::Unknown` 变体），Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
+- 事件语义：`Event` 覆盖当前版本全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`SyncStatus`、`CoreShutdown`）；IPC 统一严格解码，未知事件直接解码失败（SDK 无 `Event::Unknown` 变体），Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
 - 数据面：默认关闭。`attach_data_plane` 只在 Core 声明 `session.dataplane.shm` 时可用；成功后 `DataPlaneSession::next_delta()` 自动读取 `terminalDeltaShm { seq }` 对应的共享内存载荷，也接受 JSON `terminalDelta` 回退；`terminalResync` 返回 `data_plane_error`（`details.reason="resync"`）提示调用方取新快照；`read_delta` 的 `not_ready`/`gap`/`decode`/`detached` 均带结构化 details；`detach()` 后同连接恢复 JSON delta。共享内存名称不出现在 `Debug` 输出。
 - 阻塞门面：`BlockingClient` / `BlockingPluginClient` 在私有 Tokio runtime（单 worker，保证后台事件任务持续读取）上调用同一异步方法，不复制任何校验/错误/重试逻辑；方法名与异步版一一对应（`next`/`next_timeout`/`try_next`、`BlockingSubscription`、`BlockingSessionSubscription`、`BlockingDataPlaneSession`）。
 - 当前限制：拦截型 `before_*` Hook 未开放；产品不做 MCP Client，协议不提供 `mcp.invoke`/`mcp.status` 请求（SDK 无 MCP Client 入口）；所有客户端（GUI/CLI/MCP/SDK/插件连接）统一使用严格 IPC 解码。
@@ -232,6 +232,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |
 | `terminalDeltaShm` | `Event::TerminalDeltaShm { session_id, seq }`；`DataPlaneSession::{next_event,next_delta,read_delta}` | 已支持 | 需 `session.dataplane.shm`；`next_delta` 自动读 SHM，失败可回退 JSON |
 | `hookEvent` | `Event::HookEvent(HookEvent)`；`PluginClient::next_hook_event()` | 已支持 | 强类型 `HookEvent` + `HookFilter`；`hook.dropped`/`terminal.output` 类型化辅助；`Debug` 脱敏 |
+| `syncStatus` | `Event::SyncStatus(SyncStatus)` | 已支持 | 配置同步阶段/计数/冲突/错误状态事件（不含秘密）；SDK 不提供同步请求封装 |
 | `coreShutdown` | `Event::CoreShutdown` | 已支持 | 事件管线通知；`Subscription` 随后以 `ipc_error` 结束/由调用方重连 |
 | （SDK 本地）队列溢出 | `Event::Lagged { dropped }` | 已支持 | 有界队列合并丢弃计数，不阻塞 Core |
 | 非 Hook 事件穿越 Hook 过滤 | `EventFilter::matches` 同时匹配 `hookEvent` 线名与内部 Hook 名（如 `session.opened`） | 已支持 | `include_terminal_output(false)` 过滤 `terminal.output` |
@@ -244,6 +245,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | 直接读写 PTY/终端模型/Profile 文件、直接访问 Core 内部状态 | 永不暴露 | SDK 是薄客户端，所有操作必须经 Core IPC；`ClientSource` 由 SDK/`PluginClient` 固定，外部不可伪造 |
 | 以 `sdk` 连接调用 `plugin.hello`/`hooks.subscribe` 或插件管理越权 | 不暴露（由 Core 拒绝） | Core 要求插件身份绑定在 `plugin` 来源连接上；SDK 不提供伪造 `source` 的参数，插件连接也不暴露 Profile/生命周期/命令/插件管理 |
 | `plugin` 连接调用 `session.open/close/input` 等 allowlist 外操作 | 不暴露（由 Core 拒绝） | 插件最小权限 allowlist（docs/10 §6.4.1）；`PluginClient` 只封装 `session.list/snapshot/snapshotSlice/read/input` 与 hooks |
+| 配置同步管理请求 `sync.status`/`sync.run`/`sync.setPassword` | 不暴露给 SDK/插件（仅 GUI 经 Core IPC） | `sync.setPassword` 携带 WebDAV 明文密码（协议 `SecretInput` Debug 脱敏），属用户本地管理面；Core 对插件连接硬拒绝同步请求（能力 `sync.config`）；插件最小权限 allowlist 不含该能力 |
 | MCP Client 请求 | 协议不提供 | 不暴露 | 产品不做 MCP Client，Core 无 MCP Client 运行时 |
 
 ## 5. 协议增量
@@ -261,6 +263,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | `plugins.actions` | `PluginAction` → `PluginAction` 响应（含可选 `data`） | 已实现 | 外部调用插件声明式 action（有界超时/隔离）；SDK `plugins().action*()`，写操作不重试 |
 | `plugins.wasm` / `plugins.action-data` | Core 内嵌 WASM 插件运行时、`PluginActionResult.data` | 已实现 | `kind: wasm` 在 Core 内 Wasmtime 沙箱执行（无 UI 贡献）；外部插件固定 `source=plugin` |
 | `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::HookEvent` | 已实现 | 只读观察型 Hook；SDK `PluginClient` + `HookFilter` + 强类型 `HookEvent`/`HookDropped`/`TerminalOutputBatch` |
+| `sync.config` | `sync.status` / `sync.run` / `sync.setPassword` + `Event::SyncStatus` | 已实现 | 配置同步管理面（见 [14-config-sync.md](14-config-sync.md)）；插件连接硬拒绝；GUI 经 Core IPC 调用，SDK 仅暴露 `syncStatus` 事件 |
 
 > SDK 侧覆盖全部可安全暴露的请求/响应/事件及不暴露理由见 §4.4；插件/数据面能力均在发送前门控。
 

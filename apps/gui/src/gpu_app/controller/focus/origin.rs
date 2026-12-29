@@ -196,6 +196,14 @@ impl GuiApp {
             SettingsField::WasmDefaultMemory
             | SettingsField::WasmDefaultFuel
             | SettingsField::WasmDefaultTimeout => page == SettingsPage::Plugins,
+            SettingsField::SyncWebdavUrl
+            | SettingsField::SyncWebdavUsername
+            | SettingsField::SyncWebdavRemotePath
+            | SettingsField::SyncWebdavPassword => {
+                page == SettingsPage::ConfigSync
+                    && self.settings_ui.sync_form.mode
+                        == crate::settings_config::SyncMethod::Webdav
+            }
         }
     }
 

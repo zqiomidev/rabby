@@ -181,6 +181,20 @@ impl IpcClient {
         })
     }
 
+    pub fn sync_status(&self) -> u64 {
+        self.send_request(Request::SyncStatus)
+    }
+
+    pub fn sync_run(&self) -> u64 {
+        self.send_request(Request::SyncRun)
+    }
+
+    pub fn sync_set_password(&self, password: &str) -> u64 {
+        self.send_request(Request::SyncSetPassword {
+            password: rabby_protocol::SecretInput::new(password),
+        })
+    }
+
     pub fn profile_validate(&self, id: &str) -> u64 {
         self.send_request(Request::ProfileValidate { id: id.to_string() })
     }

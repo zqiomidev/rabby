@@ -31,8 +31,9 @@ pub use model::{
     McpHttpLimitsConfig, McpPermissionDefault,
     McpServerEnvelope, McpServerPermissions, McpServerSettings,
     McpServerToolPermissions, McpSessionAccessConfig, McpTransport, MouseReporting, PortForwardConfig, Profile,
-    ProfileGroupConfig, ProfileKind, TerminalIdentification,
+    ProfileGroupConfig, ProfileKind, TerminalIdentification, SyncEnvelope,
     GlobalPluginEntry, GlobalPluginsConfig, GlobalWasmConfig, PluginsEnvelope,
+    SyncConfig, SyncMode, WebDavSyncConfig, SYNC_WEBDAV_PASSWORD_SECRET,
     DEFAULT_WASM_TIMEOUT_MS, MIN_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS,
     DEFAULT_WASM_MAX_MEMORY_BYTES, MIN_WASM_MAX_MEMORY_BYTES, MAX_WASM_MAX_MEMORY_BYTES,
     DEFAULT_WASM_MAX_FUEL, MIN_WASM_MAX_FUEL, MAX_WASM_MAX_FUEL,
@@ -50,7 +51,8 @@ pub use model::{
     effective_scrollback_lines, is_virtual_profile_group, profile_binding_group_from_path,
 };
 pub use model::{
-    mcp_server_from_value, parse_mcp_server_strict, parse_plugins_strict, plugins_config_from_value,
+    mcp_server_from_value, parse_mcp_server_strict, parse_plugins_strict, parse_sync_config_strict,
+    plugins_config_from_value, sync_config_from_value,
 };
 pub use operations::{
     find_operation, is_hard_forbidden, is_secret_like, OperationInfo, OperationKind, OPERATIONS,
@@ -59,7 +61,8 @@ pub use operations::{
 pub use parse::{format_from_path, parse, ParsedDocument};
 pub use validate::{
     is_valid_mcp_token, is_valid_secret_ref, kind_of, normalize_key_combo,
-    validate_resolved, validate_text, validate_value, SemanticContext, ValidationReport,
+    validate_resolved, validate_sync_remote_path, validate_sync_webdav_url, validate_text,
+    validate_value, SemanticContext, ValidationReport,
 };
 #[cfg(feature = "validation")]
 pub use validate::schema_validator;

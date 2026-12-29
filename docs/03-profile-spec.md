@@ -1,7 +1,7 @@
 ---
 id: 03-profile-spec
 title: "Profile / 配置规范"
-summary: "YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验"
+summary: "YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验"
 type: spec
 status: current
 order: 3
@@ -263,6 +263,17 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
 
+  sync:                       # 用户 Profile YAML 的文件夹 / WebDAV 双向同步（docs/14-config-sync.md）
+    enabled: false            # 默认 false
+    mode: folder              # folder（默认）| webdav
+    auto_sync: true           # 默认 true；Profile 变更后由 Core 自动同步
+    folder: D:/Sync/Rabby     # mode: folder 启用时必填；不得与用户 Profile 目录相同/嵌套/互为父子
+    webdav:
+      url: https://dav.example.com/rabby   # 仅 http/https；禁止内嵌用户名/密码、query、fragment
+      username: alice         # 可选；非空时必须已保存 keychain 密码
+      remote_path: devices/pc1  # 可选相对目录；禁止绝对路径、`.`、`..` 与反斜杠
+      password_secret: secret://sync/webdav/password  # 可选；缺省使用该默认引用
+
   plugins:                    # 外部 / WASM 插件启用与显式授权（默认关闭/默认拒绝）
     wasm:                     # WASM 默认沙箱限制（可选；manifest 显式值优先）
       timeout_ms: 5000        # 单次调用超时 100–60000；默认 5000
@@ -354,6 +365,19 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `groups.<id>`：`name`（必填）、`parent`（可省略）、`icon`、`color`、`defaults`（可选，按连接类型分桶）；禁止父级成环（`profile.semantic.group_cycle` 由 Core 校验，GUI 下拉预过滤）。
 - `defaults.<type>`：按 `connection.type`（`local` / `ssh` / `serial` / `telnet` / `wsl`）定义默认字段；Core 在 `resolve` 时按「全局默认值 -> 最外层祖先分组 -> ... -> 当前分组 -> Profile 具体字段」深度合并（map 递归合并，标量与列表由后者覆盖），仅用于 `kind: terminal`，且不会改变 Profile 文件中实际保存的内容。
 - 配置文件中的 `group` 指向分组 id；删除分组时 GUI 可选择一并删除或把成员移入未分组，并从 `blacklist` 清理被删 Profile。
+
+`sync` 段（仅 `kind: global` 有效，未发布前无旧字段兼容；同步语义、三方清单、冲突与安全规则见 [14-config-sync.md](14-config-sync.md)）：
+
+- `enabled`（默认 `false`）：是否启用配置同步；启用后 `sync.status` / 自动同步生效，手动 `sync.run` 也要求启用。
+- `mode`：`folder`（默认，本地同步文件夹）| `webdav`（WebDAV 服务器）。启用时对应模式的必填项缺失分别报 `profile.semantic.sync_folder_required` / `profile.semantic.sync_webdav_required`。
+- `auto_sync`（默认 `true`）：用户 Profile 变更后是否由 Core 自动执行同步（约 300ms 防抖，结束后 1 秒冷却；手动同步不受影响）。
+- `folder`：本地同步目录路径（支持 `~`）；空白/含 NUL 报 `profile.semantic.sync_folder_invalid`。同步时要求目录存在且不能与用户 Profile 目录相同、互为父子或嵌套（`sync_folder_invalid`）。
+- `webdav.url`：`http://` 或 `https://` 根地址；必须含主机，禁止内嵌 `user:password@`、query、fragment、空白或控制字符（`profile.semantic.sync_webdav_url` / `sync_invalid_config`）。
+- `webdav.username`（可选）：非空时 Core 从 keychain 读取密码，密码缺失报 `sync_password_missing`；为空时匿名访问。
+- `webdav.remote_path`（可选）：相对子目录，禁止以 `/` 或 `\` 开头、反斜杠、控制字符及 `.`/`..` 段（`profile.semantic.sync_webdav_remote_path`）。
+- `webdav.password_secret`（可选）：必须是合法 `secret://<namespace>/<id>/<field>` 引用；明文或非法引用报 `profile.semantic.sync_webdav_password_secret`，诊断不回显字段值。缺省使用 `secret://sync/webdav/password`。
+- 非 `kind: global` 文档出现 `sync` 报 `profile.semantic.sync_kind`。
+- 同步对象是用户 Profile 目录直属的 `*.yaml` / `*.yml` 文件；含非 `secret://` 明文秘密的 Profile 会阻止整次同步（`sync_plaintext_secret`），错误只含文件名与 YAML 指针，不含值。
 
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
@@ -942,7 +966,7 @@ CLI 临时覆盖不写回文件。
 
 - Profile 保存与日志中永远不出现秘密明文；`secret://` 解析值绝不出现在错误、MCP 响应、日志或 SDK/插件事件中。
 
-- GUI 只显示“已配置 / 未配置”，不读取秘密值。
+- GUI 只显示“已配置 / 未配置”，不读取秘密值。配置同步的 WebDAV 密码默认引用为 `secret://sync/webdav/password`，仅通过 Core RPC `sync.setPassword` 写入系统钥匙串并供 Core 在内存中做 Basic Auth；不写入 `global.yaml`、同步文件、状态文件、日志或 IPC 响应。
 
 - CLI 的 `secret set/delete/status` 负责密钥库读写（明文从 stdin/env 读取，不回显，拒绝从 argv 读取）；MCP Server **不得**暴露任何秘密读取能力（包括 `secret://` 解析结果、SSH 密码/passphrase、HTTP Token），且该限制为硬编码，不可被权限配置覆盖。
 

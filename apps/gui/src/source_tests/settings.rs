@@ -330,8 +330,8 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
     assert!(en.contains("config_file:\n    save:"));
     assert!(zh.contains("font_size:"));
     assert!(en.contains("font_size:"));
-    assert!(zh.contains("  config_sync:\n    title:"));
-    assert!(en.contains("  config_sync:\n    title:"));
+    assert!(zh.contains("  config_sync:\n    desc:"));
+    assert!(en.contains("  config_sync:\n    desc:"));
 
     // Core-backed persistence: comment-preserving patches, builtin global
     // materialisation via profile.create, revision conflict handling.

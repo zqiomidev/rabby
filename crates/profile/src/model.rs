@@ -1433,6 +1433,96 @@ pub struct AppConfig {
     pub close_behavior: Option<CloseBehaviorPreference>,
 }
 
+/// Fixed `secret://` reference used by the GUI/Core for the WebDAV sync
+/// password when `sync.webdav.password_secret` is not explicitly overridden.
+pub const SYNC_WEBDAV_PASSWORD_SECRET: &str = "secret://sync/webdav/password";
+
+/// Configuration sync transport (`global.sync.mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncMode {
+    #[default]
+    Folder,
+    Webdav,
+}
+
+/// WebDAV transport settings (`global.sync.webdav`). Credentials are never
+/// stored here: `password_secret` must be a `secret://` reference resolved via
+/// the OS keychain (docs/03 §5, docs/14-config-sync).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WebDavSyncConfig {
+    /// Base collection URL (`http://` or `https://`; inline credentials are rejected).
+    pub url: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    /// Optional remote sub-directory under the base URL.
+    #[serde(default)]
+    pub remote_path: Option<String>,
+    /// `secret://<namespace>/<id>/<field>` reference to the WebDAV password.
+    #[serde(default)]
+    pub password_secret: Option<String>,
+}
+
+/// Manual configuration sync/backup settings (`kind: global` `sync` section).
+/// Scope is the user Profile YAML directory; Core is the only actor reading or
+/// writing local/remote files (docs/14-config-sync).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub mode: SyncMode,
+    /// Sync automatically when user Profiles change (manual "Sync now" always works).
+    #[serde(default = "default_enabled")]
+    pub auto_sync: bool,
+    /// Local sync folder path (OneDrive / WebDAV-mounted / cloud drive directory).
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub webdav: Option<WebDavSyncConfig>,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: SyncMode::Folder,
+            auto_sync: true,
+            folder: None,
+            webdav: None,
+        }
+    }
+}
+
+/// Extract the `sync` section from a raw Profile JSON value.
+///
+/// Returns `None` when the section is absent or malformed; callers that must
+/// distinguish a malformed section use [`parse_sync_config_strict`].
+pub fn sync_config_from_value(value: &serde_json::Value) -> Option<SyncConfig> {
+    value
+        .get("sync")
+        .and_then(|section| serde_json::from_value::<SyncConfig>(section.clone()).ok())
+}
+
+/// Schema-only / value helper envelope for the `sync` section.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SyncEnvelope {
+    #[serde(default)]
+    pub sync: Option<SyncConfig>,
+}
+
+/// Strictly deserialize the `sync` section from a raw Profile JSON value.
+/// Unknown fields, invalid enum values and wrong types are reported as errors
+/// so Core can surface `sync_invalid_config` instead of treating the section
+/// as absent. Error text never contains field values.
+pub fn parse_sync_config_strict(
+    value: &serde_json::Value,
+) -> Result<Option<SyncConfig>, serde_json::Error> {
+    serde_json::from_value::<SyncEnvelope>(value.clone()).map(|envelope| envelope.sync)
+}
+
 /// Global colour scheme mode (`app.theme_mode`, docs/03 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -1685,6 +1775,8 @@ pub struct Profile {
     pub logging: Option<GlobalLoggingConfig>,
     #[serde(default)]
     pub profiles: Option<GlobalProfilesConfig>,
+    #[serde(default)]
+    pub sync: Option<SyncConfig>,
 
     // kind: terminal
     #[serde(default)]
@@ -1766,6 +1858,8 @@ struct ProfileDe {
     #[serde(default)]
     profiles: Option<GlobalProfilesConfig>,
     #[serde(default)]
+    sync: Option<SyncConfig>,
+    #[serde(default)]
     plugins: Option<GlobalPluginsConfig>,
     #[serde(default)]
     connection: Option<ConnectionConfig>,
@@ -1821,6 +1915,7 @@ impl<'de> Deserialize<'de> for Profile {
             keymap: de.keymap,
             logging: de.logging,
             profiles: de.profiles,
+            sync: de.sync,
             connection: de.connection,
             terminal: de.terminal,
             appearance: de.appearance,

@@ -63,6 +63,8 @@ pub enum Event {
     /// Observe-only Hook event delivered on a plugin-bound connection
     /// (`hookEvent`; docs/10 §7). `data` is never printed by `Debug`.
     HookEvent(HookEvent),
+    /// Core-managed configuration sync status changed (`syncStatus`).
+    SyncStatus(rabby_protocol::SyncStatus),
     CoreShutdown,
     /// The SDK subscription queue overflowed and dropped `dropped` events.
     Lagged { dropped: u64 },
@@ -111,6 +113,10 @@ impl std::fmt::Debug for Event {
                 .field("seq", seq)
                 .finish(),
             Self::HookEvent(hook) => f.debug_tuple("HookEvent").field(hook).finish(),
+            Self::SyncStatus(status) => f
+                .debug_struct("SyncStatus")
+                .field("phase", &status.phase)
+                .finish(),
             Self::CoreShutdown => f.write_str("CoreShutdown"),
             Self::Lagged { dropped } => f
                 .debug_struct("Lagged")
@@ -134,6 +140,7 @@ impl Event {
             Self::TerminalBell { .. } => "terminalBell",
             Self::TerminalDeltaShm { .. } => "terminalDeltaShm",
             Self::HookEvent(_) => "hookEvent",
+            Self::SyncStatus(_) => "syncStatus",
             Self::CoreShutdown => "coreShutdown",
             Self::Lagged { .. } => "lagged",
         }
@@ -212,6 +219,7 @@ impl From<rabby_protocol::Event> for Event {
                 seq,
             },
             P::HookEvent(hook) => Self::HookEvent(hook.into()),
+            P::SyncStatus(status) => Self::SyncStatus(status),
             P::CoreShutdown => Self::CoreShutdown,
         }
     }

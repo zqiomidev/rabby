@@ -38,6 +38,9 @@ impl GuiApp {
             if self.settings_ui.page == SettingsPage::Mcp {
                 self.request_mcp_status();
             }
+            if self.settings_ui.page == SettingsPage::ConfigSync {
+                self.request_sync_status();
+            }
         }
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
@@ -105,6 +108,9 @@ impl GuiApp {
         if page == SettingsPage::Mcp {
             self.sync_mcp_form_from_doc();
         }
+        if page == SettingsPage::ConfigSync {
+            self.sync_sync_form_from_doc();
+        }
         if page == SettingsPage::ConfigFile && !self.settings_ui.config_dirty {
             self.sync_config_text_from_doc();
         }
@@ -131,6 +137,9 @@ impl GuiApp {
         }
         if page == SettingsPage::Mcp {
             self.request_mcp_status();
+        }
+        if page == SettingsPage::ConfigSync {
+            self.request_sync_status();
         }
         self.settings_ui.pending_input_sync = true;
         if let Some(handle) = &self.root_focus {
@@ -167,6 +176,8 @@ impl GuiApp {
         let form = self.with_default_mcp_token(McpForm::from_data(&data));
         self.settings_ui.mcp_form = form;
         self.settings_ui.mcp_issues.clear();
+        self.settings_ui.sync_form = parse_sync_settings(content.as_deref().unwrap_or(""));
+        self.clear_sync_field_errors();
         if !self.settings_ui.config_dirty {
             let text = content.unwrap_or_else(|| {
                 crate::workspace_config::global_template_with_theme("graphite-dark")
@@ -457,6 +468,9 @@ impl GuiApp {
             self.settings_dirty = false;
             self.settings_save_at = None;
         }
+        if self.settings_ui.page == SettingsPage::ConfigSync {
+            self.schedule_sync_status_refresh(600, cx);
+        }
         if self.settings_ui.mcp_start_after_save
             && self.settings_ui.desired_content.is_none()
         {
@@ -479,7 +493,11 @@ impl GuiApp {
 
 }
 impl GuiApp {
-    pub(super) fn set_field_error(&mut self, field: &'static str, message: Option<String>) {
+    pub(in crate::gpu_app) fn set_field_error(
+        &mut self,
+        field: &'static str,
+        message: Option<String>,
+    ) {
         match message {
             Some(msg) => {
                 self.settings_ui.field_errors.insert(field, msg);
@@ -641,6 +659,16 @@ impl GuiApp {
                 }
             },
             other => {
+                if matches!(
+                    other,
+                    SettingsField::SyncWebdavUrl
+                        | SettingsField::SyncWebdavUsername
+                        | SettingsField::SyncWebdavRemotePath
+                        | SettingsField::SyncWebdavPassword
+                ) {
+                    self.apply_sync_text_field(other, value, cx);
+                    return;
+                }
                 {
                     let form = &mut self.settings_ui.mcp_form;
                     match other {

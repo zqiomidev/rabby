@@ -355,7 +355,28 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
         ),
         (
             "config-sync/page",
-            &["render_settings_config_sync", "settings.nav.config_sync"],
+            &[
+                "render_settings_config_sync",
+                "settings.nav.config_sync",
+                "\"settings-sync-enabled\"",
+                "\"settings-sync-mode\"",
+                "\"settings-config-sync-folder\"",
+                "\"settings-sync-password-save\"",
+                "\"settings-sync-now\"",
+                "SettingsDropdownKind::SyncMode",
+                "set_sync_enabled",
+                "set_sync_auto_sync",
+                "set_sync_mode",
+                "choose_sync_folder",
+                "save_sync_password",
+                "sync_now",
+                "parse_sync_settings",
+                "patch_sync_enabled",
+                "patch_sync_mode",
+                "patch_sync_folder",
+                "patch_sync_webdav_url",
+                "sync_set_password",
+            ],
         ),
         (
             "about/help-page",
@@ -408,9 +429,17 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
     assert!(!settings.contains("set_animations_enabled"));
     assert!(!settings.contains("reduce_motion"));
     assert!(!source("gpu_app").contains("reduce_motion"));
-    // Config sync keeps only its info card; folder opening lives in the
-    // About & Help page and the config-file page.
-    assert!(!view.contains("settings-config-sync-folder"));
+    // Config sync page: real folder/WebDAV controls, keychain-only password
+    // field, manual sync and conflict/status UI (no placeholder info card).
+    assert!(view.contains("settings-config-sync-folder"));
+    assert!(view.contains("settings-sync-enabled"));
+    assert!(view.contains("settings-sync-mode"));
+    assert!(view.contains("settings-sync-auto"));
+    assert!(view.contains("settings-sync-now"));
+    assert!(view.contains("settings-sync-password-save"));
+    assert!(view.contains("save_sync_password"));
+    assert!(view.contains("sync_now"));
+    assert!(view.contains("SettingsDropdownKind::SyncMode"));
     assert!(!view.contains("settings-link-folder"));
     assert!(about.contains("settings-about-config-folder"));
     // Binding-table dropdown overlay is anchored/deferred at window root.

@@ -282,6 +282,9 @@ impl GuiApp {
             Response::McpHttpStatus { servers } => {
                 self.apply_mcp_status_response(servers, pending, cx);
             }
+            Response::SyncStatus(status) => {
+                self.apply_sync_status_response(status, pending, cx);
+            }
             Response::DataPlane(_) => {}
             Response::PluginList { plugins } => {
                 self.apply_plugin_list(plugins);
@@ -319,6 +322,32 @@ impl GuiApp {
         match pending {
             Pending::Ignore | Pending::SettingsValidate => {}
             Pending::McpHttpStatus => {}
+            Pending::SyncStatus => {
+                // Status polling failure stays quiet; Core offline already has
+                // its own connection indicator.
+            }
+            Pending::SyncRun => {
+                self.settings_ui.sync_in_flight = false;
+                self.notice_error(
+                    t_args(
+                        "notices.sync_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+                cx.notify();
+            }
+            Pending::SyncSetPassword => {
+                self.settings_ui.sync_password_in_flight = false;
+                self.set_field_error(
+                    crate::settings_config::SYNC_FIELD_WEBDAV_PASSWORD,
+                    Some(t_args(
+                        "settings.config_sync.errors.password_save_failed",
+                        &[("message", message.to_string())],
+                    )),
+                );
+                cx.notify();
+            }
             Pending::McpHttpControl { action } => {
                 self.settings_ui.mcp_control_in_flight = false;
                 self.notice_error(

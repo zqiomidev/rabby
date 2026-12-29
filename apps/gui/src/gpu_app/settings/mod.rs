@@ -42,7 +42,12 @@ use crate::settings_config::{
     patch_mcp_allow_non_loopback, patch_mcp_allow_temporary_sessions, patch_mcp_bind,
     patch_mcp_limit, patch_mcp_service_toggle, patch_mcp_session_groups,
     patch_mcp_session_profiles, patch_mcp_token_secret, patch_mcp_tool_groups,
-    patch_plugin_enabled, patch_terminal_copy_on_select,
+    patch_plugin_enabled, patch_sync_auto_sync, patch_sync_enabled, patch_sync_folder,
+    patch_sync_mode, patch_sync_webdav_remote_path, patch_sync_webdav_url,
+    patch_sync_webdav_username, parse_sync_settings, sync_field_issue, validate_sync_form,
+    webdav_url_persisted, SyncForm, SyncIssue, SyncMethod, SYNC_FIELD_FOLDER,
+    SYNC_FIELD_WEBDAV_PASSWORD, SYNC_FIELD_WEBDAV_REMOTE_PATH, SYNC_FIELD_WEBDAV_URL,
+    SYNC_FIELD_WEBDAV_USERNAME, patch_terminal_copy_on_select,
     patch_terminal_cursor_blink, patch_terminal_cursor_shape,
     patch_terminal_paste_on_middle_click, patch_terminal_right_click,
     patch_terminal_scroll_on_input, patch_terminal_scroll_on_output,
@@ -67,6 +72,7 @@ mod mcp;
 mod model;
 mod persistence;
 mod state;
+mod sync;
 mod theme_import;
 #[cfg(test)]
 mod tests;
@@ -79,4 +85,5 @@ pub(super) use mcp::*;
 pub(super) use model::*;
 pub(super) use persistence::*;
 pub(super) use state::*;
+pub(super) use sync::*;
 pub(super) use theme_import::*;

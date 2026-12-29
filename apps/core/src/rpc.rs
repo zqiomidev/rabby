@@ -38,6 +38,7 @@ use crate::mcp_http::McpHttpManager;
 use crate::metrics::MetricsStore;
 use crate::outbox::ClientOutbox;
 use crate::plugins::PluginManager;
+use crate::sync::SyncManager;
 
 /// Shell escaping dialect for `command.run` (docs/03 §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +138,7 @@ pub const CAPABILITIES: &[&str] = &[
     "hooks.subscribe",
     "hooks.observe-only",
     "hooks.high-frequency",
+    "sync.config",
 ];
 
 /// Advertised only when Core was started with `--data-plane shm`.
@@ -213,6 +215,9 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::DataPlaneDetach { .. } => PluginDecision::Denied("dataPlane.detach"),
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
         Request::McpHttpStatus | Request::McpHttpControl { .. } => PluginDecision::Denied("mcp.httpStatus"),
+        Request::SyncStatus | Request::SyncRun | Request::SyncSetPassword { .. } => {
+            PluginDecision::Denied("sync.config")
+        }
         Request::PluginList => PluginDecision::Denied("plugin.list"),
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
         Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
@@ -253,6 +258,9 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::CommandRun { .. } => "command.run",
         Request::McpHttpStatus => "mcp.httpStatus",
         Request::McpHttpControl { .. } => "mcp.httpControl",
+        Request::SyncStatus => "sync.status",
+        Request::SyncRun => "sync.run",
+        Request::SyncSetPassword { .. } => "sync.setPassword",
         Request::PluginHello { .. } => "plugin.hello",
         Request::PluginList => "plugin.list",
         Request::PluginStatus { .. } => "plugin.status",
@@ -301,6 +309,8 @@ pub struct CoreState {
     pub plugins: Arc<PluginManager>,
     /// Optional embedded Streamable HTTP MCP listener lifecycle (docs/06 §4).
     pub mcp_http: Arc<McpHttpManager>,
+    /// Core-managed folder / WebDAV configuration sync (docs/14-config-sync).
+    pub sync: Arc<SyncManager>,
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
@@ -339,6 +349,7 @@ impl CoreState {
             hooks,
             plugins,
             mcp_http: Arc::new(McpHttpManager::new(None, false)),
+            sync: Arc::new(SyncManager::noop()),
             started_at: Instant::now(),
             data_plane_shm: false,
             runtime_state: None,
@@ -356,6 +367,13 @@ impl CoreState {
     /// (Core startup; tests keep the default no-socket manager).
     pub fn with_mcp_http(mut self, mcp_http: Arc<McpHttpManager>) -> Self {
         self.mcp_http = mcp_http;
+        self
+    }
+
+    /// Attach the Core-managed configuration sync manager (Core startup; tests
+    /// default to a no-op manager).
+    pub fn with_sync(mut self, sync: Arc<SyncManager>) -> Self {
+        self.sync = sync;
         self
     }
 
@@ -607,6 +625,35 @@ impl CoreState {
         self.mcp_http.reload(&self.store).await;
     }
 
+    /// Reload global-controlled subsystems after configuration sync downloaded
+    /// a new `global.yaml`.
+    pub async fn reload_global_subsystems(self: &Arc<Self>) {
+        self.reload_mcp_http().await;
+        self.reload_plugins().await;
+        self.reload_session_logging().await;
+    }
+
+    /// Schedule a change-triggered configuration sync when enabled with
+    /// `auto_sync: true`. Debounced; skipped when a run is active or within the
+    /// post-run cooldown so downloaded files never cause a sync loop.
+    pub fn schedule_auto_sync(self: &Arc<Self>) {
+        if !self.sync.auto_sync_enabled(&self.store) {
+            return;
+        }
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if !state.sync.auto_sync_enabled(&state.store) {
+                return;
+            }
+            if let Some(status) = state.sync.run_auto(&state.store, &state.events).await {
+                if status.uploaded + status.downloaded + status.deleted_local + status.deleted_remote > 0 {
+                    state.reload_global_subsystems().await;
+                }
+            }
+        });
+    }
+
     /// True when the native session-logging feature master switch
     /// (`global.logging.sessions.feature_enabled`) is on (defaults to `true`).
     pub(crate) fn session_logging_feature_enabled(&self) -> bool {
@@ -656,18 +703,18 @@ impl CoreState {
                     let _ = state.events.send(Event::ProfileChanged {
                         id: change.id.clone(),
                         revision: change.revision,
-                    });                    let _ = state.events.send(Event::ProfileDiagnostics {
+                    });
+                    let _ = state.events.send(Event::ProfileDiagnostics {
                         id: change.id.clone(),
                         diagnostics,
                     });
                     if change.id == "global" {
                         let st = Arc::clone(&state);
                         tokio::spawn(async move {
-                            st.reload_mcp_http().await;
-                            st.reload_plugins().await;
-                            st.reload_session_logging().await;
+                            st.reload_global_subsystems().await;
                         });
                     }
+                    state.schedule_auto_sync();
                 }
             }
         });
@@ -930,6 +977,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
                     Err(e) => rpc_err(e),
@@ -962,6 +1010,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
                     Err(e) => rpc_err(e),
@@ -982,6 +1031,7 @@ impl CoreState {
                         id: result.id.clone(),
                         diagnostics: result.diagnostics.clone(),
                     });
+                    self.schedule_auto_sync();
                     Response::ProfileImport(result)
                 }
                 Err(failure) => match failure.details {
@@ -1011,6 +1061,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.schedule_auto_sync();
                         Response::Ok
                     }
                     Err(e) => rpc_err(e),
@@ -1323,6 +1374,26 @@ impl CoreState {
                 },
                 Err((code, message)) => error(code, message),
             },
+            Request::SyncStatus => Response::SyncStatus(self.sync.status(&self.store)),
+            Request::SyncRun => match self.sync.run(&self.store, &self.events).await {
+                Ok(status) => {
+                    if status.uploaded + status.downloaded + status.deleted_local + status.deleted_remote > 0 {
+                        self.reload_global_subsystems().await;
+                    }
+                    Response::SyncStatus(status)
+                }
+                Err((code, message)) => error(code, message),
+            },
+            Request::SyncSetPassword { password } => {
+                match self
+                    .sync
+                    .set_password(&self.store, password.expose(), &self.events)
+                    .await
+                {
+                    Ok(status) => Response::SyncStatus(status),
+                    Err((code, message)) => error(code, message),
+                }
+            }
         }
     }
 

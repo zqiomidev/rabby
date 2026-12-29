@@ -138,6 +138,7 @@ pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
         Response::History(_) => "history",
         Response::Metrics(_) => "metrics",
         Response::McpHttpStatus { .. } => "mcpHttpStatus",
+        Response::SyncStatus(_) => "syncStatus",
         Response::DataPlane(_) => "dataPlane",
         Response::PluginHello { .. } => "pluginHello",
         Response::PluginList { .. } => "pluginList",

@@ -97,6 +97,8 @@ GUI 直连会导致：
 
 - 可选嵌入式 MCP Streamable HTTP 监听（docs/06 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `rabby-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `rabby core status`）与优雅退出释放端口；不在 GUI 显示/管理。
 
+- 用户 Profile YAML 配置同步（`rabby-config-sync` + `apps/core/src/sync.rs`，见 [14-config-sync.md](14-config-sync.md)）：按 `global.sync` 将用户 Profile 目录直属 YAML 双向同步到本地文件夹或 WebDAV；独占清单/冲突/明文秘密扫描与 OS 钥匙串密码解析，`sync.status` / `sync.run` / `sync.setPassword` RPC 与 `syncStatus` 事件；Profile 变更后按 `sync.auto_sync` 防抖自动同步并重载 ProfileStore/全局子系统。GUI/CLI/MCP 不直接读写同步目录、WebDAV 或密码。
+
 - 原生会话日志（`rabby_logging::SessionLogSink`，Core 直接持有，见 docs/08）、Core 内嵌 WASM 插件运行时（Wasmtime，仅 Core）、外部插件 Host 与 Hook 分发（docs/10）：WASM 插件为单个 `.wasm` 模块，独立 `Store` + 内存/fuel/超时限制 + trap 隔离，无 UI 贡献；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/Hook 硬禁止。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
@@ -234,6 +236,7 @@ GUI **不持有**：
     profile/           # Profile 模型、Schema、解析、继承、校验
     profile-detect/    # 动态自动检测（本机 Shell / ssh config / WSL / 串口，只读 auto Profile）
     profile-store/     # 文件发现、watch、原子保存、revision、自动检测合并与 TTL 缓存
+    config-sync/       # 配置同步引擎：文件夹 / WebDAV 后端、三方清单、秘密扫描（仅 Core 依赖）
     session/           # Session Supervisor、状态机、重连、日志 sink 扩展点
     terminal-model/    # alacritty_terminal / vte 封装
     terminal-render/   # GPUI 自定义 Element：网格、字形、背景、选区与高亮叠加
@@ -267,7 +270,9 @@ GUI **不持有**：
 - `plugin`、`wasm-plugin-sdk` 是 UI 无关的插件模型/ABI 层，不依赖 GPUI/适配器；WASM 运行时（`wasmtime`）仅由 `apps/core` 依赖，GUI/CLI 不嵌入。
 - `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`logging`，但不能依赖 `adapter-*` 或 `wasmtime`。
 
-- `core` 是组合根，负责装配所有适配器、原生会话日志与 WASM 插件运行时。
+- `config-sync` 仅依赖 `profile`/`protocol`（及 HTTP 客户端/哈希库），由 `core` 调用；GUI/CLI/MCP/SDK 不直接依赖，不读写同步目录或 WebDAV。
+
+- `core` 是组合根，负责装配所有适配器、原生会话日志、配置同步与 WASM 插件运行时。
 
 - `core-client` 只依赖 `protocol`/`ipc`（及必要的基础类型），不依赖 Core 实现、GUI 或适配器。
 
@@ -415,6 +420,8 @@ GUI **不持有**：
 | `plugin.hello` | 插件连接身份绑定（需先 `system.hello{client_source:"plugin"}`；校验 manifest 摘要/API 版本/启用状态） |
 | `plugin.list` / `plugin.status` / `plugin.action` | 插件发现/状态/声明式动作调用（管理面，需对应能力；插件连接不可调用） |
 | `hooks.subscribe` / `hooks.unsubscribe` | 已绑定插件连接订阅/退订观察型 Hook（按事件名/会话/Profile 过滤） |
+| `sync.status` / `sync.run` | 读取配置同步状态 / 立即执行一次双向同步（返回 `SyncStatus`；能力 `sync.config`；插件连接硬拒绝；语义见 [14-config-sync.md](14-config-sync.md)） |
+| `sync.setPassword` | 将 WebDAV 同步密码写入 OS 钥匙串（不落入 `global.yaml`/日志/响应；插件连接硬拒绝） |
 
 **Agent 输入契约**：大模型 Agent 不经过 GUI 自由输入框，而是通过外部 MCP Host 连接本产品的 **MCP Server**（或脚本直接使用 CLI）调用 Core 的 `session.input` / `command.run`。CLI 与 MCP Server 共用 `core-client` 共享操作层，因此：
 
@@ -446,6 +453,7 @@ GUI **不持有**：
 | `terminal.titleChanged` | OSC 标题变化 |
 | `terminal.bell` | 铃声 |
 | `hookEvent` | 观察型 Hook 信封（`HookEvent`：`id/seq/name/version/emitted_at_ms/plugin_id/session_id/profile_id/data`；含 `hook.dropped`、`terminal.output`） |
+| `syncStatus` | 配置同步状态变化（阶段、计数、冲突、错误与 `password_configured` 布尔值；绝不含秘密） |
 | `core.shutdown` | Core 即将退出 |
 
 `<1.0.0` 阶段不做向后/向前兼容，协议、事件与错误码按当前版本契约直接全量替换（见 `docs/10 §3`）：IPC 帧与事件严格解码，不存在宽松解码或未知事件保留映射；SDK 错误码为当前版本封闭集合，未知错误码按结构化 `internal_error`（`details.wire_code` 保留原文）拒绝。SDK 完整操作/事件覆盖与不暴露理由见 `docs/10 §4.4`。
@@ -555,6 +563,8 @@ GUI **不持有**：
 - Profile 中禁止明文密码/token；只允许 `secret://`。密钥只存系统原生密钥库（Windows Credential Manager / macOS Keychain / Linux Secret Service），由 `crates/secrets` 的 `SecretStore` 经单一专用阻塞线程串行访问；mock/非持久化后端被自检拒绝（`BackendUnavailable`），禁止明文文件回退（见 `docs/03` §14）。
 
 - 自定义 SVG 图标（`icon: custom:<name>`）只能由 Core 从该 Profile 所在目录的 `icons/<name>.svg` 读取并做路径/大小/内容安全校验后，经 `ProfileDocument.icon_svg` 下发；GUI 不直接读取任意文件，缺失/非法时回退默认图标（见 `docs/03` §4、`docs/07` §2.6）。主题外观与图标颜色只来自 `kind: theme` 的 `tokens`/`icons` 调色板与 Profile 显式 `icon_color`。
+
+- 配置同步（docs/14）：只同步用户 Profile 目录直属 YAML；含非 `secret://` 明文秘密的文件阻止整次同步（错误只含文件名/指针）；冲突不覆盖任一方；WebDAV 密码仅存 OS 钥匙串并在内存中用于 Basic Auth，明文密码被 Profile 校验与同步引擎共同拒绝，`SyncSetPassword` 请求在 `Debug` 中脱敏。
 
 - SSH known_hosts 默认 `strict` 或 `accept-new`，不允许静默接受变更。
 

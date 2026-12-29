@@ -243,5 +243,6 @@ pub(in crate::gpu_app) enum SettingsDropdownKind {
     UiSize,
     UiScale,
     CloseBehavior,
+    SyncMode,
 }
 

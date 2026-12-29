@@ -19,6 +19,7 @@ rabby-protocol.workspace = true
 rabby-profile = { workspace = true, features = ["validation"] }
 rabby-profile-store.workspace = true
 rabby-secrets.workspace = true
+rabby-config-sync.workspace = true
 rabby-session.workspace = true
 rabby-plugin.workspace = true
 wasmtime.workspace = true
@@ -39,6 +40,7 @@ tracing-subscriber.workspace = true
 fs2.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+serde_yaml.workspace = true
 sha2.workspace = true
 base64 = "0.21"
 
