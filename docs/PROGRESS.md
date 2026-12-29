@@ -14,6 +14,12 @@ updated: 2026-12-29
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
 
+- **最新（2026-12-29，合并 9 个功能/修复分支并发布 `v0.1.0-beta.2`）**：
+  - 集成 PR #22 线性合并 #13–#21 全部 9 个分支：设置主内容区视图（`feat/settings-main-view`）、会话日志模板/轮转/分组（`feat/session-logging`）、快速命令迁移为 `kind: quick-commands` Profile（`feat/quick-commands-profile`）、串口修复与终端滚动条（`fix/serial-terminal-issues`）、文件夹/WebDAV 配置同步（`feat/config-sync-folder-webdav`，docs/14）、关闭 GUI 优雅退出 Core（`feat/exit-daemon-on-gui-close`）、自动更新（`feat/auto-update`）、SFTP 文件侧边栏与 CLI/MCP SFTP/SCP（`feat/sftp-file-panel`，docs/15，MCP 28 工具）、每用户唯一 daemon 与人类友好 CLI（`feat/daemon-unique-cli`）。
+  - 冲突统一：`SystemShutdown` 保留单一实现（能力/插件拒绝/审计/监听释放/CLI `daemon shutdown`）并复用 auto-update 离线抑制；CLI `daemon ...` / `sftp` / `scp` 默认人类文本 + 全局 `--json`、`rabby mcp --json`；设置视图 `settings_ui.is_open()`；主题 metrics 127 键；`docs/13` OPT 重编号（016/017 auto-update、018 config-sync、019 serial）。
+  - 合并态验证：非 GUI 全量 `check/test --workspace --exclude rabby-gui`、GUI `check`/`--lib`（286 passed/1 ignored）/`--bin` 源码守护（34 passed）、`rabby-docs --check`、`check-conventions --local`、core e2e 261 断言、mcp-server e2e 25 项通过；真机 GUI e2e 本轮按任务要求未重跑（各分支已独立核验，已知 `settings` 模块偶发 `ui-dropdown-row-2` 抖动）。
+  - 发布：`master` 打 annotated tag `v0.1.0-beta.2` 触发 Windows CI（docs 校验、非 GUI 检查/测试、GUI 检查、release 构建、NSIS 打包与 GitHub Release）。
+
 - **最新（2026-12-29，Windows CI/Release、分支保护与规范校验、主题导入完善）**：
   - CI 修复 Linux/macOS 编译与 Windows 测试并发碰撞后，按用户要求收敛为仅推送 tag 时运行 Windows；启用 `Swatinem/rust-cache` 缓存并构建 release 可执行文件发布 GitHub Release；已推送内测 tag `v0.1.0-beta.1`，Release 资产包含便携 ZIP、`SHA256SUMS.txt` 与三个 exe；CI 流水线后续改为仅 Windows（Linux/macOS 平台校验不再跑）。
   - 仓库改为 public 并开启 `master` 分支保护：只允许 PR 合并、线性历史、禁 force push/删除、管理员受限并要求 `pr-conventions` 状态检查；新增 `CONTRIBUTING.md` 规范、`.github/pull_request_template.md`、`.github/workflows/pr-conventions.yml` 与 `scripts/dev/check-conventions.mjs`，校验分支命名、提交信息、PR 描述模板/检查项与 CHANGELOG 格式；已通过 PR #1/#3/#4 合入并验证规范工作流。
@@ -49,19 +55,19 @@ updated: 2026-12-29
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
 | Core daemon | ✅ | session/PTY/SSH/WSL/Serial/Telnet、重连、持久化恢复/scrollback、插件 Host/Hook、内嵌 MCP HTTP、审计/安全边界 |
-| CLI / MCP Server | ✅ | 共用 `crates/core-client`；MCP 16 工具，stdio 由 `rabby mcp` 提供，HTTP 仅 Core 内嵌；独立 MCP 可执行程序已移除 |
+| CLI / MCP Server | ✅ | 共用 `crates/core-client`；MCP 28 工具（含 SFTP/SCP），stdio 由 `rabby mcp --json` 提供，HTTP 仅 Core 内嵌；CLI 默认人类文本 + 全局 `--json`，管理子命令 `rabby daemon ...`（含 `shutdown`）；独立 MCP 可执行程序已移除 |
 | 外部 SDK | ✅ | `rabby-sdk` 全量覆盖安全操作/事件、阻塞门面、`PluginClient`、`plugin_runtime`、Target API 重导出 |
 | 插件后端（external + WASM） | ✅ | `kind: external` 独立进程 Host + `rabby-sdk`；`kind: wasm` 单个 `.wasm` 在 Core 内嵌 Wasmtime 32.0.1 沙箱执行（`global.plugins.wasm` 可配默认内存 1–64 MiB/CPU fuel/超时，manifest 显式值优先；trap 隔离、无 UI 贡献、零 host 导入）；`rabby-wasm-plugin-sdk` + `examples/plugins/wasm-hello`；`kind: builtin` 已移除 |
-| 原生日志与命令栏 | ✅ | logging 为 Core 原生（`rabby_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生）；command-bar 为 GUI 原生（`<data-root>/state/quick_commands.json` v2 分组文档，不读取/不迁移旧插件私有数据或旧版扁平格式）；旧 `plugins.entries.com.rabby.builtin.*` 静默忽略 |
+| 原生日志与命令栏 | ✅ | logging 为 Core 原生（`rabby_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生，支持文件名/时间戳模板、轮转与分组目录）；command-bar 为 GUI 原生，数据存于 Core 管理的 `kind: quick-commands` Profile（内置 `id: quick-commands`，经 `profile.*` RPC 读写 `profiles/` YAML）；旧内置插件 ID 与旧本地数据路径已删除（禁兼容） |
 | GUI 基础界面 | ✅ | Tabby 风格设置页（方案 B 圆角侧栏 + 12 项导航 + 20 档线性图标、常规 Basic/About Tab、关于帮助并入常规、恢复布局/恢复会话/自启动/重置默认、持久设置标签、字体/字号/间隔下拉、放大模式）、顶栏胶囊按钮与统一打开文件夹控件、终端缓存行数配置、高亮/快速命令统一行布局+默认星标+休眠、内置/SSH 虚拟会话绑定组（默认不启用）、配置和连接页与编辑弹窗接入真实 Profile/global.yaml/Core（列表/父子分组/四类内置模板/克隆/隐藏/默认配置/高级设置/密钥串密码；SSH 7 Tab/Local 2 Tab/WSL 2 Tab/Serial 5 Tab/Telnet 3 Tab 与流处理中间件、SSH 代理与算法、色彩主题、弹窗遮罩防穿透）、MCP 页（3 Tab：基本/访问控制/会话绑定；服务状态与启停/重启、当前连接弹窗、监听 IP/端口分行、默认 Token 首尾掩码与框内眼睛/框外重新生成、常驻 JSON 配置预览、访问控制合并工具权限与限额）、连接选择器/快速连接（新建会话标签先打开再连接，连接中/失败都在标签内呈现）、SSH 密码/串口波特率浮层、共享基础控件（FormRow/TabStrip/输入框/下拉/按钮/开关/分段等，弹窗内下拉叠加在弹窗之上）、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏（v2 多命令组按非内置会话绑定）、多高亮组按非内置会话绑定、日志配置页、Shell 集成（Windows 资源管理器目录右键打开终端） |
-| GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[命令栏显隐]→[日志录制]→[外部插件段]→[重连最右]`；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页顶部插件目录安装入口 + 已安装插件启停 + WASM 默认资源限制表单（内存/CPU fuel/超时），移除过时空态/内置/贡献/YAML 描述 |
-| 配置/文档/i18n | ✅ | YAML-only + 用户已有注释保留（内置/生成的 Profile/global 模板无注释）、Windows 默认 Roaming AppData 数据目录（仅 `.portable`/`RABBY_PORTABLE=1` 便携）、NSIS 安装包 + 便携 ZIP 打包（PATH 注册与卸载保留数据）、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–11 连续编号 + front matter 规范 + `cargo run -p rabby-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
+| GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[SFTP 文件(仅 SSH)]→[命令栏显隐]→[日志录制]→[外部插件段]→[修改波特率(仅串口)]→[重连最右]`；SFTP 文件侧边栏（仅 SSH，docs/15）；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页顶部插件目录安装入口 + 已安装插件启停 + WASM 默认资源限制表单（内存/CPU fuel/超时），移除过时空态/内置/贡献/YAML 描述 |
+| 配置/文档/i18n | ✅ | YAML-only + 用户已有注释保留（内置/生成的 Profile/global 模板无注释）、Windows 默认 Roaming AppData 数据目录（仅 `.portable`/`RABBY_PORTABLE=1` 便携）、NSIS 安装包 + 便携 ZIP 打包（PATH 注册与卸载保留数据）、配置同步（文件夹/WebDAV，docs/14）、自动更新（GitHub Release 检查/校验/安装）、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–15 连续编号 + front matter 规范 + `cargo run -p rabby-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
 | GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本；配置和连接已有 gpui-kit 无头全套与真机 UIA `connections` 模块覆盖；脚本已适配 12 导航/About Tab/选择器移除文件夹/移除 `app.editor`，最新 UI 真机全量待独占锁重跑 |
 
 ## 3. 待办（按顺序）
 
-1. 由主 Agent 拿独占锁 `D:/Workplace/Codes/.rabby-gui-e2e.lock` 实机跑最新 UI 的 GUI e2e 模块（`scripts/e2e` 已适配 12 导航、常规 About Tab、选择器移除文件夹与移除 `app.editor`；待按模块实测并修复坐标/焦点回归）。
-2. 最终验证：`cargo test -p rabby-gui --no-default-features`、`cargo test -p rabby-gui`、core/MCP/SDK/plugin/wasm-plugin/compat e2e、GUI 模块 `all`；确认未 push。
+1. 由主 Agent 拿独占锁 `D:/Workplace/Codes/.rabby-gui-e2e.lock` 实机跑最新 UI 的 GUI e2e 模块（合并后需覆盖设置主内容区视图、SFTP 侧边栏、串口修改波特率、日志页 Tab、关于页自动更新等；`scripts/e2e` 已适配新 UI，已知 `settings` 偶发 `ui-dropdown-row-2` 抖动）。
+2. 最终验证：补跑真机 GUI e2e 关键模块与自动更新真机安装包升级验证（OPT-016），确认 `v0.1.0-beta.2` 的 Windows CI 全流程与 Release 资产。
 3. 已知限制/后续：WASM 插件暂不提供 UI 贡献（toolbar/status_bar/command_bar/settings/WebView）；示例 `.wasm` 不入库，需 `rustup target add wasm32-wasip1` 后由 `build.sh`/`build.ps1` 构建；分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
 ### 后续需求（用户 2026-12-26 拍板，晚点再做，先记录）
