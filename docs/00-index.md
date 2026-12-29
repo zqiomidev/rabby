@@ -26,9 +26,9 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 | 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-29 |
 | 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-29 |
 | 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存与乐观锁 | 当前 | 2026-12-26 |
-| 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-26 |
+| 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-29 |
 | 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-29 |
-| 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-28 |
+| 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-29 |
 | 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-28 |
 | 09 | [命名与安装布局](09-naming-and-packaging.md) | Rabby 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-29 |
 | 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-28 |
