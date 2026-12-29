@@ -85,6 +85,7 @@ metrics:
   radius.lg: 12
   radius.full: 999
   border.width: 1
+  scrollbar.width: 10
   content.max_width: 680
   nav.width: 200
   nav.item_height: 42
@@ -272,6 +273,7 @@ metrics:
   radius.lg: 12
   radius.full: 999
   border.width: 1
+  scrollbar.width: 10
   content.max_width: 680
   nav.width: 200
   nav.item_height: 42

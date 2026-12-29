@@ -268,13 +268,14 @@ impl GuiApp {
         }
 
         // Lightweight vertical scrollbar over the terminal grid (only when the
-        // session has retained scrollback). Track/thumb colors and sizes come
-        // from theme tokens; click or drag seeks the local scroll offset.
+        // session has retained scrollback), matching Tabby's ~10px track width
+        // flush with the content-area right edge. Track/thumb colors and sizes
+        // come from theme tokens; click or drag seeks the local scroll offset.
         let track_height = self.term_geometry.rows as f32 * self.term_geometry.line_height;
         if history_len > 0 && track_height > 0.0 {
             let rows = session.grid.rows().max(1) as usize;
             let total = history_len.saturating_add(rows).max(1);
-            let min_thumb = p.metric(MetricsKey::IconSizeInline);
+            let min_thumb = p.metric(MetricsKey::SpaceLg);
             let thumb_height = (track_height * rows as f32 / total as f32)
                 .max(min_thumb)
                 .min(track_height);
@@ -284,7 +285,7 @@ impl GuiApp {
             let track_top_rel = (self.term_geometry.origin_y - self.top_bar_height()).max(0.0);
             let track_top_window = self.term_geometry.origin_y;
             let hit_width = p.metric(MetricsKey::SpaceMd);
-            let track_width = p.metric(MetricsKey::SpaceXs);
+            let track_width = p.metric(MetricsKey::ScrollbarWidth);
             let click_session = session_id.to_string();
             let drag_session = session_id.to_string();
             overlays.push(
@@ -292,11 +293,11 @@ impl GuiApp {
                     .id("term-scrollbar")
                     .absolute()
                     .top(px(track_top_rel))
-                    .right(p.metric_rem(MetricsKey::SpaceXs))
+                    .right(rp(0.0))
                     .w(px(hit_width))
                     .h(px(track_height))
                     .flex()
-                    .justify_center()
+                    .justify_end()
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -324,7 +325,6 @@ impl GuiApp {
                             .relative()
                             .w(px(track_width))
                             .h(px(track_height))
-                            .rounded_full()
                             .bg(p.border_subtle)
                             .child(
                                 div()
@@ -333,7 +333,6 @@ impl GuiApp {
                                     .top(px(thumb_top))
                                     .w_full()
                                     .h(px(thumb_height))
-                                    .rounded_full()
                                     .bg(p.border_strong),
                             ),
                     )

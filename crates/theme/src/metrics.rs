@@ -40,6 +40,8 @@ pub enum MetricsKey {
     RadiusFull,
     #[serde(rename = "border.width")]
     BorderWidth,
+    #[serde(rename = "scrollbar.width")]
+    ScrollbarWidth,
     #[serde(rename = "content.max_width")]
     ContentMaxWidth,
     #[serde(rename = "nav.width")]
@@ -260,7 +262,7 @@ pub enum MetricsKey {
 
 impl MetricsKey {
     /// Every metrics token, in documented order (must match enum declaration order).
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 123] = [
         Self::IconSizeNav,
         Self::IconSizeInline,
         Self::IconSizeNavItem,
@@ -275,6 +277,7 @@ impl MetricsKey {
         Self::RadiusLg,
         Self::RadiusFull,
         Self::BorderWidth,
+        Self::ScrollbarWidth,
         Self::ContentMaxWidth,
         Self::NavWidth,
         Self::NavItemHeight,
@@ -403,6 +406,7 @@ impl MetricsKey {
             Self::RadiusLg => "radius.lg",
             Self::RadiusFull => "radius.full",
             Self::BorderWidth => "border.width",
+            Self::ScrollbarWidth => "scrollbar.width",
             Self::ContentMaxWidth => "content.max_width",
             Self::NavWidth => "nav.width",
             Self::NavItemHeight => "nav.item_height",
@@ -540,6 +544,7 @@ impl MetricsKey {
             Self::RadiusLg => 12.0,
             Self::RadiusFull => 999.0,
             Self::BorderWidth => 1.0,
+            Self::ScrollbarWidth => 10.0,
             Self::ContentMaxWidth => 680.0,
             Self::NavWidth => 200.0,
             Self::NavItemHeight => 42.0,
@@ -711,7 +716,7 @@ mod tests {
 
     #[test]
     fn metric_count_and_lookup() {
-        assert_eq!(MetricsKey::ALL.len(), 122);
+        assert_eq!(MetricsKey::ALL.len(), 123);
         for (idx, key) in MetricsKey::ALL.into_iter().enumerate() {
             assert_eq!(key.index(), idx, "{} index mismatch", key.as_str());
             assert_eq!(MetricsKey::from_name(key.as_str()), Some(key));
@@ -742,6 +747,7 @@ mod tests {
             (MetricsKey::SpaceMd, 16.0),
             (MetricsKey::SpaceLg, 24.0),
             (MetricsKey::SpaceXl, 32.0),
+            (MetricsKey::ScrollbarWidth, 10.0),
             (MetricsKey::TextBody, 14.0),
             (MetricsKey::TextDesc, 13.0),
             (MetricsKey::TextTitle, 24.0),
