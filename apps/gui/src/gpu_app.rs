@@ -918,7 +918,7 @@ pub fn run() {
             return;
         }
     }
-    let socket = rabby_ipc::resolve_socket_name(None);
+    let socket = rabby_core_client::resolve_endpoint(None).socket;
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
         crate::core_launch::fatal_error_dialog(
             &t("notices.startup_failed_title"),

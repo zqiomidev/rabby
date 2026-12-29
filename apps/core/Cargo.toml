@@ -15,6 +15,7 @@ path = "src/main.rs"
 rabby-brand.workspace = true
 rabby-paths.workspace = true
 rabby-ipc.workspace = true
+rabby-core-client.workspace = true
 rabby-protocol.workspace = true
 rabby-profile = { workspace = true, features = ["validation"] }
 rabby-profile-store.workspace = true
@@ -36,7 +37,6 @@ anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-fs2.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 sha2.workspace = true

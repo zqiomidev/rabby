@@ -9,7 +9,9 @@ repository.workspace = true
 
 [dependencies]
 rabby-brand.workspace = true
+rabby-paths.workspace = true
 rabby-protocol.workspace = true
+fs2.workspace = true
 interprocess = { workspace = true, features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true

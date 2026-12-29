@@ -7335,13 +7335,13 @@ dependencies = [
  "async-trait",
  "base64 0.21.7",
  "clap",
- "fs2",
  "rabby-adapter-pty",
  "rabby-adapter-serial",
  "rabby-adapter-ssh",
  "rabby-adapter-telnet",
  "rabby-adapter-wsl",
  "rabby-brand",
+ "rabby-core-client",
  "rabby-ipc",
  "rabby-logging",
  "rabby-mcp-server",
@@ -7402,6 +7402,7 @@ dependencies = [
  "gpui-pre-platform",
  "interprocess",
  "rabby-brand",
+ "rabby-core-client",
  "rabby-ipc",
  "rabby-logging",
  "rabby-paths",
@@ -7429,8 +7430,10 @@ dependencies = [
 name = "rabby-ipc"
 version = "0.1.0"
 dependencies = [
+ "fs2",
  "interprocess",
  "rabby-brand",
+ "rabby-paths",
  "rabby-protocol",
  "serde",
  "serde_json",

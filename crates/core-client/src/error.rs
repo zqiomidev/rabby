@@ -56,7 +56,7 @@ impl ClientError {
         Self::new(
             CORE_UNAVAILABLE,
             format!(
-                "cannot connect to Core at '{socket}' (is `core` running? start it via the GUI or a normal CLI command such as `cli core status`): {detail}"
+                "cannot connect to Core at '{socket}' (is `rabby-daemon` running? start it via the GUI or a normal CLI command such as `rabby daemon status`): {detail}"
             ),
         )
     }
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(err.code, CORE_UNAVAILABLE);
         assert!(err.message.contains("my-sock"));
         assert!(err.message.contains("not found"));
-        assert!(err.message.contains("cli core status"));
+        assert!(err.message.contains("rabby daemon status"));
     }
 
     #[test]

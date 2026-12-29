@@ -9,6 +9,7 @@
 //!   profiles/   # user Profile YAML (the folder "Open profiles folder" opens)
 //!   logs/       # debug + session logs
 //!   state/      # runtime-state.json
+//!   runtime/    # per-user daemon lock + discovery file (daemon.json)
 //!   plugins/    # installed plugins (each child dir has plugin.yaml)
 //! ```
 //!
@@ -50,6 +51,7 @@ pub const PORTABLE_MARKER: &str = ".portable";
 pub const PROFILES_SUBDIR: &str = "profiles";
 pub const LOGS_SUBDIR: &str = "logs";
 pub const STATE_SUBDIR: &str = "state";
+pub const RUNTIME_SUBDIR: &str = "runtime";
 pub const PLUGINS_SUBDIR: &str = "plugins";
 
 /// Safe plugin id for plugin data directories: 1–128 chars of `[a-z0-9._-]`
@@ -101,6 +103,12 @@ impl DataLayout {
 
     pub fn state_dir(&self) -> PathBuf {
         self.root.join(STATE_SUBDIR)
+    }
+
+    /// Per-user runtime directory holding the unique daemon lock and endpoint
+    /// discovery file (never contains secrets).
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.root.join(RUNTIME_SUBDIR)
     }
 
     pub fn plugins_dir(&self) -> PathBuf {
@@ -384,6 +392,12 @@ pub fn state_dir() -> PathBuf {
     data_layout().state_dir()
 }
 
+/// Per-user runtime directory (`<data-root>/runtime`): daemon lock +
+/// discovery file. Isolated alongside the data root (e.g. `RABBY_DATA_DIR`).
+pub fn runtime_dir() -> PathBuf {
+    data_layout().runtime_dir()
+}
+
 pub fn plugins_dir() -> PathBuf {
     data_layout().plugins_dir()
 }
@@ -428,13 +442,14 @@ pub fn install_plugin_dir() -> Option<PathBuf> {
 }
 
 /// Create the standard data subdirectories (`profiles`, `logs`, `state`,
-/// `plugins`) under the active data root.
+/// `runtime`, `plugins`) under the active data root.
 pub fn ensure_data_dirs() -> io::Result<DataLayout> {
     let layout = data_layout();
     for dir in [
         layout.profiles_dir(),
         layout.logs_dir(),
         layout.state_dir(),
+        layout.runtime_dir(),
         layout.plugins_dir(),
     ] {
         fs::create_dir_all(&dir)?;
@@ -523,6 +538,7 @@ mod tests {
         assert_eq!(layout.profiles_dir(), PathBuf::from("/home/demo/custom-data/profiles"));
         assert_eq!(layout.logs_dir(), PathBuf::from("/home/demo/custom-data/logs"));
         assert_eq!(layout.state_dir(), PathBuf::from("/home/demo/custom-data/state"));
+        assert_eq!(layout.runtime_dir(), PathBuf::from("/home/demo/custom-data/runtime"));
         assert_eq!(layout.plugins_dir(), PathBuf::from("/home/demo/custom-data/plugins"));
     }
 
@@ -741,6 +757,7 @@ mod tests {
             layout.profiles_dir(),
             layout.logs_dir(),
             layout.state_dir(),
+            layout.runtime_dir(),
             layout.plugins_dir(),
         ] {
             fs::create_dir_all(&dir).unwrap();

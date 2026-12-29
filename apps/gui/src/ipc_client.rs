@@ -95,9 +95,10 @@ impl std::fmt::Debug for IpcClient {
 impl IpcClient {
     /// Create a client and start its background worker.
     ///
-    /// `socket_name` overrides `RABBY_SOCKET` / the default socket
-    /// via `rabby_ipc::resolve_socket_name`. This constructor never launches Core
-    /// (used by tests and non-GUI callers).
+    /// `socket_name` overrides `RABBY_SOCKET` / discovery / the default socket
+    /// via the shared `rabby_core_client::resolve_endpoint` logic (explicit ->
+    /// discovery file -> default per-user socket). This constructor never
+    /// launches Core (used by tests and non-GUI callers).
     pub fn new(socket_name: Option<&str>) -> Self {
         Self::new_with_options(socket_name, false)
     }
@@ -109,7 +110,7 @@ impl IpcClient {
     }
 
     fn new_with_options(socket_name: Option<&str>, auto_launch: bool) -> Self {
-        let resolved = rabby_ipc::resolve_socket_name(socket_name);
+        let resolved = rabby_core_client::resolve_endpoint(socket_name).socket;
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (event_tx, events_rx) = mpsc::unbounded_channel();
         let socket = resolved.clone();

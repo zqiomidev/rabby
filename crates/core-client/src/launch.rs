@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rabby_ipc::discovery::DaemonEndpoint;
 use rabby_ipc::BlockingConnection;
 use rabby_protocol::{ClientSource, Request, Response};
 
@@ -48,6 +49,92 @@ pub enum CoreStartOutcome {
     AlreadyRunning,
     /// A detached Core was launched and its socket became ready.
     Started,
+}
+
+/// Where a resolved Core IPC endpoint came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointSource {
+    /// Explicit `--socket` argument or `RABBY_SOCKET` override.
+    Explicit,
+    /// Valid endpoint published in the per-user daemon discovery file.
+    Discovery,
+    /// Default per-user socket name.
+    Default,
+}
+
+/// Resolved Core IPC endpoint (socket/pipe name + resolution source).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedEndpoint {
+    pub socket: String,
+    pub source: EndpointSource,
+}
+
+impl ResolvedEndpoint {
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    pub fn into_socket(self) -> String {
+        self.socket
+    }
+}
+
+fn env_socket_override() -> Option<String> {
+    std::env::var(rabby_ipc::SOCKET_ENV_VAR)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn discovery_for_default() -> Option<DaemonEndpoint> {
+    rabby_ipc::discovery::read_discovery(Some(&rabby_ipc::default_socket_name()))
+}
+
+fn resolve_endpoint_impl(
+    explicit: Option<&str>,
+    env_override: Option<String>,
+    discovery: Option<DaemonEndpoint>,
+    probe: &mut dyn FnMut(&str) -> bool,
+) -> ResolvedEndpoint {
+    // Explicit `--socket` / `RABBY_SOCKET` is an advanced/test override and is
+    // used as-is (never redirected to another instance's discovery endpoint).
+    if let Some(socket) = explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(env_override)
+    {
+        return ResolvedEndpoint {
+            socket,
+            source: EndpointSource::Explicit,
+        };
+    }
+    if let Some(endpoint) = discovery {
+        if !endpoint.socket.trim().is_empty() && probe(&endpoint.socket) {
+            return ResolvedEndpoint {
+                socket: endpoint.socket,
+                source: EndpointSource::Discovery,
+            };
+        }
+    }
+    ResolvedEndpoint {
+        socket: rabby_ipc::default_socket_name(),
+        source: EndpointSource::Default,
+    }
+}
+
+/// Resolve the Core IPC endpoint without launching anything.
+///
+/// Order: explicit `--socket` / `RABBY_SOCKET` override, then the discovery
+/// file endpoint (only when a live `system.hello` handshake succeeds), then the
+/// default per-user socket.
+pub fn resolve_endpoint(explicit: Option<&str>) -> ResolvedEndpoint {
+    resolve_endpoint_impl(
+        explicit,
+        env_socket_override(),
+        discovery_for_default(),
+        &mut probe_core,
+    )
 }
 
 /// Ensure a Core daemon is reachable on `socket`, launching it if needed.
@@ -88,6 +175,146 @@ fn ensure_core_impl(
     loop {
         if probe(socket) {
             return Ok(CoreStartOutcome::Started);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        std::thread::sleep(poll.min(deadline.saturating_duration_since(now)));
+    }
+    Err(ClientError::new(
+        "core_start_timeout",
+        format!(
+            "Core did not become ready on socket '{socket}' within {} ms after launching '{}' \
+             (another Core instance may hold the single-instance lock or failed to start)",
+            opts.timeout_ms,
+            binary.display()
+        ),
+    ))
+}
+
+/// Resolve the endpoint and, for ordinary CLI/GUI commands, ensure a daemon is
+/// reachable (auto-starting a detached daemon when none is running).
+///
+/// Explicit `--socket` / `RABBY_SOCKET` overrides are used as-is. Otherwise a
+/// live discovered endpoint is reused; if none is reachable the default
+/// per-user socket is probed and a daemon is launched on it when needed.
+pub fn ensure_core_endpoint(explicit: Option<&str>) -> Result<ResolvedEndpoint, ClientError> {
+    ensure_core_endpoint_with(explicit, &EnsureOptions::default())
+}
+
+pub fn ensure_core_endpoint_with(
+    explicit: Option<&str>,
+    opts: &EnsureOptions,
+) -> Result<ResolvedEndpoint, ClientError> {
+    let mut probe = probe_core;
+    let mut locate = locate_core_binary;
+    let mut spawn = spawn_core_detached;
+    ensure_core_endpoint_impl(
+        explicit,
+        env_socket_override(),
+        &mut discovery_for_default,
+        opts,
+        &mut probe,
+        &mut locate,
+        &mut spawn,
+    )
+}
+
+/// Testable orchestration seam for discovery-aware endpoint resolution and
+/// auto-start.
+fn ensure_core_endpoint_impl(
+    explicit: Option<&str>,
+    env_override: Option<String>,
+    read_discovery: &mut dyn FnMut() -> Option<DaemonEndpoint>,
+    opts: &EnsureOptions,
+    probe: &mut dyn FnMut(&str) -> bool,
+    locate: &mut dyn FnMut() -> Result<PathBuf, ClientError>,
+    spawn: &mut dyn FnMut(&Path, &str) -> Result<(), ClientError>,
+) -> Result<ResolvedEndpoint, ClientError> {
+    let explicit_socket = explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(env_override);
+    if let Some(socket) = explicit_socket {
+        if probe(&socket) {
+            return Ok(ResolvedEndpoint {
+                socket,
+                source: EndpointSource::Explicit,
+            });
+        }
+        let binary = locate()?;
+        spawn(&binary, &socket)?;
+        wait_for_socket(&socket, opts, probe, &binary)?;
+        return Ok(ResolvedEndpoint {
+            socket,
+            source: EndpointSource::Explicit,
+        });
+    }
+
+    if let Some(endpoint) = read_discovery() {
+        if !endpoint.socket.trim().is_empty() && probe(&endpoint.socket) {
+            return Ok(ResolvedEndpoint {
+                socket: endpoint.socket,
+                source: EndpointSource::Discovery,
+            });
+        }
+    }
+    let default_socket = rabby_ipc::default_socket_name();
+    if probe(&default_socket) {
+        return Ok(ResolvedEndpoint {
+            socket: default_socket,
+            source: EndpointSource::Default,
+        });
+    }
+    let binary = locate()?;
+    spawn(&binary, &default_socket)?;
+    let deadline = Instant::now() + Duration::from_millis(opts.timeout_ms);
+    let poll = Duration::from_millis(opts.poll_interval_ms.max(1));
+    loop {
+        if let Some(endpoint) = read_discovery() {
+            if !endpoint.socket.trim().is_empty() && probe(&endpoint.socket) {
+                return Ok(ResolvedEndpoint {
+                    socket: endpoint.socket,
+                    source: EndpointSource::Discovery,
+                });
+            }
+        }
+        if probe(&default_socket) {
+            return Ok(ResolvedEndpoint {
+                socket: default_socket,
+                source: EndpointSource::Default,
+            });
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        std::thread::sleep(poll.min(deadline.saturating_duration_since(now)));
+    }
+    Err(ClientError::new(
+        "core_start_timeout",
+        format!(
+            "Core did not become ready on socket '{default_socket}' within {} ms after launching '{}' \
+             (another Core instance may hold the single-instance lock or failed to start)",
+            opts.timeout_ms,
+            binary.display()
+        ),
+    ))
+}
+
+fn wait_for_socket(
+    socket: &str,
+    opts: &EnsureOptions,
+    probe: &mut dyn FnMut(&str) -> bool,
+    binary: &Path,
+) -> Result<(), ClientError> {
+    let deadline = Instant::now() + Duration::from_millis(opts.timeout_ms);
+    let poll = Duration::from_millis(opts.poll_interval_ms.max(1));
+    loop {
+        if probe(socket) {
+            return Ok(());
         }
         let now = Instant::now();
         if now >= deadline {
@@ -412,6 +639,166 @@ mod tests {
         };
         let err = ensure_core_impl("sock", &opts, &mut probe, &mut locate, &mut spawn).unwrap_err();
         assert_eq!(err.code, "core_start_failed");
+    }
+
+    fn endpoint(socket: &str, pid: u32) -> DaemonEndpoint {
+        DaemonEndpoint {
+            socket: socket.into(),
+            pid,
+            protocol_version: rabby_protocol::PROTOCOL_VERSION,
+            version: "0.1.0".into(),
+            started_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn resolve_endpoint_order_is_explicit_then_discovery_then_default() {
+        // Explicit --socket always wins, even when discovery is live.
+        let resolved = resolve_endpoint_impl(
+            Some("explicit-sock"),
+            None,
+            Some(endpoint("discovered-sock", 10)),
+            &mut |_| true,
+        );
+        assert_eq!(resolved.source, EndpointSource::Explicit);
+        assert_eq!(resolved.socket, "explicit-sock");
+
+        // RABBY_SOCKET behaves like explicit override.
+        let resolved = resolve_endpoint_impl(
+            None,
+            Some("env-sock".into()),
+            Some(endpoint("discovered-sock", 10)),
+            &mut |_| true,
+        );
+        assert_eq!(resolved.source, EndpointSource::Explicit);
+        assert_eq!(resolved.socket, "env-sock");
+
+        // No override: a discovered endpoint is used only when the handshake probe passes.
+        let resolved = resolve_endpoint_impl(
+            None,
+            None,
+            Some(endpoint("discovered-sock", 10)),
+            &mut |sock| sock == "discovered-sock",
+        );
+        assert_eq!(resolved.source, EndpointSource::Discovery);
+        assert_eq!(resolved.socket, "discovered-sock");
+
+        // Probe failure falls back to the default per-user socket.
+        let resolved = resolve_endpoint_impl(
+            None,
+            None,
+            Some(endpoint("stale-sock", 10)),
+            &mut |_| false,
+        );
+        assert_eq!(resolved.source, EndpointSource::Default);
+        assert_eq!(resolved.socket, rabby_ipc::default_socket_name());
+
+        // Missing discovery file falls back to the default socket.
+        let resolved = resolve_endpoint_impl(None, None, None, &mut |_| false);
+        assert_eq!(resolved.source, EndpointSource::Default);
+        assert_eq!(resolved.socket, rabby_ipc::default_socket_name());
+    }
+
+    #[test]
+    fn ensure_endpoint_reuses_discovered_daemon_without_spawning() {
+        let opts = EnsureOptions {
+            timeout_ms: 50,
+            poll_interval_ms: 5,
+        };
+        let mut locate = || -> Result<PathBuf, ClientError> {
+            panic!("locate must not be called when discovered Core is live")
+        };
+        let mut spawn = |_p: &Path, _s: &str| -> Result<(), ClientError> {
+            panic!("spawn must not be called when discovered Core is live")
+        };
+        let resolved = ensure_core_endpoint_impl(
+            None,
+            None,
+            &mut || Some(endpoint("discovered-sock", 10)),
+            &opts,
+            &mut |sock| sock == "discovered-sock",
+            &mut locate,
+            &mut spawn,
+        )
+        .unwrap();
+        assert_eq!(resolved.source, EndpointSource::Discovery);
+        assert_eq!(resolved.socket, "discovered-sock");
+    }
+
+    #[test]
+    fn ensure_endpoint_spawns_on_default_when_nothing_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let opts = EnsureOptions {
+            timeout_ms: 200,
+            poll_interval_ms: 5,
+        };
+        let ready = AtomicBool::new(false);
+        let default_socket = rabby_ipc::default_socket_name();
+        let mut spawned_socket: Option<String> = None;
+        let mut locate = || -> Result<PathBuf, ClientError> { Ok(PathBuf::from("/fake/rabby-daemon")) };
+        let mut spawn = |_p: &Path, sock: &str| -> Result<(), ClientError> {
+            spawned_socket = Some(sock.to_string());
+            ready.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        let resolved = ensure_core_endpoint_impl(
+            None,
+            None,
+            &mut || None,
+            &opts,
+            &mut |sock| ready.load(Ordering::SeqCst) && sock == default_socket,
+            &mut locate,
+            &mut spawn,
+        )
+        .unwrap();
+        assert_eq!(resolved.source, EndpointSource::Default);
+        assert_eq!(resolved.socket, default_socket);
+        assert_eq!(spawned_socket.as_deref(), Some(default_socket.as_str()));
+    }
+
+    #[test]
+    fn ensure_endpoint_explicit_spawns_requested_socket_and_times_out_clearly() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let opts = EnsureOptions {
+            timeout_ms: 100,
+            poll_interval_ms: 5,
+        };
+        let ready = AtomicBool::new(false);
+        let mut spawn = |_p: &Path, sock: &str| -> Result<(), ClientError> {
+            assert_eq!(sock, "custom-sock");
+            ready.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        let resolved = ensure_core_endpoint_impl(
+            Some("custom-sock"),
+            None,
+            &mut || Some(endpoint("discovered-sock", 10)),
+            &opts,
+            &mut |sock| ready.load(Ordering::SeqCst) && sock == "custom-sock",
+            &mut || Ok(PathBuf::from("/fake/rabby-daemon")),
+            &mut spawn,
+        )
+        .unwrap();
+        assert_eq!(resolved.source, EndpointSource::Explicit);
+        assert_eq!(resolved.socket, "custom-sock");
+
+        // Second daemon rejection: spawned process never opens the socket -> clear timeout.
+        let err = ensure_core_endpoint_impl(
+            Some("custom-sock"),
+            None,
+            &mut || None,
+            &EnsureOptions {
+                timeout_ms: 30,
+                poll_interval_ms: 5,
+            },
+            &mut |_| false,
+            &mut || Ok(PathBuf::from("/fake/rabby-daemon")),
+            &mut |_p, _s| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "core_start_timeout");
+        assert!(err.message.contains("custom-sock"));
+        assert!(err.message.contains("single-instance lock"));
     }
 
     #[test]

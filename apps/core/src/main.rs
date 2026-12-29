@@ -14,7 +14,6 @@ mod perf_tests;
 
 use std::{
     collections::{HashMap, HashSet},
-    fs::OpenOptions,
     path::PathBuf,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -25,10 +24,13 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use fs2::FileExt;
 use rabby_ipc::data_plane::{
     DataPlaneError, PublishOutcome, ShmWriter, DEFAULT_SLOT_COUNT, DEFAULT_SLOT_SIZE,
     SHM_VERSION,
+};
+use rabby_ipc::discovery::{
+    acquire_daemon_lock, read_discovery, remove_discovery, remove_discovery_if_pid,
+    write_discovery, DaemonEndpoint,
 };
 use rabby_ipc::{read_frame_async_stats, resolve_socket_name, write_frame_async_stats, IpcListener};
 use rabby_protocol::{DataPlaneInfo, Event, Message, Request, Response};
@@ -74,7 +76,9 @@ fn init_core_logging(
 #[derive(Debug, Parser)]
 #[command(name = rabby_brand::DAEMON_BIN, about = "Core daemon (single instance)")]
 struct Args {
-    /// Override IPC socket / named pipe name (default: RABBY_SOCKET or per-user name)
+    /// Override IPC socket / named pipe name (default: RABBY_SOCKET or per-user name).
+    /// At most one daemon may run per user; a second daemon is rejected unless
+    /// the test-only isolation switch is set.
     #[arg(long)]
     socket: Option<String>,
     /// Additional Profile directory to search (repeatable)
@@ -105,7 +109,8 @@ struct Args {
     #[arg(long = "no-mcp-autostart")]
     no_mcp_autostart: bool,
     /// Internal: run the MCP Server stdio adapter in this process (launched by
-    /// `rabby mcp`; does not start the Core daemon/socket).
+    /// `rabby mcp --json`; does not start the Core daemon/socket or acquire
+    /// the daemon lock).
     #[arg(long = "mcp-stdio", hide = true)]
     mcp_stdio: bool,
     /// Internal: optional startup Profile for `--mcp-stdio`.
@@ -139,8 +144,12 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     if args.mcp_stdio {
+        // Hidden internal stdio MCP adapter: shares the client endpoint
+        // resolution (explicit -> discovery -> default) and never acquires the
+        // daemon lock or starts Core.
+        let socket = rabby_core_client::resolve_endpoint(args.socket.as_deref()).socket;
         let options = rabby_mcp_server::ServerOptions {
-            socket: resolve_socket_name(args.socket.as_deref()),
+            socket,
             transport: rabby_mcp_server::TransportKind::Stdio,
             bind: None,
             profile: args.mcp_profile,
@@ -163,7 +172,19 @@ async fn main() -> Result<()> {
     }
 
     let socket_name = resolve_socket_name(args.socket.as_deref());
-    let _lock_file = acquire_single_instance_lock(&socket_name)?;
+    // Per-user unique daemon: one exclusive lock for the whole user/data root
+    // (not keyed by socket name), plus a discovery file published after bind.
+    let _daemon_lock = acquire_daemon_lock(Some(&socket_name))?;
+    // The lock is exclusive, so any existing discovery file belongs to a dead
+    // previous daemon (crash/force-kill). Clear it before publishing fresh state.
+    if let Some(stale) = read_discovery(Some(&socket_name)) {
+        info!(
+            stale_pid = stale.pid,
+            stale_socket = %stale.socket,
+            "removing stale daemon discovery file"
+        );
+    }
+    remove_discovery(Some(&socket_name));
 
     // Resolve the shared data layout (docs/09 §4) and create the standard
     // subdirectories before Profile discovery.
@@ -259,6 +280,20 @@ async fn main() -> Result<()> {
     }
 
     let listener = IpcListener::bind(&socket_name).await?;
+    let endpoint = DaemonEndpoint::new(
+        listener.name(),
+        std::process::id(),
+        rabby_protocol::PROTOCOL_VERSION,
+    );
+    if let Err(e) = write_discovery(&endpoint, Some(&socket_name)) {
+        warn!(error = %e, "failed to publish daemon discovery file; clients fall back to the default socket");
+    } else {
+        info!(
+            socket = %endpoint.socket,
+            pid = endpoint.pid,
+            "daemon discovery published"
+        );
+    }
     info!(socket = %listener.name(), profiles = store.list_summaries().len(), "Core daemon listening");
     // Start the optional embedded Streamable HTTP MCP listener without blocking
     // IPC startup (missing token / port in use are reported in Core status).
@@ -292,6 +327,10 @@ async fn main() -> Result<()> {
             },
         }
     }
+    // Graceful shutdown: remove our discovery file (a newer daemon's file is
+    // left untouched if ownership changed).
+    remove_discovery_if_pid(Some(&socket_name), std::process::id());
+    info!(socket = %socket_name, "daemon discovery cleaned up");
     Ok(())
 }
 
@@ -605,24 +644,6 @@ fn data_plane_error_text(error: &DataPlaneError) -> String {
         DataPlaneError::Invalid(msg) => msg.clone(),
     }
 }
-fn acquire_single_instance_lock(name: &str) -> Result<std::fs::File> {
-    let safe: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .collect();
-    let path = std::env::temp_dir().join(format!("{}-{safe}.lock", rabby_brand::SLUG));
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&path)
-        .with_context(|| format!("failed to open lock file {}", path.display()))?;
-    file.try_lock_exclusive()
-        .map_err(|_| anyhow::anyhow!("another Core instance is already running (lock: {})", path.display()))?;
-    Ok(file)
-}
-
-
 #[cfg(test)]
 mod ipc_integration_tests {
     use super::*;
