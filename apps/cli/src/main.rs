@@ -95,6 +95,89 @@ enum Commands {
     Logs(LogsArgs),
     /// Launch the Rabby GUI (rabby-gui) without changing the current directory
     Gui,
+    /// Manage remote files over SFTP (SSH sessions only; docs/15)
+    Sftp {
+        #[command(subcommand)]
+        command: SftpCommands,
+    },
+    /// Copy files over SCP v1 (SSH sessions only; no GUI; docs/15)
+    Scp {
+        #[command(subcommand)]
+        command: ScpCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SftpCommands {
+    /// Open SFTP for a session and list its home directory
+    Open { session_id: String },
+    /// Close SFTP for a session and cancel its transfers
+    Close { session_id: String },
+    /// List a remote directory
+    List { session_id: String, path: String },
+    /// Create a remote directory
+    Mkdir { session_id: String, path: String },
+    /// Rename a remote file or directory
+    Rename {
+        session_id: String,
+        from: String,
+        to: String,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Delete a remote file or directory (--recursive for non-empty dirs)
+    Delete {
+        session_id: String,
+        path: String,
+        #[arg(long)]
+        recursive: bool,
+    },
+    /// Upload local files/directories into a remote directory
+    Upload {
+        session_id: String,
+        remote_dir: String,
+        #[arg(long = "local-path", required = true)]
+        local_paths: Vec<String>,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Download remote files/directories into a local directory
+    Download {
+        session_id: String,
+        local_dir: String,
+        #[arg(long = "remote-path", required = true)]
+        remote_paths: Vec<String>,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Query active transfers for a session
+    Transfers { session_id: String },
+    /// Cancel a running transfer
+    Cancel { session_id: String, transfer_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum ScpCommands {
+    /// Copy local files/directories to a remote target (`scp -t`)
+    Upload {
+        session_id: String,
+        remote_target: String,
+        #[arg(long = "local-path", required = true)]
+        local_paths: Vec<String>,
+        #[arg(long, short)]
+        recursive: bool,
+        #[arg(long, short = 'p')]
+        preserve_times: bool,
+    },
+    /// Copy remote files/directories into a local directory (`scp -f`)
+    Download {
+        session_id: String,
+        local_target: String,
+        #[arg(long = "remote-path", required = true)]
+        remote_paths: Vec<String>,
+        #[arg(long, short)]
+        recursive: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -785,6 +868,92 @@ fn execute(
                 unreachable!("local plugin commands are handled before connecting to Core")
             }
         },
+        Commands::Sftp { command } => run_sftp_command(&mut client, command),
+        Commands::Scp { command } => run_scp_command(&mut client, command),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SFTP / SCP commands (docs/15; CLI + MCP, no GUI for SCP)
+// ---------------------------------------------------------------------------
+
+fn run_sftp_command(
+    client: &mut BlockingClient,
+    command: SftpCommands,
+) -> Result<(), ClientError> {
+    use rabby_core_client::{
+        SftpCancelParams, SftpDeleteParams, SftpDownloadParams, SftpPathParams, SftpRenameParams,
+        SftpSessionParams, SftpUploadParams,
+    };
+    match command {
+        SftpCommands::Open { session_id } => {
+            let r = client.sftp_open(SftpSessionParams { session_id })?;
+            print_json(&json!({"result": "sftpListed", "data": r}))
+        }
+        SftpCommands::Close { session_id } => {
+            client.sftp_close(SftpSessionParams { session_id })?;
+            print_json(&json!({"result": "ok", "data": {}}))
+        }
+        SftpCommands::List { session_id, path } => {
+            let r = client.sftp_list(SftpPathParams { session_id, path })?;
+            print_json(&json!({"result": "sftpListed", "data": r}))
+        }
+        SftpCommands::Mkdir { session_id, path } => {
+            client.sftp_mkdir(SftpPathParams { session_id, path })?;
+            print_json(&json!({"result": "ok", "data": {}}))
+        }
+        SftpCommands::Rename { session_id, from, to, overwrite } => {
+            client.sftp_rename(SftpRenameParams { session_id, from, to, overwrite })?;
+            print_json(&json!({"result": "ok", "data": {}}))
+        }
+        SftpCommands::Delete { session_id, path, recursive } => {
+            client.sftp_delete(SftpDeleteParams { session_id, path, recursive })?;
+            print_json(&json!({"result": "ok", "data": {}}))
+        }
+        SftpCommands::Upload { session_id, remote_dir, local_paths, overwrite } => {
+            let r = client.sftp_upload(SftpUploadParams { session_id, local_paths, remote_dir, overwrite })?;
+            print_json(&json!({"result": "sftpTransfer", "data": r}))
+        }
+        SftpCommands::Download { session_id, local_dir, remote_paths, overwrite } => {
+            let r = client.sftp_download(SftpDownloadParams { session_id, remote_paths, local_dir, overwrite })?;
+            print_json(&json!({"result": "sftpTransfer", "data": r}))
+        }
+        SftpCommands::Transfers { session_id } => {
+            let r = client.sftp_transfers(SftpSessionParams { session_id })?;
+            print_json(&json!({"result": "sftpTransfers", "data": r}))
+        }
+        SftpCommands::Cancel { session_id, transfer_id } => {
+            client.sftp_cancel(SftpCancelParams { session_id, transfer_id })?;
+            print_json(&json!({"result": "ok", "data": {}}))
+        }
+    }
+}
+
+fn run_scp_command(
+    client: &mut BlockingClient,
+    command: ScpCommands,
+) -> Result<(), ClientError> {
+    use rabby_core_client::{ScpDownloadParams, ScpUploadParams};
+    match command {
+        ScpCommands::Upload { session_id, remote_target, local_paths, recursive, preserve_times } => {
+            let r = client.scp_upload(ScpUploadParams {
+                session_id,
+                local_paths,
+                remote_target,
+                recursive,
+                preserve_times,
+            })?;
+            print_json(&json!({"result": "sftpTransfer", "data": r}))
+        }
+        ScpCommands::Download { session_id, local_target, remote_paths, recursive } => {
+            let r = client.scp_download(ScpDownloadParams {
+                session_id,
+                remote_paths,
+                local_target,
+                recursive,
+            })?;
+            print_json(&json!({"result": "sftpTransfer", "data": r}))
+        }
     }
 }
 
@@ -2068,7 +2237,7 @@ mod tests {
         let help = cmd.render_help().to_string();
         for needle in [
             "profile", "session", "command", "core", "mcp", "secret", "input", "attach", "plugin",
-            "logs",
+            "logs", "sftp", "scp",
         ] {
             assert!(help.contains(needle), "help missing {needle}: {help}");
         }
@@ -2167,6 +2336,62 @@ mod tests {
         for needle in ["list", "validate", "enable", "disable"] {
             assert!(plugin_help.contains(needle), "plugin help missing {needle}: {plugin_help}");
         }
+    }
+
+    #[test]
+    fn cli_parses_sftp_and_scp_commands() {
+        for (args, expected) in [
+            (vec!["cli", "sftp", "open", "s-1"], "sftp open"),
+            (vec!["cli", "sftp", "list", "s-1", "/home"], "sftp list"),
+            (vec!["cli", "sftp", "mkdir", "s-1", "/home/new"], "sftp mkdir"),
+            (
+                vec!["cli", "sftp", "rename", "s-1", "/a", "/b", "--overwrite"],
+                "sftp rename",
+            ),
+            (
+                vec!["cli", "sftp", "delete", "s-1", "/a", "--recursive"],
+                "sftp delete",
+            ),
+            (
+                vec!["cli", "sftp", "upload", "s-1", "/home", "--local-path", "a.txt", "--overwrite"],
+                "sftp upload",
+            ),
+            (
+                vec!["cli", "sftp", "download", "s-1", "C:/tmp", "--remote-path", "/a.txt"],
+                "sftp download",
+            ),
+            (vec!["cli", "sftp", "transfers", "s-1"], "sftp transfers"),
+            (vec!["cli", "sftp", "cancel", "s-1", "t-1"], "sftp cancel"),
+            (vec!["cli", "sftp", "close", "s-1"], "sftp close"),
+            (
+                vec!["cli", "scp", "upload", "s-1", "/tmp/a.txt", "--local-path", "a.txt", "-r", "--preserve-times"],
+                "scp upload",
+            ),
+            (
+                vec!["cli", "scp", "download", "s-1", "C:/tmp", "--remote-path", "/a.txt", "-r"],
+                "scp download",
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(&args)
+                .unwrap_or_else(|e| panic!("failed to parse {expected}: {e}"));
+            let _ = parsed;
+        }
+        assert!(Cli::try_parse_from(["cli", "sftp", "upload", "s-1", "/home"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "scp", "upload", "s-1", "/tmp"]).is_err());
+        let sftp_help = Cli::command()
+            .find_subcommand_mut("sftp")
+            .unwrap()
+            .render_help()
+            .to_string();
+        for needle in ["open", "close", "list", "mkdir", "rename", "delete", "upload", "download", "transfers", "cancel"] {
+            assert!(sftp_help.contains(needle), "sftp help missing {needle}");
+        }
+        let scp_help = Cli::command()
+            .find_subcommand_mut("scp")
+            .unwrap()
+            .render_help()
+            .to_string();
+        assert!(scp_help.contains("upload") && scp_help.contains("download"));
     }
 
     #[test]
