@@ -120,6 +120,10 @@ impl GuiApp {
                 .into_iter()
                 .map(|(label, scale)| (label, (scale - self.ui_scale).abs() < 1e-4))
                 .collect(),
+            SettingsDropdownKind::CloseBehavior => close_behavior_choices()
+                .into_iter()
+                .map(|(label, behavior)| (label, behavior == self.close_behavior))
+                .collect(),
         }
     }
 
@@ -282,6 +286,13 @@ impl GuiApp {
                     self.set_ui_scale(scale, cx);
                 }
             }
+            SettingsDropdownKind::CloseBehavior => {
+                let behavior = match index {
+                    0 => CloseBehavior::Tray,
+                    _ => CloseBehavior::Exit,
+                };
+                self.set_close_behavior(behavior, cx);
+            }
         }
         cx.notify();
     }
@@ -290,6 +301,16 @@ impl GuiApp {
 impl GuiApp {
     pub(in crate::gpu_app) fn set_density(&mut self, density: UiDensity, cx: &mut Context<Self>) {
         self.settings_apply_patch(cx, true, move |yaml| patch_app_density(yaml, density));
+    }
+
+}
+impl GuiApp {
+    pub(in crate::gpu_app) fn set_close_behavior(
+        &mut self,
+        behavior: CloseBehavior,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| patch_app_close_behavior(yaml, behavior));
     }
 
 }

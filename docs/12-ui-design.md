@@ -5,7 +5,7 @@ summary: "居中分组卡片、图标按角色分档（主图标 24 / 侧栏导�
 type: spec
 status: current
 order: 12
-updated: 2026-12-28
+updated: 2026-12-29
 tags: [ui, design, tabby, tokens]
 ---
 
@@ -123,8 +123,8 @@ tags: [ui, design, tabby, tokens]
 
 - **设置导航**（12 项，顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP；「会话日志」前设分组间隔；「关于与帮助」已并入「常规」页作为分页 Tab，不再单独占导航项。
   - `常规` 顶部统一 `TabStrip` 分两页：`基础`（默认，id `settings-general-tab-basic`）与 `关于与帮助`（id `settings-general-tab-about`，完整承载原关于与帮助页内容，不重复嵌套 `PageShell` 标题；切换时释放隐藏输入焦点/下拉状态）。
-    - `基础`：卡片「语言与系统」（语言、Windows Shell 集成开关、`settings-general-autostart` 开机自启动开关；后两项仅 Windows，状态来自真实 HKCU 注册表）、卡片「启动与恢复」（`settings-window-restore-layout` 恢复上次布局、`settings-general-restore-sessions` 启动时恢复上次打开的会话 → `workspace.restore_sessions` 默认 `true`；`false` 时忽略已保存 `open_profiles`、Core 无存活会话时仅打开默认终端，Core 已存活会话仍附着）、卡片「重置」（`settings-general-reset` 恢复默认设置按钮，打开共享 `Dialog` 二次确认；将 `global.yaml` 写回无注释默认全局模板并重置 `<data-root>/state/quick_commands.json`，保留用户创建的连接配置/用户主题与密钥链秘密，经 Core `profile.save`/`profile.create` 写入并刷新 GUI；不自动重启 Core 或关闭现有会话）。
-    - 窗口/界面外观项移入「外观 → 界面」；「关闭行为」保持默认不改；外部编辑器配置项（`app.editor` / `RABBY_EDITOR` / `EDITOR`）已彻底移除，仅保留文件夹打开。
+    - `基础`：卡片「语言与系统」（语言、`settings-general-close-behavior` 关闭窗口时共享下拉（`app.close_behavior`：`tray` 最小化到托盘 / `exit` 退出程序，默认 `tray`，仅 Windows 显示，即时写回）、Windows Shell 集成开关、`settings-general-autostart` 开机自启动开关；后两项仅 Windows，状态来自真实 HKCU 注册表）、卡片「启动与恢复」（`settings-window-restore-layout` 恢复上次布局、`settings-general-restore-sessions` 启动时恢复上次打开的会话 → `workspace.restore_sessions` 默认 `true`；`false` 时忽略已保存 `open_profiles`、Core 无存活会话时仅打开默认终端，Core 已存活会话仍附着）、卡片「重置」（`settings-general-reset` 恢复默认设置按钮，打开共享 `Dialog` 二次确认；将 `global.yaml` 写回无注释默认全局模板并重置 `<data-root>/state/quick_commands.json`，保留用户创建的连接配置/用户主题与密钥链秘密，经 Core `profile.save`/`profile.create` 写入并刷新 GUI；不自动重启 Core 或关闭现有会话）。
+    - 窗口/界面外观项移入「外观 → 界面」；外部编辑器配置项（`app.editor` / `RABBY_EDITOR` / `EDITOR`）已彻底移除，仅保留文件夹打开。
   - `外观` 使用顶部 Tab 分三组：`界面`（`settings-appearance-tab-interface`，默认 Tab：界面字体 `settings-window-ui-font`、界面字号 `settings-window-ui-size`（显示 px 单位；仅调整 UI 文字与行高，不影响控件/图标/间距）、放大模式 `settings-window-ui-scale`（默认 100%；整体缩放控件/图标/间距/栏位/浮层，不影响终端网格与终端字体）、间隔/密度 `settings-window-density`）、`终端`（id `settings-appearance-tab-terminal`：终端字体、字号（显示 px 单位）、连字、正常/粗体字体粗细下拉、行间距、光标形状下拉（方块/竖线/下划线）、光标闪烁开关与实时预览；预览同步反映字体、行高、光标形状与闪烁）与 `配色方案`（`settings-appearance-tab-colors`：主题模式、当前配色预览、深色/浅色 Tab、主题卡片与「导入主题」入口，不重复页面标题）；切换外层 Tab 释放隐藏输入焦点并清理下拉/快捷键捕获状态。
   - 字体下拉：终端字体与界面字体枚举系统已安装字体（Windows 读取 HKLM/HKCU `Fonts` 注册表项并缓存，去重排序；常见等宽/界面字体置前，当前配置值保留在首项/系统默认后，非 Windows 或读取失败回退内置精选列表），长列表在下拉面板内可滚动。
   - 主题导入：`配色方案` Tab 页头操作按钮 `settings-theme-import`（原生单文件选择器，支持 `.yaml`/`.yml`/`.json`；`gpui-pre 0.3.12` 无原生扩展名过滤 API，提示文本标注扩展名并在读取前做扩展名/文件名校验与规范化，严格校验/转换规则见 docs/07 §10）；与内置或已有配置冲突时显示共享 `Dialog`（id `theme-import-dialog`，含主题名与预览，按钮 `theme-import-overwrite` / `theme-import-rename` / `theme-import-cancel`），保存经 Core `profile.create`/`profile.save` 并立即热加载到主题列表；失败（含语法/schema 校验失败）以本地化明确错误提示且不写入 Core。

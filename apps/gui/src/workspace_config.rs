@@ -701,6 +701,7 @@ app:
   locale: zh-CN
   theme: graphite-dark
   density: compact
+  close_behavior: tray
 workspace:
   restore_layout: true
   restore_sessions: true
@@ -719,6 +720,7 @@ id: global
 kind: global
 app:
   theme: {theme}
+  close_behavior: tray
 workspace:
   restore_layout: true
   restore_sessions: true

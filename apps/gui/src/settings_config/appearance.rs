@@ -90,6 +90,33 @@ impl UiDensity {
     }
 }
 
+/// Main-window close behaviour (`app.close_behavior`, docs/03 §5):
+/// `Tray` hides the window to the system tray and keeps sessions running
+/// (default); `Exit` quits the GUI process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CloseBehavior {
+    #[default]
+    Tray,
+    Exit,
+}
+
+impl CloseBehavior {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "tray" => Some(Self::Tray),
+            "exit" => Some(Self::Exit),
+            _ => None,
+        }
+    }
+
+    pub fn as_yaml(self) -> &'static str {
+        match self {
+            Self::Tray => "tray",
+            Self::Exit => "exit",
+        }
+    }
+}
+
 /// Default overall UI zoom (`app.ui_scale`, 100%). Missing/invalid values
 /// fall back to this default.
 pub const DEFAULT_UI_SCALE: f32 = 1.0;
@@ -103,6 +130,8 @@ pub struct ExtraSettings {
     pub density: UiDensity,
     /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.0).
     pub ui_scale: f32,
+    /// `app.close_behavior` (default `tray`).
+    pub close_behavior: CloseBehavior,
     pub terminal: TerminalUiSettings,
     pub wasm_defaults: WasmDefaults,
 }
@@ -115,6 +144,7 @@ impl Default for ExtraSettings {
             reduce_motion: false,
             density: UiDensity::Compact,
             ui_scale: DEFAULT_UI_SCALE,
+            close_behavior: CloseBehavior::Tray,
             terminal: TerminalUiSettings::default(),
             wasm_defaults: WasmDefaults::default(),
         }
@@ -155,6 +185,11 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .filter(|scale| (1.0..=1.5).contains(scale))
             .map(|scale| scale as f32)
             .unwrap_or(DEFAULT_UI_SCALE);
+        extra.close_behavior = app
+            .get("close_behavior")
+            .and_then(Value::as_str)
+            .and_then(CloseBehavior::parse)
+            .unwrap_or_default();
     }
     if let Some(terminal) = value.get("terminal") {
         extra.terminal.copy_on_select = terminal
@@ -239,6 +274,14 @@ pub fn patch_app_density(yaml: &str, density: UiDensity) -> String {
 
 pub fn patch_app_ui_scale(yaml: &str, scale: f32) -> String {
     patch_yaml_path(yaml, &["app", "ui_scale"], PatchValue::Float(scale))
+}
+
+pub fn patch_app_close_behavior(yaml: &str, behavior: CloseBehavior) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "close_behavior"],
+        PatchValue::Str(behavior.as_yaml().to_string()),
+    )
 }
 
 pub fn patch_font_mono(yaml: &str, family: &str) -> String {

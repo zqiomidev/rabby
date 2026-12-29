@@ -370,14 +370,47 @@ fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
     assert!(main_src.contains("not(test)"));
     let build_rs = file("build.rs");
     assert!(build_rs.contains("assets/rabby.rc"));
+    assert!(build_rs.contains("embed_resource::compile"));
+    let rc = file("assets/rabby.rc");
+    assert!(rc.contains("1 ICON \"rabby.ico\""));
     let ico = std::fs::read(manifest_dir().join("assets/rabby.ico")).expect("rabby.ico");
     assert_eq!(&ico[..4], &[0, 0, 1, 0], "ICO header");
     let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
     assert_eq!(count, 9, "expected 9 icon sizes in rabby.ico");
+    let mut ico_sizes: Vec<u32> = (0..count)
+        .map(|i| {
+            let width = ico[6 + i * 16];
+            if width == 0 { 256 } else { u32::from(width) }
+        })
+        .collect();
+    ico_sizes.sort_unstable();
+    assert_eq!(
+        ico_sizes,
+        vec![16, 20, 24, 32, 40, 48, 64, 128, 256],
+        "multi-size ICO entries"
+    );
     for size in [16u32, 20, 24, 32, 40, 48, 64, 128, 256, 512] {
         let png = manifest_dir().join(format!("assets/icons/rabby-{size}.png"));
-        assert!(png.is_file(), "missing icon size {}", png.display());
+        let bytes = std::fs::read(&png)
+            .unwrap_or_else(|err| panic!("missing icon size {}: {err}", png.display()));
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG signature for {size}");
     }
+    // Scheme C icon: stacked dark rounded tile + white prompt + blue cursor.
     let svg = file("assets/rabby.svg");
     assert!(svg.contains("viewBox=\"0 0 1024 1024\""));
+    assert!(svg.contains("#131A24"));
+    assert!(svg.contains("#263141"));
+    assert!(svg.contains("#F4F8FF"));
+    assert!(svg.contains("#4AA8FF"));
+    assert!(svg.contains("M 340 342 L 566 512 L 340 682"));
+    // NSIS installer/uninstaller and shortcuts reuse the multi-size ICO.
+    let nsi = read_file(&manifest_dir().join("../../scripts/packaging/windows-installer.nsi"));
+    assert!(nsi.contains("MUI_ICON \"${ICON_PATH}\""));
+    assert!(nsi.contains("MUI_UNICON \"${ICON_PATH}\""));
+    assert!(nsi.contains("Icon \"${ICON_PATH}\""));
+    assert!(nsi.contains("UninstallIcon \"${ICON_PATH}\""));
+    assert!(nsi.contains("CreateShortCut \"$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk\" \"$INSTDIR\\${APP_EXE}\" \"\" \"$INSTDIR\\${APP_EXE}\""));
+    let packaging = read_file(&manifest_dir().join("../../scripts/packaging/package-windows.sh"));
+    assert!(packaging.contains("ICON_SOURCE=\"$ROOT/apps/gui/assets/rabby.ico\""));
+    assert!(packaging.contains("-DICON_PATH="));
 }

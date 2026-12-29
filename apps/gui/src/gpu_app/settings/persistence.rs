@@ -230,6 +230,7 @@ impl GuiApp {
         let previous_layout = self.settings.layout.clone();
         let parsed: GuiSettings = parse_global_settings(content);
         apply_locale(parsed.locale.as_deref());
+        self.sync_tray_labels();
         self.settings = parsed;
         if preserve_layout {
             self.settings.layout = previous_layout;
@@ -245,6 +246,7 @@ impl GuiApp {
         self.theme_mode = extra.theme_mode;
         self.density = extra.density;
         self.ui_scale = extra.ui_scale;
+        self.close_behavior = extra.close_behavior;
         self.terminal_ui = extra.terminal;
         self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self

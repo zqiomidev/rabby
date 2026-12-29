@@ -431,6 +431,11 @@ settings:
       reset: "Reset"
     autostart: "Launch at startup"
     autostart_desc: "Start Rabby automatically when you sign in to Windows"
+    close_behavior: "When closing the window"
+    close_behavior_desc: "Minimize to the system tray to keep sessions running, or exit the app"
+    close_behavior_option:
+      tray: "Minimize to tray"
+      exit: "Exit app"
     restore_sessions: "Restore last open sessions on startup"
     restore_sessions_desc: "When off, only the default terminal opens on startup"
     reset_defaults: "Restore default settings"
@@ -1180,3 +1185,7 @@ connections_ui:
     git_bash: "Git Bash"
     builtin_powershell: "PowerShell"
 
+
+tray:
+  show_window: "Show main window"
+  quit_app: "Quit %{app}"

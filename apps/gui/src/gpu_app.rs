@@ -68,7 +68,7 @@ use crate::quick_commands::QuickCommandsStore;
 use crate::terminal_element::TerminalMetrics;
 use crate::workspace_config::GuiSettings;
 use crate::settings_config::{
-    TerminalUiSettings, ThemeModePref, UiDensity, WasmDefaults,
+    CloseBehavior, TerminalUiSettings, ThemeModePref, UiDensity, WasmDefaults,
 };
 
 gpui::actions!(
@@ -328,6 +328,13 @@ pub struct GuiApp {
     pub(super) density: UiDensity,
     /// `app.ui_scale` zoom factor (1.0 standard ..= 1.5).
     pub(super) ui_scale: f32,
+    /// `app.close_behavior` (default `tray`: closing hides to the tray).
+    pub(super) close_behavior: CloseBehavior,
+    /// Native system tray controller (Windows; `None` on other platforms or
+    /// if tray initialisation failed).
+    pub(super) tray: Option<crate::tray::Tray>,
+    /// Native HWND of the main window (Windows), used for hide/restore.
+    pub(super) main_hwnd: Option<isize>,
     /// GUI-consumed `terminal.*` defaults (copy on select, right click, ...).
     pub(super) terminal_ui: TerminalUiSettings,
     /// Current phase of the terminal cursor blink timer (true = visible).
@@ -495,6 +502,9 @@ impl GuiApp {
             system_dark: true,
             density: UiDensity::Compact,
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
+            close_behavior: CloseBehavior::Tray,
+            tray: None,
+            main_hwnd: None,
             terminal_ui: TerminalUiSettings::default(),
             cursor_blink_visible: true,
             window_handle: None,
@@ -607,6 +617,27 @@ impl GuiApp {
         app.root_focus = Some(cx.focus_handle());
         app.terminal_focus = Some(cx.focus_handle());
         app.window_handle = Some(window.window_handle());
+        app.main_hwnd = crate::tray::native_window_id(window);
+        #[cfg(windows)]
+        {
+            let close_entity = cx.weak_entity();
+            window.on_window_should_close(cx, move |_window, cx| {
+                let mut should_close = true;
+                if close_entity
+                    .update(cx, |app, cx| {
+                        should_close = app.on_main_window_should_close(cx);
+                    })
+                    .is_err()
+                {
+                    return true;
+                }
+                should_close
+            });
+        }
+        app.subscriptions.push(cx.on_app_quit(move |app, _cx| {
+            app.shutdown_tray();
+            async {}
+        }));
         if let Some(dir) = initial_open_dir {
             app.pending_open_directories.push_back(dir);
         }
@@ -710,6 +741,39 @@ impl GuiApp {
         }));
         app.ensure_stats_timer(cx);
 
+        // Native Windows system tray: icon reuses the embedded exe icon;
+        // events are pumped on the GPUI foreground thread. Skipped when the
+        // caller opts out of production event pumping (headless tests).
+        if pump_ipc_events && crate::tray::is_supported() {
+            match crate::tray::start(Self::current_tray_labels()) {
+                Ok((tray, mut rx)) => {
+                    app.tray = Some(tray);
+                    cx.spawn(async move |this, cx| {
+                        while let Some(event) = rx.recv().await {
+                            match event {
+                                crate::tray::TrayEvent::ShowMainWindow => {
+                                    if this
+                                        .update(cx, |app, cx| {
+                                            app.restore_main_window_from_tray(cx)
+                                        })
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                crate::tray::TrayEvent::Quit => {
+                                    let _ = this.update(cx, |app, cx| app.quit_from_tray(cx));
+                                    break;
+                                }
+                            }
+                        }
+                    })
+                    .detach();
+                }
+                Err(err) => tracing::warn!(error = %err, "tray.init_failed"),
+            }
+        }
+
         if pump_ipc_events {
             if let Some(mut rx) = app.ipc.take_event_receiver() {
                 cx.spawn(async move |this, cx| {
@@ -750,6 +814,73 @@ impl GuiApp {
         })
         .detach();
         app
+    }
+
+    /// Localized tray context-menu labels for the active locale.
+    pub(super) fn current_tray_labels() -> crate::tray::TrayLabels {
+        crate::tray::TrayLabels {
+            show_window: t("tray.show_window"),
+            quit_app: t_args(
+                "tray.quit_app",
+                &[("app", rabby_brand::DISPLAY_NAME.to_string())],
+            ),
+        }
+    }
+
+    /// Push the active locale's tray labels to the tray thread.
+    pub(super) fn sync_tray_labels(&self) {
+        if let Some(tray) = &self.tray {
+            tray.set_labels(Self::current_tray_labels());
+        }
+    }
+
+    /// Main-window close interception (Windows): `app.close_behavior: tray`
+    /// hides the window to the tray and returns `false` (do not close);
+    /// otherwise the window closes normally and the GUI exits.
+    pub(super) fn on_main_window_should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if crate::tray::should_hide_on_close(self.close_behavior, self.tray.is_some()) {
+            self.hide_main_window_to_tray(cx);
+            false
+        } else {
+            true
+        }
+    }
+
+    fn hide_main_window_to_tray(&mut self, cx: &mut Context<Self>) {
+        if let Some(hwnd) = self.main_hwnd {
+            crate::tray::hide_window(hwnd);
+        }
+        cx.notify();
+    }
+
+    /// Tray click / "Show main window": restore, foreground and redraw the
+    /// existing main window without recreating GPUI state or sessions.
+    pub(super) fn restore_main_window_from_tray(&mut self, cx: &mut Context<Self>) {
+        if let Some(hwnd) = self.main_hwnd {
+            crate::tray::show_window(hwnd);
+        }
+        if let Some(handle) = self.window_handle {
+            let _ = cx.update_window(handle, |_, window, _| {
+                window.activate_window();
+                window.refresh();
+            });
+        }
+        cx.activate(true);
+        cx.notify();
+    }
+
+    /// Tray menu "Quit Rabby": remove the tray icon and quit the GUI process.
+    /// Core daemon lifecycle is left untouched.
+    pub(super) fn quit_from_tray(&mut self, cx: &mut Context<Self>) {
+        self.shutdown_tray();
+        cx.quit();
+    }
+
+    /// Remove the tray icon and stop the tray thread (idempotent).
+    pub(super) fn shutdown_tray(&mut self) {
+        if let Some(tray) = self.tray.take() {
+            tray.shutdown();
+        }
     }
 
 }

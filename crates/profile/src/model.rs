@@ -1427,6 +1427,10 @@ pub struct AppConfig {
     pub ui_scale: Option<f64>,
     #[serde(default)]
     pub reduce_motion: bool,
+    /// Main-window close button behaviour: `tray` (default; hide to the
+    /// system tray and keep sessions running) or `exit` (quit the GUI).
+    #[serde(default)]
+    pub close_behavior: Option<CloseBehaviorPreference>,
 }
 
 /// Global colour scheme mode (`app.theme_mode`, docs/03 §5).
@@ -1436,6 +1440,16 @@ pub enum ThemeModePreference {
     Auto,
     Dark,
     Light,
+}
+
+/// Main-window close button behaviour (`app.close_behavior`, docs/03 §5):
+/// `tray` hides the window to the system tray while sessions keep running
+/// (default); `exit` quits the GUI process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseBehaviorPreference {
+    Tray,
+    Exit,
 }
 
 /// Appearance mode of a `kind: theme` Profile (`mode: dark | light`,
@@ -1982,15 +1996,23 @@ mod tests {
         let app: AppConfig = serde_json::from_value(serde_json::json!({
             "theme": "graphite-dark",
             "theme_light": "paper-light",
-            "theme_mode": "auto"
+            "theme_mode": "auto",
+            "close_behavior": "tray"
         }))
         .unwrap();
         assert_eq!(app.theme_mode, Some(ThemeModePreference::Auto));
         assert_eq!(app.theme_light.as_deref(), Some("paper-light"));
+        assert_eq!(app.close_behavior, Some(CloseBehaviorPreference::Tray));
+        assert_eq!(
+            serde_json::from_value::<CloseBehaviorPreference>(serde_json::json!("exit")).unwrap(),
+            CloseBehaviorPreference::Exit
+        );
+        assert!(serde_json::from_value::<CloseBehaviorPreference>(serde_json::json!("minimize")).is_err());
         let minimal: AppConfig = serde_json::from_value(serde_json::json!({"theme": "graphite-dark"})).unwrap();
         // Absent theme_mode resolves to `auto` in the GUI (no legacy behaviour).
         assert!(minimal.theme_mode.is_none());
         assert!(minimal.theme_light.is_none());
+        assert!(minimal.close_behavior.is_none());
         assert!(!minimal.reduce_motion);
     }
 

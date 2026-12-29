@@ -254,6 +254,7 @@ impl GuiApp {
             let parsed = parse_global_settings(&doc.content);
             // Hot-switch UI language without restart (docs/11-i18n.md).
             apply_locale(parsed.locale.as_deref());
+            self.sync_tray_labels();
             self.settings.highlights = parsed.highlights.clone();
             self.settings.highlights_enabled = parsed.highlights_enabled;
             self.settings.session_logging_enabled = parsed.session_logging_enabled;
@@ -273,6 +274,7 @@ impl GuiApp {
             self.theme_mode = extra.theme_mode;
             self.density = extra.density;
             self.ui_scale = extra.ui_scale;
+            self.close_behavior = extra.close_behavior;
             self.terminal_ui = extra.terminal;
             self.wasm_defaults = extra.wasm_defaults;
             self.base_theme_id = parsed

@@ -5,7 +5,7 @@ summary: "YAML 配置结构、全局/终端/主题/插件字段、继承、秘�
 type: spec
 status: current
 order: 3
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Profile / 配置规范
@@ -193,6 +193,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     density: compact
     ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.15 | 1.25 | 1.5（默认 100%；整体缩放界面/控件/操作栏，不影响终端网格与字体）
     reduce_motion: false
+    close_behavior: tray          # 关闭主窗口时：tray（默认，隐藏到系统托盘并保持会话运行）| exit（直接退出 GUI）
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
   terminal:
@@ -329,6 +330,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `app.theme` / `app.theme_light` / `app.theme_mode`：配色方案。`theme` 为深色（或默认当前）主题 id，`theme_light` 为亮色主题 id（默认 `paper-light`）。`theme_mode` 取值 `auto`（跟随系统外观）、`dark`、`light`；缺省按 `auto` 处理。Profile 的 `appearance.theme` 覆盖仍优先于全局选择。
 
 `app.density`：界面密度 `compact`（默认）| `cozy` | `comfortable`；影响设置页间距、导航项高度与终端默认内边距（`compact` 保持历史 12px 默认）。`app.reduce_motion`：减少动效偏好（设置页“开启动画效果”为其反向）。
+
+`app.close_behavior`：主窗口关闭按钮行为，`tray`（默认）| `exit`。`tray` 在 Windows 上隐藏主窗口到原生系统托盘（任务栏图标隐藏、会话保持运行，可从托盘图标左键显示主窗口或右键菜单「显示主窗口」/「退出 Rabby」）；无托盘能力的平台或托盘初始化失败时回退为直接退出。`exit` 关闭窗口即退出 GUI 进程。托盘图标复用 `rabby-gui.exe` 资源 ID 1，不依赖外部图标文件；退出仅结束 GUI，不主动关闭 Core daemon。设置 → 常规 → 基础 →「关闭窗口时」提供共享下拉控件（仅 Windows 显示），即时写回 `global.yaml` 并热生效。
 
 `terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值为 `right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
