@@ -2,6 +2,12 @@
 
 > Rabby 变更记录。开发进度与待办见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
+### 2026-12-29（Windows 构建发布、仓库分支保护与规范校验、主题导入完善）
+
+- **CI 与 Release**：修复 Linux/macOS 编译（`rustix 0.38` std 特性统一与 IPC 平台导入）及 Windows `profile-store` 测试临时目录并发碰撞；CI 收敛为仅推送 tag 时运行 Windows，启用 `Swatinem/rust-cache` 缓存，构建 release 并发布 GitHub Release（beta 等 tag 自动预发布，附便携 ZIP、`SHA256SUMS.txt` 与 `rabby-gui.exe`/`rabby-daemon.exe`/`rabby.exe`）；推送内测 tag `v0.1.0-beta.1`。
+- **仓库治理与自动校验**：仓库改为 public 并开启 `master` 分支保护（只允许 PR 合并、线性历史、禁 force push/删除、管理员同样受限、必需状态检查 `pr-conventions`）；新增 `CONTRIBUTING.md` 规范、`.github/pull_request_template.md`、`.github/workflows/pr-conventions.yml` 与 `scripts/dev/check-conventions.mjs`（本地和 PR 校验分支命名、提交信息、PR 描述模板、检查项与 CHANGELOG 格式），修正 public 仓库下 `pull_request_target` 限制为 `pull_request`。
+- **GUI 主题导入**：`gpui-pre 0.3.12` 原生选择器不支持扩展名过滤，改为选择器提示 + 选择边界/读取前校验 `.yaml`/`.yml`/`.json`（缺失/非法扩展名本地化报错且不落盘）；规范化 `.theme.yaml`/多后缀/大小写/非 ASCII 文件名生成合法主题 id/name；补强 YAML/JSON 语法、schema 字段形状/颜色/继承/未知键校验；新增无头 GUI 测试覆盖导入入口、合法导入经 Core 持久化、非法语法/扩展名与冲突取消/重命名；验证 GUI lib 226 passed/1 ignored、theme_import 15 passed、headless connections theme_import 2 passed、docs 校验通过。
+
 ### 2026-12-28（CLI 薄壳化：MCP stdio 委托 daemon、ProfileImport 迁移 Core、可选校验与体积优化）
 
 - **CLI 薄壳化**：`rabby mcp` 改为薄 launcher，启动 `rabby-daemon --mcp-stdio`（隐藏内部模式，仅运行共享库 stdio 适配器，不启动 Core daemon/socket；Core unavailable 仍返回结构化错误）；`crates/mcp-server` 的 HTTP 依赖改为默认开启的 `http` feature（仅 Core 启用），CLI 不再链接 `rmcp`/`axum`/`hyper`/`tower` 等依赖；CLI 仍支持 `plugin validate/enable/disable`、`secret`、`logs`、`gui` 本地命令。
