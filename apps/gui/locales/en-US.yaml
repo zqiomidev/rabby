@@ -606,7 +606,7 @@ settings:
       http: "HTTP (embedded service)"
       stdio: "stdio (child process)"
       http_hint: "HTTP embedded service: enable and start listening; uses Bearer token auth"
-      stdio_hint: "stdio child process: launched on demand by the external MCP host; no token or listener needed"
+      stdio_hint: "stdio child process: the external MCP host launches rabby mcp --json; no token or listener needed"
       stdio_copied: "stdio config copied"
     applied_toast: "MCP settings updated"
     enabled_toast: "MCP service enabled"

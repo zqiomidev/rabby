@@ -151,14 +151,14 @@ fn locate_cli_binary() -> Option<PathBuf> {
     locate_binary("rabby")
 }
 
-/// Build a stdio MCP Server command from the CLI (`rabby mcp`), which
+/// Build a stdio MCP Server command from the CLI (`rabby mcp --json`), which
 /// embeds the shared MCP Server library. Tests skip when the CLI binary has not
 /// been built yet (the e2e script always builds it and sets PT_CLI_BIN/BIN_DIR).
 fn mcp_stdio_command(socket: &str) -> Result<tokio::process::Command> {
     let cli = locate_cli_binary()
         .context("rabby CLI binary not found (run: cargo build -p rabby-cli)")?;
     let mut command = tokio::process::Command::new(cli);
-    command.arg("--socket").arg(socket).arg("mcp");
+    command.arg("--socket").arg(socket).arg("mcp").arg("--json");
     Ok(command)
 }
 
@@ -239,9 +239,11 @@ async fn setup_core() -> Result<Option<CoreGuard>> {
     let tmp = tempfile::tempdir()?;
     let profiles = tmp.path().join("profiles");
     let home = tmp.path().join("home");
+    let data = tmp.path().join("data");
     let cwd = tmp.path().join("work");
     fs::create_dir_all(&profiles)?;
     fs::create_dir_all(&home)?;
+    fs::create_dir_all(&data)?;
     fs::create_dir_all(&cwd)?;
     let cwd_text = cwd.display().to_string().replace('\\', "/");
     write_local_profile(&profiles, &cwd_text)?;
@@ -260,6 +262,7 @@ async fn setup_core() -> Result<Option<CoreGuard>> {
         .arg("info")
         .env("HOME", &home)
         .env("USERPROFILE", &home)
+        .env("RABBY_DATA_DIR", &data)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_out))
         .stderr(Stdio::from(log_err))
@@ -1942,9 +1945,39 @@ async fn cli_mcp_help_lists_profile_and_close_options() -> Result<()> {
         .context("failed to run rabby mcp --help")?;
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for needle in ["--profile", "--close-on-exit", "--socket"] {
+    for needle in ["--profile", "--close-on-exit", "--socket", "--json"] {
         assert!(stdout.contains(needle), "rabby mcp --help missing {needle}: {stdout}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_mcp_without_json_prints_usage_hint_and_never_starts_core() -> Result<()> {
+    let Some(cli_bin) = locate_cli_binary() else {
+        eprintln!("skipping `cli mcp` e2e test: target/debug/rabby binary not found");
+        return Ok(());
+    };
+    let socket = unique_socket("cli-mcp-no-json");
+    let missing_core = workspace_root()
+        .join("target")
+        .join("debug")
+        .join("definitely-not-a-core-binary");
+    let output = tokio::process::Command::new(&cli_bin)
+        .arg("--socket")
+        .arg(&socket)
+        .arg("mcp")
+        .env("RABBY_CORE", &missing_core)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .context("failed to run cli mcp without --json")?;
+    assert!(!output.status.success(), "rabby mcp without --json must exit non-zero");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--json"), "usage hint must mention --json: {stderr}");
+    assert!(stderr.contains("never starts Core"), "usage hint must explain Core is not started: {stderr}");
+    assert!(!stderr.contains("core_unavailable"), "must not attempt MCP stdio before --json: {stderr}");
+    assert!(output.stdout.is_empty(), "stdout must stay empty: {:?}", String::from_utf8_lossy(&output.stdout));
+    assert!(!core_ready(&socket), "no Core daemon may be spawned");
     Ok(())
 }
 
@@ -1967,14 +2000,15 @@ async fn cli_mcp_profile_does_not_start_core_and_reports_core_unavailable() -> R
         .arg("--socket")
         .arg(&socket)
         .arg("mcp")
+        .arg("--json")
         .arg("--profile")
         .arg(PROFILE_ID)
         .env("RABBY_CORE", &missing_core)
         .stdin(Stdio::null())
         .output()
         .await
-        .context("failed to run cli mcp --profile")?;
-    assert!(!output.status.success(), "cli mcp --profile without Core must exit non-zero");
+        .context("failed to run cli mcp --json --profile")?;
+    assert!(!output.status.success(), "cli mcp --json --profile without Core must exit non-zero");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("core_unavailable"), "stderr: {stderr}");
     assert!(!stderr.contains("core_not_found"), "cli mcp must not attempt to launch Core: {stderr}");
@@ -1997,13 +2031,14 @@ async fn cli_mcp_runs_stdio_mcp_without_core_and_tools_report_core_unavailable()
         .arg("--socket")
         .arg(&socket)
         .arg("mcp")
+        .arg("--json")
         .env("RABBY_CORE", &missing_core)
         .env("RUST_LOG", "warn")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("failed to spawn cli mcp")?;
+        .context("failed to spawn cli mcp --json")?;
     let mut stdin = child.stdin.take().expect("child stdin");
     let stdout = child.stdout.take().expect("child stdout");
     let mut lines = tokio::io::BufReader::new(stdout).lines();
@@ -2267,22 +2302,23 @@ async fn embedded_core_http_autostart_auth_host_origin_limits_and_tool_source() 
     assert!(!shown.to_string().contains(&token));
     let _ = client.cancel().await;
 
-    // CLI core status exposes read-only MCP HTTP state without the token.
+    // CLI `daemon status --json` exposes read-only MCP HTTP state without the token.
     if let Some(cli_bin) = locate_cli_binary() {
         let output = tokio::process::Command::new(&cli_bin)
             .arg("--socket")
             .arg(&core.socket)
-            .arg("core")
+            .arg("daemon")
             .arg("status")
+            .arg("--json")
             .output()
             .await
-            .context("failed to run cli core status")?;
-        assert!(output.status.success(), "cli core status failed");
+            .context("failed to run cli daemon status")?;
+        assert!(output.status.success(), "cli daemon status failed");
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("\"mcp_http\""), "core status missing mcp_http: {stdout}");
-        assert!(stdout.contains("\"connected\": true"), "core status not connected: {stdout}");
+        assert!(stdout.contains("\"mcp_http\""), "daemon status missing mcp_http: {stdout}");
+        assert!(stdout.contains("\"connected\": true"), "daemon status not connected: {stdout}");
         assert!(stdout.contains(&port.to_string()));
-        assert!(!stdout.contains(&token), "token leaked in core status");
+        assert!(!stdout.contains(&token), "token leaked in daemon status");
     }
 
     // Dropping the guard restores the default global profile -> hot stop and

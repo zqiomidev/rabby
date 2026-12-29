@@ -508,7 +508,7 @@ impl HeadlessConnectionsEnv {
     pub(super) fn cli_json(&self, args: &[&str]) -> serde_json::Value {
         let cli = find_bin("rabby.exe");
         let mut cmd = Command::new(&cli);
-        cmd.args(["--socket", &self.socket]);
+        cmd.args(["--socket", &self.socket, "--json"]);
         cmd.args(args);
         let out = cmd.output().unwrap_or_else(|e| panic!("run cli: {e}"));
         let stdout = String::from_utf8_lossy(&out.stdout).to_string();

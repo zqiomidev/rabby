@@ -606,7 +606,7 @@ settings:
       http: "HTTP（常驻服务）"
       stdio: "stdio（子进程）"
       http_hint: "HTTP 常驻服务：需启用并启动监听，使用 Bearer Token 认证"
-      stdio_hint: "stdio 子进程：由外部 MCP Host 按需拉起，无需 Token 或监听配置"
+      stdio_hint: "stdio 子进程：MCP Host 按需拉起 rabby mcp --json，无需 Token 或监听配置"
       stdio_copied: "stdio 配置已复制"
     applied_toast: "MCP 设置已更新"
     enabled_toast: "MCP 服务已启用"

@@ -73,14 +73,15 @@ pub fn mcp_install_config_json(bind: &str, token: &str) -> String {
 }
 
 /// Build the copy-ready stdio MCP client JSON configuration (`mcpServers`
-/// format). The external MCP host launches `rabby mcp` as a child process;
+/// format). The external MCP host launches `rabby mcp --json` as a child
+/// process (explicit `--json` selects stdio MCP mode; Core is never started);
 /// no token, bind address or listener is involved.
 pub fn mcp_stdio_config_json() -> String {
     let value = serde_json::json!({
         "mcpServers": {
             (rabby_brand::SLUG): {
                 "command": rabby_brand::CLI_BIN,
-                "args": ["mcp"]
+                "args": ["mcp", "--json"]
             }
         }
     });

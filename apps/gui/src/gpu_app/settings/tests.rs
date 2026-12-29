@@ -179,7 +179,7 @@ fn mcp_service_toggle_and_immediate_listen_auth_round_trip() {
     let stdio: serde_json::Value =
         serde_json::from_str(&mcp_stdio_config_json()).expect("stdio json");
     assert_eq!(stdio["mcpServers"]["rabby"]["command"], "rabby");
-    assert_eq!(stdio["mcpServers"]["rabby"]["args"], serde_json::json!(["mcp"]));
+    assert_eq!(stdio["mcpServers"]["rabby"]["args"], serde_json::json!(["mcp", "--json"]));
 }
 
 #[test]
@@ -206,6 +206,7 @@ fn mcp_client_preview_and_copy_match_http_and_stdio_modes() {
     let stdio = mcp_client_preview_text(McpClientAccess::Stdio, &form, false);
     assert!(stdio.contains("\"command\": \"rabby\""), "{stdio}");
     assert!(stdio.contains("\"mcp\""), "{stdio}");
+    assert!(stdio.contains("\"--json\""), "{stdio}");
     assert!(!stdio.contains("Authorization"), "{stdio}");
     assert!(!stdio.contains("8787"), "{stdio}");
     // secret:// refs and bind without port cannot be copied as HTTP config.
