@@ -315,6 +315,9 @@ impl GuiApp {
                     self.apply_global_content_locally(&doc.content, cx);
                     self.sync_settings_ui_from_doc();
                     self.global_doc = Some(doc);
+                    // Delayed automatic update check after startup (controlled
+                    // by `app.auto_update`; never blocks the UI).
+                    self.schedule_auto_update_check(cx);
                 } else {
                     let preserve = self.settings_ui.desired_content.is_some()
                         || self.settings_save_in_flight;

@@ -256,11 +256,13 @@ pub enum MetricsKey {
     ToastHeight,
     #[serde(rename = "toast.max_width")]
     ToastMaxWidth,
+    #[serde(rename = "progress.height")]
+    ProgressHeight,
 }
 
 impl MetricsKey {
     /// Every metrics token, in documented order (must match enum declaration order).
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 123] = [
         Self::IconSizeNav,
         Self::IconSizeInline,
         Self::IconSizeNavItem,
@@ -383,6 +385,7 @@ impl MetricsKey {
         Self::MenuPadding,
         Self::ToastHeight,
         Self::ToastMaxWidth,
+        Self::ProgressHeight,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -511,6 +514,7 @@ impl MetricsKey {
             Self::MenuPadding => "menu.padding",
             Self::ToastHeight => "toast.height",
             Self::ToastMaxWidth => "toast.max_width",
+            Self::ProgressHeight => "progress.height",
         }
     }
 
@@ -648,6 +652,7 @@ impl MetricsKey {
             Self::MenuPadding => 4.0,
             Self::ToastHeight => 36.0,
             Self::ToastMaxWidth => 320.0,
+            Self::ProgressHeight => 6.0,
         }
     }
 
@@ -711,7 +716,7 @@ mod tests {
 
     #[test]
     fn metric_count_and_lookup() {
-        assert_eq!(MetricsKey::ALL.len(), 122);
+        assert_eq!(MetricsKey::ALL.len(), 123);
         for (idx, key) in MetricsKey::ALL.into_iter().enumerate() {
             assert_eq!(key.index(), idx, "{} index mismatch", key.as_str());
             assert_eq!(MetricsKey::from_name(key.as_str()), Some(key));

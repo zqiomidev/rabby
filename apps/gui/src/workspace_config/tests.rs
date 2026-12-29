@@ -45,6 +45,9 @@ keymap:
         assert_eq!(s.layout.bottom_bar_height, 96);
         assert!(!s.layout.bottom_bar_hidden);
         assert!(s.restore_layout);
+        assert!(!s.auto_update);
+        assert!(parse_global_settings("app:\n  auto_update: true\n").auto_update);
+        assert!(!parse_global_settings("app:\n  auto_update: false\n").auto_update);
         assert_eq!(
             s.keymap_bindings,
             vec![

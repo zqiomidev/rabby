@@ -371,6 +371,9 @@ pub struct GuiApp {
     /// Profile-driven keymap overrides (`global.yaml` `keymap.bindings`).
     pub(super) keymap_bindings: KeymapBindings,
     pub(super) settings_loaded: bool,
+    /// Production GUI wiring only: enables delayed automatic update checks
+    /// (headless tests pass `pump_ipc_events = false` and stay offline).
+    pub(super) auto_update_wiring: bool,
     pub(super) global_doc: Option<ProfileDocument>,
     pub(super) settings_dirty: bool,
     pub(super) settings_save_at: Option<Instant>,
@@ -532,6 +535,7 @@ impl GuiApp {
             wasm_defaults: WasmDefaults::default(),
             keymap_bindings: KeymapBindings::default(),
             settings_loaded: false,
+            auto_update_wiring: false,
             global_doc: None,
             settings_dirty: false,
             settings_save_at: None,
@@ -632,6 +636,7 @@ impl GuiApp {
         pump_ipc_events: bool,
     ) -> Self {
         let mut app = Self::new_with_ipc(ipc);
+        app.auto_update_wiring = pump_ipc_events;
         app.root_focus = Some(cx.focus_handle());
         app.terminal_focus = Some(cx.focus_handle());
         app.window_handle = Some(window.window_handle());
@@ -831,6 +836,9 @@ impl GuiApp {
             }
         })
         .detach();
+        if pump_ipc_events {
+            app.handle_update_startup(cx);
+        }
         app
     }
 

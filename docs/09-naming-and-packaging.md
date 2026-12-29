@@ -148,7 +148,7 @@ RABBY_USE_CARGO_PARALLEL=1 bash scripts/packaging/package-windows.sh
 - 注册 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rabby`（Apps & Features / 应用和功能）：显示名 Rabby、版本、发布者 `Rabby Contributors`、`DisplayIcon`、`InstallLocation`、`UninstallString`、`QuietUninstallString`、`EstimatedSize`、`NoModify`/`NoRepair`。
 - 卸载（`uninstall.exe` 或 Apps & Features）移除安装文件、`bin`、快捷方式、卸载注册表项与本次添加的 PATH 条目；**不删除用户数据目录 `%APPDATA%\rabby`**（也不递归删除安装根下可能存在的其他文件）。
 - 静默参数（NSIS 标准）：安装 `setup.exe /S /D=<绝对安装目录>`（`/D` 放最后且不要加引号）；卸载 `uninstall.exe /S`。静默模式同样执行快捷方式创建、PATH 注册与卸载清理。
-- 重复安装覆盖升级现有文件并刷新注册表/快捷方式/PATH（PATH 幂等不重复）。安装前未强制关闭正在运行的 Rabby 进程；若 `rabby-gui.exe`/`rabby-daemon.exe` 正在运行，覆盖/删除可能失败，建议先退出应用（可按工具能力后续增强提示）。
+- 重复安装覆盖升级现有文件并刷新注册表/快捷方式/PATH（PATH 幂等不重复）。直接手动运行安装包时不强制关闭正在运行的 Rabby 进程，覆盖/删除可能失败，建议先退出应用；GUI 应用内更新会先优雅关闭 GUI 与 Core（`system.shutdown`）再静默安装（见 §5.6）。
 
 ### 5.3 便携版行为
 
@@ -182,6 +182,16 @@ reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rabby"
 - Release 资产包含 `Rabby-<version>-windows-x64-setup.exe`（NSIS 一键安装包，per-user 安装且注册 PATH/快捷方式）、`Rabby-<version>-windows-x64-portable.zip`（便携版）与 `SHA256SUMS.txt`；tag 含 `alpha`/`beta`/`rc`/`pre` 时自动标记为预发布（内测）。
 - 发布节奏：先推送内测 tag（如 `v0.1.0-beta.1`）验证 CI 与预发布包，稳定后再将仓库可见性调整为 public。
 - 主干保护与协作规范：`master` 分支保护只允许 PR 合并（禁止直接 push/force push/删除，管理员同样受限；启用线性历史，禁用 merge commit 合并方式）；分支命名、提交信息、CHANGELOG 与 PR 描述规范见根目录 `CONTRIBUTING.md` 与 `.github/pull_request_template.md`，PR 由 `pr-conventions` workflow 校验。
+
+### 5.6 应用内自动更新
+
+设置 → 常规 → 关于与帮助提供检查更新、下载进度/取消、校验、安装并重启的完整流程（`apps/gui/src/update/` + `apps/gui/src/gpu_app/about.rs`，仅 Windows x64 安装/便携布局支持安装）：
+
+- **检查**：GUI 直连 GitHub Releases API（仓库来自 `Cargo.toml` 的 `repository` 元数据，`GET https://api.github.com/repos/<owner>/<repo>/releases?per_page=30`，User-Agent 为 `rabby_brand::USER_AGENT`，不发送 Token）。请求通过系统 `curl` 执行，支持 `If-None-Match` ETag 条件请求；仅考虑非 draft 发布，按 SemVer 2.0 比较（支持 `v`/`V` 前缀、数字字段按数值比较、`alpha`/`beta`/`rc` 预发布优先级、构建元数据忽略），仅提示严格高于当前版本且符合发布通道的版本（稳定版安装只提示稳定版；预发布安装可提示更新的预发布或正式版）。无可用更新时返回「已是最新版本」。
+- **节流与缓存**：`app.auto_update: true` 时 GUI 启动后延迟 3 秒在后台线程自动检查；最近检查时间、ETag、最近可更新 release 与脱敏错误记录在 `<data-root>/state/update-state.json`（原子写）。自动检查间隔 24 小时，未到期时直接使用缓存结果；手动「检查更新」忽略节流并立即请求。启动清理 `<data-root>/state/updates/` 中的陈旧 `.part`、旧安装包与 helper 脚本。
+- **资产选择与下载**：按当前布局选择安装包：安装版优先 `Rabby-<version>-windows-x64-setup.exe`（NSIS 安装包），便携版（安装根存在 `.portable` 标记）优先 `Rabby-<version>-windows-x64-portable.zip`；名称匹配先精确后按 `Rabby-` 前缀 + `-windows-x64-setup.exe`/`-windows-x64-portable.zip` 后缀，并校验仅接受 `https://github.com/` 资产 URL 与安全文件名。下载前先取同 Release 的 `SHA256SUMS.txt` 并解析目标资产哈希（缺失条目/文件直接拒绝安装），再下载资产到 `<data-root>/state/updates/<文件名>.part`（后台线程、进度条/百分比、可取消、失败可重试），完成后流式 SHA-256 校验；校验失败必须删除文件并拒绝安装，不留下半成品。
+- **经典安装流程**：用户确认「安装并重启」后再次校验已下载文件 SHA-256，写入并启动独立 PowerShell helper（`-WindowStyle Hidden`，纯 ASCII 脚本，位于 updates 缓存目录）。helper 等待最多 30 秒直到 `rabby-gui.exe` 与 `rabby-daemon.exe` 全部退出；GUI 在启动 helper 后通过 `system.shutdown` RPC 请求 Core 优雅关闭（冻结并持久化 runtime-state/可选滚动历史、停止插件与 MCP HTTP、关闭全部会话），收到响应后退出 GUI；helper 对安装版执行静默安装 `setup.exe /S`（安装版传入当前安装根 `/D=<install_root>`；开发构建不传 `/D`，安装后用卸载注册表 `InstallLocation` 或默认 `%LOCALAPPDATA%\Programs\Rabby` 定位），便携版解压 ZIP 到临时目录并逐文件替换安装根（跳过 `data/`，替换前备份 `rabby-gui.exe`/`rabby-daemon.exe`/`bin\rabby.exe` 以便失败回滚）；安装完成写入 `<data-root>/state/update-result.json`、删除已用安装包并重新启动安装后的 `rabby-gui.exe`。若 GUI 侧在退出前失败（重复校验失败、helper 启动失败或 Core 关闭被拒绝），写入 abort 标记使 helper 不执行安装并回到界面提示。失败时 helper 也写入失败结果（含原因）并尝试重启旧 GUI；下次启动清理并显示可理解的失败提示，日志记录在 `<data-root>/state/update-install.log`；成功安装的版本再次检查会进入「已是最新版本」，不会重复提示/循环。
+- **限制/约束**：依赖 Windows 自带 `curl.exe` 与 PowerShell 5.1+；`system.shutdown` 仅允许非插件连接调用（插件连接返回 `permission_denied`），属于本分支新增的最小优雅退出路径；自动更新不引入自定义镜像/代理配置 UI，不向日志、错误或持久化状态写入任何凭据。
 
 ## 6. 迁移清单（已完成，零兼容）
 

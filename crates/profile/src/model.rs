@@ -1431,6 +1431,10 @@ pub struct AppConfig {
     /// system tray and keep sessions running) or `exit` (quit the GUI).
     #[serde(default)]
     pub close_behavior: Option<CloseBehaviorPreference>,
+    /// Check GitHub Releases for updates automatically after GUI startup
+    /// (`app.auto_update`, default false; throttled to once per 24 hours).
+    #[serde(default)]
+    pub auto_update: bool,
 }
 
 /// Global colour scheme mode (`app.theme_mode`, docs/03 §5).
@@ -1997,12 +2001,14 @@ mod tests {
             "theme": "graphite-dark",
             "theme_light": "paper-light",
             "theme_mode": "auto",
-            "close_behavior": "tray"
+            "close_behavior": "tray",
+            "auto_update": true
         }))
         .unwrap();
         assert_eq!(app.theme_mode, Some(ThemeModePreference::Auto));
         assert_eq!(app.theme_light.as_deref(), Some("paper-light"));
         assert_eq!(app.close_behavior, Some(CloseBehaviorPreference::Tray));
+        assert!(app.auto_update);
         assert_eq!(
             serde_json::from_value::<CloseBehaviorPreference>(serde_json::json!("exit")).unwrap(),
             CloseBehaviorPreference::Exit
@@ -2014,6 +2020,7 @@ mod tests {
         assert!(minimal.theme_light.is_none());
         assert!(minimal.close_behavior.is_none());
         assert!(!minimal.reduce_motion);
+        assert!(!minimal.auto_update);
     }
 
     #[test]

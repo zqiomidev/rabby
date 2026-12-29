@@ -193,6 +193,7 @@ metrics:
   menu.padding: 4
   toast.height: 36
   toast.max_width: 320
+  progress.height: 6
 "##;
 
 /// Built-in Paper Light theme, exact values from `docs/07-theme-design.md` §4.
@@ -380,6 +381,7 @@ metrics:
   menu.padding: 4
   toast.height: 36
   toast.max_width: 320
+  progress.height: 6
 "##;
 
 /// Maximum inheritance chain length (cycle protection).

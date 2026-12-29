@@ -5,7 +5,7 @@ summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺
 type: spec
 status: current
 order: 7
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # 主题与设计令牌
@@ -218,6 +218,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.empty_state.padding_x` | `24` | 空状态卡片水平内边距 |
 | `metrics.empty_state.padding_y` | `32` | 空状态卡片垂直内边距 |
 | `metrics.empty_state.gap` | `10` | 空状态元素间距 |
+| `metrics.progress.height` | `6` | 进度条轨道与填充高度（共享 `progress_bar`，关于页更新下载进度） |
 | `metrics.text.body` | `14` | 正文/控件/Tab 默认字号 |
 | `metrics.text.desc` | `13` | 说明/错误/辅助文字字号 |
 | `metrics.text.title` | `24` | 页面标题字号 |

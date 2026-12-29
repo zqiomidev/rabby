@@ -94,6 +94,13 @@ impl GuiApp {
                 self.bootstrap_requests();
             }
             ConnectionStatus::Offline { reason } => {
+                // During an update install the GUI intentionally quits after
+                // Core shuts down gracefully; do not treat that as a fatal
+                // connection error or exit before the helper takes over.
+                if self.settings_ui.about.is_installing() {
+                    self.connection = status;
+                    return;
+                }
                 let reason = reason.clone();
                 self.data_plane_supported = false;
                 self.data_plane_attached.clear();

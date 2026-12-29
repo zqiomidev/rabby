@@ -209,6 +209,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::SessionSubscribe { .. } => PluginDecision::Denied("session.subscribe"),
         Request::SessionSetVisible { .. } => PluginDecision::Denied("session.setVisible"),
         Request::SystemMetrics => PluginDecision::Denied("system.metrics"),
+        Request::SystemShutdown => PluginDecision::Denied("system.shutdown"),
         Request::DataPlaneAttach { .. } => PluginDecision::Denied("dataPlane.attach"),
         Request::DataPlaneDetach { .. } => PluginDecision::Denied("dataPlane.detach"),
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
@@ -225,6 +226,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
     match request {
         Request::SystemHello { .. } => "system.hello",
         Request::SystemStatus => "system.status",
+        Request::SystemShutdown => "system.shutdown",
         Request::ProfileList => "profile.list",
         Request::ProfileRead { .. } => "profile.read",
         Request::ProfileValidate { .. } => "profile.validate",
@@ -312,6 +314,9 @@ pub struct CoreState {
     /// Suppresses per-event persistence once graceful shutdown has captured the
     /// final session set (so `close_all` does not overwrite it with an empty list).
     shutting_down: std::sync::atomic::AtomicBool,
+    /// Signalled by `system.shutdown` so the main accept loop runs the same
+    /// graceful shutdown path as an OS signal.
+    shutdown_notify: tokio::sync::Notify,
 }
 
 /// Outcome of restoring persisted sessions after a Core restart.
@@ -343,7 +348,18 @@ impl CoreState {
             data_plane_shm: false,
             runtime_state: None,
             shutting_down: std::sync::atomic::AtomicBool::new(false),
+            shutdown_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Ask the Core main loop to perform a graceful shutdown (`system.shutdown`).
+    pub fn request_shutdown(&self) {
+        self.shutdown_notify.notify_one();
+    }
+
+    /// Resolve once a graceful shutdown has been requested over IPC.
+    pub async fn wait_for_shutdown(&self) {
+        self.shutdown_notify.notified().await;
     }
 
     /// Attach a configured plugin manager (Core startup / tests).
@@ -900,6 +916,11 @@ impl CoreState {
                 uptime_seconds: self.started_at.elapsed().as_secs(),
                 session_count: self.supervisor.session_count(),
             },
+            Request::SystemShutdown => {
+                info!("system.shutdown requested over IPC");
+                self.request_shutdown();
+                Response::Ok
+            }
             Request::ProfileList => Response::Profiles(self.store.list_summaries()),
             Request::ProfileRead { id: pid } => match self.store.read_document(&pid) {
                 Ok(doc) => Response::Profile(doc),
@@ -3520,6 +3541,18 @@ mod tests {
             }
         }
         assert!(saw_shutdown, "core.shutdown event was not emitted before closing sessions");
+    }
+
+    #[tokio::test]
+    async fn system_shutdown_rpc_returns_ok_and_wakes_main_loop_waiter() {
+        let (_dir, state) = core_state(&[]);
+        let waiter = state.wait_for_shutdown();
+        tokio::pin!(waiter);
+        let response = call(&state, Request::SystemShutdown).await;
+        assert!(matches!(response, Response::Ok), "unexpected response: {response:?}");
+        tokio::time::timeout(std::time::Duration::from_millis(500), &mut waiter)
+            .await
+            .expect("system.shutdown must wake the Core main loop");
     }
 
     #[tokio::test]

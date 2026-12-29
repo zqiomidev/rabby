@@ -22,6 +22,7 @@ pub mod settings_config;
 pub mod shell_integration;
 pub mod terminal_layout;
 pub mod terminal_style;
+pub mod update;
 pub mod workspace_config;
 
 #[cfg(feature = "gpu")]

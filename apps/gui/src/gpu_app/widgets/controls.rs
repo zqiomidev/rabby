@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use rabby_theme::MetricsKey;
 use gpui::{
-    div, AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
+    div, relative, AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement, Pixels, Rgba, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea,
 };
@@ -1013,6 +1013,37 @@ pub(in crate::gpu_app) fn badge(label: impl Into<String>, bg: Rgba, fg: Rgba, p:
         .text_color(fg)
         .flex_shrink_0()
         .child(SharedString::from(label.into()))
+        .into_any_element()
+}
+
+/// Shared thin determinate progress bar (`metrics.progress.height` track,
+/// `radius.full`, `bg.active` track + `accent.primary` fill). `fraction` is
+/// clamped to `0.0..=1.0`; callers pair it with a textual percentage so the
+/// progress is readable without relying on color alone.
+pub(in crate::gpu_app) fn progress_bar(
+    p: &Palette,
+    id: &'static str,
+    fraction: f32,
+) -> AnyElement {
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    div()
+        .id(id)
+        .w_full()
+        .h(p.metric_rem(MetricsKey::ProgressHeight))
+        .rounded(p.metric_rem(MetricsKey::RadiusFull))
+        .bg(p.bg_active)
+        .overflow_hidden()
+        .child(
+            div()
+                .h(p.metric_rem(MetricsKey::ProgressHeight))
+                .w(relative(fraction))
+                .rounded(p.metric_rem(MetricsKey::RadiusFull))
+                .bg(p.accent),
+        )
         .into_any_element()
 }
 

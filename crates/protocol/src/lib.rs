@@ -878,6 +878,10 @@ pub enum Request {
         protocol_version: u32,
     },
     SystemStatus,
+    /// Request a graceful Core shutdown (flush runtime state/scrollback,
+    /// stop plugins/MCP HTTP, close sessions, then exit the daemon). Used by
+    /// the GUI update flow before installing a new release.
+    SystemShutdown,
 
     ProfileList,
     ProfileRead { id: String },

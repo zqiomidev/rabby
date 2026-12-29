@@ -389,6 +389,7 @@ GUI **不持有**：
 | --- | --- |
 | `system.hello` | 唯一握手：协议版本校验、能力列表、客户端信息 |
 | `system.status` | Core 状态、版本、运行时间 |
+| `system.shutdown` | 请求 Core 优雅退出（返回 `ok` 后由主循环执行 `CoreState::shutdown`：冻结并持久化 runtime-state/滚动历史、停止插件与 MCP HTTP、关闭全部会话后退出）；插件连接返回 `permission_denied`，供 GUI 更新安装前优雅关闭 Core |
 | `profile.list` | Profile 摘要列表 |
 | `profile.read` | 原始文本、revision、来源 |
 | `profile.validate` | 语法、Schema、语义诊断 |

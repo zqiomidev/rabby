@@ -270,10 +270,18 @@ async fn main() -> Result<()> {
     }
 
     let mut shutdown = Box::pin(shutdown_signal());
+    let rpc_shutdown = state.wait_for_shutdown();
+    tokio::pin!(rpc_shutdown);
     loop {
         tokio::select! {
             _ = &mut shutdown => {
                 info!("Core shutdown signal received");
+                let closed = state.shutdown(Duration::from_millis(150)).await;
+                info!(sessions_closed = closed, "Core stopped gracefully");
+                break;
+            }
+            _ = &mut rpc_shutdown => {
+                info!("Core shutdown RPC received");
                 let closed = state.shutdown(Duration::from_millis(150)).await;
                 info!(sessions_closed = closed, "Core stopped gracefully");
                 break;

@@ -701,3 +701,87 @@ fn windows_tray_and_close_behavior_setting_are_wired_and_localized() {
     assert!(en.contains("Minimize to tray"));
     assert!(en.contains("Quit %{app}"));
 }
+
+#[test]
+fn about_update_controls_are_wired_and_use_shared_progress_bar() {
+    let about = source("gpu_app/about.rs");
+    let widgets = source("gpu_app/widgets");
+    let update = source("update");
+    let app = source("gpu_app");
+    let ipc_events = source("gpu_app/controller/ipc_events.rs");
+    let profile_model = file("../../crates/profile/src/model.rs");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+
+    // About update UI: stable ids + real worker methods + shared progress bar.
+    for id in [
+        "\"settings-about-check-update\"",
+        "\"settings-about-auto-update\"",
+        "\"settings-about-update-status\"",
+        "\"settings-about-progress\"",
+        "\"settings-about-download-update\"",
+        "\"settings-about-cancel-download\"",
+        "\"settings-about-install-update\"",
+        "\"settings-about-discard-update\"",
+        "\"settings-about-retry-download\"",
+        "\"settings-about-retry-install\"",
+        "\"settings-about-open-release\"",
+    ] {
+        assert!(about.contains(id), "about.rs missing update control id {id}");
+    }
+    for method in [
+        "schedule_auto_update_check",
+        "start_update_check_inner",
+        "start_download_from_current",
+        "cancel_update_download",
+        "discard_downloaded_update",
+        "start_install_from_current",
+        "handle_update_startup",
+        "render_update_status",
+        "FailedRetry",
+    ] {
+        assert!(about.contains(method), "about.rs missing update flow {method}");
+    }
+    assert!(about.contains("progress_bar("));
+    assert!(widgets.contains("pub(in crate::gpu_app) fn progress_bar("));
+    assert!(widgets.contains("MetricsKey::ProgressHeight"));
+    assert!(!about.contains("std::process::Command::new"));
+    // Background worker flow: auto check after startup, installing state must
+    // not trigger the fatal offline dialog, and Core shutdown is requested.
+    assert!(app.contains("auto_update_wiring"));
+    assert!(app.contains("handle_update_startup"));
+    assert!(ipc_events.contains("about.is_installing()"));
+    for needle in [
+        "parse_sha256sums",
+        "verify_sha256_file",
+        "download_and_verify",
+        "is_offerable",
+        "Request::SystemShutdown",
+        "shutdown_core_gracefully",
+        "UPDATES_DIR_NAME",
+        "AUTO_CHECK_INTERVAL",
+    ] {
+        assert!(update.contains(needle), "update module missing {needle}");
+    }
+    // Core schema accepts `app.auto_update` (otherwise saving the toggle fails validation).
+    assert!(profile_model.contains("pub auto_update: bool"));
+    for text in [zh, en] {
+        for key in [
+            "download_update:",
+            "downloading:",
+            "verifying:",
+            "downloaded:",
+            "install_restart:",
+            "installing:",
+            "verify_failed:",
+            "checksum_missing:",
+            "download_failed:",
+            "asset_unavailable:",
+            "install_failed:",
+            "retry_download:",
+            "retry_install:",
+        ] {
+            assert!(text.contains(key), "missing update locale key {key}");
+        }
+    }
+}
