@@ -120,6 +120,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 - 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；`com.rabby.builtin.*` 不再是插件（`entries` 中同名项不会匹配到插件）。
 - 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `rabby-daemon`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `rabby-gui.exe`（应使用默认 `gpu` feature）。
 
+## SFTP 文件侧边栏实机验证准备（待独占锁）
+
+- 状态栏右侧新增仅 SSH 会话显示的 `status-sftp`（位于 `plugin-more` 之后、`status-dock-toggle` 之前，`status-reconnect` 仍最右）；本地会话 e2e 夹具 `gui-local` 不渲染该段，现有 `status-bar` 模块顺序断言继续有效。
+- 后续可新增 `sftp` 真机模块：用隔离 `sshd`（如 WSL `Ubuntu-24.04` 端口 2222，测试用户 `pttest`）建 SSH Profile，点击 `status-sftp` 打开 `sftp-sidebar`，核对面包屑 `sftp-crumb-*`、行 `sftp-row-*`、按钮 `sftp-refresh`/`sftp-mkdir`/`sftp-upload-files`/`sftp-upload-folder`/`sftp-download`/`sftp-rename`/`sftp-delete` 及弹窗 `sftp-mkdir-dialog`/`sftp-delete-dialog`/`sftp-overwrite-dialog`，并通过 Core 侧文件校验上传/下载/删除结果；拖拽上传/下载需真实窗口鼠标驱动，拖出仅对已 staging 完成的行生效（见 docs/15 §7）。本分支未实跑真机 e2e（并行构建冲突）。
+
 ## 已移除/不再测试的旧用例
 
 - 连接选择器右键菜单（编辑 Profile 文件、设为默认终端）已随产品移除；默认配置入口为「设置 → 配置和连接」顶部的默认配置下拉，由 `connections_ui_tests::pages` 覆盖。
