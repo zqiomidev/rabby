@@ -14,6 +14,7 @@ app:
   locale: zh-CN
   theme: graphite-dark
   density: compact
+  close_behavior: tray
 workspace:
   restore_layout: true
 logging:

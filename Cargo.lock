@@ -7413,6 +7413,7 @@ dependencies = [
  "rabby-theme",
  "rabby-ui-kit",
  "rand 0.8.8",
+ "raw-window-handle",
  "rust-i18n 3.1.5",
  "serde",
  "serde_json",

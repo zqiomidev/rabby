@@ -24,9 +24,9 @@ use super::config_panels::{
 };
 use super::icons::{ui_icon_inline, ui_icon_nav, ui_icon_nav_item};
 use super::settings::{
-    cursor_shape_label, density_label, pixel_label, ui_font_label, ui_scale_label, AppearanceTab,
-    ColorSchemeTab, GeneralTab, McpClientAccess, McpTab, SaveStatus, SettingsDropdownKind,
-    SettingsField, SettingsPage,
+    close_behavior_label, cursor_shape_label, density_label, pixel_label, ui_font_label,
+    ui_scale_label, AppearanceTab, ColorSchemeTab, GeneralTab, McpClientAccess, McpTab, SaveStatus,
+    SettingsDropdownKind, SettingsField, SettingsPage,
 };
 use super::widgets::*;
 use super::util::{mono_font, rp, status_dot, tip, to_gpui, Palette};

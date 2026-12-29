@@ -9,6 +9,8 @@ use serde_yaml::Value;
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(!extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Compact);
+        assert_eq!(extra.close_behavior, CloseBehavior::Tray);
+        assert_eq!(ExtraSettings::default().close_behavior, CloseBehavior::Tray);
         // UI zoom defaults to 100% for missing/invalid values.
         assert!((extra.ui_scale - 1.0).abs() < 1e-6);
         assert!((ExtraSettings::default().ui_scale - 1.0).abs() < 1e-6);
@@ -25,6 +27,7 @@ app:
   theme_mode: auto
   reduce_motion: true
   density: comfortable
+  close_behavior: exit
 terminal:
   copy_on_select: true
   right_click: clipboard
@@ -37,6 +40,7 @@ terminal:
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Comfortable);
+        assert_eq!(extra.close_behavior, CloseBehavior::Exit);
         assert_eq!(extra.ui_scale, 1.0);
         assert!(extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
@@ -49,11 +53,17 @@ terminal:
         let scaled = parse_extra_settings("app:\n  ui_scale: 1.25\n");
         assert!((scaled.ui_scale - 1.25).abs() < 1e-6);
         // Unknown/invalid values fall back to defaults (including ui_scale 100%).
-        let invalid = "app:\n  density: huge\n  theme_mode: sideways\n  ui_scale: 9.0\n";
+        let invalid = "app:\n  density: huge\n  theme_mode: sideways\n  ui_scale: 9.0\n  close_behavior: minimize\n";
         let extra = parse_extra_settings(invalid);
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert_eq!(extra.density, UiDensity::Compact);
+        assert_eq!(extra.close_behavior, CloseBehavior::Tray);
         assert!((extra.ui_scale - 1.0).abs() < 1e-6);
+        assert_eq!(CloseBehavior::parse("Tray"), Some(CloseBehavior::Tray));
+        assert_eq!(CloseBehavior::parse("exit"), Some(CloseBehavior::Exit));
+        assert_eq!(CloseBehavior::parse("minimize"), None);
+        assert_eq!(CloseBehavior::Tray.as_yaml(), "tray");
+        assert_eq!(CloseBehavior::Exit.as_yaml(), "exit");
     }
 
 
@@ -64,6 +74,7 @@ terminal:
         yaml = patch_app_theme_mode(&yaml, ThemeModePref::Auto);
         yaml = patch_app_reduce_motion(&yaml, true);
         yaml = patch_app_density(&yaml, UiDensity::Cozy);
+        yaml = patch_app_close_behavior(&yaml, CloseBehavior::Exit);
         yaml = patch_font_mono(&yaml, "Consolas");
         yaml = patch_font_mono_size(&yaml, 16.0);
         yaml = patch_font_line_height(&yaml, 1.25);
@@ -81,6 +92,7 @@ terminal:
         assert_eq!(parsed["app"]["theme_mode"].as_str(), Some("auto"));
         assert_eq!(parsed["app"]["reduce_motion"].as_bool(), Some(true));
         assert_eq!(parsed["app"]["density"].as_str(), Some("cozy"));
+        assert_eq!(parsed["app"]["close_behavior"].as_str(), Some("exit"));
         assert_eq!(parsed["app"]["font"]["mono"].as_str(), Some("Consolas"));
         assert_eq!(parsed["app"]["font"]["mono_size"].as_f64(), Some(16.0));
         assert_eq!(parsed["app"]["font"]["line_height"].as_f64(), Some(1.25));
@@ -94,6 +106,7 @@ terminal:
         assert_eq!(parsed["terminal"]["scroll_on_input"].as_bool(), Some(false));
         assert_eq!(parsed["terminal"]["scroll_on_output"].as_bool(), Some(false));
         assert_eq!(parse_extra_settings(&yaml).theme_mode, ThemeModePref::Auto);
+        assert_eq!(parse_extra_settings(&yaml).close_behavior, CloseBehavior::Exit);
         assert!(yaml.contains("# header doc"));
         assert!(yaml.contains("# logging comment"));
         // Other sections remain untouched.

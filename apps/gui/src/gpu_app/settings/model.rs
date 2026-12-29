@@ -242,5 +242,6 @@ pub(in crate::gpu_app) enum SettingsDropdownKind {
     UiFont,
     UiSize,
     UiScale,
+    CloseBehavior,
 }
 

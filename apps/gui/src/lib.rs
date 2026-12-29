@@ -27,4 +27,6 @@ pub mod workspace_config;
 #[cfg(feature = "gpu")]
 pub mod gpu_app;
 #[cfg(feature = "gpu")]
+pub mod tray;
+#[cfg(feature = "gpu")]
 pub mod terminal_element;

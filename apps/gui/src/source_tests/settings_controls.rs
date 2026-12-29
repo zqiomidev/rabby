@@ -609,3 +609,95 @@ fn feature_master_switches_gate_pages_status_segments_and_dock() {
         }
     }
 }
+
+#[test]
+fn windows_tray_and_close_behavior_setting_are_wired_and_localized() {
+    let app = source("gpu_app");
+    let tray = source("tray.rs");
+    let view = source("gpu_app/settings_view");
+    let settings = source("gpu_app/settings");
+    let config = source("settings_config");
+    let cargo = file("Cargo.toml");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+    let profile_model = file("../../crates/profile/src/model.rs");
+    let lib = source("lib.rs");
+
+    // Native Windows tray: embedded exe icon resource 1, hidden message
+    // window, Shell_NotifyIconW + TrackPopupMenu, cleanup on shutdown/quit.
+    assert!(lib.contains("pub mod tray;"));
+    for needle in [
+        "Shell_NotifyIconW",
+        "NIM_ADD",
+        "NIM_DELETE",
+        "NIF_ICON",
+        "NIF_MESSAGE",
+        "NIF_TIP",
+        "TrackPopupMenu",
+        "CreatePopupMenu",
+        "AppendMenuW",
+        "WM_TRAY_ICON",
+        "LoadImageW",
+        "ICON_RESOURCE_ID",
+        "CreateWindowExW",
+        "RegisterClassExW",
+        "ShowWindowAsync",
+        "SW_HIDE",
+        "SW_SHOW",
+        "SW_RESTORE",
+        "TaskbarCreated",
+        "PostQuitMessage",
+        "rabby_brand::DISPLAY_NAME",
+        "TrayEvent::ShowMainWindow",
+        "TrayEvent::Quit",
+        "should_hide_on_close",
+        "native_window_id",
+        "raw_window_handle",
+    ] {
+        assert!(tray.contains(needle), "tray.rs missing {needle}");
+    }
+    assert!(cargo.contains("Win32_UI_Shell"));
+    assert!(cargo.contains("raw-window-handle"));
+    for needle in [
+        "on_window_should_close",
+        "on_main_window_should_close",
+        "restore_main_window_from_tray",
+        "quit_from_tray",
+        "shutdown_tray",
+        "sync_tray_labels",
+        "main_hwnd",
+        "current_tray_labels",
+    ] {
+        assert!(app.contains(needle), "gpu_app missing tray wiring {needle}");
+    }
+
+    // `app.close_behavior` schema + GUI parser/patcher + settings dropdown.
+    assert!(profile_model.contains("pub enum CloseBehaviorPreference"));
+    assert!(profile_model.contains("pub close_behavior: Option<CloseBehaviorPreference>"));
+    assert!(config.contains("pub enum CloseBehavior"));
+    assert!(config.contains("pub fn patch_app_close_behavior"));
+    assert!(settings.contains("set_close_behavior"));
+    assert!(settings.contains("patch_app_close_behavior"));
+    assert!(settings.contains("SettingsDropdownKind::CloseBehavior"));
+    assert!(view.contains("\"settings-general-close-behavior\""));
+    assert!(view.contains("SettingsDropdownKind::CloseBehavior"));
+    assert!(view.contains("close_behavior_label"));
+    assert!(view.contains("settings.general.close_behavior"));
+
+    for text in [zh, en] {
+        for key in [
+            "close_behavior:",
+            "close_behavior_desc:",
+            "close_behavior_option:",
+            "tray:",
+            "show_window:",
+            "quit_app:",
+        ] {
+            assert!(text.contains(key), "missing tray/close locale key {key}");
+        }
+    }
+    assert!(zh.contains("最小化到托盘"));
+    assert!(zh.contains("退出 %{app}"));
+    assert!(en.contains("Minimize to tray"));
+    assert!(en.contains("Quit %{app}"));
+}

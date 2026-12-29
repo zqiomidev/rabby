@@ -340,6 +340,9 @@ impl GuiApp {
     }
 
     pub(crate) fn on_open_directory_request(&mut self, directory: String, cx: &mut Context<Self>) {
+        if let Some(hwnd) = self.main_hwnd {
+            crate::tray::show_window(hwnd);
+        }
         if let Some(handle) = self.window_handle {
             let _ = cx.update_window(handle, |_, window, _| window.activate_window());
         }

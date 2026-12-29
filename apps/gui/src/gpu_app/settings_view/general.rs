@@ -64,6 +64,29 @@ impl GuiApp {
             .render(p);
 
         let mut integration_rows = vec![language_row];
+        if crate::tray::is_supported() {
+            let close_behavior = self.close_behavior;
+            let close_open = self
+                .settings_ui
+                .dropdown
+                .is_some_and(|dd| dd.kind == SettingsDropdownKind::CloseBehavior);
+            let close_select = self.select_dropdown(
+                p,
+                "settings-general-close-behavior",
+                close_behavior_label(close_behavior),
+                SettingsDropdownKind::CloseBehavior,
+                close_open,
+                false,
+                cx,
+            );
+            integration_rows.push(
+                FormRow::new(t("settings.general.close_behavior"))
+                    .description(t("settings.general.close_behavior_desc"))
+                    .width(p.metric(MetricsKey::SelectWidth))
+                    .control(close_select)
+                    .render(p),
+            );
+        }
         if crate::shell_integration::is_supported() {
             let installed = self.shell_integration_installed;
             integration_rows.push(

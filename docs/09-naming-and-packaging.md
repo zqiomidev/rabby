@@ -121,7 +121,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - Rust 工具链（`cargo`）；release 构建继续分别编译 `rabby-cli`+`rabby-core` 与 `rabby-gui`，避免 GUI 专属 feature 统一进 Core/CLI。
 - NSIS 3（`makensis`）：脚本按 `$MAKENSIS` → `PATH` → `%LOCALAPPDATA%\tauri\NSIS-*`（Tauri 随附）→ 标准安装目录顺序检测；缺失时明确报错并提示 `winget install --id NSIS.NSIS -e` 或设置 `MAKENSIS`，不会静默生成假安装器。仅构建便携 ZIP 可用 `--portable-only`。
 - 生成便携 ZIP 优先用 `zip`；无 `zip` 时用 PowerShell（`System.IO.Compression.ZipFile`）。安装/卸载时更新 PATH 由安装器内置的 `scripts/packaging/rabby-path-env.ps1`（Windows PowerShell 5.1+）完成。
-- 应用图标：`apps/gui/assets/rabby.svg` 为唯一矢量源，`apps/gui/assets/icons/rabby-<16|20|24|32|40|48|64|128|256|512>.png` 为多尺寸位图，`apps/gui/assets/rabby.ico` 为包含 16/20/24/32/40/48/64/128/256 九个尺寸的多分辨率 Windows 图标；`apps/gui/build.rs` 在 Windows 下通过 `embed-resource` 将其以资源 ID 1 嵌入 `rabby-gui.exe`（供 GPUI 窗口/任务栏与快捷方式使用），NSIS 安装器通过 `ICON_PATH` 复用同一 `.ico` 作为安装/卸载程序与界面图标。
+- 应用图标：`apps/gui/assets/rabby.svg` 为唯一矢量源（方案 C：深色圆角终端块 + 白色提示符 + 蓝色光标），`apps/gui/assets/icons/rabby-<16|20|24|32|40|48|64|128|256|512>.png` 为多尺寸位图，`apps/gui/assets/rabby.ico` 为包含 16/20/24/32/40/48/64/128/256 九个尺寸的多分辨率 Windows 图标；`apps/gui/build.rs` 在 Windows 下通过 `embed-resource` 将其以资源 ID 1 嵌入 `rabby-gui.exe`（供 GPUI 窗口/任务栏、Alt-Tab 与系统托盘使用），NSIS 安装器通过 `ICON_PATH` 复用同一 `.ico` 作为安装/卸载程序与界面图标，快捷方式指向 `rabby-gui.exe` 并沿用其嵌入图标。系统托盘图标运行时通过 `LoadImageW` 从当前 exe 资源 ID 1 读取，不依赖外部 `.ico` 路径。
 
 ```bash
 # 默认：release 构建 + 安装包 + 便携 ZIP + SHA256SUMS

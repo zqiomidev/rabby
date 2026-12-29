@@ -150,6 +150,21 @@ pub(in crate::gpu_app) fn density_label(density: UiDensity) -> String {
     }
 }
 
+/// Main-window close behavior labels/choices (`app.close_behavior`).
+pub(in crate::gpu_app) fn close_behavior_label(behavior: CloseBehavior) -> String {
+    match behavior {
+        CloseBehavior::Tray => t("settings.general.close_behavior_option.tray"),
+        CloseBehavior::Exit => t("settings.general.close_behavior_option.exit"),
+    }
+}
+
+pub(in crate::gpu_app) fn close_behavior_choices() -> Vec<(String, CloseBehavior)> {
+    [CloseBehavior::Tray, CloseBehavior::Exit]
+        .into_iter()
+        .map(|behavior| (close_behavior_label(behavior), behavior))
+        .collect()
+}
+
 /// Current configured family first (so the selected row is visible in the
 /// anchored panel), followed by installed system fonts (common monospace
 /// families pinned first, sorted) or the curated fallback list.

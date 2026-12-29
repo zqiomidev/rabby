@@ -34,7 +34,7 @@ use crate::settings_config::{
     config_text_is_valid, format_float, format_hotkey_combo, format_wasm_memory_mib,
     mcp_field_candidate, mcp_service_toggle_candidate, mcp_stdio_config_json,
     mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_settings,
-    parse_wasm_memory_mib, patch_app_density, patch_app_locale, patch_app_theme,
+    parse_wasm_memory_mib, patch_app_close_behavior, patch_app_density, patch_app_locale, patch_app_theme,
     patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale,
     patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
     patch_font_ui, patch_font_ui_size, patch_font_weight, patch_font_weight_bold,
@@ -51,7 +51,7 @@ use crate::settings_config::{
     join_mcp_bind, masked_mcp_token, mcp_install_config_json, split_mcp_bind,
     patch_wasm_default_max_memory_bytes, patch_wasm_default_timeout_ms,
     patch_workspace_restore_layout, remove_binding, remove_disabled_binding,
-    strip_yaml_comments, CursorShapePref, ExtraSettings, McpForm, McpIssue,
+    strip_yaml_comments, CloseBehavior, CursorShapePref, ExtraSettings, McpForm, McpIssue,
     RightClickMode, ThemeModePref, UiDensity, MAX_WASM_MAX_FUEL, MAX_WASM_TIMEOUT_MS,
     MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
