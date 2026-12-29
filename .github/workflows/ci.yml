@@ -4,7 +4,7 @@ name: CI
 #
 # 当前仅构建 Windows x64（主要开发/验证平台）：
 #   - docs 校验 + 非 GUI workspace check/test + GUI check
-#   - 构建 release 可执行文件并通过 GitHub Release 发布（tag 含 beta/alpha/rc 时标记为预发布）
+#   - 构建 release 二进制并打包 NSIS 一键安装包与便携 ZIP，通过 GitHub Release 发布（tag 含 beta/alpha/rc 时标记为预发布）
 #   - 缓存 Cargo registry 与 target 目录（Swatinem/rust-cache），避免后续 tag 构建重复编译
 #
 # 真实环境测试（WSL e2e、Windows 生命周期、SSH 压测、性能）依赖本机 WSL/桌面环境，
@@ -46,6 +46,16 @@ jobs:
         run: cargo check --workspace --exclude rabby-gui
       - name: cargo test --workspace --exclude rabby-gui
         run: cargo test --workspace --exclude rabby-gui
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "${env:ProgramFiles}\NSIS\makensis.exe"
+          )
+          if (-not (@($candidates | Where-Object { Test-Path $_ }).Count -gt 0) -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
       - name: cargo check -p rabby-gui
         run: cargo check -p rabby-gui
       - name: Build release executables
@@ -55,9 +65,9 @@ jobs:
           # 与非 GUI 分开编译，避免 GUI 专属特性经 Cargo feature 统一进入 Core/CLI。
           cargo build --release -p rabby-cli -p rabby-core
           cargo build --release -p rabby-gui
-      - name: Package portable artifacts
+      - name: Package installer and portable artifacts
         shell: bash
-        run: bash scripts/packaging/package-windows.sh --portable-only --skip-build
+        run: bash scripts/packaging/package-windows.sh --skip-build
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -66,11 +76,9 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           assets=(
+            dist/Rabby-*-windows-x64-setup.exe
             dist/Rabby-*-windows-x64-portable.zip
             dist/SHA256SUMS.txt
-            dist/portable/Rabby/rabby-gui.exe
-            dist/portable/Rabby/rabby-daemon.exe
-            dist/portable/Rabby/bin/rabby.exe
           )
           prerelease=()
           case "$tag" in
