@@ -75,7 +75,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 ## 8. 测试矩阵与限制
 
 - 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射；`rabby-core` SFTP RPC 路由、错误码、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护。
-- 未做真机 GUI e2e（并行构建冲突）；拖出下载依赖 staging 预取，存在上述平台时序限制；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。
+- 真机 GUI e2e：`connections` 模块在真实 SSH 会话内验证 `status-sftp` 按钮、侧栏打开（刷新/新建目录控件）、经同一会话列出远端主目录与关闭；拖入上传/拖出下载（含 staging 预取时序）尚未纳入真机 e2e 自动化；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。
 
 ## 9. SCP v1 客户端（CLI / MCP，无 GUI）
 

@@ -530,8 +530,11 @@ async fn delete_recursive(
         if entry.is_symlink {
             client.remove(&entry.path).await.map_err(map_adapter)?;
         } else if entry.is_dir {
+            // The recursive call removes the child directory itself (rmdir at
+            // the end of delete_recursive); calling rmdir again here would fail
+            // with `sftp_not_found` after the first nested directory and abort
+            // the whole recursive delete.
             Box::pin(delete_recursive(client, &entry.path, depth + 1)).await?;
-            client.rmdir(&entry.path).await.map_err(map_adapter)?;
         } else {
             client.remove(&entry.path).await.map_err(map_adapter)?;
         }
