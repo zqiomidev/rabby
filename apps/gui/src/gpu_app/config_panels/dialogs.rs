@@ -1,0 +1,743 @@
+//! Config panels — dialogs.
+
+use super::*;
+
+pub(super) const HL_RULE_INPUT_KEYS: &[&str] = &[
+    "hl-d-name",
+    "hl-d-pattern",
+    "hl-d-priority",
+    "hl-d-fg",
+    "hl-d-bg",
+];
+
+impl GuiApp {
+    pub(super) fn update_highlight_rule(
+        &mut self,
+        group: &str,
+        rule_id: &str,
+        update: impl FnOnce(&mut HighlightRule),
+        cx: &mut Context<Self>,
+    ) {
+        if group.is_empty() {
+            if let Some(rule) = self.settings.highlights.iter_mut().find(|r| r.id == rule_id) {
+                update(rule);
+            }
+        } else if let Some(cfg) = self.settings.highlight_groups.get_mut(group) {
+            if let Some(rule) = cfg.rules.iter_mut().find(|r| r.id == rule_id) {
+                update(rule);
+            }
+        }
+        self.commit_highlights(cx);
+    }
+
+    pub(super) fn delete_highlight_rule(&mut self, group: &str, rule_id: &str, cx: &mut Context<Self>) {
+        if apply_highlight_rule_delete(&mut self.settings, group, rule_id) {
+            self.commit_highlights(cx);
+        }
+    }
+
+    pub(super) fn open_highlight_rule_dialog(
+        &mut self,
+        group: &str,
+        edit_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_config_panel_inputs(HL_RULE_INPUT_KEYS);
+        let existing = edit_id.and_then(|id| {
+            let rules: &[HighlightRule] = if group.is_empty() {
+                &self.settings.highlights
+            } else {
+                self.settings
+                    .highlight_groups
+                    .get(group)
+                    .map(|g| g.rules.as_slice())
+                    .unwrap_or(&[])
+            };
+            rules.iter().find(|r| r.id == id).cloned()
+        });
+        let dialog = match existing {
+            Some(r) => HlRuleDialog {
+                edit_id: Some(r.id.clone()),
+                name: r.name.clone().unwrap_or_default(),
+                pattern: r.pattern.clone(),
+                match_mode: r.match_mode,
+                scope: r.scope.raw_value().unwrap_or("both").to_string(),
+                priority: r.priority.to_string(),
+                fg: r.style.fg.as_ref().map(|c| c.as_raw().to_string()).unwrap_or_default(),
+                bg: r.style.bg.as_ref().map(|c| c.as_raw().to_string()).unwrap_or_default(),
+                bold: r.style.bold.unwrap_or(false),
+                italic: r.style.italic.unwrap_or(false),
+                underline: r.style.underline.unwrap_or(false),
+                enabled: r.enabled,
+                error: None,
+            },
+            None => HlRuleDialog {
+                enabled: true,
+                match_mode: HighlightMatchMode::Regex,
+                scope: "both".into(),
+                priority: "0".into(),
+                ..Default::default()
+            },
+        };
+        self.settings_ui.config_panels.hl_rule_dialog = Some(dialog);
+        cx.notify();
+    }
+
+    pub(super) fn submit_highlight_rule_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.settings_ui.config_panels.hl_rule_dialog.clone() else {
+            return;
+        };
+        let panels = &mut self.settings_ui.config_panels;
+        let fill = |key: &str, dst: &mut String| {
+            if let Some(v) = panels.values.get(key) {
+                *dst = v.clone();
+            }
+        };
+        let mut d = dialog;
+        fill("hl-d-name", &mut d.name);
+        fill("hl-d-pattern", &mut d.pattern);
+        fill("hl-d-priority", &mut d.priority);
+        fill("hl-d-fg", &mut d.fg);
+        fill("hl-d-bg", &mut d.bg);
+
+        let group = self.settings_ui.config_panels.hl_group.clone();
+        let existing_ids: Vec<String> = if group.is_empty() {
+            self.settings.highlights.iter().map(|r| r.id.clone()).collect()
+        } else {
+            self.settings
+                .highlight_groups
+                .get(&group)
+                .map(|cfg| cfg.rules.iter().map(|r| r.id.clone()).collect())
+                .unwrap_or_default()
+        };
+        let id = d.edit_id.clone().unwrap_or_else(|| {
+            unique_id_from_name(&d.name, "rule", |candidate| {
+                existing_ids.iter().any(|id| id == candidate)
+            })
+        });
+        let pattern = d.pattern.clone();
+        if pattern.is_empty() || pattern.chars().count() > rabby_logging::MAX_HIGHLIGHT_PATTERN_LEN {
+            d.error = Some(t("settings.highlights.invalid_pattern"));
+            self.settings_ui.config_panels.hl_rule_dialog = Some(d);
+            cx.notify();
+            return;
+        }
+        if let Err(e) = rabby_logging::compile_highlight_pattern_for(
+            &pattern,
+            d.match_mode,
+        ) {
+            let _ = e;
+            d.error = Some(t("settings.highlights.invalid_regex"));
+            self.settings_ui.config_panels.hl_rule_dialog = Some(d);
+            cx.notify();
+            return;
+        }
+        let fg = match parse_color(&d.fg) {
+            Ok(c) => c,
+            Err(e) => {
+                d.error = Some(e);
+                self.settings_ui.config_panels.hl_rule_dialog = Some(d);
+                cx.notify();
+                return;
+            }
+        };
+        let bg = match parse_color(&d.bg) {
+            Ok(c) => c,
+            Err(e) => {
+                d.error = Some(e);
+                self.settings_ui.config_panels.hl_rule_dialog = Some(d);
+                cx.notify();
+                return;
+            }
+        };
+        let scope = rabby_logging::HighlightScope::parse(&d.scope);
+        if !scope.is_valid() {
+            d.error = Some(t("settings.highlights.invalid_scope"));
+            self.settings_ui.config_panels.hl_rule_dialog = Some(d);
+            cx.notify();
+            return;
+        }
+        let priority = d.priority.trim().parse::<i64>().unwrap_or(0);
+        let mut style = HighlightStyle { fg, bg, ..Default::default() };
+        apply_highlight_style_flags(&mut style, &d);
+        let rule = HighlightRule {
+            id: id.clone(),
+            name: if d.name.trim().is_empty() { None } else { Some(d.name.trim().to_string()) },
+            enabled: d.enabled,
+            match_mode: d.match_mode,
+            pattern,
+            scope,
+            style,
+            priority,
+            action: rabby_logging::HighlightAction::Highlight,
+        };
+        if group.is_empty() {
+            if let Some(existing) = self.settings.highlights.iter_mut().find(|r| r.id == id) {
+                *existing = rule;
+            } else {
+                self.settings.highlights.push(rule);
+            }
+        } else if let Some(cfg) = self.settings.highlight_groups.get_mut(&group) {
+            if let Some(existing) = cfg.rules.iter_mut().find(|r| r.id == id) {
+                *existing = rule;
+            } else {
+                cfg.rules.push(rule);
+            }
+        }
+        self.settings_ui.config_panels.hl_rule_dialog = None;
+        self.clear_config_panel_inputs(HL_RULE_INPUT_KEYS);
+        let _ = window;
+        self.commit_highlights(cx);
+    }
+
+    pub(super) fn delete_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        if apply_highlight_group_delete(&mut self.settings, group) {
+            if self.settings_ui.config_panels.hl_group == group {
+                self.settings_ui.config_panels.hl_group.clear();
+            }
+            self.commit_highlights(cx);
+        }
+    }
+
+    /// Set the default highlight group (`""` / `"default"` = implicit default
+    /// group `logging.highlights`; otherwise an existing named group id).
+    pub(super) fn set_default_highlight_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let target = group.trim();
+        let next = if target.is_empty() || target == rabby_logging::DEFAULT_HIGHLIGHT_GROUP {
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+        } else if self.settings.highlight_groups.contains_key(target) {
+            target.to_string()
+        } else {
+            return;
+        };
+        if self.settings.highlight_default_group == next {
+            return;
+        }
+        self.settings.highlight_default_group = next;
+        self.commit_highlights(cx);
+    }
+
+    pub(super) fn submit_group_dialog(&mut self, kind: GroupDialogKind, cx: &mut Context<Self>) {
+        let d = match kind {
+            GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog.clone(),
+            GroupDialogKind::Command => self.settings_ui.config_panels.cmd_group_dialog.clone(),
+        };
+        let Some(mut d) = d else { return };
+        let panels = &mut self.settings_ui.config_panels;
+        let name_key = match kind {
+            GroupDialogKind::Highlight => "hl-g-name",
+            GroupDialogKind::Command => "cmd-g-name",
+        };
+        if let Some(v) = panels.values.get(name_key) {
+            d.name = v.clone();
+        }
+        let name = d.name.trim().to_string();
+        if name.is_empty() {
+            d.error = Some(t("settings.highlights.group_name_required"));
+            self.set_group_dialog(kind, Some(d), cx);
+            return;
+        }
+        match kind {
+            GroupDialogKind::Highlight => {
+                let (id, cfg) = match d.edit_id.clone() {
+                    Some(old_id) => {
+                        let mut cfg = self
+                            .settings
+                            .highlight_groups
+                            .remove(&old_id)
+                            .unwrap_or_default();
+                        cfg.name = name;
+                        (old_id, cfg)
+                    }
+                    None => {
+                        let id = unique_id_from_name(&name, "hl-group", |candidate| {
+                            self.settings.highlight_groups.contains_key(candidate)
+                        });
+                        let cfg = rabby_logging::HighlightGroupConfig {
+                            name: name.clone(),
+                            enabled: true,
+                            ..Default::default()
+                        };
+                        (id, cfg)
+                    }
+                };
+                self.settings.highlight_groups.insert(id.clone(), cfg);
+                self.settings_ui.config_panels.hl_group = id;
+                self.settings_ui.config_panels.hl_group_dialog = None;
+                self.clear_config_panel_inputs(&["hl-g-name"]);
+                self.commit_highlights(cx);
+            }
+            GroupDialogKind::Command => {
+                let mut file = self.quick_commands_store.quick_commands_file();
+                let id = match d.edit_id.clone() {
+                    Some(old_id) => {
+                        if let Some(g) = file.groups.iter_mut().find(|g| g.id == old_id) {
+                            g.name = name;
+                        }
+                        old_id
+                    }
+                    None => {
+                        let id = unique_id_from_name(&name, "cmd-group", |candidate| {
+                            file.groups.iter().any(|g| g.id == candidate)
+                        });
+                        file.groups.push(QuickCommandGroup {
+                            id: id.clone(),
+                            name,
+                            sessions: Vec::new(),
+                            groups: Vec::new(),
+                            commands: Vec::new(),
+                        });
+                        id
+                    }
+                };
+                self.settings_ui.config_panels.cmd_group = id;
+                self.settings_ui.config_panels.cmd_group_dialog = None;
+                self.clear_config_panel_inputs(&["cmd-g-name"]);
+                self.commit_command_groups(file, cx);
+            }
+        }
+    }
+
+    pub(super) fn set_group_dialog(
+        &mut self,
+        kind: GroupDialogKind,
+        dialog: Option<GroupDialog>,
+        cx: &mut Context<Self>,
+    ) {
+        let name_key = match kind {
+            GroupDialogKind::Highlight => "hl-g-name",
+            GroupDialogKind::Command => "cmd-g-name",
+        };
+        {
+            let panels = &mut self.settings_ui.config_panels;
+            panels.values.remove(name_key);
+            panels.inputs.remove(name_key);
+        }
+        match kind {
+            GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog = dialog,
+            GroupDialogKind::Command => self.settings_ui.config_panels.cmd_group_dialog = dialog,
+        }
+        cx.notify();
+    }
+}
+
+impl GuiApp {
+    pub(super) fn open_command_dialog(
+        &mut self,
+        group: &str,
+        edit_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Reuse the same quick-command window as the bottom command dock.
+        self.open_settings_quick_command_dialog(group, edit_id, window, cx);
+    }
+
+    pub(super) fn delete_quick_command(&mut self, group: &str, cmd_id: &str, cx: &mut Context<Self>) {
+        let mut file = self.quick_commands_store.quick_commands_file();
+        if apply_quick_command_delete(&mut file, group, cmd_id) {
+            self.commit_command_groups(file, cx);
+        }
+    }
+
+    pub(super) fn set_default_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let mut file = self.quick_commands_store.quick_commands_file();
+        if file.default_group == group {
+            return;
+        }
+        if file.groups.iter().any(|g| g.id == group) {
+            file.default_group = group.to_string();
+            self.commit_command_groups(file, cx);
+        }
+    }
+
+    /// Toggle one quick command between enabled and sleeping. Sleeping keeps
+    /// the command persisted in `quick_commands.json` while filtering it out
+    /// of the bottom command bar chips.
+    pub(super) fn toggle_quick_command_sleeping(
+        &mut self,
+        group: &str,
+        command_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut file = self.quick_commands_store.quick_commands_file();
+        let Some(group_cfg) = file.groups.iter_mut().find(|g| g.id == group) else {
+            return;
+        };
+        let Some(command) = group_cfg.commands.iter_mut().find(|c| c.id == command_id) else {
+            return;
+        };
+        command.enabled = !command.enabled;
+        self.commit_command_groups(file, cx);
+    }
+
+    pub(super) fn delete_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        let mut file = self.quick_commands_store.quick_commands_file();
+        if is_default_command_group(&file, group) {
+            self.notice_warning(t("settings.quick_commands.cannot_delete_default"), cx);
+            return;
+        }
+        if apply_command_group_delete(&mut file, group) {
+            self.settings_ui.config_panels.cmd_group = file.default_group.clone();
+            self.commit_command_groups(file, cx);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Modal dialog overlay (rendered from the settings view's overlay layer)
+// ---------------------------------------------------------------------------
+
+impl GuiApp {
+    pub(in crate::gpu_app) fn has_config_panel_dialog(&self) -> bool {
+        let p = &self.settings_ui.config_panels;
+        p.hl_rule_dialog.is_some()
+            || p.hl_group_dialog.is_some()
+            || p.cmd_group_dialog.is_some()
+            || p.pending_delete.is_some()
+    }
+
+    pub(in crate::gpu_app) fn render_config_panel_dialog(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(pending) = self.settings_ui.config_panels.pending_delete.clone() {
+            return self.render_config_panel_delete_dialog(pending, p, cx);
+        }
+        let hl_rule = self.settings_ui.config_panels.hl_rule_dialog.clone();
+        let hl_group = self.settings_ui.config_panels.hl_group_dialog.clone();
+        let cmd_group = self.settings_ui.config_panels.cmd_group_dialog.clone();
+
+        let (title, content, cancel_action, ok_action): (
+            String,
+            AnyElement,
+            Rc<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+            Box<dyn Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>)>,
+        ) = if let Some(d) = hl_rule {
+            let name = self.config_field_box("hl-d-name", &d.name, false, p, window, cx);
+            let pat = self.config_field_box("hl-d-pattern", &d.pattern, false, p, window, cx);
+            let pri = self.config_field_box("hl-d-priority", &d.priority, false, p, window, cx);
+            let fg = self.config_field_box("hl-d-fg", &d.fg, false, p, window, cx);
+            let bg = self.config_field_box("hl-d-bg", &d.bg, false, p, window, cx);
+            let mode_is_regex = d.match_mode == HighlightMatchMode::Regex;
+            let regex_toggle = toggle_switch(
+                "hl-d-regex",
+                p,
+                mode_is_regex,
+                cx,
+                move |this, cx| {
+                    if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                        d.match_mode = if d.match_mode == HighlightMatchMode::Regex {
+                            HighlightMatchMode::Literal
+                        } else {
+                            HighlightMatchMode::Regex
+                        };
+                    }
+                    cx.notify();
+                },
+            );
+            let bold = d.bold;
+            let italic = d.italic;
+            let underline = d.underline;
+            let error = d.error.clone();
+            let cancel = Rc::new(|this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                this.settings_ui.config_panels.hl_rule_dialog = None;
+                this.clear_config_panel_inputs(HL_RULE_INPUT_KEYS);
+                cx.notify();
+            });
+            let ok = Box::new(|this: &mut GuiApp, window: &mut Window, cx: &mut Context<GuiApp>| {
+                this.submit_highlight_rule_dialog(window, cx);
+            });
+            let style_row = div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(p.metric_rem(MetricsKey::SpaceSm))
+                .w_full()
+                .child(checkbox(p, "hl-d-bold", t("settings.highlights.style.bold"), bold, cx, |this, _window, cx| {
+                    if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                        d.bold = !d.bold;
+                    }
+                    cx.notify();
+                }))
+                .child(checkbox(p, "hl-d-italic", t("settings.highlights.style.italic"), italic, cx, |this, _window, cx| {
+                    if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                        d.italic = !d.italic;
+                    }
+                    cx.notify();
+                }))
+                .child(checkbox(p, "hl-d-underline", t("settings.highlights.style.underline"), underline, cx, |this, _window, cx| {
+                    if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                        d.underline = !d.underline;
+                    }
+                    cx.notify();
+                }));
+            let content = div()
+                .flex()
+                .flex_col()
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
+                .w_full()
+                .child(panel_line(p, t("settings.highlights.field.name"), None, name))
+                .child(panel_line(p, t("settings.highlights.field.pattern"), None, pat))
+                .child(panel_line(
+                    p,
+                    t("settings.highlights.field.regex"),
+                    Some(t("settings.highlights.field.regex_desc")),
+                    regex_toggle,
+                ))
+                .child(panel_line(p, t("settings.highlights.field.scope"), None, {
+                    let opts = [
+                        ("terminal_output", t("settings.highlights.scope.terminal_output")),
+                        ("app_log", t("settings.highlights.scope.app_log")),
+                        ("both", t("settings.highlights.scope.both")),
+                    ];
+                    let cur = if d.scope.is_empty() { "both" } else { &d.scope };
+                    segmented_control(
+                        p,
+                        "hl-d-scope",
+                        opts.iter().map(|(k, l)| (l.clone(), *k == cur)).collect(),
+                        cx,
+                        move |this, idx, cx| {
+                            const V: [&str; 3] = ["terminal_output", "app_log", "both"];
+                            if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                                d.scope = V[idx].into();
+                            }
+                            cx.notify();
+                        },
+                    )
+                }))
+                .child(panel_line(p, t("settings.highlights.field.priority"), None, pri))
+                .child(panel_line(p, t("settings.highlights.field.fg"), None, {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .w_full()
+                        .child(swatch_box(p, &d.fg))
+                        .child(div().flex_1().min_w(rp(0.0)).child(fg))
+                }))
+                .child(panel_line(p, t("settings.highlights.field.bg"), None, {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(p.metric_rem(MetricsKey::SpaceSm))
+                        .w_full()
+                        .child(swatch_box(p, &d.bg))
+                        .child(div().flex_1().min_w(rp(0.0)).child(bg))
+                }))
+                .child(panel_line(
+                    p,
+                    t("settings.highlights.field.style"),
+                    None,
+                    style_row,
+                ))
+                .children(error.map(|msg| {
+                    div()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                        .text_color(p.danger)
+                        .child(SharedString::from(msg))
+                        .into_any_element()
+                }))
+                .into_any_element();
+            let title = if d.edit_id.is_some() {
+                t("settings.highlights.edit_rule")
+            } else {
+                t("settings.highlights.add_rule")
+            };
+            (title, content, cancel, ok)
+        } else if let Some(d) = hl_group {
+            let edit = d.edit_id.is_some();
+            let title = if edit {
+                t("settings.highlights.rename_group")
+            } else {
+                t("settings.highlights.add_group")
+            };
+            let cancel = Rc::new(|this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                this.settings_ui.config_panels.hl_group_dialog = None;
+                this.clear_config_panel_inputs(&["hl-g-name"]);
+                cx.notify();
+            });
+            let ok = Box::new(|this: &mut GuiApp, _window: &mut Window, cx: &mut Context<GuiApp>| {
+                this.submit_group_dialog(GroupDialogKind::Highlight, cx);
+            });
+            (
+                title,
+                self.render_group_dialog_body(p, "hl", &d, window, cx),
+                cancel,
+                ok,
+            )
+        } else if let Some(d) = cmd_group {
+            let edit = d.edit_id.is_some();
+            let title = if edit {
+                t("settings.highlights.rename_group")
+            } else {
+                t("settings.highlights.add_group")
+            };
+            let cancel = Rc::new(|this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                this.settings_ui.config_panels.cmd_group_dialog = None;
+                this.clear_config_panel_inputs(&["cmd-g-name"]);
+                cx.notify();
+            });
+            let ok = Box::new(|this: &mut GuiApp, _window: &mut Window, cx: &mut Context<GuiApp>| {
+                this.submit_group_dialog(GroupDialogKind::Command, cx);
+            });
+            (
+                title,
+                self.render_group_dialog_body(p, "cmd", &d, window, cx),
+                cancel,
+                ok,
+            )
+        } else {
+            return div().into_any_element();
+        };
+
+        let cancel_button_action = Rc::clone(&cancel_action);
+        let cancel_close_action = Rc::clone(&cancel_action);
+        let cancel_button = secondary_button(
+            p,
+            "config-dialog-cancel",
+            t("common.cancel"),
+            Some("close"),
+            cx,
+            move |this, _window, cx| {
+                cancel_button_action(this, cx);
+            },
+        );
+        let ok_button = primary_button(
+            p,
+            "config-dialog-ok",
+            t("common.save"),
+            Some("check"),
+            true,
+            cx,
+            move |this, window, cx| {
+                ok_action(this, window, cx);
+            },
+        );
+        let (vw, vh) = self.viewport;
+        Dialog::new("config-panel-dialog")
+            .title(title)
+            .width(DialogWidth::Medium)
+            .body(content)
+            .footer_items([cancel_button, ok_button])
+            .on_close(move |this, _window, cx| {
+                cancel_close_action(this, cx);
+            })
+            .render(p, vw, vh, cx)
+    }
+
+    /// Shared confirm dialog for highlighter / quick-command deletions. The
+    /// target stays untouched until the danger button runs
+    /// [`GuiApp::confirm_pending_panel_delete`]; cancel, header close, backdrop
+    /// click and Esc clear the pending target without touching configuration.
+    pub(super) fn render_config_panel_delete_dialog(
+        &mut self,
+        pending: PendingPanelDelete,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, hint) = match &pending {
+            PendingPanelDelete::HighlightRule { name, .. } => (
+                t_args(
+                    "settings.highlights.delete_rule_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.highlights.delete_rule_hint"),
+            ),
+            PendingPanelDelete::HighlightGroup { name, .. } => (
+                t_args(
+                    "settings.highlights.delete_group_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.highlights.delete_group_hint"),
+            ),
+            PendingPanelDelete::QuickCommand { name, .. } => (
+                t_args(
+                    "settings.quick_commands.delete_command_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.quick_commands.delete_command_hint"),
+            ),
+            PendingPanelDelete::CommandGroup { name, .. } => (
+                t_args(
+                    "settings.quick_commands.delete_group_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.quick_commands.delete_group_hint"),
+            ),
+        };
+        let body = div()
+            .text_size(p.text_metric(MetricsKey::TextDesc))
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+            .text_color(p.text_secondary)
+            .child(SharedString::from(hint));
+        let footer = vec![
+            secondary_button(
+                p,
+                "config-delete-cancel",
+                t("common.cancel"),
+                None,
+                cx,
+                |this, _window, cx| {
+                    this.cancel_pending_panel_delete(cx);
+                },
+            ),
+            danger_button(
+                p,
+                "config-delete-confirm",
+                t("common.delete"),
+                cx,
+                |this, _window, cx| {
+                    this.confirm_pending_panel_delete(cx);
+                },
+            ),
+        ];
+        let (vw, vh) = self.viewport;
+        Dialog::new("config-delete-dialog")
+            .title(title)
+            .width(DialogWidth::Small)
+            .body(body)
+            .footer_items(footer)
+            .on_close(|this, _window, cx| {
+                this.cancel_pending_panel_delete(cx);
+            })
+            .render(p, vw, vh, cx)
+    }
+
+    pub(super) fn render_group_dialog_body(
+        &mut self,
+        p: &Palette,
+        prefix: &str,
+        d: &GroupDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name_key = format!("{prefix}-g-name");
+        let name = self.config_field_box(&name_key, &d.name, false, p, window, cx);
+        let error = d.error.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .w_full()
+            .child(panel_line(
+                p,
+                t("settings.highlights.field.group_name"),
+                None,
+                name,
+            ))
+            .children(error.map(|msg| {
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.danger)
+                    .child(SharedString::from(msg))
+                    .into_any_element()
+            }))
+            .into_any_element()
+    }
+}
+

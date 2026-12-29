@@ -1,0 +1,28 @@
+[package]
+name = "rabby-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Agent-friendly CLI client for rabby Core (shared operation layer adapter)"
+
+[[bin]]
+name = "rabby"
+path = "src/main.rs"
+
+[dependencies]
+rabby-brand.workspace = true
+rabby-core-client = { path = "../../crates/core-client" }
+rabby-paths.workspace = true
+rabby-ipc.workspace = true
+rabby-profile.workspace = true
+rabby-secrets.workspace = true
+rabby-protocol.workspace = true
+rabby-plugin.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

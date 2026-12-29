@@ -1,0 +1,11 @@
+schema_version: 1
+id: hello-from-plugin
+kind: terminal
+name: Hello Terminal
+description: 由示例插件提供的 Profile 模板（纯数据贡献）
+connection:
+  type: local
+  shell:
+    preset: auto
+terminal:
+  scrollback_lines: 5000

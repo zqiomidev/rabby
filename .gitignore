@@ -1,0 +1,7 @@
+/target/
+/dist/
+*.pdb
+/.cargo/
+.agents/*
+!.agents/skills/
+.qoder

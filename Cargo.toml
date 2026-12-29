@@ -1,0 +1,145 @@
+# ============================================================================
+# 品牌与 Cargo 元信息
+# ----------------------------------------------------------------------------
+# 品牌唯一源：crates/brand/src/lib.rs 静态常量；校验与改名逻辑在同 crate
+# 的 tool 模块（`cargo test -p rabby-brand` 校验一致性）。
+# Cargo 包元信息仍在此 [workspace.package] 由各 crate 继承。
+# ============================================================================
+[workspace]
+resolver = "2"
+members = [
+    "crates/*",
+    "apps/core",
+    "apps/cli",
+    "apps/gui",
+    "tools/docs",
+]
+default-members = ["crates/*", "apps/core", "apps/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+authors = ["Rabby Contributors"]
+repository = "https://github.com/zqiomidev/rabby"
+homepage = "https://github.com/zqiomidev/rabby"
+description = "Rabby — a lightweight, file-centric terminal workspace driven by Profile manifests"
+keywords = ["rabby", "terminal", "profile", "pty", "ssh", "mcp"]
+categories = ["command-line-utilities"]
+
+[workspace.metadata]
+brand = "Rabby"
+
+[workspace.dependencies]
+# 内部 crate
+rabby-brand = { path = "crates/brand" }
+rabby-protocol = { path = "crates/protocol" }
+rabby-paths = { path = "crates/paths" }
+rabby-ipc = { path = "crates/ipc" }
+rabby-core-client = { path = "crates/core-client" }
+rabby-sdk = { path = "crates/sdk" }
+rabby-profile = { path = "crates/profile", default-features = false }
+rabby-profile-store = { path = "crates/profile-store" }
+rabby-profile-detect = { path = "crates/profile-detect" }
+rabby-logging = { path = "crates/logging" }
+rabby-session = { path = "crates/session" }
+rabby-secrets = { path = "crates/secrets" }
+rabby-terminal-model = { path = "crates/terminal-model" }
+rabby-terminal-input = { path = "crates/terminal-input" }
+rabby-terminal-render = { path = "crates/terminal-render" }
+rabby-theme = { path = "crates/theme" }
+rabby-ui-kit = { path = "crates/ui-kit" }
+rabby-adapter-pty = { path = "crates/adapter-pty" }
+rabby-adapter-ssh = { path = "crates/adapter-ssh" }
+rabby-plugin = { path = "crates/plugin" }
+rabby-mcp-server = { path = "crates/mcp-server", default-features = false }
+
+# 序列化与配置
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+schemars = "1"
+jsonschema = { version = "0.18", default-features = false }
+
+# 异步与运行时
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+async-trait = "0.1"
+
+# IPC / CLI / 错误 / 日志
+interprocess = "2"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# WASM 插件运行时（仅 Core 内嵌；固定版本，裁剪默认特性以控制体积）
+wasmtime = { version = "=32.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+# 终端核心
+vte = "0.14"
+alacritty_terminal = "0.24"
+# alacritty_terminal 0.24.2 依赖 rustix-openpty 0.1.1，后者以 default-features=false
+# 引入 rustix 0.38 且未启用 std，导致其 fd 类型与 alacritty_terminal 期望的
+# std::os::fd::OwnedFd 不一致；在 Unix 目标显式启用 std 做特性统一。
+rustix = { version = "0.38", default-features = false, features = ["std", "termios"] }
+portable-pty = "0.9"
+unicode-width = "0.2"
+unicode-segmentation = "1"
+# Linear-time regex engine for log highlight rules (docs/08 §5; no backtracking engine).
+regex = "1"
+
+# 文件系统与秘密
+notify = "8"
+tempfile = "3"
+fs2 = "0.4"
+globset = "0.4"
+keyring = "3"
+secrecy = "0.10"
+zeroize = "1"
+sha2 = "0.10"
+rand = "0.8"
+
+# 国际化
+rust-i18n = "3"
+sys-locale = "0.3"
+
+# 测试
+proptest = "1"
+criterion = "0.5"
+
+# Release size: a single codegen unit is the dominant safe win (fewer
+# duplicated monomorphizations / unused code); fat LTO trims a bit more at the
+# cost of longer release links.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+
+# Dev builds are not incremental and keep only line tables, keeping
+# `target/debug/incremental` + `.pdb` volume under control (shared target dir
+# lives outside the repo; see `.cargo/config.toml`).
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+
+# Performance: keep the GPU text/render hot path (GPUI glyph painting) optimized
+# even in `cargo build` dev binaries, so interactive input latency is not
+# dominated by unoptimized debug rendering in `target/debug/rabby-gui.exe`.
+[profile.dev.package.gpui-pre]
+opt-level = 2
+[profile.dev.package.gpui-pre-windows]
+opt-level = 2
+[profile.dev.package.gpui-pre-wgpu]
+opt-level = 2
+[profile.dev.package.gpui-pre-scheduler]
+opt-level = 2
+[profile.dev.package.gpui-pre-platform]
+opt-level = 2
+[profile.dev.package.gpui-kit]
+opt-level = 2
+[profile.dev.package.gpui-base]
+opt-level = 2
+[profile.dev.package.rabby-gui]
+opt-level = 2

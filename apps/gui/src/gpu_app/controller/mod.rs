@@ -1,0 +1,15 @@
+//! Behavior controllers split out of `gpu_app.rs`: input, IPC dispatch,
+//! picker/quick-dialogs, sessions, terminal interaction, theme and profiles.
+//! Methods remain inherent `GuiApp` methods so callers keep the same API.
+
+mod focus;
+mod input;
+mod ipc_events;
+mod picker;
+mod profiles;
+mod quick_dialog;
+mod sessions;
+mod terminal;
+mod theme;
+
+pub(super) use focus::FocusOrchestrator;

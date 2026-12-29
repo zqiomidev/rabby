@@ -1,0 +1,23 @@
+[package]
+name = "rabby-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Stable Rust SDK for external programs and plugins to control Rabby Core"
+
+[dependencies]
+rabby-brand.workspace = true
+rabby-core-client.workspace = true
+rabby-ipc.workspace = true
+rabby-protocol.workspace = true
+rabby-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

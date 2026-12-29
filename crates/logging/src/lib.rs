@@ -1,0 +1,518 @@
+//! Logging infrastructure for rabby (docs/08 §1-§4, §6).
+//!
+//! - [`config`]: serde/JsonSchema configuration model shared with
+//!   `crates/profile` (`global.logging`, `runtime.logging`) plus path resolution.
+//! - [`time`]: injectable [`Clock`], RFC 3339 timestamps and file-name-safe
+//!   timestamps in `local` / `utc` timezone.
+//! - [`rotation`]: synchronous [`RollingWriter`] (time + size rotation, archive
+//!   naming, compression, prefix-scoped retention cleanup).
+//! - [`async_writer`]: bounded-queue non-blocking [`AsyncLogWriter`] with
+//!   observable stats and bounded flush/shutdown.
+//! - [`session`]: [`SessionLogSink`] for raw/text/jsonl session logs.
+//! - [`tracing_fmt`]: tracing subscriber integration for the app/debug log.
+//! - [`highlights`]: typed regex highlight rule model, validation and compiled
+//!   line matching (docs/08 §5). Rendering overlays live in
+//!   `rabby-terminal-render`.
+
+pub mod async_writer;
+pub mod config;
+pub mod highlights;
+pub mod rotation;
+pub mod session;
+pub mod stats;
+pub mod time;
+pub mod tracing_fmt;
+
+pub use async_writer::{AsyncLogWriter, LogSink, DROP_FLUSH_TIMEOUT};
+pub use config::{
+    default_base_dir, default_log_root, expand_path, home_dir, resolve_app_dir, resolve_dir_path,
+    safe_file_prefix, sanitize_prefix, validate_log_dir, AppLogConfig, AppLogFormat, HighlightGroupConfig,
+    LogLevel, LoggingConfig, ResolvedAppLog, ResolvedRotation, ResolvedSessionLog, RotationConfig,
+    RotationSchedule, SessionLogConfig, SessionLogFormat, TerminalLoggingConfig, Timezone,
+    DEFAULT_HIGHLIGHT_GROUP, DEFAULT_QUEUE_CAPACITY, LOG_DIR_ENV,
+};
+pub use highlights::{
+    compile_highlight_pattern, compile_highlight_pattern_for, validate_highlight_rules,
+    CompiledHighlightRule, HighlightAction, HighlightColor, HighlightColorError, HighlightField,
+    HighlightFinding, HighlightFindingKind, HighlightMatchMode, HighlightPatternError,
+    HighlightRule, HighlightRuleCache, HighlightRuleSet, HighlightScope, HighlightScopeKind,
+    HighlightSeverity, HighlightStyle, ResolvedHighlightColor, TextHighlightSpan,
+    MAX_HIGHLIGHT_PATTERN_LEN, MAX_HIGHLIGHT_RULES,
+};
+pub use rotation::RollingWriter;
+pub use session::{LogError, SessionLogSink, SessionLogTarget, SESSION_CLOSE_TIMEOUT};
+pub use stats::{WriterStats, WriterStatsSnapshot};
+pub use time::{
+    format_file_stamp, format_timestamp, Clock, ManualClock, SystemClock, TimestampFormatter,
+};
+pub use tracing_fmt::{
+    init_app_logging, AppEventFormatter, AppLoggingOptions, AsyncLogMakeWriter, LoggingGuard,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn defaults_match_docs_13() {
+        let cfg = LoggingConfig::default();
+        assert_eq!(cfg.level(), LogLevel::Info);
+        assert!(cfg.level.is_none());
+        assert!(!cfg.terminal_input);
+        assert!(!cfg.environment);
+        assert_eq!(cfg.timezone, Timezone::Local);
+        assert!(cfg.app.enabled);
+        assert!(cfg.app.dir.is_none());
+        assert_eq!(cfg.app.format, AppLogFormat::Text);
+        let app_rot = cfg.app.resolved_rotation();
+        assert_eq!(app_rot.schedule, RotationSchedule::None);
+        assert_eq!(app_rot.max_size_mb, 1);
+        assert_eq!(app_rot.max_files, 5);
+        assert_eq!(app_rot.max_age_days, 0);
+        assert!(!app_rot.compress);
+        assert!(!cfg.sessions.enabled);
+        assert!(cfg.sessions.feature_enabled);
+        assert!(cfg.sessions.dir.is_none());
+        assert_eq!(cfg.sessions.format, SessionLogFormat::Raw);
+        assert!(cfg.sessions.timestamps);
+        let sess_rot = cfg.sessions.resolved_rotation();
+        assert_eq!(sess_rot.schedule, RotationSchedule::Daily);
+        assert_eq!(sess_rot.max_size_mb, 50);
+        assert_eq!(sess_rot.max_files, 20);
+        assert_eq!(sess_rot.max_age_days, 30);
+        assert!(!sess_rot.compress);
+        assert!(cfg.highlights.is_empty());
+        assert!(cfg.highlights_enabled);
+        assert!(cfg.highlight_groups.is_empty());
+    }
+
+    #[test]
+    fn highlight_groups_resolve_by_session_and_enabled() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{
+                "highlights": [{"id":"default","pattern":"DEFAULT"}],
+                "highlight_groups": {
+                    "prod": {
+                        "name": "Prod",
+                        "sessions": ["prod-ssh", "prod-db"],
+                        "rules": [{"id":"prod","pattern":"PROD"}]
+                    },
+                    "web": {
+                        "name": "Web",
+                        "sessions": ["web-app"],
+                        "rules": [{"id":"web","pattern":"WEB"}]
+                    },
+                    "off": {
+                        "enabled": false,
+                        "sessions": ["quiet"],
+                        "rules": [{"id":"never","pattern":"NEVER"}]
+                    }
+                }
+            }"##,
+        )
+        .unwrap();
+        // Unbound session (including built-in ones) -> default group.
+        let r = cfg.resolve_highlight_rules("windows-pwsh");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].id, "default");
+        // Session bound to "prod".
+        let r = cfg.resolve_highlight_rules("prod-ssh");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].id, "prod");
+        let r = cfg.resolve_highlight_rules("prod-db");
+        assert_eq!(r[0].id, "prod");
+        // Session bound to "web".
+        let r = cfg.resolve_highlight_rules("web-app");
+        assert_eq!(r[0].id, "web");
+        // Binding to a disabled group turns highlighting off for that session.
+        assert!(cfg.resolve_highlight_rules("quiet").is_empty());
+        // Master switch off -> no highlights anywhere.
+        let mut off = cfg.clone();
+        off.highlights_enabled = false;
+        assert!(off.resolve_highlight_rules("prod-ssh").is_empty());
+    }
+
+    #[test]
+    fn highlight_match_mode_literal_vs_regex() {
+        use crate::highlights::{compile_highlight_pattern_for, HighlightMatchMode};
+        let lit = compile_highlight_pattern_for("a.b[0]", HighlightMatchMode::Literal).unwrap();
+        assert!(lit.is_match("xx a.b[0] yy"));
+        assert!(!lit.is_match("axb0"));
+        let re = compile_highlight_pattern_for("a.b[0]", HighlightMatchMode::Regex).unwrap();
+        assert!(re.is_match("axb0"));
+        assert!(!re.is_match("a.b[0]"));
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{"highlights":[{"id":"lit","pattern":"ERROR [x]","match_mode":"literal"}]}"##,
+        )
+        .unwrap();
+        assert_eq!(cfg.highlights[0].match_mode, HighlightMatchMode::Literal);
+    }
+
+    #[test]
+    fn minimal_section_fills_context_defaults() {
+        // Only level set: everything else defaults.
+        let cfg: LoggingConfig = serde_json::from_str(r#"{"level":"debug"}"#).unwrap();
+        assert_eq!(cfg.level(), LogLevel::Debug);
+        assert!(!cfg.terminal_input);
+        assert!(cfg.app.enabled);
+        assert_eq!(cfg.sessions.resolved_rotation().max_size_mb, 50);
+        assert_eq!(cfg.app.resolved_rotation().max_size_mb, 1);
+        assert_eq!(cfg.app.resolved_rotation().max_files, 5);
+
+        // Partial rotation keeps context defaults for unset fields.
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{"sessions":{"enabled":true,"rotation":{"schedule":"hourly","max_size_mb":5}}}"#,
+        )
+        .unwrap();
+        let rot = cfg.sessions.resolved_rotation();
+        assert_eq!(rot.schedule, RotationSchedule::Hourly);
+        assert_eq!(rot.max_size_mb, 5);
+        assert_eq!(rot.max_files, 20);
+        assert_eq!(rot.max_age_days, 30);
+
+        // Unknown fields are rejected.
+        assert!(serde_json::from_str::<LoggingConfig>(r#"{"bogus":1}"#).is_err());
+        assert!(serde_json::from_str::<RotationConfig>(r#"{"max_size_mb":1,"bogus":1}"#).is_err());
+        assert!(serde_json::from_str::<LoggingConfig>(r#"{"timezone":"mars"}"#).is_err());
+        assert!(serde_json::from_str::<LoggingConfig>(r#"{"app":{"format":"xml"}}"#).is_err());
+        assert!(
+            serde_json::from_str::<LoggingConfig>(r#"{"sessions":{"format":"yaml"}}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<LoggingConfig>(r#"{"sessions":{"rotation":{"schedule":"never"}}}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn highlights_parse_into_typed_rules() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{"highlights":[{"id":"errors","pattern":"(?i)error","scope":"terminal_output","style":{"fg":"#FF6B6B"},"priority":100}]}"##,
+        )
+        .unwrap();
+        assert_eq!(cfg.highlights.len(), 1);
+        let rule = &cfg.highlights[0];
+        assert_eq!(rule.id, "errors");
+        assert_eq!(rule.pattern, "(?i)error");
+        assert_eq!(rule.scope, HighlightScope::TerminalOutput);
+        assert_eq!(rule.style.fg, Some(HighlightColor::Hex("#FF6B6B".into())));
+        assert_eq!(rule.priority, 100);
+        assert_eq!(rule.action, HighlightAction::Highlight);
+        assert!(rule.enabled);
+        assert_eq!(rule.name, None);
+    }
+
+    #[test]
+    fn session_log_resolution_layers_terminal_override_over_global() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{
+                "terminal_input": true,
+                "timezone": "utc",
+                "sessions": {
+                    "enabled": false,
+                    "format": "jsonl",
+                    "timestamps": false,
+                    "rotation": {"schedule": "daily", "max_size_mb": 50, "max_files": 20, "max_age_days": 30, "compress": false}
+                }
+            }"#,
+        )
+        .unwrap();
+        // No override: global values, disabled.
+        let base = cfg.resolve_session_log(None);
+        assert!(!base.enabled);
+        assert!(base.input);
+        assert!(base.output);
+        assert_eq!(base.format, SessionLogFormat::Jsonl);
+        assert!(!base.timestamps);
+        assert_eq!(base.rotation.max_size_mb, 50);
+        assert_eq!(base.timezone, Timezone::Utc);
+
+        // runtime.logging output:true enables session logging and overrides format/rotation.
+        let ov: TerminalLoggingConfig = serde_json::from_str(
+            r#"{"output":true,"input":false,"format":"text","rotation":{"schedule":"hourly","max_size_mb":5,"compress":true}}"#,
+        )
+        .unwrap();
+        let res = cfg.resolve_session_log(Some(&ov));
+        assert!(res.enabled);
+        assert!(!res.input);
+        assert!(res.output);
+        assert_eq!(res.format, SessionLogFormat::Text);
+        assert_eq!(res.rotation.schedule, RotationSchedule::Hourly);
+        assert_eq!(res.rotation.max_size_mb, 5);
+        assert_eq!(res.rotation.max_files, 20); // inherited from global
+        assert_eq!(res.rotation.max_age_days, 30);
+        assert!(res.rotation.compress);
+
+        // Applied twice: same result (idempotent overlay).
+        assert_eq!(cfg.resolve_session_log(Some(&ov)), res);
+
+        // runtime.logging with only format does not enable logging by itself.
+        let only_format: TerminalLoggingConfig = serde_json::from_str(r#"{"format":"text"}"#).unwrap();
+        let res = cfg.resolve_session_log(Some(&only_format));
+        assert!(!res.enabled);
+        assert_eq!(res.format, SessionLogFormat::Text);
+
+        // runtime.logging.enabled=false explicitly disables even if global enabled.
+        let disabled_global: LoggingConfig = serde_json::from_str(
+            r#"{"sessions":{"enabled":true,"format":"raw"}}"#,
+        )
+        .unwrap();
+        assert!(disabled_global.resolve_session_log(None).enabled);
+        let off: TerminalLoggingConfig = serde_json::from_str(r#"{"enabled":false,"output":true}"#).unwrap();
+        assert!(!disabled_global.resolve_session_log(Some(&off)).enabled);
+        // input:true also enables.
+        let input_only: TerminalLoggingConfig = serde_json::from_str(r#"{"input":true}"#).unwrap();
+        let res = cfg.resolve_session_log(Some(&input_only));
+        assert!(res.enabled);
+        assert!(res.input);
+    }
+
+    #[test]
+    fn app_log_resolution_uses_configured_dir_and_fixed_rotation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("custom-logs");
+        let dir_json = serde_json::to_string(&dir.to_string_lossy()).unwrap();
+        let cfg: LoggingConfig = serde_json::from_str(&format!(
+            r#"{{
+                "level": "warn",
+                "timezone": "utc",
+                "app": {{
+                    "enabled": true,
+                    "dir": {dir_json},
+                    "format": "jsonl"
+                }}
+            }}"#
+        ))
+        .unwrap();
+        let res = cfg.resolve_app_log();
+        assert!(res.enabled);
+        assert_eq!(res.level, LogLevel::Warn);
+        assert_eq!(res.timezone, Timezone::Utc);
+        assert_eq!(res.format, AppLogFormat::Jsonl);
+        // App log rotation is fixed at 5 × 1 MiB.
+        assert_eq!(res.rotation.schedule, RotationSchedule::None);
+        assert_eq!(res.rotation.max_size_mb, 1);
+        assert_eq!(res.rotation.max_files, 5);
+        assert_eq!(res.rotation.max_age_days, 0);
+        assert!(!res.rotation.compress);
+        assert_eq!(res.dir, dir);
+        // `logging.app.rotation` is rejected by `deny_unknown_fields`.
+        assert!(serde_json::from_str::<LoggingConfig>(
+            r#"{"app":{"rotation":{"max_size_mb":1}}}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn session_log_group_and_profile_defaults_layer_in_order() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{
+                "sessions": {
+                    "enabled": false,
+                    "group_defaults": {"prod": true, "dev": false},
+                    "profile_defaults": {"prod-b": false, "dev-a": true}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(!cfg.resolve_session_log_for(None, "", None).enabled);
+        assert!(cfg.resolve_session_log_for(None, "prod-a", Some("prod")).enabled);
+        assert!(cfg.resolve_session_log_for(None, "dev-a", Some("dev")).enabled);
+        assert!(!cfg.resolve_session_log_for(None, "prod-b", Some("prod")).enabled);
+        // runtime.logging still wins over group/profile defaults.
+        let off: TerminalLoggingConfig = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert!(!cfg
+            .resolve_session_log_for(Some(&off), "prod-a", Some("prod"))
+            .enabled);
+    }
+
+    #[test]
+    fn session_log_feature_master_switch_blocks_auto_recording() {
+        // Missing field defaults to enabled (existing documents unchanged).
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{"sessions":{"enabled":true}}"#,
+        )
+        .unwrap();
+        assert!(cfg.sessions.feature_enabled);
+        assert!(cfg.resolve_session_log(None).enabled);
+
+        // Master switch off overrides default-on, group/profile flags and
+        // runtime.logging overrides.
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{
+                "sessions": {
+                    "feature_enabled": false,
+                    "enabled": true,
+                    "group_defaults": {"prod": true},
+                    "profile_defaults": {"prod-a": true}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(!cfg.sessions.feature_enabled);
+        assert!(!cfg.resolve_session_log(None).enabled);
+        assert!(!cfg.resolve_session_log_for(None, "prod-a", Some("prod")).enabled);
+        let on: TerminalLoggingConfig =
+            serde_json::from_str(r#"{"enabled":true,"output":true}"#).unwrap();
+        assert!(!cfg.resolve_session_log_for(Some(&on), "prod-a", Some("prod")).enabled);
+        // Sub-configuration format/rotation is preserved while disabled.
+        let resolved = cfg.resolve_session_log(None);
+        assert_eq!(resolved.format, SessionLogFormat::Raw);
+        assert_eq!(resolved.rotation.max_size_mb, 50);
+    }
+
+    #[test]
+    fn highlight_group_bindings_and_disabled_overrides() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{
+                "highlights": [{"id":"default","pattern":"DEFAULT"}],
+                "highlight_groups": {
+                    "prod": {
+                        "name": "Prod",
+                        "groups": ["prod-group"],
+                        "rules": [{"id":"prod","pattern":"PROD"}]
+                    },
+                    "web": {
+                        "name": "Web",
+                        "sessions": ["web-app"],
+                        "rules": [{"id":"web","pattern":"WEB"}]
+                    }
+                },
+                "highlight_disabled_groups": ["quiet-group"],
+                "highlight_disabled_sessions": ["web-app"]
+            }"##,
+        )
+        .unwrap();
+        // Session-level disabled override wins even if bound by group.
+        assert!(cfg.resolve_highlight_rules_for("web-app", Some("prod-group")).is_empty());
+        // Group binding applies when no session-level binding exists.
+        assert_eq!(cfg.resolve_highlight_rules_for("plain", Some("prod-group"))[0].id, "prod");
+        // Explicitly disabled group turns highlighting off.
+        assert!(cfg.resolve_highlight_rules_for("plain", Some("quiet-group")).is_empty());
+        // Unmatched sessions fall back to default rules.
+        assert_eq!(cfg.resolve_highlight_rules_for("plain", None)[0].id, "default");
+    }
+
+    #[test]
+    fn highlight_default_group_can_point_to_a_named_group() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r##"{
+                "highlights": [{"id":"default","pattern":"DEFAULT"}],
+                "highlight_groups": {
+                    "prod": {
+                        "name": "Prod",
+                        "rules": [{"id":"prod","pattern":"PROD"}]
+                    },
+                    "quiet": {
+                        "name": "Quiet",
+                        "enabled": false,
+                        "rules": [{"id":"never","pattern":"NEVER"}]
+                    },
+                    "ops": {
+                        "name": "Ops",
+                        "sessions": ["ops-box"],
+                        "rules": [{"id":"ops","pattern":"OPS"}]
+                    }
+                },
+                "highlight_default_group": "prod"
+            }"##,
+        )
+        .unwrap();
+        // Unbound sessions (including built-in ones) use the named default.
+        assert_eq!(cfg.resolve_highlight_rules("windows-pwsh")[0].id, "prod");
+        assert_eq!(cfg.resolve_highlight_rules_for("plain", None)[0].id, "prod");
+        assert_eq!(
+            cfg.resolve_highlight_rules_for("other-group", Some("unbound-group"))[0].id,
+            "prod"
+        );
+        // Explicit session binding still wins over the default group.
+        assert_eq!(cfg.resolve_highlight_rules("ops-box")[0].id, "ops");
+
+        // A disabled named default group turns highlighting off.
+        let mut quiet = cfg.clone();
+        quiet.highlight_default_group = "quiet".into();
+        assert!(quiet.resolve_highlight_rules("windows-pwsh").is_empty());
+
+        // Unknown / empty / "default" values fall back to `logging.highlights`.
+        let mut missing = cfg.clone();
+        missing.highlight_default_group = "missing".into();
+        assert_eq!(missing.resolve_highlight_rules("windows-pwsh")[0].id, "default");
+        let mut default_sentinel = cfg.clone();
+        default_sentinel.highlight_default_group = "default".into();
+        assert_eq!(
+            default_sentinel.resolve_highlight_rules("windows-pwsh")[0].id,
+            "default"
+        );
+    }
+
+    #[test]
+    fn dir_validation_rejects_empty_control_and_invalid_chars() {
+        assert!(validate_log_dir("logs/sessions").is_ok());
+        assert!(validate_log_dir("~/.local/state/rabby/logs").is_ok());
+        assert!(validate_log_dir("C:\\Users\\me\\logs").is_ok());
+        assert!(validate_log_dir("").is_err());
+        assert!(validate_log_dir("   ").is_err());
+        assert!(validate_log_dir("bad\0path").is_err());
+        assert!(validate_log_dir("bad\npath").is_err());
+        assert!(validate_log_dir("bad:path*").is_err());
+        assert!(validate_log_dir("bad|path").is_err());
+        assert!(validate_log_dir("bad?path").is_err());
+    }
+
+    #[test]
+    fn expand_path_supports_tilde_and_env_vars() {
+        // Tilde expands to the home directory when HOME/USERPROFILE is set.
+        if let Some(home) = home_dir() {
+            assert_eq!(expand_path("~"), home);
+            assert_eq!(expand_path("~/logs"), home.join("logs"));
+        }
+        let var = "PT_LOGGING_TEST_DIR_9F2C";
+        std::env::set_var(var, "/expanded/root");
+        assert_eq!(expand_path("$PT_LOGGING_TEST_DIR_9F2C/logs"), PathBuf::from("/expanded/root/logs"));
+        assert_eq!(expand_path("${PT_LOGGING_TEST_DIR_9F2C}/logs"), PathBuf::from("/expanded/root/logs"));
+        assert_eq!(expand_path("%PT_LOGGING_TEST_DIR_9F2C%/logs"), PathBuf::from("/expanded/root/logs"));
+        // Undefined variables stay literal instead of silently expanding to empty.
+        assert_eq!(expand_path("$PT_UNDEFINED_VAR_XYZ/logs"), PathBuf::from("$PT_UNDEFINED_VAR_XYZ/logs"));
+        std::env::remove_var(var);
+    }
+
+    #[test]
+    fn default_log_root_is_platform_specific_and_relative_dirs_anchor_to_base() {
+        let root = default_log_root();
+        let text = root.to_string_lossy().to_lowercase();
+        assert!(text.contains("rabby"), "unexpected default log root: {text}");
+        #[cfg(windows)]
+        assert!(text.ends_with("rabby\\logs") || text.ends_with("rabby/logs"), "{text}");
+        #[cfg(target_os = "linux")]
+        assert!(text.ends_with("rabby/logs"), "{text}");
+
+        // Relative `logs/sessions` resolves under the base data dir.
+        let resolved = resolve_dir_path("logs/sessions");
+        assert!(resolved.is_absolute(), "{resolved:?}");
+        assert!(
+            resolved.ends_with("logs/sessions") || resolved.ends_with("logs\\sessions"),
+            "{resolved:?}"
+        );
+        let abs = tempfile::tempdir().unwrap();
+        let abs_dir = abs.path().join("abs-logs");
+        assert_eq!(resolve_dir_path(&abs_dir.to_string_lossy()), abs_dir);
+    }
+
+    #[test]
+    fn session_dir_defaults_to_sessions_under_log_root() {
+        let cfg = SessionLogConfig::default();
+        assert_eq!(cfg.resolve_dir(), default_log_root().join("sessions"));
+        let cfg: SessionLogConfig = serde_json::from_str(r#"{"dir":"~/custom"}"#).unwrap();
+        if let Some(home) = home_dir() {
+            assert_eq!(cfg.resolve_dir(), home.join("custom"));
+        }
+    }
+
+    #[test]
+    fn safe_prefixes_sanitize_unsafe_characters() {
+        assert_eq!(safe_file_prefix("windows-pwsh", "s-1"), "windows-pwsh-s-1");
+        assert_eq!(safe_file_prefix("my profile/x", "s:1"), "my_profile_x-s_1");
+        assert_eq!(sanitize_prefix(""), "app");
+    }
+}

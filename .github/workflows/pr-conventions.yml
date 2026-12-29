@@ -1,0 +1,33 @@
+name: PR 规范校验
+
+# 仅校验 PR 元数据/分支/提交信息/CHANGELOG 格式，不运行构建；构建只在推送 tag 时由 ci.yml 触发。
+# 不使用 pull_request_target（GitHub 对 public 仓库默认限制该事件），改用 pull_request
+# 并显式检出 base sha 的校验脚本，避免执行 PR 中的修改版本脚本。
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-conventions-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-conventions:
+    name: pr-conventions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check PR conventions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/dev/check-conventions.mjs --pr

@@ -1,0 +1,13 @@
+[package]
+name = "rabby-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "IPC DTO, RPC, events and version negotiation shared by Core and all clients"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "rabby-core-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Shared operation layer for rabby Core (CLI + MCP Server adapters)"
+
+[dependencies]
+rabby-brand.workspace = true
+rabby-protocol.workspace = true
+rabby-ipc.workspace = true
+rabby-profile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+base64 = "0.21"
+unicode-width.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,94 @@
+name: CI
+
+# 触发策略：仅在推送 tag 时运行 CI（普通分支 push 与 pull request 不触发）。
+#
+# 当前仅构建 Windows x64（主要开发/验证平台）：
+#   - docs 校验 + 非 GUI workspace check/test + GUI check
+#   - 构建 release 二进制并打包 NSIS 一键安装包与便携 ZIP，通过 GitHub Release 发布（tag 含 beta/alpha/rc 时标记为预发布）
+#   - 缓存 Cargo registry 与 target 目录（Swatinem/rust-cache），避免后续 tag 构建重复编译
+#
+# 真实环境测试（WSL e2e、Windows 生命周期、SSH 压测、性能）依赖本机 WSL/桌面环境，
+# 不进托管 runner：本地执行 scripts/runtime/run-wsl-e2e.sh、
+# scripts/runtime/run-windows-lifecycle.sh、scripts/runtime/run-ssh-stress.sh、
+# scripts/perf/run-perf.sh。标记 #[ignore] 的 WSL/SSH 集成测试在 CI 中跳过。
+
+on:
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: windows check+test+release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rabby-windows
+          cache-targets: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: docs check --check
+        run: cargo run --quiet -p rabby-docs -- --check
+      - name: cargo check --workspace --exclude rabby-gui
+        run: cargo check --workspace --exclude rabby-gui
+      - name: cargo test --workspace --exclude rabby-gui
+        run: cargo test --workspace --exclude rabby-gui
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "${env:ProgramFiles}\NSIS\makensis.exe"
+          )
+          if (-not (@($candidates | Where-Object { Test-Path $_ }).Count -gt 0) -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+      - name: cargo check -p rabby-gui
+        run: cargo check -p rabby-gui
+      - name: Build release executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 与非 GUI 分开编译，避免 GUI 专属特性经 Cargo feature 统一进入 Core/CLI。
+          cargo build --release -p rabby-cli -p rabby-core
+          cargo build --release -p rabby-gui
+      - name: Package installer and portable artifacts
+        shell: bash
+        run: bash scripts/packaging/package-windows.sh --skip-build
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          assets=(
+            dist/Rabby-*-windows-x64-setup.exe
+            dist/Rabby-*-windows-x64-portable.zip
+            dist/SHA256SUMS.txt
+          )
+          prerelease=()
+          case "$tag" in
+            *alpha*|*beta*|*rc*|*pre*) prerelease+=(--prerelease) ;;
+          esac
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --title "Rabby ${tag}" \
+              --generate-notes \
+              "${prerelease[@]}"
+          fi

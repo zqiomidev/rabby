@@ -1,0 +1,111 @@
+---
+id: 08-logging
+title: "日志记录与高亮"
+summary: "调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构"
+type: spec
+status: current
+order: 8
+updated: 2026-12-28
+related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
+---
+
+# 日志记录与高亮
+
+## 1. 日志分类
+
+| 类型 | 来源 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| 调试日志（app log） | Core / CLI / GUI / MCP Server 的 `tracing` | 开启（info） | 故障排查与审计辅助 |
+| 会话日志（session log） | 终端会话输出/输入 | 默认关闭 | 保存终端交互历史；由 Core 原生 `rabby_logging::SessionLogSink` 写盘 |
+| 审计日志 | Core 操作审计 | 开启 | 记录 `source`/`session_id`/操作摘要，不含载荷与秘密 |
+
+安全约束（硬性）：
+
+- 任何日志、错误、RPC/MCP 响应与界面都不得出现秘密明文：keychain 值、SSH 密码/passphrase、MCP Token、`secret://` 解析结果、完整环境变量。
+- 会话日志可能包含屏幕输出中的敏感信息，默认关闭；`terminal_input` 默认 false，手动开启录制时也强制 `input=false, output=true`。
+- 写入失败不得阻塞终端 Actor/UI（有界队列 + 后台 writer）；日志中的敏感开关与路径诊断遵循 Profile 校验。
+- 不提供可信 SHM 日志数据面：现有 SHM 是有损/重同步的终端显示加速，不用于日志写盘。
+
+## 2. 时间戳与格式
+
+- 默认 RFC 3339；`timezone: local | utc`。文本前缀 `<timestamp> <LEVEL> <component> <message>`；JSONL 字段 `ts/level/component/session_id/message`。
+- 会话日志格式：`raw`（原始输出字节）| `text` | `jsonl`；时间戳按写入块生成，不依赖文件 mtime。
+- 文件名时间戳使用文件系统安全格式，与内容时间戳解耦。
+
+## 3. 轮转与保留
+
+- 时间轮转 `hourly | daily | weekly | none`，大小轮转 `max_size_mb`（先触发者生效）；切分不拆断 UTF-8 字符/逻辑行。
+- 保留策略 `max_files` 与 `max_age_days`；只清理本应用命名的归档文件。
+- 归档命名 `<prefix>.<timestamp>[.<seq>].log`（可选 `.log.gz`）；轮转顺序为关闭旧文件 → 重命名 → 新建活跃文件；忽略损坏的临时文件。
+- 调试日志（app log）始终使用固定策略：按 1 MiB 大小轮转、最多保留 5 个归档、不按时间/年龄清理、不压缩；`global.logging.app.rotation` 已移除，配置中出现按未知字段拒绝。
+- 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `RABBY_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
+- 不读取/不迁移旧版 `~/.config/rabby` 的配置/插件/日志数据。
+
+## 4. 配置（`global.logging` 与 `runtime.logging`）
+
+```yaml
+logging:
+  level: info
+  terminal_input: false
+  environment: false
+  timezone: local
+  app:
+    enabled: true
+    # dir: <data-root>/logs
+    format: text              # text | jsonl（轮转固定 5 × 1 MiB，不可配置）
+  sessions:
+    feature_enabled: true     # 会话日志功能总开关（默认 true）；false 时不录制且关闭显式开启
+    enabled: false            # 新建会话默认是否录制
+    # dir: <data-root>/logs/sessions
+    format: raw               # raw | text | jsonl
+    timestamps: true
+    rotation: { schedule: daily, max_size_mb: 50, max_files: 20, max_age_days: 30, compress: false }
+  highlights_enabled: true    # 终端高亮总开关（默认 true）
+  highlights: []              # 默认组规则，见 §6
+  highlight_groups: {}        # 命名高亮组（按会话/配置分组绑定；内置与 ~/.ssh/config 导入虚拟分组 __builtin__/__sshconfig__ 可显示但默认不启用），见 §6
+  highlight_default_group: default  # 默认高亮组：缺省/空/default=隐式默认组 logging.highlights；命名组 id=该组作为默认组
+```
+
+`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
+
+## 5. Core 原生日志架构落点
+
+会话录制是 **Core 原生内置功能**（不是插件）：核心写盘/格式化/轮转/保留由 `crates/logging` 的 `rabby_logging::SessionLogSink` 实现，Core（`apps/core/src/rpc.rs`）直接持有 `session_log_opener` / `session_logging`，不再经过任何 `CoreExtensions` / `SessionLogProvider` 插件间接层。
+
+- **配置与采集**：Core 合并 `global.logging` + `runtime.logging` 解析 `ResolvedSessionLog`，Terminal Actor 负责输出采集/缓冲、安全边界与生命周期；`SessionLogSink` 经 `Box<dyn SessionLogTarget>` 注入 Actor。
+- **无插件开关/无 `plugin_disabled`**：不再存在 `com.rabby.builtin.logging` 插件、manifest、动作（`toggle-recording`/`recording-status`）或 `plugins.entries` 禁用语义；`session.logging` 直接按配置与安全规则工作。`plugins.entries` 中的 `com.rabby.builtin.logging` 只是普通配置条目，不匹配任何已发现插件（不产生插件，也不影响原生录制）。
+- **GUI / CLI**：GUI 状态栏原生录制段点击直接调用 Core `session.logging` RPC（`IpcClient::session_logging`，连接固定 `source=gui`）；CLI `rabby logs` 为原生内置命令，只读列出会话日志文件元数据（文件名/大小/修改时间），支持 `--dir`/`--limit`，默认 `<data-root>/logs/sessions`；不读取 `global.logging.sessions.dir`、不读取也不输出日志内容。
+- **高亮**：`crates/logging/src/highlights.rs` 定义规则模型/校验/编译与行匹配（`HighlightRuleSet`/`HighlightRuleCache`）；`crates/terminal-render/src/highlights.rs` 负责逻辑行到显示列 cell 的映射与样式叠加；GUI `TerminalElement` 仅对可见行应用，不修改终端模型或 IPC snapshot/delta。
+- 外部插件若声明 `session.logging` 权限，需 Manifest 声明 + `global.yaml` 授权，操作审计 `source=plugin`；`secret`/keychain 类权限仍硬禁止。插件连接的 `source=plugin` 由 Core 强制，不可伪造。
+
+## 6. 正则高亮规则
+
+```yaml
+logging:
+  highlights:
+    - id: errors
+      pattern: '(?i)\b(ERROR|FATAL|panic)\b'
+      scope: terminal_output      # terminal_output | app_log | both
+      style: { fg: "#FF6B6B", bg: "#3B1F1F", bold: true, underline: true }
+      priority: 100
+      action: highlight           # 当前仅 highlight；alert/badge 预留
+```
+
+语义：
+
+- 默认 `enabled: true`、`scope: both`、`priority: 0`、`action: highlight`；`name` 可选；`id` 非空且唯一（重复后续禁用）。
+- `match_mode` 默认 `regex`（Rust `regex` 线性时间引擎）或 `literal`（按字面量子串匹配，特殊字符自动转义）；`pattern` ≤512 字符，空/无效/超长在 `profile.validate` 产生 `profile.semantic.logging_highlight_*` 诊断并禁用该规则，不影响其它规则；零宽匹配渲染忽略。
+- 命名高亮组位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）：按会话 Profile id 或配置分组匹配组，组内规则覆盖默认规则；配置文件中的 `enabled: false` 可为绑定会话关闭高亮（GUI 不提供每组开关，统一在「会话绑定」中选择「关闭高亮」）；未命中任何组时使用默认组规则；会话绑定页显示用户分组/未分组以及内置（`__builtin__`）与 `~/.ssh/config` 导入（`__sshconfig__`）虚拟分组，后两者及其中会话默认保持默认回退、不自动绑定，需用户手动选择绑定后写入 `groups`/`sessions`。`highlights_enabled: false` 全局关闭。同名/无效组规则同样由 `profile.validate` 产生组作用域诊断。
+- 默认组可配置（`logging.highlight_default_group`）：缺省/空/`"default"` 表示使用隐式默认组 `logging.highlights`；值为命名组 id 时，未绑定会话（含内置会话）使用该命名组的规则（尊重该组 `enabled: false`，此时关闭高亮）；显式会话/配置分组绑定仍优先于默认组；指向不存在的命名组时回退 `logging.highlights`。GUI 高亮组行通过星标设置默认组（隐式默认组写回 `"default"`，命名为该组 id）；当前默认的命名组不可删除，需先将其他组设为默认。
+- 默认组 `logging.highlights` 缺省时带有常用默认规则（时间戳、IPv4/IPv6、MAC 地址、日志级别 ERROR/WARN/INFO/DEBUG、URL、UUID）；这些规则与用户规则完全一致，可在「高亮组 → 默认组」中直接编辑/删除，显式写入 `highlights: []` 可清空默认组。不存在独立的“内置高亮组/内置模板”概念。
+- 匹配按渲染逻辑行（去尾部空白）；子串按显示列宽映射回 cell span，正确处理 CJK/emoji/组合字符。多规则按 `priority` 降序、同级配置顺序，先匹配优先，不重复叠加；未指定样式属性保留原 ANSI/主题样式；三态属性 `true` 强制开启、`false` 强制关闭、省略保留。
+- `action` 仅 `highlight` 生效；`alert`/`badge` 产生 warning 并忽略；未知值为 error。规则数 >50 产生性能 warning。
+- 扩展预留：告警/计数徽标；规则只影响显示，不支持执行脚本/外发内容。
+
+## 7. 验收要点
+
+1. 调试/会话日志时间戳与 `timezone` 正确；轮转（时间/大小）、保留清理与归档命名正确，不截断字符/行。
+2. 慢磁盘不阻塞终端；日志/错误无秘密明文；会话日志默认关闭，录制开关状态在状态栏与 `SessionInfo.recording` 一致。
+3. 原生日志不受插件开关影响（不存在 `plugin_disabled` 语义）；关闭默认录制或实时停用后不新建/续写日志且不崩溃；CLI `logs` 只返回元数据。
+4. 高亮：优先级/多规则/宽字符映射正确，无效正则在 `profile.validate` 报诊断，仅可见行处理无明显性能回退。
+5. 配置热更新仅影响后续日志与显示；跨平台数据目录解析正确。

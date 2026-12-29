@@ -1,0 +1,14 @@
+[package]
+name = "rabby-wasm-plugin-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Minimal no_std ABI SDK for Rabby WASM plugins executed inside Core (docs/10)"
+
+[dependencies]
+dlmalloc = { version = "0.2", features = ["global"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

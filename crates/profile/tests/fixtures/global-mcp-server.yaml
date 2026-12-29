@@ -1,0 +1,24 @@
+schema_version: 1
+id: global
+kind: global
+name: Global (MCP Server fixture)
+mcp_server:
+  enabled: true
+  transports:
+    - stdio
+    - streamable-http
+  http:
+    bind: 127.0.0.1:8787
+    auth:
+      token_secret: secret://mcp/server/token
+  permissions:
+    default: allow
+    tools:
+      allow:
+        - terminal_status
+        - session.list
+        - session_snapshot
+        - session_wait
+        - command_run
+      deny:
+        - profile_save

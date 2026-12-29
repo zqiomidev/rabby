@@ -1,0 +1,64 @@
+[package]
+name = "rabby-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = ["gpu"]
+# GPUI is pre-1.0; the entire GPU stack is isolated behind this feature so a
+# platform build failure can be bypassed with `--no-default-features`.
+gpu = [
+    "dep:gpui",
+    "dep:gpui_platform",
+    "dep:gpui-kit",
+    "dep:accesskit",
+]
+# Headless gpui-kit integration tests for the connections UI. Kept opt-in so
+# normal GPU builds and the non-GPU test build do not pull test-support.
+gpu-test = ["gpu", "gpui-kit/test-support"]
+
+[dependencies]
+rabby-brand.workspace = true
+rabby-paths = { workspace = true }
+rabby-profile = { workspace = true, features = ["validation"] }
+rabby-protocol = { workspace = true }
+rabby-ipc = { workspace = true }
+interprocess = { workspace = true }
+rabby-logging = { workspace = true }
+rabby-terminal-input = { workspace = true }
+rabby-terminal-render = { workspace = true }
+rabby-theme = { workspace = true }
+rabby-secrets = { workspace = true }
+rabby-ui-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+base64 = "0.21"
+rand.workspace = true
+rust-i18n = { workspace = true }
+sys-locale = { workspace = true }
+
+# Pinned to versions verified to build on Rust 1.98.1 / Windows 11.
+# gpui-pre 0.3.16 / gpui 0.3.0 fail on unstable `str::trim_prefix`.
+gpui = { package = "gpui-pre", version = "=0.3.12", optional = true }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", optional = true }
+gpui-kit = { version = "=0.10.0", default-features = false, optional = true }
+# Same major as gpui's AccessKit (0.24) for Element::write_a11y_info.
+accesskit = { version = "0.24", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
+] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

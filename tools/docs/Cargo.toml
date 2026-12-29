@@ -1,0 +1,17 @@
+[package]
+name = "rabby-docs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Validate Rabby documentation metadata and generate documentation indexes"
+publish = false
+
+[[bin]]
+name = "rabby-docs"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_yaml = { workspace = true }
