@@ -1,13 +1,18 @@
-//! Agent-friendly CLI client for rabby Core.
+//! CLI client for rabby Core.
 //!
 //! All Core-backed commands talk to Core over the shared operation layer
-//! (`crates/core-client`) and print JSON. Ordinary commands (including `attach`
-//! and `profile import`) automatically start a detached Core daemon when none
-//! is running (single-instance lock + socket readiness wait) and connect
-//! directly otherwise. `mcp` stays a thin launcher for `rabby-daemon --mcp-stdio`
-//! and `secret` uses the local keychain; neither starts Core.
-//! `plugin validate/enable/disable`, `logs` and `gui` are local commands that
-//! neither connect to nor start Core.
+//! (`crates/core-client`). By default commands print concise human-friendly
+//! text; the global `--json` flag prints the structured JSON contract used by
+//! scripts and Agents (`{result, data}` / `{code, message}` errors). Ordinary
+//! commands (including `attach` and `profile import`) automatically start a
+//! detached Core daemon when none is running (per-user single-instance lock +
+//! endpoint discovery + socket readiness wait) and connect directly otherwise.
+//! `mcp` requires explicit `--json` and stays a thin launcher for
+//! `rabby-daemon --mcp-stdio`; `secret` uses the local keychain; neither starts
+//! Core. `plugin validate/enable/disable`, `logs` and `gui` are local commands
+//! that neither connect to nor start Core.
+
+mod human;
 
 use std::{
     collections::BTreeMap,
@@ -18,30 +23,38 @@ use std::{
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rabby_core_client::{
-    ensure_core_running, parse_target, recv_event, spawn_message_reader, stream_events,
-    BlockingClient, ClientError, CommandRunParams, ProfileCreateParams, ProfileIdParams,
-    ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
-    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
-    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
-    SessionWaitParams, SnapshotFormat, StreamOutcome,
+    ensure_core_endpoint, parse_target, recv_event, resolve_endpoint, spawn_message_reader,
+    stream_events, BlockingClient, ClientError, CommandRunParams, ProfileCreateParams,
+    ProfileIdParams, ProfileImportParams, ProfileSaveParams, SessionCloseParams,
+    SessionFocusParams, SessionHistoryParams, SessionInputParams, SessionLoggingParams,
+    SessionOpenParams, SessionReadParams, SessionReconnectParams, SessionResizeParams,
+    SessionSnapshotParams, SessionStatsParams, SessionWaitParams, SnapshotFormat, StreamOutcome,
 };
-use rabby_ipc::resolve_socket_name;
 use rabby_protocol::{ClientSource, Event, McpServerStatus, SessionState};
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Parser)]
 #[command(
     name = rabby_brand::CLI_BIN,
-    about = "Agent-friendly CLI client for rabby Core",
-    long_about = "Talks to the local rabby Core daemon through the shared operation layer.\n\
-                  Every command prints JSON on stdout and exits non-zero on error with a structured \
-                  {code, message} JSON object. Ordinary commands (including `attach`) auto-start Core \
-                  when it is not running (detached background process); `mcp` and `secret` stay \
-                  client-only and never start Core. `plugin validate/enable/disable`, `logs` and `gui` are local commands (no Core connection). `attach` forwards line \
-                  input by default; `--no-input` gives a read-only view."
+    about = "CLI client for rabby Core",
+    long_about = "Talks to the local rabby daemon through the shared operation layer.\n\
+                  Commands print concise human-friendly text by default; pass `--json` (before \
+                  or after the subcommand) for the structured `{result, data}` JSON contract and \
+                  structured `{code, message}` errors. Without `--json`, errors are printed to \
+                  stderr and the process exits non-zero. Ordinary commands (including `attach`) \
+                  auto-start Core when it is not running (detached background process, one daemon \
+                  per user); `mcp` requires explicit `--json` and never starts Core; `secret` stays \
+                  client-only. `plugin validate/enable/disable`, `logs` and `gui` are local \
+                  commands (no Core connection). `attach` forwards line input by default; \
+                  `--no-input` gives a read-only view. `profile watch` and `session stream` emit \
+                  JSON lines (machine streams) in both output modes."
 )]
 struct Cli {
-    /// Override Core IPC socket / named pipe name
+    /// Print structured JSON output instead of human-friendly text
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Override Core IPC socket / named pipe name (overrides discovery/default)
     #[arg(long, global = true)]
     socket: Option<String>,
 
@@ -55,12 +68,47 @@ struct Cli {
     command: Commands,
 }
 
+/// Output mode derived from the global `--json` flag.
+#[derive(Debug, Clone, Copy, Default)]
+struct Output {
+    json: bool,
+}
+
+impl Output {
+    fn emit(
+        &self,
+        value: &Value,
+        render_human: impl FnOnce(&Value) -> String,
+    ) -> Result<(), ClientError> {
+        if self.json {
+            print_json(value)
+        } else {
+            println!("{}", render_human(value));
+            Ok(())
+        }
+    }
+
+    /// Emit raw content (snapshot/read/history text) in human mode while
+    /// keeping the structured JSON value untouched in `--json` mode.
+    fn emit_content(&self, value: &Value, content: &str) -> Result<(), ClientError> {
+        if self.json {
+            print_json(value)
+        } else {
+            print!("{content}");
+            if !content.ends_with('\n') {
+                println!();
+            }
+            Ok(())
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Core daemon status, metrics and embedded MCP HTTP control
-    Core {
+    /// Daemon status, metrics and embedded MCP HTTP control
+    Daemon {
         #[command(subcommand)]
-        command: CoreCommands,
+        command: DaemonCommands,
     },
     /// Manage Profile documents (list / validate / show / create / delete / save / watch / import)
     Profile {
@@ -77,7 +125,7 @@ enum Commands {
         #[command(subcommand)]
         command: CommandCommands,
     },
-    /// Run the MCP Server over stdio (does not start Core; use --profile to open a default session)
+    /// Run the MCP Server over stdio (requires --json; never starts Core; use --profile to open a default session)
     Mcp(McpArgs),
     /// Attach to a session or Profile without a GUI (line input + incremental screen output)
     Attach(AttachArgs),
@@ -95,6 +143,89 @@ enum Commands {
     Logs(LogsArgs),
     /// Launch the Rabby GUI (rabby-gui) without changing the current directory
     Gui,
+    /// Manage remote files over SFTP (SSH sessions only; docs/15)
+    Sftp {
+        #[command(subcommand)]
+        command: SftpCommands,
+    },
+    /// Copy files over SCP v1 (SSH sessions only; no GUI; docs/15)
+    Scp {
+        #[command(subcommand)]
+        command: ScpCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SftpCommands {
+    /// Open SFTP for a session and list its home directory
+    Open { session_id: String },
+    /// Close SFTP for a session and cancel its transfers
+    Close { session_id: String },
+    /// List a remote directory
+    List { session_id: String, path: String },
+    /// Create a remote directory
+    Mkdir { session_id: String, path: String },
+    /// Rename a remote file or directory
+    Rename {
+        session_id: String,
+        from: String,
+        to: String,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Delete a remote file or directory (--recursive for non-empty dirs)
+    Delete {
+        session_id: String,
+        path: String,
+        #[arg(long)]
+        recursive: bool,
+    },
+    /// Upload local files/directories into a remote directory
+    Upload {
+        session_id: String,
+        remote_dir: String,
+        #[arg(long = "local-path", required = true)]
+        local_paths: Vec<String>,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Download remote files/directories into a local directory
+    Download {
+        session_id: String,
+        local_dir: String,
+        #[arg(long = "remote-path", required = true)]
+        remote_paths: Vec<String>,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Query active transfers for a session
+    Transfers { session_id: String },
+    /// Cancel a running transfer
+    Cancel { session_id: String, transfer_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum ScpCommands {
+    /// Copy local files/directories to a remote target (`scp -t`)
+    Upload {
+        session_id: String,
+        remote_target: String,
+        #[arg(long = "local-path", required = true)]
+        local_paths: Vec<String>,
+        #[arg(long, short)]
+        recursive: bool,
+        #[arg(long, short = 'p')]
+        preserve_times: bool,
+    },
+    /// Copy remote files/directories into a local directory (`scp -f`)
+    Download {
+        session_id: String,
+        local_target: String,
+        #[arg(long = "remote-path", required = true)]
+        remote_paths: Vec<String>,
+        #[arg(long, short)]
+        recursive: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -162,20 +293,22 @@ struct PluginEnableArgs {
 }
 
 #[derive(Debug, Subcommand)]
-enum CoreCommands {
+enum DaemonCommands {
     /// Handshake and query real Core version / uptime / session count
     Status,
     /// Print aggregate Core transport/performance counters (bytes, frames, drops, resyncs, RSS)
     Metrics,
+    /// Gracefully shut down the Core daemon (closes sessions, flushes logs/state)
+    Shutdown,
     /// Query or control Core's embedded Streamable HTTP MCP listener
     Mcp {
         #[command(subcommand)]
-        command: CoreMcpCommands,
+        command: DaemonMcpCommands,
     },
 }
 
 #[derive(Debug, Subcommand)]
-enum CoreMcpCommands {
+enum DaemonMcpCommands {
     /// Show embedded MCP HTTP status (never contains tokens)
     Status,
     /// Start the embedded MCP HTTP listener
@@ -479,7 +612,12 @@ struct SecretSetArgs {
     from_env: Option<String>,
 }
 
+fn args_request_json() -> bool {
+    std::env::args().skip(1).any(|arg| arg == "--json")
+}
+
 fn main() {
+    let requested_json = args_request_json();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -491,69 +629,94 @@ fn main() {
                     std::process::exit(if matches!(error.kind(), ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) { 2 } else { 0 });
                 }
                 _ => {
-                    // Usage errors are reported as structured JSON too.
                     let message = error.to_string().trim().to_string();
-                    let client_error = ClientError::invalid_argument(message);
-                    std::process::exit(fail(&client_error));
+                    if requested_json {
+                        // Usage errors keep the structured JSON contract with --json.
+                        let client_error = ClientError::invalid_argument(message);
+                        std::process::exit(fail(&client_error, true));
+                    }
+                    eprintln!("error: {message}");
+                    std::process::exit(2);
                 }
             }
         }
     };
-    let code = run(cli);
+    let out = Output { json: cli.json };
+    let code = run(cli, out);
     std::process::exit(code);
 }
 
-fn run(cli: Cli) -> i32 {
-    let Cli { socket, command, background } = cli;
-    let socket = resolve_socket_name(socket.as_deref());
+fn run(cli: Cli, out: Output) -> i32 {
+    let Cli { json: _, socket, command, background } = cli;
+    let socket = socket.filter(|s| !s.trim().is_empty());
     match command {
         // Local commands: no Core required, and `mcp` must never launch Core.
-        Commands::Secret { command } => match run_secret(&command) {
+        Commands::Secret { command } => match run_secret(&command, out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
-        Commands::Mcp(args) => run_mcp(&socket, args, background),
-        Commands::Gui => match run_gui() {
+        Commands::Mcp(args) => run_mcp(socket.as_deref(), args, background, out.json),
+        Commands::Gui => match run_gui(out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
         // Plugin validate/enable/disable edit local config only.
         Commands::Plugin {
             command: PluginCommands::Validate(args),
-        } => match run_plugin_validate(args) {
+        } => match run_plugin_validate(args, out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
         Commands::Plugin {
             command: PluginCommands::Enable(args),
-        } => match run_plugin_toggle(&args.id, true, args.operations, args.events) {
+        } => match run_plugin_toggle(&args.id, true, args.operations, args.events, out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
         Commands::Plugin {
             command: PluginCommands::Disable { id },
-        } => match run_plugin_toggle(&id, false, Vec::new(), Vec::new()) {
+        } => match run_plugin_toggle(&id, false, Vec::new(), Vec::new(), out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
         // `logs` is a native built-in CLI command (read-only log metadata).
-        Commands::Logs(args) => match run_logs_command(&args) {
+        Commands::Logs(args) => match run_logs_command(&args, out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
-        other => match run_core_command(&socket, other, background) {
+        // `attach` stays an interactive terminal view; it never emits JSON.
+        other => match run_core_command(socket.as_deref(), other, background, out) {
             Ok(()) => 0,
-            Err(error) => fail(&error),
+            Err(error) => fail(&error, out.json),
         },
     }
 }
 
-/// Print a structured error object on stdout and return exit code 1.
-fn fail(error: &ClientError) -> i32 {
+/// Report an error. With `--json` the structured `{code, message}` object is
+/// printed on stdout (existing contract); otherwise a readable message goes to
+/// stderr (non-zero exit is returned by the caller).
+fn fail(error: &ClientError, json: bool) -> i32 {
+    if json {
+        print_json_error(error);
+    } else {
+        eprintln!("{}", format_error_human(error));
+    }
+    1
+}
+
+fn print_json_error(error: &ClientError) {
     let text = serde_json::to_string_pretty(&error.to_value())
         .unwrap_or_else(|_| format!("{{\"code\":\"{}\",\"message\":\"{}\"}}", error.code, error.message));
     println!("{text}");
-    1
+}
+
+/// Pure human-readable error line (stderr in default mode).
+fn format_error_human(error: &ClientError) -> String {
+    if error.code.is_empty() {
+        format!("error: {}", error.message)
+    } else {
+        format!("error: {} (code: {})", error.message, error.code)
+    }
 }
 
 fn print_json(value: &Value) -> Result<(), ClientError> {
@@ -580,12 +743,19 @@ fn read_profile_content(file: Option<&Path>) -> Result<String, ClientError> {
     }
 }
 
-/// Ordinary CLI commands: ensure Core is running (auto-start when needed) and
+/// Ordinary CLI commands: resolve the Core endpoint (explicit override ->
+/// discovery file -> default socket), auto-start a daemon when needed and
 /// connect with the fixed `cli` audit source.
-fn run_core_command(socket: &str, command: Commands, background: bool) -> Result<(), ClientError> {
-    ensure_core_running(socket)?;
-    let client = BlockingClient::connect(socket, ClientSource::Cli)?;
-    execute(client, socket, command, background)
+fn run_core_command(
+    socket_explicit: Option<&str>,
+    command: Commands,
+    background: bool,
+    out: Output,
+) -> Result<(), ClientError> {
+    let endpoint = ensure_core_endpoint(socket_explicit)?;
+    let socket = endpoint.socket;
+    let client = BlockingClient::connect(&socket, ClientSource::Cli)?;
+    execute(client, &socket, command, background, out)
 }
 
 fn execute(
@@ -593,28 +763,45 @@ fn execute(
     socket: &str,
     command: Commands,
     background: bool,
+    out: Output,
 ) -> Result<(), ClientError> {
     match command {
-        Commands::Core { command } => match command {
-            CoreCommands::Status => run_core_status(&mut client),
-            CoreCommands::Metrics => {
+        Commands::Daemon { command } => match command {
+            DaemonCommands::Status => run_daemon_status(&mut client, out),
+            DaemonCommands::Metrics => {
                 let metrics = client.system_metrics()?;
-                print_json(&json!({"result": "metrics", "data": metrics}))
+                out.emit(&json!({"result": "metrics", "data": metrics}), human::render_metrics)
             }
-            CoreCommands::Mcp { command } => run_core_mcp(&mut client, command),
+            DaemonCommands::Shutdown => {
+                client.system_shutdown()?;
+                out.emit(
+                    &json!({"result": "shutdown", "data": {"shutting_down": true}}),
+                    human::render_daemon_shutdown,
+                )
+            }
+            DaemonCommands::Mcp { command } => run_daemon_mcp(&mut client, command, out),
         },
         Commands::Profile { command } => match command {
             ProfileCommands::List => {
                 let result = client.profile_list()?;
-                print_json(&json!({"result": "profiles", "data": result.profiles}))
+                out.emit(
+                    &json!({"result": "profiles", "data": result.profiles}),
+                    human::render_profiles,
+                )
             }
             ProfileCommands::Validate { id } => {
                 let result = client.profile_validate(ProfileIdParams { id })?;
-                print_json(&json!({"result": "diagnostics", "data": result.diagnostics}))
+                out.emit(
+                    &json!({"result": "diagnostics", "data": result.diagnostics}),
+                    human::render_diagnostics,
+                )
             }
             ProfileCommands::Show { id } => {
                 let result = client.profile_show(ProfileIdParams { id })?;
-                print_json(&json!({"result": "profile", "data": result.profile}))
+                out.emit(
+                    &json!({"result": "profile", "data": result.profile}),
+                    human::render_profile_document,
+                )
             }
             ProfileCommands::Create(args) => {
                 let content = read_profile_content(args.file.as_deref())?;
@@ -622,63 +809,78 @@ fn execute(
                     id: args.id,
                     content,
                 })?;
-                print_json(&json!({
+                let value = json!({
                     "result": "created",
                     "data": {
                         "id": result.id,
                         "saved": result.saved,
                         "revision": result.revision,
                     }
-                }))
+                });
+                out.emit(&value, human::render_profile_created)
             }
             ProfileCommands::Delete { id } => {
                 client.profile_delete(&id)?;
-                print_json(&json!({"result": "deleted", "data": {"id": id}}))
+                let value = json!({"result": "deleted", "data": {"id": id}});
+                out.emit(&value, human::render_profile_deleted)
             }
             ProfileCommands::Save(args) => {
                 let content = read_profile_content(args.file.as_deref())?;
+                let id = args.id;
                 let result = client.profile_save(ProfileSaveParams {
-                    id: args.id,
+                    id: id.clone(),
                     expected_revision: args.revision,
                     content,
                 })?;
-                print_json(&json!({
+                let value = json!({
                     "result": "saved",
                     "data": {"revision": result.revision}
-                }))
+                });
+                if out.json {
+                    print_json(&value)
+                } else {
+                    println!("{}", human::render_profile_saved(&id, &value));
+                    Ok(())
+                }
             }
             ProfileCommands::Watch(args) => run_profile_watch(client, args),
-            ProfileCommands::Import(args) => run_profile_import(&mut client, args),
+            ProfileCommands::Import(args) => run_profile_import(&mut client, args, out),
         },
         Commands::Session { command } => match command {
             SessionCommands::Open { profile_id } => {
-                run_session_open(&mut client, &profile_id, background)
+                run_session_open(&mut client, &profile_id, background, out)
             }
             SessionCommands::OpenDir { directory } => {
                 let result = client.session_open_directory(&directory)?;
-                print_session_open(&result)
+                print_session_open(&result, out)
             }
             SessionCommands::List => {
                 let result = client.session_list()?;
-                print_json(&json!({
-                    "result": "sessions",
-                    "data": result.sessions,
-                    "focused_session_id": result.focused_session_id,
-                }))
+                out.emit(
+                    &json!({
+                        "result": "sessions",
+                        "data": result.sessions,
+                        "focused_session_id": result.focused_session_id,
+                    }),
+                    human::render_sessions,
+                )
             }
             SessionCommands::Close { session_id } => {
                 let result = client.session_close(SessionCloseParams {
                     session_id,
                 })?;
-                print_json(&json!({"result": "ok", "data": result}))
+                let value = json!({"result": "ok", "data": result});
+                out.emit(&value, human::render_session_close)
             }
             SessionCommands::Focus { session_id } => {
                 let result = client.session_focus(SessionFocusParams { session_id })?;
-                print_json(&json!({"result": "sessionFocus", "data": result}))
+                let value = json!({"result": "sessionFocus", "data": result});
+                out.emit(&value, human::render_session_focus)
             }
             SessionCommands::Reconnect { session_id } => {
                 let result = client.session_reconnect(SessionReconnectParams { session_id })?;
-                print_json(&json!({"result": "sessionReconnect", "data": result}))
+                let value = json!({"result": "sessionReconnect", "data": result});
+                out.emit(&value, human::render_session_reconnect)
             }
             SessionCommands::Logging(args) => {
                 let enabled = if args.on {
@@ -692,18 +894,31 @@ fn execute(
                     session_id: args.session_id,
                     enabled,
                 })?;
-                print_json(&json!({"result": "sessionLogging", "data": result}))
+                let value = json!({"result": "sessionLogging", "data": result});
+                out.emit(&value, human::render_session_logging)
             }
             SessionCommands::Stats { session_id } => {
                 let result = client.session_stats(SessionStatsParams { session_id })?;
-                print_json(&json!({"result": "sessionStats", "data": result}))
+                let value = json!({"result": "sessionStats", "data": result});
+                out.emit(&value, human::render_session_stats)
             }
             SessionCommands::History(args) => {
                 let result = client.session_history(SessionHistoryParams {
                     session_id: args.session_id,
                     max_lines: args.max_lines,
                 })?;
-                print_json(&json!({"result": "history", "data": result}))
+                let value = json!({"result": "history", "data": result});
+                if out.json {
+                    print_json(&value)
+                } else {
+                    let text = result
+                        .lines
+                        .iter()
+                        .map(rabby_core_client::line_text)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    out.emit_content(&value, &text)
+                }
             }
             SessionCommands::Read(args) => {
                 let result = client.session_read(SessionReadParams {
@@ -712,9 +927,10 @@ fn execute(
                     max_bytes: args.max_bytes,
                     filter: args.filter,
                 })?;
-                print_json(&json!({"result": "sessionRead", "data": result}))
+                let value = json!({"result": "sessionRead", "data": result});
+                out.emit_content(&value, &result.text)
             }
-            SessionCommands::Input(args) => run_session_input(&mut client, args),
+            SessionCommands::Input(args) => run_session_input(&mut client, args, out),
             SessionCommands::Resize(args) => {
                 let result = client.session_resize(SessionResizeParams {
                     session_id: args.session_id,
@@ -723,16 +939,25 @@ fn execute(
                     pixel_width: Some(args.pixel_width),
                     pixel_height: Some(args.pixel_height),
                 })?;
-                print_json(&json!({"result": "ok", "data": result}))
+                let value = json!({"result": "ok", "data": result});
+                out.emit(&value, human::render_session_resize)
             }
             SessionCommands::Snapshot(args) => {
+                let explicit_json_format = matches!(args.format, SnapshotFormatArg::Json);
                 let result = client.session_snapshot(SessionSnapshotParams {
                     session_id: args.session_id,
                     format: Some(SnapshotFormat::from(args.format)),
                 })?;
-                print_json(&json!({"result": "snapshot", "data": result}))
+                let value = json!({"result": "snapshot", "data": result});
+                if out.json || explicit_json_format {
+                    // `--format json` is an explicit structured-format request
+                    // (raw lines/styles); keep it JSON even without global --json.
+                    print_json(&value)
+                } else {
+                    out.emit_content(&value, &result.text)
+                }
             }
-            SessionCommands::Wait(args) => run_session_wait(&mut client, args),
+            SessionCommands::Wait(args) => run_session_wait(&mut client, args, out),
             SessionCommands::Stream(args) => run_session_stream(client, args),
         },
         Commands::Command { command } => match command {
@@ -759,7 +984,8 @@ fn execute(
                     session_id,
                     background,
                 })?;
-                print_json(&json!({"result": "ok", "data": result}))
+                let value = json!({"result": "ok", "data": result});
+                out.emit(&value, human::render_command_run)
             }
         },
         Commands::Attach(args) => run_attach(client, socket, args, background),
@@ -770,21 +996,113 @@ fn execute(
         Commands::Plugin { command } => match command {
             PluginCommands::List => {
                 let result = client.plugin_list()?;
-                print_json(&json!({"result": "pluginList", "data": result.plugins}))
+                out.emit(
+                    &json!({"result": "pluginList", "data": result.plugins}),
+                    human::render_plugin_list,
+                )
             }
             PluginCommands::Status { id } => {
                 let result = client.plugin_status(rabby_core_client::PluginStatusParams {
                     plugin_id: id,
                 })?;
-                print_json(&json!({"result": "pluginStatus", "data": result}))
+                let value = json!({"result": "pluginStatus", "data": result});
+                out.emit(&value, human::render_plugin_status)
             }
-            PluginCommands::Action(args) => run_plugin_action(client, args),
+            PluginCommands::Action(args) => run_plugin_action(client, args, out),
             PluginCommands::Validate(_)
             | PluginCommands::Enable(_)
             | PluginCommands::Disable { .. } => {
                 unreachable!("local plugin commands are handled before connecting to Core")
             }
         },
+        Commands::Sftp { command } => run_sftp_command(&mut client, command, out),
+        Commands::Scp { command } => run_scp_command(&mut client, command, out),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SFTP / SCP commands (docs/15; CLI + MCP, no GUI for SCP)
+// ---------------------------------------------------------------------------
+
+fn run_sftp_command(
+    client: &mut BlockingClient,
+    command: SftpCommands,
+    out: Output,
+) -> Result<(), ClientError> {
+    use rabby_core_client::{
+        SftpCancelParams, SftpDeleteParams, SftpDownloadParams, SftpPathParams, SftpRenameParams,
+        SftpSessionParams, SftpUploadParams,
+    };
+    match command {
+        SftpCommands::Open { session_id } => {
+            let r = client.sftp_open(SftpSessionParams { session_id })?;
+            out.emit(&json!({"result": "sftpListed", "data": r}), human::render_sftp_listed)
+        }
+        SftpCommands::Close { session_id } => {
+            client.sftp_close(SftpSessionParams { session_id })?;
+            out.emit(&json!({"result": "ok", "data": {}}), human::render_ok)
+        }
+        SftpCommands::List { session_id, path } => {
+            let r = client.sftp_list(SftpPathParams { session_id, path })?;
+            out.emit(&json!({"result": "sftpListed", "data": r}), human::render_sftp_listed)
+        }
+        SftpCommands::Mkdir { session_id, path } => {
+            client.sftp_mkdir(SftpPathParams { session_id, path })?;
+            out.emit(&json!({"result": "ok", "data": {}}), human::render_ok)
+        }
+        SftpCommands::Rename { session_id, from, to, overwrite } => {
+            client.sftp_rename(SftpRenameParams { session_id, from, to, overwrite })?;
+            out.emit(&json!({"result": "ok", "data": {}}), human::render_ok)
+        }
+        SftpCommands::Delete { session_id, path, recursive } => {
+            client.sftp_delete(SftpDeleteParams { session_id, path, recursive })?;
+            out.emit(&json!({"result": "ok", "data": {}}), human::render_ok)
+        }
+        SftpCommands::Upload { session_id, remote_dir, local_paths, overwrite } => {
+            let r = client.sftp_upload(SftpUploadParams { session_id, local_paths, remote_dir, overwrite })?;
+            out.emit(&json!({"result": "sftpTransfer", "data": r}), human::render_sftp_transfer)
+        }
+        SftpCommands::Download { session_id, local_dir, remote_paths, overwrite } => {
+            let r = client.sftp_download(SftpDownloadParams { session_id, remote_paths, local_dir, overwrite })?;
+            out.emit(&json!({"result": "sftpTransfer", "data": r}), human::render_sftp_transfer)
+        }
+        SftpCommands::Transfers { session_id } => {
+            let r = client.sftp_transfers(SftpSessionParams { session_id })?;
+            out.emit(&json!({"result": "sftpTransfers", "data": r}), human::render_sftp_transfers)
+        }
+        SftpCommands::Cancel { session_id, transfer_id } => {
+            client.sftp_cancel(SftpCancelParams { session_id, transfer_id })?;
+            out.emit(&json!({"result": "ok", "data": {}}), human::render_ok)
+        }
+    }
+}
+
+fn run_scp_command(
+    client: &mut BlockingClient,
+    command: ScpCommands,
+    out: Output,
+) -> Result<(), ClientError> {
+    use rabby_core_client::{ScpDownloadParams, ScpUploadParams};
+    match command {
+        ScpCommands::Upload { session_id, remote_target, local_paths, recursive, preserve_times } => {
+            let r = client.scp_upload(ScpUploadParams {
+                session_id,
+                local_paths,
+                remote_target,
+                recursive,
+                preserve_times,
+            })?;
+            out.emit(&json!({"result": "sftpTransfer", "data": r}), human::render_sftp_transfer)
+        }
+        ScpCommands::Download { session_id, local_target, remote_paths, recursive } => {
+            let r = client.scp_download(ScpDownloadParams {
+                session_id,
+                remote_paths,
+                local_target,
+                recursive,
+            })?;
+            out.emit(&json!({"result": "sftpTransfer", "data": r}), human::render_sftp_transfer)
+        }
     }
 }
 
@@ -796,7 +1114,7 @@ fn execute(
 const DEFAULT_LOGS_LIMIT: usize = 100;
 const MAX_LOGS_LIMIT: usize = 1000;
 
-fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
+fn run_logs_command(args: &LogsArgs, output: Output) -> Result<(), ClientError> {
     let resolved = match &args.dir {
         Some(dir) => dir.clone(),
         None => rabby_paths::logs_dir().join("sessions"),
@@ -849,7 +1167,7 @@ fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
             })
         })
         .collect();
-    print_json(&json!({
+    let value = json!({
         "result": "logs",
         "data": {
             "dir": resolved.to_string_lossy(),
@@ -857,7 +1175,8 @@ fn run_logs_command(args: &LogsArgs) -> Result<(), ClientError> {
             "files": items,
             "truncated": truncated,
         }
-    }))
+    });
+    output.emit(&value, human::render_logs)
 }
 
 // ---------------------------------------------------------------------------
@@ -911,7 +1230,7 @@ fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
     })
 }
 
-fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
+fn run_plugin_validate(args: PluginValidateArgs, output: Output) -> Result<(), ClientError> {
     if !args.path.exists() {
         return Err(ClientError::invalid_argument(format!(
             "plugin path '{}' does not exist",
@@ -925,7 +1244,7 @@ fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
         .as_ref()
         .map(|m| m.wire_contributions())
         .unwrap_or_default();
-    let out = json!({
+    let value = json!({
         "result": "pluginValidate",
         "data": {
             "id": discovered.id,
@@ -941,7 +1260,7 @@ fn run_plugin_validate(args: PluginValidateArgs) -> Result<(), ClientError> {
             "contributions": wire,
         }
     });
-    print_json(&out)
+    output.emit(&value, human::render_plugin_validate)
 }
 
 fn run_plugin_toggle(
@@ -949,6 +1268,7 @@ fn run_plugin_toggle(
     enabled: bool,
     operations: Vec<String>,
     events: Vec<String>,
+    output: Output,
 ) -> Result<(), ClientError> {
     let path = user_global_profile_path()?;
     let content = read_global_profile_text(&path)?;
@@ -978,7 +1298,7 @@ fn run_plugin_toggle(
         .map_err(ClientError::invalid_argument)?
         .unwrap_or_default();
     let entry = cfg.entries.get(id).cloned().unwrap_or_default();
-    print_json(&json!({
+    let value = json!({
         "result": "pluginConfig",
         "data": {
             "id": id,
@@ -986,12 +1306,14 @@ fn run_plugin_toggle(
             "operations": entry.operations,
             "events": entry.events,
         }
-    }))
+    });
+    output.emit(&value, human::render_plugin_toggle)
 }
 
 fn run_plugin_action(
     mut client: BlockingClient,
     args: PluginActionArgs,
+    output: Output,
 ) -> Result<(), ClientError> {
     let mut parsed = BTreeMap::new();
     for raw in &args.args {
@@ -1011,7 +1333,7 @@ fn run_plugin_action(
         session_id: args.session,
         args: parsed,
     })?;
-    print_json(&json!({
+    let value = json!({
         "result": "pluginAction",
         "data": {
             "plugin_id": result.plugin_id,
@@ -1022,15 +1344,16 @@ fn run_plugin_action(
             "elapsed_ms": result.elapsed_ms,
             "data": result.data,
         }
-    }))
+    });
+    output.emit(&value, human::render_plugin_action)
 }
 
 // ---------------------------------------------------------------------------
-// core status
+// daemon status
 // ---------------------------------------------------------------------------
 
-/// Structured embedded MCP HTTP status shared by `core status` and
-/// `core mcp status|start|stop|restart`. Never contains Token/secret fields.
+/// Structured embedded MCP HTTP status shared by `daemon status` and
+/// `daemon mcp status|start|stop|restart`. Never contains Token/secret fields.
 fn mcp_http_status_json(mcp: &McpServerStatus) -> Value {
     json!({
         "id": mcp.id,
@@ -1052,11 +1375,11 @@ fn mcp_http_status_json(mcp: &McpServerStatus) -> Value {
     })
 }
 
-fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
+fn run_daemon_status(client: &mut BlockingClient, output: Output) -> Result<(), ClientError> {
     let status = client.system_status()?;
     // Read-only embedded MCP HTTP status (never contains secrets).
     let mcp_http = mcp_http_status_json(&client.mcp_http_status()?);
-    let out = json!({
+    let value = json!({
         "result": "coreStatus",
         "protocol_version": status.protocol_version,
         "capabilities": status.capabilities,
@@ -1065,36 +1388,39 @@ fn run_core_status(client: &mut BlockingClient) -> Result<(), ClientError> {
         "session_count": status.session_count,
         "mcp_http": mcp_http,
     });
-    print_json(&out)
+    output.emit(&value, human::render_daemon_status)
 }
 
-fn run_core_mcp(
+fn run_daemon_mcp(
     client: &mut BlockingClient,
-    command: CoreMcpCommands,
+    command: DaemonMcpCommands,
+    output: Output,
 ) -> Result<(), ClientError> {
     match command {
-        CoreMcpCommands::Status => {
+        DaemonMcpCommands::Status => {
             let mcp = client.mcp_http_status()?;
-            print_json(&json!({
+            let value = json!({
                 "result": "mcpHttpStatus",
                 "data": mcp_http_status_json(&mcp),
-            }))
+            });
+            output.emit(&value, human::render_mcp_http)
         }
-        CoreMcpCommands::Start | CoreMcpCommands::Stop | CoreMcpCommands::Restart => {
+        DaemonMcpCommands::Start | DaemonMcpCommands::Stop | DaemonMcpCommands::Restart => {
             let action = match command {
-                CoreMcpCommands::Start => "start",
-                CoreMcpCommands::Stop => "stop",
-                CoreMcpCommands::Restart => "restart",
-                CoreMcpCommands::Status => unreachable!("status handled above"),
+                DaemonMcpCommands::Start => "start",
+                DaemonMcpCommands::Stop => "stop",
+                DaemonMcpCommands::Restart => "restart",
+                DaemonMcpCommands::Status => unreachable!("status handled above"),
             };
             // Core returns the updated status even on bind failures (state=failed
             // + redacted error); protocol-level errors surface via ClientError.
             let mcp = client.mcp_http_control(action)?;
-            print_json(&json!({
+            let value = json!({
                 "result": "mcpHttpControl",
                 "action": action,
                 "data": mcp_http_status_json(&mcp),
-            }))
+            });
+            output.emit(&value, human::render_mcp_http)
         }
     }
 }
@@ -1333,7 +1659,11 @@ fn run_session_stream(mut client: BlockingClient, args: StreamArgs) -> Result<()
 // session input / wait
 // ---------------------------------------------------------------------------
 
-fn run_session_input(client: &mut BlockingClient, args: InputArgs) -> Result<(), ClientError> {
+fn run_session_input(
+    client: &mut BlockingClient,
+    args: InputArgs,
+    output: Output,
+) -> Result<(), ClientError> {
     let (data, base64, append_cr) = if let Some(data) = args.data {
         (Some(data), None, Some(!args.no_newline))
     } else if let Some(base64) = args.base64 {
@@ -1356,17 +1686,22 @@ fn run_session_input(client: &mut BlockingClient, args: InputArgs) -> Result<(),
         target: Some(args.target),
         append_cr,
     })?;
-    print_json(&json!({"result": "ok", "data": result}))
+    let value = json!({"result": "ok", "data": result});
+    output.emit(&value, human::render_session_input)
 }
 
-fn run_session_wait(client: &mut BlockingClient, args: WaitArgs) -> Result<(), ClientError> {
+fn run_session_wait(
+    client: &mut BlockingClient,
+    args: WaitArgs,
+    output: Output,
+) -> Result<(), ClientError> {
     let result = client.session_wait(SessionWaitParams {
         session_id: args.session_id,
         text: args.text,
         timeout_ms: Some(args.timeout_ms),
         interval_ms: Some(args.interval_ms),
     })?;
-    let out = json!({
+    let value = json!({
         "result": "waitMatched",
         "matched": result.matched,
         "session_id": result.session_id,
@@ -1374,10 +1709,14 @@ fn run_session_wait(client: &mut BlockingClient, args: WaitArgs) -> Result<(), C
         "revision": result.revision,
         "text": result.text,
     });
-    print_json(&out)
+    output.emit(&value, human::render_wait)
 }
 
-fn run_profile_import(client: &mut BlockingClient, args: ImportArgs) -> Result<(), ClientError> {
+fn run_profile_import(
+    client: &mut BlockingClient,
+    args: ImportArgs,
+    output: Output,
+) -> Result<(), ClientError> {
     let text = std::fs::read_to_string(&args.file).map_err(|e| {
         ClientError::new(
             "io_error",
@@ -1390,13 +1729,14 @@ fn run_profile_import(client: &mut BlockingClient, args: ImportArgs) -> Result<(
         id: args.id,
         force: args.force,
     })?;
-    print_json(&json!({
+    let value = json!({
         "result": "profileImported",
         "id": result.id,
         "path": result.path,
         "format": result.format,
         "diagnostics": result.diagnostics,
-    }))
+    });
+    output.emit(&value, human::render_profile_import)
 }
 
 // ---------------------------------------------------------------------------
@@ -1540,13 +1880,14 @@ fn run_session_open(
     client: &mut BlockingClient,
     profile_id: &str,
     background: bool,
+    output: Output,
 ) -> Result<(), ClientError> {
     let response = match client.session_open(SessionOpenParams {
         profile_id: profile_id.to_string(),
         background,
     }) {
         Ok(result) => {
-            return print_session_open(&result);
+            return print_session_open(&result, output);
         }
         Err(error) => error,
     };
@@ -1582,11 +1923,15 @@ fn run_session_open(
         profile_id: profile_id.to_string(),
         background,
     })?;
-    print_session_open(&retry)
+    print_session_open(&retry, output)
 }
 
-fn print_session_open(result: &rabby_core_client::SessionOpenResult) -> Result<(), ClientError> {
-    print_json(&json!({"result": "session", "data": result}))
+fn print_session_open(
+    result: &rabby_core_client::SessionOpenResult,
+    output: Output,
+) -> Result<(), ClientError> {
+    let value = json!({"result": "session", "data": result});
+    output.emit(&value, human::render_session_open)
 }
 
 // ---------------------------------------------------------------------------
@@ -1847,7 +2192,7 @@ fn resolve_gui_binary_with(exe: Option<&Path>, env_override: Option<&Path>) -> O
         .find(|path| path.is_file())
 }
 
-fn run_gui() -> Result<(), ClientError> {
+fn run_gui(output: Output) -> Result<(), ClientError> {
     let env_override = std::env::var_os(GUI_ENV_VAR)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
@@ -1875,11 +2220,11 @@ fn run_gui() -> Result<(), ClientError> {
             format!("failed to launch {}: {e}", path.display()),
         )
     })?;
-    print_json(&json!({
+    let value = json!({
         "result": "guiLaunched",
         "path": path.to_string_lossy(),
-    }))?;
-    Ok(())
+    });
+    output.emit(&value, human::render_gui_launched)
 }
 
 fn locate_daemon_for_mcp() -> Result<PathBuf, ClientError> {
@@ -1924,7 +2269,19 @@ fn locate_daemon_for_mcp() -> Result<PathBuf, ClientError> {
         })
 }
 
-fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
+fn run_mcp(socket_explicit: Option<&str>, args: McpArgs, background: bool, json: bool) -> i32 {
+    if !json {
+        eprintln!(
+            "error: `rabby mcp` runs the stdio MCP server only with explicit `--json` \
+             (e.g. `rabby mcp --json [--profile <id>] [--close-on-exit]`). \
+             It never starts Core."
+        );
+        return 1;
+    }
+    // Connect to the unique existing daemon through shared endpoint resolution
+    // (explicit --socket / RABBY_SOCKET -> discovery file -> default socket).
+    // Never launches Core.
+    let socket = resolve_endpoint(socket_explicit).socket;
     let daemon = match locate_daemon_for_mcp() {
         Ok(path) => path,
         Err(error) => {
@@ -1942,7 +2299,7 @@ fn run_mcp(socket: &str, args: McpArgs, background: bool) -> i32 {
     command
         .arg("--mcp-stdio")
         .arg("--socket")
-        .arg(socket);
+        .arg(&socket);
     if let Some(profile) = args.profile {
         command.arg("--mcp-profile").arg(profile);
     }
@@ -1997,7 +2354,7 @@ fn secret_error(err: &rabby_secrets::SecretsError) -> ClientError {
     }
 }
 
-fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
+fn run_secret(command: &SecretCommands, output: Output) -> Result<(), ClientError> {
     let resolver = rabby_secrets::SecretResolver::default();
     match command {
         SecretCommands::Set(args) => {
@@ -2027,23 +2384,27 @@ fn run_secret(command: &SecretCommands) -> Result<(), ClientError> {
                 ));
             }
             resolver.set(&args.uri, &value).map_err(|e| secret_error(&e))?;
-            print_json(&json!({
+            let value = json!({
                 "result": "secretSet",
                 "uri": args.uri,
                 "configured": true,
-            }))
+            });
+            output.emit(&value, human::render_secret_set)
         }
         SecretCommands::Delete { uri } => {
             resolver.delete(uri).map_err(|e| secret_error(&e))?;
-            print_json(&json!({"result": "secretDeleted", "uri": uri}))
+            let value = json!({"result": "secretDeleted", "uri": uri});
+            output.emit(&value, human::render_secret_deleted)
         }
         SecretCommands::Status { uri } => match resolver.resolve(uri) {
             Ok(_secret) => {
                 // The value is intentionally dropped here; only presence is reported.
-                print_json(&json!({"result": "secretStatus", "uri": uri, "configured": true}))
+                let value = json!({"result": "secretStatus", "uri": uri, "configured": true});
+                output.emit(&value, human::render_secret_status)
             }
             Err(rabby_secrets::SecretsError::NotFound(_)) => {
-                print_json(&json!({"result": "secretStatus", "uri": uri, "configured": false}))
+                let value = json!({"result": "secretStatus", "uri": uri, "configured": false});
+                output.emit(&value, human::render_secret_status)
             }
             Err(e) => Err(secret_error(&e)),
         },
@@ -2067,11 +2428,13 @@ mod tests {
         let mut cmd = Cli::command();
         let help = cmd.render_help().to_string();
         for needle in [
-            "profile", "session", "command", "core", "mcp", "secret", "input", "attach", "plugin",
-            "logs",
+            "profile", "session", "command", "daemon", "mcp", "secret", "input", "attach", "plugin",
+            "logs", "sftp", "scp",
         ] {
             assert!(help.contains(needle), "help missing {needle}: {help}");
         }
+        assert!(help.contains("--json"), "help missing --json: {help}");
+        assert!(!help.contains("\n  core "), "legacy core subcommand must be removed: {help}");
         for sub in ["session", "mcp", "secret", "profile", "attach"] {
             let mut cmd = Cli::command();
             let sub_help = cmd
@@ -2107,19 +2470,19 @@ mod tests {
         assert!(!long_about.contains("`attach` (read-only)"), "{long_about}");
 
         let mut cmd = Cli::command();
-        let core_help = cmd.find_subcommand_mut("core").unwrap().render_help().to_string();
-        for needle in ["status", "metrics", "mcp"] {
-            assert!(core_help.contains(needle), "core help missing {needle}: {core_help}");
+        let daemon_help = cmd.find_subcommand_mut("daemon").unwrap().render_help().to_string();
+        for needle in ["status", "metrics", "shutdown", "mcp"] {
+            assert!(daemon_help.contains(needle), "daemon help missing {needle}: {daemon_help}");
         }
-        let core_mcp_help = Cli::command()
-            .find_subcommand_mut("core")
+        let daemon_mcp_help = Cli::command()
+            .find_subcommand_mut("daemon")
             .unwrap()
             .find_subcommand_mut("mcp")
             .unwrap()
             .render_help()
             .to_string();
         for needle in ["status", "start", "stop", "restart"] {
-            assert!(core_mcp_help.contains(needle), "core mcp help missing {needle}: {core_mcp_help}");
+            assert!(daemon_mcp_help.contains(needle), "daemon mcp help missing {needle}: {daemon_mcp_help}");
         }
 
         let mut cmd = Cli::command();
@@ -2167,6 +2530,62 @@ mod tests {
         for needle in ["list", "validate", "enable", "disable"] {
             assert!(plugin_help.contains(needle), "plugin help missing {needle}: {plugin_help}");
         }
+    }
+
+    #[test]
+    fn cli_parses_sftp_and_scp_commands() {
+        for (args, expected) in [
+            (vec!["cli", "sftp", "open", "s-1"], "sftp open"),
+            (vec!["cli", "sftp", "list", "s-1", "/home"], "sftp list"),
+            (vec!["cli", "sftp", "mkdir", "s-1", "/home/new"], "sftp mkdir"),
+            (
+                vec!["cli", "sftp", "rename", "s-1", "/a", "/b", "--overwrite"],
+                "sftp rename",
+            ),
+            (
+                vec!["cli", "sftp", "delete", "s-1", "/a", "--recursive"],
+                "sftp delete",
+            ),
+            (
+                vec!["cli", "sftp", "upload", "s-1", "/home", "--local-path", "a.txt", "--overwrite"],
+                "sftp upload",
+            ),
+            (
+                vec!["cli", "sftp", "download", "s-1", "C:/tmp", "--remote-path", "/a.txt"],
+                "sftp download",
+            ),
+            (vec!["cli", "sftp", "transfers", "s-1"], "sftp transfers"),
+            (vec!["cli", "sftp", "cancel", "s-1", "t-1"], "sftp cancel"),
+            (vec!["cli", "sftp", "close", "s-1"], "sftp close"),
+            (
+                vec!["cli", "scp", "upload", "s-1", "/tmp/a.txt", "--local-path", "a.txt", "-r", "--preserve-times"],
+                "scp upload",
+            ),
+            (
+                vec!["cli", "scp", "download", "s-1", "C:/tmp", "--remote-path", "/a.txt", "-r"],
+                "scp download",
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(&args)
+                .unwrap_or_else(|e| panic!("failed to parse {expected}: {e}"));
+            let _ = parsed;
+        }
+        assert!(Cli::try_parse_from(["cli", "sftp", "upload", "s-1", "/home"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "scp", "upload", "s-1", "/tmp"]).is_err());
+        let sftp_help = Cli::command()
+            .find_subcommand_mut("sftp")
+            .unwrap()
+            .render_help()
+            .to_string();
+        for needle in ["open", "close", "list", "mkdir", "rename", "delete", "upload", "download", "transfers", "cancel"] {
+            assert!(sftp_help.contains(needle), "sftp help missing {needle}");
+        }
+        let scp_help = Cli::command()
+            .find_subcommand_mut("scp")
+            .unwrap()
+            .render_help()
+            .to_string();
+        assert!(scp_help.contains("upload") && scp_help.contains("download"));
     }
 
     #[test]
@@ -2340,24 +2759,105 @@ mod tests {
     }
 
     #[test]
+    fn global_json_flag_works_before_and_after_subcommands() {
+        // Default output mode is human-friendly text (not JSON).
+        let cli = Cli::try_parse_from(["rabby", "daemon", "status"]).unwrap();
+        assert!(!cli.json);
+        assert!(matches!(
+            cli.command,
+            Commands::Daemon { command: DaemonCommands::Status }
+        ));
+        assert!(!Output { json: cli.json }.json);
+
+        // Global --json can be placed before or after the subcommand.
+        let before = Cli::try_parse_from(["rabby", "--json", "daemon", "status"]).unwrap();
+        assert!(before.json);
+        let after = Cli::try_parse_from(["rabby", "daemon", "status", "--json"]).unwrap();
+        assert!(after.json);
+        let middle = Cli::try_parse_from(["rabby", "session", "list", "--json"]).unwrap();
+        assert!(middle.json);
+        let mcp_before = Cli::try_parse_from(["rabby", "--json", "mcp", "--profile", "dev"]).unwrap();
+        assert!(mcp_before.json);
+        let mcp_after = Cli::try_parse_from(["rabby", "mcp", "--json", "--profile", "dev"]).unwrap();
+        assert!(mcp_after.json);
+        let mcp_default = Cli::try_parse_from(["rabby", "mcp"]).unwrap();
+        assert!(!mcp_default.json);
+
+        // `--json` stays compatible with the snapshot `--format json` option.
+        let snap = Cli::try_parse_from(["rabby", "session", "snapshot", "s-1", "--format", "json", "--json"]).unwrap();
+        assert!(snap.json);
+        match snap.command {
+            Commands::Session { command: SessionCommands::Snapshot(args) } => {
+                assert!(matches!(args.format, SnapshotFormatArg::Json));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn error_output_switches_between_human_stderr_and_structured_json() {
+        let err = ClientError::with_extra("wait_timeout", "text not found", json!({"timeout_ms": 5}));
+        let human = format_error_human(&err);
+        assert_eq!(human, "error: text not found (code: wait_timeout)");
+        assert!(!human.starts_with('{'), "human error must not be JSON: {human}");
+        let json_text = serde_json::to_string(&err.to_value()).unwrap();
+        assert!(json_text.starts_with('{'));
+        assert!(json_text.contains("\"code\":\"wait_timeout\""));
+        assert!(json_text.contains("\"message\":\"text not found\""));
+        assert!(!Output::default().json, "default output mode must be text");
+    }
+
+    #[test]
+    fn default_text_renderers_emit_readable_text_not_json() {
+        use serde_json::json;
+        let status = json!({
+            "result": "coreStatus",
+            "protocol_version": 1,
+            "capabilities": ["profile.list"],
+            "version": "0.1.0",
+            "uptime_seconds": 5,
+            "session_count": 0,
+            "mcp_http": {"state": "stopped", "enabled": false, "connected": false,
+                         "auto_start": false, "bind": "127.0.0.1:8787", "connections": []}
+        });
+        let text = human::render_daemon_status(&status);
+        assert!(text.contains("Rabby daemon 0.1.0"));
+        assert!(!text.trim_start().starts_with('{'));
+        assert!(!text.contains("\"result\""));
+        // Structured mode keeps the existing JSON contract.
+        let pretty = serde_json::to_string_pretty(&status).unwrap();
+        assert!(pretty.trim_start().starts_with('{'));
+        assert!(pretty.contains("\"result\": \"coreStatus\""));
+    }
+
+    #[test]
     fn parses_alignment_management_commands() {
-        // core mcp status/start/stop/restart
+        // daemon mcp status/start/stop/restart
         for action in ["status", "start", "stop", "restart"] {
-            let cli = Cli::try_parse_from(["cli", "core", "mcp", action]).unwrap();
+            let cli = Cli::try_parse_from(["cli", "daemon", "mcp", action]).unwrap();
             match cli.command {
-                Commands::Core {
-                    command: CoreCommands::Mcp { command },
+                Commands::Daemon {
+                    command: DaemonCommands::Mcp { command },
                 } => match (action, command) {
-                    ("status", CoreMcpCommands::Status)
-                    | ("start", CoreMcpCommands::Start)
-                    | ("stop", CoreMcpCommands::Stop)
-                    | ("restart", CoreMcpCommands::Restart) => {}
-                    other => panic!("unexpected core mcp action: {other:?}"),
+                    ("status", DaemonMcpCommands::Status)
+                    | ("start", DaemonMcpCommands::Start)
+                    | ("stop", DaemonMcpCommands::Stop)
+                    | ("restart", DaemonMcpCommands::Restart) => {}
+                    other => panic!("unexpected daemon mcp action: {other:?}"),
                 },
                 other => panic!("unexpected: {other:?}"),
             }
         }
-        assert!(Cli::try_parse_from(["cli", "core", "mcp", "pause"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "daemon", "mcp", "pause"]).is_err());
+        let shutdown = Cli::try_parse_from(["cli", "daemon", "shutdown"]).unwrap();
+        assert!(matches!(
+            shutdown.command,
+            Commands::Daemon { command: DaemonCommands::Shutdown }
+        ));
+        // The old `core` subcommand is removed without compatibility alias.
+        assert!(Cli::try_parse_from(["cli", "core", "status"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "core", "metrics"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "core", "mcp", "status"]).is_err());
 
         // profile create / delete
         let cli = Cli::try_parse_from(["cli", "profile", "create", "demo", "--file", "demo.yaml"])
@@ -2720,7 +3220,11 @@ mod tests {
         // Native logs reads metadata only and never returns log file contents.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("session.log"), "SECRET_LOG_BODY").unwrap();
-        run_logs_command(&LogsArgs { dir: Some(dir.path().to_path_buf()), limit: 10 }).unwrap();
+        run_logs_command(
+            &LogsArgs { dir: Some(dir.path().to_path_buf()), limit: 10 },
+            Output::default(),
+        )
+        .unwrap();
     }
 
     #[test]

@@ -122,5 +122,5 @@ PERF gui_input_latency (SHM, valid=20 skipped=0):  first_key_to_first_visible_ms
 
 - 默认关闭：Core 不加参数时能力列表不含 `session.dataplane.shm`，全部终端输出走 JSON IPC。
 - 启用：`rabby-daemon --data-plane shm`（或 `RABBY_DATA_PLANE=shm|1`）；GUI 自动对可见会话 `DataPlaneAttach`，收到 `terminalDeltaShm` 小通知后从共享内存 ring 读取 UTF-8 JSON delta。CLI/MCP/旧客户端不 opt-in，继续 JSON IPC。
-- 回退：Attach 被拒/映射失败/ring 满（不覆盖未读槽）/负载超过 64 KiB 单槽/读取 gap 时，Core 移除该会话 writer 并发 `terminalResync`（客户端请求 snapshot 恢复），后续 delta 自动回 JSON IPC；GUI 侧 `DataPlaneAttach` 失败静默回退且不影响渲染/输入。`rabby core metrics` 提供 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`。
+- 回退：Attach 被拒/映射失败/ring 满（不覆盖未读槽）/负载超过 64 KiB 单槽/读取 gap 时，Core 移除该会话 writer 并发 `terminalResync`（客户端请求 snapshot 恢复），后续 delta 自动回 JSON IPC；GUI 侧 `DataPlaneAttach` 失败静默回退且不影响渲染/输入。`rabby daemon metrics` 提供 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`。
 - 结论：SHM 可将高吞吐输出的 IPC 字节从 ~100KB 降至 ~3.4KB（约 97%），但当前实测端到端耗时与 JSON 持平（瓶颈在 PTY/Actor/GPUI/GPU 光栅化与 vsync），因此保持默认 JSON IPC，SHM 作为多窗口/高吞吐/流式历史场景的可选加速（见 `docs/02` §5.6）。

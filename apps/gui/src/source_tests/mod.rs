@@ -9,6 +9,7 @@ mod chrome;
 mod connections;
 mod locale_and_guards;
 mod picker;
+mod sftp;
 mod settings;
 mod settings_controls;
 mod widgets;

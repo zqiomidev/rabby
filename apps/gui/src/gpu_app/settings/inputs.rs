@@ -10,7 +10,14 @@ impl GuiApp {
     ) {
         for field in SettingsField::ALL {
             let placeholder = field.placeholder();
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let input = cx.new(|cx| {
+                let state = InputState::new(window, cx).placeholder(placeholder);
+                if field == SettingsField::SyncWebdavPassword {
+                    state.masked(true)
+                } else {
+                    state
+                }
+            });
             let subscription = cx.subscribe_in(
                 &input,
                 window,
@@ -53,7 +60,7 @@ impl GuiApp {
         field: SettingsField,
         input: &Entity<InputState>,
         event: &BaseInputEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -62,6 +69,10 @@ impl GuiApp {
                 self.handle_settings_field_change(field, value, cx);
             }
             BaseInputEvent::PressEnter { .. } => {
+                if field == SettingsField::SyncWebdavPassword {
+                    self.save_sync_password(window, cx);
+                    return;
+                }
                 // Apply debounced text edits immediately on Enter.
                 if matches!(
                     field,
@@ -86,6 +97,9 @@ impl GuiApp {
                         | SettingsField::WasmDefaultFuel
                         | SettingsField::WasmDefaultTimeout
                         | SettingsField::ScrollbackLines
+                        | SettingsField::SyncWebdavUrl
+                        | SettingsField::SyncWebdavUsername
+                        | SettingsField::SyncWebdavRemotePath
                 ) {
                     self.flush_global_save(cx);
                 }
@@ -138,6 +152,17 @@ impl GuiApp {
                 self.terminal_ui.scrollback_lines.to_string(),
             ),
         ];
+        let sync_form = self.settings_ui.sync_form.clone();
+        values.extend([
+            (SettingsField::SyncWebdavUrl, sync_form.webdav_url),
+            (SettingsField::SyncWebdavUsername, sync_form.webdav_username),
+            (
+                SettingsField::SyncWebdavRemotePath,
+                sync_form.webdav_remote_path,
+            ),
+            // Write-only password: always clear the masked input on sync.
+            (SettingsField::SyncWebdavPassword, String::new()),
+        ]);
         let form = self.settings_ui.mcp_form.clone();
         values.extend([
             (SettingsField::McpBind, split_mcp_bind(&form.bind).0),

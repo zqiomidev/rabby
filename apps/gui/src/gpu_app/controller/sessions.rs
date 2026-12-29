@@ -105,6 +105,10 @@ impl GuiApp {
             cleared_on_connect: false,
             session_end_handled: false,
             pending_open: true,
+            serial_transport: self
+                .profile_meta
+                .get(profile_id)
+                .and_then(|meta| meta.serial_transport.clone()),
             shape_cache: Rc::new(RefCell::new(
                 crate::terminal_element::TerminalShapeCache::default(),
             )),
@@ -152,7 +156,7 @@ impl GuiApp {
             }
             self.overflow_open = false;
             self.profile_picker_open = false;
-            self.settings_ui.open = false;
+            self.settings_ui.hide();
             self.settings_ui.dropdown = None;
             self.settings_ui.hotkey_capture = None;
             self.term_menu = None;
@@ -162,7 +166,7 @@ impl GuiApp {
         self.failed_open = None;
         let placeholder_id = self.create_pending_session_tab(profile_id);
         // Opening a connection always switches to the new session tab first.
-        self.settings_ui.open = false;
+        self.settings_ui.hide();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.profile_picker_open = false;
@@ -483,7 +487,7 @@ impl GuiApp {
     }
 
     /// Feature master switch for quick commands / the bottom command dock
-    /// (`quick_commands.json` `enabled`, default `true`).
+    /// (`quick-commands` Profile `enabled`, default `true`).
     pub(crate) fn quick_commands_enabled(&self) -> bool {
         self.quick_commands_store.feature_enabled()
     }
@@ -633,7 +637,10 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Request an in-place reconnect (same session id/tab/history).
+    /// Request a reconnect. Serial sessions first refresh their Profile so
+    /// transport edits (e.g. baud rate changed in the config editor) reopen
+    /// the session; unchanged Profiles still reconnect in place and keep
+    /// their terminal history.
     pub(crate) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_reconnect"), cx);
@@ -644,6 +651,30 @@ impl GuiApp {
         };
         if session.pending_open {
             self.retry_pending_session(session_id, cx);
+            return;
+        }
+        if session.info.connection_type == ConnectionType::Serial {
+            let profile_id = session.info.profile_id.clone();
+            let rid = self.ipc.profile_read(&profile_id);
+            self.track(
+                rid,
+                Pending::SerialReconnectFetch {
+                    session_id: session_id.to_string(),
+                    profile_id,
+                },
+            );
+            cx.notify();
+            return;
+        }
+        self.request_in_place_reconnect(session_id, cx);
+    }
+
+    /// Send `session.reconnect` without refreshing the Profile (same session
+    /// id/tab/history; used for non-serial sessions and unchanged serial
+    /// Profiles).
+    pub(crate) fn request_in_place_reconnect(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_reconnect"), cx);
             return;
         }
         let rid = self.ipc.session_reconnect(session_id);
@@ -700,7 +731,7 @@ impl GuiApp {
 
     pub(crate) fn on_tab_click(&mut self, session_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.profile_picker_open = false;
-        self.settings_ui.open = false;
+        self.settings_ui.hide();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.overflow_open = false;
@@ -760,7 +791,7 @@ impl GuiApp {
         if let Some(id) = session_ids.get(index) {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
-                self.settings_ui.open = false;
+                self.settings_ui.hide();
                 self.settings_ui.dropdown = None;
                 self.settings_ui.hotkey_capture = None;
                 self.settings_ui.hotkey_capture_error = None;
@@ -807,6 +838,10 @@ impl GuiApp {
                 cleared_on_connect: false,
                 session_end_handled: false,
                 pending_open: false,
+                serial_transport: self
+                    .profile_meta
+                    .get(&profile_id)
+                    .and_then(|meta| meta.serial_transport.clone()),
                 shape_cache: Rc::new(RefCell::new(
                     crate::terminal_element::TerminalShapeCache::default(),
                 )),
@@ -895,9 +930,9 @@ impl GuiApp {
         if active.as_deref().is_some_and(|active| active != profile_id) {
             return;
         }
-        // Quick commands are owned by the native command-bar state file
-        // (`<data-root>/state/quick_commands.json`); keep the per-profile
-        // cache empty so the native data is always authoritative.
+        // Quick commands are owned by the Core-managed `quick-commands`
+        // Profile; keep the per-profile cache empty so the Profile data is
+        // always authoritative.
         self.quick_bar.set_chips(Vec::new());
         self.applied_chip = None;
     }

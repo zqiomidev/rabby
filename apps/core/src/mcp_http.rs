@@ -8,7 +8,7 @@
 //!
 //! The manager never panics Core: invalid config, missing keychain token, bind
 //! failures and unexpected server exits are recorded as structured status
-//! (`mcp.httpStatus`, CLI `core status`) plus redacted logs. Graceful Core
+//! (`mcp.httpStatus`, CLI `daemon status`) plus redacted logs. Graceful Core
 //! shutdown stops the listener and releases the port.
 
 use std::sync::{Arc, Mutex};

@@ -132,6 +132,9 @@ pub struct ExtraSettings {
     pub ui_scale: f32,
     /// `app.close_behavior` (default `tray`).
     pub close_behavior: CloseBehavior,
+    /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
+    /// Core daemon when the GUI exits.
+    pub exit_daemon_on_gui_close: bool,
     pub terminal: TerminalUiSettings,
     pub wasm_defaults: WasmDefaults,
 }
@@ -145,6 +148,7 @@ impl Default for ExtraSettings {
             density: UiDensity::Compact,
             ui_scale: DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Tray,
+            exit_daemon_on_gui_close: true,
             terminal: TerminalUiSettings::default(),
             wasm_defaults: WasmDefaults::default(),
         }
@@ -190,6 +194,10 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .and_then(Value::as_str)
             .and_then(CloseBehavior::parse)
             .unwrap_or_default();
+        extra.exit_daemon_on_gui_close = app
+            .get("exit_daemon_on_gui_close")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
     }
     if let Some(terminal) = value.get("terminal") {
         extra.terminal.copy_on_select = terminal
@@ -281,6 +289,14 @@ pub fn patch_app_close_behavior(yaml: &str, behavior: CloseBehavior) -> String {
         yaml,
         &["app", "close_behavior"],
         PatchValue::Str(behavior.as_yaml().to_string()),
+    )
+}
+
+pub fn patch_app_exit_daemon_on_gui_close(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["app", "exit_daemon_on_gui_close"],
+        PatchValue::Bool(enabled),
     )
 }
 

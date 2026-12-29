@@ -32,6 +32,8 @@ fn rot(max_size_mb: u64, max_files: u32) -> ResolvedRotation {
         max_files,
         max_age_days: 0,
         compress: false,
+        max_duration_hours: 0,
+        max_lines: 0,
     }
 }
 
@@ -48,6 +50,11 @@ fn cfg(
         output,
         format,
         timestamps: true,
+        timestamp_template: rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+        filename_template: rabby_logging::DEFAULT_FILENAME_TEMPLATE.to_string(),
+        skip_empty_lines: false,
+        group_dirs: false,
+        profile_group: None,
         dir: Some(dir.to_string_lossy().into_owned()),
         timezone: Timezone::Utc,
         rotation,
@@ -317,6 +324,11 @@ async fn logging_failure_does_not_prevent_session_or_affect_seq_snapshot() {
         output: true,
         format: SessionLogFormat::Raw,
         timestamps: true,
+        timestamp_template: rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+        filename_template: rabby_logging::DEFAULT_FILENAME_TEMPLATE.to_string(),
+        skip_empty_lines: false,
+        group_dirs: false,
+        profile_group: None,
         dir: Some(file.join("nested").to_string_lossy().into_owned()),
         timezone: Timezone::Utc,
         rotation: rot(20, 10),

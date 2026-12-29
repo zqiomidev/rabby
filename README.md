@@ -41,14 +41,17 @@ cargo build --release -p rabby-cli -p rabby-core -p rabby-gui
 # 启动 GUI（Core 未运行时由 GUI/普通 CLI 自动拉起）
 target/release/rabby-gui.exe
 
-# CLI 示例
-target/release/rabby.exe core status
+# CLI 示例（默认人类可读文本；加全局 --json 输出结构化 JSON）
+target/release/rabby.exe daemon status
 target/release/rabby.exe profile list
 target/release/rabby.exe session list
+target/release/rabby.exe --json daemon status
 
-# stdio MCP Server（不会自动启动 Core；需先由 GUI/CLI 启动 Core）
-target/release/rabby.exe mcp --profile windows-pwsh
+# stdio MCP Server（必须显式 --json；不会自动启动 Core；需先由 GUI/CLI 启动 Core）
+target/release/rabby.exe mcp --json --profile windows-pwsh
 ```
+
+CLI 说明：普通命令默认输出面向人类的简洁文本，错误输出到 stderr 并非零退出；显式全局 `--json`（可放在子命令前后）保持结构化 `{result, data}` / `{code, message}` 输出。`profile watch` 与 `session stream` 为机器事件流，始终输出 JSON Lines；`attach` 保持交互式文本。同一用户只允许一个 `rabby-daemon` 实例（`<数据根>/runtime/daemon.lock` + `daemon.json` 端点发现）。
 
 打包（生成安装包 `dist/Rabby-<version>-windows-x64-setup.exe`、便携 ZIP `dist/Rabby-<version>-windows-x64-portable.zip` 与 `dist/SHA256SUMS.txt`；暂存布局位于 `dist/installer/Rabby/` 与 `dist/portable/Rabby/`）：
 
@@ -90,9 +93,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | --- | --- |
 | `apps/core` | Core daemon 组合根：Profile、会话/终端 Actor、事件总线、IPC |
 | `apps/gui` | GPUI 桌面客户端（终端、设置 UI、配置和连接、插件界面） |
-| `apps/cli` | JSON CLI 薄客户端，自动拉起 Core（`mcp` 模式除外） |
-| `crates/mcp-server` | MCP Server 共享库（16 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `rabby-daemon --mcp-stdio` 复用；HTTP 依赖为可选 feature） |
-| `apps/cli`（`rabby mcp`） | 薄 CLI 客户端；`rabby mcp` 启动 daemon `--mcp-stdio` 适配模式（不启动 Core daemon） |
+| `apps/cli` | CLI 薄客户端（默认人类可读文本 / `--json` 结构化 JSON），自动拉起 Core（`mcp`/`secret` 等本地命令除外） |
+| `crates/mcp-server` | MCP Server 共享库（28 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `rabby-daemon --mcp-stdio` 复用；HTTP 依赖为可选 feature） |
+| `apps/cli`（`rabby mcp --json`） | 薄 CLI 客户端；`rabby mcp --json` 启动 daemon `--mcp-stdio` 适配模式（不启动 Core daemon；不带 `--json` 只打印用法提示并退出非零） |
 | `crates/protocol` / `crates/ipc` | 长度前缀 JSON IPC 协议与本地传输 |
 | `crates/core-client` | CLI/MCP/GUI 共享操作层（参数校验、错误码、超时） |
 | `crates/profile*` / `crates/theme` / `crates/logging` | Profile、主题与日志 |

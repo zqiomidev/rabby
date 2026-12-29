@@ -19,11 +19,18 @@ pub struct LoggingForm {
     pub sessions_enabled: bool,
     pub sessions_format: String,
     pub sessions_timestamps: bool,
+    pub sessions_timestamp_template: String,
+    pub sessions_scope: String,
+    pub sessions_skip_empty_lines: bool,
+    pub sessions_filename_template: String,
+    pub sessions_group_dirs: bool,
     pub sessions_dir: String,
     pub sessions_schedule: String,
     pub sessions_max_size_mb: String,
     pub sessions_max_files: String,
     pub sessions_max_age_days: String,
+    pub sessions_max_duration_hours: String,
+    pub sessions_max_lines: String,
     pub sessions_compress: bool,
     pub highlights_enabled: bool,
     /// Default highlight group (`logging.highlight_default_group`): empty or
@@ -47,11 +54,18 @@ impl Default for LoggingForm {
             sessions_enabled: false,
             sessions_format: "raw".into(),
             sessions_timestamps: true,
+            sessions_timestamp_template: rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.into(),
+            sessions_scope: "output".into(),
+            sessions_skip_empty_lines: false,
+            sessions_filename_template: rabby_logging::DEFAULT_FILENAME_TEMPLATE.into(),
+            sessions_group_dirs: false,
             sessions_dir: String::new(),
             sessions_schedule: "daily".into(),
             sessions_max_size_mb: "50".into(),
             sessions_max_files: "20".into(),
             sessions_max_age_days: "30".into(),
+            sessions_max_duration_hours: "0".into(),
+            sessions_max_lines: "0".into(),
             sessions_compress: false,
             highlights_enabled: true,
             highlight_default_group: String::new(),
@@ -171,6 +185,11 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         form.sessions_enabled = yaml_bool(sessions, "enabled", false);
         form.sessions_format = yaml_str(sessions, "format").to_string();
         form.sessions_timestamps = yaml_bool(sessions, "timestamps", true);
+        form.sessions_timestamp_template = yaml_str(sessions, "timestamp_template").to_string();
+        form.sessions_scope = yaml_str(sessions, "scope").to_string();
+        form.sessions_skip_empty_lines = yaml_bool(sessions, "skip_empty_lines", false);
+        form.sessions_filename_template = yaml_str(sessions, "filename_template").to_string();
+        form.sessions_group_dirs = yaml_bool(sessions, "group_dirs", false);
         form.sessions_dir = yaml_str(sessions, "dir").to_string();
         form.sessions_group_defaults = yaml_bool_map(sessions.get("group_defaults"));
         form.sessions_profile_defaults = yaml_bool_map(sessions.get("profile_defaults"));
@@ -178,11 +197,26 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
     if form.sessions_format.is_empty() {
         form.sessions_format = "raw".into();
     }
+    if form.sessions_timestamp_template.is_empty() {
+        form.sessions_timestamp_template = rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.into();
+    }
+    if form.sessions_scope.is_empty() {
+        form.sessions_scope = if form.terminal_input {
+            "both".into()
+        } else {
+            "output".into()
+        };
+    }
+    if form.sessions_filename_template.is_empty() {
+        form.sessions_filename_template = rabby_logging::DEFAULT_FILENAME_TEMPLATE.into();
+    }
     if let Some(rot) = sess_rot {
         form.sessions_schedule = yaml_str(rot, "schedule").to_string();
         form.sessions_max_size_mb = yaml_num(rot, "max_size_mb", 50);
         form.sessions_max_files = yaml_num(rot, "max_files", 20);
         form.sessions_max_age_days = yaml_num(rot, "max_age_days", 30);
+        form.sessions_max_duration_hours = yaml_num(rot, "max_duration_hours", 0);
+        form.sessions_max_lines = yaml_num(rot, "max_lines", 0);
         form.sessions_compress = yaml_bool(rot, "compress", false);
     }
     if form.sessions_schedule.is_empty() {
@@ -215,10 +249,40 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
         3650,
         &mut errs,
     );
+    check_num(
+        "sessions_max_duration_hours",
+        &form.sessions_max_duration_hours,
+        0,
+        8760,
+        &mut errs,
+    );
+    check_num(
+        "sessions_max_lines",
+        &form.sessions_max_lines,
+        0,
+        100_000_000,
+        &mut errs,
+    );
     if !form.sessions_dir.trim().is_empty()
         && rabby_logging::validate_log_dir(form.sessions_dir.trim()).is_err()
     {
         errs.push(("dir", "invalid directory".into()));
+    }
+    if !matches!(form.sessions_scope.as_str(), "output" | "input" | "both") {
+        errs.push((
+            "sessions_scope",
+            "scope must be output, input or both".into(),
+        ));
+    }
+    if let Err(msg) =
+        rabby_logging::validate_filename_template(&form.sessions_filename_template)
+    {
+        errs.push(("sessions_filename_template", msg));
+    }
+    if let Err(msg) =
+        rabby_logging::validate_timestamp_template(&form.sessions_timestamp_template)
+    {
+        errs.push(("sessions_timestamp_template", msg));
     }
     errs
 }
@@ -281,7 +345,7 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
     p(
         &mut out,
         &["logging", "terminal_input"],
-        PatchValue::Bool(form.terminal_input),
+        PatchValue::Bool(matches!(form.sessions_scope.as_str(), "input" | "both")),
     );
     p(
         &mut out,
@@ -326,6 +390,31 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
         &["logging", "sessions", "timestamps"],
         PatchValue::Bool(form.sessions_timestamps),
     );
+    p(
+        &mut out,
+        &["logging", "sessions", "timestamp_template"],
+        PatchValue::Str(form.sessions_timestamp_template.trim().to_string()),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "scope"],
+        PatchValue::Str(form.sessions_scope.clone()),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "skip_empty_lines"],
+        PatchValue::Bool(form.sessions_skip_empty_lines),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "filename_template"],
+        PatchValue::Str(form.sessions_filename_template.trim().to_string()),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "group_dirs"],
+        PatchValue::Bool(form.sessions_group_dirs),
+    );
     out = patch_optional_dir(out, &["logging", "sessions", "dir"], &form.sessions_dir);
     p(
         &mut out,
@@ -346,6 +435,21 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
         &mut out,
         &["logging", "sessions", "rotation", "max_age_days"],
         PatchValue::Int(form.sessions_max_age_days.trim().parse().unwrap_or(30)),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "max_duration_hours"],
+        PatchValue::Int(
+            form.sessions_max_duration_hours
+                .trim()
+                .parse()
+                .unwrap_or(0),
+        ),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "rotation", "max_lines"],
+        PatchValue::Int(form.sessions_max_lines.trim().parse().unwrap_or(0)),
     );
     p(
         &mut out,

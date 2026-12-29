@@ -56,16 +56,24 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
     let zh = file("locales/zh-CN.yaml");
     let en = file("locales/en-US.yaml");
 
-    // Native command-bar data lives in `<data-root>/state/quick_commands.json`
-    // as v2 command groups only; legacy plugin/v1 migration is removed.
+    // Quick-command data is a Core-managed `quick-commands` Profile (YAML,
+    // read/saved over IPC); no local JSON file path remains.
     assert!(lib.contains("pub mod quick_commands;"));
     assert!(!lib.contains("pub mod plugin_host;"));
-    assert!(qc.contains("QUICK_COMMANDS_FILE"));
-    assert!(qc.contains("quick_commands.json"));
-    assert!(qc.contains("state_dir"));
+    assert!(qc.contains("QUICK_COMMANDS_PROFILE_ID"));
+    assert!(qc.contains("load_from_profile("));
+    assert!(qc.contains("apply_local("));
+    assert!(!qc.contains("quick_commands.json"));
+    assert!(!qc.contains("std::fs"));
+    assert!(!qc.contains("state_dir"));
     assert!(!qc.contains("legacy_data_file_path"));
     assert!(!qc.contains("LEGACY_COMMAND_BAR_PLUGIN_ID"));
     assert!(qc.contains("toggle_visible"));
+    let quick_controller = source("gpu_app/controller/quick_profile.rs");
+    assert!(quick_controller.contains("profile_read("));
+    assert!(quick_controller.contains("profile_save("));
+    assert!(quick_controller.contains("profile_create("));
+    assert!(quick_controller.contains("QUICK_COMMANDS_PROFILE_ID"));
 
     // App wiring: native dock state, native session.logging RPC, no plugin
     // delegates for command-bar / logging.
@@ -82,24 +90,28 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
 
     // Status-bar right action order is strictly plugin-more -> native
     // segments (command-bar toggle then logging) -> external plugin segments
-    // -> reconnect (rightmost).
+    // -> serial baud action (serial sessions only) -> reconnect (rightmost).
     let more_at = status_bar
         .find(".children(plugin_more)")
         .expect("plugin_more in status bar");
     let segments_at = status_bar
         .find(".children(plugin_segments)")
         .expect("plugin_segments in status bar");
+    let baud_at = status_bar
+        .find(".children(serial_baud_action)")
+        .expect("serial baud action in status bar");
     let reconnect_at = status_bar
         .find(".child(reconnect)")
         .expect("reconnect in status bar");
     assert!(
-        more_at < segments_at && segments_at < reconnect_at,
+        more_at < segments_at && segments_at < baud_at && baud_at < reconnect_at,
         "status bar action segment order"
     );
     assert!(status_bar.contains("render_command_bar_segment"));
     assert!(status_bar.contains("render_recording_segment"));
     assert!(status_bar.contains("status-dock-toggle"));
     assert!(status_bar.contains("status-recording"));
+    assert!(status_bar.contains("status-baud"));
     assert!(status_bar.contains("status-reconnect"));
     assert!(status_bar.contains("topbar.hide_command_bar"));
     assert!(status_bar.contains("topbar.show_command_bar"));
@@ -355,7 +367,28 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
         ),
         (
             "config-sync/page",
-            &["render_settings_config_sync", "settings.nav.config_sync"],
+            &[
+                "render_settings_config_sync",
+                "settings.nav.config_sync",
+                "\"settings-sync-enabled\"",
+                "\"settings-sync-mode\"",
+                "\"settings-config-sync-folder\"",
+                "\"settings-sync-password-save\"",
+                "\"settings-sync-now\"",
+                "SettingsDropdownKind::SyncMode",
+                "set_sync_enabled",
+                "set_sync_auto_sync",
+                "set_sync_mode",
+                "choose_sync_folder",
+                "save_sync_password",
+                "sync_now",
+                "parse_sync_settings",
+                "patch_sync_enabled",
+                "patch_sync_mode",
+                "patch_sync_folder",
+                "patch_sync_webdav_url",
+                "sync_set_password",
+            ],
         ),
         (
             "about/help-page",
@@ -408,9 +441,17 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
     assert!(!settings.contains("set_animations_enabled"));
     assert!(!settings.contains("reduce_motion"));
     assert!(!source("gpu_app").contains("reduce_motion"));
-    // Config sync keeps only its info card; folder opening lives in the
-    // About & Help page and the config-file page.
-    assert!(!view.contains("settings-config-sync-folder"));
+    // Config sync page: real folder/WebDAV controls, keychain-only password
+    // field, manual sync and conflict/status UI (no placeholder info card).
+    assert!(view.contains("settings-config-sync-folder"));
+    assert!(view.contains("settings-sync-enabled"));
+    assert!(view.contains("settings-sync-mode"));
+    assert!(view.contains("settings-sync-auto"));
+    assert!(view.contains("settings-sync-now"));
+    assert!(view.contains("settings-sync-password-save"));
+    assert!(view.contains("save_sync_password"));
+    assert!(view.contains("sync_now"));
+    assert!(view.contains("SettingsDropdownKind::SyncMode"));
     assert!(!view.contains("settings-link-folder"));
     assert!(about.contains("settings-about-config-folder"));
     // Binding-table dropdown overlay is anchored/deferred at window root.
@@ -578,11 +619,13 @@ fn feature_master_switches_gate_pages_status_segments_and_dock() {
     assert!(core_rpc.contains("reload_session_logging"));
     assert!(core_rpc.contains("logging_disabled"));
 
-    // Quick commands master switch: persisted `enabled` default true, and
-    // gates the bottom dock, status-bar segment and Ctrl+L shortcut.
+    // Quick commands master switch: persisted `enabled` default true in the
+    // `quick-commands` Profile, saved via Core, and gates the bottom dock,
+    // status-bar segment and Ctrl+L shortcut.
     assert!(qc.contains("pub enabled: bool"));
     assert!(qc.contains("fn feature_enabled("));
-    assert!(qc.contains("fn set_feature_enabled("));
+    assert!(qc.contains("fn load_from_profile("));
+    assert!(app.contains("commit_quick_commands_profile"));
     assert!(app.contains("fn quick_commands_enabled("));
     assert!(bottom.contains("if !self.quick_commands_enabled()"));
     assert!(input.contains("if !self.quick_commands_enabled()"));
@@ -674,21 +717,40 @@ fn windows_tray_and_close_behavior_setting_are_wired_and_localized() {
     // `app.close_behavior` schema + GUI parser/patcher + settings dropdown.
     assert!(profile_model.contains("pub enum CloseBehaviorPreference"));
     assert!(profile_model.contains("pub close_behavior: Option<CloseBehaviorPreference>"));
+    assert!(profile_model.contains("pub exit_daemon_on_gui_close: bool"));
     assert!(config.contains("pub enum CloseBehavior"));
     assert!(config.contains("pub fn patch_app_close_behavior"));
+    assert!(config.contains("pub fn patch_app_exit_daemon_on_gui_close"));
     assert!(settings.contains("set_close_behavior"));
+    assert!(settings.contains("set_exit_daemon_on_gui_close"));
     assert!(settings.contains("patch_app_close_behavior"));
+    assert!(settings.contains("patch_app_exit_daemon_on_gui_close"));
     assert!(settings.contains("SettingsDropdownKind::CloseBehavior"));
     assert!(view.contains("\"settings-general-close-behavior\""));
+    assert!(view.contains("\"settings-general-exit-daemon\""));
     assert!(view.contains("SettingsDropdownKind::CloseBehavior"));
     assert!(view.contains("close_behavior_label"));
     assert!(view.contains("settings.general.close_behavior"));
+    assert!(view.contains("settings.general.exit_daemon_on_gui_close"));
+
+    // Close/exit flow: graceful Core shutdown RPC + bounded exit sequence.
+    assert!(lib.contains("pub mod exit_flow;"));
+    assert!(app.contains("begin_gui_exit"));
+    assert!(app.contains("finish_gui_exit"));
+    assert!(app.contains("core_exiting_for_gui"));
+    assert!(app.contains("system_shutdown"));
+    let exit_flow = source("exit_flow.rs");
+    assert!(exit_flow.contains("should_shutdown_core_on_gui_exit"));
+    assert!(exit_flow.contains("main_window_close_action"));
+    assert!(exit_flow.contains("DAEMON_EXIT_TIMEOUT_MS"));
 
     for text in [zh, en] {
         for key in [
             "close_behavior:",
             "close_behavior_desc:",
             "close_behavior_option:",
+            "exit_daemon_on_gui_close:",
+            "exit_daemon_on_gui_close_desc:",
             "tray:",
             "show_window:",
             "quit_app:",
@@ -700,4 +762,88 @@ fn windows_tray_and_close_behavior_setting_are_wired_and_localized() {
     assert!(zh.contains("退出 %{app}"));
     assert!(en.contains("Minimize to tray"));
     assert!(en.contains("Quit %{app}"));
+}
+
+#[test]
+fn about_update_controls_are_wired_and_use_shared_progress_bar() {
+    let about = source("gpu_app/about.rs");
+    let widgets = source("gpu_app/widgets");
+    let update = source("update");
+    let app = source("gpu_app");
+    let ipc_events = source("gpu_app/controller/ipc_events.rs");
+    let profile_model = file("../../crates/profile/src/model.rs");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+
+    // About update UI: stable ids + real worker methods + shared progress bar.
+    for id in [
+        "\"settings-about-check-update\"",
+        "\"settings-about-auto-update\"",
+        "\"settings-about-update-status\"",
+        "\"settings-about-progress\"",
+        "\"settings-about-download-update\"",
+        "\"settings-about-cancel-download\"",
+        "\"settings-about-install-update\"",
+        "\"settings-about-discard-update\"",
+        "\"settings-about-retry-download\"",
+        "\"settings-about-retry-install\"",
+        "\"settings-about-open-release\"",
+    ] {
+        assert!(about.contains(id), "about.rs missing update control id {id}");
+    }
+    for method in [
+        "schedule_auto_update_check",
+        "start_update_check_inner",
+        "start_download_from_current",
+        "cancel_update_download",
+        "discard_downloaded_update",
+        "start_install_from_current",
+        "handle_update_startup",
+        "render_update_status",
+        "FailedRetry",
+    ] {
+        assert!(about.contains(method), "about.rs missing update flow {method}");
+    }
+    assert!(about.contains("progress_bar("));
+    assert!(widgets.contains("pub(in crate::gpu_app) fn progress_bar("));
+    assert!(widgets.contains("MetricsKey::ProgressHeight"));
+    assert!(!about.contains("std::process::Command::new"));
+    // Background worker flow: auto check after startup, installing state must
+    // not trigger the fatal offline dialog, and Core shutdown is requested.
+    assert!(app.contains("auto_update_wiring"));
+    assert!(app.contains("handle_update_startup"));
+    assert!(ipc_events.contains("about.is_installing()"));
+    for needle in [
+        "parse_sha256sums",
+        "verify_sha256_file",
+        "download_and_verify",
+        "is_offerable",
+        "Request::SystemShutdown",
+        "shutdown_core_gracefully",
+        "UPDATES_DIR_NAME",
+        "AUTO_CHECK_INTERVAL",
+    ] {
+        assert!(update.contains(needle), "update module missing {needle}");
+    }
+    // Core schema accepts `app.auto_update` (otherwise saving the toggle fails validation).
+    assert!(profile_model.contains("pub auto_update: bool"));
+    for text in [zh, en] {
+        for key in [
+            "download_update:",
+            "downloading:",
+            "verifying:",
+            "downloaded:",
+            "install_restart:",
+            "installing:",
+            "verify_failed:",
+            "checksum_missing:",
+            "download_failed:",
+            "asset_unavailable:",
+            "install_failed:",
+            "retry_download:",
+            "retry_install:",
+        ] {
+            assert!(text.contains(key), "missing update locale key {key}");
+        }
+    }
 }

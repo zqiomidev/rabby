@@ -164,6 +164,8 @@ use std::collections::HashSet;
         assert!(serial_yaml.contains("type: serial"));
         assert!(serial_yaml.contains("device: \"COM3\""));
         assert!(serial_yaml.contains("baud_rate: 9600"));
+        assert!(serial_yaml.contains("line_ending: auto"));
+        assert!(!serial_yaml.contains("line_ending: crlf"));
 
         // Parsing the generated YAML round-trips connection metadata.
         let conn = parse_profile_connection(&ssh_yaml);

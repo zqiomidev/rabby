@@ -11,6 +11,8 @@ use serde_yaml::Value;
         assert_eq!(extra.density, UiDensity::Compact);
         assert_eq!(extra.close_behavior, CloseBehavior::Tray);
         assert_eq!(ExtraSettings::default().close_behavior, CloseBehavior::Tray);
+        assert!(extra.exit_daemon_on_gui_close);
+        assert!(ExtraSettings::default().exit_daemon_on_gui_close);
         // UI zoom defaults to 100% for missing/invalid values.
         assert!((extra.ui_scale - 1.0).abs() < 1e-6);
         assert!((ExtraSettings::default().ui_scale - 1.0).abs() < 1e-6);
@@ -28,6 +30,7 @@ app:
   reduce_motion: true
   density: comfortable
   close_behavior: exit
+  exit_daemon_on_gui_close: false
 terminal:
   copy_on_select: true
   right_click: clipboard
@@ -41,6 +44,7 @@ terminal:
         assert!(extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Comfortable);
         assert_eq!(extra.close_behavior, CloseBehavior::Exit);
+        assert!(!extra.exit_daemon_on_gui_close);
         assert_eq!(extra.ui_scale, 1.0);
         assert!(extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
@@ -75,6 +79,7 @@ terminal:
         yaml = patch_app_reduce_motion(&yaml, true);
         yaml = patch_app_density(&yaml, UiDensity::Cozy);
         yaml = patch_app_close_behavior(&yaml, CloseBehavior::Exit);
+        yaml = patch_app_exit_daemon_on_gui_close(&yaml, false);
         yaml = patch_font_mono(&yaml, "Consolas");
         yaml = patch_font_mono_size(&yaml, 16.0);
         yaml = patch_font_line_height(&yaml, 1.25);
@@ -93,6 +98,7 @@ terminal:
         assert_eq!(parsed["app"]["reduce_motion"].as_bool(), Some(true));
         assert_eq!(parsed["app"]["density"].as_str(), Some("cozy"));
         assert_eq!(parsed["app"]["close_behavior"].as_str(), Some("exit"));
+        assert_eq!(parsed["app"]["exit_daemon_on_gui_close"].as_bool(), Some(false));
         assert_eq!(parsed["app"]["font"]["mono"].as_str(), Some("Consolas"));
         assert_eq!(parsed["app"]["font"]["mono_size"].as_f64(), Some(16.0));
         assert_eq!(parsed["app"]["font"]["line_height"].as_f64(), Some(1.25));
@@ -107,6 +113,7 @@ terminal:
         assert_eq!(parsed["terminal"]["scroll_on_output"].as_bool(), Some(false));
         assert_eq!(parse_extra_settings(&yaml).theme_mode, ThemeModePref::Auto);
         assert_eq!(parse_extra_settings(&yaml).close_behavior, CloseBehavior::Exit);
+        assert!(!parse_extra_settings(&yaml).exit_daemon_on_gui_close);
         assert!(yaml.contains("# header doc"));
         assert!(yaml.contains("# logging comment"));
         // Other sections remain untouched.

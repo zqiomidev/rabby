@@ -98,7 +98,7 @@ connection:
   cwd: "~"
 EOF
 
-  cli_json() { local sock="$1"; shift; HOME="$HOME_DIR" "$CLI" --socket "$sock" "$@" 2>"$TMP/cli.err"; }
+  cli_json() { local sock="$1"; shift; HOME="$HOME_DIR" "$CLI" --socket "$sock" --json "$@" 2>"$TMP/cli.err"; }
   json_str() { printf '%s' "$1" | tr -d '\r' | grep -m1 "\"$2\"" | sed -E "s/.*\"$2\": *\"?([^\",]*)\"?,?.*/\1/"; }
 
   timeout 20 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$LAUNCH_PS1" \
@@ -113,7 +113,7 @@ EOF
   CORE_PIDS="$CORE_PIDS $CPID"
   READY=0
   for ((i = 0; i < 100; i++)); do
-    if HOME="$HOME_DIR" "$CLI" --socket "$SOCK" core status >/dev/null 2>&1; then READY=1; break; fi
+    if HOME="$HOME_DIR" "$CLI" --socket "$SOCK" --json daemon status >/dev/null 2>&1; then READY=1; break; fi
     sleep 0.1
   done
   [ "$READY" = "1" ] || { cat "$TMP/core.out" "$TMP/core.err" >&2; echo "Core not ready" >&2; exit 1; }

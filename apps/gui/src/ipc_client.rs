@@ -95,9 +95,10 @@ impl std::fmt::Debug for IpcClient {
 impl IpcClient {
     /// Create a client and start its background worker.
     ///
-    /// `socket_name` overrides `RABBY_SOCKET` / the default socket
-    /// via `rabby_ipc::resolve_socket_name`. This constructor never launches Core
-    /// (used by tests and non-GUI callers).
+    /// `socket_name` overrides `RABBY_SOCKET` / discovery / the default socket
+    /// via the shared `rabby_core_client::resolve_endpoint` logic (explicit ->
+    /// discovery file -> default per-user socket). This constructor never
+    /// launches Core (used by tests and non-GUI callers).
     pub fn new(socket_name: Option<&str>) -> Self {
         Self::new_with_options(socket_name, false)
     }
@@ -109,7 +110,7 @@ impl IpcClient {
     }
 
     fn new_with_options(socket_name: Option<&str>, auto_launch: bool) -> Self {
-        let resolved = rabby_ipc::resolve_socket_name(socket_name);
+        let resolved = rabby_core_client::resolve_endpoint(socket_name).socket;
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (event_tx, events_rx) = mpsc::unbounded_channel();
         let socket = resolved.clone();
@@ -163,6 +164,11 @@ impl IpcClient {
         self.send_request(Request::SystemStatus)
     }
 
+    /// Request graceful Core daemon shutdown (used by the GUI exit flow).
+    pub fn system_shutdown(&self) -> u64 {
+        self.send_request(Request::SystemShutdown)
+    }
+
     pub fn profile_list(&self) -> u64 {
         self.send_request(Request::ProfileList)
     }
@@ -178,6 +184,20 @@ impl IpcClient {
     pub fn mcp_http_control(&self, action: &str) -> u64 {
         self.send_request(Request::McpHttpControl {
             action: action.to_string(),
+        })
+    }
+
+    pub fn sync_status(&self) -> u64 {
+        self.send_request(Request::SyncStatus)
+    }
+
+    pub fn sync_run(&self) -> u64 {
+        self.send_request(Request::SyncRun)
+    }
+
+    pub fn sync_set_password(&self, password: &str) -> u64 {
+        self.send_request(Request::SyncSetPassword {
+            password: rabby_protocol::SecretInput::new(password),
         })
     }
 
@@ -270,6 +290,90 @@ impl IpcClient {
 
     pub fn session_snapshot(&self, session_id: &str) -> u64 {
         self.send_request(Request::SessionSnapshot { session_id: session_id.to_string() })
+    }
+
+    // ---- SFTP file panel (docs/15) ----
+    pub fn sftp_open(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SftpOpen { session_id: session_id.to_string() })
+    }
+
+    pub fn sftp_close(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SftpClose { session_id: session_id.to_string() })
+    }
+
+    pub fn sftp_list(&self, session_id: &str, path: &str) -> u64 {
+        self.send_request(Request::SftpList {
+            session_id: session_id.to_string(),
+            path: path.to_string(),
+        })
+    }
+
+    pub fn sftp_mkdir(&self, session_id: &str, path: &str) -> u64 {
+        self.send_request(Request::SftpMkdir {
+            session_id: session_id.to_string(),
+            path: path.to_string(),
+        })
+    }
+
+    pub fn sftp_rename(&self, session_id: &str, from: &str, to: &str, overwrite: bool) -> u64 {
+        self.send_request(Request::SftpRename {
+            session_id: session_id.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            overwrite,
+        })
+    }
+
+    pub fn sftp_delete(&self, session_id: &str, path: &str, recursive: bool) -> u64 {
+        self.send_request(Request::SftpDelete {
+            session_id: session_id.to_string(),
+            path: path.to_string(),
+            recursive,
+        })
+    }
+
+    pub fn sftp_upload(
+        &self,
+        session_id: &str,
+        local_paths: Vec<String>,
+        remote_dir: &str,
+        overwrite: bool,
+    ) -> u64 {
+        self.send_request(Request::SftpUpload {
+            session_id: session_id.to_string(),
+            local_paths,
+            remote_dir: remote_dir.to_string(),
+            overwrite,
+        })
+    }
+
+    pub fn sftp_download(
+        &self,
+        session_id: &str,
+        remote_paths: Vec<String>,
+        local_dir: &str,
+        overwrite: bool,
+    ) -> u64 {
+        self.send_request(Request::SftpDownload {
+            session_id: session_id.to_string(),
+            remote_paths,
+            local_dir: local_dir.to_string(),
+            overwrite,
+        })
+    }
+
+    pub fn sftp_stage_download(&self, session_id: &str, remote_paths: Vec<String>) -> u64 {
+        self.send_request(Request::SftpStageDownload {
+            session_id: session_id.to_string(),
+            remote_paths,
+        })
+    }
+
+    pub fn sftp_cancel(&self, session_id: &str, transfer_id: &str) -> u64 {
+        self.send_request(Request::SftpCancel {
+            session_id: session_id.to_string(),
+            transfer_id: transfer_id.to_string(),
+        })
     }
 
     /// Fetch scrollback history above the viewport (docs/02 §6 restore).

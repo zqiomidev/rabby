@@ -9,9 +9,9 @@ use gpui_kit::TestAppContext;
 
 fn open_appearance_colors(env: &mut HeadlessConnectionsEnv, cx: &mut TestAppContext) {
     env.wait_ready(cx);
-    if !env.app_read(cx, |app, _| app.settings_ui.open) {
+    if !env.app_read(cx, |app, _| app.settings_ui.is_open()) {
         env.click(cx, "open-global");
-        env.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.open);
+        env.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.is_open());
     }
     if !env.app_read(cx, |app, _| app.settings_ui.page == SettingsPage::Appearance) {
         env.click(cx, "settings-nav-appearance");

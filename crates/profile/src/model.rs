@@ -77,11 +77,24 @@ pub fn profile_binding_group_from_path(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ProfileKind {
     Global,
     Terminal,
     Theme,
+    QuickCommands,
+}
+
+impl ProfileKind {
+    /// Canonical lowercase wire name used by `kind:` and `ProfileSummary.kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProfileKind::Global => "global",
+            ProfileKind::Terminal => "terminal",
+            ProfileKind::Theme => "theme",
+            ProfileKind::QuickCommands => "quick-commands",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -649,6 +662,14 @@ pub enum QuickCommandTarget {
     Ask,
 }
 
+/// Limits shared with the GUI quick-commands editor (`kind: quick-commands`).
+pub const MAX_QUICK_COMMAND_ID_CHARS: usize = 128;
+pub const MAX_QUICK_COMMAND_CHARS: usize = 8192;
+pub const MAX_QUICK_COMMAND_GROUPS: usize = 64;
+pub const MAX_QUICK_COMMANDS_PER_GROUP: usize = 100;
+pub const MAX_QUICK_COMMAND_GROUP_NAME_CHARS: usize = 128;
+pub const MAX_QUICK_COMMAND_DESCRIPTION_CHARS: usize = 512;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuickCommand {
@@ -656,6 +677,12 @@ pub struct QuickCommand {
     #[serde(default)]
     pub name: Option<String>,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// False marks a "sleeping" command: persisted, but not rendered as a
+    /// bottom command-bar chip.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
     #[serde(default)]
     pub parameters: Vec<QuickCommandParam>,
     #[serde(default)]
@@ -664,6 +691,23 @@ pub struct QuickCommand {
     pub target: Option<QuickCommandTarget>,
     #[serde(default)]
     pub shortcut: Option<String>,
+}
+
+/// One named command group in a `kind: quick-commands` Profile.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickCommandGroupConfig {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Bound non-builtin session (Profile) ids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
+    /// Bound profile group ids (`profiles.groups.<id>` in `global`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub commands: Vec<QuickCommand>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1431,6 +1475,105 @@ pub struct AppConfig {
     /// system tray and keep sessions running) or `exit` (quit the GUI).
     #[serde(default)]
     pub close_behavior: Option<CloseBehaviorPreference>,
+    /// When the GUI process exits (window close with `close_behavior: exit`
+    /// or tray "Quit"), gracefully shut down the Core daemon first (default
+    /// `true`). When `false`, only the GUI exits and Core/sessions keep running.
+    #[serde(default = "default_true")]
+    pub exit_daemon_on_gui_close: bool,
+    /// Check GitHub Releases for updates automatically after GUI startup
+    /// (`app.auto_update`, default false; throttled to once per 24 hours).
+    #[serde(default)]
+    pub auto_update: bool,
+}
+
+/// Fixed `secret://` reference used by the GUI/Core for the WebDAV sync
+/// password when `sync.webdav.password_secret` is not explicitly overridden.
+pub const SYNC_WEBDAV_PASSWORD_SECRET: &str = "secret://sync/webdav/password";
+
+/// Configuration sync transport (`global.sync.mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncMode {
+    #[default]
+    Folder,
+    Webdav,
+}
+
+/// WebDAV transport settings (`global.sync.webdav`). Credentials are never
+/// stored here: `password_secret` must be a `secret://` reference resolved via
+/// the OS keychain (docs/03 §5, docs/14-config-sync).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WebDavSyncConfig {
+    /// Base collection URL (`http://` or `https://`; inline credentials are rejected).
+    pub url: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    /// Optional remote sub-directory under the base URL.
+    #[serde(default)]
+    pub remote_path: Option<String>,
+    /// `secret://<namespace>/<id>/<field>` reference to the WebDAV password.
+    #[serde(default)]
+    pub password_secret: Option<String>,
+}
+
+/// Manual configuration sync/backup settings (`kind: global` `sync` section).
+/// Scope is the user Profile YAML directory; Core is the only actor reading or
+/// writing local/remote files (docs/14-config-sync).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub mode: SyncMode,
+    /// Sync automatically when user Profiles change (manual "Sync now" always works).
+    #[serde(default = "default_enabled")]
+    pub auto_sync: bool,
+    /// Local sync folder path (OneDrive / WebDAV-mounted / cloud drive directory).
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub webdav: Option<WebDavSyncConfig>,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: SyncMode::Folder,
+            auto_sync: true,
+            folder: None,
+            webdav: None,
+        }
+    }
+}
+
+/// Extract the `sync` section from a raw Profile JSON value.
+///
+/// Returns `None` when the section is absent or malformed; callers that must
+/// distinguish a malformed section use [`parse_sync_config_strict`].
+pub fn sync_config_from_value(value: &serde_json::Value) -> Option<SyncConfig> {
+    value
+        .get("sync")
+        .and_then(|section| serde_json::from_value::<SyncConfig>(section.clone()).ok())
+}
+
+/// Schema-only / value helper envelope for the `sync` section.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SyncEnvelope {
+    #[serde(default)]
+    pub sync: Option<SyncConfig>,
+}
+
+/// Strictly deserialize the `sync` section from a raw Profile JSON value.
+/// Unknown fields, invalid enum values and wrong types are reported as errors
+/// so Core can surface `sync_invalid_config` instead of treating the section
+/// as absent. Error text never contains field values.
+pub fn parse_sync_config_strict(
+    value: &serde_json::Value,
+) -> Result<Option<SyncConfig>, serde_json::Error> {
+    serde_json::from_value::<SyncEnvelope>(value.clone()).map(|envelope| envelope.sync)
 }
 
 /// Global colour scheme mode (`app.theme_mode`, docs/03 §5).
@@ -1685,6 +1828,8 @@ pub struct Profile {
     pub logging: Option<GlobalLoggingConfig>,
     #[serde(default)]
     pub profiles: Option<GlobalProfilesConfig>,
+    #[serde(default)]
+    pub sync: Option<SyncConfig>,
 
     // kind: terminal
     #[serde(default)]
@@ -1699,6 +1844,18 @@ pub struct Profile {
     pub runtime: Option<RuntimeConfig>,
     #[serde(default)]
     pub secrets: BTreeMap<String, String>,
+
+    // kind: quick-commands
+    /// Feature master switch for quick commands / the bottom command dock
+    /// (default `true`). Only valid on `kind: quick-commands` Profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Default command group id (`groups[].id`). Only valid on `kind: quick-commands`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_group: Option<String>,
+    /// Named quick-command groups. Only valid on `kind: quick-commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<QuickCommandGroupConfig>,
 
     // kind: theme
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1766,6 +1923,8 @@ struct ProfileDe {
     #[serde(default)]
     profiles: Option<GlobalProfilesConfig>,
     #[serde(default)]
+    sync: Option<SyncConfig>,
+    #[serde(default)]
     plugins: Option<GlobalPluginsConfig>,
     #[serde(default)]
     connection: Option<ConnectionConfig>,
@@ -1775,6 +1934,12 @@ struct ProfileDe {
     appearance: Option<AppearanceConfig>,
     #[serde(default)]
     quick_commands: Vec<QuickCommand>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    default_group: Option<String>,
+    #[serde(default)]
+    groups: Vec<QuickCommandGroupConfig>,
     #[serde(default)]
     runtime: Option<RuntimeConfig>,
     #[serde(default)]
@@ -1821,10 +1986,14 @@ impl<'de> Deserialize<'de> for Profile {
             keymap: de.keymap,
             logging: de.logging,
             profiles: de.profiles,
+            sync: de.sync,
             connection: de.connection,
             terminal: de.terminal,
             appearance: de.appearance,
             quick_commands: de.quick_commands,
+            enabled: de.enabled,
+            default_group: de.default_group,
+            groups: de.groups,
             runtime: de.runtime,
             secrets: de.secrets,
             mode: de.mode,
@@ -1997,12 +2166,14 @@ mod tests {
             "theme": "graphite-dark",
             "theme_light": "paper-light",
             "theme_mode": "auto",
-            "close_behavior": "tray"
+            "close_behavior": "tray",
+            "auto_update": true
         }))
         .unwrap();
         assert_eq!(app.theme_mode, Some(ThemeModePreference::Auto));
         assert_eq!(app.theme_light.as_deref(), Some("paper-light"));
         assert_eq!(app.close_behavior, Some(CloseBehaviorPreference::Tray));
+        assert!(app.auto_update);
         assert_eq!(
             serde_json::from_value::<CloseBehaviorPreference>(serde_json::json!("exit")).unwrap(),
             CloseBehaviorPreference::Exit
@@ -2013,7 +2184,14 @@ mod tests {
         assert!(minimal.theme_mode.is_none());
         assert!(minimal.theme_light.is_none());
         assert!(minimal.close_behavior.is_none());
+        assert!(minimal.exit_daemon_on_gui_close, "defaults to shutting down Core on GUI exit");
         assert!(!minimal.reduce_motion);
+        let daemon_off: AppConfig = serde_json::from_value(serde_json::json!({
+            "exit_daemon_on_gui_close": false
+        }))
+        .unwrap();
+        assert!(!daemon_off.exit_daemon_on_gui_close);
+        assert!(!minimal.auto_update);
     }
 
     #[test]

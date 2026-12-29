@@ -135,4 +135,28 @@ function Invoke-GuiE2EReconnect {
   Start-Sleep -Milliseconds 300
   $script:E2E.CoreProc.Refresh()
   Check (-not $script:E2E.CoreProc.HasExited) "Core keeps running after GUI exits"
+
+  Write-Host "[gui-e2e][reconnect] closing GUI with exit_daemon_on_gui_close=true stops Core"
+  Start-GuiWindow
+  $null = Wait-Until {
+    $s = Get-Sessions
+    if ($s.data.Count -ge 1) { $s } else { $null }
+  } 15000 "startup session for exit-daemon toggle"
+  Ensure-Foreground
+  Open-Settings
+  Open-SettingsPage "general"
+  Click-E2EUiaId "settings-general-exit-daemon" 4000 | Out-Null
+  $savedExitDaemon = Wait-Until {
+    $p = Invoke-Cli @("profile", "show", "global")
+    if ($p.data.content -match "exit_daemon_on_gui_close:\s*true") { $p } else { $null }
+  } 5000 "exit_daemon_on_gui_close saved true"
+  Check ($null -ne $savedExitDaemon) "settings toggle saves app.exit_daemon_on_gui_close: true"
+  Ensure-Foreground
+  $exited = Close-GuiWindow
+  Check $exited "custom caption close button exits GUI with default shutdown enabled"
+  $coreExited = Wait-For {
+    $script:E2E.CoreProc.Refresh()
+    if ($script:E2E.CoreProc.HasExited) { $true } else { $null }
+  } 6000
+  Check ([bool]$coreExited) "Core daemon exits gracefully after closing GUI (exit_daemon_on_gui_close=true)"
 }

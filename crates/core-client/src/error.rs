@@ -56,7 +56,7 @@ impl ClientError {
         Self::new(
             CORE_UNAVAILABLE,
             format!(
-                "cannot connect to Core at '{socket}' (is `core` running? start it via the GUI or a normal CLI command such as `cli core status`): {detail}"
+                "cannot connect to Core at '{socket}' (is `rabby-daemon` running? start it via the GUI or a normal CLI command such as `rabby daemon status`): {detail}"
             ),
         )
     }
@@ -138,6 +138,7 @@ pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
         Response::History(_) => "history",
         Response::Metrics(_) => "metrics",
         Response::McpHttpStatus { .. } => "mcpHttpStatus",
+        Response::SyncStatus(_) => "syncStatus",
         Response::DataPlane(_) => "dataPlane",
         Response::PluginHello { .. } => "pluginHello",
         Response::PluginList { .. } => "pluginList",
@@ -145,6 +146,10 @@ pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
         Response::PluginAction(_) => "pluginAction",
         Response::SessionRead(_) => "sessionRead",
         Response::HooksSubscribed { .. } => "hooksSubscribed",
+        Response::SftpListed { .. } => "sftpListed",
+        Response::SftpTransfer { .. } => "sftpTransfer",
+        Response::SftpStaged { .. } => "sftpStaged",
+        Response::SftpTransfers { .. } => "sftpTransfers",
     }
 }
 
@@ -197,7 +202,7 @@ mod tests {
         assert_eq!(err.code, CORE_UNAVAILABLE);
         assert!(err.message.contains("my-sock"));
         assert!(err.message.contains("not found"));
-        assert!(err.message.contains("cli core status"));
+        assert!(err.message.contains("rabby daemon status"));
     }
 
     #[test]

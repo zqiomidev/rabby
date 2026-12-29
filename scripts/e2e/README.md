@@ -17,9 +17,8 @@ scripts/e2e/gui-e2e/modules/<module>.ps1    # 各模块测试函数
 - Profiles：`gui-local`（默认本地 cmd，含 `cwd`）、`gui-second`（第二个本地 cmd）。
 - `global.yaml`：带 `# e2e-global-comment` 注释（用于验证设置保存保留注释）、`app.locale: null`、`workspace.default_profile: gui-local`、logging 关闭并指向隔离日志目录、MCP 服务关闭。要求 12 个导航项（`general` / `appearance` / `connections` / `terminal` / `config-sync` / `hotkeys` / `plugins` / `config-file` / `logging` / `highlights` / `quick-commands` / `mcp`）；设置页通过 `settings-nav-<page-key>` 切换。
 - 数据根：`RABBY_DATA_DIR` 指向临时 `data/` 目录，隔离插件私有数据与 data-layout 探测；Core 仍通过 `--profile-dir` 指向临时 `profiles/`。
-- 快速命令：由原生命令栏数据文件 `<data-root>/state/quick_commands.json` 预置
-  `chip`（`Chip` → `echo CHIP_RESULT_%Q%`）；不再写入 Profile YAML
-  （`gui-local.yaml` 不再含 `quick_commands`）。
+- 快速命令：由 Core 管理的 `kind: quick-commands` Profile（临时 `profiles/quick-commands.yaml`）预置
+  `chip`（`Chip` → `echo CHIP_RESULT_%Q%`）；`gui-local.yaml` 不含 `quick_commands`。
 
 ## 运行方式
 
@@ -84,10 +83,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | --- | --- |
 | `smoke` | 启动自动打开默认终端、窗口焦点双重确认（`GetForegroundWindow` + PID + 标题轮询）、紧凑 toast 自动消失、基础键盘输入/输出 |
 | `terminal` | 终端右键菜单（全选/复制/清屏，清屏仅本地且 Core 输出保留）、录制开关（状态栏 `status-recording` 原生段，调用 Core `session.logging`）、基础终端交互 |
-| `command-bar` | 原生命令栏 dock：命令发送（校验 Core `session.input` 审计 `source=Gui` 且整行一次发送）、历史上下与重发、Esc/Ctrl+L/状态栏 `status-dock-toggle` 显隐、快速命令 chip 直接发送、添加/编辑对话框写入 `<data-root>/state/quick_commands.json`（并断言不写 Profile YAML）、拖拽 resize 与双击复位 |
+| `command-bar` | 原生命令栏 dock：命令发送（校验 Core `session.input` 审计 `source=Gui` 且整行一次发送）、历史上下与重发、Esc/Ctrl+L/状态栏 `status-dock-toggle` 显隐、快速命令 chip 直接发送、添加/编辑对话框经 Core 写入 `quick-commands` Profile YAML（并断言不写 `gui-local` 终端 Profile YAML）、拖拽 resize 与双击复位 |
 | `workspace` | `+` 新建默认终端、选择器打开第二会话、`Ctrl+1/2` 与 `Alt+1/2` 焦点同步、活动标签输入隔离、`Ctrl+W` 关闭/回退/清空、`Ctrl+Shift+T` 使用配置的默认终端 |
 | `settings` | 顶栏「设置」胶囊打开设置页、12 个分类页面遍历截图（插件页不展示内置插件）、常规页 Basic / About Tab、语言/恢复布局/恢复会话/重置确认与取消、外观页「界面 / 终端 / 配色方案」三 Tab（系统字体下拉、主题导入入口、字体/光标/主题卡片）、会话日志/高亮/快速命令总开关关闭隐藏页面与状态栏段、配置文件页基础（不改 raw editor）、Esc 返回终端并可继续输入 |
-| `mcp` | 设置→MCP：总开关 `settings-mcp-enabled` 关闭后仅显示总开关卡片并隐藏 3 个 Tab/卡片、Core 停止监听，重新开启恢复；3 个顶部 Tab（基本/访问控制/会话绑定）；基本页卡片（HTTP 状态/启停/当前连接；监听与认证即时防抖校验、无保存按钮；客户端接入 HTTP/stdio 分段预览与复制配置）；经 Core `profile.show`/`profile.validate` 验证 enabled/transports/auto_start/Token 联动、bind 即时写回、明文 Token 拒绝、access 5 列表、limits 4 数值、工具组、`allow_temporary`；`core status` 验证嵌入式 HTTP 热启停与 bind 绑定；离开/重开页面回显保存值 |
+| `mcp` | 设置→MCP：总开关 `settings-mcp-enabled` 关闭后仅显示总开关卡片并隐藏 3 个 Tab/卡片、Core 停止监听，重新开启恢复；3 个顶部 Tab（基本/访问控制/会话绑定）；基本页卡片（HTTP 状态/启停/当前连接；监听与认证即时防抖校验、无保存按钮；客户端接入 HTTP/stdio 分段预览与复制配置）；经 Core `profile.show`/`profile.validate` 验证 enabled/transports/auto_start/Token 联动、bind 即时写回、明文 Token 拒绝、access 5 列表、limits 4 数值、工具组、`allow_temporary`；`daemon status --json` 验证嵌入式 HTTP 热启停与 bind 绑定；离开/重开页面回显保存值 |
 | `connections` | 真实 GPU 窗口 + Windows UIA AutomationId：配置和连接页定位、Local 编辑、SSH（密钥）/Serial（COM3 9600）/Telnet/WSL 通过真实弹窗新建或克隆并验证 Core YAML；通过行内启动按钮打开五类真实会话并验证输出（WSL sshd 2222 / telnetd 2323 自动拉起，临时 SSH 公钥测试后清理）。逐控件覆盖由 gpui-kit 无头测试承担 |
 | `quick-connect` | 连接选择器分组/筛选/Esc、打开配置文件夹（空查询满高面板底部 footer，真实唤起资源管理器）、单击连接已有配置、SSH 快速连接顶部密码浮层（顶部探测 + 窗口中心保持空白，取消无会话且已创建配置）、串口 `COM3` 顶部波特率浮层（取消无会话不新建；默认 115200 持久化验证） |
 | `reconnect` | 断开后状态栏 `status-reconnect`（最右）原地重连（保留 session id 与历史）、关闭 GUI 后重启附着现有会话、重启 Core 后恢复会话、自定义关闭按钮与最终进程状态 |
@@ -119,6 +118,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 - 密码/波特率浮层与连接选择器均无全屏暗色遮罩，因此检测使用顶部区域/中心区域像素 hash 对比，而非依赖 backdrop hash。
 - 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；`com.rabby.builtin.*` 不再是插件（`entries` 中同名项不会匹配到插件）。
 - 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `rabby-daemon`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `rabby-gui.exe`（应使用默认 `gpu` feature）。
+
+## SFTP 文件侧边栏实机验证
+
+- 状态栏右侧新增仅 SSH 会话显示的 `status-sftp`（位于 `plugin-more` 之后、`status-dock-toggle` 之前，`status-reconnect` 仍最右）；本地会话 e2e 夹具 `gui-local` 不渲染该段，现有 `status-bar` 模块顺序断言继续有效。
+- `connections` 模块在真实 SSH 会话（WSL `Ubuntu-24.04` sshd:2222，`pttest`）内检查：`status-sftp` 按钮存在并点击打开侧栏、侧栏渲染 `sftp-refresh`/`sftp-mkdir`、经同一会话调用 `sftp list` 验证远端主目录条目、点击 `sftp-close` 关闭侧栏。
+- 行级 UIA id `sftp-row-*`/`sftp-crumb-*` 与拖入上传/拖出下载（真实窗口鼠标/文件拖拽、拖出仅对已 staging 完成的行生效，见 docs/15 §7）尚未纳入真机 e2e 自动化；SFTP/SCP 文件传输语义由 Core 单测与真实 sshd CLI 实测覆盖。
 
 ## 已移除/不再测试的旧用例
 

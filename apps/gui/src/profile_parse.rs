@@ -68,6 +68,31 @@ pub struct ProfileMeta {
     pub quick_params: HashMap<String, Vec<String>>,
     /// `mcp_server` section present in this Profile (global only).
     pub has_mcp_server: bool,
+    /// Normalized Serial transport/middleware settings for open sessions.
+    pub serial_transport: Option<SerialTransportConfig>,
+}
+
+/// Normalized Serial connection fields that determine an open serial session's
+/// adapter and stream-middleware behavior. Comparing snapshots detects Profile
+/// edits (e.g. baud rate) that require reopening an active serial session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialTransportConfig {
+    pub device: String,
+    pub baud_rate: Option<u32>,
+    pub data_bits: String,
+    pub parity: String,
+    pub stop_bits: String,
+    pub flow_control: String,
+    pub encoding: String,
+    pub line_ending: String,
+    pub slow_send: bool,
+    pub input_mode: String,
+    pub input_newlines: String,
+    pub output_mode: String,
+    pub output_newlines: String,
+    pub xoff: bool,
+    pub xany: bool,
+    pub local_echo: bool,
 }
 
 impl ProfileMeta {
@@ -233,6 +258,118 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         quick_commands: parse_quick_chips(&value),
         quick_params: parse_quick_params(&value),
         has_mcp_server: value.get("mcp_server").is_some(),
+        serial_transport: parse_serial_transport_config_from_value(&value),
+    }
+}
+
+fn yaml_scalar_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn yaml_enum_text(value: Option<&Value>) -> Option<String> {
+    yaml_scalar_text(value).map(|s| s.to_ascii_lowercase())
+}
+
+/// Extract normalized Serial transport/middleware settings from a parsed
+/// Profile YAML value; returns `None` for non-serial Profiles.
+pub fn parse_serial_transport_config_from_value(value: &Value) -> Option<SerialTransportConfig> {
+    let connection = value.get("connection")?;
+    let kind = yaml_enum_text(connection.get("type"))?;
+    if kind != "serial" {
+        return None;
+    }
+    let terminal = value.get("terminal");
+    let device = yaml_scalar_text(connection.get("device"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let baud_rate = connection
+        .get("baud_rate")
+        .and_then(Value::as_u64)
+        .and_then(|b| u32::try_from(b).ok())
+        .filter(|b| *b > 0);
+    let data_bits = yaml_enum_text(connection.get("data_bits"))
+        .unwrap_or_else(|| "8".to_string());
+    let parity = yaml_enum_text(connection.get("parity"))
+        .unwrap_or_else(|| "none".to_string());
+    let stop_bits = yaml_enum_text(connection.get("stop_bits"))
+        .unwrap_or_else(|| "one".to_string());
+    let flow_control = yaml_enum_text(connection.get("flow_control"))
+        .unwrap_or_else(|| "none".to_string());
+    let encoding = yaml_enum_text(connection.get("encoding"))
+        .or_else(|| yaml_enum_text(terminal.and_then(|t| t.get("encoding"))))
+        .unwrap_or_else(|| "utf-8".to_string());
+    let line_ending = yaml_enum_text(connection.get("line_ending"))
+        .or_else(|| yaml_enum_text(terminal.and_then(|t| t.get("line_ending"))))
+        .unwrap_or_else(|| "auto".to_string());
+    let slow_send = connection
+        .get("slow_send")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let input_mode = yaml_enum_text(connection.get("input_mode"))
+        .unwrap_or_else(|| "normal".to_string());
+    let input_newlines = yaml_enum_text(connection.get("input_newlines"))
+        .unwrap_or_else(|| "keep".to_string());
+    let output_mode = yaml_enum_text(connection.get("output_mode"))
+        .unwrap_or_else(|| "normal".to_string());
+    let output_newlines = yaml_enum_text(connection.get("output_newlines"))
+        .unwrap_or_else(|| "keep".to_string());
+    let xoff = connection.get("xoff").and_then(Value::as_bool).unwrap_or(false);
+    let xany = connection.get("xany").and_then(Value::as_bool).unwrap_or(false);
+    let local_echo = terminal
+        .and_then(|t| t.get("local_echo"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(SerialTransportConfig {
+        device,
+        baud_rate,
+        data_bits,
+        parity,
+        stop_bits,
+        flow_control,
+        encoding,
+        line_ending,
+        slow_send,
+        input_mode,
+        input_newlines,
+        output_mode,
+        output_newlines,
+        xoff,
+        xany,
+        local_echo,
+    })
+}
+
+/// Parse normalized Serial transport settings directly from Profile YAML.
+pub fn parse_serial_transport_config(yaml: &str) -> Option<SerialTransportConfig> {
+    let value = serde_yaml::from_str::<Value>(yaml).ok()?;
+    parse_serial_transport_config_from_value(&value)
+}
+
+/// Whether a refreshed Serial Profile requires reopening an active session.
+///
+/// Uses the transport settings captured when the session opened; when that
+/// baseline is unavailable, falls back to comparing Core's session
+/// `profile_revision` against the refreshed document revision.
+pub fn serial_session_transport_changed(
+    opened: Option<&SerialTransportConfig>,
+    refreshed: Option<&SerialTransportConfig>,
+    session_profile_revision: u64,
+    document_revision: u64,
+) -> bool {
+    match (opened, refreshed) {
+        (Some(opened), Some(refreshed)) => opened != refreshed,
+        (None, Some(_)) => {
+            session_profile_revision != 0 && session_profile_revision != document_revision
+        }
+        _ => false,
     }
 }
 
@@ -437,6 +574,47 @@ quick_commands:
         assert_eq!(meta.params_for("logs"), &[] as &[String]);
         assert!(meta.is_terminal());
         assert!(!meta.has_mcp_server);
+    }
+
+    #[test]
+    fn serial_transport_signature_detects_baud_change_but_not_name() {
+        let base = "schema_version: 1\nid: serial-com3\nkind: terminal\nname: Board\nconnection:\n  type: serial\n  device: COM3\n  baud_rate: 115200\n";
+        let cfg = parse_serial_transport_config(base).unwrap();
+        assert_eq!(cfg.device, "COM3");
+        assert_eq!(cfg.baud_rate, Some(115_200));
+        assert_eq!(cfg.data_bits, "8");
+        assert_eq!(cfg.parity, "none");
+        assert_eq!(cfg.stop_bits, "one");
+        assert_eq!(cfg.flow_control, "none");
+        assert_eq!(cfg.encoding, "utf-8");
+        assert_eq!(cfg.line_ending, "auto");
+        assert_eq!(cfg.input_mode, "normal");
+        assert_eq!(cfg.input_newlines, "keep");
+        assert_eq!(cfg.output_mode, "normal");
+        assert_eq!(cfg.output_newlines, "keep");
+        assert!(!cfg.slow_send && !cfg.xoff && !cfg.xany && !cfg.local_echo);
+
+        let renamed = base.replace("name: Board", "name: Renamed");
+        assert_eq!(parse_serial_transport_config(&renamed), Some(cfg.clone()));
+        let explicit = format!(
+            "{base}  data_bits: 8\n  parity: none\n  stop_bits: one\n  flow_control: none\n  encoding: utf-8\n  line_ending: auto\n  input_newlines: keep\n  slow_send: false\n"
+        );
+        assert_eq!(parse_serial_transport_config(&explicit), Some(cfg.clone()));
+        let changed = base.replace("115200", "9600");
+        assert_ne!(parse_serial_transport_config(&changed), Some(cfg));
+        assert!(parse_serial_transport_config("connection:\n  type: ssh\n  host: x\n").is_none());
+        assert!(parse_profile_meta(base).serial_transport.is_some());
+
+        // Reconnect decision: changed transport -> reopen; rename-only ->
+        // in-place reconnect; missing baseline falls back to revision compare.
+        let cfg = parse_serial_transport_config(base).unwrap();
+        let changed = parse_serial_transport_config(&base.replace("115200", "9600")).unwrap();
+        assert!(serial_session_transport_changed(Some(&cfg), Some(&changed), 2, 3));
+        assert!(!serial_session_transport_changed(Some(&cfg), Some(&cfg), 2, 3));
+        assert!(!serial_session_transport_changed(None, Some(&cfg), 3, 3));
+        assert!(serial_session_transport_changed(None, Some(&cfg), 2, 3));
+        assert!(!serial_session_transport_changed(None, Some(&cfg), 0, 3));
+        assert!(!serial_session_transport_changed(Some(&cfg), None, 2, 3));
     }
 
     #[test]

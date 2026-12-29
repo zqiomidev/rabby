@@ -123,7 +123,7 @@ launch_core() { # socket out_prefix [state_dir_native]
 wait_ready() { # socket
   local sock="$1" i
   for ((i = 0; i < 100; i++)); do
-    if HOME="$HOME_DIR" "$CLI" --socket "$sock" core status >/dev/null 2>&1; then return 0; fi
+    if HOME="$HOME_DIR" "$CLI" --socket "$sock" --json daemon status >/dev/null 2>&1; then return 0; fi
     sleep 0.2
   done
   return 1
@@ -131,7 +131,7 @@ wait_ready() { # socket
 
 cli_json() { # socket args...
   local sock="$1"; shift
-  HOME="$HOME_DIR" "$CLI" --socket "$sock" "$@" 2>"$TMP/cli.err"
+  HOME="$HOME_DIR" "$CLI" --socket "$sock" --json "$@" 2>"$TMP/cli.err"
 }
 json_str() { printf '%s' "$1" | tr -d '\r' | grep -m1 "\"$2\"" | sed -E "s/.*\"$2\": *\"?([^\",]*)\"?,?.*/\1/"; }
 

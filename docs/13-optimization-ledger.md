@@ -23,7 +23,7 @@ tags: [process, ledger, improvement]
 - 最后更新：2026-12-29
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
 - 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
-- 待处理：P2 13 项 + P3 7 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4），其余条目保持待处理。
+- 待处理：P2 10 项 + P3 6 项（见 §2/§3；2026-12-29 新增 OPT-016 自动更新真机验证缺口、OPT-018 配置同步管理面、OPT-019 cargo-parallel 陈旧锁；OPT-017 优雅退出 RPC 去重已随合并完成），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4）；2026-12-29 已合并 9 个功能/修复分支并统一 CLI/MCP/优雅退出/SFTP/设置/主题契约（见 §4），其余条目保持待处理。
 
 ## 2. 待处理优化项（P2-P3）
 
@@ -40,18 +40,22 @@ tags: [process, ledger, improvement]
 | OPT-009 | P3 | 架构/主题校验 | 回顾 A | 主题校验双轨：`crates/theme` 严格校验未知 token/metric、下限/alpha，`profile.validate` 只做 schema 类型检查（未知 metrics key/非法值不被 Core 诊断拒绝） | 让 Core `profile.validate` 对 `kind: theme` 委托/复用 `rabby-theme` 校验或共享校验函数，补诊断定位与测试 | needs-decision |
 | OPT-010 | P3 | 架构/配置 | 回顾 A | `profile-store` 内置主题模板仅示例部分 token 且颜色与 `crates/theme` 真实内置主题不一致 | 决定模板定位：统一为真实内置主题完整 YAML 或明确标为“精简示例”并避免误导 | needs-decision |
 | OPT-011 | P3 | MCP 架构/安全 | 回顾 MCP | Core `manual_override` 在 `enabled 0→1/auto_start=true` 时不清除，GUI 需 `mcp_start_after_save` 补调 start；默认 Token 未持久化但预览/复制可用；掩码预览复制出完整 Token 的语义不一致；`validate_mcp_data` 与 Core 校验双份漂移且部分 code 无 locale；`mcp_issue_field_for_pointer` transports/auto_start 映射需文档化；`mcp_client_access/token_revealed` 重开状态保持是否重置 | 决定 Core override 清理语义、Token 持久化/复制规范、校验单一入口或 code→locale 测试；补文档与 headless 测试 | needs-decision |
-| OPT-012 | P3 | 数据一致性 | 调研 CLI/GUI | GUI 快捷命令数据存 `<data-root>/state/quick_commands.json` 且由 GUI 本地维护，CLI `command run` 读 Profile `quick_commands`，两套数据源未统一 | 明确快捷命令归属（Core RPC/文件）、提供统一读写与 CLI/命令栏共用 | needs-decision |
-| OPT-013 | P3 | CLI/GUI 对齐 | 调研 CLI/GUI | 阶段 1 已派发（`feat/cli-gui-alignment`: attach 重同步/帮助纠偏、core mcp、profile create/delete、session stats/history/read/snapshot --format/open-dir）；阶段 2 仍缺：GUI 设置类 CLI 命令全覆盖、插件授权编辑、日志/高亮/快捷键等管理命令、CLI attach raw TTY/full-screen、GUI 是否复用 core-client 的架构决策 | 等阶段 1 合并后按 CLI/GUI 对齐报告评估阶段 2 范围与优先级 | needs-decision |
+| OPT-012 | P3 | 数据一致性 | 调研 CLI/GUI | 原 GUI 快捷命令数据与 CLI `command run` 的 Profile 数据源未统一 | 已迁移为 Core 管理的 `kind: quick-commands` Profile（内置 `id: quick-commands`，经 Core `profile.*` RPC 读写 `profiles/` YAML，GUI 不直接读写文件）；旧本地数据文件路径已删除，不保留兼容/迁移 | done |
+| OPT-013 | P3 | CLI/GUI 对齐 | 调研 CLI/GUI | 阶段 1 已派发（`feat/cli-gui-alignment`: attach 重同步/帮助纠偏、daemon mcp、profile create/delete、session stats/history/read/snapshot --format/open-dir）；阶段 2 仍缺：GUI 设置类 CLI 命令全覆盖、插件授权编辑、日志/高亮/快捷键等管理命令、CLI attach raw TTY/full-screen、GUI 是否复用 core-client 的架构决策 | 等阶段 1 合并后按 CLI/GUI 对齐报告评估阶段 2 范围与优先级 | needs-decision |
 | OPT-014 | P3 | 兼容清理 | 合规总则 / WT2 审计 | `AGENTS.md` 新总则禁止 `<1.0.0` 兼容；只读审计完成；阶段 1（A01/A02/A04/A06/A07/A08/A31/A35/A36/A37/A38/C02/C05/C06/C11）已合并 `8146423`/`39b382c`；阶段 2/3 与收尾整合完成（插件/协议/IPC/Core/SDK/主题/文档/e2e，删除 `local-default` 兼容链路与全部 Profile 模板注释） | 已按审计分批清理并同步 docs/tests/e2e；后续新增功能继续遵循禁兼容总则 | done |
 | OPT-015 | P3 | 文档/Skill 体系 | 回顾全员 | 文档真相源层级、mockup 评审标注、Skill 路径引用与能力清单易漂移；需持续维护“用户最新拍板 > 任务 prompt/mockup > docs/12 > docs/06 架构 > AGENTS/Skill/e2e”优先级 | 每次任务复盘核对冲突并记录；清理 mockup 评审标注或提供干净版本；保持 AGENTS/Skill 入口唯一 | open |
+| OPT-016 | P2 | 测试验证/发布 | Issue #12 自动更新任务 | 完整更新安装流程（Windows PowerShell helper、NSIS `/S /D` 覆盖升级、便携 ZIP 替换与回滚、`system.shutdown` 后进程退出时序）仅有单元测试与 PowerShell 语法校验；本轮按要求未跑 GUI 真机 e2e，也未在真机安装包上完成一次端到端升级 | 在独占锁下补真机验证：隔离安装目录静默安装旧版 → 启动 GUI → 触发下载/校验/安装并断言进程退出、版本更新与 GUI 重启；必要时新增 GUI e2e `update` 模块（可用本地夹具/mock Release 服务器） | open |
+| OPT-017 | P2 | 流程协作/协议 | Issue #12 自动更新任务 | 并行分支同时实现“关闭 GUI 退出 Core daemon 的优雅退出 RPC”：本分支最小实现 `Request::SystemShutdown`（`system.shutdown`）+ `CoreState::shutdown_notify` + main loop select，与另一分支的 RPC/退出流程可能重名或语义重叠 | 合并时统一为单一协议方法与共享客户端 helper（`update::shutdown_core_gracefully` 可改为复用 `core-client` 方法），删除重复实现并同步 docs/02/09 | done |
+| OPT-018 | P3 | 架构/CLI/同步 | 配置同步收尾（WT1） | 配置同步已有 GUI + Core RPC（`sync.status`/`sync.run`/`sync.setPassword`），但 `core-client`/CLI 无 `sync` 子命令、MCP 无同步工具、SDK 仅暴露 `syncStatus` 事件；与“CLI/MCP 共用 core-client”的长期架构存在管理面缺口 | 产品/架构拍板是否增加 CLI `sync status/run`（不含密码读取，密码仅 `secret set` 或明确交互输入）及是否向 SDK 暴露只读状态；再扩展 `core-client` 与测试 | needs-decision |
+| OPT-019 | P2 | 流程协作/构建 | WT2 串口/终端修复任务 | `scripts/dev/cargo-parallel.sh` 的锁目录在 owner 进程异常退出后残留（本轮 wt-5 owner pid=187 已无进程，wt-2/wt-4 等待 10+ 分钟），只能人工删除或等 1800s 超时 | 在等锁循环中校验 owner pid 存活/锁 mtime，安全回收陈旧锁并记录日志；保留活跃构建互斥，补脚本自测/文档 | open |
 
 ## 3. 需产品/架构拍板清单
 
 - OPT-009 主题校验单一入口
 - OPT-010 profile-store 主题模板定位
 - OPT-011 MCP manual_override / Token 持久化与复制语义 / 校验归属
-- OPT-012 快捷命令数据源统一
 - OPT-013 CLI/GUI 对齐阶段 2 范围
+- OPT-018 配置同步的 CLI / SDK 管理面是否扩展
 - OPT-004 中的：状态栏/chip 命中区例外、空态图标档位、badge 12px 例外、暗色卡片边框 token
 - OPT-006 中：`SettingsField::FontFallback` 备用字体字段去留
 
@@ -76,9 +80,18 @@ tags: [process, ledger, improvement]
 | 2026-12-28 | 主分支整合修复与验证（P1） | `34eec08`（顶栏胶囊抽取 `widgets/pill.rs` 满足 1200 行守护、下拉 `test_support`、无头/源码断言适配、文案调整）、`8db41ed`（e2e 夹具移除 `app.editor`、12 导航/About Tab/选择器无文件夹适配）；验证 GUI 默认 lib 223 passed/1 ignored、gpu-test 272 passed/1 ignored、源码守护 27 passed、非 GUI workspace 测试与 docs 校验通过；最新 UI 真机全量待独占锁重跑 |
 | 2026-12-28 | 全仓品牌改名 Rabby 与品牌单一源（P1） | 全仓工作树切换为 Rabby/rabby（crate/二进制/环境变量/数据目录/keyring/IPC/打包/脚本/文档/CI/示例/e2e），无旧名兼容；新增 `crates/brand/src/lib.rs`（静态品牌常量）与 `tools/brand`（`brand-tool check/rename`），运行时品牌值改为引用常量，业务代码不再散写产品名；Core 二进制改名 `rabby-daemon`（包仍 `rabby-core`）；同步 AGENTS/docs/09；验证 brand-tool、docs、非 GUI workspace、GUI 默认 lib/源码守护/gpu-test 全套通过 |
 | 2026-12-28 | PowerShell 名称与顶栏/快速命令栏微调（P2） | `660ced2` + 本次微调：自动检测名 `PowerShell`；顶栏胶囊宽度 128/96 且选择配置去掉尾部箭头；快速命令 chip 间距 `space.sm`、加号图标改内联 16px；同步 docs/03/07/12、源码守护与 e2e 坐标 |
-| 2026-12-28 | CLI 薄壳化与 Release 体积优化（P1） | `rabby mcp` 改为启动 `rabby-daemon --mcp-stdio`；mcp-server HTTP feature 仅 Core 启用；新增 `profile.import` Core RPC（cli import 改为 Core 校验/写入）；profile `validation` feature 可选、内置模板移至 profile、移除 CLI profile-store/logging/serde_yaml 直接依赖；CLI Release 11,293,696→3,396,608 字节（-69.9%）；core e2e 236 + mcp e2e 24 + workspace/GUI 测试通过 |
+| 2026-12-28 | CLI 薄壳化与 Release 体积优化（P1） | `rabby mcp --json` 改为启动 `rabby-daemon --mcp-stdio`；mcp-server HTTP feature 仅 Core 启用；新增 `profile.import` Core RPC（cli import 改为 Core 校验/写入）；profile `validation` feature 可选、内置模板移至 profile、移除 CLI profile-store/logging/serde_yaml 直接依赖；CLI Release 11,293,696→3,396,608 字节（-69.9%）；core e2e 236 + mcp e2e 24 + workspace/GUI 测试通过 |
 | 2026-12-28 | 真机 GUI e2e 全量回归与脚本修复（P1） | `1f23bb5`：MCP 模块按 master 开关关闭的默认夹具先启用再验证 3 Tab；下拉辅助增加打开/关闭重试避免切换竞态；真机 11 模块 / 351 checks 全通过，无头子 Agent 复跑 749/223/272/27 全通过，debug/release 重建完成 |
+| 2026-12-29 | CLI/MCP 支持 SFTP 与 SCP v1 文件传输 | 在 `core-client` 成对补齐 `BlockingClient`/`AsyncClient` 的 `sftp_*` 与 `scp_*` 方法；CLI 新增 `rabby sftp`/`rabby scp` 子命令；MCP 新增 12 个工具并把 `OPERATIONS` 目录从 16 扩至 28；`crates/adapter-ssh/src/scp/` 自实现 OpenSSH SCP v1（exec 通道 `scp -t/-f`、控制行/ACK、单引号转义、一次 SSH 连接），与 SFTP 共用 `establish_chain`、传输调度与进度事件；插件对 `sftp.*`/`scp.*` 仍一律拒绝，秘密仅 Core 解析 |
 | 2026-12-29 | 终端 scrollback 连续滚动与轻量滚动条（P1/P2） | `TerminalGrid::frame` 修正滚动窗口（原 offset>rows 后固定显示最新历史行导致滑不动）；GUI 本地 scrollback 容量与 `session.history` 请求改按 `terminal.scrollback_lines`（Profile 覆盖优先，移除 1000 硬编码），向上滚动按 `history.seq` 刷新 Core 完整历史；删除「已回滚 N 行 / 回到底部」指示条及 locale/测试；新增令牌化轻量垂直滚动条（点击/拖动跳转）；补充 terminal-render 滚动/边界测试与 GUI 源码守护 |
+| 2026-12-29 | 串口默认换行/波特率重连/状态栏位置与终端滚动条（WT2 `fix/serial-terminal-issues`） | `46cd25f` 串口默认 `line_ending` 改 `auto`（自动检测/新建模板/快速连接 + docs/03/05）；`28e87f1` Core 串口瞬时占用有界重试 + 重连 factory 重读最新 Profile，GUI 自动检测只读 Profile 改物化 `serial-<port>`、串口重连刷新 Profile 并在参数变化时原位重开；`a6b2c40` 串口修改波特率入口移至右侧操作区重连左侧；`2be04a6` 新增 `metrics.scrollbar.width=10` 并加宽贴边终端滚动条（同步主题内置 YAML/docs/07/12/源码测试）；`2138b6c` 修复 `TerminalGrid` 空白行重叠误判大滚动导致 `help` 回看滚动历史污染并补回归测试；真实 COM3 短测通过，GUI lib 232 passed/1 ignored、源码断言 30 passed、非 GUI 全量 check/受影响 crate 测试/docs 校验通过 |
+
+| 2026-12-29 | 配置同步（文件夹 / WebDAV）收尾与文档冲突收敛（P1/P2） | `feat/config-sync-folder-webdav`：完成 `crates/config-sync`（三方清单、文件夹/WebDAV、秘密扫描）、Core `SyncManager`（`sync.status`/`sync.run`/`sync.setPassword` + `syncStatus` 事件 + 自动同步冷却 + 状态持久化）、`global.sync` 模型/校验、GUI 配置同步页；修复 `SecretInput` Debug 泄密、WebDAV remote_path 校验、GUI 模式切换死路与 locale key 冲突；新增 docs/14-config-sync 并同步 docs/01/02/03/04/09/10/12/AGENTS，修正 docs/12/01 旧占位表述；验证 config-sync/profile/protocol/core/gui 测试与 docs 校验（提交哈希见分支） |
+| 2026-12-29 | 合并 9 个已完成分支、统一 CLI/daemon 与优雅退出契约（P1/P2） | 集成分支合并 `feat/settings-main-view`、`feat/session-logging`、`feat/quick-commands-profile`、`fix/serial-terminal-issues`、`feat/config-sync-folder-webdav`、`feat/exit-daemon-on-gui-close`、`feat/auto-update`、`feat/sftp-file-panel`、`feat/daemon-unique-cli`；统一 `SystemShutdown`（exit-daemon 能力/插件拒绝/审计/监听释放/CLI `daemon shutdown` 人类文本与 `--json` + auto-update 测试/离线抑制）、sftp/scp CLI 默认文本与 `--json`、`settings_ui.is_open`、metrics 127 键、docs/13 重编号与 docs/00-index；验证非 GUI 全量 check/test、GUI check/lib/bin、docs --check、core e2e 261 断言、mcp e2e 25 项通过 |
+| 2026-12-29 | 自动更新与检查更新（Issue #12，P1/P2） | 新增 `apps/gui/src/update/`（SemVer 含预发布比较、GitHub Releases 解析/资产选择、ETag/24h 节流缓存、curl 下载+进度/取消、SHA-256 校验、PowerShell 安装 helper + `system.shutdown` 优雅退出）；修复 Core `AppConfig` 缺失 `app.auto_update` 校验字段；新增 `metrics.progress.height` 与共享 `progress_bar`；关于页更新状态/下载/取消/安装/重试控件与中英文 locale；docs/02/03/07/09/12 与 UI Skill 同步；未跑真机 GUI e2e/安装实机升级（见 OPT-016） |
+| 2026-12-29 | SSH SFTP 文件侧边栏与依赖选型（P2） | `russh` 钉 0.67.1 与 `russh-sftp` 4.0（要求 ^0.65.1）互斥，选择复用 `adapter-ssh::establish_chain` + 自实现最小 SFTP v3 客户端（零新增依赖）；抽取 `establish_chain` 供终端/SFTP 复用认证与 known_hosts，避免复制认证代码；gpui-pre 外部拖出仅在指针离开窗口时同步解析 payload，采用 Core staging 预取 + 按钮下载兜底并如实记录平台限制；新增 3 个 metrics 令牌与 docs/15；验证非 GUI/GUI 全量测试与 docs 校验通过 |
+
+| 2026-12-29 | 每用户唯一 daemon、端点发现与 CLI 人类文本/`--json`（P1） | `<data-root>/runtime/daemon.lock` + `daemon.json` 原子发布/陈旧清理；GUI/CLI/MCP/SDK 共用 `core-client` 端点解析（显式覆盖→发现握手→默认 socket）；CLI `core`→`daemon`、默认人类文本/全局 `--json`/错误 stderr；`rabby mcp` 需显式 `--json`；e2e 使用 `RABBY_TEST_ISOLATED=1` 与 `--json` 同步更新；docs/02/06/09/10/12/13/AGENTS/README 同步 |
 
 ## 5. 新增条目模板
 

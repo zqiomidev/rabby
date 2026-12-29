@@ -38,6 +38,8 @@ use crate::mcp_http::McpHttpManager;
 use crate::metrics::MetricsStore;
 use crate::outbox::ClientOutbox;
 use crate::plugins::PluginManager;
+use crate::sync::SyncManager;
+use crate::sftp::SftpManager;
 
 /// Shell escaping dialect for `command.run` (docs/03 §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +130,7 @@ pub const CAPABILITIES: &[&str] = &[
     "command.run",
     "terminal.snapshot",
     "system.metrics",
+    "system.shutdown",
     // Plugin / curated capability surface (docs/10 §6.4, §7).
     "plugins.manifest-v1",
     "plugins.actions",
@@ -137,6 +140,7 @@ pub const CAPABILITIES: &[&str] = &[
     "hooks.subscribe",
     "hooks.observe-only",
     "hooks.high-frequency",
+    "sync.config",
 ];
 
 /// Advertised only when Core was started with `--data-plane shm`.
@@ -209,14 +213,31 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::SessionSubscribe { .. } => PluginDecision::Denied("session.subscribe"),
         Request::SessionSetVisible { .. } => PluginDecision::Denied("session.setVisible"),
         Request::SystemMetrics => PluginDecision::Denied("system.metrics"),
+        Request::SystemShutdown => PluginDecision::Denied("system.shutdown"),
         Request::DataPlaneAttach { .. } => PluginDecision::Denied("dataPlane.attach"),
         Request::DataPlaneDetach { .. } => PluginDecision::Denied("dataPlane.detach"),
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
         Request::McpHttpStatus | Request::McpHttpControl { .. } => PluginDecision::Denied("mcp.httpStatus"),
+        Request::SyncStatus | Request::SyncRun | Request::SyncSetPassword { .. } => {
+            PluginDecision::Denied("sync.config")
+        }
         Request::PluginList => PluginDecision::Denied("plugin.list"),
         Request::PluginStatus { .. } => PluginDecision::Denied("plugin.status"),
         Request::PluginAction { .. } => PluginDecision::Denied("plugin.action"),
         Request::SessionHistory { .. } => PluginDecision::Denied("session.history"),
+        Request::SftpOpen { .. }
+        | Request::SftpClose { .. }
+        | Request::SftpList { .. }
+        | Request::SftpMkdir { .. }
+        | Request::SftpRename { .. }
+        | Request::SftpDelete { .. }
+        | Request::SftpUpload { .. }
+        | Request::SftpDownload { .. }
+        | Request::SftpStageDownload { .. }
+        | Request::SftpCancel { .. }
+        | Request::SftpTransfers { .. }
+        | Request::ScpUpload { .. }
+        | Request::ScpDownload { .. } => PluginDecision::Denied("sftp"),
     }
 }
 
@@ -225,6 +246,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
     match request {
         Request::SystemHello { .. } => "system.hello",
         Request::SystemStatus => "system.status",
+        Request::SystemShutdown => "system.shutdown",
         Request::ProfileList => "profile.list",
         Request::ProfileRead { .. } => "profile.read",
         Request::ProfileValidate { .. } => "profile.validate",
@@ -253,6 +275,9 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::CommandRun { .. } => "command.run",
         Request::McpHttpStatus => "mcp.httpStatus",
         Request::McpHttpControl { .. } => "mcp.httpControl",
+        Request::SyncStatus => "sync.status",
+        Request::SyncRun => "sync.run",
+        Request::SyncSetPassword { .. } => "sync.setPassword",
         Request::PluginHello { .. } => "plugin.hello",
         Request::PluginList => "plugin.list",
         Request::PluginStatus { .. } => "plugin.status",
@@ -261,6 +286,19 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::HooksSubscribe { .. } => "hooks.subscribe",
         Request::HooksUnsubscribe => "hooks.unsubscribe",
         Request::SessionHistory { .. } => "session.history",
+        Request::SftpOpen { .. } => "sftp.open",
+        Request::SftpClose { .. } => "sftp.close",
+        Request::SftpList { .. } => "sftp.list",
+        Request::SftpMkdir { .. } => "sftp.mkdir",
+        Request::SftpRename { .. } => "sftp.rename",
+        Request::SftpDelete { .. } => "sftp.delete",
+        Request::SftpUpload { .. } => "sftp.upload",
+        Request::SftpDownload { .. } => "sftp.download",
+        Request::SftpStageDownload { .. } => "sftp.stageDownload",
+        Request::SftpCancel { .. } => "sftp.cancel",
+        Request::SftpTransfers { .. } => "sftp.transfers",
+        Request::ScpUpload { .. } => "scp.upload",
+        Request::ScpDownload { .. } => "scp.download",
     }
 }
 
@@ -301,6 +339,10 @@ pub struct CoreState {
     pub plugins: Arc<PluginManager>,
     /// Optional embedded Streamable HTTP MCP listener lifecycle (docs/06 §4).
     pub mcp_http: Arc<McpHttpManager>,
+    /// Core-managed folder / WebDAV configuration sync (docs/14-config-sync).
+    pub sync: Arc<SyncManager>,
+    /// SFTP sessions and transfers for SSH sessions (docs/15).
+    pub sftp: Arc<SftpManager>,
     pub started_at: Instant,
     /// Whether the optional shared-memory data plane is enabled (default off).
     pub data_plane_shm: bool,
@@ -312,6 +354,10 @@ pub struct CoreState {
     /// Suppresses per-event persistence once graceful shutdown has captured the
     /// final session set (so `close_all` does not overwrite it with an empty list).
     shutting_down: std::sync::atomic::AtomicBool,
+    /// Set when a client explicitly requests `system.shutdown`; the daemon
+    /// main loop watches `shutdown_notify` and performs graceful teardown.
+    shutdown_requested: std::sync::atomic::AtomicBool,
+    shutdown_notify: tokio::sync::Notify,
 }
 
 /// Outcome of restoring persisted sessions after a Core restart.
@@ -334,16 +380,40 @@ impl CoreState {
         Self {
             store,
             supervisor,
-            events,
+            events: events.clone(),
             metrics,
             hooks,
             plugins,
             mcp_http: Arc::new(McpHttpManager::new(None, false)),
+            sync: Arc::new(SyncManager::noop()),
+            sftp: Arc::new(SftpManager::new(events)),
             started_at: Instant::now(),
             data_plane_shm: false,
             runtime_state: None,
             shutting_down: std::sync::atomic::AtomicBool::new(false),
+            shutdown_requested: std::sync::atomic::AtomicBool::new(false),
+            shutdown_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Request graceful daemon shutdown (called by `system.shutdown`). Only an
+    /// explicit RPC reaches this path; client disconnects never do.
+    pub fn request_shutdown(&self) {
+        self.shutdown_requested
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.shutdown_notify.notify_one();
+    }
+
+    /// True once `system.shutdown` was requested.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Wait until a client requests graceful shutdown via `system.shutdown`.
+    pub async fn wait_for_shutdown(&self) {
+        self.shutdown_notify.notified().await;
     }
 
     /// Attach a configured plugin manager (Core startup / tests).
@@ -356,6 +426,13 @@ impl CoreState {
     /// (Core startup; tests keep the default no-socket manager).
     pub fn with_mcp_http(mut self, mcp_http: Arc<McpHttpManager>) -> Self {
         self.mcp_http = mcp_http;
+        self
+    }
+
+    /// Attach the Core-managed configuration sync manager (Core startup; tests
+    /// default to a no-op manager).
+    pub fn with_sync(mut self, sync: Arc<SyncManager>) -> Self {
+        self.sync = sync;
         self
     }
 
@@ -589,6 +666,7 @@ impl CoreState {
         // terminal teardown.
         self.persist_runtime_state_with_scrollback().await;
         self.plugins.stop_all().await;
+        self.sftp.close_all().await;
         let closed = self.supervisor.close_all().await;
         info!(sessions_closed = closed, "Core shutdown complete");
         closed
@@ -605,6 +683,35 @@ impl CoreState {
     /// Streamable HTTP MCP listener without restarting Core (docs/06 §4.3).
     pub async fn reload_mcp_http(self: &Arc<Self>) {
         self.mcp_http.reload(&self.store).await;
+    }
+
+    /// Reload global-controlled subsystems after configuration sync downloaded
+    /// a new `global.yaml`.
+    pub async fn reload_global_subsystems(self: &Arc<Self>) {
+        self.reload_mcp_http().await;
+        self.reload_plugins().await;
+        self.reload_session_logging().await;
+    }
+
+    /// Schedule a change-triggered configuration sync when enabled with
+    /// `auto_sync: true`. Debounced; skipped when a run is active or within the
+    /// post-run cooldown so downloaded files never cause a sync loop.
+    pub fn schedule_auto_sync(self: &Arc<Self>) {
+        if !self.sync.auto_sync_enabled(&self.store) {
+            return;
+        }
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if !state.sync.auto_sync_enabled(&state.store) {
+                return;
+            }
+            if let Some(status) = state.sync.run_auto(&state.store, &state.events).await {
+                if status.uploaded + status.downloaded + status.deleted_local + status.deleted_remote > 0 {
+                    state.reload_global_subsystems().await;
+                }
+            }
+        });
     }
 
     /// True when the native session-logging feature master switch
@@ -656,18 +763,18 @@ impl CoreState {
                     let _ = state.events.send(Event::ProfileChanged {
                         id: change.id.clone(),
                         revision: change.revision,
-                    });                    let _ = state.events.send(Event::ProfileDiagnostics {
+                    });
+                    let _ = state.events.send(Event::ProfileDiagnostics {
                         id: change.id.clone(),
                         diagnostics,
                     });
                     if change.id == "global" {
                         let st = Arc::clone(&state);
                         tokio::spawn(async move {
-                            st.reload_mcp_http().await;
-                            st.reload_plugins().await;
-                            st.reload_session_logging().await;
+                            st.reload_global_subsystems().await;
                         });
                     }
+                    state.schedule_auto_sync();
                 }
             }
         });
@@ -681,7 +788,8 @@ impl CoreState {
                         let _ = core.events.send(Event::SessionStateChanged { session_id, state });
                         core.persist_runtime_state();
                     }
-                    Ok(SupervisorEvent::Closed { .. }) => {
+                    Ok(SupervisorEvent::Closed { session_id }) => {
+                        core.sftp.close_session(&session_id).await;
                         core.persist_runtime_state();
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -900,6 +1008,11 @@ impl CoreState {
                 uptime_seconds: self.started_at.elapsed().as_secs(),
                 session_count: self.supervisor.session_count(),
             },
+            Request::SystemShutdown => {
+                info!("system.shutdown requested over IPC");
+                self.request_shutdown();
+                Response::Ok
+            }
             Request::ProfileList => Response::Profiles(self.store.list_summaries()),
             Request::ProfileRead { id: pid } => match self.store.read_document(&pid) {
                 Ok(doc) => Response::Profile(doc),
@@ -930,6 +1043,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
                     Err(e) => rpc_err(e),
@@ -962,6 +1076,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
                     Err(e) => rpc_err(e),
@@ -982,6 +1097,7 @@ impl CoreState {
                         id: result.id.clone(),
                         diagnostics: result.diagnostics.clone(),
                     });
+                    self.schedule_auto_sync();
                     Response::ProfileImport(result)
                 }
                 Err(failure) => match failure.details {
@@ -1011,6 +1127,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.schedule_auto_sync();
                         Response::Ok
                     }
                     Err(e) => rpc_err(e),
@@ -1038,6 +1155,7 @@ impl CoreState {
             Request::SessionList => Response::Sessions(self.supervisor.list()),
             Request::SessionClose { session_id } => match self.supervisor.close(&session_id).await {
                 Ok(()) => {
+                    self.sftp.close_session(&session_id).await;
                     self.persist_runtime_state();
                     Response::Ok
                 }
@@ -1135,6 +1253,7 @@ impl CoreState {
                             state = ?session.state,
                             "session reconnect requested"
                         );
+                        self.sftp.close_session(&session.id).await;
                         Response::SessionReconnect { accepted: true, session }
                     }
                     Err(e) => rpc_err(e),
@@ -1323,7 +1442,151 @@ impl CoreState {
                 },
                 Err((code, message)) => error(code, message),
             },
+            Request::SyncStatus => Response::SyncStatus(self.sync.status(&self.store)),
+            Request::SyncRun => match self.sync.run(&self.store, &self.events).await {
+                Ok(status) => {
+                    if status.uploaded + status.downloaded + status.deleted_local + status.deleted_remote > 0 {
+                        self.reload_global_subsystems().await;
+                    }
+                    Response::SyncStatus(status)
+                }
+                Err((code, message)) => error(code, message),
+            },
+            Request::SyncSetPassword { password } => {
+                match self
+                    .sync
+                    .set_password(&self.store, password.expose(), &self.events)
+                    .await
+                {
+                    Ok(status) => Response::SyncStatus(status),
+                    Err((code, message)) => error(code, message),
+                }
+            }
+            Request::SftpOpen { session_id } => match self.sftp_connect_spec(&session_id).await {
+                Ok((spec, resolver)) => match self.sftp.open(&session_id, &spec, &resolver).await {
+                    Ok((path, files)) => Response::SftpListed {
+                        session_id,
+                        path,
+                        files,
+                    },
+                    Err(e) => e.into_response(),
+                },
+                Err(e) => e.into_response(),
+            },
+            Request::SftpClose { session_id } => {
+                self.sftp.close_session(&session_id).await;
+                Response::Ok
+            }
+            Request::SftpList { session_id, path } => match self.sftp.list(&session_id, &path).await {
+                Ok(files) => Response::SftpListed {
+                    session_id,
+                    path,
+                    files,
+                },
+                Err(e) => e.into_response(),
+            },
+            Request::SftpMkdir { session_id, path } => match self.sftp.mkdir(&session_id, &path).await {
+                Ok(()) => Response::Ok,
+                Err(e) => e.into_response(),
+            },
+            Request::SftpRename { session_id, from, to, overwrite } => {
+                match self.sftp.rename(&session_id, &from, &to, overwrite).await {
+                    Ok(()) => Response::Ok,
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpDelete { session_id, path, recursive } => {
+                match self.sftp.delete(&session_id, &path, recursive).await {
+                    Ok(()) => Response::Ok,
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpUpload { session_id, local_paths, remote_dir, overwrite } => {
+                match self.sftp.upload(&session_id, &local_paths, &remote_dir, overwrite).await {
+                    Ok(transfer) => Response::SftpTransfer { transfer },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpDownload { session_id, remote_paths, local_dir, overwrite } => {
+                match self.sftp.download(&session_id, &remote_paths, &local_dir, overwrite).await {
+                    Ok(transfer) => Response::SftpTransfer { transfer },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpStageDownload { session_id, remote_paths } => {
+                match self.sftp.stage_download(&session_id, &remote_paths).await {
+                    Ok(entries) => Response::SftpStaged { entries },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpCancel { session_id, transfer_id } => {
+                match self.sftp.cancel(&session_id, &transfer_id) {
+                    Ok(()) => Response::Ok,
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::SftpTransfers { session_id } => Response::SftpTransfers {
+                transfers: self.sftp.active_transfers(&session_id),
+            },
+            Request::ScpUpload { session_id, local_paths, remote_target, recursive, preserve_times } => {
+                match self.sftp_connect_spec(&session_id).await {
+                    Ok((spec, resolver)) => match self.sftp.scp_upload(
+                        &session_id, &spec, &resolver, &local_paths, &remote_target, recursive, preserve_times,
+                    ).await {
+                        Ok(transfer) => Response::SftpTransfer { transfer },
+                        Err(e) => e.into_response(),
+                    },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::ScpDownload { session_id, remote_paths, local_target, recursive } => {
+                match self.sftp_connect_spec(&session_id).await {
+                    Ok((spec, resolver)) => match self.sftp.scp_download(
+                        &session_id, &spec, &resolver, &remote_paths, &local_target, recursive,
+                    ).await {
+                        Ok(transfer) => Response::SftpTransfer { transfer },
+                        Err(e) => e.into_response(),
+                    },
+                    Err(e) => e.into_response(),
+                }
+            }
         }
+    }
+
+    /// Build the SSH spawn spec + secret resolver for an existing SSH session.
+    /// Reuses `adapter-ssh`'s profile parsing so SFTP authentication, host key
+    /// checks, proxy and jump host handling match the terminal session exactly.
+    async fn sftp_connect_spec(
+        &self,
+        session_id: &str,
+    ) -> Result<(SshSpawnSpec, rabby_secrets::SecretResolver), crate::sftp::SftpRpcError> {
+        use crate::sftp::SftpRpcError;
+        let info = self.supervisor.get_info(session_id).ok_or_else(|| {
+            SftpRpcError::new("sftp_unavailable", "session not found")
+        })?;
+        if info.connection_type != ConnectionType::Ssh {
+            return Err(SftpRpcError::new(
+                "sftp_unavailable",
+                "SFTP is only available for SSH sessions",
+            ));
+        }
+        let resolved = self.store.resolve(&info.profile_id).map_err(|e| {
+            SftpRpcError::new("sftp_unavailable", format!("cannot resolve SSH Profile: {e}"))
+        })?;
+        let resolve_profile = |id: &str| -> Result<rabby_profile::Profile, String> {
+            self.store
+                .resolve(id)
+                .map(|r| r.profile)
+                .map_err(|e| e.to_string())
+        };
+        let spec = SshSpawnSpec::from_profile_with_resolver(
+            &resolved.profile,
+            80,
+            24,
+            &resolve_profile,
+        )
+        .map_err(|e| SftpRpcError::new("sftp_connect_failed", e.to_string()))?;
+        Ok((spec, rabby_secrets::SecretResolver::default()))
     }
 
     async fn session_open(self: &Arc<Self>, profile_id: &str) -> Response {
@@ -1861,14 +2124,24 @@ impl CoreState {
         };
         let device = spec.device.clone();
         let open_spec = spec.clone();
-        let adapter = match tokio::task::spawn_blocking(move || SerialAdapter::open(&open_spec)).await {
+        let adapter = match tokio::task::spawn_blocking(move || {
+            open_with_bounded_retry(
+                SERIAL_OPEN_MAX_ATTEMPTS,
+                SerialAdapterError::is_retryable_open,
+                std::thread::sleep,
+                || SerialAdapter::open(&open_spec),
+            )
+        })
+        .await
+        {
             Ok(Ok(a)) => a,
-            Ok(Err(e)) => {
+            Ok(Err((e, attempts))) => {
                 warn!(
                     profile = %profile_id,
                     code = e.code(),
                     device = %device,
-                    "serial session open failed: {e}"
+                    attempts,
+                    "serial session open failed after {attempts} attempt(s): {e}"
                 );
                 return serial_error(e);
             }
@@ -1881,13 +2154,34 @@ impl CoreState {
         };
         let revision = self.profile_revision(profile_id);
         let reconnect = {
-            let spec = spec.clone();
+            let state = Arc::clone(self);
+            let profile_id = profile_id.to_string();
+            let fallback_spec = spec.clone();
             Self::reconnect_setup(profile, move || {
-                let spec = spec.clone();
+                let state = Arc::clone(&state);
+                let profile_id = profile_id.clone();
+                let fallback_spec = fallback_spec.clone();
                 Box::pin(async move {
-                    SerialAdapter::open(&spec)
-                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
-                        .map_err(std::io::Error::other)
+                    let spec =
+                        resolve_serial_reconnect_spec(&state.store, &profile_id, &fallback_spec);
+                    tokio::task::spawn_blocking(move || {
+                        open_with_bounded_retry(
+                            SERIAL_OPEN_MAX_ATTEMPTS,
+                            SerialAdapterError::is_retryable_open,
+                            std::thread::sleep,
+                            || SerialAdapter::open(&spec),
+                        )
+                    })
+                    .await
+                    .map_err(|join_err| {
+                        std::io::Error::other(format!("serial open task failed: {join_err}"))
+                    })?
+                    .map_err(|(e, attempts)| {
+                        std::io::Error::other(format!(
+                            "serial reconnect open failed after {attempts} attempt(s): {e}"
+                        ))
+                    })
+                    .map(|a| Box::new(a) as Box<dyn TerminalIo>)
                 }) as IoConnectFuture
             })
         };
@@ -2215,6 +2509,56 @@ fn ssh_error(e: SshAdapterError) -> Response {
 
 fn serial_error(e: SerialAdapterError) -> Response {
     error(e.code(), e.to_string())
+}
+
+/// Maximum serial open attempts for transient device contention plus the
+/// linear backoff base (60/120/180/240 ms = 600 ms total wait).
+const SERIAL_OPEN_MAX_ATTEMPTS: u32 = 5;
+const SERIAL_OPEN_RETRY_BASE_DELAY_MS: u64 = 60;
+
+fn serial_open_retry_delay(failed_attempt: u32) -> Duration {
+    Duration::from_millis(
+        SERIAL_OPEN_RETRY_BASE_DELAY_MS.saturating_mul(u64::from(failed_attempt.max(1))),
+    )
+}
+
+/// Run a blocking serial open with bounded retries for transient failures
+/// (Windows COM port briefly held by the driver after close). Returns the
+/// failed attempt count alongside the error for logging. Sleeps are injected
+/// so the policy is unit-testable; production runs this on the blocking pool.
+fn open_with_bounded_retry<T, E>(
+    max_attempts: u32,
+    retryable: impl Fn(&E) -> bool,
+    mut sleep: impl FnMut(Duration),
+    mut open: impl FnMut() -> Result<T, E>,
+) -> Result<T, (E, u32)> {
+    let max_attempts = max_attempts.max(1);
+    let mut attempt = 1;
+    loop {
+        match open() {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt < max_attempts && retryable(&err) => {
+                sleep(serial_open_retry_delay(attempt));
+                attempt += 1;
+            }
+            Err(err) => return Err((err, attempt)),
+        }
+    }
+}
+
+/// Re-resolve a Serial session's Profile for its reconnect factory so baud /
+/// framing edits saved after the session opened take effect on reconnect; the
+/// original spec is kept only as a fallback when the Profile is gone/invalid.
+fn resolve_serial_reconnect_spec(
+    store: &ProfileStore,
+    profile_id: &str,
+    fallback: &SerialSpawnSpec,
+) -> SerialSpawnSpec {
+    store
+        .resolve(profile_id)
+        .ok()
+        .and_then(|resolved| SerialSpawnSpec::from_profile(&resolved.profile).ok())
+        .unwrap_or_else(|| fallback.clone())
 }
 
 fn telnet_error(e: TelnetAdapterError) -> Response {
@@ -2778,6 +3122,88 @@ mod tests {
         assert_eq!(state.supervisor.session_count(), 0);
     }
 
+    #[test]
+    fn bounded_serial_open_retry_retries_only_transient_errors() {
+        let mut sleeps = Vec::new();
+        let mut calls = 0;
+        let result: Result<&str, (&str, u32)> = open_with_bounded_retry(
+            4,
+            |err: &&str| *err == "busy",
+            |delay| sleeps.push(delay),
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err("busy")
+                } else {
+                    Ok("open")
+                }
+            },
+        );
+        assert_eq!(result, Ok("open"));
+        assert_eq!(calls, 3);
+        assert_eq!(
+            sleeps,
+            vec![
+                Duration::from_millis(SERIAL_OPEN_RETRY_BASE_DELAY_MS),
+                Duration::from_millis(SERIAL_OPEN_RETRY_BASE_DELAY_MS * 2),
+            ]
+        );
+
+        // Permanent errors fail immediately without sleeping.
+        let mut sleeps = Vec::new();
+        let mut calls = 0;
+        let result: Result<&str, (&str, u32)> = open_with_bounded_retry(
+            5,
+            |err: &&str| *err == "busy",
+            |delay| sleeps.push(delay),
+            || {
+                calls += 1;
+                Err("missing")
+            },
+        );
+        assert_eq!(result, Err(("missing", 1)));
+        assert_eq!(calls, 1);
+        assert!(sleeps.is_empty());
+
+        // Transient failures stop after the attempt budget.
+        let mut sleeps = Vec::new();
+        let mut calls = 0;
+        let result: Result<&str, (&str, u32)> = open_with_bounded_retry(
+            5,
+            |err: &&str| *err == "busy",
+            |delay| sleeps.push(delay),
+            || {
+                calls += 1;
+                Err("busy")
+            },
+        );
+        assert_eq!(result, Err(("busy", 5)));
+        assert_eq!(calls, 5);
+        assert_eq!(sleeps.len(), 4);
+        assert_eq!(sleeps.last().copied(), Some(Duration::from_millis(240)));
+    }
+
+    #[test]
+    fn serial_reconnect_spec_uses_latest_saved_profile() {
+        let yaml = "schema_version: 1\nid: serial-board\nkind: terminal\nconnection:\n  type: serial\n  device: COM3\n  baud_rate: 115200\n";
+        let (_dir, state) = core_state(&[("serial-board.yaml", yaml)]);
+        let resolved = state.store.resolve("serial-board").unwrap();
+        let fallback = SerialSpawnSpec::from_profile(&resolved.profile).unwrap();
+        assert_eq!(fallback.baud_rate, 115_200);
+        assert_eq!(fallback.line_ending, rabby_adapter_serial::LineEndingPolicy::Auto);
+
+        let revision = state.store.entry("serial-board").unwrap().revision;
+        let updated = yaml.replace("baud_rate: 115200", "baud_rate: 9600");
+        state.store.save("serial-board", revision, &updated).unwrap();
+        let spec = resolve_serial_reconnect_spec(&state.store, "serial-board", &fallback);
+        assert_eq!(spec.baud_rate, 9600);
+        assert_eq!(spec.device, "COM3");
+
+        // Missing/malformed Profile falls back to the spec captured at open.
+        let fallback_spec = resolve_serial_reconnect_spec(&state.store, "gone", &fallback);
+        assert_eq!(fallback_spec.baud_rate, 115_200);
+    }
+
     #[tokio::test]
     async fn session_open_telnet_connect_and_config_errors() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -3282,6 +3708,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_logging_writes_timestamp_template_and_group_directory() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let logs = tempfile::tempdir().unwrap();
+        let log_dir = logs.path().display().to_string().replace('\\', "/");
+        let yaml = format!(
+            "schema_version: 1\nid: local-group-log\nkind: terminal\ngroup: work\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let global = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  timezone: utc\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n    timestamps: true\n    timestamp_template: '{{epoch}} {{date}} {{time}} {{offset}}'\n    filename_template: 'core-{{group}}-{{session}}'\n    group_dirs: true\n    scope: output\n"
+        );
+        let (_dir, state) = core_state(&[
+            ("global.yaml", global.as_str()),
+            ("local-group-log.yaml", yaml.as_str()),
+        ]);
+        let info = match call(
+            &state,
+            Request::SessionOpen {
+                profile_id: "local-group-log".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(info.recording, "enabled=true records by default");
+        let marker = "GROUP_LOG_TIMESTAMP_MARKER";
+        let _ = call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(format!("echo {marker}\r").as_bytes()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains(marker) {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "marker never rendered");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        call(&state, Request::SessionClose { session_id: info.id.clone() }).await;
+        let group_dir = logs.path().join("work");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        let mut found: Option<String> = None;
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(rd) = std::fs::read_dir(&group_dir) {
+                for entry in rd.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                        if content.contains(marker) {
+                            assert!(
+                                name.starts_with(&format!("core-work-{}.", info.id)),
+                                "filename template must render group/session: {name}"
+                            );
+                            found = Some(content);
+                            break;
+                        }
+                    }
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+        let content = found.expect("log file written under group directory");
+        let marker_line = content
+            .lines()
+            .find(|line| line.contains(marker))
+            .expect("marker line present");
+        // `<epoch> <YYYY-MM-DD> <HH:MM:SS> Z INFO output ...`
+        let parts: Vec<&str> = marker_line.splitn(6, ' ').collect();
+        assert_eq!(parts.len(), 6, "{marker_line}");
+        assert!(parts[0].chars().all(|c| c.is_ascii_digit()), "{marker_line}");
+        assert_eq!(parts[1].len(), 10, "{marker_line}");
+        assert_eq!(parts[2].len(), 8, "{marker_line}");
+        assert_eq!(parts[3], "Z", "{marker_line}");
+        assert_eq!(parts[4], "INFO", "{marker_line}");
+        assert!(parts[5].starts_with("output "), "{marker_line}");
+    }
+
+    #[tokio::test]
     async fn logging_is_native_core_feature_and_builtin_style_ids_are_not_plugins() {
         #[cfg(windows)]
         let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
@@ -3497,6 +4015,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn system_shutdown_rpc_requests_graceful_shutdown_once_and_emits_event() {
+        let (_dir, state) = core_state(&[]);
+        assert!(!state.shutdown_requested());
+        // Ordinary requests never request shutdown.
+        let status = call(&state, Request::SystemStatus).await;
+        assert!(matches!(status, Response::Status { .. }));
+        assert!(!state.shutdown_requested());
+        let mut events = state.events.subscribe();
+        let response = call(&state, Request::SystemShutdown).await;
+        assert!(matches!(response, Response::Ok), "unexpected: {response:?}");
+        assert!(state.shutdown_requested());
+        // Main loop wake-up signal is observable immediately.
+        tokio::time::timeout(std::time::Duration::from_secs(1), state.wait_for_shutdown())
+            .await
+            .expect("shutdown notification triggered");
+        // Running the same graceful shutdown path closes sessions and emits
+        // `core.shutdown` before exiting.
+        let closed = state.shutdown(std::time::Duration::ZERO).await;
+        assert_eq!(closed, 0);
+        let mut saw_shutdown = false;
+        while let Ok(ev) = events.try_recv() {
+            if matches!(ev, Event::CoreShutdown) {
+                saw_shutdown = true;
+            }
+        }
+        assert!(saw_shutdown, "system.shutdown must lead to core.shutdown broadcast");
+        // Capability is advertised so clients can feature-detect the RPC.
+        assert!(state.capabilities().iter().any(|c| c == "system.shutdown"));
+    }
+
+    #[tokio::test]
     async fn graceful_shutdown_emits_core_shutdown_and_closes_sessions() {
         #[cfg(windows)]
         let program = "cmd.exe";
@@ -3520,6 +4069,18 @@ mod tests {
             }
         }
         assert!(saw_shutdown, "core.shutdown event was not emitted before closing sessions");
+    }
+
+    #[tokio::test]
+    async fn system_shutdown_rpc_returns_ok_and_wakes_main_loop_waiter() {
+        let (_dir, state) = core_state(&[]);
+        let waiter = state.wait_for_shutdown();
+        tokio::pin!(waiter);
+        let response = call(&state, Request::SystemShutdown).await;
+        assert!(matches!(response, Response::Ok), "unexpected response: {response:?}");
+        tokio::time::timeout(std::time::Duration::from_millis(500), &mut waiter)
+            .await
+            .expect("system.shutdown must wake the Core main loop");
     }
 
     #[tokio::test]
@@ -4522,6 +5083,8 @@ mod tests {
             id: "deploy".into(),
             name: None,
             command: "./deploy.sh ${environment} ${tag}".into(),
+            description: None,
+            enabled: true,
             parameters: vec![
                 QuickCommandParam {
                     name: "environment".into(),
@@ -4727,6 +5290,108 @@ mod tests {
         assert_eq!(info.connection_type, ConnectionType::Local);
         let close = call(&state, Request::SessionClose { session_id: info.id }).await;
         assert!(matches!(close, Response::Ok), "unexpected close response: {close:?}");
+    }
+
+    #[tokio::test]
+    async fn quick_commands_profile_is_a_core_managed_user_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            rabby_profile_store::ProfileScope::User,
+        )]));
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel(256);
+        let state = Arc::new(CoreState::new(store, supervisor, events));
+
+        let Response::Profiles(summaries) = call(&state, Request::ProfileList).await else {
+            panic!("expected profiles");
+        };
+        let quick = summaries
+            .iter()
+            .find(|profile| profile.id == "quick-commands")
+            .expect("builtin quick-commands profile listed");
+        assert_eq!(quick.kind, "quick-commands");
+
+        let Response::Profile(doc) = call(
+            &state,
+            Request::ProfileRead { id: "quick-commands".into() },
+        )
+        .await
+        else {
+            panic!("expected quick-commands document");
+        };
+        assert!(doc.content.contains("kind: quick-commands"));
+        assert!(doc.path.starts_with("builtin://"));
+
+        // Builtin is read-only; first save requires materialising the override.
+        let (code, _) = expect_error(
+            call(
+                &state,
+                Request::ProfileSave {
+                    id: "quick-commands".into(),
+                    expected_revision: doc.revision,
+                    content: doc.content.clone(),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "builtin_read_only");
+
+        let override_content = doc
+            .content
+            .replacen("enabled: true\n", "enabled: false\n", 1)
+            .replace(
+                "        command: help\n        enabled: true\n",
+                "        command: help\n        enabled: false\n",
+            );
+        let Response::Saved { revision } = call(
+            &state,
+            Request::ProfileCreate {
+                id: "quick-commands".into(),
+                content: override_content,
+            },
+        )
+        .await
+        else {
+            panic!("expected quick-commands create to succeed");
+        };
+        assert_eq!(revision, 1);
+
+        let Response::Profile(created) = call(
+            &state,
+            Request::ProfileRead { id: "quick-commands".into() },
+        )
+        .await
+        else {
+            panic!("expected user quick-commands document");
+        };
+        assert!(created.content.contains("enabled: false"));
+        assert!(!created.path.starts_with("builtin://"));
+
+        let updated = created.content.replace("enabled: false", "enabled: true");
+        let Response::Saved { revision } = call(
+            &state,
+            Request::ProfileSave {
+                id: "quick-commands".into(),
+                expected_revision: created.revision,
+                content: updated,
+            },
+        )
+        .await
+        else {
+            panic!("expected quick-commands save to succeed");
+        };
+        assert_eq!(revision, 2);
+        let Response::Profile(saved) = call(
+            &state,
+            Request::ProfileRead { id: "quick-commands".into() },
+        )
+        .await
+        else {
+            panic!("expected saved quick-commands document");
+        };
+        assert!(saved.content.contains("enabled: true"));
+        assert!(saved.content.contains("id: help"));
     }
 
     struct HistoryIo {
@@ -4963,6 +5628,41 @@ mod tests {
             "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n    profile_defaults:\n      windows-pwsh: true\n",
         );
         assert!(!state.resolve_session_log(Some(&builtin), false).enabled);
+    }
+    #[tokio::test]
+    async fn sftp_rpcs_reject_missing_session_without_leaking_secrets() {
+        let (_dir, state) = core_state(&[]);
+        let requests = vec![
+            Request::SftpOpen { session_id: "s-missing".into() },
+            Request::SftpList { session_id: "s-missing".into(), path: "/".into() },
+            Request::SftpMkdir { session_id: "s-missing".into(), path: "/x".into() },
+            Request::SftpRename { session_id: "s-missing".into(), from: "/a".into(), to: "/b".into(), overwrite: false },
+            Request::SftpDelete { session_id: "s-missing".into(), path: "/a".into(), recursive: false },
+            Request::SftpUpload { session_id: "s-missing".into(), local_paths: vec!["C:/a".into()], remote_dir: "/".into(), overwrite: false },
+            Request::SftpDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()], local_dir: "C:/tmp".into(), overwrite: false },
+            Request::SftpStageDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()] },
+            Request::SftpCancel { session_id: "s-missing".into(), transfer_id: "t-1".into() },
+            Request::SftpTransfers { session_id: "s-missing".into() },
+            Request::ScpUpload { session_id: "s-missing".into(), local_paths: vec!["C:/a".into()], remote_target: "/tmp".into(), recursive: false, preserve_times: false },
+            Request::ScpDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()], local_target: "C:/tmp".into(), recursive: false },
+        ];
+        for req in requests {
+            let name = audit_operation_name(&req);
+            assert!(name.starts_with("sftp.") || name.starts_with("scp."), "audit name for {name}");
+            assert!(matches!(plugin_decision(&req), PluginDecision::Denied("sftp")));
+            let resp = call(&state, req).await;
+            if let Response::Error { code, message, .. } = resp {
+                assert!(
+                    code == "sftp_unavailable" || (code == "sftp_not_found" && name == "sftp.cancel"),
+                    "unexpected error code {code} for {name}"
+                );
+                assert!(!message.contains("secret://"));
+            } else if let Response::SftpTransfers { transfers } = resp {
+                assert!(transfers.is_empty());
+            } else {
+                panic!("unexpected response for SFTP RPC");
+            }
+        }
     }
 }
 

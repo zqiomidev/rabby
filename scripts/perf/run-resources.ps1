@@ -379,7 +379,7 @@ function Get-CoreMem {
 }
 
 function CliText([string[]]$CliArgs) {
-    $lines = & $script:CliExe --socket $script:Socket @CliArgs 2>$null
+    $lines = & $script:CliExe --socket $script:Socket --json @CliArgs 2>$null
     $rc = $LASTEXITCODE
     $text = (($lines | Out-String).Trim())
     return [pscustomobject]@{ ExitCode = $rc; Text = $text }
@@ -540,7 +540,7 @@ try {
     $script:CorePid = $script:CoreProc.Id
     $ready = $false
     for ($i = 0; $i -lt 100; $i++) {
-        $r = CliText @('core', 'status')
+        $r = CliText @('daemon', 'status')
         if ($r.ExitCode -eq 0) { $ready = $true; break }
         Start-Sleep -Milliseconds 100
     }

@@ -1,11 +1,11 @@
 ---
 id: 04-config-system
 title: "配置系统"
-summary: "YAML 加载、合并、校验、热更新、保存与乐观锁"
+summary: "YAML 加载、合并、校验、热更新、保存、乐观锁与配置同步"
 type: spec
 status: current
 order: 4
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 # 配置系统
@@ -297,3 +297,7 @@ GUI 显示保存状态/冲突诊断，由用户确认后重新加载或保存（
 - Profile 文件：`0600`（Windows 使用用户 ACL）。
 
 - 不含秘密也要保护，因为 Profile 暴露主机、路径与拓扑。
+
+## 14. 配置同步
+
+用户 Profile YAML 可在 Core 侧双向同步到用户自选的本地文件夹或 WebDAV（`global.sync`）：同步对象仅限用户 Profile 目录直属的 YAML 文件，明文秘密被扫描并阻止离机，WebDAV 密码只存 OS 钥匙串，冲突保留双方内容等待手动解决。配置字段、三方清单算法、RPC/事件与 GUI 行为见 [14-config-sync.md](14-config-sync.md) 与 [03-profile-spec.md](03-profile-spec.md) §5。

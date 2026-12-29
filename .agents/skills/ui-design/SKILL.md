@@ -37,7 +37,7 @@ description: Rabby GUI 设计系统与控件核验流程。用于任何设置页
 ### 2. 颜色 / 尺寸 / 图标全令牌化，零硬编码
 
 - **颜色**：只用 `crates/theme` 的语义 token（30 个颜色 token，含 `bg.card` + 可选 `icons:` 图标调色板），经 `Palette` 消费；禁止 `rgb(...)`、`#RRGGBB` 等裸色值，禁止 `util.rs` 中 `DragGhost` 之类的硬编码 `rgb(0x3b6fd4)`。
-- **尺寸**：间距、圆角、控件高度、行高、图标尺寸、内容宽度、字号一律走 `metrics:` 数值令牌（与颜色 `tokens:` 并列，均来自 `kind: theme` / `global.yaml` 配置文件），**由配置文件驱动、可实时换肤/调整**；禁止在页面里散写 `px()` / `rems()` 常量。
+- **尺寸**：间距、圆角、控件高度、行高、图标尺寸、内容宽度、字号一律走 `metrics:` 数值令牌（与颜色 `tokens:` 并列，均来自 `kind: theme` / `global.yaml` 配置文件），**由配置文件驱动、可实时换肤/调整**；禁止在页面里散写 `px()` / `rems()` 常量。进度条统一复用共享 `progress_bar` 与 `metrics.progress.height`（轨道 `bg.active`、填充 `accent.primary`、圆角 `radius.full`，搭配百分比文字）。
 - **令牌命名与落点**：颜色 `tokens.<name>`、图标色 `icons.<name>`、尺寸 `metrics.<name>`；新增令牌须同步更新 `crates/theme`（解析/校验/默认值）、`docs/07-theme-design.md`、本 Skill 与 `docs/12-ui-design.md`。
 - 判定标准：改一份配置文件即可整体改变配色与疏密，UI 源码搜不到裸色值/裸尺寸数字。
 
@@ -51,7 +51,7 @@ description: Rabby GUI 设计系统与控件核验流程。用于任何设置页
 
 ### 3b. 全复用控件、禁止私造接口（强制）
 
-- 所有控件——尤其是**模态对话窗口/弹窗**（编辑配置、确认、新建分组、添加命令、选择器、密码/波特率浮层等）——必须是共享可复用组件，统一收敛到 `apps/gui/src/gpu_app/widgets/` / `crates/ui-kit` 的共享 `Dialog` 与基础控件集。
+- 所有控件——尤其是**模态对话窗口/弹窗**（编辑配置、确认、新建分组、添加命令、选择器、密码/波特率浮层等）——必须是共享可复用组件，统一收敛到 `apps/gui/src/gpu_app/widgets/` / `crates/ui-kit` 的共享 `Dialog`、`progress_bar` 与基础控件集。
 - **禁止在页面里按原生 GPUI 控件私自拼装弹窗或表单，禁止新增一套页面专属控件接口，禁止复制粘贴同类控件的不同实现**；需要新形态时先扩展共享组件再调用。
 - 主题相关一切属性（图标、颜色、字号、行高、间距、圆角、阴影）全部走 `tokens:` / `icons:` / `metrics:` 令牌，零硬编码；**UI 文本禁止斜体（italic）**。
 

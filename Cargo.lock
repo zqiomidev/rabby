@@ -7328,6 +7328,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rabby-config-sync"
+version = "0.1.0"
+dependencies = [
+ "rabby-profile",
+ "rabby-protocol",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.23",
+ "tracing",
+]
+
+[[package]]
 name = "rabby-core"
 version = "0.1.0"
 dependencies = [
@@ -7335,13 +7351,14 @@ dependencies = [
  "async-trait",
  "base64 0.21.7",
  "clap",
- "fs2",
  "rabby-adapter-pty",
  "rabby-adapter-serial",
  "rabby-adapter-ssh",
  "rabby-adapter-telnet",
  "rabby-adapter-wsl",
  "rabby-brand",
+ "rabby-config-sync",
+ "rabby-core-client",
  "rabby-ipc",
  "rabby-logging",
  "rabby-mcp-server",
@@ -7354,6 +7371,7 @@ dependencies = [
  "rabby-session",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.23",
@@ -7402,6 +7420,7 @@ dependencies = [
  "gpui-pre-platform",
  "interprocess",
  "rabby-brand",
+ "rabby-core-client",
  "rabby-ipc",
  "rabby-logging",
  "rabby-paths",
@@ -7418,6 +7437,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.10.9",
  "sys-locale",
  "tempfile",
  "tokio",
@@ -7429,8 +7449,10 @@ dependencies = [
 name = "rabby-ipc"
 version = "0.1.0"
 dependencies = [
+ "fs2",
  "interprocess",
  "rabby-brand",
+ "rabby-paths",
  "rabby-protocol",
  "serde",
  "serde_json",
@@ -7985,6 +8007,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",

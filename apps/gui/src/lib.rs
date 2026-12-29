@@ -6,6 +6,7 @@ rust_i18n::i18n!("locales", fallback = "zh-CN");
 
 pub mod config_file_edit;
 pub mod core_launch;
+pub mod exit_flow;
 pub mod external_open;
 pub mod frame_pipeline;
 pub mod highlight_defaults;
@@ -22,6 +23,7 @@ pub mod settings_config;
 pub mod shell_integration;
 pub mod terminal_layout;
 pub mod terminal_style;
+pub mod update;
 pub mod workspace_config;
 
 #[cfg(feature = "gpu")]

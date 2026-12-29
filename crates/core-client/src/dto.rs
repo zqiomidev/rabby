@@ -2,6 +2,7 @@
 
 use rabby_protocol::{
     ConnectionType, Diagnostic, ProfileDocument, ProfileSummary, SessionInfo, SessionState,
+    SftpFileEntry, SftpStagedPath, SftpTransferInfo,
 };
 use serde::{Deserialize, Serialize};
 
@@ -195,6 +196,32 @@ pub fn source_name(source: rabby_protocol::ClientSource) -> &'static str {
         rabby_protocol::ClientSource::Sdk => "sdk",
         rabby_protocol::ClientSource::Plugin => "plugin",
     }
+}
+
+/// Result of `sftp_open` / `sftp_list`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpListResult {
+    pub session_id: String,
+    pub path: String,
+    pub files: Vec<SftpFileEntry>,
+}
+
+/// Result of `sftp_upload` / `sftp_download` / `scp_upload` / `scp_download`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpTransferResult {
+    pub transfer: SftpTransferInfo,
+}
+
+/// Result of `sftp_stage_download`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpStagedResult {
+    pub entries: Vec<SftpStagedPath>,
+}
+
+/// Result of `sftp_transfers`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpTransfersResult {
+    pub transfers: Vec<SftpTransferInfo>,
 }
 
 #[cfg(test)]

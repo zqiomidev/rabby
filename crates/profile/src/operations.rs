@@ -24,7 +24,7 @@ pub struct OperationInfo {
     pub kind: OperationKind,
 }
 
-/// All 16 canonical operations exposed by Core / CLI / MCP Server.
+/// All canonical operations exposed by Core / CLI / MCP Server.
 pub const OPERATIONS: &[OperationInfo] = &[
     OperationInfo { canonical: "system.status", tool: "terminal_status", kind: OperationKind::Read },
     OperationInfo { canonical: "profile.list", tool: "profile_list", kind: OperationKind::Read },
@@ -42,6 +42,20 @@ pub const OPERATIONS: &[OperationInfo] = &[
     OperationInfo { canonical: "session.snapshot", tool: "session_snapshot", kind: OperationKind::Read },
     OperationInfo { canonical: "session.wait", tool: "session_wait", kind: OperationKind::Read },
     OperationInfo { canonical: "command.run", tool: "command_run", kind: OperationKind::Write },
+    // SFTP file management (SSH sessions only; docs/15)
+    OperationInfo { canonical: "sftp.open", tool: "sftp_open", kind: OperationKind::Read },
+    OperationInfo { canonical: "sftp.close", tool: "sftp_close", kind: OperationKind::Write },
+    OperationInfo { canonical: "sftp.list", tool: "sftp_list", kind: OperationKind::Read },
+    OperationInfo { canonical: "sftp.mkdir", tool: "sftp_mkdir", kind: OperationKind::Write },
+    OperationInfo { canonical: "sftp.rename", tool: "sftp_rename", kind: OperationKind::Write },
+    OperationInfo { canonical: "sftp.delete", tool: "sftp_delete", kind: OperationKind::Write },
+    OperationInfo { canonical: "sftp.upload", tool: "sftp_upload", kind: OperationKind::Write },
+    OperationInfo { canonical: "sftp.download", tool: "sftp_download", kind: OperationKind::Write },
+    OperationInfo { canonical: "sftp.transfers", tool: "sftp_transfers", kind: OperationKind::Read },
+    OperationInfo { canonical: "sftp.cancel", tool: "sftp_cancel", kind: OperationKind::Write },
+    // SCP file copy (SSH sessions only; no GUI; docs/15)
+    OperationInfo { canonical: "scp.upload", tool: "scp_upload", kind: OperationKind::Write },
+    OperationInfo { canonical: "scp.download", tool: "scp_download", kind: OperationKind::Write },
 ];
 
 /// Names that must never be reachable as an MCP tool, independent of any
@@ -87,16 +101,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_has_exactly_sixteen_unique_operations() {
-        assert_eq!(OPERATIONS.len(), 16);
+    fn catalog_has_exactly_28_unique_operations() {
+        assert_eq!(OPERATIONS.len(), 28);
         let mut canon: Vec<&str> = OPERATIONS.iter().map(|o| o.canonical).collect();
         canon.sort_unstable();
         canon.dedup();
-        assert_eq!(canon.len(), 16);
+        assert_eq!(canon.len(), 28);
         let mut tools: Vec<&str> = OPERATIONS.iter().map(|o| o.tool).collect();
         tools.sort_unstable();
         tools.dedup();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 28);
     }
 
     #[test]

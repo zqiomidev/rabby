@@ -9,8 +9,11 @@
 
 use std::path::PathBuf;
 
+use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use crate::time::TimestampFormatter;
 
 use std::collections::BTreeMap;
 
@@ -18,6 +21,22 @@ use crate::highlights::HighlightRule;
 
 /// Default bounded queue capacity between callers and the background writer.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 8192;
+
+/// Default session log filename stem template (docs/08 §2, §4).
+/// Rotation appends `.<timestamp>[.<seq>]` and the `.log` extension.
+pub const DEFAULT_FILENAME_TEMPLATE: &str = "{profile}-{session}";
+
+/// Default content timestamp template (RFC 3339 with milliseconds).
+pub const DEFAULT_TIMESTAMP_TEMPLATE: &str = "{rfc3339}";
+
+/// Maximum accepted filename template length in characters.
+pub const MAX_FILENAME_TEMPLATE_LEN: usize = 200;
+
+/// Maximum accepted timestamp template length in characters.
+pub const MAX_TIMESTAMP_TEMPLATE_LEN: usize = 128;
+
+/// Fallback group directory name for sessions without a profile group.
+pub const UNGROUPED_LOG_DIR: &str = "ungrouped";
 
 /// Environment override for the app log directory (used by Core tests and
 /// deployments). When set it takes precedence over `global.logging.app.dir`.
@@ -101,6 +120,39 @@ impl Default for SessionLogFormat {
     }
 }
 
+/// Which streams a session log records (docs/08 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionLogScope {
+    Output,
+    Input,
+    Both,
+}
+
+impl Default for SessionLogScope {
+    fn default() -> Self {
+        Self::Output
+    }
+}
+
+impl SessionLogScope {
+    pub fn includes_output(self) -> bool {
+        matches!(self, Self::Output | Self::Both)
+    }
+
+    pub fn includes_input(self) -> bool {
+        matches!(self, Self::Input | Self::Both)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Input => "input",
+            Self::Both => "both",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RotationSchedule {
@@ -130,6 +182,12 @@ pub struct RotationConfig {
     pub max_age_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compress: Option<bool>,
+    /// Maximum lifetime of the active file in hours (`0` = unlimited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_duration_hours: Option<u32>,
+    /// Maximum number of newline-terminated lines per active file (`0` = unlimited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lines: Option<u64>,
 }
 
 /// Rotation configuration with all defaults applied.
@@ -143,6 +201,10 @@ pub struct ResolvedRotation {
     /// Delete archives older than this many days (`0` = no age-based cleanup).
     pub max_age_days: u32,
     pub compress: bool,
+    /// Rotate the active file after this many hours (`0` = unlimited).
+    pub max_duration_hours: u32,
+    /// Rotate the active file after this many lines (`0` = unlimited).
+    pub max_lines: u64,
 }
 
 impl ResolvedRotation {
@@ -155,6 +217,8 @@ impl ResolvedRotation {
             max_files: 5,
             max_age_days: 0,
             compress: false,
+            max_duration_hours: 0,
+            max_lines: 0,
         }
     }
 
@@ -166,6 +230,8 @@ impl ResolvedRotation {
             max_files: 20,
             max_age_days: 30,
             compress: false,
+            max_duration_hours: 0,
+            max_lines: 0,
         }
     }
 
@@ -195,12 +261,24 @@ impl RotationConfig {
             max_files: self.max_files.unwrap_or(defaults.max_files),
             max_age_days: self.max_age_days.unwrap_or(defaults.max_age_days),
             compress: self.compress.unwrap_or(defaults.compress),
+            max_duration_hours: self
+                .max_duration_hours
+                .unwrap_or(defaults.max_duration_hours),
+            max_lines: self.max_lines.unwrap_or(defaults.max_lines),
         }
     }
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_filename_template() -> String {
+    DEFAULT_FILENAME_TEMPLATE.to_string()
+}
+
+fn default_timestamp_template() -> String {
+    DEFAULT_TIMESTAMP_TEMPLATE.to_string()
 }
 
 /// Sentinel/group value meaning the implicit default highlight group
@@ -262,6 +340,22 @@ pub struct SessionLogConfig {
     pub format: SessionLogFormat,
     #[serde(default = "default_true")]
     pub timestamps: bool,
+    /// Timestamp template for text/jsonl content timestamps (docs/08 §2).
+    #[serde(default = "default_timestamp_template")]
+    pub timestamp_template: String,
+    /// Log file stem template (docs/08 §2, §3). Rotation appends the
+    /// archive timestamp/sequence and `.log` extension.
+    #[serde(default = "default_filename_template")]
+    pub filename_template: String,
+    /// Which streams to record (default `output`).
+    #[serde(default)]
+    pub scope: SessionLogScope,
+    /// Skip empty / whitespace-only lines in text and jsonl formats.
+    #[serde(default)]
+    pub skip_empty_lines: bool,
+    /// Store logs in per-profile-group subdirectories under `dir` (default off).
+    #[serde(default)]
+    pub group_dirs: bool,
     #[serde(default)]
     pub rotation: RotationConfig,
     /// Per-profile-group recording defaults (`profiles.groups.<id>`), used
@@ -282,6 +376,11 @@ impl Default for SessionLogConfig {
             dir: None,
             format: SessionLogFormat::Raw,
             timestamps: true,
+            timestamp_template: default_timestamp_template(),
+            filename_template: default_filename_template(),
+            scope: SessionLogScope::Output,
+            skip_empty_lines: false,
+            group_dirs: false,
             rotation: RotationConfig::default(),
             group_defaults: BTreeMap::new(),
             profile_defaults: BTreeMap::new(),
@@ -312,6 +411,10 @@ pub struct TerminalLoggingConfig {
     pub output: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<SessionLogFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamps: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_template: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<RotationConfig>,
 }
@@ -541,12 +644,24 @@ impl LoggingConfig {
                 enabled = *value;
             }
         }
+        let filename_template =
+            normalized_template(&base.filename_template, DEFAULT_FILENAME_TEMPLATE);
+        let timestamp_template =
+            normalized_template(&base.timestamp_template, DEFAULT_TIMESTAMP_TEMPLATE);
         let mut resolved = ResolvedSessionLog {
             enabled,
-            input: self.terminal_input,
-            output: true,
+            input: base.scope.includes_input() || self.terminal_input,
+            output: base.scope.includes_output(),
             format: base.format,
             timestamps: base.timestamps,
+            timestamp_template,
+            filename_template,
+            skip_empty_lines: base.skip_empty_lines,
+            group_dirs: base.group_dirs,
+            profile_group: profile_group
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .map(str::to_string),
             dir: base.dir.clone(),
             timezone: self.timezone,
             rotation: base.resolved_rotation(),
@@ -568,6 +683,13 @@ impl LoggingConfig {
             }
             if let Some(format) = over.format {
                 resolved.format = format;
+            }
+            if let Some(timestamps) = over.timestamps {
+                resolved.timestamps = timestamps;
+            }
+            if let Some(template) = &over.timestamp_template {
+                resolved.timestamp_template =
+                    normalized_template(template, DEFAULT_TIMESTAMP_TEMPLATE);
             }
         }
         // Feature master switch: when off, never auto-record regardless of
@@ -599,6 +721,13 @@ pub struct ResolvedSessionLog {
     pub output: bool,
     pub format: SessionLogFormat,
     pub timestamps: bool,
+    pub timestamp_template: String,
+    pub filename_template: String,
+    pub skip_empty_lines: bool,
+    pub group_dirs: bool,
+    /// Profile group id (user group or virtual `__builtin__`/`__sshconfig__`)
+    /// used for `{group}` and per-group subdirectories.
+    pub profile_group: Option<String>,
     pub dir: Option<String>,
     pub timezone: Timezone,
     pub rotation: ResolvedRotation,
@@ -775,11 +904,21 @@ impl ResolvedSessionLog {
             dir: self.dir.clone(),
             format: self.format,
             timestamps: self.timestamps,
+            timestamp_template: self.timestamp_template.clone(),
+            filename_template: self.filename_template.clone(),
+            scope: SessionLogScope::default(),
+            skip_empty_lines: self.skip_empty_lines,
+            group_dirs: self.group_dirs,
             rotation: RotationConfig::default(),
             group_defaults: BTreeMap::new(),
             profile_defaults: BTreeMap::new(),
         };
-        cfg.resolve_dir()
+        let base = cfg.resolve_dir();
+        if self.group_dirs {
+            base.join(group_dir_name(self.profile_group.as_deref()))
+        } else {
+            base
+        }
     }
 }
 
@@ -815,4 +954,247 @@ pub fn sanitize_prefix(raw: &str) -> String {
 /// Build a filesystem-safe log file prefix from a Profile id and session id.
 pub fn safe_file_prefix(profile_id: &str, session_id: &str) -> String {
     format!("{}-{}", sanitize_prefix(profile_id), sanitize_prefix(session_id))
+}
+
+fn normalized_template(raw: &str, default: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        default.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Sanitize a profile group id for use as a log subdirectory / `{group}`
+/// variable. User group ids become filesystem-safe components; the reserved
+/// virtual groups map to stable readable names; missing/empty groups fall
+/// back to [`UNGROUPED_LOG_DIR`].
+pub fn group_dir_name(group: Option<&str>) -> String {
+    match group.map(str::trim).filter(|group| !group.is_empty()) {
+        None => UNGROUPED_LOG_DIR.to_string(),
+        Some(g) if g == "__builtin__" => "builtin".to_string(),
+        Some(g) if g == "__sshconfig__" => "sshconfig".to_string(),
+        Some(g) => {
+            let sanitized: String = g
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .take(64)
+                .collect();
+            if sanitized.is_empty() || !sanitized.chars().any(|c| c.is_alphanumeric()) {
+                "group".to_string()
+            } else {
+                sanitized
+            }
+        }
+    }
+}
+
+/// Variables accepted by [`filename_template`](SessionLogConfig::filename_template).
+pub const FILENAME_TEMPLATE_VARIABLES: &[&str] = &[
+    "profile", "session", "group", "date", "time", "timestamp",
+];
+
+/// Variables accepted by [`timestamp_template`](SessionLogConfig::timestamp_template).
+pub const TIMESTAMP_TEMPLATE_VARIABLES: &[&str] = &[
+    "rfc3339", "date", "time", "time_ms", "offset", "epoch", "epoch_ms",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TemplatePart {
+    Literal(String),
+    Var(String),
+}
+
+fn parse_template_parts(
+    template: &str,
+    allowed: &[&str],
+    kind: &str,
+) -> Result<Vec<TemplatePart>, String> {
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    let chars: Vec<char> = template.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        match ch {
+            '{' => {
+                if !literal.is_empty() {
+                    parts.push(TemplatePart::Literal(std::mem::take(&mut literal)));
+                }
+                let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '}') else {
+                    return Err(format!("unclosed '{{' in {kind} template"));
+                };
+                let end = i + 1 + rel_end;
+                let name: String = chars[i + 1..end].iter().collect();
+                if name.is_empty() {
+                    return Err(format!("empty variable '{{}}' in {kind} template"));
+                }
+                if !allowed.contains(&name.as_str()) {
+                    return Err(format!(
+                        "unknown variable '{{{name}}}' in {kind} template (allowed: {})",
+                        allowed
+                            .iter()
+                            .map(|v| format!("{{{v}}}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    ));
+                }
+                parts.push(TemplatePart::Var(name));
+                i = end + 1;
+            }
+            '}' => return Err(format!("unmatched '}}' in {kind} template")),
+            _ => {
+                literal.push(ch);
+                i += 1;
+            }
+        }
+    }
+    if !literal.is_empty() {
+        parts.push(TemplatePart::Literal(literal));
+    }
+    Ok(parts)
+}
+
+/// Validate a session log filename template (docs/08 §2).
+///
+/// The template is the filename stem (without directory or `.log`); only
+/// `[A-Za-z0-9._-]` literals and the variables in
+/// [`FILENAME_TEMPLATE_VARIABLES`] are accepted. Path separators, `..`,
+/// leading/trailing dots, control characters and unknown/malformed variables
+/// are rejected so rendered names can never escape the log directory.
+pub fn validate_filename_template(template: &str) -> Result<(), String> {
+    let trimmed = template.trim();
+    if trimmed.is_empty() {
+        return Err("filename template must not be empty".into());
+    }
+    if trimmed.chars().count() > MAX_FILENAME_TEMPLATE_LEN {
+        return Err(format!(
+            "filename template must be at most {MAX_FILENAME_TEMPLATE_LEN} characters"
+        ));
+    }
+    let parts = parse_template_parts(trimmed, FILENAME_TEMPLATE_VARIABLES, "filename")?;
+    for part in &parts {
+        if let TemplatePart::Literal(text) = part {
+            if let Some(ch) = text
+                .chars()
+                .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+            {
+                return Err(format!(
+                    "filename template contains invalid character '{ch}' (allowed: letters, digits, '-', '_', '.')"
+                ));
+            }
+        }
+    }
+    if trimmed.starts_with('.') || trimmed.ends_with('.') || trimmed.contains("..") {
+        return Err("filename template must not start/end with '.' or contain '..'".into());
+    }
+    Ok(())
+}
+
+/// Validate a content timestamp template (docs/08 §2). Empty templates are
+/// rejected; missing config uses [`DEFAULT_TIMESTAMP_TEMPLATE`].
+pub fn validate_timestamp_template(template: &str) -> Result<(), String> {
+    let trimmed = template.trim();
+    if trimmed.is_empty() {
+        return Err("timestamp template must not be empty".into());
+    }
+    if trimmed.chars().count() > MAX_TIMESTAMP_TEMPLATE_LEN {
+        return Err(format!(
+            "timestamp template must be at most {MAX_TIMESTAMP_TEMPLATE_LEN} characters"
+        ));
+    }
+    if let Some(ch) = trimmed.chars().find(|c| c.is_control()) {
+        return Err(format!(
+            "timestamp template contains control character U+{:04X}",
+            ch as u32
+        ));
+    }
+    parse_template_parts(trimmed, TIMESTAMP_TEMPLATE_VARIABLES, "timestamp")?;
+    Ok(())
+}
+
+/// Values substituted into a filename template at log open time.
+#[derive(Debug, Clone, Copy)]
+pub struct FilenameTemplateContext<'a> {
+    pub profile_id: &'a str,
+    pub session_id: &'a str,
+    pub group: Option<&'a str>,
+    /// `YYYY-MM-DD` in the configured log timezone.
+    pub date: &'a str,
+    /// `HH-MM-SS` in the configured log timezone (filesystem-safe).
+    pub time: &'a str,
+    /// `YYYY-MM-DDTHH-MM-SS` in the configured log timezone.
+    pub timestamp: &'a str,
+}
+
+/// Render a validated filename template with sanitized variable values.
+/// Returns an error for invalid templates or empty/unsafe results.
+pub fn render_filename_template(
+    template: &str,
+    ctx: &FilenameTemplateContext<'_>,
+) -> Result<String, String> {
+    validate_filename_template(template)?;
+    let parts = parse_template_parts(template.trim(), FILENAME_TEMPLATE_VARIABLES, "filename")?;
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            TemplatePart::Literal(text) => out.push_str(&text),
+            TemplatePart::Var(name) => {
+                let value = match name.as_str() {
+                    "profile" => sanitize_prefix(ctx.profile_id),
+                    "session" => sanitize_prefix(ctx.session_id),
+                    "group" => group_dir_name(ctx.group),
+                    "date" => ctx.date.to_string(),
+                    "time" => ctx.time.to_string(),
+                    "timestamp" => ctx.timestamp.to_string(),
+                    _ => unreachable!("validated template variables"),
+                };
+                out.push_str(&value);
+            }
+        }
+    }
+    if out.is_empty() || out == "." || out == ".." || out.starts_with('.') || out.ends_with('.') {
+        return Err("filename template renders to an unsafe or empty file name".into());
+    }
+    Ok(out)
+}
+
+/// Render a content timestamp template using the configured timezone.
+///
+/// Empty templates fall back to [`DEFAULT_TIMESTAMP_TEMPLATE`] (RFC 3339 with
+/// milliseconds). Invalid templates return an error instead of panicking.
+pub fn render_timestamp_template(
+    template: &str,
+    formatter: &TimestampFormatter,
+    dt: DateTime<Utc>,
+) -> Result<String, String> {
+    let template = normalized_template(template, DEFAULT_TIMESTAMP_TEMPLATE);
+    validate_timestamp_template(&template)?;
+    let parts = parse_template_parts(&template, TIMESTAMP_TEMPLATE_VARIABLES, "timestamp")?;
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            TemplatePart::Literal(text) => out.push_str(&text),
+            TemplatePart::Var(name) => {
+                let value = match name.as_str() {
+                    "rfc3339" => formatter.rfc3339(dt),
+                    "date" => formatter.date(dt),
+                    "time" => formatter.time(dt),
+                    "time_ms" => formatter.time_ms(dt),
+                    "offset" => formatter.offset(dt),
+                    "epoch" => dt.timestamp().to_string(),
+                    "epoch_ms" => dt.timestamp_millis().to_string(),
+                    _ => unreachable!("validated timestamp template variables"),
+                };
+                out.push_str(&value);
+            }
+        }
+    }
+    Ok(out)
 }

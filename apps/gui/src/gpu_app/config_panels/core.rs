@@ -48,7 +48,13 @@ impl GuiApp {
                 let v = input.read(cx).value().to_string();
                 this.settings_ui.config_panels.values.insert(k.clone(), v);
                 match k.as_str() {
-                    "log-sess-size" | "log-sess-files" | "log-sess-age" => {
+                    "log-sess-size"
+                    | "log-sess-files"
+                    | "log-sess-age"
+                    | "log-sess-duration"
+                    | "log-sess-lines"
+                    | "log-sess-filename"
+                    | "log-sess-ts-template" => {
                         this.on_logging_numeric_input(&k, cx);
                     }
                     _ => cx.notify(),
@@ -150,7 +156,7 @@ impl GuiApp {
         {
             panels.hl_group.clear();
         }
-        let file = self.quick_commands_store.quick_commands_file();
+        let file = self.quick_commands_store.profile();
         if !file.groups.iter().any(|g| g.id == panels.cmd_group) {
             panels.cmd_group = file.default_group.clone();
         }
@@ -299,20 +305,16 @@ impl GuiApp {
         self.notice_success(t("settings.highlights.saved"), cx);
     }
 
-    pub(super) fn commit_command_groups(&mut self, file: QuickCommandsFile, cx: &mut Context<Self>) {
-        match self.quick_commands_store.save_quick_commands_file(&file) {
-            Ok(()) => {
-                self.quick_bar.set_chips(Vec::new());
-                self.applied_chip = None;
-                self.notice_success(t("settings.quick_commands.saved"), cx);
-            }
-            Err(message) => {
-                self.notice_error(
-                    t_args("settings.quick_commands.save_failed", &[("message", message)]),
-                    cx,
-                );
-            }
-        }
+    pub(super) fn commit_command_groups(
+        &mut self,
+        profile: QuickCommandsProfile,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_quick_commands_profile(
+            profile,
+            QuickCommandsSaveAction::Commit,
+            cx,
+        );
     }
 }
 
@@ -329,10 +331,16 @@ pub(super) fn logging_field_errors(form: &LoggingForm) -> HashMap<&'static str, 
     validate_logging_form(form)
         .into_iter()
         .map(|(field, detail)| {
-            let message = if field == "dir" {
-                t("settings.logging.dir_invalid")
-            } else {
-                t_args("settings.logging.range_hint", &[("range", detail)])
+            let message = match field {
+                "dir" => t("settings.logging.dir_invalid"),
+                "sessions_filename_template" => {
+                    t_args("settings.logging.filename_invalid", &[("message", detail)])
+                }
+                "sessions_timestamp_template" => {
+                    t_args("settings.logging.timestamp_invalid", &[("message", detail)])
+                }
+                "sessions_scope" => t("settings.logging.scope_invalid"),
+                _ => t_args("settings.logging.range_hint", &[("range", detail)]),
             };
             (field, message)
         })
@@ -356,6 +364,9 @@ pub(in crate::gpu_app) fn t_o(key: &str) -> String {
         "text" => t("settings.logging.opt.text"),
         "jsonl" => t("settings.logging.opt.jsonl"),
         "raw" => t("settings.logging.opt.raw"),
+        "output" => t("settings.logging.opt.output"),
+        "input" => t("settings.logging.opt.input"),
+        "both" => t("settings.logging.opt.both"),
         _ => key.to_string(),
     }
 }

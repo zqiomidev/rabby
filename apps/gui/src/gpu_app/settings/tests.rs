@@ -3,6 +3,20 @@ use crate::i18n::t;
 use crate::settings_config::CursorShapePref;
 
 #[test]
+fn main_view_starts_on_terminal_and_toggles_without_tab_state() {
+    let mut ui = super::SettingsUi::new();
+    assert_eq!(ui.main_view, super::MainView::Terminal);
+    assert!(!ui.is_open());
+    // Opening settings flips only the main view; there is no settings tab flag.
+    ui.show();
+    assert_eq!(ui.main_view, super::MainView::Settings);
+    assert!(ui.is_open());
+    ui.hide();
+    assert_eq!(ui.main_view, super::MainView::Terminal);
+    assert!(!ui.is_open());
+}
+
+#[test]
 fn appearance_tab_ids_and_titles_are_complete() {
     assert_eq!(AppearanceTab::ALL.len(), 3);
     assert_eq!(AppearanceTab::default(), AppearanceTab::Interface);
@@ -179,7 +193,7 @@ fn mcp_service_toggle_and_immediate_listen_auth_round_trip() {
     let stdio: serde_json::Value =
         serde_json::from_str(&mcp_stdio_config_json()).expect("stdio json");
     assert_eq!(stdio["mcpServers"]["rabby"]["command"], "rabby");
-    assert_eq!(stdio["mcpServers"]["rabby"]["args"], serde_json::json!(["mcp"]));
+    assert_eq!(stdio["mcpServers"]["rabby"]["args"], serde_json::json!(["mcp", "--json"]));
 }
 
 #[test]
@@ -206,6 +220,7 @@ fn mcp_client_preview_and_copy_match_http_and_stdio_modes() {
     let stdio = mcp_client_preview_text(McpClientAccess::Stdio, &form, false);
     assert!(stdio.contains("\"command\": \"rabby\""), "{stdio}");
     assert!(stdio.contains("\"mcp\""), "{stdio}");
+    assert!(stdio.contains("\"--json\""), "{stdio}");
     assert!(!stdio.contains("Authorization"), "{stdio}");
     assert!(!stdio.contains("8787"), "{stdio}");
     // secret:// refs and bind without port cannot be copied as HTTP config.
@@ -369,4 +384,23 @@ fn settings_scheme_b_shell_offset_and_nav_width_are_decoupled_from_tab_width() {
         "960px window leaves {content_w}px for a {max_w}px content column"
     );
     assert!(content_w - p.metric(rabby_theme::MetricsKey::SpaceXl) * 2.0 > 0.0);
+}
+
+#[test]
+fn sync_phase_keys_cover_every_status_phase() {
+    for (phase, key) in [
+        ("disabled", "settings.config_sync.phase.disabled"),
+        ("idle", "settings.config_sync.phase.idle"),
+        ("syncing", "settings.config_sync.phase.syncing"),
+        ("ok", "settings.config_sync.phase.ok"),
+        ("conflict", "settings.config_sync.phase.conflict"),
+        ("error", "settings.config_sync.phase.error"),
+    ] {
+        assert_eq!(super::sync_phase_key(phase), key, "phase={phase}");
+        assert!(!t(key).is_empty());
+    }
+    assert_eq!(
+        super::sync_phase_key("unexpected"),
+        "settings.config_sync.phase.disabled"
+    );
 }

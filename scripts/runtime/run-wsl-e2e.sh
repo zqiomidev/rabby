@@ -84,7 +84,7 @@ wait_gone() { # pid timeout_sec
 
 cli_json() { # socket args...
   local sock="$1"; shift
-  HOME="$HOME_DIR" "$CLI" --socket "$sock" "$@" 2>"$TMP/cli.err"
+  HOME="$HOME_DIR" "$CLI" --socket "$sock" --json "$@" 2>"$TMP/cli.err"
 }
 json_str() { printf '%s' "$1" | tr -d '\r' | grep -m1 "\"$2\"" | sed -E "s/.*\"$2\": *\"?([^\",]*)\"?,?.*/\1/"; }
 
@@ -157,7 +157,7 @@ fi
 CORE_PIDS="$CORE_PIDS $CPID"
 READY=0
 for ((i = 0; i < 100; i++)); do
-  if HOME="$HOME_DIR" "$CLI" --socket "$SOCK" core status >/dev/null 2>&1; then READY=1; break; fi
+  if HOME="$HOME_DIR" "$CLI" --socket "$SOCK" --json daemon status >/dev/null 2>&1; then READY=1; break; fi
   sleep 0.2
 done
 if [ "$READY" != "1" ]; then

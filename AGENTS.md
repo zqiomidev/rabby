@@ -14,10 +14,12 @@
 
 ## 2. 进程与通信边界
 
-- **Core 启动策略**：普通 CLI 命令与 GUI 启动时若 Core 未运行，自动后台拉起 Core（detached + 单实例锁 + 等待 socket 就绪）；已运行则直连。**MCP Server 与 `cli mcp` 一律不得启动 Core**（`rabby mcp` 仅启动 daemon 的隐藏 `--mcp-stdio` stdio 适配模式，不启动 daemon/socket），Core 不可用返回 `core_unavailable`。
+- **Core 启动策略**：每用户唯一 daemon（`<data-root>/runtime/daemon.lock` 独占锁 + 绑定后写入 `daemon.json` 端点发现文件；第二个 daemon 立即拒绝并非零退出）。普通 CLI 命令与 GUI 启动时按共享 `core-client` 端点解析（显式 `--socket`/`RABBY_SOCKET` → 发现文件 → 默认 per-user socket）若 Core 未运行，自动后台拉起 Core（detached + 等待 socket 就绪）；已运行则直连。**MCP Server 与 `rabby mcp --json` 一律不得启动 Core**（`rabby mcp --json` 仅启动 daemon 的隐藏 `--mcp-stdio` stdio 适配模式，不启动 daemon/socket、不参与锁；不带 `--json` 的 `rabby mcp` 只打印用法提示并退出非零），Core 不可用返回 `core_unavailable`。CLI 管理子命令统一为 `rabby daemon ...`（无旧 `core` 别名）；普通 CLI 默认输出人类可读文本，全局 `--json` 输出结构化 JSON。
 - **GUI 不维护 Core 状态**：不在界面上显示/管理 Core 在线/离线/版本状态，不提供重连 Core 的状态机；启动时连接或自动拉起 Core，**若拉起失败直接弹出异常对话框（包含错误信息）然后退出**。
+- **关闭 GUI 与 Core 生命周期**：`app.exit_daemon_on_gui_close` 默认 `true`，GUI 真正退出（`close_behavior: exit` 关闭窗口或托盘菜单「退出 Rabby」）时先经 `system.shutdown` RPC 优雅关闭 Core daemon（2s 超时兜底，Core 不可用/失败仅退出 GUI）；`close_behavior: tray` 隐藏到托盘不退出 GUI/daemon；设为 `false` 时仅退出 GUI、Core 与会话继续运行。普通 IPC 断开永不触发 Core 退出。设置 → 常规 → 基础提供对应开关。
 - CLI 与 MCP Server 必须共用 `crates/core-client` 共享操作层，参数、行为、结果与错误码保持一致。
 - **不做二进制 IPC 协议**：所有控制面/非终端交互走现有长度前缀 JSON IPC。终端高吞吐输出先做 P0 优化（可见会话订阅过滤、脏行、按帧合并、有界最新态队列 + snapshot 重同步、GUI 后台解码）；共享内存数据面是 benchmark 门槛后的可选加速（`docs/02` §5.6），默认不启用。
+- **配置同步由 Core 独占执行**：用户 Profile 目录直属 YAML 的文件夹 / WebDAV 双向同步由 `crates/config-sync` + `apps/core/src/sync.rs` 完成，配置位于 `global.yaml` 的 `sync` 段；GUI/CLI/MCP 只经 IPC（`sync.status` / `sync.run` / `sync.setPassword`）操作，不直接读写同步目录/WebDAV/密码。WebDAV 密码只存 OS 钥匙串，明文秘密阻止同步，冲突不覆盖任一方；详见 [docs/14-config-sync.md](docs/14-config-sync.md)。
 
 ## 3. GUI 硬性原则（用户明确要求）
 
@@ -30,12 +32,13 @@
 - **UI 模块结构与文件规模**：`apps/gui/src/gpu_app/` 按职责目录化（`widgets/`、`controller/`、`chrome/`、`connections/`、`settings/`、`settings_view/`、`config_panels/`、`quick_connect/`、`connections_ui_tests/` 等），`settings_config/`、`config_file_edit/`、`source_tests/` 同样目录化；单文件 ≤1200 行（由源码守护测试约束），不得恢复 `settings_widgets.rs`、`connections_ui.rs` 等旧单文件；`main.rs` 仅保留入口与测试模块声明。详见 [docs/12-ui-design.md](docs/12-ui-design.md) §9。
 - **统一表单/控件**：Tabby 表单行「左侧标题 + 简短说明（下方）、右侧固定宽度控件」；所有页面共用 FormRow/TabStrip/SelectDropdown/Toggle 等组件并严格对齐；下拉必须是贴控件下方的 anchored dropdown，禁止菜单式伪下拉；**有限枚举项优先用下拉/分段/开关，不让用户手输**（路径/自由文本/列表才用输入框）。
 - **控件必须有效**：每个可见控件必须落到真实 Core 配置字段或真实行为并逐项实测（操作→UI 变化→Core 落盘/热更新→重载保持）；无效果/不支持的控件与占位页直接删除。
-- **设置界面（Tabby 风格）**：顶栏「设置」胶囊打开内置设置页（标签栏出现「设置」标签；`Esc`/`Ctrl+W`/点击终端标签返回）；使用左侧圆角面板导航（宽 `metrics.nav.width=200`，与标签宽度解耦）+ 右侧居中内容列，导航 12 项（顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP（保留配置同步页与配置文件 YAML 编辑页；删除保险库/Shell/SSH/关于与帮助独立导航；侧边栏不显示「返回工作区」、底部无用户/头像/账户卡片、无内部滚动条）；「关于与帮助」并入「常规」页作为第二个 Tab（`基础` / `关于与帮助`）；配置全部经 Core 读写 `global.yaml` 并保留用户已有 YAML 注释（内置/生成的最小 Profile 与 `global.yaml` 模板不带注释）。顶栏不再提供 `?` 帮助浮层；版本/GitHub/报告问题/配置文件夹入口集中在「常规 → 关于与帮助」Tab；外部编辑器配置项已彻底移除。顶栏右侧为「选择配置」「设置」胶囊按钮与 Windows 窗口控制按钮，左侧为标签 + 溢出 + `+`。
+- **设置界面（Tabby 风格）**：顶栏「设置」胶囊打开内置设置页，设置为**主内容区视图状态**（`MainView::Terminal | Settings`），**不占用标签位**（标签栏不出现「设置」标签，不参与标签溢出/切换/持久化/恢复）；`Esc`/`Ctrl+W`/点击终端标签返回原终端画面（会话不重连，布局/滚动/输入焦点保持；`Ctrl+W` 在设置页只返回、不关闭终端标签）。使用左侧圆角面板导航（宽 `metrics.nav.width=200`，与标签宽度解耦）+ 右侧居中内容列，导航 12 项（顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP（保留配置同步页与配置文件 YAML 编辑页；删除保险库/Shell/SSH/关于与帮助独立导航；侧边栏不显示「返回工作区」、底部无用户/头像/账户卡片、无内部滚动条）；「关于与帮助」并入「常规」页作为第二个 Tab（`基础` / `关于与帮助`）；配置全部经 Core 读写 `global.yaml` 并保留用户已有 YAML 注释（内置/生成的最小 Profile 与 `global.yaml` 模板不带注释）。顶栏不再提供 `?` 帮助浮层；版本/GitHub/报告问题/配置文件夹入口集中在「常规 → 关于与帮助」Tab；外部编辑器配置项已彻底移除。顶栏右侧为「选择配置」「设置」胶囊按钮与 Windows 窗口控制按钮，左侧为标签 + 溢出 + `+`。
 - **MCP/连接弹窗分页**：MCP 页使用顶部 Tab（3 个：基本 / 访问控制 / 会话绑定）；「基本」含 MCP 服务（启用开关 + HTTP 服务状态/启停/当前连接）、监听与认证（防抖校验即时生效，无保存按钮）、客户端接入（HTTP/stdio 分段预览与复制配置）；配置和连接弹窗按 Tabby `editProfileModal` 分 Tab，只展示 Rabby 支持的字段。
+- **配置同步页（文件夹 / WebDAV）**：设置 → 配置同步页全部为真实控件（无占位信息卡）：启用开关（`sync.enabled`）、同步方式下拉（同步文件夹 / WebDAV → `sync.mode`）、自动同步开关（`sync.auto_sync`）、文件夹路径选择控件（`sync.folder`）、WebDAV URL/用户名/远端路径输入框（防抖校验精确 patch）、掩码只写密码输入 +「保存密码」（只能经 `sync.setPassword` 写入系统钥匙串，不进入 `global.yaml`/界面/日志/提示）、「立即同步」（`sync.run`）、状态/上次时间/统计/错误与冲突文件展示（冲突提示手动使两侧一致后重新同步，附打开配置文件夹入口）；全部即时生效、无保存配置按钮。详见 [docs/14-config-sync.md](docs/14-config-sync.md)。
 - **连接交互**：候选 Profile 通过顶部居中的「选择配置或输入地址」选择器打开（Tabby 浮层风格：无全屏暗色遮罩、选中行高亮 + `BACKSPACE` / `ENTER →` 徽标；允许该徽标与设置→快捷键页展示键位）；连接选择器**不提供右键菜单**；支持 `ssh user@host[:port]` 等快速连接；SSH 缺密码时弹出顶部浮层密码框（可记住密码，写系统 keychain）；选择无波特率串口时弹出顶部浮层波特率选择（110–1500000，默认选中 115200）。「设为默认终端」入口在设置→配置和连接维护。
-- **状态栏与底部 dock**：右侧操作段从左到右为「插件更多（如有）→ 命令栏显隐 → 日志录制 → 重新连接（最右）」；底栏显隐按钮不再放顶栏。底部命令 dock 默认隐藏、显隐状态跟随当前会话（每会话独立记住），可拖拽高度并持久化 `global.yaml workspace.bottom_bar_height`。
-- **原生日志与命令栏**：日志录制是 Core 原生功能（`rabby_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生命令），底部快速命令/输入栏是 GUI 原生功能（快捷命令数据存 `<data-root>/state/quick_commands.json`）；二者不再作为插件，不受 `plugins.entries` 控制；按 §1 禁止兼容总则，不保留旧内置插件 ID/旧插件数据的迁移兼容。插件体系仅保留 `kind: external`（独立进程）与 `kind: wasm`（Core 内嵌 Wasmtime 沙箱，无 UI 贡献）。
-- **保留能力**：顶部标签栏、Profile/配置选择器（快捷键 `Ctrl+Shift+P`）、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、统一打开文件夹路径控件（只读路径 + tooltip + 图标按钮）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast、MCP 安全配置表单。**不再支持外部编辑器配置与右键编辑 Profile/外部编辑配置文件入口**；**分屏暂缓**。
+- **状态栏与底部 dock**：右侧操作段从左到右为「插件更多（如有）→ SFTP 文件（仅 SSH 会话，`status-sftp`）→ 命令栏显隐 → 日志录制 → 重新连接（最右）」；底栏显隐按钮不再放顶栏。底部命令 dock 默认隐藏、显隐状态跟随当前会话（每会话独立记住），可拖拽高度并持久化 `global.yaml workspace.bottom_bar_height`。SSH 会话右侧提供 dock 式 SFTP 文件侧边栏（`sftp-sidebar`，docs/15），Core 以独立 SFTP SSH 连接与 `sftp.*` RPC/事件承载，GUI 不持有连接或秘密，拖入上传与 staging 拖出下载/按钮下载均经 Core；CLI（`rabby sftp` / `rabby scp`）与 MCP（`sftp_*` / `scp_*` 工具）均支持文件传输；SCP v1 仅 CLI/MCP、无 GUI；插件对 `sftp.*` / `scp.*` 一律拒绝。
+- **原生日志与命令栏**：日志录制是 Core 原生功能（`rabby_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生命令），底部快速命令/输入栏是 GUI 原生功能（快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile，内置 `id: quick-commands`，经 Core `profile.*` RPC 读写 `profiles/` YAML）；二者不再作为插件，不受 `plugins.entries` 控制；按 §1 禁止兼容总则，不保留旧内置插件 ID/旧插件数据的迁移兼容。插件体系仅保留 `kind: external`（独立进程）与 `kind: wasm`（Core 内嵌 Wasmtime 沙箱，无 UI 贡献）。
+- **保留能力**：顶部标签栏、Profile/配置选择器（快捷键 `Ctrl+Shift+P`）、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、统一打开文件夹路径控件（只读路径 + tooltip + 图标按钮）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast、MCP 安全配置表单、SSH 会话的 SFTP 文件侧边栏（docs/15）。**不再支持外部编辑器配置与右键编辑 Profile/外部编辑配置文件入口**；**分屏暂缓**。
 
 ## 4. 文档与进度
 
@@ -108,7 +111,7 @@ bash scripts/perf/run-perf.sh
 ## 7. 代码规范
 
 - Rust 2021；workspace 元信息与依赖版本统一在根 `Cargo.toml` 的 `[workspace.package]` / `[workspace.dependencies]`，子 crate 使用 `*.workspace = true` 继承，禁止写死元信息。品牌名/环境变量前缀/二进制名/数据目录名/服务名不散写，统一引用 `crates/brand`（源：`crates/brand/src/lib.rs`，校验/改名逻辑在 `rabby_brand::tool`，被 CLI/Core/GUI 三个目标共用）；一致性用 `cargo test -p rabby-brand`，改调用 `rabby_brand::tool::rename`。
-- 分层依赖：`protocol` 不依赖 tokio/gpui/适配器；`profile` 不依赖 GUI；`session` 依赖 `profile`/`protocol`/`TerminalIo`，不依赖具体适配器；`cli`/`mcp-server` 经 `core-client` 调 Core，可依赖 `protocol`/`ipc`；`gui` 不依赖 `adapter-*`；`core` 是组合根。
+- 分层依赖：`protocol` 不依赖 tokio/gpui/适配器；`profile` 不依赖 GUI；`config-sync` 仅依赖 `profile`/`protocol`（由 `core` 调用，GUI/CLI/MCP/SDK 不依赖）；`session` 依赖 `profile`/`protocol`/`TerminalIo`，不依赖具体适配器；`cli`/`mcp-server` 经 `core-client` 调 Core，可依赖 `protocol`/`ipc`；`gui` 不依赖 `adapter-*`；`core` 是组合根。
 - 错误：库用 `thiserror`，应用用 `anyhow`；面向 CLI/MCP 的错误统一 `{code, message}`，错误码稳定可测。
 - 秘密用 `secrecy`/`SecretString`，`Debug`/日志必须脱敏；不记录完整环境变量/敏感参数。
 - 新增外部依赖前确认必要性；能用成熟库不重造（`alacritty_terminal`+`vte`、`russh`、`portable-pty`、`tokio-serial`、`rmcp`、`gpui-pre 0.3.12` 等已钉版本，勿随意升级）。

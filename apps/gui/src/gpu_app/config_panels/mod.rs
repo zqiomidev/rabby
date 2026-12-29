@@ -8,13 +8,14 @@
 //! - **Highlights** (`global.logging.highlights` + `highlight_groups`): multiple
 //!   named groups bound to non-builtin sessions, each owning rules with `regex`
 //!   / `literal` match modes, color/style, scope, priority and an enabled switch.
-//! - **Quick commands** (`quick_commands.json` v2): multiple named command
+//! - **Quick commands** (`quick-commands` Profile): multiple named command
 //!   groups bound to non-builtin sessions, a default group, and per-group
 //!   commands.
 //!
 //! All controls write back to `global.yaml` (comment-preserving via
-//! `settings_apply_patch`) or the command-bar plugin's `quick_commands.json`
-//! and hot-reload immediately. All strings are localized through `t()`.
+//! `settings_apply_patch`) or the `quick-commands` Profile through Core
+//! `profile.save`/`profile.create` and hot-reload immediately. All strings are
+//! localized through `t()`.
 //!
 //! Submodules: `model` (tabs, dropdown kinds, UI state & dialog structs),
 //! `core` (shared input/sync/commit helpers), `dropdown` (panel dropdowns,
@@ -39,11 +40,12 @@ use rabby_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 
 use super::icons::ui_icon_inline;
 use super::widgets::*;
+use super::QuickCommandsSaveAction;
 use super::util::{mono_font, rp, to_gpui, Palette};
 use super::GuiApp;
 use crate::config_file_edit::{profile_origin, ConnectionOrigin};
 use crate::i18n::{t, t_args};
-use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
+use crate::quick_commands::{QuickCommandGroup, QuickCommandsProfile, DEFAULT_GROUP_ID};
 use crate::settings_config::{
     logging_binding_group_default, logging_binding_profile_default, parse_logging_form,
     patch_logging_form, render_highlight_groups_yaml, render_highlight_rules_yaml,

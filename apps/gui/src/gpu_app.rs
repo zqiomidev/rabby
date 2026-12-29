@@ -23,6 +23,7 @@ mod profile_icons;
 mod quick_connect;
 mod settings;
 mod settings_view;
+mod sftp;
 mod widgets;
 mod status_bar;
 mod term_menu;
@@ -34,10 +35,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    px, App, AppContext, Bounds, Context, Entity, FocusHandle,
-    Subscription, Window, WindowBounds, WindowOptions,
-};
+use gpui::{px, App, AppContext, Bounds, Context, Entity, FocusHandle, Subscription, Window, WindowBounds, WindowOptions};
 use gpui_kit::base::input::{
     InputState, TextareaState,
 };
@@ -62,7 +60,7 @@ use crate::ime_composition::TerminalImeState;
 use crate::ipc_client::{ConnectionStatus, IpcClient};
 use crate::perf_probe::PerfProbe;
 use crate::keymap::KeymapBindings;
-use crate::profile_parse::ProfileMeta;
+use crate::profile_parse::{ProfileMeta, SerialTransportConfig};
 use crate::quickbar_logic::CommandHistory;
 use crate::quick_commands::QuickCommandsStore;
 use crate::terminal_element::TerminalMetrics;
@@ -131,11 +129,30 @@ pub(super) enum Pending {
         command: String,
     },
     QuickCommandSave { profile_id: String, command_id: String },
+    /// Core `profile.read` for the built-in user-overridable
+    /// `quick-commands` Profile (GUI quick-command bar / groups).
+    QuickCommandsRead,
+    /// Core `profile.save` of the quick-commands Profile.
+    QuickCommandsSave {
+        sent_seq: u64,
+        actions: Vec<QuickCommandsSaveAction>,
+    },
+    /// Core `profile.create` materialising the user override when the
+    /// quick-commands Profile is still Core's read-only built-in.
+    QuickCommandsCreate {
+        sent_seq: u64,
+        actions: Vec<QuickCommandsSaveAction>,
+    },
     DataPlaneAttach { session_id: String },
     PluginList,
     PluginAction { plugin_id: String, action_id: String },
     McpHttpStatus,
     McpHttpControl { action: String },
+    SyncStatus,
+    SyncRun,
+    SyncSetPassword,
+    /// Graceful Core daemon shutdown requested by the GUI exit flow.
+    SystemShutdown,
     /// Builtin logging `toggle-recording` action (executed by Core, fixed
     /// `source=gui`); response data carries `{recording: bool}`.
     LoggingToggle { session_id: String },
@@ -167,7 +184,40 @@ pub(super) enum Pending {
         session_id: String,
         profile_id: String,
         baud_rate: u32,
+        serial_transport: Option<SerialTransportConfig>,
     },
+    /// Materialize a read-only auto-detected serial Profile into a writable
+    /// `serial-<port>` user Profile before reopening the active session.
+    SerialBaudCreate {
+        session_id: String,
+        profile_id: String,
+        attempt: u32,
+        draft: quick_connect::ProfileDraft,
+        baud_rate: u32,
+    },
+    /// Refresh the Profile document before a manual reconnect of a Serial
+    /// session to decide whether changed transport settings need a reopen.
+    SerialReconnectFetch {
+        session_id: String,
+        profile_id: String,
+    },
+    SftpOpen { session_id: String },
+    SftpList { session_id: String, path: String },
+    SftpMkdir { session_id: String, path: String },
+    SftpRename { session_id: String, from: String, to: String },
+    SftpDelete { session_id: String, path: String },
+    SftpUpload {
+        session_id: String,
+        local_paths: Vec<String>,
+        remote_dir: String,
+    },
+    SftpDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+        local_dir: String,
+    },
+    SftpStage { session_id: String, remote_paths: Vec<String> },
+    SftpCancel,
 }
 
 pub(super) struct SessionView {
@@ -207,6 +257,10 @@ pub(super) struct SessionView {
     /// True for a client-side placeholder tab while `session.open` is in
     /// flight or after it failed (no Core session exists for this id yet).
     pub pending_open: bool,
+    /// Serial transport/middleware settings captured when this session opened;
+    /// reconnect compares against the refreshed Profile to detect edits (e.g.
+    /// baud rate) that require closing/reopening the session.
+    pub serial_transport: Option<SerialTransportConfig>,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
     /// Incremented whenever `grid` is replaced by a fresh snapshot grid (its
@@ -274,12 +328,28 @@ pub(super) enum QuickDialogOrigin {
     Settings,
 }
 
+/// Post-save UI effect for a persisted quick-commands Profile mutation.
+#[derive(Clone)]
+pub(super) enum QuickCommandsSaveAction {
+    /// Settings quick-command panel commit (success toast).
+    Commit,
+    /// Master switch toggle; disabling also closes the dock and dialog.
+    ToggleEnabled { enabled: bool },
+    /// Shared add/edit dialog submit from the bottom dock or Settings page.
+    Dialog {
+        origin: QuickDialogOrigin,
+        command_id: String,
+    },
+    /// "Restore defaults" from General settings.
+    ResetDefaults,
+}
+
 /// Shared add/edit dialog state for quick commands (name + command content),
 /// reused by the bottom command dock and the Settings -> Quick commands page.
 #[derive(Clone)]
 pub(super) struct QuickCommandDialog {
     pub origin: QuickDialogOrigin,
-    /// Target command group id inside `quick_commands.json`.
+    /// Target command group id inside the `quick-commands` Profile.
     pub group_id: String,
     /// `Some(id)` when editing an existing command; `None` adds a new one.
     pub edit_id: Option<String>,
@@ -299,6 +369,7 @@ pub(super) struct TermContextMenu {
 #[derive(Clone, PartialEq)]
 pub(super) enum DragKind {
     BottomBarResize,
+    SftpSidebarResize,
     TerminalScrollbar {
         session_id: String,
         /// Track top/height in window logical pixels.
@@ -348,6 +419,16 @@ pub struct GuiApp {
     pub(super) ui_scale: f32,
     /// `app.close_behavior` (default `tray`: closing hides to the tray).
     pub(super) close_behavior: CloseBehavior,
+    /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
+    /// Core daemon when the GUI process actually exits.
+    pub(super) exit_daemon_on_gui_close: bool,
+    /// Guard: `begin_gui_exit` already started the exit sequence.
+    pub(super) gui_exit_started: bool,
+    /// Guard: Core graceful shutdown was requested by this GUI exit (suppresses
+    /// the fatal "Core connection failed" dialog on the expected disconnect).
+    pub(super) core_exiting_for_gui: bool,
+    /// Guard: `cx.quit()` was already requested.
+    pub(super) gui_exit_done: bool,
     /// Native system tray controller (Windows; `None` on other platforms or
     /// if tray initialisation failed).
     pub(super) tray: Option<crate::tray::Tray>,
@@ -371,6 +452,9 @@ pub struct GuiApp {
     /// Profile-driven keymap overrides (`global.yaml` `keymap.bindings`).
     pub(super) keymap_bindings: KeymapBindings,
     pub(super) settings_loaded: bool,
+    /// Production GUI wiring only: enables delayed automatic update checks
+    /// (headless tests pass `pump_ipc_events = false` and stay offline).
+    pub(super) auto_update_wiring: bool,
     pub(super) global_doc: Option<ProfileDocument>,
     pub(super) settings_dirty: bool,
     pub(super) settings_save_at: Option<Instant>,
@@ -440,6 +524,10 @@ pub struct GuiApp {
     pub(super) plugin_menu_open: bool,
     /// Native bottom command-bar state (quick commands + per-session visibility).
     pub(super) quick_commands_store: QuickCommandsStore,
+    /// A quick-commands Profile save/create is in flight.
+    pub(super) quick_commands_save_in_flight: bool,
+    /// Later quick-commands mutations queued behind the in-flight save.
+    pub(super) quick_commands_save_queue: Vec<QuickCommandsSaveAction>,
 
     // Command bar and notices
     pub(super) quick_bar: QuickBarState,
@@ -478,6 +566,10 @@ pub struct GuiApp {
     /// started with --data-plane shm; the GUI opts in per visible session.
     pub(super) data_plane_supported: bool,
     pub(super) data_plane_attached: HashSet<String>,
+
+    // SFTP file sidebar (docs/15)
+    pub(super) sftp: sftp::SftpPanelState,
+    pub(super) sftp_input: Option<Entity<InputState>>,
 }
 
 /// Whether `id` is the platform-duplicate Bash built-in hidden from
@@ -521,6 +613,10 @@ impl GuiApp {
             density: UiDensity::Compact,
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Tray,
+            exit_daemon_on_gui_close: true,
+            gui_exit_started: false,
+            core_exiting_for_gui: false,
+            gui_exit_done: false,
             tray: None,
             main_hwnd: None,
             terminal_ui: TerminalUiSettings::default(),
@@ -532,6 +628,7 @@ impl GuiApp {
             wasm_defaults: WasmDefaults::default(),
             keymap_bindings: KeymapBindings::default(),
             settings_loaded: false,
+            auto_update_wiring: false,
             global_doc: None,
             settings_dirty: false,
             settings_save_at: None,
@@ -577,6 +674,8 @@ impl GuiApp {
             plugins: Vec::new(),
             plugin_menu_open: false,
             quick_commands_store: QuickCommandsStore::new(),
+            quick_commands_save_in_flight: false,
+            quick_commands_save_queue: Vec::new(),
             quick_bar,
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),
@@ -604,6 +703,8 @@ impl GuiApp {
             probe: std::sync::Arc::new(PerfProbe::from_env()),
             data_plane_supported: false,
             data_plane_attached: HashSet::new(),
+            sftp: sftp::SftpPanelState::default(),
+            sftp_input: None,
         }
     }
 
@@ -632,11 +733,11 @@ impl GuiApp {
         pump_ipc_events: bool,
     ) -> Self {
         let mut app = Self::new_with_ipc(ipc);
+        app.auto_update_wiring = pump_ipc_events;
         app.root_focus = Some(cx.focus_handle());
         app.terminal_focus = Some(cx.focus_handle());
         app.window_handle = Some(window.window_handle());
         app.main_hwnd = crate::tray::native_window_id(window);
-        #[cfg(windows)]
         {
             let close_entity = cx.weak_entity();
             window.on_window_should_close(cx, move |_window, cx| {
@@ -697,6 +798,8 @@ impl GuiApp {
                 .auto_grow(3, 8)
                 .placeholder(t("bottom.command_placeholder"))
         });
+        let sftp_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("sftp.path_placeholder")));
 
         app.subscriptions.push(cx.subscribe_in(
             &command_input,
@@ -732,6 +835,13 @@ impl GuiApp {
                 this.on_quick_command_event(input, event, window, cx)
             },
         ));
+        app.subscriptions.push(cx.subscribe_in(
+            &sftp_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_sftp_input_event(input, event, window, cx)
+            },
+        ));
 
         app.command_input = Some(command_input);
         app.picker_input = Some(picker_input);
@@ -739,6 +849,7 @@ impl GuiApp {
         app.term_search_entity = Some(term_search_input);
         app.quick_name_input = Some(quick_name_input);
         app.quick_command_input = Some(quick_command_input);
+        app.sftp_input = Some(sftp_input);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(
             window.appearance(),
@@ -831,6 +942,9 @@ impl GuiApp {
             }
         })
         .detach();
+        if pump_ipc_events {
+            app.handle_update_startup(cx);
+        }
         app
     }
 
@@ -852,16 +966,66 @@ impl GuiApp {
         }
     }
 
-    /// Main-window close interception (Windows): `app.close_behavior: tray`
-    /// hides the window to the tray and returns `false` (do not close);
-    /// otherwise the window closes normally and the GUI exits.
+    /// Main-window close interception: `app.close_behavior: tray` hides the
+    /// window to the tray and returns `false` (GUI and daemon keep running);
+    /// otherwise the GUI exit sequence starts (optionally shutting down Core
+    /// gracefully first) and the native close is deferred until quit.
     pub(super) fn on_main_window_should_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if crate::tray::should_hide_on_close(self.close_behavior, self.tray.is_some()) {
-            self.hide_main_window_to_tray(cx);
-            false
-        } else {
-            true
+        match crate::exit_flow::main_window_close_action(
+            self.close_behavior,
+            self.tray.is_some(),
+        ) {
+            crate::exit_flow::MainWindowCloseAction::HideToTray => {
+                self.hide_main_window_to_tray(cx);
+            }
+            crate::exit_flow::MainWindowCloseAction::ExitGui => {
+                self.begin_gui_exit(cx);
+            }
         }
+        false
+    }
+
+    /// Start the real GUI exit: when `app.exit_daemon_on_gui_close` is true
+    /// and Core is online, request graceful Core shutdown (`system.shutdown`)
+    /// and wait briefly for its acknowledgement/`core.shutdown` event before
+    /// quitting; a bounded timeout guarantees the GUI never hangs if Core is
+    /// slow/unavailable. When false (or Core offline), only the GUI exits.
+    pub(super) fn begin_gui_exit(&mut self, cx: &mut Context<Self>) {
+        if self.gui_exit_started {
+            return;
+        }
+        self.gui_exit_started = true;
+        self.shutdown_tray();
+        let core_online = matches!(self.connection, ConnectionStatus::Online { .. });
+        if crate::exit_flow::should_shutdown_core_on_gui_exit(
+            self.exit_daemon_on_gui_close,
+            core_online,
+        ) {
+            self.core_exiting_for_gui = true;
+            let rid = self.ipc.system_shutdown();
+            self.track(rid, Pending::SystemShutdown);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(
+                        crate::exit_flow::DAEMON_EXIT_TIMEOUT_MS,
+                    ))
+                    .await;
+                let _ = this.update(cx, |app, cx| app.finish_gui_exit(cx));
+            })
+            .detach();
+        } else {
+            self.finish_gui_exit(cx);
+        }
+    }
+
+    /// Complete the GUI exit (idempotent): remove tray icon and quit GPUI.
+    pub(super) fn finish_gui_exit(&mut self, cx: &mut Context<Self>) {
+        if self.gui_exit_done {
+            return;
+        }
+        self.gui_exit_done = true;
+        self.shutdown_tray();
+        cx.quit();
     }
 
     fn hide_main_window_to_tray(&mut self, cx: &mut Context<Self>) {
@@ -887,11 +1051,10 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Tray menu "Quit Rabby": remove the tray icon and quit the GUI process.
-    /// Core daemon lifecycle is left untouched.
+    /// Tray menu "Quit Rabby": remove the tray icon and run the GUI exit
+    /// sequence (gracefully stopping Core when enabled).
     pub(super) fn quit_from_tray(&mut self, cx: &mut Context<Self>) {
-        self.shutdown_tray();
-        cx.quit();
+        self.begin_gui_exit(cx);
     }
 
     /// Remove the tray icon and stop the tray thread (idempotent).
@@ -918,7 +1081,7 @@ pub fn run() {
             return;
         }
     }
-    let socket = rabby_ipc::resolve_socket_name(None);
+    let socket = rabby_core_client::resolve_endpoint(None).socket;
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
         crate::core_launch::fatal_error_dialog(
             &t("notices.startup_failed_title"),

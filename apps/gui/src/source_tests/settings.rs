@@ -104,13 +104,23 @@ fn settings_page_allows_alt_number_tab_switch() {
     let keymap = source("keymap.rs");
     assert!(keymap.contains("Alt+1..9 switch tabs"));
     let settings_block = app
-        .split("if self.settings_ui.open && !self.profile_picker_open {")
+        .split("if self.settings_ui.is_open() && !self.profile_picker_open {")
         .nth(1)
         .and_then(|rest| rest.split("// Tabby selector keyboard").next())
         .expect("settings keyboard block present");
     assert!(settings_block.contains("Shortcut::SwitchSurface(_)"));
     assert!(settings_block
         .contains("resolve_shortcut_with_bindings(&key, mods, ctx, &self.keymap_bindings)"));
+    // Ctrl+W in the settings view only returns to the preserved terminal
+    // surface; it must never close the active terminal tab.
+    let ctrl_w = settings_block
+        .split("key == \"w\"")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .expect("Ctrl+W branch present");
+    assert!(ctrl_w.contains("deactivate_settings"));
+    assert!(!ctrl_w.contains("close_session"));
+    assert!(!ctrl_w.contains("close_active_surface"));
     let switch_surface = app
         .split("fn switch_surface(")
         .nth(1)
@@ -156,8 +166,52 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
     assert!(!topbar.contains("HELP_ICON_SIZE"));
     assert!(!topbar.contains("open_profiles_folder"));
     assert!(settings_view.contains("open_profiles_folder"));
-    assert!(topbar.contains("tab-settings"));
-    assert!(topbar.contains("close_settings"));
+    // Settings is a main-content view (explicit MainView::Terminal|Settings),
+    // not a tab: no settings tab/slot/width in the top bar or tab strip.
+    assert!(!topbar.contains("tab-settings"));
+    assert!(!topbar.contains("settings_tab_width"));
+    assert!(!topbar.contains("close_settings"));
+    assert!(settings.contains("MainView"));
+    assert!(settings.contains("pub fn is_open(&self) -> bool"));
+    assert!(settings.contains("pub fn show(&mut self)"));
+    assert!(settings.contains("pub fn hide(&mut self)"));
+    assert!(!settings.contains("tab_open"));
+    let settings_persistence = source("gpu_app/settings/persistence.rs");
+    let open_block = settings_persistence
+        .split("fn open_settings(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn deactivate_settings(").next())
+        .expect("open_settings present");
+    assert!(open_block.contains("self.settings_ui.show()"));
+    assert!(!open_block.contains("tab_open"));
+    let close_block = settings_persistence
+        .split("fn deactivate_settings(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn toggle_settings(").next())
+        .expect("deactivate_settings present");
+    assert!(close_block.contains("self.settings_ui.hide()"));
+    assert!(close_block.contains("self.focus_terminal(window, cx)"));
+    assert!(!close_block.contains("session_open"));
+    assert!(!close_block.contains("session_reconnect"));
+    assert!(!close_block.contains("tab_bar"));
+    assert!(!settings_persistence.contains("fn close_settings"));
+    // The settings pill toggles between the Settings and Terminal main views.
+    let toggle_block = settings_persistence
+        .split("fn toggle_settings(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn set_settings_page(").next())
+        .expect("toggle_settings present");
+    assert!(toggle_block.contains("self.deactivate_settings(window, cx)"));
+    assert!(toggle_block.contains("self.open_settings(window, cx)"));
+    // Terminal tab clicks leave settings and restore the terminal surface.
+    let sessions_src = source("gpu_app/controller/sessions.rs");
+    let tab_click = sessions_src
+        .split("fn on_tab_click(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn close_session(").next())
+        .expect("on_tab_click present");
+    assert!(tab_click.contains("self.settings_ui.hide()"));
+    assert!(tab_click.contains("self.focus_terminal(window, cx)"));
 
     // Tabby category order + icons. Application + Window are merged into
     // General, About & Help is a General tab, and Color scheme moved into
@@ -330,8 +384,8 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
     assert!(en.contains("config_file:\n    save:"));
     assert!(zh.contains("font_size:"));
     assert!(en.contains("font_size:"));
-    assert!(zh.contains("  config_sync:\n    title:"));
-    assert!(en.contains("  config_sync:\n    title:"));
+    assert!(zh.contains("  config_sync:\n    desc:"));
+    assert!(en.contains("  config_sync:\n    desc:"));
 
     // Core-backed persistence: comment-preserving patches, builtin global
     // materialisation via profile.create, revision conflict handling.

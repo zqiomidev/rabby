@@ -196,8 +196,9 @@ fn connections_management_page_and_modal_are_wired_to_core() {
     }
     for line in zh.lines().chain(en.lines()) {
         if let Some((_, value)) = line.split_once(": \"") {
+            let visible = value.replace("{profile}", "");
             assert!(
-                !value.contains("Profile") && !value.contains("profile"),
+                !visible.contains("Profile") && !visible.contains("profile"),
                 "user-facing Profile wording left: {line}"
             );
         }

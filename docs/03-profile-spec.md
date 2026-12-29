@@ -1,7 +1,7 @@
 ---
 id: 03-profile-spec
 title: "Profile / 配置规范"
-summary: "YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验"
+summary: "YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验"
 type: spec
 status: current
 order: 3
@@ -33,6 +33,7 @@ Profile 不描述运行状态。运行状态属于 Session。
   ```text
   <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
     global.yaml
+    quick-commands.yaml
     themes/
       graphite-dark.yaml
       paper-light.yaml
@@ -143,7 +144,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | --- | --- | --- | --- |
 | `schema_version` | integer | 是 | 当前为 `1` |
 | `id` | string | 是 | 稳定 ID，建议 kebab-case |
-| `kind` | enum | 是 | `global` / `terminal` / `theme` |
+| `kind` | enum | 是 | `global` / `terminal` / `theme` / `quick-commands` |
 | `name` | string | 否 | 显示名称，默认使用 `id` |
 | `description` | string | 否 | 说明 |
 | `extends` | list | 否 | 按顺序继承，后者覆盖前者 |
@@ -194,6 +195,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.15 | 1.25 | 1.5（默认 100%；整体缩放界面/控件/操作栏，不影响终端网格与字体）
     reduce_motion: false
     close_behavior: tray          # 关闭主窗口时：tray（默认，隐藏到系统托盘并保持会话运行）| exit（直接退出 GUI）
+    exit_daemon_on_gui_close: true  # GUI 真正退出时先优雅关闭 Core daemon（默认 true）；false 仅退出 GUI
+    auto_update: false            # 启动后延迟自动检查 GitHub Releases（默认 false；24 小时内最多一次，手动检查可绕过）
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
   terminal:
@@ -263,6 +266,17 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
 
+  sync:                       # 用户 Profile YAML 的文件夹 / WebDAV 双向同步（docs/14-config-sync.md）
+    enabled: false            # 默认 false
+    mode: folder              # folder（默认）| webdav
+    auto_sync: true           # 默认 true；Profile 变更后由 Core 自动同步
+    folder: D:/Sync/Rabby     # mode: folder 启用时必填；不得与用户 Profile 目录相同/嵌套/互为父子
+    webdav:
+      url: https://dav.example.com/rabby   # 仅 http/https；禁止内嵌用户名/密码、query、fragment
+      username: alice         # 可选；非空时必须已保存 keychain 密码
+      remote_path: devices/pc1  # 可选相对目录；禁止绝对路径、`.`、`..` 与反斜杠
+      password_secret: secret://sync/webdav/password  # 可选；缺省使用该默认引用
+
   plugins:                    # 外部 / WASM 插件启用与显式授权（默认关闭/默认拒绝）
     wasm:                     # WASM 默认沙箱限制（可选；manifest 显式值优先）
       timeout_ms: 5000        # 单次调用超时 100–60000；默认 5000
@@ -306,14 +320,21 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     sessions:
       feature_enabled: true   # 会话日志功能总开关（默认 true）；false 时不自动录制且隐藏录制入口
       enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
-      format: raw
-      timestamps: true
+      format: raw             # raw | text | jsonl（raw 忽略时间戳/空行跳过）
+      timestamps: true        # 仅 text/jsonl 生效
+      timestamp_template: "{rfc3339}"   # 内容时间戳模板（docs/08 §2）
+      filename_template: "{profile}-{session}"  # 文件名主干模板（docs/08 §2）
+      scope: output           # output | input | both（记录范围）
+      skip_empty_lines: false # text/jsonl 跳过空行
+      group_dirs: false       # 按 Profile 分组创建子目录（默认关闭）
       rotation:
         schedule: daily
         max_size_mb: 50
         max_files: 20
         max_age_days: 30
         compress: false
+        max_duration_hours: 0  # 单文件最长时长（0=不限）
+        max_lines: 0           # 单文件最大行数（0=不限）
     highlights:
       - id: errors
         pattern: '(?i)\b(ERROR|FATAL|panic)\b'
@@ -331,7 +352,11 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.density`：界面密度 `compact`（默认）| `cozy` | `comfortable`；影响设置页间距、导航项高度与终端默认内边距（`compact` 保持历史 12px 默认）。`app.reduce_motion`：减少动效偏好（设置页“开启动画效果”为其反向）。
 
-`app.close_behavior`：主窗口关闭按钮行为，`tray`（默认）| `exit`。`tray` 在 Windows 上隐藏主窗口到原生系统托盘（任务栏图标隐藏、会话保持运行，可从托盘图标左键显示主窗口或右键菜单「显示主窗口」/「退出 Rabby」）；无托盘能力的平台或托盘初始化失败时回退为直接退出。`exit` 关闭窗口即退出 GUI 进程。托盘图标复用 `rabby-gui.exe` 资源 ID 1，不依赖外部图标文件；退出仅结束 GUI，不主动关闭 Core daemon。设置 → 常规 → 基础 →「关闭窗口时」提供共享下拉控件（仅 Windows 显示），即时写回 `global.yaml` 并热生效。
+`app.close_behavior`：主窗口关闭按钮行为，`tray`（默认）| `exit`。`tray` 在 Windows 上隐藏主窗口到原生系统托盘（任务栏图标隐藏、会话保持运行，可从托盘图标左键显示主窗口或右键菜单「显示主窗口」/「退出 Rabby」）；无托盘能力的平台或托盘初始化失败时回退为直接退出。`exit` 关闭窗口即退出 GUI 进程。托盘图标复用 `rabby-gui.exe` 资源 ID 1，不依赖外部图标文件。设置 → 常规 → 基础 →「关闭窗口时」提供共享下拉控件（仅 Windows 显示），即时写回 `global.yaml` 并热生效。
+
+`app.exit_daemon_on_gui_close`（bool，默认 `true`）：GUI 进程**真正退出**时（`close_behavior: exit` 关闭窗口，或托盘菜单「退出 Rabby」）先通过 Core `system.shutdown` RPC 优雅关闭 Core daemon（停止内嵌 MCP HTTP、关闭会话并收尾日志/状态、持久化恢复快照、广播 `core.shutdown` 事件、释放 IPC socket 后进程退出），等待确认/事件带 2s 上限兜底，不阻塞 GUI 退出；Core 不可用或 RPC 失败时直接退出 GUI。`close_behavior: tray` 的隐藏到托盘不退出 GUI 也不退出 daemon；设为 `false` 时 GUI 退出仅结束自身，Core daemon 与会话继续运行（普通 IPC 断开永远不会触发 daemon 退出）。设置 → 常规 → 基础 →「退出程序时关闭后台服务」提供开关，即时写回 `global.yaml` 并热生效，默认模板包含该字段。
+
+`app.auto_update`（默认 `false`）：为 `true` 时 GUI 启动后延迟 3 秒在后台检查 GitHub Releases（不阻塞 UI/终端），自动检查最多每 24 小时一次；检查时间、结果与 ETag 缓存在 `<data-root>/state/update-state.json`，设置 → 常规 → 关于与帮助的「检查更新」可手动立即检查并绕过本地节流。仅提供比当前版本更新的版本：SemVer 比较支持 `v` 前缀、数字字段与 `alpha`/`beta`/`rc` 预发布；稳定版只提示稳定发布，预发布版可升级到更新的预发布或正式版。开关即时写回 `global.yaml` 并热生效；下载、`SHA256SUMS.txt` 校验与优雅退出安装流程见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §5.6。
 
 `terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值为 `right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
@@ -355,13 +380,26 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `defaults.<type>`：按 `connection.type`（`local` / `ssh` / `serial` / `telnet` / `wsl`）定义默认字段；Core 在 `resolve` 时按「全局默认值 -> 最外层祖先分组 -> ... -> 当前分组 -> Profile 具体字段」深度合并（map 递归合并，标量与列表由后者覆盖），仅用于 `kind: terminal`，且不会改变 Profile 文件中实际保存的内容。
 - 配置文件中的 `group` 指向分组 id；删除分组时 GUI 可选择一并删除或把成员移入未分组，并从 `blacklist` 清理被删 Profile。
 
+`sync` 段（仅 `kind: global` 有效，未发布前无旧字段兼容；同步语义、三方清单、冲突与安全规则见 [14-config-sync.md](14-config-sync.md)）：
+
+- `enabled`（默认 `false`）：是否启用配置同步；启用后 `sync.status` / 自动同步生效，手动 `sync.run` 也要求启用。
+- `mode`：`folder`（默认，本地同步文件夹）| `webdav`（WebDAV 服务器）。启用时对应模式的必填项缺失分别报 `profile.semantic.sync_folder_required` / `profile.semantic.sync_webdav_required`。
+- `auto_sync`（默认 `true`）：用户 Profile 变更后是否由 Core 自动执行同步（约 300ms 防抖，结束后 1 秒冷却；手动同步不受影响）。
+- `folder`：本地同步目录路径（支持 `~`）；空白/含 NUL 报 `profile.semantic.sync_folder_invalid`。同步时要求目录存在且不能与用户 Profile 目录相同、互为父子或嵌套（`sync_folder_invalid`）。
+- `webdav.url`：`http://` 或 `https://` 根地址；必须含主机，禁止内嵌 `user:password@`、query、fragment、空白或控制字符（`profile.semantic.sync_webdav_url` / `sync_invalid_config`）。
+- `webdav.username`（可选）：非空时 Core 从 keychain 读取密码，密码缺失报 `sync_password_missing`；为空时匿名访问。
+- `webdav.remote_path`（可选）：相对子目录，禁止以 `/` 或 `\` 开头、反斜杠、控制字符及 `.`/`..` 段（`profile.semantic.sync_webdav_remote_path`）。
+- `webdav.password_secret`（可选）：必须是合法 `secret://<namespace>/<id>/<field>` 引用；明文或非法引用报 `profile.semantic.sync_webdav_password_secret`，诊断不回显字段值。缺省使用 `secret://sync/webdav/password`。
+- 非 `kind: global` 文档出现 `sync` 报 `profile.semantic.sync_kind`。
+- 同步对象是用户 Profile 目录直属的 `*.yaml` / `*.yml` 文件；含非 `secret://` 明文秘密的 Profile 会阻止整次同步（`sync_plaintext_secret`），错误只含文件名与 YAML 指针，不含值。
+
 `plugins` 段（Profile-first，仅 `kind: global` 有效；docs/10 §6）：
 
 - `wasm`：WASM 插件默认沙箱资源限制（可选；GUI 设置 → 插件页的三个输入框对应此段）。`timeout_ms`（100–60000，默认 5000）、`max_memory_bytes`（1–64 MiB，默认 16 MiB）、`max_fuel`（1000–10000000000，默认 500000000）。插件 `plugin.yaml` 的 `runtime.*` 显式声明对应字段时优先于这里的默认值；未声明时回退到本段，再回退到内置默认。越界报 `profile.semantic.plugin_wasm_limit`。
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.rabby.builtin.logging` / `com.rabby.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组文档含 `enabled` 功能总开关，默认 `true`；每条命令带 `enabled`（缺省 `true`），`false` 表示休眠：保留配置与设置页可见、不出现在底部命令栏 chip；按会话 Profile id / 配置分组绑定，内置与 `~/.ssh/config` 导入分组以保留虚拟组 `__builtin__`/`__sshconfig__` 显示但默认不绑定，需用户手动绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
+- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；快捷命令由 `kind: quick-commands` Profile 承载（见 §5.1，内置 `id: quick-commands`，经 Core `profile.*` RPC 读写，功能总开关、默认组、多命令组、会话/分组绑定与休眠命令均在该 Profile 中）。
 - 编辑方式：手工编辑或 `rabby plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
 - 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `RABBY_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
@@ -372,6 +410,37 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键接受 `Ctrl`/`Alt`/`Shift`/`Super` 及等价写法 `Control`/`Option`/`Opt`/`Cmd`/`Command`/`Meta`/`Win`/`Platform`（归一化为 ctrl/alt/shift/super），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - `disabled_bindings[]` 与 `bindings[]` 同结构（`action` + `keys`），用于禁用内置默认键位；`action`/`keys` 校验规则相同（未知动作报 `profile.semantic.keymap_unknown_action`，非法组合报 `profile.semantic.keymap_invalid_keys`，重复禁用的同一组合报 `profile.semantic.keymap_duplicate_keys`，指针为 `/keymap/disabled_bindings/<i>/...`）。
 - GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效），`keymap.disabled_bindings` 抑制对应的内置默认 action+组合（只抑制该动作的该默认键，不影响其它默认键）。解析优先级：自定义 `keymap.bindings` > 启用的内置默认 > 被 `disabled_bindings` 禁用的默认不响应；Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑两段（自定义 chip 删除写回 `keymap.bindings`；内置默认 chip 删除写入 `keymap.disabled_bindings` 并隐藏；添加…重新捕获被禁用的同一默认键时从 `disabled_bindings` 移除以恢复默认；写回保留注释）。
+
+### 5.1 `kind: quick-commands`
+
+底部快速命令/输入栏的快捷命令由 Core 管理的单例 `kind: quick-commands` Profile 承载（内置只读 `id: quick-commands`，`profiles/quick-commands.yaml` 可作为用户覆盖；GUI 仅经 Core `profile.read`/`profile.save`/`profile.create` 与 Profile 事件读写，不直接读写文件）。内置定义含默认组与 `clear`/`help` 两条默认命令：
+
+  ```yaml
+  schema_version: 1
+  id: quick-commands
+  kind: quick-commands
+  name: 快速命令
+  enabled: true
+  default_group: default
+  groups:
+    - id: default
+      name: 默认
+      sessions: []      # 绑定的非内置会话 Profile id
+      groups: []        # 绑定的 profiles.groups.<id> 分组
+      commands:
+        - id: clear
+          name: 清屏
+          command: clear
+          enabled: true
+        - id: help
+          name: 帮助
+          command: help
+          enabled: true
+  ```
+
+字段：`enabled`（功能总开关，默认 `true`；关闭后隐藏底部命令 dock 与状态栏命令栏段并保留配置）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
+
+校验：非 `kind: quick-commands` Profile 出现 `enabled`/`default_group`/`groups` 报 `profile.semantic.quick_commands_kind`；缺失 `groups` 报 `profile.semantic.quick_commands_groups_required`；非法/重复 id、空命令、超限与 `default_group` 不匹配分别报 `profile.semantic.quick_command_*` / `duplicate_quick_command*` / `quick_commands_*`。按会话 Profile id / 分组绑定，内置与 `~/.ssh/config` 导入分组以虚拟组 `__builtin__`/`__sshconfig__` 保留显示但默认不绑定；未命中回退默认组。不保留旧本地 JSON 数据文件读写路径、旧版 JSON v1/v2 兼容/迁移逻辑，也不读取旧数据。
 
 ## 6. `kind: terminal`
 
@@ -440,6 +509,8 @@ PowerShell、pwsh、Git Bash 是 Shell 模板，不是独立连接类型：
 WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版与用户。
 
 ### 6.3 SSH
+
+SSH 会话的 SFTP 文件侧边栏（docs/15）完全复用本节的连接参数与秘密引用（含 `auth`、`known_hosts`、代理、跳板），**不新增任何 Profile 字段**；Core 用同一 `SshSpawnSpec` 建立独立 SFTP 连接，GUI 侧栏宽度等非持久化状态仅存内存。
 
   ```yaml
   schema_version: 1
@@ -532,7 +603,7 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
     stop_bits: one
     flow_control: none
     encoding: utf-8
-    line_ending: crlf
+    line_ending: auto       # 默认透传终端输入（Enter 发送单个 CR）；可手动改为 lf / crlf / cr
     slow_send: false        # 慢速逐字节发送（部分设备需要）
     # 流处理与高级选项（Tabby 对应字段；缺省不改变行为）
     input_mode: local-echo  # normal / local-echo / readline / readline-hex
@@ -590,7 +661,7 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
 | WSL | `wsl` | `distro`、`shell.preset: auto`（Windows） |
 | Telnet | `telnet` | `host`、`port: 23`、`input_mode: readline`、`output_newlines: crlf` |
 | 原始套接字 | `telnet` | `host`、`port: 1234`、`input_mode: local-echo`、`output_newlines: crlf` |
-| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控 |
+| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控、`encoding: utf-8`、`line_ending: auto` |
 
 内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
 
@@ -601,7 +672,7 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
-- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
+- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。GUI 对只读串口自动检测 Profile 执行「修改波特率」时不直接保存，而是将其物化为可写 `serial-<port>` 用户 Profile（已有同设备同波特率用户 Profile 时直接复用），再在原标签重开会话。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
 - **刷新与性能**：检测在 `profile.list`/`profile.read`/`resolve` 等访问时按需执行并短 TTL 缓存（默认 5 秒），避免每次请求都启动子进程；WSL 子进程每个命令有 2.5 秒超时，失败/超时/无权限/无工具/解析错误一律静默降级为空结果，不影响用户 Profile 与 Core 稳定性。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
 
 检测来源与生成规则：
@@ -611,7 +682,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 | 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；静态内置项保持不变 |
 | `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 名称固定取 Host 别名（目标 `user@host:port` 由 GUI 作为次级描述显示，不重复）；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
 | WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
-| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: crlf` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
+| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: auto` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
 
 `~/.ssh/config` 解析细节（Windows 使用 `%USERPROFILE%\.ssh\config`，Unix 使用 `$HOME/.ssh/config`）：
 
@@ -630,7 +701,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 - 通用：名称、分组、图标、颜色、禁止动态标题、会话结束行为、连接后清空终端；分组弹窗（名称/父分组/图标/颜色/分组默认值）；新建模板选择器与内置模板行（SSH/Telnet/串口/原始套接字；原始套接字复用 Telnet 配置类型）；复制已有配置、隐藏/显示（黑名单）、删除、设为默认新标签页配置；列表筛选。弹窗与浮层遮罩使用 GPUI `occlude()` 阻断点击穿透，点击主页面控件不会穿透激活。
 - SSH：`通用`（连接模式直连/代理命令/跳板机/SOCKS 代理/HTTP 代理及条件字段、主机/端口、用户名、认证方式 Auto/密码/私钥/Agent/keyboard-interactive、系统钥匙串密码设置/忘记与 `secret://` 引用、私钥路径列表）、`端口`（local/remote/dynamic 转发与描述）、`高级设置`（X11 转发、Agent 转发、跳过 MoTD/Banner、复用会话、记住当前目录、终端类型、保活间隔/次数、准备超时）、`加密方法`（Ciphers/KEX/HMAC/Host key/Compression 多选）、`色彩`（配色方案下拉 → `appearance.theme`，终端按配置渲染主题）、`登录脚本`（Expect/Send 列表、Exact/Regex/Optional 菜单、新建项/删除）、`输入`（退格键模式 pass-through/ctrl-h/ctrl-?/DELETE CSI 3~）。
-- 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。
+- 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。状态栏「修改波特率」保存后原位重开串口会话；通过配置编辑器修改串口参数后点击状态栏「重新连接」时，GUI 先刷新 Profile 并比较串口传输参数：有变化则关闭旧会话并在同标签重开，未变化则原地重连并保留终端历史。
 - Telnet：`通用`（主机、端口、流处理输入模式/输入换行符/输出模式/输出换行符，默认 local-echo + crlf）、`登录脚本`、`输入`。
 - 本地终端：`通用`（命令行/argv 切换、以管理员身份运行（持久化）、工作目录+系统文件夹选择器、环境变量列表）、`色彩`；WSL：`通用`（发行版、用户名、Shell 预设/程序/参数、工作目录、环境变量）、`色彩`。
 - 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `rabby-adapter-ssh` 执行。
@@ -739,12 +810,14 @@ Profile 可以覆盖全局外观：
       input: false
       output: true
       format: text
+      timestamps: true
+      timestamp_template: "{rfc3339}"
       rotation:
         schedule: daily
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [08-logging.md](08-logging.md)。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/时间戳/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。`logging.sessions` 还支持 `filename_template`/`timestamp_template`/`scope`/`skip_empty_lines`/`group_dirs` 与轮转字段 `max_duration_hours`/`max_lines`（模板变量、`raw` 语义与分组目录规则见 [08-logging.md](08-logging.md) §2–§4）。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 
@@ -942,7 +1015,7 @@ CLI 临时覆盖不写回文件。
 
 - Profile 保存与日志中永远不出现秘密明文；`secret://` 解析值绝不出现在错误、MCP 响应、日志或 SDK/插件事件中。
 
-- GUI 只显示“已配置 / 未配置”，不读取秘密值。
+- GUI 只显示“已配置 / 未配置”，不读取秘密值。配置同步的 WebDAV 密码默认引用为 `secret://sync/webdav/password`，仅通过 Core RPC `sync.setPassword` 写入系统钥匙串并供 Core 在内存中做 Basic Auth；不写入 `global.yaml`、同步文件、状态文件、日志或 IPC 响应。
 
 - CLI 的 `secret set/delete/status` 负责密钥库读写（明文从 stdin/env 读取，不回显，拒绝从 argv 读取）；MCP Server **不得**暴露任何秘密读取能力（包括 `secret://` 解析结果、SSH 密码/passphrase、HTTP Token），且该限制为硬编码，不可被权限配置覆盖。
 

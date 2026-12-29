@@ -1,30 +1,32 @@
-//! Native GUI command-bar state + quick-command groups (v2).
+//! Native GUI command-bar state + quick-command groups.
 //!
-//! The bottom quick-command / input bar is a native GUI feature (no longer a
-//! plugin). Its data lives in `<data-root>/state/quick_commands.json`.
+//! Quick commands are stored in a Core-managed `kind: quick-commands` Profile
+//! (`id: quick-commands`, YAML). Core is the single source of truth: the GUI
+//! reads the Profile through `profile.read` and persists every mutation through
+//! `profile.save` / `profile.create`. This module only holds the parsed
+//! in-memory model plus per-session dock visibility; it never touches the
+//! filesystem.
+//!
 //! Each named **command group** binds to one or more **non-builtin session**
-//! (Profile) ids, plus a default group fallback; built-in sessions cannot be
-//! bound and always use the default group.
-//!
-//! Only the v2 group document is read; missing or invalid content falls back
-//! to the default command group (the built-in clear/help commands).
+//! (Profile) ids and/or profile group ids, plus a default group fallback;
+//! built-in sessions cannot be bound and always use the default group.
 //!
 //! Per-session dock visibility is kept in memory; command submission always
 //! goes through the GUI Core client (`session.input`, `source=gui`).
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use rabby_protocol::PluginQuickCommandItem;
 use serde::{Deserialize, Serialize};
 
-pub const QUICK_COMMANDS_FILE: &str = "quick_commands.json";
+/// Singleton Profile id/kind holding all quick-command settings.
+pub const QUICK_COMMANDS_PROFILE_ID: &str = "quick-commands";
+pub const QUICK_COMMANDS_PROFILE_KIND: &str = "quick-commands";
+pub const QUICK_COMMANDS_PROFILE_NAME: &str = "快速命令";
+pub const QUICK_COMMANDS_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_PLACEHOLDER: &str = "输入命令，回车发送，Shift+Enter 换行";
 pub const MAX_QUICK_COMMAND_ID_CHARS: usize = 128;
 pub const MAX_QUICK_COMMAND_CHARS: usize = 8192;
-pub const QUICK_COMMANDS_VERSION: u32 = 2;
 pub const DEFAULT_GROUP_ID: &str = "default";
 pub const MAX_GROUP_ID_CHARS: usize = 128;
 pub const MAX_GROUP_NAME_CHARS: usize = 128;
@@ -36,8 +38,28 @@ fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// One quick command inside a `kind: quick-commands` Profile.
+///
+/// The GUI edits `id` / `name` / `command` / `description` / `enabled`; optional
+/// `QuickCommand` fields it does not edit (`parameters`, `confirm`, `target`,
+/// `shortcut` and any future fields) are preserved verbatim in `extra` so a
+/// GUI save never drops hand-authored Profile data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuickCommandItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
+}
+
 /// One named quick-command group bound to non-builtin session (Profile) ids.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuickCommandGroup {
     pub id: String,
     #[serde(default)]
@@ -51,7 +73,7 @@ pub struct QuickCommandGroup {
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default)]
-    pub commands: Vec<PluginQuickCommandItem>,
+    pub commands: Vec<QuickCommandItem>,
 }
 
 impl Default for QuickCommandGroup {
@@ -70,7 +92,7 @@ impl QuickCommandGroup {
     /// Commands that are not sleeping, in configuration order. Sleeping
     /// commands stay persisted and visible in Settings but never render as
     /// bottom command bar chips.
-    pub fn active_commands(&self) -> Vec<PluginQuickCommandItem> {
+    pub fn active_commands(&self) -> Vec<QuickCommandItem> {
         self.commands
             .iter()
             .filter(|command| command.enabled)
@@ -79,24 +101,18 @@ impl QuickCommandGroup {
     }
 }
 
-/// Versioned quick-commands file (`quick_commands.json`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QuickCommandsFile {
-    #[serde(default = "default_version")]
-    pub version: u32,
+/// Parsed quick-commands Profile document (`kind: quick-commands`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuickCommandsProfile {
     /// Feature master switch for quick commands / the bottom command dock
-    /// (default `true`). When `false`, groups are preserved on disk but the
-    /// dock and status-bar toggle are hidden.
+    /// (default `true`). When `false`, groups are preserved in the Profile but
+    /// the dock and status-bar toggle are hidden.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     #[serde(default = "default_group_id")]
     pub default_group: String,
     #[serde(default)]
     pub groups: Vec<QuickCommandGroup>,
-}
-
-fn default_version() -> u32 {
-    QUICK_COMMANDS_VERSION
 }
 
 fn default_enabled() -> bool {
@@ -107,31 +123,82 @@ fn default_group_id() -> String {
     DEFAULT_GROUP_ID.to_string()
 }
 
-impl Default for QuickCommandsFile {
+impl Default for QuickCommandsProfile {
     fn default() -> Self {
-        Self {
-            version: QUICK_COMMANDS_VERSION,
-            enabled: true,
-            default_group: DEFAULT_GROUP_ID.to_string(),
-            groups: vec![QuickCommandGroup::default()],
-        }
+        Self::with_default_commands()
     }
 }
 
-impl QuickCommandsFile {
-    /// Parse a v2 group document.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| format!("invalid quick commands JSON: {e}"))?;
-        if !value
-            .as_object()
-            .is_some_and(|map| map.get("groups").is_some_and(|g| g.is_array()))
-        {
-            return Err("invalid quick commands JSON: expected v2 'groups' array".to_string());
+#[derive(Deserialize)]
+struct ProfileYaml {
+    id: String,
+    kind: String,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    default_group: Option<String>,
+    groups: Vec<QuickCommandGroup>,
+}
+
+#[derive(Serialize)]
+struct ProfileDoc<'a> {
+    schema_version: u32,
+    id: &'static str,
+    kind: &'static str,
+    name: &'static str,
+    enabled: bool,
+    default_group: &'a str,
+    groups: Vec<GroupDoc<'a>>,
+}
+
+#[derive(Serialize)]
+struct GroupDoc<'a> {
+    id: &'a str,
+    name: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sessions: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups: &'a Vec<String>,
+    commands: &'a [QuickCommandItem],
+}
+
+impl QuickCommandsProfile {
+    pub fn with_default_commands() -> Self {
+        Self {
+            enabled: true,
+            default_group: DEFAULT_GROUP_ID.to_string(),
+            groups: vec![QuickCommandGroup {
+                id: DEFAULT_GROUP_ID.to_string(),
+                name: "默认".to_string(),
+                sessions: Vec::new(),
+                groups: Vec::new(),
+                commands: QuickCommandsStore::default_quick_commands(),
+            }],
         }
-        let file: Self = serde_json::from_value(value)
-            .map_err(|e| format!("invalid quick commands JSON: {e}"))?;
-        file.sanitize()
+    }
+
+    /// Parse a `kind: quick-commands` Profile YAML document returned by Core.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let doc: ProfileYaml = serde_yaml::from_str(text)
+            .map_err(|e| format!("invalid quick commands Profile: {e}"))?;
+        if doc.kind != QUICK_COMMANDS_PROFILE_KIND {
+            return Err(format!(
+                "invalid quick commands Profile: expected kind '{QUICK_COMMANDS_PROFILE_KIND}', got '{}'",
+                doc.kind
+            ));
+        }
+        if doc.id != QUICK_COMMANDS_PROFILE_ID {
+            return Err(format!(
+                "invalid quick commands Profile: expected id '{QUICK_COMMANDS_PROFILE_ID}', got '{}'",
+                doc.id
+            ));
+        }
+        Self {
+            enabled: doc.enabled.unwrap_or(true),
+            default_group: doc.default_group.unwrap_or_else(default_group_id),
+            groups: doc.groups,
+        }
+        .sanitize()
     }
 
     /// Validate group ids / names / bindings and normalize whitespace.
@@ -186,7 +253,6 @@ impl QuickCommandsFile {
             groups[0].id.clone()
         };
         Ok(Self {
-            version: QUICK_COMMANDS_VERSION,
             enabled: self.enabled,
             default_group,
             groups,
@@ -195,7 +261,7 @@ impl QuickCommandsFile {
 
     /// Commands for the default group (used by the quick-command add dialog
     /// and legacy callers). Sleeping commands are filtered out.
-    pub fn default_commands(&self) -> Vec<PluginQuickCommandItem> {
+    pub fn default_commands(&self) -> Vec<QuickCommandItem> {
         self.groups
             .iter()
             .find(|g| g.id == self.default_group)
@@ -206,7 +272,7 @@ impl QuickCommandsFile {
 
     /// Commands for the group bound to `profile_id`, or the default group.
     /// Sleeping commands are filtered out.
-    pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
+    pub fn resolve_commands(&self, profile_id: &str) -> Vec<QuickCommandItem> {
         self.resolve_group(profile_id)
             .map(QuickCommandGroup::active_commands)
             .unwrap_or_default()
@@ -245,39 +311,66 @@ impl QuickCommandsFile {
             .or_else(|| self.groups.first())
     }
 
-    pub fn to_json(&self) -> Result<String, String> {
-        serde_json::to_string_pretty(self)
-            .map_err(|e| format!("serialize quick commands: {e}"))
+    /// Serialize to a complete `kind: quick-commands` Profile YAML document.
+    pub fn to_yaml(&self) -> Result<String, String> {
+        let doc = ProfileDoc {
+            schema_version: QUICK_COMMANDS_SCHEMA_VERSION,
+            id: QUICK_COMMANDS_PROFILE_ID,
+            kind: QUICK_COMMANDS_PROFILE_KIND,
+            name: QUICK_COMMANDS_PROFILE_NAME,
+            enabled: self.enabled,
+            default_group: &self.default_group,
+            groups: self
+                .groups
+                .iter()
+                .map(|group| GroupDoc {
+                    id: &group.id,
+                    name: &group.name,
+                    sessions: &group.sessions,
+                    groups: &group.groups,
+                    commands: &group.commands,
+                })
+                .collect(),
+        };
+        serde_yaml::to_string(&doc).map_err(|e| format!("serialize quick commands Profile: {e}"))
     }
 }
 
 #[derive(Default)]
 struct QuickCommandsState {
     visible: HashMap<String, bool>,
-    quick_commands: Option<QuickCommandsFile>,
+    profile: QuickCommandsProfile,
+    /// Last Profile state confirmed by Core (`profile.read` or a successful
+    /// save); used to roll back optimistic local edits on save failure.
+    persisted: QuickCommandsProfile,
+    /// Last Core revision seen for the quick-commands Profile (`None` until
+    /// the first `profile.read` completes).
+    revision: Option<u64>,
+    loaded: bool,
+    /// Incremented on every local mutation so an in-flight save can detect
+    /// newer edits and persist them after the current response.
+    edit_seq: u64,
 }
 
-/// Native command-bar data store (quick-command groups + per-session visibility).
+/// Native command-bar data store (parsed quick-commands Profile + per-session
+/// visibility). Persistence is performed by the GUI controller through Core
+/// `profile.save` / `profile.create`.
 #[derive(Clone)]
 pub struct QuickCommandsStore {
-    /// Test/embedding override for the state directory.
-    data_dir_override: Option<PathBuf>,
     state: Arc<Mutex<QuickCommandsState>>,
 }
 
 impl QuickCommandsStore {
     pub fn new() -> Self {
         Self {
-            data_dir_override: None,
-            state: Arc::new(Mutex::new(QuickCommandsState::default())),
-        }
-    }
-
-    /// Construct with an explicit state directory (isolated tests).
-    pub fn with_data_dir(dir: impl Into<PathBuf>) -> Self {
-        Self {
-            data_dir_override: Some(dir.into()),
-            state: Arc::new(Mutex::new(QuickCommandsState::default())),
+            state: Arc::new(Mutex::new(QuickCommandsState {
+                visible: HashMap::new(),
+                profile: QuickCommandsProfile::default(),
+                persisted: QuickCommandsProfile::default(),
+                revision: None,
+                loaded: false,
+                edit_seq: 0,
+            })),
         }
     }
 
@@ -289,77 +382,114 @@ impl QuickCommandsStore {
         true
     }
 
-    pub fn data_file_path(&self) -> Option<PathBuf> {
-        let dir = self
-            .data_dir_override
-            .clone()
-            .unwrap_or_else(rabby_paths::state_dir);
-        Some(dir.join(QUICK_COMMANDS_FILE))
-    }
-
-    pub fn default_quick_commands() -> Vec<PluginQuickCommandItem> {
+    pub fn default_quick_commands() -> Vec<QuickCommandItem> {
         vec![
-            PluginQuickCommandItem {
+            QuickCommandItem {
                 id: "clear".into(),
                 name: Some("清屏".into()),
                 command: "clear".into(),
                 description: None,
                 enabled: true,
+                extra: BTreeMap::new(),
             },
-            PluginQuickCommandItem {
+            QuickCommandItem {
                 id: "help".into(),
                 name: Some("帮助".into()),
                 command: "help".into(),
                 description: None,
                 enabled: true,
+                extra: BTreeMap::new(),
             },
         ]
     }
 
-    fn default_quick_commands_file() -> QuickCommandsFile {
-        let mut file = QuickCommandsFile::default();
-        file.groups[0].commands = Self::default_quick_commands();
-        file
-    }
-
-    /// Reset `<data-root>/state/quick_commands.json` to the built-in defaults.
-    pub fn reset_to_defaults(&self) -> Result<(), String> {
-        self.save_quick_commands_file(&Self::default_quick_commands_file())
-    }
-
-    /// Load quick-command groups from the native state path; missing or
-    /// invalid content falls back to defaults containing the built-in
-    /// clear/help commands.
-    fn load_from_disk(&self) -> Option<QuickCommandsFile> {
-        let path = self.data_file_path()?;
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(file) = QuickCommandsFile::parse(&text) {
-                return Some(file);
-            }
-        }
-        Some(Self::default_quick_commands_file())
-    }
-
-    /// Full v2 command-groups file (loaded lazily from disk).
-    pub fn quick_commands_file(&self) -> QuickCommandsFile {
+    /// Replace the in-memory Profile from a Core `profile.read` document.
+    /// Returns `true` when the loaded document differs from the cached one.
+    pub fn load_from_profile(&self, yaml: &str, revision: u64) -> Result<bool, String> {
+        let parsed = QuickCommandsProfile::parse(yaml)?;
         let mut state = lock_or_recover(&self.state);
-        if state.quick_commands.is_none() {
-            state.quick_commands = Some(
-                self.load_from_disk()
-                    .unwrap_or_else(Self::default_quick_commands_file),
-            );
+        let changed = !state.loaded
+            || state.revision != Some(revision)
+            || state.profile != parsed;
+        state.profile = parsed.clone();
+        state.persisted = parsed;
+        state.revision = Some(revision);
+        state.loaded = true;
+        Ok(changed)
+    }
+
+    /// Replace the in-memory Profile with a locally mutated copy. Does not
+    /// write files; the controller persists the serialized Profile via Core.
+    pub fn apply_local(
+        &self,
+        profile: QuickCommandsProfile,
+    ) -> Result<QuickCommandsProfile, String> {
+        let sanitized = profile.sanitize()?;
+        let mut state = lock_or_recover(&self.state);
+        state.profile = sanitized.clone();
+        state.edit_seq = state.edit_seq.saturating_add(1);
+        Ok(sanitized)
+    }
+
+    /// Reset the in-memory Profile to built-in defaults (clear/help).
+    pub fn reset_local_to_defaults(&self) -> QuickCommandsProfile {
+        let default = QuickCommandsProfile::default();
+        let mut state = lock_or_recover(&self.state);
+        state.profile = default.clone();
+        state.edit_seq = state.edit_seq.saturating_add(1);
+        default
+    }
+
+    /// Current parsed quick-commands Profile.
+    pub fn profile(&self) -> QuickCommandsProfile {
+        lock_or_recover(&self.state).profile.clone()
+    }
+
+    /// Serialize the current Profile for a Core `profile.save`/`create` call.
+    pub fn profile_yaml(&self) -> Result<String, String> {
+        lock_or_recover(&self.state).profile.to_yaml()
+    }
+
+    pub fn revision(&self) -> Option<u64> {
+        lock_or_recover(&self.state).revision
+    }
+
+    /// Update the last known Core revision after a successful save/create.
+    /// When `sent_seq` matches the latest local edit the current Profile is
+    /// recorded as the Core-confirmed state.
+    pub fn set_revision(&self, revision: u64, sent_seq: u64) {
+        let mut state = lock_or_recover(&self.state);
+        state.revision = Some(revision);
+        if state.edit_seq == sent_seq {
+            state.persisted = state.profile.clone();
         }
-        state.quick_commands.clone().unwrap_or_default()
+    }
+
+    /// Roll back optimistic local edits to the last Core-confirmed Profile
+    /// (used when a save fails and no Core reload is available).
+    pub fn revert_to_persisted(&self) -> QuickCommandsProfile {
+        let mut state = lock_or_recover(&self.state);
+        state.profile = state.persisted.clone();
+        state.edit_seq = state.edit_seq.saturating_add(1);
+        state.profile.clone()
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        lock_or_recover(&self.state).loaded
+    }
+
+    pub fn edit_seq(&self) -> u64 {
+        lock_or_recover(&self.state).edit_seq
     }
 
     /// Default-group quick commands (legacy callers / quick-command add dialog).
-    pub fn quick_commands(&self) -> Vec<PluginQuickCommandItem> {
-        self.quick_commands_file().default_commands()
+    pub fn quick_commands(&self) -> Vec<QuickCommandItem> {
+        self.profile().default_commands()
     }
 
     /// Resolve quick commands for a session's profile id.
-    pub fn resolve_commands(&self, profile_id: &str) -> Vec<PluginQuickCommandItem> {
-        self.quick_commands_file().resolve_commands(profile_id)
+    pub fn resolve_commands(&self, profile_id: &str) -> Vec<QuickCommandItem> {
+        self.profile().resolve_commands(profile_id)
     }
 
     /// Resolve quick commands for a session by profile id + profile group id.
@@ -367,79 +497,16 @@ impl QuickCommandsStore {
         &self,
         profile_id: &str,
         profile_group: Option<&str>,
-    ) -> Vec<PluginQuickCommandItem> {
-        self.quick_commands_file()
+    ) -> Vec<QuickCommandItem> {
+        self.profile()
             .resolve_group_for(profile_id, profile_group)
             .map(QuickCommandGroup::active_commands)
             .unwrap_or_default()
     }
 
-    /// Persist a full v2 command-groups file.
-    pub fn save_quick_commands_file(&self, file: &QuickCommandsFile) -> Result<(), String> {
-        let sanitized = file.clone().sanitize()?;
-        let path = self
-            .data_file_path()
-            .ok_or_else(|| "cannot resolve state directory".to_string())?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create state directory: {e}"))?;
-        }
-        let json = sanitized.to_json()?;
-        fs::write(&path, json).map_err(|e| format!("write quick commands: {e}"))?;
-        let mut state = lock_or_recover(&self.state);
-        state.quick_commands = Some(sanitized);
-        Ok(())
-    }
-
-    /// Persist a flat quick-command list (updates the default group, preserving
-    /// other groups).
-    pub fn save_quick_commands(
-        &self,
-        commands: &[PluginQuickCommandItem],
-    ) -> Result<(), String> {
-        let sanitized = sanitize_quick_commands(commands)?;
-        let mut file = self.quick_commands_file();
-        let default_id = file.default_group.clone();
-        if let Some(group) = file.groups.iter_mut().find(|g| g.id == default_id) {
-            group.commands = sanitized;
-        } else {
-            file.groups.push(QuickCommandGroup {
-                id: default_id,
-                name: "默认".to_string(),
-                sessions: Vec::new(),
-                groups: Vec::new(),
-                commands: sanitized,
-            });
-        }
-        self.save_quick_commands_file(&file)
-    }
-
-    /// Feature master switch (`quick_commands.json` `enabled`). Reads the
-    /// cached flag without cloning the command groups.
+    /// Feature master switch (`enabled` in the quick-commands Profile).
     pub fn feature_enabled(&self) -> bool {
-        let mut state = lock_or_recover(&self.state);
-        if state.quick_commands.is_none() {
-            state.quick_commands = Some(
-                self.load_from_disk()
-                    .unwrap_or_else(Self::default_quick_commands_file),
-            );
-        }
-        state
-            .quick_commands
-            .as_ref()
-            .map(|file| file.enabled)
-            .unwrap_or(true)
-    }
-
-    /// Persist the feature master switch while preserving every command group
-    /// and per-session visibility state.
-    pub fn set_feature_enabled(&self, enabled: bool) -> Result<(), String> {
-        let mut file = self.quick_commands_file();
-        if file.enabled == enabled {
-            return Ok(());
-        }
-        file.enabled = enabled;
-        self.save_quick_commands_file(&file)
+        lock_or_recover(&self.state).profile.enabled
     }
 
     pub fn visible_for(&self, session_id: &str) -> bool {
@@ -481,8 +548,8 @@ fn session_id_key(session_id: &str) -> &str {
 }
 
 pub fn sanitize_quick_commands(
-    items: &[PluginQuickCommandItem],
-) -> Result<Vec<PluginQuickCommandItem>, String> {
+    items: &[QuickCommandItem],
+) -> Result<Vec<QuickCommandItem>, String> {
     if items.len() > MAX_COMMANDS_PER_GROUP {
         return Err(format!(
             "too many commands in a group (max {MAX_COMMANDS_PER_GROUP})"
@@ -514,12 +581,13 @@ pub fn sanitize_quick_commands(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(512).collect::<String>());
-        out.push(PluginQuickCommandItem {
+        out.push(QuickCommandItem {
             id,
             name,
             command,
             description,
             enabled: item.enabled,
+            extra: item.extra.clone(),
         });
     }
     Ok(out)
@@ -529,278 +597,342 @@ pub fn sanitize_quick_commands(
 mod tests {
     use super::*;
 
+    fn sample_profile() -> QuickCommandsProfile {
+        QuickCommandsProfile {
+            enabled: true,
+            default_group: "default".to_string(),
+            groups: vec![
+                QuickCommandGroup {
+                    id: "default".into(),
+                    name: "默认".into(),
+                    sessions: Vec::new(),
+                    groups: Vec::new(),
+                    commands: QuickCommandsStore::default_quick_commands(),
+                },
+                QuickCommandGroup {
+                    id: "ops".into(),
+                    name: "运维".into(),
+                    sessions: vec!["prod-ssh".into()],
+                    groups: vec!["prod".into()],
+                    commands: vec![QuickCommandItem {
+                        id: "deploy".into(),
+                        name: Some("Deploy".into()),
+                        command: "make deploy".into(),
+                        description: Some("部署".into()),
+                        enabled: true,
+                        extra: BTreeMap::new(),
+                    }],
+                },
+            ],
+        }
+    }
+
     #[test]
-    fn defaults_and_save_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = QuickCommandsStore::with_data_dir(dir.path());
-        assert_eq!(store.quick_commands().len(), 2);
-        assert_eq!(store.quick_commands()[0].id, "clear");
+    fn default_profile_contains_builtin_commands() {
+        let store = QuickCommandsStore::new();
+        let commands = store.quick_commands();
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].id, "clear");
+        assert_eq!(commands[1].id, "help");
+        assert!(store.feature_enabled());
         assert!(!store.visible_for("s-1"));
         assert!(store.toggle_visible("s-1"));
         assert!(store.visible_for("s-1"));
         store.set_visible("s-1", false);
         assert!(!store.visible_for("s-1"));
-        let items = vec![PluginQuickCommandItem {
-            id: "mycmd".into(),
-            name: Some("My".into()),
-            command: "echo hi".into(),
-            description: None,
-            enabled: true,
-        }];
-        store.save_quick_commands(&items).unwrap();
-        let reloaded = QuickCommandsStore::with_data_dir(dir.path());
-        assert_eq!(reloaded.quick_commands(), items);
-        assert!(dir.path().join(QUICK_COMMANDS_FILE).is_file());
     }
 
     #[test]
-    fn reset_to_defaults_restores_builtin_commands() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = QuickCommandsStore::with_data_dir(dir.path());
-        store
-            .save_quick_commands(&[PluginQuickCommandItem {
-                id: "custom".into(),
-                name: Some("Custom".into()),
-                command: "echo custom".into(),
-                description: None,
-                enabled: true,
-            }])
-            .unwrap();
-        store.reset_to_defaults().unwrap();
-        let reloaded = QuickCommandsStore::with_data_dir(dir.path());
-        assert_eq!(reloaded.quick_commands(), QuickCommandsStore::default_quick_commands());
+    fn profile_yaml_roundtrip_preserves_groups_commands_and_sleeping() {
+        let mut profile = sample_profile();
+        profile.groups[0].commands[1].enabled = false;
+        let yaml = profile.to_yaml().unwrap();
+        assert!(yaml.contains("kind: quick-commands"), "{yaml}");
+        assert!(yaml.contains("schema_version: 1"), "{yaml}");
+        assert!(yaml.contains("kind: quick-commands"), "{yaml}");
+        let reparsed = QuickCommandsProfile::parse(&yaml).unwrap();
+        assert_eq!(reparsed, profile);
+        assert!(!reparsed.groups[0].commands[1].enabled);
+        // Sleeping commands stay persisted but are filtered from active chips.
+        assert_eq!(
+            reparsed.default_commands()
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>(),
+            vec!["clear"]
+        );
     }
 
     #[test]
-    fn parse_rejects_v1_flat_format() {
-        assert!(QuickCommandsFile::parse(
+    fn profile_yaml_roundtrip_preserves_optional_quick_command_fields() {
+        let yaml = r#"schema_version: 1
+id: quick-commands
+kind: quick-commands
+enabled: true
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: deploy
+        name: Deploy
+        command: ./deploy.sh ${env}
+        description: 部署
+        parameters:
+          - name: env
+            description: 目标环境
+            required: true
+            choices: [staging, prod]
+        confirm: true
+        target: all-splits
+        shortcut: Ctrl+Shift+D
+"#;
+        let profile = QuickCommandsProfile::parse(yaml).unwrap();
+        let out = profile.to_yaml().unwrap();
+        let value: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let command = &value["groups"][0]["commands"][0];
+        assert_eq!(command["parameters"][0]["name"].as_str(), Some("env"));
+        assert_eq!(command["parameters"][0]["required"].as_bool(), Some(true));
+        assert_eq!(command["confirm"].as_bool(), Some(true));
+        assert_eq!(command["target"].as_str(), Some("all-splits"));
+        assert_eq!(command["shortcut"].as_str(), Some("Ctrl+Shift+D"));
+        // Equality is part of roundtrip (extra fields included).
+        let reparsed = QuickCommandsProfile::parse(&out).unwrap();
+        assert_eq!(reparsed, profile);
+        assert!(
+            reparsed.groups[0].commands[0].extra.contains_key("parameters"),
+            "{:?}",
+            reparsed.groups[0].commands[0].extra
+        );
+    }
+
+    #[test]
+    fn parse_rejects_non_profile_documents() {
+        // Legacy flat/JSON quick-command documents are not accepted.
+        assert!(QuickCommandsProfile::parse(
             r#"{"quick_commands":[{"id":"a","command":"echo a"}]}"#
         )
         .is_err());
-        assert!(QuickCommandsFile::parse(r#"[{"id":"a","command":"echo a"}]"#).is_err());
-        assert!(QuickCommandsFile::parse(
-            r#"{"version":2,"groups":[{"id":"default","commands":[{"id":"a","command":""}]}]}"#
+        assert!(QuickCommandsProfile::parse(r#"[{"id":"a","command":"echo a"}]"#).is_err());
+        assert!(QuickCommandsProfile::parse(
+            r#"{"version":2,"groups":[{"id":"default","commands":[{"id":"a","command":"echo a"}]}]}"#
+        )
+        .is_err());
+        assert!(QuickCommandsProfile::parse(
+            "schema_version: 1\nid: other\nkind: quick-commands\ngroups: []\n"
+        )
+        .is_err());
+        assert!(QuickCommandsProfile::parse(
+            "schema_version: 1\nid: quick-commands\nkind: terminal\nquick_commands: []\n"
+        )
+        .is_err());
+        assert!(QuickCommandsProfile::parse(
+            "schema_version: 1\nid: quick-commands\nkind: quick-commands\n"
         )
         .is_err());
     }
 
     #[test]
-    fn enabled_master_switch_defaults_true_and_round_trips() {
-        // Documents without `enabled` default to true (feature on).
-        let file = QuickCommandsFile::parse(
-            r#"{"version":2,"default_group":"default","groups":[{"id":"default","commands":[{"id":"d","command":"echo d"}]}]}"#,
-        )
-        .unwrap();
-        assert!(file.enabled);
-        let json = file.to_json().unwrap();
-        assert!(json.contains("\"enabled\": true"), "{json}");
-
-        // Disabled document round-trips and keeps its groups.
-        let file = QuickCommandsFile::parse(
-            r#"{"version":2,"enabled":false,"default_group":"default","groups":[{"id":"default","commands":[{"id":"d","command":"echo d"}]},{"id":"ops","name":"Ops","commands":[{"id":"o","command":"echo o"}]}]}"#,
-        )
-        .unwrap();
-        assert!(!file.enabled);
-        assert_eq!(file.groups.len(), 2);
-        let reloaded = QuickCommandsFile::parse(&file.to_json().unwrap()).unwrap();
-        assert_eq!(reloaded, file);
-    }
-
-    #[test]
-    fn store_feature_toggle_persists_and_preserves_groups() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = QuickCommandsStore::with_data_dir(dir.path());
-        assert!(store.feature_enabled());
-        let mut file = store.quick_commands_file();
-        file.groups.push(QuickCommandGroup {
-            id: "ops".into(),
-            name: "Ops".into(),
-            commands: vec![PluginQuickCommandItem {
-                id: "deploy".into(),
-                name: Some("Deploy".into()),
-                command: "make deploy".into(),
-                description: None,
-                enabled: true,
-            }],
-            ..Default::default()
-        });
-        store.save_quick_commands_file(&file).unwrap();
-        store.set_feature_enabled(false).unwrap();
+    fn store_loads_revisions_and_tracks_local_edits() {
+        let store = QuickCommandsStore::new();
+        assert!(!store.is_loaded());
+        let profile = sample_profile();
+        let yaml = profile.to_yaml().unwrap();
+        assert!(store.load_from_profile(&yaml, 3).unwrap());
+        assert!(store.is_loaded());
+        assert_eq!(store.revision(), Some(3));
+        assert!(!store.load_from_profile(&yaml, 3).unwrap());
+        let seq = store.edit_seq();
+        let mut next = store.profile();
+        next.enabled = false;
+        store.apply_local(next).unwrap();
+        assert!(store.edit_seq() > seq);
         assert!(!store.feature_enabled());
-        let path = dir.path().join(QUICK_COMMANDS_FILE);
-        let on_disk: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(on_disk["enabled"], serde_json::Value::Bool(false));
-        assert_eq!(on_disk["groups"].as_array().unwrap().len(), 2);
-
-        // A fresh store (restart) reads the persisted disabled flag and keeps groups.
-        let reloaded = QuickCommandsStore::with_data_dir(dir.path());
-        assert!(!reloaded.feature_enabled());
-        assert!(reloaded
-            .quick_commands_file()
-            .groups
-            .iter()
-            .any(|g| g.id == "ops"));
-
-        // Re-enabling restores availability with groups intact.
-        reloaded.set_feature_enabled(true).unwrap();
-        assert!(reloaded.feature_enabled());
-        assert_eq!(reloaded.quick_commands_file().groups.len(), 2);
+        // Local edits do not change the revision until Core confirms a save.
+        assert_eq!(store.revision(), Some(3));
+        let sent_seq = store.edit_seq();
+        store.set_revision(4, sent_seq);
+        assert_eq!(store.revision(), Some(4));
     }
 
     #[test]
-    fn v2_groups_resolve_by_session_and_default_fallback() {
-        let file = QuickCommandsFile::parse(
-            r#"{
-                "version": 2,
-                "default_group": "default",
-                "groups": [
-                    {"id":"default","name":"默认","commands":[{"id":"d","command":"echo d"}]},
-                    {"id":"prod","name":"生产","sessions":["prod-ssh","prod-db"],"commands":[{"id":"p","command":"echo p"}]},
-                    {"id":"web","name":"Web","sessions":["web-app"],"commands":[{"id":"w","command":"echo w"}]}
-                ]
-            }"#,
+    fn reset_local_to_defaults_restores_builtin_commands() {
+        let store = QuickCommandsStore::new();
+        let mut profile = sample_profile();
+        profile.groups[0].commands = vec![QuickCommandItem {
+            id: "custom".into(),
+            name: Some("Custom".into()),
+            command: "echo custom".into(),
+            description: None,
+            enabled: true,
+            extra: BTreeMap::new(),
+        }];
+        store.apply_local(profile).unwrap();
+        let reset = store.reset_local_to_defaults();
+        assert_eq!(reset, QuickCommandsProfile::with_default_commands());
+        assert_eq!(
+            store.quick_commands(),
+            QuickCommandsStore::default_quick_commands()
+        );
+    }
+
+    #[test]
+    fn disabled_master_switch_roundtrips_and_preserves_groups() {
+        let profile = QuickCommandsProfile::parse(
+            r#"schema_version: 1
+id: quick-commands
+kind: quick-commands
+enabled: false
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: d
+        command: echo d
+  - id: ops
+    name: Ops
+    commands:
+      - id: o
+        command: echo o
+"#,
         )
         .unwrap();
-        assert_eq!(file.resolve_commands("windows-pwsh")[0].id, "d");
-        assert_eq!(file.resolve_commands("prod-ssh")[0].id, "p");
-        assert_eq!(file.resolve_commands("prod-db")[0].id, "p");
-        assert_eq!(file.resolve_commands("web-app")[0].id, "w");
-        // Round-trip.
-        let json = file.to_json().unwrap();
-        assert_eq!(QuickCommandsFile::parse(&json).unwrap(), file);
+        assert!(!profile.enabled);
+        assert_eq!(profile.groups.len(), 2);
+        let yaml = profile.to_yaml().unwrap();
+        assert!(yaml.contains("enabled: false"), "{yaml}");
+        let reloaded = QuickCommandsProfile::parse(&yaml).unwrap();
+        assert_eq!(reloaded, profile);
+    }
+
+    #[test]
+    fn groups_resolve_by_session_group_and_default_fallback() {
+        let profile = QuickCommandsProfile::parse(
+            r#"schema_version: 1
+id: quick-commands
+kind: quick-commands
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: d
+        command: echo d
+  - id: prod
+    name: 生产
+    sessions: [prod-ssh, prod-db]
+    commands:
+      - id: p
+        command: echo p
+  - id: web
+    name: Web
+    groups: [webfront]
+    commands:
+      - id: w
+        command: echo w
+  - id: net
+    name: 网络
+    sessions: [prod-db]
+    commands:
+      - id: n
+        command: echo n
+"#,
+        )
+        .unwrap();
+        assert_eq!(profile.resolve_commands("windows-pwsh")[0].id, "d");
+        assert_eq!(profile.resolve_commands("prod-ssh")[0].id, "p");
+        assert_eq!(profile.resolve_commands("prod-db")[0].id, "p");
+        assert_eq!(profile.resolve_group_for("prod-web", Some("webfront")).unwrap().id, "web");
+        // Explicit session binding wins over a profile-group binding.
+        assert_eq!(profile.resolve_group_for("prod-db", Some("webfront")).unwrap().id, "prod");
+        assert_eq!(profile.resolve_group_for("plain", Some("webfront")).unwrap().id, "web");
+        assert_eq!(profile.resolve_group_for("plain", None).unwrap().id, "default");
+        let yaml = profile.to_yaml().unwrap();
+        assert_eq!(QuickCommandsProfile::parse(&yaml).unwrap(), profile);
     }
 
     #[test]
     fn sleeping_commands_persist_and_are_filtered_from_resolved_commands() {
-        let file = QuickCommandsFile::parse(
-            r#"{
-                "version": 2,
-                "default_group": "default",
-                "groups": [
-                    {"id":"default","name":"默认","commands":[
-                        {"id":"clear","command":"clear"},
-                        {"id":"sleepy","command":"echo sleepy","enabled":false}
-                    ]},
-                    {"id":"ops","name":"运维","sessions":["prod-ssh"],"commands":[
-                        {"id":"all-sleep","command":"echo off","enabled":false}
-                    ]}
-                ]
-            }"#,
+        let profile = QuickCommandsProfile::parse(
+            r#"schema_version: 1
+id: quick-commands
+kind: quick-commands
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: clear
+        command: clear
+      - id: sleepy
+        command: echo sleepy
+        enabled: false
+  - id: ops
+    name: 运维
+    sessions: [prod-ssh]
+    commands:
+      - id: all-sleep
+        command: echo off
+        enabled: false
+"#,
         )
         .unwrap();
-        let default_group = file.groups.iter().find(|g| g.id == "default").unwrap();
-        // Missing `enabled` defaults to true; sleeping commands stay persisted.
+        let default_group = profile.groups.iter().find(|g| g.id == "default").unwrap();
         assert!(default_group.commands.iter().find(|c| c.id == "clear").unwrap().enabled);
         assert!(!default_group.commands.iter().find(|c| c.id == "sleepy").unwrap().enabled);
         assert_eq!(
-            file.default_commands()
+            profile
+                .default_commands()
                 .into_iter()
                 .map(|c| c.id)
                 .collect::<Vec<_>>(),
             vec!["clear"]
         );
+        assert!(profile.resolve_commands("prod-ssh").is_empty());
         assert_eq!(
-            file.resolve_commands("windows-pwsh")
-                .into_iter()
-                .map(|c| c.id)
-                .collect::<Vec<_>>(),
-            vec!["clear"]
-        );
-        // A bound group whose commands are all sleeping resolves to an empty
-        // chip list without losing the group binding/selection.
-        assert!(file.resolve_commands("prod-ssh").is_empty());
-        assert_eq!(
-            file.resolve_group_for("prod-ssh", None).map(|g| g.id.as_str()),
+            profile.resolve_group_for("prod-ssh", None).map(|g| g.id.as_str()),
             Some("ops")
         );
-        // Round-trip keeps the sleeping flag.
-        let json = file.to_json().unwrap();
-        assert!(json.contains("\"enabled\": false"), "{json}");
-        let reparsed = QuickCommandsFile::parse(&json).unwrap();
-        assert_eq!(reparsed, file);
-
-        // Sanitizing keeps the sleeping flag intact.
-        let sanitized = sanitize_quick_commands(&default_group.commands).unwrap();
-        assert_eq!(
-            sanitized
-                .iter()
-                .find(|c| c.id == "sleepy")
-                .map(|c| c.enabled),
-            Some(false)
-        );
+        let yaml = profile.to_yaml().unwrap();
+        assert!(yaml.contains("enabled: false"), "{yaml}");
+        assert_eq!(QuickCommandsProfile::parse(&yaml).unwrap(), profile);
     }
 
     #[test]
     fn sanitize_rejects_duplicate_group_ids_and_invalid_commands() {
-        let dup = QuickCommandsFile {
-            version: 2,
+        let dup = QuickCommandsProfile {
+            enabled: true,
             default_group: "default".into(),
             groups: vec![QuickCommandGroup::default(), QuickCommandGroup::default()],
-            ..Default::default()
         };
         assert!(dup.sanitize().is_err());
-        let bad = QuickCommandsFile {
-            version: 2,
+        let bad = QuickCommandsProfile {
+            enabled: true,
             default_group: "default".into(),
             groups: vec![QuickCommandGroup {
-                commands: vec![PluginQuickCommandItem {
+                commands: vec![QuickCommandItem {
                     id: "x".into(),
                     name: None,
                     command: "   ".into(),
                     description: None,
                     enabled: true,
+                    extra: BTreeMap::new(),
                 }],
                 ..Default::default()
             }],
-            ..Default::default()
         };
         assert!(bad.sanitize().is_err());
+        let sanitized = sanitize_quick_commands(&[QuickCommandItem {
+            id: "x".into(),
+            name: Some("X".into()),
+            command: "echo x".into(),
+            description: Some("desc".into()),
+            enabled: false,
+            extra: BTreeMap::new(),
+        }])
+        .unwrap();
+        assert!(!sanitized[0].enabled);
+        assert_eq!(sanitized[0].description.as_deref(), Some("desc"));
     }
-
-    #[test]
-    fn v1_flat_file_is_not_upgraded_to_v2() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(QUICK_COMMANDS_FILE);
-        let flat = r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#;
-        fs::write(&path, flat).unwrap();
-        let store = QuickCommandsStore::with_data_dir(dir.path());
-        // Invalid v1 content falls back to defaults without upgrading the file.
-        assert_eq!(store.quick_commands()[0].id, "clear");
-        assert_eq!(fs::read_to_string(&path).unwrap(), flat);
-    }
-
-    #[test]
-    fn legacy_plugin_file_is_not_read_or_migrated() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy_dir = dir
-            .path()
-            .join("plugins")
-            .join("com.rabby.builtin.command-bar");
-        fs::create_dir_all(&legacy_dir).unwrap();
-        let legacy_file = legacy_dir.join(QUICK_COMMANDS_FILE);
-        let flat = r#"[{"id":"chip","name":"Chip","command":"echo CHIP"}]"#;
-        fs::write(&legacy_file, flat).unwrap();
-
-        let prev = std::env::var_os(rabby_paths::DATA_DIR_ENV);
-        std::env::set_var(rabby_paths::DATA_DIR_ENV, dir.path());
-        let store = QuickCommandsStore::new();
-        let commands = store.quick_commands();
-        match prev {
-            Some(value) => std::env::set_var(rabby_paths::DATA_DIR_ENV, value),
-            None => std::env::remove_var(rabby_paths::DATA_DIR_ENV),
-        }
-        assert_eq!(commands[0].id, "clear");
-        assert!(!dir.path().join("state").join(QUICK_COMMANDS_FILE).exists());
-        assert_eq!(fs::read_to_string(&legacy_file).unwrap(), flat);
-    }
-
-    #[test]
-    fn group_bindings_apply_with_session_override() {
-        let file = QuickCommandsFile::parse(r#"{"version":2,"default_group":"default","groups":[{"id":"default","name":"默认","commands":[{"id":"d","command":"d"}]},{"id":"ops","name":"运维","groups":["prod"],"commands":[{"id":"o","command":"o"}]},{"id":"net","name":"网络","sessions":["prod-db"],"commands":[{"id":"n","command":"n"}]}]}"#).unwrap();
-        assert_eq!(file.resolve_group_for("prod-web", Some("prod")).unwrap().id, "ops");
-        assert_eq!(file.resolve_group_for("prod-db", Some("prod")).unwrap().id, "net");
-        assert_eq!(file.resolve_group_for("plain", None).unwrap().id, "default");
-    }
-
 }

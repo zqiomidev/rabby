@@ -153,6 +153,13 @@ impl GuiApp {
                     .map(|value| item(t_o(value), value == current))
                     .collect()
             }
+            PanelDropdown::LogScope => {
+                let current = self.settings_ui.config_panels.logging.sessions_scope.as_str();
+                ["output", "input", "both"]
+                    .into_iter()
+                    .map(|value| item(t_o(value), value == current))
+                    .collect()
+            }
             PanelDropdown::HlGroup(group_id) => {
                 let bound = self
                     .settings
@@ -210,7 +217,7 @@ impl GuiApp {
                 out
             }
             PanelDropdown::CmdGroup(group_id) => {
-                let file = self.quick_commands_store.quick_commands_file();
+                let file = self.quick_commands_store.profile();
                 let bound = file
                     .groups
                     .iter()
@@ -232,7 +239,7 @@ impl GuiApp {
                 out
             }
             PanelDropdown::CmdSession(profile_id) => {
-                let file = self.quick_commands_store.quick_commands_file();
+                let file = self.quick_commands_store.profile();
                 let bound = file
                     .groups
                     .iter()
@@ -293,6 +300,15 @@ impl GuiApp {
                 }
                 self.commit_logging(cx);
             }
+            PanelDropdown::LogScope => {
+                const VALUES: [&str; 3] = ["output", "input", "both"];
+                if let Some(value) = VALUES.get(index) {
+                    let logging = &mut self.settings_ui.config_panels.logging;
+                    logging.sessions_scope = (*value).to_string();
+                    logging.terminal_input = matches!(*value, "input" | "both");
+                }
+                self.commit_logging(cx);
+            }
             PanelDropdown::HlGroup(group_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
                 for group in self.settings.highlight_groups.values_mut() {
@@ -332,7 +348,7 @@ impl GuiApp {
                 self.commit_highlights(cx);
             }
             PanelDropdown::CmdGroup(group_id) => {
-                let mut file = self.quick_commands_store.quick_commands_file();
+                let mut file = self.quick_commands_store.profile();
                 let ids: Vec<String> = file
                     .groups
                     .iter()
@@ -350,7 +366,7 @@ impl GuiApp {
                 self.commit_command_groups(file, cx);
             }
             PanelDropdown::CmdSession(profile_id) => {
-                let mut file = self.quick_commands_store.quick_commands_file();
+                let mut file = self.quick_commands_store.profile();
                 let ids: Vec<String> = file.groups.iter().map(|group| group.id.clone()).collect();
                 for group in &mut file.groups {
                     group.sessions.retain(|id| id != profile_id);
@@ -371,7 +387,7 @@ impl GuiApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             return None;
         }
         let kind = self.settings_ui.config_panels.dropdown.clone()?;

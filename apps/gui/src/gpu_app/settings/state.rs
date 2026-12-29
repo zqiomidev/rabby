@@ -40,10 +40,14 @@ pub(in crate::gpu_app) enum SettingsField {
     WasmDefaultFuel,
     WasmDefaultTimeout,
     ScrollbackLines,
+    SyncWebdavUrl,
+    SyncWebdavUsername,
+    SyncWebdavRemotePath,
+    SyncWebdavPassword,
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 22] = [
+    pub const ALL: [SettingsField; 26] = [
         SettingsField::HotkeySearch,
         SettingsField::FontFamily,
         SettingsField::FontSize,
@@ -66,6 +70,10 @@ impl SettingsField {
         SettingsField::WasmDefaultFuel,
         SettingsField::WasmDefaultTimeout,
         SettingsField::ScrollbackLines,
+        SettingsField::SyncWebdavUrl,
+        SettingsField::SyncWebdavUsername,
+        SettingsField::SyncWebdavRemotePath,
+        SettingsField::SyncWebdavPassword,
     ];
 
     pub(super) fn placeholder(self) -> String {
@@ -93,16 +101,28 @@ impl SettingsField {
             Self::WasmDefaultFuel => literal("500000000"),
             Self::WasmDefaultTimeout => literal("5000"),
             Self::ScrollbackLines => literal("10000"),
+            Self::SyncWebdavUrl => literal("https://dav.example.com/rabby"),
+            Self::SyncWebdavUsername => literal("alice"),
+            Self::SyncWebdavRemotePath => literal("devices/pc1"),
+            Self::SyncWebdavPassword => t("settings.config_sync.password_placeholder"),
         }
     }
 }
 
+/// Explicit main-content view state: the terminal surface or the settings
+/// surface. Settings is not a tab and never participates in tab overflow /
+/// persistence / restore; leaving it returns to the preserved terminal view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(in crate::gpu_app) enum MainView {
+    #[default]
+    Terminal,
+    Settings,
+}
+
 pub(in crate::gpu_app) struct SettingsUi {
-    /// Whether the settings tab is currently selected and visible.
-    pub open: bool,
-    /// Whether the settings tab exists in the tab bar (survives switching to a
-    /// terminal tab, unlike `open`).
-    pub tab_open: bool,
+    /// Current main-content view (`Terminal` by default; `Settings` while the
+    /// built-in settings surface replaces terminal content).
+    pub main_view: MainView,
     pub page: SettingsPage,
     pub dropdown: Option<SettingsDropdown>,
     /// Window-space bounds of each select trigger, used to anchor its panel.
@@ -130,6 +150,14 @@ pub(in crate::gpu_app) struct SettingsUi {
     /// Start the embedded HTTP listener once the enabling save lands in Core
     /// (resets Core's manual-stop override when toggling "启用 MCP 服务" on).
     pub mcp_start_after_save: bool,
+    /// Config sync form state (password is write-only via the keychain).
+    pub sync_form: SyncForm,
+    /// Latest Core config sync status (never contains secrets).
+    pub sync_status: Option<rabby_protocol::SyncStatus>,
+    /// A manual sync request is in flight.
+    pub sync_in_flight: bool,
+    /// A keychain password save request is in flight.
+    pub sync_password_in_flight: bool,
     pub config_text: String,
     pub config_dirty: bool,
     pub diagnostics: Vec<rabby_protocol::Diagnostic>,
@@ -155,10 +183,21 @@ pub(in crate::gpu_app) struct SettingsUi {
 }
 
 impl SettingsUi {
+    pub fn is_open(&self) -> bool {
+        self.main_view == MainView::Settings
+    }
+
+    pub fn show(&mut self) {
+        self.main_view = MainView::Settings;
+    }
+
+    pub fn hide(&mut self) {
+        self.main_view = MainView::Terminal;
+    }
+
     pub fn new() -> Self {
         Self {
-            open: false,
-            tab_open: false,
+            main_view: MainView::Terminal,
             page: SettingsPage::General,
             dropdown: None,
             dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),
@@ -177,6 +216,10 @@ impl SettingsUi {
             mcp_connections_open: false,
             mcp_control_in_flight: false,
             mcp_start_after_save: false,
+            sync_form: SyncForm::default(),
+            sync_status: None,
+            sync_in_flight: false,
+            sync_password_in_flight: false,
             config_text: String::new(),
             config_dirty: false,
             diagnostics: Vec::new(),

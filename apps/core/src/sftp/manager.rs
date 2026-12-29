@@ -1,0 +1,550 @@
+//! Core-side SFTP lifecycle manager: one independent SSH/SFTP connection per
+//! active SSH session, bounded concurrent transfers, cancellation and cleanup.
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex, RwLock,
+    },
+};
+
+use rabby_adapter_ssh::{sftp::SftpSession, SshSpawnSpec};
+use rabby_protocol::{
+    Event, SftpFileEntry, SftpStagedPath, SftpTransferInfo, SftpTransferState,
+};
+use rabby_secrets::SecretResolver;
+use tokio::sync::{broadcast, Semaphore};
+
+use super::{
+    model::{staging_root, validate_local_path, SftpRpcError},
+    transfer::{
+        direction_of, estimate_download_total, estimate_upload_total, staged_entries,
+        Job, ScpJob, ScpJobKind, TransferControl, TransferJob, TransferKind,
+    },
+};
+
+const MAX_CONCURRENT_TRANSFERS: usize = 2;
+const MAX_PENDING_TRANSFERS: usize = 8;
+
+/// Manages SFTP sessions and transfers for Core (docs/15 §3).
+pub struct SftpManager {
+    sessions: RwLock<HashMap<String, Arc<SftpSession>>>,
+    transfers: Arc<Mutex<HashMap<String, Arc<TransferControl>>>>,
+    active_infos: Arc<Mutex<HashMap<String, SftpTransferInfo>>>,
+    events: broadcast::Sender<Event>,
+    staging_root: PathBuf,
+    semaphore: Arc<Semaphore>,
+    pending: Arc<AtomicUsize>,
+    next_transfer_id: AtomicU64,
+}
+
+impl SftpManager {
+    pub fn new(events: broadcast::Sender<Event>) -> Self {
+        Self::with_staging_root(events, staging_root())
+    }
+
+    pub fn with_staging_root(events: broadcast::Sender<Event>, staging_root: PathBuf) -> Self {
+        Self {
+            sessions: RwLock::new(HashMap::new()),
+            transfers: Arc::new(Mutex::new(HashMap::new())),
+            active_infos: Arc::new(Mutex::new(HashMap::new())),
+            events,
+            staging_root,
+            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSFERS)),
+            pending: Arc::new(AtomicUsize::new(0)),
+            next_transfer_id: AtomicU64::new(1),
+        }
+    }
+
+    fn session(&self, session_id: &str) -> Result<Arc<SftpSession>, SftpRpcError> {
+        self.sessions
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| {
+                SftpRpcError::new(
+                    "sftp_unavailable",
+                    "SFTP is not open for this session (only SSH sessions support SFTP)",
+                )
+            })
+    }
+
+    /// Lazily establish the SFTP connection for an SSH session and return the
+    /// initial directory listing (home directory via `realpath(".")`).
+    pub async fn open(
+        &self,
+        session_id: &str,
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+    ) -> Result<(String, Vec<SftpFileEntry>), SftpRpcError> {
+        let existing = self
+            .sessions
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(session_id)
+            .cloned();
+        let session = match existing {
+            Some(s) => s,
+            None => {
+                let s = Arc::new(SftpSession::connect(spec, resolver).await.map_err(|e| {
+                    SftpRpcError {
+                        code: e.code(),
+                        message: e.to_string(),
+                    }
+                })?);
+                self.sessions
+                    .write()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(session_id.to_string(), Arc::clone(&s));
+                s
+            }
+        };
+        let client = session.client();
+        let home = client.realpath(".").await.map_err(map_adapter)?;
+        let files = client.readdir(&home).await.map_err(map_adapter)?;
+        Ok((home, to_entries(files)))
+    }
+
+    pub async fn list(&self, session_id: &str, path: &str) -> Result<Vec<SftpFileEntry>, SftpRpcError> {
+        let files = self
+            .session(session_id)?
+            .client()
+            .readdir(path)
+            .await
+            .map_err(map_adapter)?;
+        Ok(to_entries(files))
+    }
+
+    pub async fn mkdir(&self, session_id: &str, path: &str) -> Result<(), SftpRpcError> {
+        self.session(session_id)?
+            .client()
+            .mkdir(path)
+            .await
+            .map_err(map_adapter)
+    }
+
+    pub async fn rename(
+        &self,
+        session_id: &str,
+        from: &str,
+        to: &str,
+        overwrite: bool,
+    ) -> Result<(), SftpRpcError> {
+        let client = self.session(session_id)?.client();
+        if overwrite && client.stat(to, true).await.is_ok() {
+            let attrs = client.stat(to, false).await.map_err(map_adapter)?;
+            if attrs.is_dir() {
+                delete_recursive(&client, to, 0).await?;
+            } else {
+                client.remove(to).await.map_err(map_adapter)?;
+            }
+        }
+        client.rename(from, to).await.map_err(map_adapter)
+    }
+
+    pub async fn delete(
+        &self,
+        session_id: &str,
+        path: &str,
+        recursive: bool,
+    ) -> Result<(), SftpRpcError> {
+        let client = self.session(session_id)?.client();
+        let attrs = client.stat(path, false).await.map_err(map_adapter)?;
+        if attrs.is_dir() {
+            if recursive {
+                delete_recursive(&client, path, 0).await
+            } else {
+                // Non-empty directories fail with a clear SFTP error (empty dirs succeed).
+                client.rmdir(path).await.map_err(map_adapter)
+            }
+        } else {
+            client.remove(path).await.map_err(map_adapter)
+        }
+    }
+
+    pub async fn upload(
+        &self,
+        session_id: &str,
+        local_paths: &[String],
+        remote_dir: &str,
+        overwrite: bool,
+    ) -> Result<SftpTransferInfo, SftpRpcError> {
+        let client = self.session(session_id)?.client();
+        if local_paths.is_empty() {
+            return Err(SftpRpcError::new("sftp_invalid_path", "no local paths provided"));
+        }
+        let paths = local_paths
+            .iter()
+            .map(|p| validate_local_path(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        let total = estimate_upload_total(&paths).await;
+        let source = paths
+            .first()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let kind = TransferKind::Upload {
+            local_paths: paths,
+            remote_dir: remote_dir.to_string(),
+            overwrite,
+        };
+        let info = self.new_info(session_id, direction_of(&kind), source, remote_dir, total);
+        self.start_transfer(info, client, kind).await
+    }
+
+    pub async fn download(
+        &self,
+        session_id: &str,
+        remote_paths: &[String],
+        local_dir: &str,
+        overwrite: bool,
+    ) -> Result<SftpTransferInfo, SftpRpcError> {
+        let client = self.session(session_id)?.client();
+        if remote_paths.is_empty() {
+            return Err(SftpRpcError::new("sftp_invalid_path", "no remote paths provided"));
+        }
+        let local = validate_local_path(local_dir)?;
+        let total = estimate_download_total(&client, remote_paths).await;
+        let kind = TransferKind::Download {
+            remote_paths: remote_paths.to_vec(),
+            local_dir: local.clone(),
+            overwrite,
+        };
+        let info = self.new_info(
+            session_id,
+            direction_of(&kind),
+            remote_paths.first().cloned().unwrap_or_default(),
+            &local.to_string_lossy(),
+            total,
+        );
+        self.start_transfer(info, client, kind).await
+    }
+
+    /// Stage remote files/directories into `<data-root>/cache/sftp-drag` so GUI
+    /// can hand real local paths to the platform outbound drag API.
+    pub async fn stage_download(
+        &self,
+        session_id: &str,
+        remote_paths: &[String],
+    ) -> Result<Vec<SftpStagedPath>, SftpRpcError> {
+        let client = self.session(session_id)?.client();
+        if remote_paths.is_empty() {
+            return Err(SftpRpcError::new("sftp_invalid_path", "no remote paths provided"));
+        }
+        let total = estimate_download_total(&client, remote_paths).await;
+        let kind = TransferKind::Stage {
+            remote_paths: remote_paths.to_vec(),
+            staging_root: self.staging_root.clone(),
+        };
+        let info = self.new_info(
+            session_id,
+            direction_of(&kind),
+            remote_paths.first().cloned().unwrap_or_default(),
+            "sftp-drag",
+            total,
+        );
+        let transfer = self.start_transfer(info, client, kind).await?;
+        // Staged local paths are deterministic; compute them immediately so GUI
+        // can bind them to drag payloads as soon as the stage transfer finishes.
+        let entries = staged_entries(
+            session_id,
+            remote_paths,
+            &self.staging_root,
+        )
+        .await;
+        let _ = transfer;
+        Ok(entries)
+    }
+
+    /// Copy local files/directories to a remote target via SCP v1 (`scp -t`).
+    pub async fn scp_upload(
+        &self,
+        session_id: &str,
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+        local_paths: &[String],
+        remote_target: &str,
+        recursive: bool,
+        preserve_times: bool,
+    ) -> Result<SftpTransferInfo, SftpRpcError> {
+        if local_paths.is_empty() {
+            return Err(SftpRpcError::new("scp_invalid_path", "no local paths provided"));
+        }
+        let paths = local_paths
+            .iter()
+            .map(|p| validate_local_path(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        let total = estimate_upload_total(&paths).await;
+        let info = self.new_info(
+            session_id,
+            rabby_protocol::SftpTransferDirection::Upload,
+            paths
+                .first()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            remote_target,
+            total,
+        );
+        let job = Job::Scp(ScpJob {
+            info: info.clone(),
+            control: Arc::new(TransferControl::default()),
+            events: self.events.clone(),
+            spec: spec.clone(),
+            resolver: resolver.clone(),
+            kind: ScpJobKind::Upload {
+                local_paths: paths,
+                remote_target: remote_target.to_string(),
+                recursive,
+                preserve_times,
+            },
+        });
+        self.schedule(info, job)
+    }
+
+    /// Copy remote files/directories into a local directory via SCP v1 (`scp -f`).
+    pub async fn scp_download(
+        &self,
+        session_id: &str,
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+        remote_paths: &[String],
+        local_target: &str,
+        recursive: bool,
+    ) -> Result<SftpTransferInfo, SftpRpcError> {
+        if remote_paths.is_empty() {
+            return Err(SftpRpcError::new("scp_invalid_path", "no remote paths provided"));
+        }
+        let local = validate_local_path(local_target)?;
+        let info = self.new_info(
+            session_id,
+            rabby_protocol::SftpTransferDirection::Download,
+            remote_paths.first().cloned().unwrap_or_default(),
+            &local.to_string_lossy(),
+            0,
+        );
+        let job = Job::Scp(ScpJob {
+            info: info.clone(),
+            control: Arc::new(TransferControl::default()),
+            events: self.events.clone(),
+            spec: spec.clone(),
+            resolver: resolver.clone(),
+            kind: ScpJobKind::Download {
+                remote_paths: remote_paths.to_vec(),
+                local_target: local,
+                recursive,
+            },
+        });
+        self.schedule(info, job)
+    }
+
+    fn new_info(
+        &self,
+        session_id: &str,
+        direction: rabby_protocol::SftpTransferDirection,
+        source: String,
+        target: &str,
+        total: u64,
+    ) -> SftpTransferInfo {
+        let id = format!(
+            "t-{}",
+            self.next_transfer_id.fetch_add(1, Ordering::Relaxed)
+        );
+        SftpTransferInfo {
+            transfer_id: id,
+            session_id: session_id.to_string(),
+            direction,
+            source,
+            target: target.to_string(),
+            transferred: 0,
+            total,
+            state: SftpTransferState::Running,
+            error_code: None,
+            error_message: None,
+        }
+    }
+
+    async fn start_transfer(
+        &self,
+        info: SftpTransferInfo,
+        client: Arc<rabby_adapter_ssh::sftp::SftpClient>,
+        kind: TransferKind,
+    ) -> Result<SftpTransferInfo, SftpRpcError> {
+        let job = Job::Sftp(TransferJob {
+            info: info.clone(),
+            control: Arc::new(TransferControl::default()),
+            client,
+            events: self.events.clone(),
+            kind,
+        });
+        self.schedule(info, job)
+    }
+
+    fn schedule(
+        &self,
+        info: SftpTransferInfo,
+        job: Job,
+    ) -> Result<SftpTransferInfo, SftpRpcError> {
+        if self.pending.load(Ordering::SeqCst) >= MAX_PENDING_TRANSFERS {
+            return Err(SftpRpcError::new(
+                "sftp_limit_exceeded",
+                "too many pending SFTP transfers",
+            ));
+        }
+        let control = Arc::clone(&job_control(&job));
+        let key = format!("{}:{}", info.session_id, info.transfer_id);
+        self.transfers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key.clone(), Arc::clone(&control));
+        self.active_infos
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key.clone(), info.clone());
+        self.pending.fetch_add(1, Ordering::SeqCst);
+
+        let semaphore = Arc::clone(&self.semaphore);
+        let transfers = Arc::clone(&self.transfers);
+        let pending = Arc::clone(&self.pending);
+        let active_infos = Arc::clone(&self.active_infos);
+        tokio::spawn(async move {
+            let _permit = semaphore.acquire_owned().await;
+            job.run().await;
+            let _ = transfers.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+            let _ = active_infos.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+            pending.fetch_sub(1, Ordering::SeqCst);
+        });
+        Ok(info)
+    }
+
+    pub fn cancel(&self, session_id: &str, transfer_id: &str) -> Result<(), SftpRpcError> {
+        let key = format!("{session_id}:{transfer_id}");
+        let control = self
+            .transfers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| SftpRpcError::new("sftp_not_found", "transfer not found"))?;
+        control.cancel();
+        Ok(())
+    }
+
+    pub fn active_transfers(&self, session_id: &str) -> Vec<SftpTransferInfo> {
+        let prefix = format!("{session_id}:");
+        self.active_infos
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+
+    /// Close one session's SFTP connection, cancel its transfers and remove
+    /// its staging directory. Idempotent.
+    pub async fn close_session(&self, session_id: &str) {
+        let prefix = format!("{session_id}:");
+        {
+            let mut active = self.active_infos.lock().unwrap_or_else(|p| p.into_inner());
+            active.retain(|k, _| !k.starts_with(&prefix));
+            let transfers = self.transfers.lock().unwrap_or_else(|p| p.into_inner());
+            let keys: Vec<String> = transfers
+                .keys()
+                .filter(|k| k.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for key in keys {
+                if let Some(control) = transfers.get(&key) {
+                    control.cancel();
+                }
+            }
+        }
+        let session = self
+            .sessions
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(session_id);
+        if let Some(session) = session {
+            session.disconnect().await;
+        }
+        let staging_dir = self.staging_root.join(format!(
+            "s-{}",
+            super::model::path_hash(session_id)
+        ));
+        let _ = tokio::fs::remove_dir_all(staging_dir).await;
+    }
+
+    /// Close all SFTP sessions (called on Core graceful shutdown).
+    pub async fn close_all(&self) {
+        let ids: Vec<String> = self
+            .sessions
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            self.close_session(&id).await;
+        }
+    }
+}
+
+fn to_entries(files: Vec<rabby_adapter_ssh::sftp::SftpFile>) -> Vec<SftpFileEntry> {
+    files
+        .into_iter()
+        .map(|f| SftpFileEntry {
+            name: f.name,
+            path: f.path,
+            is_dir: f.is_dir,
+            is_symlink: f.is_symlink,
+            size: f.size,
+            modified: f.modified,
+            mode: f.mode,
+            mode_string: f.mode_string,
+        })
+        .collect()
+}
+
+fn map_adapter(e: rabby_adapter_ssh::AdapterError) -> SftpRpcError {
+    SftpRpcError {
+        code: e.code(),
+        message: e.to_string(),
+    }
+}
+
+async fn delete_recursive(
+    client: &rabby_adapter_ssh::sftp::SftpClient,
+    path: &str,
+    depth: usize,
+) -> Result<(), SftpRpcError> {
+    const MAX_DEPTH: usize = 32;
+    if depth > MAX_DEPTH {
+        return Err(SftpRpcError::new(
+            "sftp_limit_exceeded",
+            "directory depth limit exceeded",
+        ));
+    }
+    for entry in client.readdir(path).await.map_err(map_adapter)? {
+        if entry.is_symlink {
+            client.remove(&entry.path).await.map_err(map_adapter)?;
+        } else if entry.is_dir {
+            // The recursive call removes the child directory itself (rmdir at
+            // the end of delete_recursive); calling rmdir again here would fail
+            // with `sftp_not_found` after the first nested directory and abort
+            // the whole recursive delete.
+            Box::pin(delete_recursive(client, &entry.path, depth + 1)).await?;
+        } else {
+            client.remove(&entry.path).await.map_err(map_adapter)?;
+        }
+    }
+    client.rmdir(path).await.map_err(map_adapter)
+}
+
+fn job_control(job: &Job) -> Arc<TransferControl> {
+    match job {
+        Job::Sftp(j) => Arc::clone(&j.control),
+        Job::Scp(j) => Arc::clone(&j.control),
+    }
+}

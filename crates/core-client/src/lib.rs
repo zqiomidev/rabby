@@ -28,7 +28,8 @@ pub use dto::{
     PluginListResult, ProfileImportResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
     ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
     SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
-    SessionResizeResult, SessionSnapshotResult, SessionStatsResult, SystemStatus, WaitMatch,
+    SessionResizeResult, SessionSnapshotResult, SessionStatsResult, SftpListResult,
+    SftpStagedResult, SftpTransferResult, SftpTransfersResult, SystemStatus, WaitMatch,
 };
 pub use error::{
     response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
@@ -37,8 +38,9 @@ pub use error::{
 pub use events::AsyncEventConnection;
 pub use input::{encode_base64, encode_session_input};
 pub use launch::{
-    ensure_core_running, ensure_core_running_with, locate_core_binary, probe_core,
-    CoreStartOutcome, EnsureOptions, CORE_ENV_VAR, DEFAULT_START_POLL_MS, DEFAULT_START_TIMEOUT_MS,
+    ensure_core_endpoint, ensure_core_endpoint_with, ensure_core_running, ensure_core_running_with,
+    locate_core_binary, probe_core, resolve_endpoint, CoreStartOutcome, EndpointSource,
+    EnsureOptions, ResolvedEndpoint, CORE_ENV_VAR, DEFAULT_START_POLL_MS, DEFAULT_START_TIMEOUT_MS,
 };
 pub use params::{
     require_non_empty, CommandRunParams, HooksSubscribeParams, PluginActionParams, PluginHelloParams,
@@ -46,7 +48,9 @@ pub use params::{
     ProfileImportParams, ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
     SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
     SessionReadParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
-    SessionStatsParams, SessionWaitParams, SnapshotFormat, WaitOptions,
+    SessionStatsParams, SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams,
+    SftpDeleteParams, SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams,
+    SftpUploadParams, SnapshotFormat, WaitOptions,
 };
 pub use permissions::{PermissionDenied, PermissionPolicy};
 pub use rabby_profile::{
@@ -59,6 +63,10 @@ pub use stream::{recv_event, spawn_message_reader, stream_events, StreamOutcome}
 pub use target::{parse_target, resolve_command_target, target_to_string};
 
 /// Resolve the local IPC socket/pipe name (explicit > `RABBY_SOCKET` > default).
+///
+/// This is the non-probing name resolver (used by SDK/config helpers). Clients
+/// that connect to Core should use [`resolve_endpoint`] so the per-user daemon
+/// discovery file is honored.
 pub fn resolve_socket_name(explicit: Option<&str>) -> String {
     rabby_ipc::resolve_socket_name(explicit)
 }

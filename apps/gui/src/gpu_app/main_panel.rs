@@ -47,6 +47,17 @@ impl GuiApp {
                 self.mark_settings_dirty();
                 cx.notify();
             }
+            DragKind::SftpSidebarResize => {
+                let factor = self.ui_scale_factor().max(0.01);
+                let p = self.palette();
+                let width = (self.viewport.0 - f32::from(pos.x)) / factor;
+                self.sftp.width = Some(super::sftp::clamp_width(
+                    width,
+                    p.metric(MetricsKey::SftpSidebarMinWidth),
+                    p.metric(MetricsKey::SftpSidebarMaxWidth),
+                ));
+                cx.notify();
+            }
             DragKind::TerminalScrollbar { session_id, track_top, track_height } => {
                 self.seek_terminal_scrollbar(
                     &session_id,
@@ -268,13 +279,14 @@ impl GuiApp {
         }
 
         // Lightweight vertical scrollbar over the terminal grid (only when the
-        // session has retained scrollback). Track/thumb colors and sizes come
-        // from theme tokens; click or drag seeks the local scroll offset.
+        // session has retained scrollback), matching Tabby's ~10px track width
+        // flush with the content-area right edge. Track/thumb colors and sizes
+        // come from theme tokens; click or drag seeks the local scroll offset.
         let track_height = self.term_geometry.rows as f32 * self.term_geometry.line_height;
         if history_len > 0 && track_height > 0.0 {
             let rows = session.grid.rows().max(1) as usize;
             let total = history_len.saturating_add(rows).max(1);
-            let min_thumb = p.metric(MetricsKey::IconSizeInline);
+            let min_thumb = p.metric(MetricsKey::SpaceLg);
             let thumb_height = (track_height * rows as f32 / total as f32)
                 .max(min_thumb)
                 .min(track_height);
@@ -284,7 +296,7 @@ impl GuiApp {
             let track_top_rel = (self.term_geometry.origin_y - self.top_bar_height()).max(0.0);
             let track_top_window = self.term_geometry.origin_y;
             let hit_width = p.metric(MetricsKey::SpaceMd);
-            let track_width = p.metric(MetricsKey::SpaceXs);
+            let track_width = p.metric(MetricsKey::ScrollbarWidth);
             let click_session = session_id.to_string();
             let drag_session = session_id.to_string();
             overlays.push(
@@ -292,11 +304,11 @@ impl GuiApp {
                     .id("term-scrollbar")
                     .absolute()
                     .top(px(track_top_rel))
-                    .right(p.metric_rem(MetricsKey::SpaceXs))
+                    .right(rp(0.0))
                     .w(px(hit_width))
                     .h(px(track_height))
                     .flex()
-                    .justify_center()
+                    .justify_end()
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -324,7 +336,6 @@ impl GuiApp {
                             .relative()
                             .w(px(track_width))
                             .h(px(track_height))
-                            .rounded_full()
                             .bg(p.border_subtle)
                             .child(
                                 div()
@@ -333,7 +344,6 @@ impl GuiApp {
                                     .top(px(thumb_top))
                                     .w_full()
                                     .h(px(thumb_height))
-                                    .rounded_full()
                                     .bg(p.border_strong),
                             ),
                     )
@@ -510,7 +520,7 @@ impl GuiApp {
     }
 
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.settings_ui.open {
+        if self.settings_ui.is_open() {
             return self.render_settings_view(window, cx);
         }
         if let Some(session_id) = self.active_session_id() {
@@ -681,6 +691,7 @@ impl Render for GuiApp {
         // P0: declare the visible session before drawing; newly visible
         // sessions request a catch-up snapshot.
         self.sync_visible_sessions(cx);
+        self.sftp_sync_session(cx);
         // Flush pending settings input/save state and follow OS light/dark mode.
         self.apply_pending_input_sync(window, cx);
         let system_dark = matches!(
@@ -698,7 +709,7 @@ impl Render for GuiApp {
         let vp = window.viewport_size();
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
         self.flush_pending_settings(cx);
-        let settings_open = self.settings_ui.open;
+        let settings_open = self.settings_ui.is_open();
         if !self.profile_picker_open && !settings_open {
             self.sync_terminal_size(window, &metrics);
         }
@@ -741,13 +752,19 @@ impl Render for GuiApp {
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
+        let sftp_dialog = if self.sftp.dialog.is_some() {
+            let p = self.palette();
+            super::sftp::render_sftp_dialog(self, &p, window, cx)
+        } else {
+            None
+        };
         let connection_dialogs = self.render_connection_dialogs(cx);
         let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);
         self.sync_focus_post(window, cx);
         let root_focus = self.root_focus.clone();
 
-        // Main column: terminal body + flat bottom command dock + tmux-style
-        // session status bar (status bar stays when the dock hides).
+        // Main row: terminal column + optional right-docked SFTP file sidebar;
+        // the full-width tmux-style status bar stays below both (reconnect rightmost).
         let right = div()
             .flex()
             .flex_1()
@@ -755,9 +772,22 @@ impl Render for GuiApp {
             .min_w(rp(0.0))
             .flex_col()
             .child(main)
-            .children(bottom)
+            .children(bottom);
+        let sftp_dock = super::sftp::render_sftp_dock(self, window, cx);
+        let content_row = div()
+            .flex()
+            .flex_1()
+            .min_h(rp(0.0))
+            .min_w(rp(0.0))
+            .child(right)
+            .children(sftp_dock);
+        let middle = div()
+            .flex()
+            .flex_1()
+            .min_h(rp(0.0))
+            .flex_col()
+            .child(content_row)
             .children(status_bar);
-        let middle = right;
         let column = div()
             .size_full()
             .flex()
@@ -802,6 +832,7 @@ impl Render for GuiApp {
             .children(tab_overflow_overlay)
             .children(config_dialog)
             .children(quick_dialog)
+            .children(sftp_dialog)
             .children(connection_dialogs)
             .children(connections_ui_overlays)
             .children(mcp_connections_overlay)

@@ -40,7 +40,9 @@ impl GuiApp {
             ClientEvent::Connection(status) => self.handle_connection(status, cx),
             ClientEvent::RequestError { id, message } => {
                 if let Some(pending) = self.pending.remove(&id) {
-                    if matches!(
+                    if matches!(pending, Pending::SystemShutdown) {
+                        self.finish_gui_exit(cx);
+                    } else if matches!(
                         &pending,
                         Pending::ConnectionsEditFetch { .. }
                             | Pending::ConnectionsDuplicateFetch { .. }
@@ -57,6 +59,13 @@ impl GuiApp {
                         Pending::ThemeImportConflictFetch { .. } | Pending::ThemeImportSave { .. }
                     ) {
                         self.on_theme_import_request_error(pending, message, cx);
+                    } else if matches!(
+                        &pending,
+                        Pending::QuickCommandsRead
+                            | Pending::QuickCommandsSave { .. }
+                            | Pending::QuickCommandsCreate { .. }
+                    ) {
+                        self.on_quick_commands_request_error(pending, message, cx);
                     } else if !message.is_empty() {
                         self.notice_error(message, cx);
                     }
@@ -69,6 +78,9 @@ impl GuiApp {
             ClientEvent::CoreLaunch(_) => {}
         }
         if silent_ack {
+            return;
+        }
+        if self.gui_exit_done {
             return;
         }
         self.sync_visible_sessions(cx);
@@ -86,6 +98,8 @@ impl GuiApp {
                 self.notice = None;
                 self.sessions_synced = false;
                 self.settings_save_in_flight = false;
+                self.quick_commands_save_in_flight = false;
+                self.quick_commands_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
                 // Re-declare visibility after (re)connect.
@@ -94,6 +108,22 @@ impl GuiApp {
                 self.bootstrap_requests();
             }
             ConnectionStatus::Offline { reason } => {
+                if self.core_exiting_for_gui {
+                    // Expected disconnect caused by our own graceful shutdown
+                    // request: finish quitting instead of showing the fatal
+                    // Core-connection dialog.
+                    self.connection = status;
+                    self.pending.clear();
+                    self.finish_gui_exit(cx);
+                    return;
+                }
+                // During an update install the GUI intentionally quits after
+                // Core shuts down gracefully; do not treat that as a fatal
+                // connection error or exit before the helper takes over.
+                if self.settings_ui.about.is_installing() {
+                    self.connection = status;
+                    return;
+                }
                 let reason = reason.clone();
                 self.data_plane_supported = false;
                 self.data_plane_attached.clear();
@@ -102,6 +132,8 @@ impl GuiApp {
                 self.plugins.clear();
                 self.plugin_menu_open = false;
                 self.settings_save_in_flight = false;
+                self.quick_commands_save_in_flight = false;
+                self.quick_commands_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
                 #[cfg(not(all(test, feature = "gpu-test")))]
@@ -131,6 +163,8 @@ impl GuiApp {
                     self.mark_pending_session_failed(&id, &offline);
                 }
                 self.settings_save_in_flight = false;
+                self.quick_commands_save_in_flight = false;
+                self.quick_commands_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
             }
@@ -167,6 +201,7 @@ impl GuiApp {
             let rid = self.ipc.profile_read("global");
             self.track(rid, Pending::GlobalRead);
         }
+        self.request_quick_commands_profile();
         let subscriptions: Vec<(String, u64)> = self
             .sessions
             .iter_mut()
@@ -185,6 +220,10 @@ impl GuiApp {
 
     pub(crate) fn handle_response(&mut self, id: u64, body: Response, cx: &mut Context<Self>) {
         let pending = self.pending.remove(&id).unwrap_or(Pending::Ignore);
+        if Self::is_sftp_pending(&pending) {
+            self.sftp_handle_response(pending, body, cx);
+            return;
+        }
         match body {
             Response::Ok => match pending {
                 Pending::SessionSubscribe { session_id } => {
@@ -194,6 +233,11 @@ impl GuiApp {
                 }
                 Pending::ConnectionsDelete { id } => {
                     self.on_connections_ui_deleted(id, cx);
+                }
+                Pending::SystemShutdown => {
+                    // Core accepted the graceful shutdown request; the daemon
+                    // completes teardown and exits on its own.
+                    self.finish_gui_exit(cx);
                 }
                 _ => {}
             },
@@ -243,7 +287,7 @@ impl GuiApp {
                     None => self.absorb_session(info, true, cx),
                 }
                 self.profile_picker_open = false;
-                self.settings_ui.open = false;
+                self.settings_ui.hide();
                 self.settings_ui.dropdown = None;
                 self.settings_ui.hotkey_capture = None;
                 self.notice = None;
@@ -282,6 +326,9 @@ impl GuiApp {
             Response::McpHttpStatus { servers } => {
                 self.apply_mcp_status_response(servers, pending, cx);
             }
+            Response::SyncStatus(status) => {
+                self.apply_sync_status_response(status, pending, cx);
+            }
             Response::DataPlane(_) => {}
             Response::PluginList { plugins } => {
                 self.apply_plugin_list(plugins);
@@ -306,7 +353,26 @@ impl GuiApp {
             // P0: chunked snapshots are consumed by clients that opt into
             // `session.snapshotSlice`; the GUI currently asks for one snapshot.
             Response::SnapshotSlice(_) | Response::Metrics(_) => {}
+            Response::SftpListed { .. }
+            | Response::SftpTransfer { .. }
+            | Response::SftpStaged { .. }
+            | Response::SftpTransfers { .. } => {}
         }
+    }
+
+    fn is_sftp_pending(pending: &Pending) -> bool {
+        matches!(
+            pending,
+            Pending::SftpOpen { .. }
+                | Pending::SftpList { .. }
+                | Pending::SftpMkdir { .. }
+                | Pending::SftpRename { .. }
+                | Pending::SftpDelete { .. }
+                | Pending::SftpUpload { .. }
+                | Pending::SftpDownload { .. }
+                | Pending::SftpStage { .. }
+                | Pending::SftpCancel
+        )
     }
 
     pub(crate) fn handle_error_response(
@@ -316,9 +382,44 @@ impl GuiApp {
         message: &str,
         cx: &mut Context<Self>,
     ) {
+        if Self::is_sftp_pending(&pending) {
+            self.sftp_handle_error(pending, code, message, cx);
+            return;
+        }
         match pending {
+            Pending::SystemShutdown => {
+                // Shutdown RPC failed (or Core rejected it): do not hang the
+                // GUI exit; let the bounded timeout / offline path finish.
+                self.finish_gui_exit(cx);
+            }
             Pending::Ignore | Pending::SettingsValidate => {}
             Pending::McpHttpStatus => {}
+            Pending::SyncStatus => {
+                // Status polling failure stays quiet; Core offline already has
+                // its own connection indicator.
+            }
+            Pending::SyncRun => {
+                self.settings_ui.sync_in_flight = false;
+                self.notice_error(
+                    t_args(
+                        "notices.sync_failed_code",
+                        &[("code", code.to_string()), ("message", message.to_string())],
+                    ),
+                    cx,
+                );
+                cx.notify();
+            }
+            Pending::SyncSetPassword => {
+                self.settings_ui.sync_password_in_flight = false;
+                self.set_field_error(
+                    crate::settings_config::SYNC_FIELD_WEBDAV_PASSWORD,
+                    Some(t_args(
+                        "settings.config_sync.errors.password_save_failed",
+                        &[("message", message.to_string())],
+                    )),
+                );
+                cx.notify();
+            }
             Pending::McpHttpControl { action } => {
                 self.settings_ui.mcp_control_in_flight = false;
                 self.notice_error(
@@ -594,6 +695,54 @@ impl GuiApp {
                 );
                 self.pending_focus = Some(FocusTarget::Terminal);
             }
+            Pending::SerialBaudCreate {
+                session_id,
+                profile_id,
+                attempt,
+                draft,
+                baud_rate,
+            } => {
+                if code == "already_exists" && attempt < 20 {
+                    let mut existing: HashSet<String> = self
+                        .profile_summaries
+                        .iter()
+                        .map(|summary| summary.id.clone())
+                        .collect();
+                    existing.insert(profile_id);
+                    let base_id = quick_connect::ProfileDraft::base_id(&draft);
+                    let next_id =
+                        quick_connect::next_suffixed_id(&base_id, &existing, attempt + 1);
+                    let content = quick_connect::ProfileDraft::yaml_for_id(&draft, &next_id);
+                    let rid = self.ipc.profile_create(&next_id, &content);
+                    self.track(
+                        rid,
+                        Pending::SerialBaudCreate {
+                            session_id,
+                            profile_id: next_id,
+                            attempt: attempt + 1,
+                            draft,
+                            baud_rate,
+                        },
+                    );
+                } else {
+                    self.notice_error(
+                        t_args("quick.create_failed", &[("message", message.to_string())]),
+                        cx,
+                    );
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                }
+            }
+            Pending::SerialReconnectFetch { session_id, .. } => {
+                // Refreshing the Profile failed: fall back to the in-place
+                // reconnect so the action still targets the existing session.
+                let rid = self.ipc.session_reconnect(&session_id);
+                self.track(
+                    rid,
+                    Pending::SessionReconnect {
+                        session_id,
+                    },
+                );
+            }
             Pending::SessionSnapshot { session_id } => {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.snapshot_in_flight = false;
@@ -627,6 +776,50 @@ impl GuiApp {
             }
             Pending::SessionStats { .. } => {
                 self.stats_in_flight = false;
+            }
+            Pending::QuickCommandsRead => {
+                self.notice_error(
+                    t_args(
+                        "notices.read_profile_for_quick_failed",
+                        &[
+                            (
+                                "config",
+                                crate::quick_commands::QUICK_COMMANDS_PROFILE_ID.to_string(),
+                            ),
+                            ("message", message.to_string()),
+                        ],
+                    ),
+                    cx,
+                );
+            }
+            Pending::QuickCommandsSave { actions, .. } => {
+                if code == "builtin_read_only" || code == "not_found" {
+                    // Built-in quick-commands Profile is read-only (or there is
+                    // no user file yet): materialise the local Profile via
+                    // `profile.create`, preserving queued mutations in order.
+                    self.quick_commands_save_in_flight = false;
+                    let mut all = actions;
+                    all.extend(self.quick_commands_save_queue.drain(..));
+                    self.quick_commands_save_queue = all;
+                    self.start_quick_commands_create(cx);
+                    return;
+                }
+                self.quick_commands_save_in_flight = false;
+                let mut all = actions;
+                all.extend(self.quick_commands_save_queue.drain(..));
+                let _ = self.quick_commands_store.revert_to_persisted();
+                self.on_quick_commands_profile_changed(cx);
+                self.fail_quick_commands_actions(all, message, cx);
+                self.request_quick_commands_profile();
+            }
+            Pending::QuickCommandsCreate { actions, .. } => {
+                self.quick_commands_save_in_flight = false;
+                let mut all = actions;
+                all.extend(self.quick_commands_save_queue.drain(..));
+                let _ = self.quick_commands_store.revert_to_persisted();
+                self.on_quick_commands_profile_changed(cx);
+                self.fail_quick_commands_actions(all, message, cx);
+                self.request_quick_commands_profile();
             }
             Pending::QuickCommandFetch { profile_id, .. } => {
                 let msg = t_args(
