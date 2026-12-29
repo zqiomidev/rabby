@@ -288,7 +288,6 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     // Redundant notices are gone (back-to-bottom, copy/paste success,
     // focus-mode toggle, editor save/format notices).
     for removed in [
-        "notices.back_to_bottom",
         "notices.copy_done",
         "notices.paste_done",
         "notices.focus_on",
@@ -325,6 +324,49 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
         };
         assert!(source.contains(kept), "required notice removed: {kept}");
     }
+}
+
+#[test]
+fn terminal_scrollback_indicator_is_removed_and_scrollbar_is_tokenized() {
+    let app = source("gpu_app");
+    let main_panel = source("gpu_app/main_panel.rs");
+    for removed in [
+        "scrollback-indicator",
+        "scroll-to-bottom",
+        "main.rolled_back",
+        "main.back_to_bottom",
+        "notices.back_to_bottom",
+    ] {
+        assert!(
+            !app.contains(removed),
+            "removed scrollback indicator still referenced: {removed}"
+        );
+        assert!(
+            !main_panel.contains(removed),
+            "removed scrollback indicator still in main_panel: {removed}"
+        );
+    }
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+    for removed_key in ["rolled_back:", "back_to_bottom:"] {
+        assert!(
+            !zh.contains(removed_key),
+            "removed scrollback locale key still present (zh): {removed_key}"
+        );
+        assert!(
+            !en.contains(removed_key),
+            "removed scrollback locale key still present (en): {removed_key}"
+        );
+    }
+    // Lightweight scrollbar: themed metric tokens only, no bare colors/sizes.
+    assert!(main_panel.contains("term-scrollbar"));
+    assert!(main_panel.contains("term-scrollbar-thumb"));
+    assert!(main_panel.contains("DragKind::TerminalScrollbar"));
+    assert!(main_panel.contains("seek_terminal_scrollbar"));
+    assert!(main_panel.contains("MetricsKey::IconSizeInline"));
+    assert!(main_panel.contains("MetricsKey::SpaceMd"));
+    assert!(main_panel.contains("MetricsKey::SpaceXs"));
+    assert!(!main_panel.contains("rgb("));
 }
 
 #[test]

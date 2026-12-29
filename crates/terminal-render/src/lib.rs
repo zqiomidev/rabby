@@ -629,7 +629,10 @@ pub struct TerminalGrid {
 }
 
 impl TerminalGrid {
-    pub const DEFAULT_MAX_HISTORY: usize = 1000;
+    /// Default local scrollback capacity (matches the product default
+    /// `terminal.scrollback_lines = 10000`; the GUI sets the effective value
+    /// from configuration explicitly).
+    pub const DEFAULT_MAX_HISTORY: usize = 10_000;
 
     pub fn new(cols: u16, rows: u16) -> Self {
         let cols = cols.max(1);
@@ -774,6 +777,14 @@ impl TerminalGrid {
         let max = self.history.len() as isize;
         let next = (self.history_offset as isize + delta).clamp(0, max);
         self.history_offset = next as usize;
+        self.history_offset
+    }
+
+    /// Jump to an absolute history offset (0 = live bottom, `history_len()` =
+    /// oldest retained line), clamped to the available history. Used by the
+    /// scrollbar thumb/track interaction.
+    pub fn set_scroll_offset(&mut self, offset: usize) -> usize {
+        self.history_offset = offset.min(self.history.len());
         self.history_offset
     }
 
@@ -936,17 +947,23 @@ impl TerminalGrid {
                 lines: cache.lines.clone(),
             };
         }
-        // Scrolled view: history tail followed by the top of the live viewport.
+        // Scrolled view: the retained history is a contiguous stream above the
+        // live viewport. Offset `o` starts the window `o` lines above the
+        // bottom, so offsets larger than the viewport height page through the
+        // full history instead of staying pinned to the newest history rows.
         let rows = self.rows as usize;
-        let take = self.history_offset.min(self.history.len()).min(rows);
+        let hist_len = self.history.len();
+        let offset = self.history_offset.min(hist_len);
+        let hist_start = hist_len - offset;
+        let hist_take = offset.min(rows);
         let mut lines: Vec<DrawLine> = Vec::with_capacity(rows);
-        let hist_start = self.history.len().saturating_sub(take);
-        for (idx, line) in self.history.iter().skip(hist_start).take(take).enumerate() {
+        for (idx, line) in self.history.iter().skip(hist_start).take(hist_take).enumerate() {
             lines.push(DrawLine { row: idx as u16, spans: line.spans.clone() });
         }
-        for (row, slots) in self.cells.iter().enumerate().take(rows.saturating_sub(take)) {
+        let live_take = rows.saturating_sub(hist_take);
+        for (row, slots) in self.cells.iter().enumerate().take(live_take) {
             lines.push(DrawLine {
-                row: (take + row) as u16,
+                row: (hist_take + row) as u16,
                 spans: build_spans(slots, &self.styles),
             });
         }
@@ -1923,6 +1940,117 @@ mod tests {
         assert_eq!(hist.spans[0].style, EXTENDED_STYLE_FLAG | 1);
         assert_eq!(hist.spans[0].resolved.fg, StyleColor::Ansi(2));
         assert!(hist.spans[0].resolved.flags.contains(StyleFlags::BOLD));
+    }
+
+    #[test]
+    fn scrolled_frame_pages_beyond_viewport_rows_and_clamps() {
+        let mut grid = TerminalGrid::new(8, 3);
+        grid.apply_snapshot(&snapshot(
+            vec![
+                LineDelta { row: 0, runs: vec![run(0, "l000", 0)] },
+                LineDelta { row: 1, runs: vec![run(0, "l001", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "l002", 0)] },
+            ],
+            8,
+            3,
+        ))
+        .unwrap();
+        for step in 0..5u64 {
+            let start = 1 + step as usize;
+            let (a, b, c) = (
+                format!("l{:03}", start),
+                format!("l{:03}", start + 1),
+                format!("l{:03}", start + 2),
+            );
+            grid.apply_delta(&full_delta(11 + step, &[&a, &b, &c])).unwrap();
+        }
+        assert_eq!(grid.history_len(), 5);
+        assert_eq!(row_texts(&grid.frame()), vec!["l005", "l006", "l007"]);
+
+        // One line back: newest history row + first two live rows.
+        assert_eq!(grid.scroll_lines(1), 1);
+        assert_eq!(row_texts(&grid.frame()), vec!["l004", "l005", "l006"]);
+
+        // Beyond one viewport height the window keeps paging through history
+        // (regression: it previously stayed pinned to the newest rows).
+        assert_eq!(grid.scroll_lines(3), 4);
+        assert_eq!(row_texts(&grid.frame()), vec!["l001", "l002", "l003"]);
+
+        // Top clamp: large deltas cannot exceed the retained history.
+        assert_eq!(grid.scroll_lines(99), 5);
+        assert_eq!(grid.scroll_lines(1), 5);
+        assert_eq!(row_texts(&grid.frame()), vec!["l000", "l001", "l002"]);
+
+        // Bottom clamp and absolute setter clamp.
+        assert_eq!(grid.scroll_lines(-99), 0);
+        assert_eq!(row_texts(&grid.frame()), vec!["l005", "l006", "l007"]);
+        assert_eq!(grid.set_scroll_offset(3), 3);
+        assert_eq!(row_texts(&grid.frame()), vec!["l002", "l003", "l004"]);
+        assert_eq!(grid.set_scroll_offset(usize::MAX), 5);
+        assert_eq!(row_texts(&grid.frame()), vec!["l000", "l001", "l002"]);
+        assert_eq!(grid.set_scroll_offset(0), 0);
+        assert_eq!(row_texts(&grid.frame()), vec!["l005", "l006", "l007"]);
+    }
+
+    #[test]
+    fn continuous_scroll_reaches_full_configured_history_capacity() {
+        let mut grid = TerminalGrid::new(8, 4);
+        grid.set_max_history(500);
+        grid.apply_snapshot(&snapshot(
+            (0..4)
+                .map(|row| LineDelta {
+                    row,
+                    runs: vec![run(0, &format!("line-{row:03}"), 0)],
+                })
+                .collect(),
+            8,
+            4,
+        ))
+        .unwrap();
+        for i in 4..304usize {
+            let rows: Vec<String> = (i - 3..=i).map(|n| format!("line-{n:03}")).collect();
+            let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+            grid.apply_delta(&full_delta(11 + (i - 4) as u64, &refs)).unwrap();
+        }
+        assert_eq!(grid.history_len(), 300, "all scrolled lines within capacity are kept");
+        let history_len = grid.history_len();
+
+        // Wheel/PageUp style repeated upward scrolling must keep moving until
+        // the very top of the configured scrollback instead of stopping after
+        // one viewport height.
+        let mut steps = 0;
+        loop {
+            let before = grid.scroll_offset();
+            let after = grid.scroll_lines(17);
+            steps += 1;
+            assert!(steps < 100, "scrolling failed to converge");
+            if after == before {
+                break;
+            }
+            assert!(after > before);
+            let expected_first = format!("line-{:03}", history_len - after);
+            assert_eq!(row_texts(&grid.frame())[0], expected_first);
+        }
+        assert_eq!(steps, ((history_len + 16) / 17) + 1);
+        assert_eq!(grid.scroll_offset(), history_len);
+        assert_eq!(
+            row_texts(&grid.frame()),
+            vec!["line-000", "line-001", "line-002", "line-003"]
+        );
+
+        // Mid-history window is arbitrary (not pinned to the newest rows).
+        assert_eq!(grid.set_scroll_offset(150), 150);
+        assert_eq!(
+            row_texts(&grid.frame()),
+            vec!["line-150", "line-151", "line-152", "line-153"]
+        );
+        // Bottom clamp restores live following.
+        assert_eq!(grid.scroll_lines(-1000), 0);
+        assert_eq!(grid.scroll_offset(), 0);
+        assert_eq!(
+            row_texts(&grid.frame()),
+            vec!["line-300", "line-301", "line-302", "line-303"]
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! Methods remain inherent `GuiApp` methods so callers keep the same API.
 
 mod focus;
+mod history;
 mod input;
 mod ipc_events;
 mod picker;

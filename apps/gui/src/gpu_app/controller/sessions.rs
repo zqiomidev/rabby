@@ -10,7 +10,7 @@ use gpui::{
     AppContext, Context, Window,
 };
 use rabby_protocol::{
-    ConnectionType, SessionInfo, SessionState, TerminalDelta, TerminalSnapshot,
+    ConnectionType, SessionInfo, SessionState, TerminalDelta,
 };
 use rabby_terminal_render::TerminalGrid;
 use rabby_ui_kit::TabItem;
@@ -22,6 +22,26 @@ use crate::frame_pipeline::{
 use crate::i18n::{t, t_args};
 use crate::ipc_client::ConnectionStatus;
 
+
+impl GuiApp {
+    /// Effective scrollback line capacity for a session opened under
+    /// `profile_id`: explicit Profile `terminal.scrollback_lines` wins over the
+    /// global `terminal.scrollback_lines` value (same resolution as Core).
+    pub(crate) fn session_scrollback_lines(&self, profile_id: &str) -> usize {
+        let profile_override = self
+            .profile_meta
+            .get(profile_id)
+            .and_then(|meta| meta.scrollback_lines);
+        rabby_profile::effective_scrollback_lines(Some(self.terminal_ui.scrollback_lines), profile_override)
+    }
+
+    fn new_session_grid(&self, profile_id: &str, cols: u16, rows: u16) -> (TerminalGrid, usize) {
+        let scrollback_lines = self.session_scrollback_lines(profile_id);
+        let mut grid = TerminalGrid::new(cols, rows);
+        grid.set_max_history(scrollback_lines);
+        (grid, scrollback_lines)
+    }
+}
 
 impl GuiApp {
     pub(crate) fn open_session_for_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
@@ -63,16 +83,20 @@ impl GuiApp {
             profile_revision: 0,
             recording: false,
         };
+        let (grid, scrollback_lines) = self.new_session_grid(profile_id, 80, 24);
         let view = SessionView {
             info: info.clone(),
             name: name.clone(),
             title: None,
-            grid: TerminalGrid::new(80, 24),
+            grid,
             has_snapshot: false,
             subscribed: false,
             snapshot_in_flight: false,
             history_loaded: false,
             history_in_flight: false,
+            history_dirty: false,
+            pending_history: None,
+            scrollback_lines,
             sent_size: None,
             selection: None,
             selecting: false,
@@ -761,7 +785,7 @@ impl GuiApp {
             session.info = info.clone();
             session.name = name.clone();
         } else {
-            let grid = TerminalGrid::new(80, 24);
+            let (grid, scrollback_lines) = self.new_session_grid(&profile_id, 80, 24);
             let session = SessionView {
                 info: info.clone(),
                 name: name.clone(),
@@ -772,6 +796,9 @@ impl GuiApp {
                 snapshot_in_flight: false,
                 history_loaded: false,
                 history_in_flight: false,
+                history_dirty: false,
+                pending_history: None,
+                scrollback_lines,
                 sent_size: None,
                 selection: None,
                 selecting: false,
@@ -885,74 +912,6 @@ impl GuiApp {
         self.rebuild_picker_items();
     }
 
-    pub(crate) fn apply_snapshot(&mut self, snapshot: &TerminalSnapshot) {
-        let mut applied = false;
-        let mut need_history = false;
-        if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
-            // Preserve local scrollback across reconnect/resizes: only after
-            // the new grid accepted the snapshot, carry the previous history
-            // over. Core history is fetched once when the local history is
-            // still empty (e.g. after GUI/Core restart).
-            let mut grid = TerminalGrid::new(snapshot.cols.max(1), snapshot.rows.max(1));
-            if grid.apply_snapshot(snapshot).is_ok() {
-                grid.set_max_history(TerminalGrid::DEFAULT_MAX_HISTORY);
-                let old_history = session.grid.take_history();
-                if !old_history.is_empty() {
-                    grid.set_history(old_history);
-                }
-                session.grid = grid;
-                session.shape_generation = session.shape_generation.wrapping_add(1);
-                session.has_snapshot = true;
-                applied = true;
-                if !session.history_loaded && !session.history_in_flight && session.grid.history_len() == 0 {
-                    session.history_in_flight = true;
-                    need_history = true;
-                }
-            }
-        }
-        if applied {
-            self.ipc.observe_delta(&snapshot.session_id, snapshot.seq);
-            if need_history {
-                // Only the newest local-scrollback budget is needed; the full
-                // Core history may be far larger.
-                let max_lines = TerminalGrid::DEFAULT_MAX_HISTORY as u32;
-                let rid = self.ipc.session_history(&snapshot.session_id, max_lines);
-                self.track(
-                    rid,
-                    Pending::SessionHistory {
-                        session_id: snapshot.session_id.clone(),
-                    },
-                );
-            }
-            if self.active_session_id().as_deref() == Some(snapshot.session_id.as_str()) {
-                // Snapshot replaced the grid; drop out-of-range selection.
-                if let Some(session) = self.sessions.get_mut(&snapshot.session_id) {
-                    session.selection = None;
-                }
-                self.refresh_term_search_keep_query();
-            }
-        }
-    }
-
-    /// Seed a session's local scrollback from Core's `session.history`
-    /// response. If deltas already accumulated local rows that Core's capture
-    /// covers (`grid.seq() <= history.seq`), replace them with the complete
-    /// Core history; otherwise prepend Core's older rows in front of them.
-    pub(crate) fn apply_history(&mut self, history: rabby_protocol::TerminalHistory) {
-        if let Some(session) = self.sessions.get_mut(&history.session_id) {
-            session.history_in_flight = false;
-            session.history_loaded = true;
-            if history.lines.is_empty() {
-                return;
-            }
-            if session.grid.history_len() == 0 || session.grid.seq() <= history.seq {
-                let _ = session.grid.seed_history(&history);
-            } else {
-                let _ = session.grid.prepend_history(&history);
-            }
-        }
-    }
-
     pub(crate) fn apply_delta(&mut self, delta: &TerminalDelta) {
         let outcome = self.apply_delta_inner(delta);
         if outcome == DeltaOutcome::Applied
@@ -980,6 +939,21 @@ impl GuiApp {
                 } else {
                     if scroll_on_output {
                         session.grid.scroll_to_bottom();
+                    }
+                    session.history_dirty = true;
+                    if let Some(pending) = session.pending_history.take() {
+                        match session.grid.seq().cmp(&pending.seq) {
+                            std::cmp::Ordering::Equal => {
+                                super::history::apply_history_snapshot(session, pending);
+                            }
+                            std::cmp::Ordering::Less => {
+                                session.pending_history = Some(pending);
+                            }
+                            std::cmp::Ordering::Greater => {
+                                session.history_in_flight = false;
+                                session.history_dirty = true;
+                            }
+                        }
                     }
                     applied = true;
                 }

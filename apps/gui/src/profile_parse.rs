@@ -53,6 +53,8 @@ pub struct ProfileMeta {
     pub shell_args: Vec<String>,
     pub encoding: Option<String>,
     pub cwd: Option<String>,
+    /// Explicit `terminal.scrollback_lines` override (Profile > global).
+    pub scrollback_lines: Option<u32>,
     pub theme: Option<String>,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
@@ -161,6 +163,10 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         .and_then(Value::as_str)
         .map(str::to_string)
         .or_else(|| connection.and_then(|c| c.get("cwd")).and_then(Value::as_str).map(str::to_string));
+    let scrollback_lines = terminal
+        .and_then(|t| t.get("scrollback_lines"))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
     let appearance = value.get("appearance");
     let theme = value
         .get("appearance")
@@ -217,6 +223,7 @@ pub fn parse_profile_meta(yaml: &str) -> ProfileMeta {
         shell_args,
         encoding,
         cwd,
+        scrollback_lines,
         theme,
         font_family,
         font_size,
@@ -372,6 +379,7 @@ connection:
 terminal:
   cwd: ~/app
   encoding: utf-8
+  scrollback_lines: 20000
 appearance:
   theme: paper-light
   font_family: Consolas
@@ -405,6 +413,16 @@ quick_commands:
         assert_eq!(meta.shell.as_deref(), Some("zsh"));
         assert_eq!(meta.encoding.as_deref(), Some("utf-8"));
         assert_eq!(meta.cwd.as_deref(), Some("~/app"));
+        assert_eq!(meta.scrollback_lines, Some(20_000));
+        assert_eq!(
+            rabby_profile::effective_scrollback_lines(Some(10_000), meta.scrollback_lines),
+            20_000
+        );
+        assert_eq!(
+            rabby_profile::effective_scrollback_lines(Some(10_000), Some(50)),
+            10_000,
+            "out-of-range Profile overrides fall back to the global value"
+        );
         assert_eq!(meta.theme.as_deref(), Some("paper-light"));
         assert_eq!(meta.font_family.as_deref(), Some("Consolas"));
         assert_eq!(meta.font_size, Some(14.0));

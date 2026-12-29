@@ -2,9 +2,9 @@
 //! overlays, drag-resize handler and terminal interaction overlays.
 
 use gpui::{
-    div, px, AnyElement, ClickEvent, Context, DragMoveEvent, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    div, px, AnyElement, AppContext as _, Context, DragMoveEvent, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 use std::rc::Rc;
 use rabby_protocol::SessionState;
@@ -13,7 +13,7 @@ use rabby_theme::{MetricsKey, TokenKey};
 use super::icons::{ui_icon_inline, ui_icon_nav};
 use super::settings::SettingsPage;
 use super::widgets::*;
-use super::util::{rp, to_gpui_alpha, Palette};
+use super::util::{rp, to_gpui_alpha, DragGhost, Palette};
 use super::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
 use crate::terminal_element::TerminalElement;
@@ -46,6 +46,15 @@ impl GuiApp {
                 self.sync_command_rows(cx);
                 self.mark_settings_dirty();
                 cx.notify();
+            }
+            DragKind::TerminalScrollbar { session_id, track_top, track_height } => {
+                self.seek_terminal_scrollbar(
+                    &session_id,
+                    f32::from(pos.y),
+                    track_top,
+                    track_height,
+                    cx,
+                );
             }
         }
     }
@@ -258,58 +267,78 @@ impl GuiApp {
             );
         }
 
-        // Local scrollback indicator.
-        if scroll_offset > 0 {
-            let session_owned = session_id.to_string();
+        // Lightweight vertical scrollbar over the terminal grid (only when the
+        // session has retained scrollback). Track/thumb colors and sizes come
+        // from theme tokens; click or drag seeks the local scroll offset.
+        let track_height = self.term_geometry.rows as f32 * self.term_geometry.line_height;
+        if history_len > 0 && track_height > 0.0 {
+            let rows = session.grid.rows().max(1) as usize;
+            let total = history_len.saturating_add(rows).max(1);
+            let min_thumb = p.metric(MetricsKey::IconSizeInline);
+            let thumb_height = (track_height * rows as f32 / total as f32)
+                .max(min_thumb)
+                .min(track_height);
+            let travel = (track_height - thumb_height).max(0.0);
+            let progress = (scroll_offset as f32 / history_len as f32).clamp(0.0, 1.0);
+            let thumb_top = travel * (1.0 - progress);
+            let track_top_rel = (self.term_geometry.origin_y - self.top_bar_height()).max(0.0);
+            let track_top_window = self.term_geometry.origin_y;
+            let hit_width = p.metric(MetricsKey::SpaceMd);
+            let track_width = p.metric(MetricsKey::SpaceXs);
+            let click_session = session_id.to_string();
+            let drag_session = session_id.to_string();
             overlays.push(
                 div()
+                    .id("term-scrollbar")
                     .absolute()
-                    .bottom(p.metric_rem(MetricsKey::SpaceSm))
-                    .right(p.metric_rem(MetricsKey::SpaceMd))
+                    .top(px(track_top_rel))
+                    .right(p.metric_rem(MetricsKey::SpaceXs))
+                    .w(px(hit_width))
+                    .h(px(track_height))
                     .flex()
-                    .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceSm))
-                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                    .py(p.metric_rem(MetricsKey::SpaceXs))
-                    .rounded_full()
-                    .bg(p.bg_elevated)
-                    .border(p.metric_rem(MetricsKey::BorderWidth))
-                    .border_color(p.accent)
-                    .shadow_md()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .id("scrollback-indicator")
-                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .text_color(p.accent)
-                            .child(SharedString::from(t_args(
-                                "main.rolled_back",
-                                &[("lines", scroll_offset.to_string())],
-                            ))),
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.seek_terminal_scrollbar(
+                                &click_session,
+                                f32::from(event.position.y),
+                                track_top_window,
+                                track_height,
+                                cx,
+                            );
+                        }),
+                    )
+                    .on_drag(
+                        DragKind::TerminalScrollbar {
+                            session_id: drag_session,
+                            track_top: track_top_window,
+                            track_height,
+                        },
+                        move |_drag, _offset, _window, cx| cx.new(|_| DragGhost::hidden(&p)),
                     )
                     .child(
                         div()
-                            .id("scroll-to-bottom")
-                            .px(p.metric_rem(MetricsKey::SpaceSm))
-                            .py(p.metric_rem(MetricsKey::SpaceXxs))
-                            .rounded(p.metric_rem(MetricsKey::RadiusMd))
-                            .bg(p.accent)
-                            .text_color(p.text_inverse)
-                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                if let Some(session) = this.sessions.get_mut(&session_owned) {
-                                    session.grid.scroll_to_bottom();
-                                }
-                                this.refresh_term_search_keep_query();
-                                cx.notify();
-                            }))
-                            .child(SharedString::from(t("main.back_to_bottom"))),
+                            .relative()
+                            .w(px(track_width))
+                            .h(px(track_height))
+                            .rounded_full()
+                            .bg(p.border_subtle)
+                            .child(
+                                div()
+                                    .id("term-scrollbar-thumb")
+                                    .absolute()
+                                    .top(px(thumb_top))
+                                    .w_full()
+                                    .h(px(thumb_height))
+                                    .rounded_full()
+                                    .bg(p.border_strong),
+                            ),
                     )
                     .into_any_element(),
             );
-            let _ = history_len;
         }
 
         container.child(content).children(overlays).into_any_element()
