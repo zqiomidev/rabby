@@ -3,16 +3,16 @@
 use super::*;
 
 impl GuiApp {
+    /// Switch the main content view to Settings (settings is not a tab; the
+    /// terminal tabs/sessions stay intact underneath and return on close).
     pub(in crate::gpu_app) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_ui.open {
+        if self.settings_ui.is_open() {
             if let Some(handle) = &self.root_focus {
                 window.focus(handle, cx);
             }
             return;
         }
-        let new_tab = !self.settings_ui.tab_open;
-        self.settings_ui.tab_open = true;
-        self.settings_ui.open = true;
+        self.settings_ui.show();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
@@ -21,23 +21,24 @@ impl GuiApp {
         self.bottom_menu_open = false;
         self.overflow_open = false;
         self.quick_dialog = None;
-        if new_tab {
-            if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
-                let rid = self.ipc.profile_read("global");
-                self.track(rid, Pending::GlobalRead);
-            }
-            self.sync_settings_ui_from_doc();
-            self.apply_pending_input_sync(window, cx);
-            if matches!(self.connection, ConnectionStatus::Online { .. }) {
-                let rid = self.ipc.profile_validate("global");
-                self.track(rid, Pending::SettingsValidate);
-            }
-            if self.settings_ui.page == SettingsPage::Plugins {
-                self.request_plugin_list();
-            }
-            if self.settings_ui.page == SettingsPage::Mcp {
-                self.request_mcp_status();
-            }
+        if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+        }
+        self.sync_settings_ui_from_doc();
+        self.apply_pending_input_sync(window, cx);
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_validate("global");
+            self.track(rid, Pending::SettingsValidate);
+        }
+        if self.settings_ui.page == SettingsPage::Plugins {
+            self.request_plugin_list();
+        }
+        if self.settings_ui.page == SettingsPage::Mcp {
+            self.request_mcp_status();
+        }
+        if self.settings_ui.page == SettingsPage::ConfigSync {
+            self.request_sync_status();
         }
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
@@ -47,31 +48,17 @@ impl GuiApp {
 
 }
 impl GuiApp {
-    /// Leave the settings tab without closing it (Esc returns to terminal).
+    /// Leave the Settings main view and return to the preserved terminal
+    /// surface (Esc / Ctrl+W / clicking a terminal tab). Sessions are not
+    /// reconnected and their grid/focus state stays untouched.
     pub(in crate::gpu_app) fn deactivate_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             return;
         }
-        self.settings_ui.open = false;
+        self.settings_ui.hide();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.mcp_connections_open = false;
-        self.settings_ui.hotkey_capture_error = None;
-        self.focus_terminal(window, cx);
-        self.settings_ui.mcp_connections_open = false;
-        cx.notify();
-    }
-
-}
-impl GuiApp {
-    pub(in crate::gpu_app) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open && !self.settings_ui.tab_open {
-            return;
-        }
-        self.settings_ui.tab_open = false;
-        self.settings_ui.open = false;
-        self.settings_ui.dropdown = None;
-        self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
         self.focus_terminal(window, cx);
         cx.notify();
@@ -80,8 +67,8 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(in crate::gpu_app) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_ui.open {
-            self.close_settings(window, cx);
+        if self.settings_ui.is_open() {
+            self.deactivate_settings(window, cx);
         } else {
             self.open_settings(window, cx);
         }
@@ -104,6 +91,9 @@ impl GuiApp {
         }
         if page == SettingsPage::Mcp {
             self.sync_mcp_form_from_doc();
+        }
+        if page == SettingsPage::ConfigSync {
+            self.sync_sync_form_from_doc();
         }
         if page == SettingsPage::ConfigFile && !self.settings_ui.config_dirty {
             self.sync_config_text_from_doc();
@@ -132,6 +122,9 @@ impl GuiApp {
         if page == SettingsPage::Mcp {
             self.request_mcp_status();
         }
+        if page == SettingsPage::ConfigSync {
+            self.request_sync_status();
+        }
         self.settings_ui.pending_input_sync = true;
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
@@ -143,7 +136,7 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(in crate::gpu_app) fn open_section(&mut self, page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             self.open_settings(window, cx);
         }
         self.set_settings_page(page, window, cx);
@@ -167,6 +160,8 @@ impl GuiApp {
         let form = self.with_default_mcp_token(McpForm::from_data(&data));
         self.settings_ui.mcp_form = form;
         self.settings_ui.mcp_issues.clear();
+        self.settings_ui.sync_form = parse_sync_settings(content.as_deref().unwrap_or(""));
+        self.clear_sync_field_errors();
         if !self.settings_ui.config_dirty {
             let text = content.unwrap_or_else(|| {
                 crate::workspace_config::global_template_with_theme("graphite-dark")
@@ -247,6 +242,7 @@ impl GuiApp {
         self.density = extra.density;
         self.ui_scale = extra.ui_scale;
         self.close_behavior = extra.close_behavior;
+        self.exit_daemon_on_gui_close = extra.exit_daemon_on_gui_close;
         self.terminal_ui = extra.terminal;
         self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self
@@ -457,6 +453,9 @@ impl GuiApp {
             self.settings_dirty = false;
             self.settings_save_at = None;
         }
+        if self.settings_ui.page == SettingsPage::ConfigSync {
+            self.schedule_sync_status_refresh(600, cx);
+        }
         if self.settings_ui.mcp_start_after_save
             && self.settings_ui.desired_content.is_none()
         {
@@ -479,7 +478,11 @@ impl GuiApp {
 
 }
 impl GuiApp {
-    pub(super) fn set_field_error(&mut self, field: &'static str, message: Option<String>) {
+    pub(in crate::gpu_app) fn set_field_error(
+        &mut self,
+        field: &'static str,
+        message: Option<String>,
+    ) {
         match message {
             Some(msg) => {
                 self.settings_ui.field_errors.insert(field, msg);
@@ -641,6 +644,16 @@ impl GuiApp {
                 }
             },
             other => {
+                if matches!(
+                    other,
+                    SettingsField::SyncWebdavUrl
+                        | SettingsField::SyncWebdavUsername
+                        | SettingsField::SyncWebdavRemotePath
+                        | SettingsField::SyncWebdavPassword
+                ) {
+                    self.apply_sync_text_field(other, value, cx);
+                    return;
+                }
                 {
                     let form = &mut self.settings_ui.mcp_form;
                     match other {

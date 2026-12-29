@@ -205,7 +205,7 @@ fn config_page_profile_picker_keeps_settings_page_open() {
         .nth(1)
         .and_then(|rest| rest.split("fn close_profile_picker(").next())
         .expect("open_profile_picker present");
-    assert!(!open_picker.contains("settings_ui.open = false"));
+    assert!(!open_picker.contains("settings_ui.hide()"));
     assert!(open_picker.contains("self.profile_picker_open = true"));
 
     let close_picker = app
@@ -213,8 +213,8 @@ fn config_page_profile_picker_keeps_settings_page_open() {
         .nth(1)
         .and_then(|rest| rest.split("fn clear_recent_profiles(").next())
         .expect("close_profile_picker present");
-    assert!(!close_picker.contains("settings_ui.open = false"));
-    assert!(close_picker.contains("if self.settings_ui.open"));
+    assert!(!close_picker.contains("settings_ui.hide()"));
+    assert!(close_picker.contains("if self.settings_ui.is_open()"));
     assert!(close_picker.contains("self.focus_root(window, cx)"));
     assert!(close_picker.contains("self.focus_terminal(window, cx)"));
 
@@ -224,10 +224,10 @@ fn config_page_profile_picker_keeps_settings_page_open() {
         .nth(1)
         .and_then(|rest| rest.split("fn retry_pending_session(").next())
         .expect("open_session_for_profile_inner present");
-    assert!(open_session.contains("self.settings_ui.open = false"));
+    assert!(open_session.contains("self.settings_ui.hide()"));
 
     // Picker keyboard shortcuts must take precedence while layered over settings.
-    assert!(app.contains("if self.settings_ui.open && !self.profile_picker_open {"));
+    assert!(app.contains("if self.settings_ui.is_open() && !self.profile_picker_open {"));
 
     // Cancelling the serial baud prompt opened from the picker keeps focus in settings.
     let cancel_baud = dialogs
@@ -235,7 +235,7 @@ fn config_page_profile_picker_keeps_settings_page_open() {
         .nth(1)
         .and_then(|rest| rest.split("pub(super) fn confirm_baud_dialog(").next())
         .expect("cancel_baud_dialog present");
-    assert!(cancel_baud.contains("if self.settings_ui.open"));
+    assert!(cancel_baud.contains("if self.settings_ui.is_open()"));
     assert!(cancel_baud.contains("self.focus_root(window, cx)"));
 
     // The button next to `+` toggles the picker; row selection closes it first.

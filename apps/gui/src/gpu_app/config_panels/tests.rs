@@ -1,13 +1,14 @@
 //! Unit tests for config-panel destructive delete confirmations.
 
 use super::*;
-use crate::quick_commands::{QuickCommandGroup, QuickCommandsFile, DEFAULT_GROUP_ID};
+use crate::quick_commands::{
+    QuickCommandGroup, QuickCommandItem, QuickCommandsProfile, DEFAULT_GROUP_ID,
+};
 use crate::workspace_config::GuiSettings;
 use rabby_logging::{
     HighlightAction, HighlightGroupConfig, HighlightMatchMode, HighlightRule, HighlightScope,
     HighlightStyle,
 };
-use rabby_protocol::PluginQuickCommandItem;
 
 fn hl_rule(id: &str, name: Option<&str>) -> HighlightRule {
     HighlightRule {
@@ -23,13 +24,14 @@ fn hl_rule(id: &str, name: Option<&str>) -> HighlightRule {
     }
 }
 
-fn quick_command(id: &str, name: Option<&str>) -> PluginQuickCommandItem {
-    PluginQuickCommandItem {
+fn quick_command(id: &str, name: Option<&str>) -> QuickCommandItem {
+    QuickCommandItem {
         id: id.to_string(),
         name: name.map(str::to_string),
         command: "echo hi".to_string(),
         description: None,
         enabled: true,
+        extra: Default::default(),
     }
 }
 
@@ -181,7 +183,7 @@ fn pending_delete_state_mounts_the_config_panel_dialog() {
 
 #[test]
 fn quick_command_deletes_require_confirmation_and_default_group_never_confirms() {
-    let mut file = QuickCommandsFile::default();
+    let mut file = QuickCommandsProfile::default();
     file.default_group = DEFAULT_GROUP_ID.to_string();
     file.groups = vec![
         QuickCommandGroup {

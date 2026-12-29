@@ -358,14 +358,29 @@ fn terminal_scrollback_indicator_is_removed_and_scrollbar_is_tokenized() {
             "removed scrollback locale key still present (en): {removed_key}"
         );
     }
-    // Lightweight scrollbar: themed metric tokens only, no bare colors/sizes.
+    // Lightweight scrollbar: themed metric tokens only, no bare colors/sizes;
+    // ~10px Tabby-width track flush right, rectangular thumb.
+    let scrollbar_section = main_panel
+        .split("// Lightweight vertical scrollbar")
+        .nth(1)
+        .expect("scrollbar render section");
+    let scrollbar_section = scrollbar_section
+        .split("container.child(content)")
+        .next()
+        .unwrap_or(scrollbar_section);
     assert!(main_panel.contains("term-scrollbar"));
     assert!(main_panel.contains("term-scrollbar-thumb"));
     assert!(main_panel.contains("DragKind::TerminalScrollbar"));
     assert!(main_panel.contains("seek_terminal_scrollbar"));
-    assert!(main_panel.contains("MetricsKey::IconSizeInline"));
-    assert!(main_panel.contains("MetricsKey::SpaceMd"));
-    assert!(main_panel.contains("MetricsKey::SpaceXs"));
+    assert!(scrollbar_section.contains("MetricsKey::ScrollbarWidth"));
+    assert!(scrollbar_section.contains("MetricsKey::SpaceMd"));
+    assert!(scrollbar_section.contains("MetricsKey::SpaceLg"));
+    assert!(!scrollbar_section.contains("MetricsKey::SpaceXs"));
+    assert!(scrollbar_section.contains(".justify_end()"));
+    assert!(scrollbar_section.contains(".right(rp(0.0))"));
+    assert!(!scrollbar_section.contains("rounded_full"));
+    assert!(scrollbar_section.contains(".bg(p.border_subtle)"));
+    assert!(scrollbar_section.contains(".bg(p.border_strong)"));
     assert!(!main_panel.contains("rgb("));
 }
 

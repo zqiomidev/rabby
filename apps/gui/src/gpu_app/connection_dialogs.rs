@@ -360,7 +360,7 @@ impl GuiApp {
         if self.baud_dialog.take().is_none() {
             return;
         }
-        if self.settings_ui.open {
+        if self.settings_ui.is_open() {
             self.focus_root(window, cx);
         } else {
             self.focus_terminal(window, cx);

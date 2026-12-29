@@ -455,9 +455,9 @@ impl HeadlessConnectionsEnv {
 
     pub(super) fn open_settings_connections(&mut self, cx: &mut TestAppContext) {
         self.wait_ready(cx);
-        if !self.app_read(cx, |app, _| app.settings_ui.open) {
+        if !self.app_read(cx, |app, _| app.settings_ui.is_open()) {
             self.click(cx, "open-global");
-            self.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.open);
+            self.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.is_open());
         }
         if !self.app_read(cx, |app, _| app.settings_ui.page == SettingsPage::Connections) {
             self.click(cx, "settings-nav-connections");
@@ -508,7 +508,7 @@ impl HeadlessConnectionsEnv {
     pub(super) fn cli_json(&self, args: &[&str]) -> serde_json::Value {
         let cli = find_bin("rabby.exe");
         let mut cmd = Command::new(&cli);
-        cmd.args(["--socket", &self.socket]);
+        cmd.args(["--socket", &self.socket, "--json"]);
         cmd.args(args);
         let out = cmd.output().unwrap_or_else(|e| panic!("run cli: {e}"));
         let stdout = String::from_utf8_lossy(&out.stdout).to_string();

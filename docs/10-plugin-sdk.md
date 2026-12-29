@@ -5,7 +5,7 @@ summary: "外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限�
 type: spec
 status: current
 order: 10
-updated: 2026-12-28
+updated: 2026-12-29
 related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server, 08-logging]
 ---
 
@@ -175,7 +175,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 - 能力门控：所有新增操作在发送前检查 `system.hello` 能力列表，缺失返回 `unsupported_capability { capability, required_by }` 且不发送请求（`session.background`、`session.focus`、`session.reconnect`、`session.subscribe`、`session.visible`、`session.stats`、`session.logging`、`session.history`、`session.read`、`session.snapshot.slice`、`profile.watch`、`plugins.manifest-v1`、`plugins.actions`、`plugins.wasm`、`plugins.action-data`、`hooks.subscribe`、`session.dataplane.shm` 等）；缺失时不发送请求，能力检查仅针对当前版本 Core。
 - 取消与超时：单次请求超时由 `call_timeout` 控制（默认 60s，错误 `ipc_timeout`）。`SessionOps::wait_with(..., SessionWaitOptions::default().cancellation(token))` 通过 `Cancellation`（`Arc` 共享、可跨线程 `cancel()`）驱动协作取消，返回 `cancelled`，且不撤销已发送到终端的输入；其他操作通过丢弃 future 取消请求（写操作可能已被 Core 受理，调用方需自行重查/幂等处理）。事件读取提供 `Subscription::next_timeout(duration)`（超时返回 `Ok(None)`）与 `try_next()`；`PluginClient`/`DataPlaneSession` 的连接是请求/事件复用连接，事件读取不是帧中取消安全的，若要停止消费请丢弃客户端并重连。
 - 重试：默认 `RetryPolicy` 禁用；仅幂等读（`system.*`、`profile.list/show/validate`、`session.list/snapshot/wait/stats/logging` 查询、`session.history/read/snapshotSlice`、`plugin.list/status`）与 `session.reconnect`、`Client::connect` 握手可选重试；写操作（`profile.save`、`session.open/close/focus/input/resize`、`session.logging` 开关、`command.run`、`plugin.action`）永不自动重试，避免重复输入/动作。
-- 事件语义：`Event` 覆盖当前版本全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`CoreShutdown`）；IPC 统一严格解码，未知事件直接解码失败（SDK 无 `Event::Unknown` 变体），Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
+- 事件语义：`Event` 覆盖当前版本全部协议事件（含 `TerminalResync`、`TerminalDeltaShm`、`HookEvent`、`SyncStatus`、`CoreShutdown`）；IPC 统一严格解码，未知事件直接解码失败（SDK 无 `Event::Unknown` 变体），Core 关闭/断连映射为错误或 `CoreShutdown`；`EventFilter` 可按名称、session、profile 过滤，默认不包含高频终端输出（`include_terminal_output(false)` 同时排除 `TerminalDelta`/`TerminalDeltaShm` 与 `terminal.output` Hook）；`Subscription` 为有界队列，消费者落后时读取任务不阻塞 Core，丢弃事件并向消费者投递 `Event::Lagged { dropped }`（可重新订阅或取 snapshot 重同步）；Core 的 delta 溢出仍由 `Event::TerminalResync` 通知。
 - 数据面：默认关闭。`attach_data_plane` 只在 Core 声明 `session.dataplane.shm` 时可用；成功后 `DataPlaneSession::next_delta()` 自动读取 `terminalDeltaShm { seq }` 对应的共享内存载荷，也接受 JSON `terminalDelta` 回退；`terminalResync` 返回 `data_plane_error`（`details.reason="resync"`）提示调用方取新快照；`read_delta` 的 `not_ready`/`gap`/`decode`/`detached` 均带结构化 details；`detach()` 后同连接恢复 JSON delta。共享内存名称不出现在 `Debug` 输出。
 - 阻塞门面：`BlockingClient` / `BlockingPluginClient` 在私有 Tokio runtime（单 worker，保证后台事件任务持续读取）上调用同一异步方法，不复制任何校验/错误/重试逻辑；方法名与异步版一一对应（`next`/`next_timeout`/`try_next`、`BlockingSubscription`、`BlockingSessionSubscription`、`BlockingDataPlaneSession`）。
 - 当前限制：拦截型 `before_*` Hook 未开放；产品不做 MCP Client，协议不提供 `mcp.invoke`/`mcp.status` 请求（SDK 无 MCP Client 入口）；所有客户端（GUI/CLI/MCP/SDK/插件连接）统一使用严格 IPC 解码。
@@ -232,6 +232,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |
 | `terminalDeltaShm` | `Event::TerminalDeltaShm { session_id, seq }`；`DataPlaneSession::{next_event,next_delta,read_delta}` | 已支持 | 需 `session.dataplane.shm`；`next_delta` 自动读 SHM，失败可回退 JSON |
 | `hookEvent` | `Event::HookEvent(HookEvent)`；`PluginClient::next_hook_event()` | 已支持 | 强类型 `HookEvent` + `HookFilter`；`hook.dropped`/`terminal.output` 类型化辅助；`Debug` 脱敏 |
+| `syncStatus` | `Event::SyncStatus(SyncStatus)` | 已支持 | 配置同步阶段/计数/冲突/错误状态事件（不含秘密）；SDK 不提供同步请求封装 |
 | `coreShutdown` | `Event::CoreShutdown` | 已支持 | 事件管线通知；`Subscription` 随后以 `ipc_error` 结束/由调用方重连 |
 | （SDK 本地）队列溢出 | `Event::Lagged { dropped }` | 已支持 | 有界队列合并丢弃计数，不阻塞 Core |
 | 非 Hook 事件穿越 Hook 过滤 | `EventFilter::matches` 同时匹配 `hookEvent` 线名与内部 Hook 名（如 `session.opened`） | 已支持 | `include_terminal_output(false)` 过滤 `terminal.output` |
@@ -244,6 +245,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | 直接读写 PTY/终端模型/Profile 文件、直接访问 Core 内部状态 | 永不暴露 | SDK 是薄客户端，所有操作必须经 Core IPC；`ClientSource` 由 SDK/`PluginClient` 固定，外部不可伪造 |
 | 以 `sdk` 连接调用 `plugin.hello`/`hooks.subscribe` 或插件管理越权 | 不暴露（由 Core 拒绝） | Core 要求插件身份绑定在 `plugin` 来源连接上；SDK 不提供伪造 `source` 的参数，插件连接也不暴露 Profile/生命周期/命令/插件管理 |
 | `plugin` 连接调用 `session.open/close/input` 等 allowlist 外操作 | 不暴露（由 Core 拒绝） | 插件最小权限 allowlist（docs/10 §6.4.1）；`PluginClient` 只封装 `session.list/snapshot/snapshotSlice/read/input` 与 hooks |
+| 配置同步管理请求 `sync.status`/`sync.run`/`sync.setPassword` | 不暴露给 SDK/插件（仅 GUI 经 Core IPC） | `sync.setPassword` 携带 WebDAV 明文密码（协议 `SecretInput` Debug 脱敏），属用户本地管理面；Core 对插件连接硬拒绝同步请求（能力 `sync.config`）；插件最小权限 allowlist 不含该能力 |
 | MCP Client 请求 | 协议不提供 | 不暴露 | 产品不做 MCP Client，Core 无 MCP Client 运行时 |
 
 ## 5. 协议增量
@@ -261,6 +263,7 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | `plugins.actions` | `PluginAction` → `PluginAction` 响应（含可选 `data`） | 已实现 | 外部调用插件声明式 action（有界超时/隔离）；SDK `plugins().action*()`，写操作不重试 |
 | `plugins.wasm` / `plugins.action-data` | Core 内嵌 WASM 插件运行时、`PluginActionResult.data` | 已实现 | `kind: wasm` 在 Core 内 Wasmtime 沙箱执行（无 UI 贡献）；外部插件固定 `source=plugin` |
 | `hooks.subscribe` | `HooksSubscribe` / `HooksUnsubscribe` + `Event::HookEvent` | 已实现 | 只读观察型 Hook；SDK `PluginClient` + `HookFilter` + 强类型 `HookEvent`/`HookDropped`/`TerminalOutputBatch` |
+| `sync.config` | `sync.status` / `sync.run` / `sync.setPassword` + `Event::SyncStatus` | 已实现 | 配置同步管理面（见 [14-config-sync.md](14-config-sync.md)）；插件连接硬拒绝；GUI 经 Core IPC 调用，SDK 仅暴露 `syncStatus` 事件 |
 
 > SDK 侧覆盖全部可安全暴露的请求/响应/事件及不暴露理由见 §4.4；插件/数据面能力均在发送前门控。
 
@@ -459,7 +462,7 @@ plugins:
 
 **权限强制与审计**：Core 对绑定 `plugin.hello` 的连接按当前 `PluginStatus` 的有效权限逐请求校验（每次重新读取 `global.yaml`，撤销即时生效）；`SessionList`→`session.list`、`SessionSnapshot`/`SessionSnapshotSlice`→`session.snapshot`、`SessionRead`→`session.read`、`SessionInput`→`session.input`、`HooksSubscribe`→`hooks.subscribe`；其余请求（Profile/Lifecycle/Command/Plugin 管理等）一律 `permission_denied`。`SessionInput` 的 `source` 对插件连接强制为 `plugin`（忽略伪造值）并记录 `session.input` 审计与 hook 来源；所有插件连接请求记录 `PluginAuditEntry { at_ms, plugin_id, operation, outcome, detail? }`（操作名/结果码/摘要，不含输入载荷、命令参数或秘密），最近 20 条随 `PluginStatus.audit` 返回，同时写结构化日志 `audit="plugin"`。插件声明或配置 `secret`/`keychain` 等能力被硬拒绝（见上）；`profile.read`/`profile.save` 等不在 v1 插件 allowlist，插件无法经 Core 读取 Profile 或 keychain。
 
-**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存 `<data-root>/state/quick_commands.json`（v2 文档含 `enabled` 功能总开关（默认 `true`）、`default_group` 与多个命令组，每组命令可带 `enabled`（默认 `true`；`false`=休眠，设置页可见但不出现在底部命令栏 chip），按会话/配置分组绑定（含内置与 `~/.ssh/config` 导入虚拟分组 `__builtin__`/`__sshconfig__`，默认不绑定需手动设置）；默认组内置 `clear`/`help`；只读取 v2 分组文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式），每会话显隐保存在内存；功能总开关关闭时底部命令栏与状态栏命令栏段隐藏（保留每组数据与每会话显隐状态）；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；`global.logging.sessions.feature_enabled` 关闭时录制段隐藏、Core 不自动录制且拒绝显式开启；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`（被功能总开关关闭的原生段不渲染）；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页顶部仅有标题与统一插件目录路径控件（只读路径 + 文件夹图标按钮，打开并显示用户插件目录，作为安装入口），主体仅有已安装插件行（名称/版本/kind/描述/诊断/启用开关，无空态说明与旧内置/贡献描述）以及 WASM 默认资源限制表单（内存 MiB、CPU fuel、超时 ms，写入 `plugins.wasm.*`，注释保留保存队列，非法输入就地报错）；启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
+**GUI 接入**：日志录制与底部命令栏是 GUI 原生功能，不再由插件宿主驱动。`apps/gui/src/quick_commands.rs` 提供 `QuickCommandsStore`：快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile（内置 `id: quick-commands`，YAML，位于用户 Profile 目录，经 Core `profile.read`/`profile.save`/`profile.create` 与 Profile 事件读写；GUI 不直接读写文件）。Profile 含 `enabled` 功能总开关（默认 `true`）、`default_group` 与多个命令组，每组命令可带 `enabled`（默认 `true`；`false`=休眠，设置页可见但不出现在底部命令栏 chip），按会话/配置分组绑定（含内置与 `~/.ssh/config` 导入虚拟分组 `__builtin__`/`__sshconfig__`，默认不绑定需手动设置）；默认组内置 `clear`/`help`；读取失败或非法时回退默认组；每会话显隐保存在内存；功能总开关关闭时底部命令栏与状态栏命令栏段隐藏（保留每组数据与每会话显隐状态）；发送命令与快速命令均经 GUI Core 客户端 `session.input`（`source=gui`）。状态栏原生录制段点击调用 Core `session.logging` RPC（`IpcClient::session_logging`，`source=gui`）；`global.logging.sessions.feature_enabled` 关闭时录制段隐藏、Core 不自动录制且拒绝显式开启；状态栏右侧操作段严格为 `[插件更多（有外部插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [外部插件数据段] → [重新连接（最右）]`（被功能总开关关闭的原生段不渲染）；顶栏不再有底栏显隐按钮。`apps/gui/src/gpu_app/plugin_actions.rs` 仍负责外部插件 `session_toolbar_more` 工具栏项的「更多」菜单（调用 `plugin.action` 带当前 session id）。设置 → 插件页顶部仅有标题与统一插件目录路径控件（只读路径 + 文件夹图标按钮，打开并显示用户插件目录，作为安装入口），主体仅有已安装插件行（名称/版本/kind/描述/诊断/启用开关，无空态说明与旧内置/贡献描述）以及 WASM 默认资源限制表单（内存 MiB、CPU fuel、超时 ms，写入 `plugins.wasm.*`，注释保留保存队列，非法输入就地报错）；启用开关经注释保留的 `global.yaml` 保存队列写回。不加载插件 UI/DOM 代码；`top_bar_menu`/`command_palette` 位置当前仅下发数据。
 
 ### 6.4.2 Core 内嵌 WASM 插件运行时（2026-12-26）
 
@@ -508,7 +511,7 @@ plugins:
 - **重试/持久化**：v1 为有界内存队列、至多一次（at-most-once）；插件重连后可重新订阅，不做跨重启事件重放（未来需要时作为新 capability 增加）。
 - **防循环**：事件自带来源信息；由插件操作触发的事件默认不回送给同一插件（或通过 `exclude_origin` 过滤），并限制 Hook → 操作 → 事件链的最大深度；避免无限递归。
 - **失败隔离**：插件发送/连接失败仅记录审计与状态，不阻塞 Core；后续 `hook.before_*` 拦截型 Hook 必须单独 capability、显式超时与 fail-open 策略（非关键路径不等待、绝不阻塞终端 I/O 和 GUI）。
-- **可观测**：Core 记录 Hook 订阅数、投递成功/丢弃/失败计数（不含事件载荷/秘密），CLI `core metrics` 或日志可查。
+- **可观测**：Core 记录 Hook 订阅数、投递成功/丢弃/失败计数（不含事件载荷/秘密），CLI `daemon metrics` 或日志可查。
 
 ### 7.4 v1 实际实现与限制（2026-12-25）
 
@@ -530,7 +533,7 @@ plugins:
   - `theme.updated`（`kind: theme` Profile 变化或 `global` 变化；`data: {revision}`；为可观测投影，非精确字段级 diff）
   - `workspace.updated`（`global` Profile 变化；`data: {revision}`；同上）
 - **未实现事件（如实标注）**：`command.before`/`command.after`、`profile.before_save`、`profile.validated`、`plugin.error`、`session.focus` 的关闭/回退焦点事件；拦截型 `before_*` Hook 未开放。
-- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `rabby core metrics` 可查。
+- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `rabby daemon metrics` 可查。
 - **失败隔离**：投递只写每连接有界队列，从不等待插件响应；订阅连接断开/关闭只增加失败计数并清理订阅，不影响 Core 事件循环与终端 I/O。
 
 ### 7.5 SDK 侧 Hook 实际 API（已实现）
@@ -632,7 +635,7 @@ plugin.hooks_unsubscribe().await?;
 ### Phase 4：Core 内嵌 WASM 插件与内置功能原生化 — 已完成（2026-12-26）
 
 - [x] 移除 `kind: builtin` 与 `crates/builtin-plugins` 内置插件注册表/Target API；原 `com.rabby.builtin.logging` 与 `com.rabby.builtin.command-bar` 改为 Core/GUI 原生功能（日志写盘/轮转/保留、GUI 状态栏录制段 + 命令栏显隐段、CLI `logs` 原生命令）；`plugins.entries.com.rabby.builtin.*` 只是普通配置条目，不匹配任何已发现插件。
-- [x] 原生 command-bar 数据存于 `<data-root>/state/quick_commands.json`（仅读取 v2 分组文档，不读取/不迁移旧插件私有数据文件或旧版扁平格式）；每会话显隐保留。
+- [x] 原生 command-bar 的快捷命令存于 Core 管理的 `kind: quick-commands` Profile（内置 `id: quick-commands`，经 Core `profile.*` RPC 持久化与热更新）；每会话显隐保留。
 - [x] Manifest `kind: external|wasm`；`kind: wasm` 为 Core-only、支持 `runtime.file/timeout_ms/max_memory_bytes/max_fuel/sha256` 与大小/魔数/摘要校验；UI 贡献诊断并忽略。
 - [x] Core 内嵌 `wasmtime = "=32.0.1"`（仅 Core，GUI/CLI 无 WASM 运行时）；`rabby-wasm-plugin-sdk`（`no_std` JSON ABI）+ `examples/plugins/wasm-hello` 示例；`ResourceLimiter` 内存上限、fuel + 超时、trap/panic 隔离、错误状态与重载；`plugin.list/status/action` 与 CLI `plugin action` 路由；错误码 `plugin_wasm_*`。
 - [x] 测试：`crates/plugin` manifest/discovery WASM 校验、`apps/core` WASM trap/非法模块隔离、Core 原生 logging 与 `com.rabby.builtin.*` 非插件语义、SDK runtime/PluginClient、plugin e2e 与 `run-wasm-plugin-e2e.sh`。

@@ -27,6 +27,7 @@ rabby-paths = { workspace = true }
 rabby-profile = { workspace = true, features = ["validation"] }
 rabby-protocol = { workspace = true }
 rabby-ipc = { workspace = true }
+rabby-core-client = { workspace = true }
 interprocess = { workspace = true }
 rabby-logging = { workspace = true }
 rabby-terminal-input = { workspace = true }
@@ -37,6 +38,7 @@ rabby-ui-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
+sha2 = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 base64 = "0.21"

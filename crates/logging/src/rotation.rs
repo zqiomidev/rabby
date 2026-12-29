@@ -41,6 +41,10 @@ pub struct RollingWriter {
     archive_on_shutdown: bool,
     file: Option<File>,
     current_size: u64,
+    /// Opening time of the active file (for `max_duration_hours`).
+    opened_at: DateTime<Utc>,
+    /// Newline count in the active file (for `max_lines`).
+    line_count: u64,
     period_key: String,
 }
 
@@ -112,6 +116,11 @@ impl RollingWriter {
         } else {
             resolved_max
         };
+        let line_count = if existing_len > 0 && rotation.max_lines > 0 {
+            count_newlines_in_file(&active).unwrap_or(0)
+        } else {
+            0
+        };
         Ok(Self {
             dir,
             prefix,
@@ -123,6 +132,8 @@ impl RollingWriter {
             archive_on_shutdown,
             file: Some(file),
             current_size: existing_len,
+            opened_at: base_dt,
+            line_count,
             period_key,
         })
     }
@@ -135,7 +146,8 @@ impl RollingWriter {
         self.current_size
     }
 
-    /// Append raw bytes, rotating by time and size as needed.
+    /// Append raw bytes, rotating by time, duration, line count and size as
+    /// needed (whichever comes first).
     pub fn write_bytes(&mut self, data: &[u8]) -> io::Result<()> {
         if data.is_empty() {
             return Ok(());
@@ -143,6 +155,26 @@ impl RollingWriter {
         let now = self.clock.now();
         self.rotate_by_time_if_needed(now)?;
 
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            if self.rotation.max_lines > 0 && self.line_count >= self.rotation.max_lines {
+                self.rotate(now)?;
+            }
+            let seg_len = if self.rotation.max_lines > 0 {
+                let budget = (self.rotation.max_lines - self.line_count)
+                    .min(usize::MAX as u64) as usize;
+                segment_end_after_newlines(remaining, budget)
+            } else {
+                remaining.len()
+            };
+            let seg_len = seg_len.max(1).min(remaining.len());
+            self.write_segment(&remaining[..seg_len], now)?;
+            remaining = &remaining[seg_len..];
+        }
+        Ok(())
+    }
+
+    fn write_segment(&mut self, data: &[u8], now: DateTime<Utc>) -> io::Result<()> {
         let mut remaining = data;
         while !remaining.is_empty() {
             if self.max_size_bytes != u64::MAX && self.current_size >= self.max_size_bytes {
@@ -219,10 +251,11 @@ impl RollingWriter {
             }
         }
         self.current_size = 0;
+        self.line_count = 0;
         Ok(())
     }
 
-    fn open_active(&mut self) -> io::Result<()> {
+    fn open_active(&mut self, now: DateTime<Utc>) -> io::Result<()> {
         let active = self.active_path();
         let file = OpenOptions::new()
             .create(true)
@@ -231,6 +264,8 @@ impl RollingWriter {
             .map_err(|e| io::Error::new(e.kind(), format!("failed to open log file {}: {e}", active.display())))?;
         self.file = Some(file);
         self.current_size = 0;
+        self.line_count = 0;
+        self.opened_at = now;
         Ok(())
     }
 
@@ -241,10 +276,22 @@ impl RollingWriter {
             .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "log writer is closed"))?;
         file.write_all(bytes)?;
         self.current_size += bytes.len() as u64;
+        self.line_count += bytes.iter().filter(|&&b| b == b'\n').count() as u64;
         Ok(())
     }
 
     fn rotate_by_time_if_needed(&mut self, now: DateTime<Utc>) -> io::Result<()> {
+        if self.rotation.max_duration_hours > 0 {
+            let max_secs = self.rotation.max_duration_hours as i64 * 60 * 60;
+            if now.signed_duration_since(self.opened_at).num_seconds() >= max_secs {
+                if self.current_size > 0 {
+                    self.rotate(now)?;
+                } else {
+                    self.opened_at = now;
+                }
+                return Ok(());
+            }
+        }
         if self.rotation.schedule == RotationSchedule::None {
             return Ok(());
         }
@@ -282,7 +329,7 @@ impl RollingWriter {
             let _ = fs::remove_file(&active);
         }
         self.period_key = self.formatter.period_key(now, self.rotation.schedule);
-        self.open_active()
+        self.open_active(now)
     }
 
     /// Rename (or compress + remove) the active file to its archive name.
@@ -416,6 +463,38 @@ impl Drop for RollingWriter {
     }
 }
 
+fn count_newlines_in_file(path: &Path) -> io::Result<u64> {
+    let mut file = File::open(path)?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut lines = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        lines += buf[..n].iter().filter(|&&b| b == b'\n').count() as u64;
+    }
+    Ok(lines)
+}
+
+/// Byte length of the prefix of `data` ending right after the `budget`-th
+/// newline (or `data.len()` when fewer newlines exist). `budget` must be > 0.
+fn segment_end_after_newlines(data: &[u8], budget: usize) -> usize {
+    if budget == 0 {
+        return 0;
+    }
+    let mut seen = 0usize;
+    for (idx, &b) in data.iter().enumerate() {
+        if b == b'\n' {
+            seen += 1;
+            if seen >= budget {
+                return idx + 1;
+            }
+        }
+    }
+    data.len()
+}
+
 fn compress_file(src: &Path, dst_gz: &Path) -> io::Result<()> {
     let mut input = File::open(src)?;
     let out = File::create(dst_gz)?;
@@ -511,6 +590,8 @@ mod tests {
             max_files,
             max_age_days,
             compress,
+            max_duration_hours: 0,
+            max_lines: 0,
         }
     }
 
@@ -900,5 +981,84 @@ mod tests {
         assert_eq!(parse_archive_name("core", "core-x.2026-12-23T21-30-00.log"), None);
         assert_eq!(parse_archive_name("core", "core.2026-12-23T21-30-00.x.log"), None);
         assert_eq!(parse_archive_name("core", "core.2026-12-23T21-30-00.extra.log"), None);
+    }
+
+    #[test]
+    fn max_lines_rotates_at_line_boundaries_without_splitting_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clock = Arc::new(ManualClock::new(utc(2026, 12, 23, 10, 0, 0)));
+        let mut rot = rotation(RotationSchedule::None, 20, 100, 0, false);
+        rot.max_lines = 2;
+        let (mut w, stats) = open_writer(
+            tmp.path(),
+            "lines",
+            rot,
+            None,
+            Arc::clone(&clock),
+            false,
+        );
+        w.write_bytes(b"a\nb\nc\nd\ne\n").unwrap();
+        assert_eq!(stats.snapshot().rotations, 2, "{:?}", stats.snapshot());
+        assert_eq!(fs::read_to_string(tmp.path().join("lines.log")).unwrap(), "e\n");
+        let names: Vec<String> = list_names(tmp.path())
+            .into_iter()
+            .filter(|n| n != "lines.log")
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        let mut contents: Vec<String> = names
+            .iter()
+            .map(|n| fs::read_to_string(tmp.path().join(n)).unwrap())
+            .collect();
+        contents.sort();
+        assert_eq!(contents, vec!["a\nb\n".to_string(), "c\nd\n".to_string()]);
+
+        // A line budget spanning partial writes keeps lines intact too.
+        let tmp2 = tempfile::tempdir().unwrap();
+        let clock2 = Arc::new(ManualClock::new(utc(2026, 12, 23, 10, 0, 0)));
+        let mut rot2 = rotation(RotationSchedule::None, 20, 100, 0, false);
+        rot2.max_lines = 1;
+        let (mut w2, _) = open_writer(tmp2.path(), "one", rot2, None, clock2, false);
+        w2.write_bytes(b"first\nsecond\nthird").unwrap();
+        assert_eq!(fs::read_to_string(tmp2.path().join("one.log")).unwrap(), "third");
+        let archived: Vec<String> = list_names(tmp2.path())
+            .into_iter()
+            .filter(|n| n != "one.log")
+            .map(|n| fs::read_to_string(tmp2.path().join(n)).unwrap())
+            .collect();
+        assert_eq!(archived.len(), 2);
+        assert!(archived.iter().all(|c| c.ends_with('\n')), "{archived:?}");
+    }
+
+    #[test]
+    fn max_duration_hours_rotates_active_file_on_a_wall_clock_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clock = Arc::new(ManualClock::new(utc(2026, 12, 23, 10, 0, 0)));
+        let mut rot = rotation(RotationSchedule::None, 20, 100, 0, false);
+        rot.max_duration_hours = 2;
+        let (mut w, stats) = open_writer(
+            tmp.path(),
+            "dur",
+            rot,
+            None,
+            Arc::clone(&clock),
+            false,
+        );
+        w.write_bytes(b"t0\n").unwrap();
+        clock.advance(std::time::Duration::from_secs(3600));
+        w.write_bytes(b"t1\n").unwrap();
+        assert_eq!(stats.snapshot().rotations, 0);
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("dur.log")).unwrap(),
+            "t0\nt1\n"
+        );
+        clock.advance(std::time::Duration::from_secs(3600));
+        w.write_bytes(b"t2\n").unwrap();
+        assert_eq!(stats.snapshot().rotations, 1);
+        let names = list_names(tmp.path());
+        assert!(
+            names.iter().any(|n| n == "dur.2026-12-23T20-00-00.log"),
+            "{names:?}"
+        );
+        assert_eq!(fs::read_to_string(tmp.path().join("dur.log")).unwrap(), "t2\n");
     }
 }

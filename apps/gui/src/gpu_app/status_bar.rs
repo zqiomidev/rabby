@@ -4,7 +4,7 @@
 //! (rightmost) as the session-action entry points.
 //!
 //! The right action segment order is strictly:
-//! `[插件更多（有插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [重新连接]`.
+//! `[插件更多（有插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐] → [日志录制] → [重新连接]`.
 //! The command-bar toggle and logging segment are native GUI features (always
 //! available, calling Core's `session.logging` RPC); external plugins may still
 //! contribute pure-data status-bar segments.
@@ -75,7 +75,7 @@ pub(super) struct StatusActionSegments {
 }
 
 /// Visibility of the native right-side action segments from the two feature
-/// master switches: quick commands (`quick_commands.json` `enabled`) controls
+/// master switches: quick commands (`quick-commands` Profile `enabled`) controls
 /// the command-bar toggle, session logging (`logging.sessions.feature_enabled`)
 /// controls the recording toggle. Order stays `command_bar` then `recording`.
 pub(super) fn status_action_segments(
@@ -356,29 +356,6 @@ impl GuiApp {
             &p,
         );
 
-        // Serial sessions expose a real "change baud rate" entry next to the
-        // endpoint info (left cluster), keeping the right action segment order
-        // and hit areas untouched for every other session type.
-        let serial_baud_action = if connection_type == ConnectionType::Serial {
-            let sid = session_id.clone();
-            let pid = profile_id.clone();
-            let baud_tip = t("statusbar.change_baud_tip");
-            Some(status_segment(
-                &p,
-                StatusSegment::new("status-baud", t("statusbar.change_baud"))
-                    .icon("gear")
-                    .color(p.text_primary)
-                    .aria_label(t("statusbar.change_baud"))
-                    .tooltip(baud_tip)
-                    .on_click(move |this, _window, cx| {
-                        this.open_active_serial_baud_dialog(&sid, &pid, cx);
-                    }),
-                cx,
-            ))
-        } else {
-            None
-        };
-
         let view = self.session_stats.get(&session_id);
         let stats = view.map(|v| v.stats).unwrap_or_default();
         let in_rate = view.map(|v| v.input_rate).unwrap_or(0.0);
@@ -416,6 +393,27 @@ impl GuiApp {
             self.settings.session_logging_enabled,
         );
         let mut plugin_segments: Vec<AnyElement> = Vec::new();
+        // SFTP file sidebar toggle (SSH sessions only). Reconnect remains the
+        // rightmost segment; this native segment precedes command-bar/recording.
+        if connection_type == ConnectionType::Ssh {
+            let sftp_active =
+                self.sftp.open && self.sftp.session_id.as_deref() == Some(session_id.as_str());
+            plugin_segments.push(status_segment(
+                &p,
+                StatusSegment::new("status-sftp", t("statusbar.sftp"))
+                    .icon("panel-right")
+                    .color(if sftp_active {
+                        p.text_primary
+                    } else {
+                        p.text_secondary
+                    })
+                    .background(sftp_active.then_some(p.bg_active))
+                    .aria_label(t("statusbar.sftp"))
+                    .tooltip(t("statusbar.sftp_tip"))
+                    .on_click(|this, _window, cx| this.sftp_toggle(cx)),
+                cx,
+            ));
+        }
         if segments.command_bar {
             plugin_segments.push(self.render_command_bar_segment(&p, cx));
         }
@@ -445,6 +443,29 @@ impl GuiApp {
                 cx,
             ));
         }
+
+        // Serial sessions expose a real "change baud rate" segment in the
+        // right action cluster, immediately left of reconnect; every other
+        // session type omits it without affecting the fixed segment order.
+        let serial_baud_action = if connection_type == ConnectionType::Serial {
+            let sid = session_id.clone();
+            let pid = profile_id.clone();
+            let baud_tip = t("statusbar.change_baud_tip");
+            Some(status_segment(
+                &p,
+                StatusSegment::new("status-baud", t("statusbar.change_baud"))
+                    .icon("gear")
+                    .color(p.text_primary)
+                    .aria_label(t("statusbar.change_baud"))
+                    .tooltip(baud_tip)
+                    .on_click(move |this, _window, cx| {
+                        this.open_active_serial_baud_dialog(&sid, &pid, cx);
+                    }),
+                cx,
+            ))
+        } else {
+            None
+        };
 
         let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
         let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
@@ -480,11 +501,11 @@ impl GuiApp {
             .font_family(mono_font())
             .child(identity)
             .child(target_seg)
-            .children(serial_baud_action)
             .child(div().flex_1().min_w(p.metric_rem(MetricsKey::SpaceXs)))
             .child(stats_group)
             .children(plugin_more)
             .children(plugin_segments)
+            .children(serial_baud_action)
             .child(reconnect)
             .into_any_element()
     }
@@ -815,7 +836,11 @@ mod tests {
         assert!(status_widget.contains("p.metric_rem(MetricsKey::ListRowPaddingX)"));
         let topbar = include_str!("topbar.rs");
         assert!(topbar.contains("IconTier::Nav"));
-        assert!(topbar.contains("ui_icon_inline("));
+        // Top-bar right-side pills use the shared `pill_button` widget (which
+        // renders its icon via the inline icon tier); no settings-tab-only
+        // direct icon rendering remains.
+        assert!(topbar.contains("pill_button("));
+        assert!(!topbar.contains("tab-settings"));
         assert!(topbar.contains("menu_panel("));
         assert!(topbar.contains("menu_row("));
         let bottom = include_str!("bottom.rs");

@@ -13,10 +13,10 @@
 #   - token 401/200 and no token leakage (keychain-backed when available)
 #   - permission matrix (allow/deny/default/whitelist/hard-forbidden secrets)
 #   - --profile default session and --close-on-exit
-#   - core_unavailable without spawning Core (mcp-server and `cli mcp`)
+#   - core_unavailable without spawning Core (mcp-server and `rabby mcp --json`)
 #
 # The shared MCP Server library lives in `crates/mcp-server`; tests drive stdio through
-# `rabby mcp` and embedded Streamable HTTP through Core (no standalone mcp-server exe).
+# `rabby mcp --json` and embedded Streamable HTTP through Core (no standalone mcp-server exe).
 #
 # Env:
 #   SKIP_BUILD=1  skip `cargo build -p rabby-core -p rabby-cli`
@@ -164,7 +164,7 @@ if [ "$READY" != "1" ]; then
 fi
 echo "Core ready (pid $CORE_PID)"
 
-echo "Running MCP Server e2e tests (rabby mcp stdio + raw JSON-RPC + embedded Core HTTP + permissions + cli mcp)..."
+echo "Running MCP Server e2e tests (rabby mcp --json stdio + raw JSON-RPC + embedded Core HTTP + permissions + cli mcp)..."
 (cd "$ROOT" && \
   PT_E2E_SOCKET="$SOCKET" PT_E2E_PROFILE_ID="local-mcp" PT_E2E_REQUIRE_CORE=1 \
   PT_CORE_BIN="$CORE" PT_CLI_BIN="$CLI_NATIVE" \

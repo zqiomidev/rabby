@@ -317,6 +317,17 @@ impl GuiApp {
             }
             return;
         }
+        // SFTP inline path / mkdir / rename / confirmation owns Escape.
+        if self.sftp.input_mode != crate::gpu_app::sftp::SftpInputMode::None
+            || self.sftp.dialog.is_some()
+        {
+            if key == "escape" {
+                self.sftp_cancel_dialog(cx);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         // Serial baud selector owns the keyboard while open so keys never leak
         // into the terminal underneath.
         if self.baud_dialog.is_some() {
@@ -397,7 +408,7 @@ impl GuiApp {
         // Settings UI owns the keyboard while open unless the profile picker is
         // layered above it; while the picker is open, picker shortcuts (Esc,
         // Enter, Up/Down, Ctrl+Shift+P) must win over settings hotkeys.
-        if self.settings_ui.open && !self.profile_picker_open {
+        if self.settings_ui.is_open() && !self.profile_picker_open {
             if self.settings_ui.reset_defaults_dialog {
                 if key == "escape" {
                     self.cancel_reset_defaults(cx);
@@ -451,14 +462,16 @@ impl GuiApp {
                 cx.stop_propagation();
                 return;
             }
+            // Ctrl+W in the settings main view only returns to the preserved
+            // terminal surface; it never closes the active terminal tab.
             if (mods.ctrl || mods.platform) && !mods.shift && !mods.alt && key == "w" {
-                self.close_settings(window, cx);
+                self.deactivate_settings(window, cx);
                 cx.stop_propagation();
                 return;
             }
             // Tab switching shortcuts (Alt/Ctrl+1..9 and bound
-            // `surface.switch_*`) still work while settings is open, matching
-            // terminal-tab behavior and leaving the settings tab in the strip.
+            // `surface.switch_*`) still work while settings is open and leave
+            // the settings main view (the tab strip stays visible).
             if let Some(shortcut @ Shortcut::SwitchSurface(_)) =
                 resolve_shortcut_with_bindings(&key, mods, ctx, &self.keymap_bindings)
             {

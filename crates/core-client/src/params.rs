@@ -594,6 +594,185 @@ impl CommandRunParams {
     }
 }
 
+// ---- SFTP / SCP file operations (docs/15) ----
+
+/// Parameters for `sftp_open` / `sftp_close` / `sftp_transfers`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpSessionParams {
+    /// Active SSH session id. Omit to use the focused/default session (MCP).
+    #[serde(default)]
+    pub session_id: String,
+}
+
+impl SftpSessionParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)
+    }
+}
+
+/// Parameters for `sftp_list` / `sftp_mkdir` / `sftp_delete`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpPathParams {
+    /// Active SSH session id.
+    #[serde(default)]
+    pub session_id: String,
+    /// POSIX remote path.
+    pub path: String,
+}
+
+impl SftpPathParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        require_non_empty("path", &self.path)
+    }
+}
+
+/// Parameters for `sftp_rename`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpRenameParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+impl SftpRenameParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        require_non_empty("from", &self.from)?;
+        require_non_empty("to", &self.to)
+    }
+}
+
+/// Parameters for `sftp_delete`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpDeleteParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub path: String,
+    #[serde(default)]
+    pub recursive: bool,
+}
+
+impl SftpDeleteParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        require_non_empty("path", &self.path)
+    }
+}
+
+/// Parameters for `sftp_upload`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpUploadParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub local_paths: Vec<String>,
+    pub remote_dir: String,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+impl SftpUploadParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        if self.local_paths.is_empty() {
+            return Err(ClientError::invalid_argument("local_paths must not be empty"));
+        }
+        require_non_empty("remote_dir", &self.remote_dir)
+    }
+}
+
+/// Parameters for `sftp_download`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpDownloadParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub remote_paths: Vec<String>,
+    pub local_dir: String,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+impl SftpDownloadParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        if self.remote_paths.is_empty() {
+            return Err(ClientError::invalid_argument("remote_paths must not be empty"));
+        }
+        require_non_empty("local_dir", &self.local_dir)
+    }
+}
+
+/// Parameters for `sftp_cancel`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpCancelParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub transfer_id: String,
+}
+
+impl SftpCancelParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        require_non_empty("transfer_id", &self.transfer_id)
+    }
+}
+
+/// Parameters for `scp_upload`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScpUploadParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub local_paths: Vec<String>,
+    pub remote_target: String,
+    #[serde(default)]
+    pub recursive: bool,
+    #[serde(default)]
+    pub preserve_times: bool,
+}
+
+impl ScpUploadParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        if self.local_paths.is_empty() {
+            return Err(ClientError::invalid_argument("local_paths must not be empty"));
+        }
+        require_non_empty("remote_target", &self.remote_target)
+    }
+}
+
+/// Parameters for `scp_download`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScpDownloadParams {
+    #[serde(default)]
+    pub session_id: String,
+    pub remote_paths: Vec<String>,
+    pub local_target: String,
+    #[serde(default)]
+    pub recursive: bool,
+}
+
+impl ScpDownloadParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        if self.remote_paths.is_empty() {
+            return Err(ClientError::invalid_argument("remote_paths must not be empty"));
+        }
+        require_non_empty("local_target", &self.local_target)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

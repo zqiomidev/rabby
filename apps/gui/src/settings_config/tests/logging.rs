@@ -218,3 +218,80 @@ use serde_yaml::Value;
         );
     }
 
+    #[test]
+    fn logging_form_round_trips_templates_scope_and_rotation_limits() {
+        let base = "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    filename_template: \"{profile}-{session}\"\n    timestamp_template: \"{rfc3339}\"\n    scope: output\n    skip_empty_lines: false\n    group_dirs: false\n    rotation:\n      max_duration_hours: 0\n      max_lines: 0\n";
+        let mut form = parse_logging_form(base);
+        assert_eq!(form.sessions_filename_template, "{profile}-{session}");
+        assert_eq!(form.sessions_timestamp_template, "{rfc3339}");
+        assert_eq!(form.sessions_scope, "output");
+        assert_eq!(form.sessions_max_duration_hours, "0");
+        assert_eq!(form.sessions_max_lines, "0");
+        assert!(validate_logging_form(&form).is_empty());
+
+        form.sessions_filename_template = "log-{group}-{session}-{date}".into();
+        form.sessions_timestamp_template = "{date} {time} {offset}".into();
+        form.sessions_scope = "both".into();
+        form.sessions_skip_empty_lines = true;
+        form.sessions_group_dirs = true;
+        form.sessions_max_duration_hours = "12".into();
+        form.sessions_max_lines = "500".into();
+        let patched = patch_logging_form(base, &form);
+        assert!(validate_logging_form(&form).is_empty());
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(
+            parsed["logging"]["sessions"]["filename_template"].as_str(),
+            Some("log-{group}-{session}-{date}")
+        );
+        assert_eq!(
+            parsed["logging"]["sessions"]["timestamp_template"].as_str(),
+            Some("{date} {time} {offset}")
+        );
+        assert_eq!(parsed["logging"]["sessions"]["scope"].as_str(), Some("both"));
+        assert_eq!(
+            parsed["logging"]["sessions"]["skip_empty_lines"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            parsed["logging"]["sessions"]["group_dirs"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            parsed["logging"]["sessions"]["rotation"]["max_duration_hours"].as_u64(),
+            Some(12)
+        );
+        assert_eq!(
+            parsed["logging"]["sessions"]["rotation"]["max_lines"].as_u64(),
+            Some(500)
+        );
+        // Scope both mirrors `logging.terminal_input: true`.
+        assert_eq!(
+            parsed["logging"]["terminal_input"].as_bool(),
+            Some(true)
+        );
+
+        let reparsed = parse_logging_form(&patched);
+        assert_eq!(reparsed.sessions_scope, "both");
+        assert_eq!(reparsed.sessions_max_duration_hours, "12");
+        assert_eq!(reparsed.sessions_max_lines, "500");
+
+        // Invalid templates/scopes/numbers produce field errors.
+        let mut bad = reparsed.clone();
+        bad.sessions_filename_template = "{unknown}".into();
+        bad.sessions_timestamp_template = "{nope}".into();
+        bad.sessions_scope = "everything".into();
+        bad.sessions_max_lines = "nope".into();
+        let errs = validate_logging_form(&bad);
+        for field in [
+            "sessions_filename_template",
+            "sessions_timestamp_template",
+            "sessions_scope",
+            "sessions_max_lines",
+        ] {
+            assert!(
+                errs.iter().any(|(f, _)| *f == field),
+                "missing error for {field}: {errs:?}"
+            );
+        }
+    }
+

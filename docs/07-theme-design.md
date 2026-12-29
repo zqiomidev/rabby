@@ -5,7 +5,7 @@ summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺
 type: spec
 status: current
 order: 7
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # 主题与设计令牌
@@ -134,6 +134,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.radius.lg` | `12` | 卡片/弹窗/顶部浮层圆角 |
 | `metrics.radius.full` | `999` | 胶囊/圆形控件（开关、状态点、色点） |
 | `metrics.border.width` | `1` | 细边框与分隔线宽度 |
+| `metrics.scrollbar.width` | `10` | 终端内容区垂直滚动条 track/滑块宽度（参照 Tabby 约 10px，贴内容区右边缘） |
 | `metrics.content.max_width` | `680` | 设置/配置页居中内容列最大宽度 |
 | `metrics.nav.width` | `200` | 设置导航侧边栏宽度（独立于顶部单个标签宽度 190，与外边距/圆角卡片解耦） |
 | `metrics.nav.item_height` | `42` | 导航项高度（含 20 导航图标留白） |
@@ -210,6 +211,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.tooltip.padding_y` | `4` | 提示气泡垂直内边距 |
 | `metrics.tooltip.font_size` | `13` | 提示气泡字号 |
 | `metrics.preview.height` | `180` | 终端字体/配色预览区高度 |
+| `metrics.sftp.sidebar_width` | `320` | SFTP 文件侧边栏默认宽度（逻辑 px） |
+| `metrics.sftp.sidebar_min_width` | `240` | SFTP 文件侧边栏可拖拽最小宽度 |
+| `metrics.sftp.sidebar_max_width` | `560` | SFTP 文件侧边栏可拖拽最大宽度 |
 | `metrics.preview.padding` | `16` | 预览区内容内边距 |
 | `metrics.link_card.height` | `56` | 链接卡片行高度 |
 | `metrics.link_card.padding_x` | `12` | 链接卡片水平内边距 |
@@ -218,6 +222,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.empty_state.padding_x` | `24` | 空状态卡片水平内边距 |
 | `metrics.empty_state.padding_y` | `32` | 空状态卡片垂直内边距 |
 | `metrics.empty_state.gap` | `10` | 空状态元素间距 |
+| `metrics.progress.height` | `6` | 进度条轨道与填充高度（共享 `progress_bar`，关于页更新下载进度） |
 | `metrics.text.body` | `14` | 正文/控件/Tab 默认字号 |
 | `metrics.text.desc` | `13` | 说明/错误/辅助文字字号 |
 | `metrics.text.title` | `24` | 页面标题字号 |
@@ -408,6 +413,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     tooltip.padding_y: 4
     tooltip.font_size: 13
     preview.height: 180
+    sftp.sidebar_width: 320
+    sftp.sidebar_min_width: 240
+    sftp.sidebar_max_width: 560
     preview.padding: 16
     link_card.height: 56
     link_card.padding_x: 12
@@ -588,6 +596,9 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     tooltip.padding_y: 4
     tooltip.font_size: 13
     preview.height: 180
+    sftp.sidebar_width: 320
+    sftp.sidebar_min_width: 240
+    sftp.sidebar_max_width: 560
     preview.padding: 16
     link_card.height: 56
     link_card.padding_x: 12

@@ -75,7 +75,7 @@ connection:\n\
 \x20 stop_bits: one\n\
 \x20 flow_control: none\n\
 \x20 encoding: utf-8\n\
-\x20 line_ending: crlf\n",
+\x20 line_ending: auto\n",
                 id_yaml = yaml_quote(id),
                 name_yaml = yaml_quote(&name),
                 device_yaml = yaml_quote(device),

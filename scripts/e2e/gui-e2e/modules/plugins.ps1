@@ -4,7 +4,8 @@
 #   - Settings -> Plugins page renders without builtin rows (empty in this fixture)
 #   - native status-bar recording toggle calls Core session.logging RPC (source=gui)
 #   - native status-bar dock-toggle opens/closes the bottom command dock;
-#     quick commands live in <data-root>/state/quick_commands.json and submit
+#     quick commands live in the Core-managed kind: quick-commands Profile
+#     (YAML) and submit
 #     through session.input with source=gui
 
 function Invoke-GuiE2EPlugins {

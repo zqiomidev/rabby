@@ -130,6 +130,15 @@ pub(crate) fn validate_logging(
     );
     check_enum(
         value,
+        "/logging/sessions/scope",
+        &["logging", "sessions", "scope"],
+        &["output", "input", "both"],
+        spans,
+        file,
+        out,
+    );
+    check_enum(
+        value,
         "/runtime/logging/rotation/schedule",
         &["runtime", "logging", "rotation", "schedule"],
         &["hourly", "daily", "weekly", "none"],
@@ -142,6 +151,63 @@ pub(crate) fn validate_logging(
     // typed Profile fails to deserialize (and the schema error is reported at
     // the enclosing optional section).
     validate_highlights_priority(value, spans, file, out);
+
+    // Template checks also run on the raw value so they are still reported
+    // when another field in the same document fails typed deserialization.
+    if let Some(template) = value
+        .get("logging")
+        .and_then(|logging| logging.get("sessions"))
+        .and_then(|sessions| sessions.get("filename_template"))
+        .and_then(|template| template.as_str())
+    {
+        if let Err(msg) = rabby_logging::validate_filename_template(template) {
+            push(
+                "error",
+                "profile.semantic.logging_filename_template",
+                format!("logging.sessions.filename_template: {msg}"),
+                "/logging/sessions/filename_template",
+                spans,
+                file,
+                out,
+            );
+        }
+    }
+    if let Some(template) = value
+        .get("logging")
+        .and_then(|logging| logging.get("sessions"))
+        .and_then(|sessions| sessions.get("timestamp_template"))
+        .and_then(|template| template.as_str())
+    {
+        if let Err(msg) = rabby_logging::validate_timestamp_template(template) {
+            push(
+                "error",
+                "profile.semantic.logging_timestamp_template",
+                format!("logging.sessions.timestamp_template: {msg}"),
+                "/logging/sessions/timestamp_template",
+                spans,
+                file,
+                out,
+            );
+        }
+    }
+    if let Some(template) = value
+        .get("runtime")
+        .and_then(|runtime| runtime.get("logging"))
+        .and_then(|logging| logging.get("timestamp_template"))
+        .and_then(|template| template.as_str())
+    {
+        if let Err(msg) = rabby_logging::validate_timestamp_template(template) {
+            push(
+                "error",
+                "profile.semantic.logging_timestamp_template",
+                format!("runtime.logging.timestamp_template: {msg}"),
+                "/runtime/logging/timestamp_template",
+                spans,
+                file,
+                out,
+            );
+        }
+    }
 
     let Some(p) = p else {
         return;
@@ -180,14 +246,19 @@ pub(crate) fn validate_logging(
                 );
             }
         }
-        if l.terminal_input {
+        if l.terminal_input || l.sessions.scope.includes_input() {
+            let pointer = if l.sessions.scope.includes_input() {
+                "/logging/sessions/scope"
+            } else {
+                "/logging/terminal_input"
+            };
             push(
                 "warning",
                 "profile.semantic.logging_terminal_input",
-                "terminal_input=true records terminal keystrokes in session logs, including \
+                "recording terminal input writes keystrokes to session logs, including \
                  passwords typed at interactive prompts (e.g. sudo or SSH)"
                     .into(),
-                "/logging/terminal_input",
+                pointer,
                 spans,
                 file,
                 out,
@@ -1105,5 +1176,85 @@ runtime:
             assert!(props.contains_key(field), "HighlightRule schema missing {field}");
         }
         assert_eq!(rule["required"], serde_json::json!(["id", "pattern"]));
+    }
+
+    #[test]
+    fn session_log_templates_scope_and_rotation_fields_validate() {
+        let yaml = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  sessions:
+    format: text
+    timestamps: true
+    timestamp_template: "{date} {time} {offset}"
+    filename_template: "{profile}-{session}-{date}"
+    scope: input
+    skip_empty_lines: true
+    group_dirs: true
+    rotation:
+      schedule: daily
+      max_size_mb: 10
+      max_files: 5
+      max_age_days: 7
+      max_duration_hours: 24
+      max_lines: 10000
+      compress: true
+"#;
+        let report = validate_text(yaml, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        // scope=input implies the terminal input sensitivity warning.
+        assert!(report.diagnostics.iter().any(|d| {
+            d.code == "profile.semantic.logging_terminal_input"
+                && d.severity == "warning"
+                && d.pointer == "/logging/sessions/scope"
+        }));
+        let p = report.profile.unwrap();
+        let l = p.logging.unwrap();
+        assert_eq!(l.sessions.scope, rabby_logging::SessionLogScope::Input);
+        assert_eq!(l.sessions.rotation.max_duration_hours, Some(24));
+        assert_eq!(l.sessions.rotation.max_lines, Some(10_000));
+        let resolved = l.resolve_session_log(None);
+        assert!(resolved.input && !resolved.output);
+        assert_eq!(resolved.rotation.max_duration_hours, 24);
+        assert_eq!(resolved.rotation.max_lines, 10_000);
+
+        let bad = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  sessions:
+    timestamp_template: "{nope}"
+    filename_template: "../{profile}-{session}"
+    scope: everything
+"#;
+        let report = validate_text(bad, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
+        assert!(report.diagnostics.iter().any(|d| {
+            d.code == "profile.semantic.logging_filename_template"
+                && d.pointer == "/logging/sessions/filename_template"
+        }));
+        assert!(report.diagnostics.iter().any(|d| {
+            d.code == "profile.semantic.logging_timestamp_template"
+                && d.pointer == "/logging/sessions/timestamp_template"
+        }));
+        assert!(report.diagnostics.iter().any(|d| {
+            d.code == "profile.semantic.logging_enum" && d.pointer == "/logging/sessions/scope"
+        }));
+
+        // Runtime logging timestamp template overrides also validate.
+        let bad_runtime = r#"schema_version: 1
+id: term
+kind: terminal
+runtime:
+  logging:
+    timestamp_template: "{bogus}"
+"#;
+        let report = validate_text(bad_runtime, Format::Yaml, "term.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
+        assert!(report.diagnostics.iter().any(|d| {
+            d.code == "profile.semantic.logging_timestamp_template"
+                && d.pointer == "/runtime/logging/timestamp_template"
+        }));
     }
 }

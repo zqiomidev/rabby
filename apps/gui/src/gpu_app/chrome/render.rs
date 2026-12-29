@@ -5,6 +5,7 @@ use super::super::*;
 use std::time::Duration;
 
 use gpui::{px, Context, Window};
+use rabby_theme::MetricsKey;
 
 use crate::terminal_element::TerminalMetrics;
 use crate::terminal_layout::{pixel_size, TerminalFontSpec};
@@ -106,10 +107,17 @@ impl GuiApp {
 
     pub(crate) fn sync_terminal_size(&mut self, _window: &mut Window, metrics: &TerminalMetrics) {
         let (vw, vh) = self.viewport;
-        // No sidebar: the main column always spans the full window width.
+        // Reserve the right-docked SFTP sidebar + resizer when visible so the
+        // terminal grid and PTY cols never extend underneath it.
         let bottom = self.bottom_chrome_height();
         let top_bar_h = self.top_bar_height();
-        let main_w = vw.max(1.0);
+        let factor = self.ui_scale_factor().max(0.01);
+        let sftp_w = if self.sftp_visible() {
+            (self.sftp_sidebar_width() + self.palette().metric(MetricsKey::SpaceXs)) * factor
+        } else {
+            0.0
+        };
+        let main_w = (vw - sftp_w).max(1.0);
         let main_h = (vh - top_bar_h - bottom).max(1.0);
         let pad = self.active_terminal_padding();
         let content_w = (main_w - pad * 2.0).max(1.0);

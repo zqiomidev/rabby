@@ -183,11 +183,12 @@ pub fn attempt_hint(attempt: &LaunchAttempt) -> Option<String> {
 
 /// Synchronously ensure Core is reachable before the GUI window opens.
 ///
-/// If Core is already running we connect directly; otherwise we spawn it
-/// detached and wait for the socket to become ready. Any failure is returned
-/// to the caller, which shows a native error dialog and exits the GUI.
+/// Uses the shared `rabby_core_client::probe_core` handshake probe. If Core is
+/// already running we connect directly; otherwise we spawn it detached and wait
+/// for the socket to become ready. Any failure is returned to the caller, which
+/// shows a native error dialog and exits the GUI.
 pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
-    if rabby_ipc::BlockingConnection::connect(socket).is_ok() {
+    if rabby_core_client::probe_core(socket) {
         return Ok(());
     }
     let mut throttle = LaunchThrottle::default();
@@ -208,16 +209,18 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        match rabby_ipc::BlockingConnection::connect(socket) {
-            Ok(_) => return Ok(()),
-            Err(e) => {
-                if Instant::now() >= deadline {
-                    return Err(crate::i18n::t_args(
-                        "notices.core_ready_timeout",
-                        &[("error", e.to_string())],
-                    ));
-                }
-            }
+        if rabby_core_client::probe_core(socket) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            let detail = match rabby_ipc::BlockingConnection::connect(socket) {
+                Ok(_) => "handshake timed out".to_string(),
+                Err(e) => e.to_string(),
+            };
+            return Err(crate::i18n::t_args(
+                "notices.core_ready_timeout",
+                &[("error", detail)],
+            ));
         }
         std::thread::sleep(Duration::from_millis(150));
     }

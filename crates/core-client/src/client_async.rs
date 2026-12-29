@@ -15,7 +15,7 @@ use rabby_protocol::{
 use tokio::time::Instant;
 
 use crate::dto::{
-    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileImportResult,
+    source_name, CommandRunResult, SftpListResult, SftpStagedResult, SftpTransferResult, SftpTransfersResult, HelloInfo, PluginListResult, ProfileImportResult,
     ProfileListResult, ProfileSaveResult,
     ProfileShowResult, ProfileValidateResult, SessionCloseResult, SessionFocusResult,
     SessionInputResult, SessionListResult, SessionLoggingResult, SessionOpenResult,
@@ -28,7 +28,8 @@ use crate::params::{
     ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
     SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
-    SessionWaitParams,
+    SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
+    SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
@@ -273,6 +274,17 @@ impl AsyncClient {
         match conn.call(Request::SystemMetrics).await? {
             Response::Metrics(metrics) => Ok(metrics),
             other => Err(unexpected_response("metrics", &other)),
+        }
+    }
+
+    /// Request a graceful Core daemon shutdown (`system.shutdown`). Sends
+    /// `system.hello` first so Core audits the bound client source.
+    pub async fn system_shutdown(&self) -> Result<(), ClientError> {
+        let mut conn = self.connect().await?;
+        self.hello_on(&mut conn).await?;
+        match conn.call(Request::SystemShutdown).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
         }
     }
 
@@ -847,6 +859,150 @@ impl AsyncClient {
             other => Err(unexpected_response("snapshot", &other)),
         }
     }
+    // ---- SFTP file operations (docs/15; CLI + MCP) ----
+
+    pub async fn sftp_open(&self, params: SftpSessionParams) -> Result<SftpListResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpOpen { session_id: params.session_id }).await? {
+            Response::SftpListed { session_id, path, files } => Ok(SftpListResult { session_id, path, files }),
+            other => Err(unexpected_response("sftpListed", &other)),
+        }
+    }
+
+    pub async fn sftp_close(&self, params: SftpSessionParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpClose { session_id: params.session_id }).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn sftp_list(&self, params: SftpPathParams) -> Result<SftpListResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpList { session_id: params.session_id, path: params.path }).await? {
+            Response::SftpListed { session_id, path, files } => Ok(SftpListResult { session_id, path, files }),
+            other => Err(unexpected_response("sftpListed", &other)),
+        }
+    }
+
+    pub async fn sftp_mkdir(&self, params: SftpPathParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpMkdir { session_id: params.session_id, path: params.path }).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn sftp_rename(&self, params: SftpRenameParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpRename {
+            session_id: params.session_id,
+            from: params.from,
+            to: params.to,
+            overwrite: params.overwrite,
+        }).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn sftp_delete(&self, params: SftpDeleteParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpDelete {
+            session_id: params.session_id,
+            path: params.path,
+            recursive: params.recursive,
+        }).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn sftp_upload(&self, params: SftpUploadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpUpload {
+            session_id: params.session_id,
+            local_paths: params.local_paths,
+            remote_dir: params.remote_dir,
+            overwrite: params.overwrite,
+        }).await? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
+    pub async fn sftp_download(&self, params: SftpDownloadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpDownload {
+            session_id: params.session_id,
+            remote_paths: params.remote_paths,
+            local_dir: params.local_dir,
+            overwrite: params.overwrite,
+        }).await? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
+    pub async fn sftp_cancel(&self, params: SftpCancelParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpCancel {
+            session_id: params.session_id,
+            transfer_id: params.transfer_id,
+        }).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub async fn sftp_transfers(&self, params: SftpSessionParams) -> Result<SftpTransfersResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpTransfers { session_id: params.session_id }).await? {
+            Response::SftpTransfers { transfers } => Ok(SftpTransfersResult { transfers }),
+            other => Err(unexpected_response("sftpTransfers", &other)),
+        }
+    }
+
+    pub async fn sftp_stage_download(&self, params: SftpDownloadParams) -> Result<SftpStagedResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::SftpStageDownload {
+            session_id: params.session_id,
+            remote_paths: params.remote_paths,
+        }).await? {
+            Response::SftpStaged { entries } => Ok(SftpStagedResult { entries }),
+            other => Err(unexpected_response("sftpStaged", &other)),
+        }
+    }
+
+    // ---- SCP file operations (docs/15; CLI + MCP, no GUI) ----
+
+    pub async fn scp_upload(&self, params: ScpUploadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::ScpUpload {
+            session_id: params.session_id,
+            local_paths: params.local_paths,
+            remote_target: params.remote_target,
+            recursive: params.recursive,
+            preserve_times: params.preserve_times,
+        }).await? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
+    pub async fn scp_download(&self, params: ScpDownloadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.connect().await?.call(Request::ScpDownload {
+            session_id: params.session_id,
+            remote_paths: params.remote_paths,
+            local_target: params.local_target,
+            recursive: params.recursive,
+        }).await? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
 }
 
 #[cfg(test)]

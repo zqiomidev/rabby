@@ -4,7 +4,7 @@ use super::*;
 
 impl GuiApp {
     pub(in crate::gpu_app) fn render_settings_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             return None;
         }
         if self.settings_ui.reset_defaults_dialog {

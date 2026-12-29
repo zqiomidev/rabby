@@ -92,7 +92,8 @@ mcp_server:
             value["mcpServers"]["rabby"]["headers"]["Authorization"].as_str(),
             Some("Bearer token123")
         );
-        // stdio preset launches the CLI child process and needs no token/url.
+        // stdio preset launches the CLI child process in explicit --json mode
+        // and needs no token/url.
         let stdio = mcp_stdio_config_json();
         let value: serde_json::Value = serde_json::from_str(&stdio).unwrap();
         assert_eq!(
@@ -101,7 +102,7 @@ mcp_server:
         );
         assert_eq!(
             value["mcpServers"]["rabby"]["args"],
-            serde_json::json!(["mcp"])
+            serde_json::json!(["mcp", "--json"])
         );
         assert!(value["mcpServers"]["rabby"].get("url").is_none());
         assert!(value["mcpServers"]["rabby"].get("headers").is_none());

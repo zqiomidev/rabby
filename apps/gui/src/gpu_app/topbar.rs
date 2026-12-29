@@ -14,7 +14,7 @@ use gpui::{
 use rabby_theme::MetricsKey;
 use rabby_ui_kit::layout;
 
-use super::icons::{ui_icon_inline, IconTier};
+use super::icons::IconTier;
 use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::widgets::*;
 use super::util::{rp, tip, type_label, DragGhost};
@@ -83,13 +83,12 @@ impl GuiApp {
         };
         let left_actions = sizes.action * factor;
         let right_actions = sizes.right_group_width() * factor + windows_controls;
-        let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
-        let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
+        let avail = (vw - left_actions - right_actions).max(tab_w);
         let overflow_button_width = sizes.action * factor;
         let (visible, hidden) =
             self.tab_bar
                 .overflow_layout(avail, tab_w, overflow_button_width);
-        let overflow_x = visible.len() as f32 * tab_w + settings_tab_width;
+        let overflow_x = visible.len() as f32 * tab_w;
         (visible, hidden, tab_w, bar_h, overflow_x)
     }
 
@@ -122,7 +121,7 @@ impl GuiApp {
             .iter()
             .enumerate()
             .map(|(idx, tab)| {
-                let active = self.tab_bar.active_index == Some(idx) && !self.settings_ui.open;
+                let active = self.tab_bar.active_index == Some(idx) && !self.settings_ui.is_open();
                 let icon_kind = self
                     .sessions
                     .get(&tab.session_id)
@@ -295,8 +294,7 @@ impl GuiApp {
         };
         let left_actions = action_w * factor;
         let right_actions = sizes.right_group_width() * factor + windows_controls;
-        let settings_tab_width = if self.settings_ui.tab_open { tab_w } else { 0.0 };
-        let avail = (vw - left_actions - right_actions - settings_tab_width).max(tab_w);
+        let avail = (vw - left_actions - right_actions).max(tab_w);
         let overflow_button_width = action_w * factor;
         let (visible_idx, hidden_idx) =
             self.tab_bar
@@ -398,64 +396,9 @@ impl GuiApp {
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
 
-        // Settings tab behaves like a normal tab: it stays in the tab strip
-        // when switching to a terminal tab and can be re-selected or closed.
-        if self.settings_ui.tab_open {
-            let settings_title = t("settings.title");
-            let settings_active = self.settings_ui.open;
-            let settings_icon_color = if settings_active { p.text_primary } else { p.text_secondary };
-            let settings_tab = div()
-                .id("tab-settings")
-                .role(Role::Tab)
-                .aria_label(settings_title.clone())
-                .aria_selected(settings_active)
-                .group("tab")
-                .relative()
-                .w(px(tab_w))
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::SpaceSm))
-                .px(p.metric_rem(MetricsKey::SpaceSm))
-                .bg(if settings_active { p.bg_terminal } else { p.bg_canvas })
-                .text_color(if settings_active { p.text_primary } else { p.text_secondary })
-                .hover(|style| {
-                    style.bg(if settings_active { p.bg_terminal } else { p.bg_hover })
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    this.open_settings(window, cx);
-                }))
-                .child(ui_icon_inline("gear", &p, settings_icon_color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(rp(0.0))
-                        .truncate()
-                        .text_size(p.text_metric(MetricsKey::TabFontSize))
-                        .child(SharedString::from(settings_title)),
-                )
-                .child(icon_button(
-                    &p,
-                    "tab-settings-close",
-                    "close",
-                    IconButtonOptions {
-                        width: tab_close_size,
-                        height: tab_close_size,
-                        tooltip: Some(t("topbar.close_tab")),
-                        aria_label: Some(t("topbar.close_tab")),
-                        group_hover: Some("tab"),
-                        ..Default::default()
-                    },
-                    cx,
-                    |this, window, cx| {
-                        cx.stop_propagation();
-                        this.close_settings(window, cx);
-                    },
-                ));
-            tab_elements.push(settings_tab.into_any_element());
-        }
+        // Settings is a main-content view (not a tab), so the tab strip
+        // contains only terminal/session tabs and never reserves a settings
+        // slot in overflow layout.
 
         // Overflow dropdown button + popup.
         let hidden_count = hidden_idx.len();
@@ -568,7 +511,7 @@ impl GuiApp {
                             trailing_icon: None,
                             width: sizes.settings,
                             height: sizes.pill_height,
-                            active: self.settings_ui.open,
+                            active: self.settings_ui.is_open(),
                             tooltip: Some(t("topbar.global_config")),
                             aria_label: Some(t("topbar.global_config")),
                             expanded: None,
@@ -698,16 +641,22 @@ mod tests {
         assert!((overflow_x - tab_w * 3.0).abs() < 0.01);
 
         // Narrowing by one tab forces the overflow button right after the
-        // visible tabs/settings tab slot.
+        // visible tabs (settings is a main view, not a tab, and never takes a
+        // tab slot in overflow layout).
         app.viewport = (vw - tab_w, 900.0);
         let (visible, hidden, _, _, overflow_x) = app.tab_overflow_metrics();
         assert!(!hidden.is_empty());
         assert_eq!(overflow_x, visible.len() as f32 * tab_w);
 
-        // The settings tab occupies the trailing tab slot before overflow.
-        app.settings_ui.tab_open = true;
+        app.settings_ui.show();
         let (visible_s, hidden_s, _, _, overflow_x_s) = app.tab_overflow_metrics();
-        assert!(!hidden_s.is_empty());
-        assert_eq!(overflow_x_s, visible_s.len() as f32 * tab_w + tab_w);
+        assert_eq!(visible, visible_s, "settings view must not consume tab width");
+        assert_eq!(hidden, hidden_s);
+        assert_eq!(overflow_x_s, overflow_x);
+        assert_eq!(
+            visible_s.len(),
+            visible.len(),
+            "tabs stay visible while the settings main view is open"
+        );
     }
 }

@@ -3,20 +3,6 @@
 use super::*;
 
 impl GuiApp {
-    pub(super) fn render_settings_config_sync(&mut self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
-        // Config sync has no backend yet: keep the info card only. The config
-        // folder entry lives in the About page and config-file page.
-        PageShell::new(t("settings.nav.config_sync"))
-            .child(info_card(
-                p,
-                "cloud",
-                t("settings.config_sync.title"),
-                t("settings.config_sync.desc"),
-                None,
-            ))
-            .render(p)
-    }
-
     // ------------------------------------------------------------------
     // Raw config file
     // ------------------------------------------------------------------

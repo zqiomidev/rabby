@@ -7,9 +7,13 @@
 # Prerequisites: `cargo build -p rabby-core -p rabby-cli` (or set BIN_DIR=...).
 # Uses an isolated temp directory (--profile-dir + HOME override), a unique
 # Core socket name and always cleans up the Core process and temp files.
-# Covers: core status, profile list/validate/show/save/watch/import,
+# Covers: daemon status/metrics, discovery + unique daemon lock, default human
+# text vs --json output, profile list/validate/show/save/watch/import,
 # session lifecycle + command.run, secret commands, mcp_server diagnostics,
-# CLI auto-start of Core, `cli mcp` never starting Core, and `cli attach`.
+# CLI auto-start of Core, `rabby mcp --json` never starting Core, and `cli attach`.
+# Test-only isolation: `RABBY_TEST_ISOLATED=1` keys the daemon lock/discovery
+# by socket name so the auto-start section can spawn extra isolated daemons in
+# the same data root; production is strictly one daemon per user.
 # Set KEEP_TMP=1 to keep the temp directory (logs + profiles) for inspection.
 
 set -u
@@ -118,9 +122,10 @@ CORE_NATIVE="$(to_native "$CORE")"
 # CLI/Core invocation in this script (including auto-started Core processes).
 export RABBY_DATA_DIR="$DATA_NATIVE"
 
-# Run the CLI against our isolated Core socket; sets CLI_OUT / CLI_RC.
+# Run the CLI against our isolated Core socket in structured JSON mode; sets
+# CLI_OUT / CLI_RC.
 run_cli() {
-  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" "$@" 2>"$TMP/cli.err")"
+  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" --json "$@" 2>"$TMP/cli.err")"
   CLI_RC=$?
   return 0
 }
@@ -230,7 +235,7 @@ CORE_PID=$!
 
 READY=0
 for ((i = 0; i < 100; i++)); do
-  if HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" core status >"$TMP/ready.json" 2>/dev/null; then
+  if HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" --json daemon status >"$TMP/ready.json" 2>/dev/null; then
     READY=1
     break
   fi
@@ -247,7 +252,7 @@ echo "Core ready on socket $SOCKET (pid $CORE_PID)"
 # 0. unified data layout (RABBY_DATA_DIR override, docs/09 §4)
 # ---------------------------------------------------------------------------
 echo "[0] data layout"
-for sub in profiles logs state plugins; do
+for sub in profiles logs state runtime plugins; do
   if [ -d "$DATA_DIR/$sub" ]; then
     pass "data layout creates $sub directory"
   else
@@ -256,32 +261,87 @@ for sub in profiles logs state plugins; do
 done
 
 # ---------------------------------------------------------------------------
-# 1. core status
+# 1. daemon status
 # ---------------------------------------------------------------------------
-echo "[1] core status"
-run_cli core status
-expect_rc 0 "core status exits 0"
-expect_out '"result": "coreStatus"' "core status returns structured result"
-expect_out '"protocol_version": 1' "core status includes handshake protocol_version"
-expect_out '"capabilities"' "core status includes handshake capabilities"
+echo "[1] daemon status"
+run_cli daemon status
+expect_rc 0 "daemon status exits 0"
+expect_out '"result": "coreStatus"' "daemon status returns structured result"
+expect_out '"protocol_version": 1' "daemon status includes handshake protocol_version"
+expect_out '"capabilities"' "daemon status includes handshake capabilities"
 expect_out '"session.subscribe"' "capabilities advertise session.subscribe"
-expect_out '"version"' "core status includes real version"
-expect_out '"uptime_seconds"' "core status includes uptime_seconds"
-expect_out '"session_count": 0' "core status includes session_count"
-expect_out '"mcp_http"' "core status includes embedded MCP HTTP status"
+expect_out '"version"' "daemon status includes real version"
+expect_out '"uptime_seconds"' "daemon status includes uptime_seconds"
+expect_out '"session_count": 0' "daemon status includes session_count"
+expect_out '"mcp_http"' "daemon status includes embedded MCP HTTP status"
 expect_out '"state": "stopped"' "embedded MCP HTTP reports stopped without auto_start"
 
 # P0 transport metrics (docs/02 §5.6): aggregate counters, no secrets/contents.
-run_cli core metrics
-expect_rc 0 "core metrics exits 0"
-expect_out '"result": "metrics"' "core metrics returns structured result"
-expect_out '"frames_sent"' "core metrics includes frames_sent"
-expect_out '"bytes_sent"' "core metrics includes bytes_sent"
-expect_out '"deltas_sent"' "core metrics includes deltas_sent"
-expect_out '"deltas_dropped"' "core metrics includes deltas_dropped"
-expect_out '"resyncs"' "core metrics includes resyncs"
-expect_out '"connected_clients"' "core metrics includes connected_clients"
-expect_out '"rss_bytes"' "core metrics includes process RSS"
+run_cli daemon metrics
+expect_rc 0 "daemon metrics exits 0"
+expect_out '"result": "metrics"' "daemon metrics returns structured result"
+expect_out '"frames_sent"' "daemon metrics includes frames_sent"
+expect_out '"bytes_sent"' "daemon metrics includes bytes_sent"
+expect_out '"deltas_sent"' "daemon metrics includes deltas_sent"
+expect_out '"deltas_dropped"' "daemon metrics includes deltas_dropped"
+expect_out '"resyncs"' "daemon metrics includes resyncs"
+expect_out '"connected_clients"' "daemon metrics includes connected_clients"
+expect_out '"rss_bytes"' "daemon metrics includes process RSS"
+
+# Default output is concise human-friendly text (not JSON); errors go to stderr.
+echo "[1b] CLI output modes (default text vs --json)"
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" daemon status 2>"$TMP/cli.err")"
+CLI_RC=$?
+expect_rc 0 "daemon status default text exits 0"
+expect_out "Rabby daemon" "default text reports daemon header"
+expect_out "uptime:" "default text reports uptime"
+case "$CLI_OUT" in
+  "{"*) fail "default text output must not be JSON" ;;
+  *) pass "default text output is not JSON" ;;
+esac
+expect_out_not '"result"' "default text has no result field"
+expect_out_not '"protocol_version"' "default text has no protocol_version field"
+
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" profile show no-such-profile 2>"$TMP/text.err")"
+CLI_RC=$?
+[ "$CLI_RC" != "0" ] && pass "default-mode error exits non-zero" || fail "default-mode error must exit non-zero"
+[ -z "$CLI_OUT" ] && pass "default-mode error writes nothing to stdout" || fail "default-mode error wrote stdout: $CLI_OUT"
+if grep -q 'error:' "$TMP/text.err" && grep -q 'not_found' "$TMP/text.err"; then
+  pass "default-mode error prints readable message + code to stderr"
+else
+  cat "$TMP/text.err" >&2
+  fail "default-mode error stderr missing readable message/code"
+fi
+run_cli profile show no-such-profile
+[ "$CLI_RC" != "0" ] && pass "--json error exits non-zero" || fail "--json error must exit non-zero"
+expect_out '"code": "not_found"' "--json error returns structured code"
+expect_out '"message"' "--json error returns structured message"
+
+# Discovery file + per-user unique daemon lock.
+echo "[1c] daemon discovery and unique lock"
+if [ -f "$DATA_DIR/runtime/daemon.json" ]; then
+  pass "daemon published runtime discovery file"
+else
+  fail "daemon discovery file missing at $DATA_DIR/runtime/daemon.json"
+fi
+case "$(cat "$DATA_DIR/runtime/daemon.json" 2>/dev/null)" in
+  *"\"socket\""*"\"pid\""*"\"protocol_version\""*) pass "discovery file carries endpoint/pid/protocol_version" ;;
+  *) fail "discovery file fields missing" ;;
+esac
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --json daemon status 2>"$TMP/cli.err")"
+CLI_RC=$?
+expect_rc 0 "CLI without --socket connects via discovery file"
+expect_out '"result": "coreStatus"' "discovery-resolved daemon status works"
+
+SECOND_SOCKET="pt-e2e-second-$$-$RANDOM"
+SECOND_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_DATA_DIR="$DATA_NATIVE" \
+  timeout 8 "$CORE" --socket "$SECOND_SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info 2>&1)"
+SECOND_RC=$?
+if [ "$SECOND_RC" != "0" ]; then pass "second daemon on another socket is rejected (rc=$SECOND_RC)"; else fail "second daemon must be rejected"; fi
+case "$SECOND_OUT" in
+  *"another rabby daemon is already running"*) pass "second daemon reports clear single-instance lock error" ;;
+  *) printf '%s\n' "$SECOND_OUT" >&2; fail "second daemon missing clear lock error" ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 2. Profile: list / validate / show / save / conflict / watch (YAML-only)
@@ -395,6 +455,15 @@ run_cli session snapshot "$SID"
 expect_rc 0 "session snapshot exits 0"
 expect_out '"result": "snapshot"' "snapshot response type"
 expect_out "$MARKER" "snapshot contains marker text"
+# Default text snapshot (without --json) prints rendered terminal content.
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" session snapshot "$SID" 2>"$TMP/cli.err")"
+CLI_RC=$?
+expect_rc 0 "session snapshot default text exits 0"
+expect_out "$MARKER" "default text snapshot contains marker text"
+case "$CLI_OUT" in
+  "{"*) fail "default text snapshot must not be JSON" ;;
+  *) pass "default text snapshot is not JSON" ;;
+esac
 
 # Live session-log recording toggle: query -> on -> truly writes log -> off.
 run_cli session logging "$SID"
@@ -648,7 +717,7 @@ run_cli secret status "$SECRET_URI"
 if [ "$CLI_RC" = "0" ]; then
   expect_out '"configured": false' "secret status reports not configured before set"
 
-  CLI_OUT="$(printf 'e2e-secret-value-%s\n' "$$" | HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" secret set "$SECRET_URI" 2>"$TMP/cli.err")"
+  CLI_OUT="$(printf 'e2e-secret-value-%s\n' "$$" | HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" --json secret set "$SECRET_URI" 2>"$TMP/cli.err")"
   CLI_RC=$?
   expect_rc 0 "secret set (stdin) exits 0"
   expect_out '"result": "secretSet"' "secret set returns secretSet"
@@ -661,7 +730,7 @@ if [ "$CLI_RC" = "0" ]; then
   expect_out_not 'e2e-secret-value' "secret status never prints the secret value"
 
   ENV_URI="secret://e2e/pt-e2e-$RANDOM/token"
-  CLI_OUT="$(E2E_ENV_SECRET='env-secret-value-123' HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" secret set "$ENV_URI" --from-env E2E_ENV_SECRET 2>"$TMP/cli.err")"
+  CLI_OUT="$(E2E_ENV_SECRET='env-secret-value-123' HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" --json secret set "$ENV_URI" --from-env E2E_ENV_SECRET 2>"$TMP/cli.err")"
   CLI_RC=$?
   expect_rc 0 "secret set --from-env exits 0"
   expect_out_not 'env-secret-value-123' "secret set --from-env never echoes the secret value"
@@ -812,21 +881,22 @@ expect_out 'profile.semantic.mcp_forbidden_tool' "secret-like permission tool di
 # 8. CLI auto-start of Core (detached background launch)
 # ---------------------------------------------------------------------------
 echo "[8] CLI auto-start Core"
-CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET" core status 2>"$TMP/cli.err")"
+# Test-only isolation allows separate isolated daemons per socket in one data root.
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" RABBY_TEST_ISOLATED=1 "$CLI" --socket "$AUTO_SOCKET" --json daemon status 2>"$TMP/cli.err")"
 CLI_RC=$?
-expect_rc 0 "core status auto-starts Core when not running"
+expect_rc 0 "daemon status auto-starts Core when not running"
 expect_out '"result": "coreStatus"' "auto-started Core answers status"
 expect_out '"protocol_version": 1' "auto-started Core handshake works"
 
-CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET" core status 2>"$TMP/cli.err")"
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" RABBY_TEST_ISOLATED=1 "$CLI" --socket "$AUTO_SOCKET" --json daemon status 2>"$TMP/cli.err")"
 CLI_RC=$?
-expect_rc 0 "second core status connects directly to existing Core"
+expect_rc 0 "second daemon status connects directly to existing Core"
 expect_out '"result": "coreStatus"' "direct connection returns status"
 
 # Concurrent invocations race safely (single instance lock + socket wait).
-( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET2" core status >"$TMP/auto-a.out" 2>"$TMP/auto-a.err"; echo $? >"$TMP/auto-a.rc" ) &
+( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" RABBY_TEST_ISOLATED=1 "$CLI" --socket "$AUTO_SOCKET2" --json daemon status >"$TMP/auto-a.out" 2>"$TMP/auto-a.err"; echo $? >"$TMP/auto-a.rc" ) &
 AUTO_PA=$!
-( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" "$CLI" --socket "$AUTO_SOCKET2" core status >"$TMP/auto-b.out" 2>"$TMP/auto-b.err"; echo $? >"$TMP/auto-b.rc" ) &
+( HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" RABBY_TEST_ISOLATED=1 "$CLI" --socket "$AUTO_SOCKET2" --json daemon status >"$TMP/auto-b.out" 2>"$TMP/auto-b.err"; echo $? >"$TMP/auto-b.rc" ) &
 AUTO_PB=$!
 wait "$AUTO_PA" 2>/dev/null || true
 wait "$AUTO_PB" 2>/dev/null || true
@@ -845,26 +915,38 @@ else
 fi
 
 # Missing/broken Core binary produces a structured error (no panic).
-CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$TMP_NATIVE/no-such-core" "$CLI" --socket "pt-e2e-nobin-$$-$RANDOM" core status 2>"$TMP/cli.err")"
+CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$TMP_NATIVE/no-such-core" RABBY_TEST_ISOLATED=1 "$CLI" --socket "pt-e2e-nobin-$$-$RANDOM" --json daemon status 2>"$TMP/cli.err")"
 CLI_RC=$?
 [ "$CLI_RC" != "0" ] && pass "missing core executable exits non-zero" || fail "missing core executable must fail"
 expect_out '"code": "core_not_found"' "missing core executable returns core_not_found"
 
 # ---------------------------------------------------------------------------
-# 9. `cli mcp` never starts Core
+# 9. `rabby mcp` requires --json and never starts Core
 # ---------------------------------------------------------------------------
-echo "[9] cli mcp does not start Core"
+echo "[9] rabby mcp requires --json and does not start Core"
 MCP_MISSING_SOCKET="pt-e2e-mcp-missing-$$-$RANDOM"
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$TMP_NATIVE/no-such-core" \
   "$CLI" --socket "$MCP_MISSING_SOCKET" mcp --profile local-e2e </dev/null \
+  >"$TMP/cli-mcp-plain.out" 2>"$TMP/cli-mcp-plain.err"
+MCP_PLAIN_RC=$?
+if [ "$MCP_PLAIN_RC" != "0" ]; then pass "rabby mcp without --json exits non-zero"; else fail "rabby mcp without --json must fail"; fi
+if grep -q -- '--json' "$TMP/cli-mcp-plain.err" && grep -q 'never starts Core' "$TMP/cli-mcp-plain.err"; then
+  pass "rabby mcp without --json prints human usage hint mentioning --json and Core boundary"
+else
+  CLI_OUT="$(cat "$TMP/cli-mcp-plain.err" 2>/dev/null)"; fail "rabby mcp usage hint incomplete"
+fi
+if [ -s "$TMP/cli-mcp-plain.out" ]; then fail "rabby mcp without --json wrote stdout"; else pass "rabby mcp without --json stdout stayed clean"; fi
+# With explicit --json, stdio MCP mode runs (and still never launches Core).
+HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$TMP_NATIVE/no-such-core" \
+  "$CLI" --socket "$MCP_MISSING_SOCKET" mcp --json --profile local-e2e </dev/null \
   >"$TMP/cli-mcp.out" 2>"$TMP/cli-mcp.err"
 CLI_MCP_RC=$?
-if [ "$CLI_MCP_RC" != "0" ]; then pass "cli mcp --profile without Core exits non-zero"; else fail "cli mcp --profile without Core must fail"; fi
-if grep -q 'core_unavailable' "$TMP/cli-mcp.err"; then pass "cli mcp reports structured core_unavailable"; else
-  CLI_OUT="$(cat "$TMP/cli-mcp.err" 2>/dev/null)"; fail "cli mcp missing core_unavailable error"
+if [ "$CLI_MCP_RC" != "0" ]; then pass "cli mcp --json --profile without Core exits non-zero"; else fail "cli mcp --json --profile without Core must fail"; fi
+if grep -q 'core_unavailable' "$TMP/cli-mcp.err"; then pass "cli mcp --json reports structured core_unavailable"; else
+  CLI_OUT="$(cat "$TMP/cli-mcp.err" 2>/dev/null)"; fail "cli mcp --json missing core_unavailable error"
 fi
-if grep -q 'core_not_found' "$TMP/cli-mcp.err"; then fail "cli mcp must not attempt to launch Core"; else pass "cli mcp did not attempt to launch Core"; fi
-if [ -s "$TMP/cli-mcp.out" ]; then fail "cli mcp wrote non-MCP output to stdout on failure"; else pass "cli mcp stdout stayed clean"; fi
+if grep -q 'core_not_found' "$TMP/cli-mcp.err"; then fail "cli mcp --json must not attempt to launch Core"; else pass "cli mcp --json did not attempt to launch Core"; fi
+if [ -s "$TMP/cli-mcp.out" ]; then fail "cli mcp --json wrote non-MCP output to stdout on failure"; else pass "cli mcp --json stdout stayed clean"; fi
 
 # ---------------------------------------------------------------------------
 # Done

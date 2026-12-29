@@ -6,7 +6,7 @@ use gpui::{
     App, Context, Window,
 };
 
-use crate::i18n::{t, t_args};
+use crate::i18n::t;
 use crate::ipc_client::ConnectionStatus;
 use crate::quickbar_logic::{
     encode_command_input, resolve_target,
@@ -137,7 +137,7 @@ impl GuiApp {
     /// Command group that the bottom command dock is currently showing for the
     /// active session (explicit session binding -> profile group -> default).
     pub(crate) fn quick_dialog_group_for_profile(&self, profile_id: &str) -> String {
-        let file = self.quick_commands_store.quick_commands_file();
+        let file = self.quick_commands_store.profile();
         if profile_id.is_empty() || !self.profile_is_bindable_session(profile_id) {
             return file.default_group.clone();
         }
@@ -158,7 +158,7 @@ impl GuiApp {
     ) {
         let existing = edit_id.and_then(|id| {
             self.quick_commands_store
-                .quick_commands_file()
+                .profile()
                 .groups
                 .into_iter()
                 .find(|g| g.id == group_id)
@@ -289,7 +289,7 @@ impl GuiApp {
             return;
         };
         if !self.restore_closed_layer(super::focus::FocusLayer::QuickCommandDialog, window, cx) {
-            if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.open {
+            if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.is_open() {
                 self.focus_root(window, cx);
             } else if self.bottom_bar_visible() {
                 self.focus_command_input(window, cx);
@@ -316,9 +316,10 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        // Quick commands live in `<data-root>/state/quick_commands.json` (v2
-        // groups). The shared dialog edits the group it was opened for.
-        let mut file = self.quick_commands_store.quick_commands_file();
+        // Quick commands live in the Core-managed `quick-commands` Profile.
+        // The shared dialog edits the group it was opened for and persists
+        // through `profile.save` / `profile.create` asynchronously.
+        let mut file = self.quick_commands_store.profile();
         let target_group = if file.groups.iter().any(|g| g.id == dialog.group_id) {
             dialog.group_id.clone()
         } else {
@@ -355,66 +356,28 @@ impl GuiApp {
                 let id = unique_id_from_name(&name, "cmd", |candidate| {
                     existing_ids.iter().any(|existing| existing == candidate)
                 });
-                group.commands.push(rabby_protocol::PluginQuickCommandItem {
+                group.commands.push(crate::quick_commands::QuickCommandItem {
                     id: id.clone(),
                     name: Some(name),
                     command,
                     description: None,
                     enabled: true,
+                    extra: Default::default(),
                 });
                 id
             }
         };
+        let origin = dialog.origin;
         if let Some(active) = self.quick_dialog.as_mut() {
             active.busy = true;
             active.error = None;
         }
-        match self.quick_commands_store.save_quick_commands_file(&file) {
-            Ok(()) => {
-                let origin = dialog.origin;
-                self.quick_dialog = None;
-                self.applied_chip = None;
-                self.quick_bar.set_chips(Vec::new());
-                if !self.restore_closed_layer(
-                    super::focus::FocusLayer::QuickCommandDialog,
-                    window,
-                    cx,
-                ) {
-                    self.pending_focus = Some(
-                        if origin == QuickDialogOrigin::Settings || self.settings_ui.open {
-                            FocusTarget::Root
-                        } else if self.bottom_bar_visible() {
-                            FocusTarget::Command
-                        } else {
-                            FocusTarget::Terminal
-                        },
-                    );
-                }
-                if origin == QuickDialogOrigin::Settings {
-                    self.notice_success(t("settings.quick_commands.saved"), cx);
-                } else {
-                    self.notice_success(
-                        t_args(
-                            "notices.saved_quick_command",
-                            &[("command", command_id.to_string())],
-                        ),
-                        cx,
-                    );
-                }
-            }
-            Err(msg) => {
-                let text = if dialog.origin == QuickDialogOrigin::Settings {
-                    t_args("settings.quick_commands.save_failed", &[("message", msg)])
-                } else {
-                    t_args("notices.save_quick_failed", &[("message", msg)])
-                };
-                if let Some(active) = self.quick_dialog.as_mut() {
-                    active.busy = false;
-                    active.error = Some(text.clone());
-                }
-                self.notice_error(text, cx);
-            }
-        }
+        let _ = window;
+        self.commit_quick_commands_profile(
+            file,
+            QuickCommandsSaveAction::Dialog { origin, command_id },
+            cx,
+        );
         cx.notify();
     }
 }

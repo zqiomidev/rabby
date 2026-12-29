@@ -22,19 +22,21 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 
 | 编号 | 文档 | 摘要 | 状态 | 更新 |
 | --- | --- | --- | --- | --- |
-| 01 | [产品原则与范围](01-product-principles.md) | Rabby 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-28 |
+| 01 | [产品原则与范围](01-product-principles.md) | Rabby 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-29 |
 | 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-29 |
-| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-29 |
-| 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存与乐观锁 | 当前 | 2026-12-26 |
-| 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-26 |
-| 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-29 |
-| 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-28 |
-| 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-28 |
+| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-29 |
+| 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存、乐观锁与配置同步 | 当前 | 2026-12-29 |
+| 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-29 |
+| 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 28 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-29 |
+| 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-29 |
+| 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-29 |
 | 09 | [命名与安装布局](09-naming-and-packaging.md) | Rabby 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-29 |
-| 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-28 |
+| 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-29 |
 | 11 | [国际化（i18n）](11-i18n.md) | 语言资源、locale 解析优先级、热切换与测试约束 | 当前 | 2026-12-26 |
 | 12 | [UI 设计规范](12-ui-design.md) | 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范 | 当前 | 2026-12-29 |
 | 13 | [Rabby 优化账本（Optimization Ledger）](13-optimization-ledger.md) | 跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单 | 当前 | 2026-12-29 |
+| 14 | [配置同步（文件夹与 WebDAV）](14-config-sync.md) | 用户 Profile YAML 的文件夹/WebDAV 双向同步：global.sync 配置、三方清单、冲突、密钥与 Core/GUI 契约 | 当前 | 2026-12-29 |
+| 15 | [SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令 | 当前 | 2026-12-29 |
 | — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-29 |
 
 <!-- DOC_INDEX:END -->
@@ -100,10 +102,10 @@ related: [02-architecture, 04-config-system]
 | UI | GPUI（gpui-pre 0.3.12）；不引入 WebView/代码编辑器框架；设置与连接管理采用 Tabby 风格原生 GPUI UI；硬性原则见 AGENTS.md §3 |
 | 核心形态 | 单用户本地 daemon；GUI / CLI / MCP Server 为薄客户端；CLI 与 MCP 共用 `crates/core-client` |
 | 配置 | YAML 单格式；用户界面统一称「配置 / 配置和连接 / 配置文件」；保留注释的行级补丁保存 |
-| 终端模型 | `alacritty_terminal` + `vte`；PTY `portable-pty`；SSH `russh`；串口 `tokio-serial`；Telnet 自研受控子集 |
-| MCP | 本产品是 **MCP Server**；16 个工具；stdio 与 Streamable HTTP（Bearer Token）；可选内嵌 Core Streamable HTTP（`auto_start` 默认关，完整安全配置）；不做 MCP Client/管理面板；密钥读取硬禁止 |
+| 终端模型 | `alacritty_terminal` + `vte`；PTY `portable-pty`；SSH `russh`（含基于 channel 的最小 SFTP v3 客户端，见 docs/15）；串口 `tokio-serial`；Telnet 自研受控子集 |
+| MCP | 本产品是 **MCP Server**；28 个工具（含 SFTP/SCP 文件传输）；stdio 与 Streamable HTTP（Bearer Token）；可选内嵌 Core Streamable HTTP（`auto_start` 默认关，完整安全配置）；不做 MCP Client/管理面板；密钥读取硬禁止 |
 | 插件体系 | **两类可安装插件**：`kind: external`（独立进程 + `rabby-sdk` + 声明式贡献）与 `kind: wasm`（单个 `.wasm`，Core 内嵌 Wasmtime 沙箱执行，无 UI 贡献、零 host 导入）；不加载 DLL；权限默认拒绝、密钥硬禁止 |
-| 原生功能 | 会话日志写盘/轮转/保留（Core 原生 `session.logging` + CLI `logs`）、底部快速命令/输入栏与状态栏录制段/命令栏显隐段（GUI 原生，快捷命令数据存 `<data-root>/state/quick_commands.json`） |
+| 原生功能 | 会话日志写盘/轮转/保留（Core 原生 `session.logging` + CLI `logs`）、底部快速命令/输入栏与状态栏录制段/命令栏显隐段（GUI 原生，快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile） |
 | 秘密 | OS Keychain + `secret://` 引用；明文不进入 Profile/日志/错误/MCP/SDK/插件 |
 | IPC | 本地 named pipe / Unix socket；长度前缀 UTF-8 JSON；共享内存数据面为可选加速（默认关闭，JSON 回退） |
 | 外部 SDK | `crates/sdk`（`rabby-sdk`）：异步主 API + 阻塞门面 + 外部插件运行时；`crates/wasm-plugin-sdk`（WASM 插件 ABI SDK）；来源固定不可伪造 |
@@ -111,7 +113,7 @@ related: [02-architecture, 04-config-system]
 
 ## 6. 当前边界与已知限制
 
-- 分屏暂缓；不做内置 AI 对话/聊天 UI；不做 SFTP 文件管理器（作为后续适配器评估）。
+- 分屏暂缓；不做内置 AI 对话/聊天 UI；SFTP 文件侧边栏仅对 SSH 会话开放（见 [15 SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md)）；CLI 提供 `rabby sftp` / `rabby scp`，MCP 提供 `sftp_*` / `scp_*` 工具；SCP v1 仅 CLI/MCP、无 GUI。
 - 设置页部分 Tabby 字段因 Rabby 无对应能力被裁剪（不渲染无效控件）。
 - 不做第三方动态库插件；外部插件以独立进程运行，WASM 插件以 `.wasm` 模块在 Core 内嵌 Wasmtime 运行且暂不提供 UI 贡献；日志录制与底部命令栏为原生功能。
 - 验证与待办状态以 [PROGRESS.md](PROGRESS.md) 为准。

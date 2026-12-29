@@ -107,6 +107,7 @@ pub(in crate::gpu_app) enum PanelDropdown {
     LogTimezone,
     LogSchedule,
     LogLevel,
+    LogScope,
     HlGroup(String),
     HlSession(String),
     CmdGroup(String),

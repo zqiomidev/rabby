@@ -4,22 +4,14 @@ use super::*;
 
 impl GuiApp {
     pub(in crate::gpu_app) fn toggle_quick_commands_enabled(&mut self, cx: &mut Context<Self>) {
-        let next = !self.quick_commands_store.feature_enabled();
-        match self.quick_commands_store.set_feature_enabled(next) {
-            Ok(()) => {
-                if !next {
-                    self.bottom_menu_open = false;
-                    self.quick_dialog = None;
-                }
-                self.notice_success(t("settings.quick_commands.saved"), cx);
-            }
-            Err(message) => {
-                self.notice_error(
-                    t_args("settings.quick_commands.save_failed", &[("message", message)]),
-                    cx,
-                );
-            }
-        }
+        let mut profile = self.quick_commands_store.profile();
+        let next = !profile.enabled;
+        profile.enabled = next;
+        self.commit_quick_commands_profile(
+            profile,
+            QuickCommandsSaveAction::ToggleEnabled { enabled: next },
+            cx,
+        );
         cx.notify();
     }
 
@@ -29,7 +21,7 @@ impl GuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let file = self.quick_commands_store.quick_commands_file();
+        let file = self.quick_commands_store.profile();
         let enabled = file.enabled;
         let master_card = feature_master_switch(
             p,
@@ -158,7 +150,7 @@ impl GuiApp {
                         move |this, _window, cx| {
                             let existing = this
                                 .quick_commands_store
-                                .quick_commands_file()
+                                .profile()
                                 .groups
                                 .into_iter()
                                 .find(|g| g.id == gid_rename);

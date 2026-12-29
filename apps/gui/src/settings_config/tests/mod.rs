@@ -3,6 +3,7 @@ mod fonts;
 mod keymap;
 mod logging;
 mod mcp;
+mod sync;
 mod theme_import;
 mod wasm;
 mod yaml_patch;

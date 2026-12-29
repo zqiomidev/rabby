@@ -2,26 +2,18 @@
 # Native command-bar dock (formerly com.rabby.builtin.command-bar):
 # show/hide (Esc / Ctrl+L / status-bar dock-toggle), command send via Core
 # session.input (source=gui), history recall, fixture quick chip direct send,
-# quick command add/edit persisted to the plugin data file
-# (<data-root>/state/quick_commands.json),
+# quick command add/edit persisted to the Core-managed quick-commands Profile
+# YAML via profile.save/profile.create,
 # and drag-resize persistence.
 
-function Get-E2EQuickCommands {
-  $path = $script:E2E.QuickCommandsFile
-  if (-not (Test-Path -LiteralPath $path)) { return @() }
+function Get-E2EQuickCommandsYaml {
   try {
-    $parsed = (Get-Content -LiteralPath $path -Raw -ErrorAction Stop) | ConvertFrom-Json
-    if ($null -eq $parsed) { return @() }
-    if ($null -ne $parsed.groups) {
-      $group = @($parsed.groups | Where-Object { $_.id -eq $parsed.default_group }) | Select-Object -First 1
-      if ($null -eq $group) { $group = @($parsed.groups) | Select-Object -First 1 }
-      if ($null -eq $group) { return @() }
-      return @($group.commands)
+    $r = Invoke-Cli @("profile", "show", "quick-commands")
+    if ($null -ne $r -and $null -ne $r.data -and $null -ne $r.data.content) {
+      return [string]$r.data.content
     }
-    return @($parsed)
-  } catch {
-    return @()
-  }
+  } catch { }
+  return ""
 }
 
 function Invoke-GuiE2ECommandBar {
@@ -35,7 +27,7 @@ function Invoke-GuiE2ECommandBar {
   } 12000 "startup default session"
   $sid1 = $startup.data[0].id
   Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened gui-local ($sid1)"
-  Check (Test-Path -LiteralPath $script:E2E.QuickCommandsFile) "native quick_commands.json fixture exists in the isolated data root"
+  Check (Test-Path -LiteralPath $script:E2E.QuickCommandsFile) "quick-commands Profile fixture exists in the isolated profiles dir"
 
   Write-Host "[gui-e2e][command-bar] command send via Core session.input (source=gui)"
   Click-Rel $L.Terminal.Focus.X $L.Terminal.Focus.Y
@@ -164,7 +156,7 @@ function Invoke-GuiE2ECommandBar {
   } 5000 "bottom_bar_height reset"
   Pass "bottom bar double-click resizer restored default height (108)"
 
-  Write-Host "[gui-e2e][command-bar] quick command add/edit dialog (shared Dialog + native quick_commands.json)"
+  Write-Host "[gui-e2e][command-bar] quick command add/edit dialog (shared Dialog + quick-commands Profile YAML)"
   Click-E2EUiaId "quick-add" 4000 | Out-Null
   Start-Sleep -Milliseconds 350
   Check ($null -ne (Wait-E2EUiaId -Id "quick-dialog-name" -TimeoutMs 4000)) "quick add opens the shared Dialog with name input"
@@ -175,13 +167,12 @@ function Invoke-GuiE2ECommandBar {
   Shot "quick-dialog-filled"
   Click-E2EUiaId "quick-dialog-save" 4000 | Out-Null
   $null = Wait-Until {
-    $commands = Get-E2EQuickCommands
-    $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKADD_OK" }
-    if ($hit) { $hit } else { $null }
-  } 8000 "quick command added to native quick_commands.json"
-  Pass "quick command add dialog writes name + command to native quick_commands.json"
+    $yaml = Get-E2EQuickCommandsYaml
+    if ($yaml -match "(?m)^\s+name: ipcheck\r?\n\s+command: echo QUICKADD_OK\r?$") { $yaml } else { $null }
+  } 8000 "quick command added to quick-commands Profile YAML"
+  Pass "quick command add dialog writes name + command to quick-commands Profile YAML via Core"
   $profileAfterAdd = Invoke-Cli @("profile", "show", "gui-local")
-  Check (-not ($profileAfterAdd.data.content -match "QUICKADD_OK")) "quick command add does not write to the Profile YAML"
+  Check (-not ($profileAfterAdd.data.content -match "QUICKADD_OK")) "quick command add does not write to the terminal Profile YAML"
   Start-Sleep -Milliseconds 400
   Shot "quick-dialog-saved"
 
@@ -194,14 +185,14 @@ function Invoke-GuiE2ECommandBar {
   Start-Sleep -Milliseconds 200
   Click-E2EUiaId "quick-dialog-save" 4000 | Out-Null
   $null = Wait-Until {
-    $commands = Get-E2EQuickCommands
-    $hit = $commands | Where-Object { $_.name -eq "ipcheck" -and $_.command -eq "echo QUICKEDIT_OK" }
-    $old = $commands | Where-Object { $_.command -eq "echo QUICKADD_OK" }
-    if ($hit -and -not $old) { $hit } else { $null }
-  } 8000 "quick command edited in native quick_commands.json"
-  Pass "quick command edit dialog updates name + command in native quick_commands.json"
+    $yaml = Get-E2EQuickCommandsYaml
+    $hit = $yaml -match "(?m)^\s+name: ipcheck\r?\n\s+command: echo QUICKEDIT_OK\r?$"
+    $old = $yaml -match "echo QUICKADD_OK"
+    if ($hit -and -not $old) { $yaml } else { $null }
+  } 8000 "quick command edited in quick-commands Profile YAML"
+  Pass "quick command edit dialog updates name + command in quick-commands Profile YAML via Core"
   $profileAfterEdit = Invoke-Cli @("profile", "show", "gui-local")
-  Check (-not ($profileAfterEdit.data.content -match "QUICKEDIT_OK")) "quick command edit does not write to the Profile YAML"
+  Check (-not ($profileAfterEdit.data.content -match "QUICKEDIT_OK")) "quick command edit does not write to the terminal Profile YAML"
   Start-Sleep -Milliseconds 400
   Shot "quick-dialog-edited"
   Click-Rel $D.SecondChip.X $D.SecondChip.Y

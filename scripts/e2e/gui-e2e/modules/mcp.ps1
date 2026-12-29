@@ -9,7 +9,7 @@
 #   3. Client access: HTTP/stdio segmented preview + copy config
 # All interactions use stable accessibility ids (UIA AutomationId) and verify
 # persistence against Core `profile show global`, `profile validate global`
-# and `core status` (embedded HTTP hot reload).
+# and `daemon status` (embedded HTTP hot reload).
 
 function Get-McpGlobalDoc {
   return (Invoke-Cli @("profile", "show", "global")).data
@@ -27,7 +27,7 @@ function Wait-McpSaved([string]$Pattern, [int]$TimeoutMs = 8000, [string]$What =
 }
 
 function Get-McpHttpStatus {
-  $r = Invoke-Cli @("core", "status")
+  $r = Invoke-Cli @("daemon", "status")
   return $r.mcp_http
 }
 
@@ -200,9 +200,9 @@ function Invoke-GuiE2EMcp {
   Click-E2EUiaId "settings-mcp-install-prompt" 4000 | Out-Null
   $stdioClip = Wait-Until {
     $c = Get-Clipboard -Raw
-    if ($c -match '"command"\s*:\s*"rabby"' -and $c -match '"args"\s*:\s*\[\s*"mcp"\s*\]') { $c } else { $null }
+    if ($c -match '"command"\s*:\s*"rabby"' -and $c -match '"args"\s*:\s*\[\s*"mcp"\s*,\s*"--json"\s*\]') { $c } else { $null }
   } 4000 "stdio MCP config copied"
-  Check ($null -ne $stdioClip) "stdio segment copy config contains rabby mcp client JSON"
+  Check ($null -ne $stdioClip) "stdio segment copy config contains rabby mcp --json client JSON"
   Shot "mcp-client-stdio"
   Click-E2EUiaId "settings-mcp-client-http" 4000 | Out-Null
   Start-Sleep -Milliseconds 180

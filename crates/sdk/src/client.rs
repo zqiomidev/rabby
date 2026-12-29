@@ -210,10 +210,11 @@ impl Cancellation {
     }
 }
 
-/// Resolve the socket/pipe name for `options` (explicit > `RABBY_SOCKET` >
-/// default per-user local socket).
+/// Resolve the socket/pipe name for `options` via the shared endpoint probe
+/// (explicit `socket` / `RABBY_SOCKET` > live discovery endpoint > default
+/// per-user local socket). Never launches Core.
 pub(crate) fn resolve_socket(options: &ClientOptions) -> String {
-    rabby_core_client::resolve_socket_name(options.socket.as_deref())
+    rabby_core_client::resolve_endpoint(options.socket.as_deref()).socket
 }
 
 /// Explicitly opt-in Core auto-start (`ensure_core_running`); default no-op.

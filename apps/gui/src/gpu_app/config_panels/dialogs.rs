@@ -268,7 +268,7 @@ impl GuiApp {
                 self.commit_highlights(cx);
             }
             GroupDialogKind::Command => {
-                let mut file = self.quick_commands_store.quick_commands_file();
+                let mut file = self.quick_commands_store.profile();
                 let id = match d.edit_id.clone() {
                     Some(old_id) => {
                         if let Some(g) = file.groups.iter_mut().find(|g| g.id == old_id) {
@@ -334,14 +334,14 @@ impl GuiApp {
     }
 
     pub(super) fn delete_quick_command(&mut self, group: &str, cmd_id: &str, cx: &mut Context<Self>) {
-        let mut file = self.quick_commands_store.quick_commands_file();
+        let mut file = self.quick_commands_store.profile();
         if apply_quick_command_delete(&mut file, group, cmd_id) {
             self.commit_command_groups(file, cx);
         }
     }
 
     pub(super) fn set_default_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        let mut file = self.quick_commands_store.quick_commands_file();
+        let mut file = self.quick_commands_store.profile();
         if file.default_group == group {
             return;
         }
@@ -352,15 +352,15 @@ impl GuiApp {
     }
 
     /// Toggle one quick command between enabled and sleeping. Sleeping keeps
-    /// the command persisted in `quick_commands.json` while filtering it out
-    /// of the bottom command bar chips.
+    /// the command persisted in the `quick-commands` Profile while filtering it
+    /// out of the bottom command bar chips.
     pub(super) fn toggle_quick_command_sleeping(
         &mut self,
         group: &str,
         command_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let mut file = self.quick_commands_store.quick_commands_file();
+        let mut file = self.quick_commands_store.profile();
         let Some(group_cfg) = file.groups.iter_mut().find(|g| g.id == group) else {
             return;
         };
@@ -372,7 +372,7 @@ impl GuiApp {
     }
 
     pub(super) fn delete_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        let mut file = self.quick_commands_store.quick_commands_file();
+        let mut file = self.quick_commands_store.profile();
         if is_default_command_group(&file, group) {
             self.notice_warning(t("settings.quick_commands.cannot_delete_default"), cx);
             return;

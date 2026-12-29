@@ -14,7 +14,8 @@ use crate::i18n::{apply_locale, t, t_args};
 use crate::ipc_client::ConnectionStatus;
 use crate::keymap::KeymapBindings;
 use crate::profile_parse::{
-    is_terminal_kind, parse_profile_meta,
+    is_terminal_kind, parse_profile_meta, parse_serial_transport_config,
+    serial_session_transport_changed,
 };
 use crate::quickbar_logic::{
     add_quick_command_yaml as append_quick_command,
@@ -275,6 +276,7 @@ impl GuiApp {
             self.density = extra.density;
             self.ui_scale = extra.ui_scale;
             self.close_behavior = extra.close_behavior;
+            self.exit_daemon_on_gui_close = extra.exit_daemon_on_gui_close;
             self.terminal_ui = extra.terminal;
             self.wasm_defaults = extra.wasm_defaults;
             self.base_theme_id = parsed
@@ -283,6 +285,19 @@ impl GuiApp {
                 .unwrap_or_else(|| "graphite-dark".to_string());
         }
         self.profile_meta.insert(doc_id.clone(), meta.clone());
+        if meta.serial_transport.is_some() {
+            // Backfill the open-session baseline once the Profile metadata
+            // arrives, but only for sessions opened at this exact revision.
+            for session in self.sessions.values_mut() {
+                if session.info.profile_id == doc_id
+                    && session.serial_transport.is_none()
+                    && session.info.profile_revision != 0
+                    && session.info.profile_revision == doc.revision
+                {
+                    session.serial_transport = meta.serial_transport.clone();
+                }
+            }
+        }
         if let Some(summary) = self.profile_summaries.iter_mut().find(|p| p.id == doc_id) {
             summary.favorite = summary.favorite || meta.favorite;
         }
@@ -315,6 +330,9 @@ impl GuiApp {
                     self.apply_global_content_locally(&doc.content, cx);
                     self.sync_settings_ui_from_doc();
                     self.global_doc = Some(doc);
+                    // Delayed automatic update check after startup (controlled
+                    // by `app.auto_update`; never blocks the UI).
+                    self.schedule_auto_update_check(cx);
                 } else {
                     let preserve = self.settings_ui.desired_content.is_some()
                         || self.settings_save_in_flight;
@@ -358,6 +376,9 @@ impl GuiApp {
                 cx.notify();
             }
             Pending::GlobalSave { .. } | Pending::GlobalCreate { .. } => {}
+            Pending::QuickCommandsRead => {
+                self.handle_quick_commands_document(doc, cx);
+            }
             Pending::ThemeDoc { id } => {
                 let _ = self.theme_registry.register_yaml(&doc.content);
                 let base = self.resolve_base_theme_id();
@@ -410,33 +431,134 @@ impl GuiApp {
                 // Patch only `connection.baud_rate` (comments and every other
                 // field preserved), then save via Core; the save completion
                 // reopens this serial session so the adapter binds the new baud.
-                let current = quick_connect::parse_profile_connection(&doc.content).baud_rate;
+                let conn = quick_connect::parse_profile_connection(&doc.content);
+                let current = conn.baud_rate;
                 if current == Some(baud_rate) {
                     self.pending_focus = Some(FocusTarget::Terminal);
                     cx.notify();
-                } else if matches!(self.connection, ConnectionStatus::Online { .. }) {
-                    let updated = quick_connect::patch_serial_baud_and_id(
-                        &doc.content,
-                        &doc_id,
-                        baud_rate,
-                    );
-                    if updated == doc.content {
-                        self.pending_focus = Some(FocusTarget::Terminal);
-                        cx.notify();
-                    } else {
-                        let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
-                        self.track(
-                            rid,
-                            Pending::SerialBaudSave {
-                                session_id,
-                                profile_id,
-                                baud_rate,
-                            },
-                        );
-                    }
-                } else {
+                } else if !matches!(self.connection, ConnectionStatus::Online { .. }) {
                     self.notice_error(t("notices.core_offline_read_profile"), cx);
                     self.pending_focus = Some(FocusTarget::Terminal);
+                } else {
+                    let read_only = doc.path.starts_with("auto://")
+                        || doc.path.starts_with("builtin://")
+                        || self
+                            .profile_summaries
+                            .iter()
+                            .find(|p| p.id == profile_id)
+                            .is_some_and(|p| p.auto);
+                    if read_only {
+                        // Auto-detected serial Profiles are read-only in Core
+                        // (`profile.save` returns builtin_read_only): materialize
+                        // a writable `serial-<port>` user Profile instead.
+                        let device = conn
+                            .device
+                            .clone()
+                            .or_else(|| {
+                                self.connection_info
+                                    .get(&profile_id)
+                                    .and_then(|c| c.device.clone())
+                            })
+                            .map(|device| device.trim().to_string())
+                            .filter(|device| !device.is_empty());
+                        let Some(device) = device else {
+                            self.notice_error(t("connection.serial_no_device"), cx);
+                            self.pending_focus = Some(FocusTarget::Terminal);
+                            cx.notify();
+                            return;
+                        };
+                        let quick =
+                            quick_connect::QuickConnect::serial(device.clone(), baud_rate);
+                        if let Some(existing) = self.find_reusable_quick_profile(&quick) {
+                            self.restart_session_with_profile(&session_id, &existing, cx);
+                            self.notice_success(
+                                t_args(
+                                    "notices.serial_baud_updated",
+                                    &[("baud", baud_rate.to_string())],
+                                ),
+                                cx,
+                            );
+                        } else {
+                            let draft = quick_connect::ProfileDraft::SerialFromAuto {
+                                base_content: doc.content.clone(),
+                                device,
+                                name: conn
+                                    .name
+                                    .clone()
+                                    .unwrap_or_else(|| self.profile_display_name(&profile_id)),
+                                baud_rate,
+                            };
+                            let existing_ids: HashSet<String> = self
+                                .profile_summaries
+                                .iter()
+                                .map(|summary| summary.id.clone())
+                                .collect();
+                            let base_id = quick_connect::ProfileDraft::base_id(&draft);
+                            let new_id =
+                                quick_connect::unique_profile_id(&base_id, &existing_ids);
+                            let content = quick_connect::ProfileDraft::yaml_for_id(&draft, &new_id);
+                            let rid = self.ipc.profile_create(&new_id, &content);
+                            self.track(
+                                rid,
+                                Pending::SerialBaudCreate {
+                                    session_id,
+                                    profile_id: new_id,
+                                    attempt: 1,
+                                    draft,
+                                    baud_rate,
+                                },
+                            );
+                        }
+                    } else {
+                        let updated = quick_connect::patch_serial_baud_and_id(
+                            &doc.content,
+                            &doc_id,
+                            baud_rate,
+                        );
+                        if updated == doc.content {
+                            self.pending_focus = Some(FocusTarget::Terminal);
+                            cx.notify();
+                        } else {
+                            let serial_transport = parse_serial_transport_config(&updated);
+                            let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
+                            self.track(
+                                rid,
+                                Pending::SerialBaudSave {
+                                    session_id,
+                                    profile_id,
+                                    baud_rate,
+                                    serial_transport,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            Pending::SerialReconnectFetch {
+                session_id,
+                profile_id,
+            } => {
+                // A manual reconnect on a Serial session refreshes the Profile
+                // first: changed transport parameters (e.g. baud edited in the
+                // config editor) require close+reopen in the same tab; an
+                // unchanged Profile keeps the in-place reconnect (history kept).
+                let Some(session) = self.sessions.get(&session_id) else {
+                    return;
+                };
+                let refreshed = parse_serial_transport_config(&doc.content);
+                let changed = serial_session_transport_changed(
+                    session.serial_transport.as_ref(),
+                    refreshed.as_ref(),
+                    session.info.profile_revision,
+                    doc.revision,
+                );
+                if changed {
+                    self.restart_session_with_profile(&session_id, &profile_id, cx);
+                } else {
+                    if let Some(session) = self.sessions.get_mut(&session_id) {
+                        session.serial_transport = refreshed;
+                    }
+                    self.request_in_place_reconnect(&session_id, cx);
                 }
             }
             Pending::AuthPromptFetch {
@@ -555,6 +677,10 @@ impl GuiApp {
                 self.on_global_saved(crate::workspace_config::default_global_template(), revision, created, cx);
                 self.finish_reset_defaults(cx);
             }
+            Pending::QuickCommandsSave { sent_seq, actions }
+            | Pending::QuickCommandsCreate { sent_seq, actions } => {
+                self.handle_quick_commands_saved(sent_seq, actions, revision, cx);
+            }
             Pending::ThemeImportSave { theme, .. } => {
                 let id = theme.id.clone();
                 let name = theme.name.clone();
@@ -604,14 +730,50 @@ impl GuiApp {
                 session_id,
                 profile_id,
                 baud_rate,
+                serial_transport,
             } => {
                 let _ = revision;
                 if let Some(meta) = self.profile_meta.get_mut(&profile_id) {
                     meta.baud_rate = Some(baud_rate);
+                    if serial_transport.is_some() {
+                        meta.serial_transport = serial_transport;
+                    }
                 }
                 if let Some(conn) = self.connection_info.get_mut(&profile_id) {
                     conn.baud_rate = Some(baud_rate);
                 }
+                self.restart_session_with_profile(&session_id, &profile_id, cx);
+                self.notice_success(
+                    t_args(
+                        "notices.serial_baud_updated",
+                        &[("baud", baud_rate.to_string())],
+                    ),
+                    cx,
+                );
+            }
+            Pending::SerialBaudCreate {
+                session_id,
+                profile_id,
+                draft,
+                baud_rate,
+                ..
+            } => {
+                let _ = revision;
+                let content = draft.yaml_for_id(&profile_id);
+                let mut meta = parse_profile_meta(&content);
+                if meta.path.is_none() {
+                    meta.path = Some(
+                        rabby_paths::profiles_dir()
+                            .join(format!("{profile_id}.yaml"))
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+                let conn = quick_connect::parse_profile_connection(&content);
+                self.connection_info.insert(profile_id.clone(), conn);
+                self.profile_meta.insert(profile_id.clone(), meta);
+                let rid = self.ipc.profile_list();
+                self.track(rid, Pending::Profiles);
                 self.restart_session_with_profile(&session_id, &profile_id, cx);
                 self.notice_success(
                     t_args(
@@ -636,6 +798,9 @@ impl GuiApp {
                     let rid = self.ipc.profile_read("global");
                     self.track(rid, Pending::GlobalRead);
                     self.request_plugin_list();
+                }
+                if id == crate::quick_commands::QUICK_COMMANDS_PROFILE_ID {
+                    self.request_quick_commands_profile();
                 }
                 let active_or_selected = self.active_profile_id().as_deref() == Some(id.as_str())
                     || self.profiles.selected.as_deref() == Some(id.as_str());
@@ -767,8 +932,27 @@ impl GuiApp {
             // shared-memory ring; never expected directly on the UI thread.
             Event::TerminalDeltaShm { .. } => {}
             Event::HookEvent(_) => {}
+            Event::SyncStatus(status) => {
+                let phase = status.phase.clone();
+                self.settings_ui.sync_status = Some(status);
+                if phase != "syncing" {
+                    self.settings_ui.sync_in_flight = false;
+                }
+                if self.settings_ui.is_open()
+                    && self.settings_ui.page == crate::gpu_app::settings::SettingsPage::ConfigSync
+                {
+                    cx.notify();
+                }
+            }
+            Event::SftpTransferProgress(transfer) => {
+                self.sftp_handle_core_event(transfer, cx);
+            }
             Event::CoreShutdown => {
-                self.notice_warning(t("notices.core_shutting_down"), cx);
+                if self.core_exiting_for_gui {
+                    self.finish_gui_exit(cx);
+                } else {
+                    self.notice_warning(t("notices.core_shutting_down"), cx);
+                }
             }
         }
     }

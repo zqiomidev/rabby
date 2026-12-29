@@ -30,6 +30,7 @@ use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub mod data_plane;
+pub mod discovery;
 
 /// Environment variable that overrides the default local socket / pipe name.
 pub const SOCKET_ENV_VAR: &str = rabby_brand::ENV_SOCKET;

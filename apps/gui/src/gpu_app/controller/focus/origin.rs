@@ -196,11 +196,19 @@ impl GuiApp {
             SettingsField::WasmDefaultMemory
             | SettingsField::WasmDefaultFuel
             | SettingsField::WasmDefaultTimeout => page == SettingsPage::Plugins,
+            SettingsField::SyncWebdavUrl
+            | SettingsField::SyncWebdavUsername
+            | SettingsField::SyncWebdavRemotePath
+            | SettingsField::SyncWebdavPassword => {
+                page == SettingsPage::ConfigSync
+                    && self.settings_ui.sync_form.mode
+                        == crate::settings_config::SyncMethod::Webdav
+            }
         }
     }
 
     pub(super) fn panel_input_visible(&self, key: &str, top: Option<FocusLayer>) -> bool {
-        if !self.settings_ui.open
+        if !self.settings_ui.is_open()
             || !self.settings_ui.config_panels.inputs.contains_key(key)
         {
             return false;
@@ -221,10 +229,18 @@ impl GuiApp {
                 && page == SettingsPage::QuickCommands
                 && self.settings_ui.config_panels.cmd_group_dialog.is_some();
         }
-        if matches!(key, "log-sess-size" | "log-sess-files" | "log-sess-age") {
+        if matches!(
+            key,
+            "log-sess-size" | "log-sess-files" | "log-sess-age" | "log-sess-duration" | "log-sess-lines" | "log-sess-filename"
+        ) {
             return settings_surface_top(top)
                 && page == SettingsPage::Logging
                 && self.settings_ui.config_panels.log_tab == LogTab::Rotate;
+        }
+        if matches!(key, "log-sess-ts-template") {
+            return settings_surface_top(top)
+                && page == SettingsPage::Logging
+                && self.settings_ui.config_panels.log_tab == LogTab::Record;
         }
         settings_surface_top(top)
             && matches!(
@@ -291,7 +307,7 @@ impl GuiApp {
     }
 
     pub(super) fn connections_input_visible(&self, key: &str, top: Option<FocusLayer>) -> bool {
-        if !self.settings_ui.open
+        if !self.settings_ui.is_open()
             || self.settings_ui.page != SettingsPage::Connections
             || !self.connections_ui.inputs.contains_key(key)
         {
@@ -344,7 +360,7 @@ impl GuiApp {
         let Some(origin) = origin else {
             return false;
         };
-        let settings_open = self.settings_ui.open;
+        let settings_open = self.settings_ui.is_open();
         let settings_surface = settings_surface_top(top)
             || (top == Some(FocusLayer::OverflowMenu) && settings_open)
             || (top.is_none() && settings_open);
@@ -404,7 +420,7 @@ impl GuiApp {
 
     pub(super) fn focus_scope_key(&self) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.settings_ui.open.hash(&mut hasher);
+        self.settings_ui.main_view.hash(&mut hasher);
         self.settings_ui.page.id().hash(&mut hasher);
         self.settings_ui.appearance_tab.id().hash(&mut hasher);
         (self.settings_ui.color_tab == ColorSchemeTab::Light).hash(&mut hasher);
@@ -604,7 +620,7 @@ impl GuiApp {
                 | FocusLayer::BaudDialog,
             ) => self.focus_root(window, cx),
             Some(_) => {
-                if self.settings_ui.open {
+                if self.settings_ui.is_open() {
                     self.focus_root(window, cx);
                 } else if self.terminal_surface_mounted() {
                     self.focus_terminal(window, cx);

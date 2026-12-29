@@ -64,7 +64,7 @@ pub(super) fn pending_highlight_group_delete(
 }
 
 pub(super) fn pending_quick_command_delete(
-    file: &QuickCommandsFile,
+    file: &QuickCommandsProfile,
     group: &str,
     command_id: &str,
 ) -> Option<PendingPanelDelete> {
@@ -82,12 +82,12 @@ pub(super) fn pending_quick_command_delete(
     })
 }
 
-pub(super) fn is_default_command_group(file: &QuickCommandsFile, group: &str) -> bool {
+pub(super) fn is_default_command_group(file: &QuickCommandsProfile, group: &str) -> bool {
     group == file.default_group
 }
 
 pub(super) fn pending_command_group_delete(
-    file: &QuickCommandsFile,
+    file: &QuickCommandsProfile,
     group: &str,
 ) -> Option<PendingPanelDelete> {
     if is_default_command_group(file, group) {
@@ -126,7 +126,7 @@ pub(super) fn apply_highlight_group_delete(settings: &mut GuiSettings, group_id:
 }
 
 pub(super) fn apply_quick_command_delete(
-    file: &mut QuickCommandsFile,
+    file: &mut QuickCommandsProfile,
     group: &str,
     command_id: &str,
 ) -> bool {
@@ -138,7 +138,7 @@ pub(super) fn apply_quick_command_delete(
     group_cfg.commands.len() != before
 }
 
-pub(super) fn apply_command_group_delete(file: &mut QuickCommandsFile, group: &str) -> bool {
+pub(super) fn apply_command_group_delete(file: &mut QuickCommandsProfile, group: &str) -> bool {
     if is_default_command_group(file, group) {
         return false;
     }
@@ -177,7 +177,7 @@ impl GuiApp {
         command_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let file = self.quick_commands_store.quick_commands_file();
+        let file = self.quick_commands_store.profile();
         if let Some(pending) = pending_quick_command_delete(&file, group, command_id) {
             self.settings_ui.config_panels.pending_delete = Some(pending);
             cx.notify();
@@ -185,7 +185,7 @@ impl GuiApp {
     }
 
     pub(super) fn request_delete_command_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        let file = self.quick_commands_store.quick_commands_file();
+        let file = self.quick_commands_store.profile();
         if is_default_command_group(&file, group) {
             self.notice_warning(t("settings.quick_commands.cannot_delete_default"), cx);
             return;

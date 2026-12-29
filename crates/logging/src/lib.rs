@@ -25,11 +25,16 @@ pub mod tracing_fmt;
 
 pub use async_writer::{AsyncLogWriter, LogSink, DROP_FLUSH_TIMEOUT};
 pub use config::{
-    default_base_dir, default_log_root, expand_path, home_dir, resolve_app_dir, resolve_dir_path,
-    safe_file_prefix, sanitize_prefix, validate_log_dir, AppLogConfig, AppLogFormat, HighlightGroupConfig,
-    LogLevel, LoggingConfig, ResolvedAppLog, ResolvedRotation, ResolvedSessionLog, RotationConfig,
-    RotationSchedule, SessionLogConfig, SessionLogFormat, TerminalLoggingConfig, Timezone,
-    DEFAULT_HIGHLIGHT_GROUP, DEFAULT_QUEUE_CAPACITY, LOG_DIR_ENV,
+    default_base_dir, default_log_root, expand_path, group_dir_name, home_dir,
+    render_filename_template, render_timestamp_template, resolve_app_dir, resolve_dir_path,
+    safe_file_prefix, sanitize_prefix, validate_filename_template, validate_log_dir,
+    validate_timestamp_template, AppLogConfig, AppLogFormat, FilenameTemplateContext,
+    HighlightGroupConfig, LogLevel, LoggingConfig, ResolvedAppLog, ResolvedRotation,
+    ResolvedSessionLog, RotationConfig, RotationSchedule, SessionLogConfig, SessionLogFormat,
+    SessionLogScope, TerminalLoggingConfig, Timezone, DEFAULT_FILENAME_TEMPLATE,
+    DEFAULT_HIGHLIGHT_GROUP, DEFAULT_QUEUE_CAPACITY, DEFAULT_TIMESTAMP_TEMPLATE,
+    FILENAME_TEMPLATE_VARIABLES, LOG_DIR_ENV, MAX_FILENAME_TEMPLATE_LEN,
+    MAX_TIMESTAMP_TEMPLATE_LEN, TIMESTAMP_TEMPLATE_VARIABLES, UNGROUPED_LOG_DIR,
 };
 pub use highlights::{
     compile_highlight_pattern, compile_highlight_pattern_for, validate_highlight_rules,
@@ -52,6 +57,7 @@ pub use tracing_fmt::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone as _;
     use std::path::PathBuf;
 
     #[test]
@@ -514,5 +520,155 @@ mod tests {
         assert_eq!(safe_file_prefix("windows-pwsh", "s-1"), "windows-pwsh-s-1");
         assert_eq!(safe_file_prefix("my profile/x", "s:1"), "my_profile_x-s_1");
         assert_eq!(sanitize_prefix(""), "app");
+    }
+
+    #[test]
+    fn session_log_defaults_include_templates_scope_and_rotation_limits() {
+        let cfg = LoggingConfig::default();
+        assert_eq!(cfg.sessions.filename_template, DEFAULT_FILENAME_TEMPLATE);
+        assert_eq!(cfg.sessions.timestamp_template, DEFAULT_TIMESTAMP_TEMPLATE);
+        assert_eq!(cfg.sessions.scope, SessionLogScope::Output);
+        assert!(!cfg.sessions.skip_empty_lines);
+        assert!(!cfg.sessions.group_dirs);
+        let rot = cfg.sessions.resolved_rotation();
+        assert_eq!(rot.max_duration_hours, 0);
+        assert_eq!(rot.max_lines, 0);
+        // JSON deserialization fills the defaults for older/minimal documents.
+        let parsed: LoggingConfig = serde_json::from_str(r#"{"sessions":{}}"#).unwrap();
+        assert_eq!(parsed.sessions.filename_template, DEFAULT_FILENAME_TEMPLATE);
+        assert_eq!(
+            parsed.sessions.timestamp_template,
+            DEFAULT_TIMESTAMP_TEMPLATE
+        );
+        assert_eq!(parsed.sessions.scope, SessionLogScope::Output);
+    }
+
+    #[test]
+    fn filename_template_validation_and_rendering() {
+        assert!(validate_filename_template("{profile}-{session}").is_ok());
+        assert!(validate_filename_template("{date}_{time}_{timestamp}-{group}").is_ok());
+        for bad in [
+            "",
+            "   ",
+            "{unknown}",
+            "{profile",
+            "profile}",
+            "{profile}-{session}/x",
+            "..\\escape",
+            "a:b",
+            "a*b",
+            ".hidden",
+            "trailing.",
+            "a..b",
+            "{}",
+        ] {
+            assert!(
+                validate_filename_template(bad).is_err(),
+                "expected invalid filename template: {bad:?}"
+            );
+        }
+        let ctx = FilenameTemplateContext {
+            profile_id: "my profile/x",
+            session_id: "s:1",
+            group: Some("work team/1"),
+            date: "2026-12-23",
+            time: "21-30-00",
+            timestamp: "2026-12-23T21-30-00",
+        };
+        assert_eq!(
+            render_filename_template("{profile}-{session}.{date}_{time}", &ctx).unwrap(),
+            "my_profile_x-s_1.2026-12-23_21-30-00"
+        );
+        assert_eq!(
+            render_filename_template("{group}--{session}", &ctx).unwrap(),
+            "work_team_1--s_1"
+        );
+        assert_eq!(
+            render_filename_template("log-{timestamp}", &ctx).unwrap(),
+            "log-2026-12-23T21-30-00"
+        );
+    }
+
+    #[test]
+    fn timestamp_template_validation_and_timezone_rendering() {
+        assert!(validate_timestamp_template("{rfc3339}").is_ok());
+        assert!(validate_timestamp_template("[{date} {time_ms}]").is_ok());
+        for bad in ["", "  ", "{bogus}", "{date", "date}", "{date}\n{time}"] {
+            assert!(
+                validate_timestamp_template(bad).is_err(),
+                "expected invalid timestamp template: {bad:?}"
+            );
+        }
+        let dt = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 23, 13, 30, 0)
+            .unwrap()
+            + chrono::Duration::milliseconds(123);
+        let local = TimestampFormatter::with_fixed_offset(Timezone::Local, 8 * 60);
+        assert_eq!(
+            render_timestamp_template(
+                "{date} {time} {time_ms} {offset} {epoch} {epoch_ms}",
+                &local,
+                dt
+            )
+            .unwrap(),
+            "2026-12-23 21:30:00 21:30:00.123 +08:00 1798032600 1798032600123"
+        );
+        assert_eq!(
+            render_timestamp_template("{rfc3339}|{offset}", &local, dt).unwrap(),
+            "2026-12-23T21:30:00.123+08:00|+08:00"
+        );
+        let utc = TimestampFormatter::new(Timezone::Utc);
+        assert_eq!(
+            render_timestamp_template("{rfc3339} {offset}", &utc, dt).unwrap(),
+            "2026-12-23T13:30:00.123Z Z"
+        );
+        // Empty template falls back to RFC 3339.
+        assert_eq!(
+            render_timestamp_template("", &utc, dt).unwrap(),
+            "2026-12-23T13:30:00.123Z"
+        );
+    }
+
+    #[test]
+    fn scope_and_group_directories_resolve_into_session_log_config() {
+        let cfg: LoggingConfig = serde_json::from_str(
+            r#"{"sessions":{"scope":"input","skip_empty_lines":true,"group_dirs":true,"filename_template":"{group}-{session}","timestamp_template":"{date} {time}"}}"#,
+        )
+        .unwrap();
+        let resolved = cfg.resolve_session_log_for(None, "prod-a", Some("work team/1"));
+        assert!(resolved.input);
+        assert!(!resolved.output);
+        assert!(resolved.skip_empty_lines);
+        assert!(resolved.group_dirs);
+        assert_eq!(resolved.filename_template, "{group}-{session}");
+        assert_eq!(resolved.timestamp_template, "{date} {time}");
+        assert_eq!(resolved.profile_group.as_deref(), Some("work team/1"));
+        assert!(resolved.resolve_dir().ends_with("work_team_1"));
+
+        let both: LoggingConfig =
+            serde_json::from_str(r#"{"sessions":{"scope":"both"}}"#).unwrap();
+        let resolved = both.resolve_session_log_for(None, "prod-b", Some("__builtin__"));
+        assert!(resolved.input && resolved.output);
+        assert!(resolved.resolve_dir().ends_with("sessions"));
+
+        let ungrouped = both.resolve_session_log_for(None, "plain", None);
+        assert!(!ungrouped.group_dirs);
+        assert!(ungrouped.resolve_dir().ends_with("sessions"));
+
+        let mut with_dirs = both.clone();
+        with_dirs.sessions.group_dirs = true;
+        let builtin = with_dirs.resolve_session_log_for(None, "prod-b", Some("__builtin__"));
+        assert!(builtin.resolve_dir().ends_with("builtin"));
+        let ungrouped = with_dirs.resolve_session_log_for(None, "plain", None);
+        assert!(ungrouped.resolve_dir().ends_with("ungrouped"));
+        let ssh = with_dirs.resolve_session_log_for(None, "auto-ssh", Some("__sshconfig__"));
+        assert!(ssh.resolve_dir().ends_with("sshconfig"));
+
+        // terminal_input remains a top-level safety override.
+        let ti: LoggingConfig =
+            serde_json::from_str(r#"{"terminal_input":true,"sessions":{"scope":"output"}}"#)
+                .unwrap();
+        let resolved = ti.resolve_session_log(None);
+        assert!(resolved.input && resolved.output);
     }
 }

@@ -100,7 +100,7 @@ connection:
   stop_bits: one
   flow_control: none
   encoding: utf-8
-  line_ending: crlf
+  line_ending: auto
 "#
         ),
         _ => format!(
@@ -116,4 +116,25 @@ connection:
         ),
     };
     format!("{head}{PROFILE_COMMON_TAIL}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serial_template_defaults_to_auto_line_ending() {
+        let yaml = new_connection_template("serial-board", "serial");
+        assert!(yaml.contains("type: serial"));
+        assert!(yaml.contains("baud_rate: 115200"));
+        assert!(yaml.contains("line_ending: auto"));
+        assert!(!yaml.contains("line_ending: crlf"));
+        let report = rabby_profile::validate_text(
+            &yaml,
+            rabby_profile::Format::Yaml,
+            "serial-board.yaml",
+            &rabby_profile::SemanticContext::default(),
+        );
+        assert!(!report.has_errors(), "invalid serial template: {:?}", report.diagnostics);
+    }
 }

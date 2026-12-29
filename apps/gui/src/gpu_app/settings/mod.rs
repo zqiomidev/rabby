@@ -27,6 +27,7 @@ use gpui_kit::base::input::{
 };
 
 use super::{ConnectionStatus, GuiApp, Pending};
+use super::QuickCommandsSaveAction;
 use crate::i18n::{apply_locale, t, t_args};
 use crate::keymap::KeymapBindings;
 use crate::settings_config::{
@@ -34,7 +35,8 @@ use crate::settings_config::{
     config_text_is_valid, format_float, format_hotkey_combo, format_wasm_memory_mib,
     mcp_field_candidate, mcp_service_toggle_candidate, mcp_stdio_config_json,
     mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_settings,
-    parse_wasm_memory_mib, patch_app_close_behavior, patch_app_density, patch_app_locale, patch_app_theme,
+    parse_wasm_memory_mib, patch_app_close_behavior, patch_app_density,
+    patch_app_exit_daemon_on_gui_close, patch_app_locale, patch_app_theme,
     patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale,
     patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
     patch_font_ui, patch_font_ui_size, patch_font_weight, patch_font_weight_bold,
@@ -42,7 +44,12 @@ use crate::settings_config::{
     patch_mcp_allow_non_loopback, patch_mcp_allow_temporary_sessions, patch_mcp_bind,
     patch_mcp_limit, patch_mcp_service_toggle, patch_mcp_session_groups,
     patch_mcp_session_profiles, patch_mcp_token_secret, patch_mcp_tool_groups,
-    patch_plugin_enabled, patch_terminal_copy_on_select,
+    patch_plugin_enabled, patch_sync_auto_sync, patch_sync_enabled, patch_sync_folder,
+    patch_sync_mode, patch_sync_webdav_remote_path, patch_sync_webdav_url,
+    patch_sync_webdav_username, parse_sync_settings, sync_field_issue, validate_sync_form,
+    webdav_url_persisted, SyncForm, SyncIssue, SyncMethod, SYNC_FIELD_FOLDER,
+    SYNC_FIELD_WEBDAV_PASSWORD, SYNC_FIELD_WEBDAV_REMOTE_PATH, SYNC_FIELD_WEBDAV_URL,
+    SYNC_FIELD_WEBDAV_USERNAME, patch_terminal_copy_on_select,
     patch_terminal_cursor_blink, patch_terminal_cursor_shape,
     patch_terminal_paste_on_middle_click, patch_terminal_right_click,
     patch_terminal_scroll_on_input, patch_terminal_scroll_on_output,
@@ -67,6 +74,7 @@ mod mcp;
 mod model;
 mod persistence;
 mod state;
+mod sync;
 mod theme_import;
 #[cfg(test)]
 mod tests;
@@ -79,4 +87,5 @@ pub(super) use mcp::*;
 pub(super) use model::*;
 pub(super) use persistence::*;
 pub(super) use state::*;
+pub(super) use sync::*;
 pub(super) use theme_import::*;

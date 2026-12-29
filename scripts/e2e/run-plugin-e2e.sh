@@ -157,7 +157,7 @@ wait_for_log_marker() {
 }
 
 run_cli() {
-  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" "$@" 2>"$TMP/cli.err")"
+  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" --json "$@" 2>"$TMP/cli.err")"
   CLI_RC=$?
   return 0
 }
@@ -206,7 +206,7 @@ CORE_PID=$!
 
 ready=0
 for _ in $(seq 1 100); do
-  run_cli core status
+  run_cli daemon status
   if [ "$CLI_RC" = "0" ]; then ready=1; break; fi
   sleep 0.1
 done

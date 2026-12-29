@@ -72,7 +72,7 @@
     #[test]
     fn layer_priority_is_bottom_to_top_for_esc_and_focus() {
         let mut app = GuiApp::new();
-        app.settings_ui.open = true;
+        app.settings_ui.show();
         app.settings_ui.dropdown = Some(SettingsDropdown {
             kind: SettingsDropdownKind::UiScale,
             highlighted: 0,
@@ -100,7 +100,7 @@
     #[test]
     fn pending_panel_delete_is_the_top_layer() {
         let mut app = GuiApp::new();
-        app.settings_ui.open = true;
+        app.settings_ui.show();
         app.settings_ui.page = SettingsPage::Mcp;
         app.settings_ui.mcp_connections_open = true;
         app.settings_ui.config_panels.pending_delete =
@@ -130,7 +130,7 @@
     #[test]
     fn focus_origin_visibility_follows_page_tab_and_layer() {
         let mut app = GuiApp::new();
-        app.settings_ui.open = true;
+        app.settings_ui.show();
         app.settings_ui.page = SettingsPage::Hotkeys;
         // Terminal is not a valid restore target while settings is open.
         assert!(!app.origin_is_valid_for_top(
@@ -183,7 +183,7 @@
         let picker = app.focus_scope_key();
         assert_ne!(base, picker);
         app.profile_picker_open = false;
-        app.settings_ui.open = true;
+        app.settings_ui.show();
         let settings = app.focus_scope_key();
         assert_ne!(base, settings);
         app.settings_ui.page = SettingsPage::Appearance;
@@ -199,7 +199,7 @@
     #[test]
     fn panel_dialog_inputs_are_valid_only_on_their_dialog_layer() {
         let mut app = GuiApp::new();
-        app.settings_ui.open = true;
+        app.settings_ui.show();
         app.settings_ui.page = SettingsPage::Highlights;
         app.settings_ui.config_panels.hl_rule_dialog =
             Some(crate::gpu_app::config_panels::HlRuleDialog::default());

@@ -124,6 +124,13 @@ impl GuiApp {
                 .into_iter()
                 .map(|(label, behavior)| (label, behavior == self.close_behavior))
                 .collect(),
+            SettingsDropdownKind::SyncMode => {
+                let current = self.settings_ui.sync_form.mode;
+                SyncMethod::ALL
+                    .into_iter()
+                    .map(|method| (t(method.label_key()), method == current))
+                    .collect()
+            }
         }
     }
 
@@ -293,6 +300,11 @@ impl GuiApp {
                 };
                 self.set_close_behavior(behavior, cx);
             }
+            SettingsDropdownKind::SyncMode => {
+                if let Some(method) = SyncMethod::ALL.get(index).copied() {
+                    self.set_sync_mode(method, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -311,6 +323,18 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         self.settings_apply_patch(cx, true, move |yaml| patch_app_close_behavior(yaml, behavior));
+    }
+
+}
+impl GuiApp {
+    pub(in crate::gpu_app) fn set_exit_daemon_on_gui_close(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_app_exit_daemon_on_gui_close(yaml, enabled)
+        });
     }
 
 }
@@ -593,18 +617,21 @@ impl GuiApp {
 
     /// Called after Core confirms the default global template landed.
     pub(in crate::gpu_app) fn finish_reset_defaults(&mut self, cx: &mut Context<Self>) {
-        if let Err(err) = self.quick_commands_store.reset_to_defaults() {
-            self.notice_error(
-                t_args("notices.reset_quick_commands_failed", &[("message", err)]),
-                cx,
-            );
-        }
+        self.commit_quick_commands_profile(
+            crate::quick_commands::QuickCommandsProfile::default(),
+            QuickCommandsSaveAction::ResetDefaults,
+            cx,
+        );
         self.sync_config_panels(&crate::workspace_config::default_global_template(), cx);
         self.refresh_quick_picker_items();
         self.rebuild_picker_items();
         if self.settings_ui.page == SettingsPage::Mcp {
             self.sync_mcp_form_from_doc();
             self.request_mcp_status();
+        }
+        if self.settings_ui.page == SettingsPage::ConfigSync {
+            self.sync_sync_form_from_doc();
+            self.request_sync_status();
         }
         self.notice_info(t("settings.general.reset_done"), cx);
         cx.notify();

@@ -587,6 +587,98 @@ pub struct McpServerStatus {
     pub connections: Vec<McpHttpConnection>,
 }
 
+/// Write-only secret value carried by a local IPC request (e.g. the WebDAV
+/// sync password sent via `sync.setPassword`). Serializes transparently as a
+/// JSON string so the wire format stays an ordinary string, but `Debug`
+/// always redacts the value so it can never leak through logs/diagnostics.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretInput(String);
+
+impl SecretInput {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Expose the plaintext only at the point of use (keychain write / auth).
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// One conflict detected during a sync run: both local and remote versions
+/// changed relative to the last synced base. Neither side is overwritten;
+/// the user resolves the conflict manually and syncs again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncConflict {
+    pub file: String,
+    #[serde(default)]
+    pub base_hash: Option<String>,
+    pub local_hash: String,
+    pub remote_hash: String,
+}
+
+/// Read-only configuration sync status (`sync.status` / `Event::SyncStatus`).
+/// Never contains passwords, tokens or file contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncStatus {
+    #[serde(default)]
+    pub enabled: bool,
+    /// `folder` or `webdav`.
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub auto_sync: bool,
+    /// `disabled` | `idle` | `syncing` | `ok` | `conflict` | `error`.
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sync_unix_secs: Option<u64>,
+    #[serde(default)]
+    pub uploaded: u32,
+    #[serde(default)]
+    pub downloaded: u32,
+    #[serde(default)]
+    pub deleted_local: u32,
+    #[serde(default)]
+    pub deleted_remote: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<SyncConflict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+    /// Whether the WebDAV password exists in the OS keychain (boolean only).
+    #[serde(default)]
+    pub password_configured: bool,
+}
+
+impl Default for SyncStatus {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: "folder".to_string(),
+            auto_sync: true,
+            phase: "disabled".to_string(),
+            last_sync_unix_secs: None,
+            uploaded: 0,
+            downloaded: 0,
+            deleted_local: 0,
+            deleted_remote: 0,
+            conflicts: Vec::new(),
+            error_code: None,
+            error_message: None,
+            password_configured: false,
+        }
+    }
+}
+
 /// Plugin validation/runtime diagnostic surfaced by `plugin.list`/`plugin.status`
 /// and CLI `plugin validate`. Never contains secrets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -694,7 +786,7 @@ pub struct PluginCommandBarContribution {
     #[serde(default)]
     pub quick_commands: Vec<PluginQuickCommandItem>,
     /// Optional data file name inside the plugin data directory
-    /// (`rabby_paths::plugin_data_dir(plugin_id)`), e.g. `quick_commands.json`.
+    /// (`rabby_paths::plugin_data_dir(plugin_id)`), e.g. `session_state.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_file: Option<String>,
 }
@@ -864,6 +956,65 @@ pub struct HookEvent {
     pub data: serde_json::Value,
 }
 
+/// One remote file/directory entry returned by `sftp.list` (docs/15 §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SftpFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    /// Unix epoch seconds.
+    pub modified: u32,
+    /// Permission bits (POSIX low 12 bits).
+    pub mode: u32,
+    /// POSIX-style mode string, e.g. `drwxr-xr-x`.
+    pub mode_string: String,
+}
+
+/// Direction of an SFTP transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SftpTransferDirection {
+    Upload,
+    Download,
+}
+
+/// Lifecycle state of an SFTP transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SftpTransferState {
+    Running,
+    Done,
+    Cancelled,
+    Error,
+}
+
+/// Transfer progress / final state (never carries secrets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SftpTransferInfo {
+    pub transfer_id: String,
+    pub session_id: String,
+    pub direction: SftpTransferDirection,
+    pub source: String,
+    pub target: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub state: SftpTransferState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+}
+
+/// A remote entry downloaded into a local staging path for outbound drag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SftpStagedPath {
+    pub remote_path: String,
+    pub local_path: String,
+    pub is_dir: bool,
+}
+
 /// Client -> Core requests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
@@ -878,6 +1029,11 @@ pub enum Request {
         protocol_version: u32,
     },
     SystemStatus,
+    /// Request a graceful Core daemon shutdown. Core responds `Ok`, stops the
+    /// embedded MCP HTTP listener, persists the restore snapshot, terminates
+    /// sessions/logs, broadcasts `Event::CoreShutdown`, releases the IPC
+    /// socket and exits. Ordinary IPC disconnects never trigger shutdown.
+    SystemShutdown,
 
     ProfileList,
     ProfileRead { id: String },
@@ -997,6 +1153,17 @@ pub enum Request {
         action: String,
     },
 
+    /// Read Core-managed configuration sync status (user Profile YAML sync).
+    SyncStatus,
+    /// Trigger a bidirectional configuration sync immediately. Returns the
+    /// updated `Response::SyncStatus` (also broadcast via `Event::SyncStatus`).
+    SyncRun,
+    /// Store the WebDAV sync password in the OS keychain (never persisted in
+    /// global.yaml, logs or responses) and mark `password_secret` configured.
+    SyncSetPassword {
+        password: SecretInput,
+    },
+
     /// Plugin identity handshake on a `ClientSource::Plugin` connection
     /// (docs/10 §6.2): validates the discovered manifest digest / api_version
     /// and binds this connection to the plugin for permission checks + audit.
@@ -1045,6 +1212,81 @@ pub enum Request {
     },
     /// Remove the hook subscription for this connection.
     HooksUnsubscribe,
+
+    // ---- SFTP file panel (SSH sessions only; docs/15) ----
+    /// Open (or lazily establish) the SFTP subsystem for an SSH session and
+    /// return the initial directory listing (realpath(".")).
+    SftpOpen { session_id: String },
+    /// Close the session's SFTP connection and cancel all its transfers.
+    SftpClose { session_id: String },
+    /// List a remote directory.
+    SftpList { session_id: String, path: String },
+    /// Create a remote directory.
+    SftpMkdir { session_id: String, path: String },
+    /// Rename a remote file or directory. `overwrite: false` rejects when target exists.
+    SftpRename {
+        session_id: String,
+        from: String,
+        to: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Delete a remote file or directory (`recursive` required for non-empty dirs).
+    SftpDelete {
+        session_id: String,
+        path: String,
+        #[serde(default)]
+        recursive: bool,
+    },
+    /// Upload local files/directories (recursive) into a remote directory.
+    SftpUpload {
+        session_id: String,
+        local_paths: Vec<String>,
+        remote_dir: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Download remote files/directories (recursive) into a local directory.
+    SftpDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+        local_dir: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Stage remote entries into a local cache directory for outbound drag.
+    SftpStageDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+    },
+    /// Cancel a running transfer and clean up partial/temporary files.
+    SftpCancel {
+        session_id: String,
+        transfer_id: String,
+    },
+    /// Query currently active transfers for a session.
+    SftpTransfers { session_id: String },
+
+    // ---- SCP file copy (SSH sessions only; docs/15) ----
+    /// Copy local files/directories to a remote path using the SCP v1 protocol.
+    /// `remote_target` is a POSIX path passed to the remote `scp -t` binary.
+    ScpUpload {
+        session_id: String,
+        local_paths: Vec<String>,
+        remote_target: String,
+        #[serde(default)]
+        recursive: bool,
+        #[serde(default)]
+        preserve_times: bool,
+    },
+    /// Copy remote files/directories into a local directory using SCP v1.
+    ScpDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+        local_target: String,
+        #[serde(default)]
+        recursive: bool,
+    },
 }
 
 /// Core -> Client responses.
@@ -1100,6 +1342,8 @@ pub enum Response {
     Metrics(CoreMetrics),
     /// Result of `Request::McpHttpStatus` / `Request::McpHttpControl` (docs/06 §9).
     McpHttpStatus { servers: Vec<McpServerStatus> },
+    /// Result of `Request::SyncStatus` / `Request::SyncRun`.
+    SyncStatus(SyncStatus),
     /// Result of `Request::DataPlaneAttach`.
     DataPlane(DataPlaneInfo),
     /// Result of `Request::PluginHello`: granted effective permissions.
@@ -1120,6 +1364,18 @@ pub enum Response {
     SessionRead(SessionReadResult),
     /// Result of `Request::HooksSubscribe`.
     HooksSubscribed { events: Vec<String> },
+    /// Result of `Request::SftpOpen` / `Request::SftpList`.
+    SftpListed {
+        session_id: String,
+        path: String,
+        files: Vec<SftpFileEntry>,
+    },
+    /// Result of `Request::SftpUpload` / `Request::SftpDownload`.
+    SftpTransfer { transfer: SftpTransferInfo },
+    /// Result of `Request::SftpStageDownload`.
+    SftpStaged { entries: Vec<SftpStagedPath> },
+    /// Result of `Request::SftpTransfers`.
+    SftpTransfers { transfers: Vec<SftpTransferInfo> },
 }
 
 /// Core -> Client asynchronous events.
@@ -1142,6 +1398,10 @@ pub enum Event {
     TerminalDeltaShm { session_id: String, seq: u64 },
     /// Observe-only hook event delivered to a subscribed connection (docs/10 §7).
     HookEvent(HookEvent),
+    /// Configuration sync status changed (never contains secrets).
+    SyncStatus(SyncStatus),
+    /// Throttled progress or final state of an SFTP transfer (docs/15 §5).
+    SftpTransferProgress(SftpTransferInfo),
     CoreShutdown,
 }
 
@@ -1832,7 +2092,7 @@ mod tests {
         // Contribution fields round-trip; status_bar items
         // default slot/order/kind/toggle.
         let extended: Response = serde_json::from_str(
-            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"wasm","targets":["core"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"quick_commands.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
+            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"wasm","targets":["core"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"session_state.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
         )
         .unwrap();
         match extended {
@@ -1846,7 +2106,7 @@ mod tests {
                 assert_eq!(p.contributions.status_bar[0].toggle.as_deref(), Some("recording"));
                 let cb = p.contributions.command_bar.as_ref().unwrap();
                 assert!(cb.show_input);
-                assert_eq!(cb.data_file.as_deref(), Some("quick_commands.json"));
+                assert_eq!(cb.data_file.as_deref(), Some("session_state.json"));
                 assert_eq!(cb.quick_commands[0].command, "clear");
                 assert_eq!(p.contributions.cli_commands[0].id, "logs");
             }
@@ -1959,5 +2219,51 @@ mod tests {
         assert_eq!(SESSION_READ_MAX_BYTES, 64 * 1024);
         assert!(SESSION_READ_DEFAULT_LINES <= SESSION_READ_MAX_LINES);
         assert!(SESSION_READ_DEFAULT_BYTES <= SESSION_READ_MAX_BYTES);
+    }
+
+    #[test]
+    fn sync_requests_redact_password_in_debug_and_serialize_status() {
+        let secret = "hunter2-sync-secret";
+        let request = Request::SyncSetPassword {
+            password: SecretInput::new(secret),
+        };
+        let debug = format!("{request:?}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(!debug.contains(secret), "debug leaked password: {debug}");
+        let wire = serde_json::to_string(&request).unwrap();
+        assert!(wire.contains(r#""method":"syncSetPassword""#), "{wire}");
+        assert!(wire.contains(secret), "wire must carry the password to Core");
+        match serde_json::from_str::<Request>(&wire).unwrap() {
+            Request::SyncSetPassword { password } => assert_eq!(password.expose(), secret),
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let status = SyncStatus {
+            enabled: true,
+            mode: "webdav".into(),
+            auto_sync: false,
+            phase: "conflict".into(),
+            last_sync_unix_secs: Some(1_700_000_000),
+            uploaded: 1,
+            downloaded: 2,
+            deleted_local: 3,
+            deleted_remote: 4,
+            conflicts: vec![SyncConflict {
+                file: "work.yaml".into(),
+                base_hash: Some("a".repeat(64)),
+                local_hash: "b".repeat(64),
+                remote_hash: "c".repeat(64),
+            }],
+            error_code: Some("sync_auth_failed".into()),
+            error_message: Some("WebDAV authentication failed (HTTP 401)".into()),
+            password_configured: true,
+        };
+        let wire = serde_json::to_string(&Event::SyncStatus(status.clone())).unwrap();
+        assert!(wire.contains(r#""event":"syncStatus""#), "{wire}");
+        assert!(!wire.contains(secret));
+        match serde_json::from_str::<Event>(&wire).unwrap() {
+            Event::SyncStatus(back) => assert_eq!(back, status),
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }

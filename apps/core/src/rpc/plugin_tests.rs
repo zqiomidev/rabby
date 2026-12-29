@@ -526,10 +526,12 @@ async fn plugin_hello_enforces_grants_audit_and_secret_hard_forbid() {
         },
         Request::SessionOpen { profile_id: "local-dev".into(), background: true },
         Request::SystemMetrics,
+        Request::SystemShutdown,
     ] {
         let (code, _) = expect_error(call_conn(&state, &mut main_conn, req).await);
         assert_eq!(code, "permission_denied");
     }
+    assert!(!state.shutdown_requested(), "plugins must never shut Core down");
 
     // Limited plugin declares session.read/session.input but is only granted session.list.
     let (mut limited_conn, _limited_outbox, _) = hello_plugin_conn(&state, "com.example.limited", None).await;

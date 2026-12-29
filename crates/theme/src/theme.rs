@@ -85,6 +85,7 @@ metrics:
   radius.lg: 12
   radius.full: 999
   border.width: 1
+  scrollbar.width: 10
   content.max_width: 680
   nav.width: 200
   nav.item_height: 42
@@ -161,6 +162,9 @@ metrics:
   tooltip.padding_y: 4
   tooltip.font_size: 13
   preview.height: 180
+  sftp.sidebar_width: 320
+  sftp.sidebar_min_width: 240
+  sftp.sidebar_max_width: 560
   preview.padding: 16
   link_card.height: 56
   link_card.padding_x: 12
@@ -193,6 +197,7 @@ metrics:
   menu.padding: 4
   toast.height: 36
   toast.max_width: 320
+  progress.height: 6
 "##;
 
 /// Built-in Paper Light theme, exact values from `docs/07-theme-design.md` §4.
@@ -272,6 +277,7 @@ metrics:
   radius.lg: 12
   radius.full: 999
   border.width: 1
+  scrollbar.width: 10
   content.max_width: 680
   nav.width: 200
   nav.item_height: 42
@@ -348,6 +354,9 @@ metrics:
   tooltip.padding_y: 4
   tooltip.font_size: 13
   preview.height: 180
+  sftp.sidebar_width: 320
+  sftp.sidebar_min_width: 240
+  sftp.sidebar_max_width: 560
   preview.padding: 16
   link_card.height: 56
   link_card.padding_x: 12
@@ -380,6 +389,7 @@ metrics:
   menu.padding: 4
   toast.height: 36
   toast.max_width: 320
+  progress.height: 6
 "##;
 
 /// Maximum inheritance chain length (cycle protection).

@@ -523,6 +523,11 @@ fn semantic_checks(
         );
     }
 
+    // Manual folder / WebDAV configuration sync (docs/03 §5, docs/14-config-sync).
+    if let Some(sync) = &p.sync {
+        validate_sync(p.kind, sync, out, &push);
+    }
+
     if let Some(font) = p.app.as_ref().and_then(|app| app.font.as_ref()) {
         for (field, value) in [
             ("font_weight", font.font_weight),
@@ -617,6 +622,171 @@ fn semantic_checks(
         }
     }
 
+    // `kind: quick-commands` Profile (docs/03 §5.1): the feature master switch,
+    // default group, command groups, bindings and sleeping commands live in a
+    // Core-managed Profile document.
+    let has_quick_commands_sections =
+        p.enabled.is_some() || p.default_group.is_some() || !p.groups.is_empty();
+    if p.kind != ProfileKind::QuickCommands && has_quick_commands_sections {
+        push(
+            "profile.semantic.quick_commands_kind",
+            "the 'enabled', 'default_group' and 'groups' sections are only valid in a kind: quick-commands Profile".into(),
+            if p.enabled.is_some() {
+                "/enabled"
+            } else if p.default_group.is_some() {
+                "/default_group"
+            } else {
+                "/groups"
+            },
+            out,
+        );
+    }
+    if p.kind == ProfileKind::QuickCommands {
+        if p.groups.is_empty() {
+            push(
+                "profile.semantic.quick_commands_groups_required",
+                "a kind: quick-commands Profile requires at least one entry in 'groups'".into(),
+                "/groups",
+                out,
+            );
+        }
+        if p.groups.len() > crate::model::MAX_QUICK_COMMAND_GROUPS {
+            push(
+                "profile.semantic.quick_commands_too_many_groups",
+                format!(
+                    "too many quick-command groups (max {})",
+                    crate::model::MAX_QUICK_COMMAND_GROUPS
+                ),
+                "/groups",
+                out,
+            );
+        }
+        let mut group_ids = HashSet::new();
+        for (gi, group) in p.groups.iter().enumerate() {
+            let gptr = format!("/groups/{gi}");
+            let id = group.id.trim();
+            if id.is_empty() || id.chars().count() > crate::model::MAX_QUICK_COMMAND_ID_CHARS {
+                push(
+                    "profile.semantic.quick_command_group_id",
+                    format!(
+                        "command group id must be 1..={} characters",
+                        crate::model::MAX_QUICK_COMMAND_ID_CHARS
+                    ),
+                    &format!("{gptr}/id"),
+                    out,
+                );
+            } else if !group_ids.insert(id.to_string()) {
+                push(
+                    "profile.semantic.duplicate_quick_command_group",
+                    format!("duplicate command group id '{id}'"),
+                    &format!("{gptr}/id"),
+                    out,
+                );
+            }
+            if group.name.chars().count() > crate::model::MAX_QUICK_COMMAND_GROUP_NAME_CHARS {
+                push(
+                    "profile.semantic.quick_command_group_name",
+                    format!(
+                        "command group name too long (max {})",
+                        crate::model::MAX_QUICK_COMMAND_GROUP_NAME_CHARS
+                    ),
+                    &format!("{gptr}/name"),
+                    out,
+                );
+            }
+            if group.commands.len() > crate::model::MAX_QUICK_COMMANDS_PER_GROUP {
+                push(
+                    "profile.semantic.quick_commands_too_many_commands",
+                    format!(
+                        "too many commands in group '{id}' (max {})",
+                        crate::model::MAX_QUICK_COMMANDS_PER_GROUP
+                    ),
+                    &format!("{gptr}/commands"),
+                    out,
+                );
+            }
+            let mut cmd_ids = HashSet::new();
+            for (ci, cmd) in group.commands.iter().enumerate() {
+                let cptr = format!("{gptr}/commands/{ci}");
+                let cmd_id = cmd.id.trim();
+                if cmd_id.is_empty()
+                    || cmd_id.chars().count() > crate::model::MAX_QUICK_COMMAND_ID_CHARS
+                {
+                    push(
+                        "profile.semantic.quick_command_id",
+                        format!(
+                            "quick command id must be 1..={} characters",
+                            crate::model::MAX_QUICK_COMMAND_ID_CHARS
+                        ),
+                        &format!("{cptr}/id"),
+                        out,
+                    );
+                } else if !cmd_ids.insert(cmd_id.to_string()) {
+                    push(
+                        "profile.semantic.duplicate_quick_command",
+                        format!("duplicate quick command id '{cmd_id}'"),
+                        &format!("{cptr}/id"),
+                        out,
+                    );
+                }
+                if cmd.command.trim().is_empty()
+                    || cmd.command.chars().count() > crate::model::MAX_QUICK_COMMAND_CHARS
+                {
+                    push(
+                        "profile.semantic.quick_command_text",
+                        format!(
+                            "quick command '{cmd_id}' requires a non-empty command (max {} characters)",
+                            crate::model::MAX_QUICK_COMMAND_CHARS
+                        ),
+                        &format!("{cptr}/command"),
+                        out,
+                    );
+                }
+                if let Some(name) = cmd.name.as_deref() {
+                    if name.chars().count() > crate::model::MAX_QUICK_COMMAND_GROUP_NAME_CHARS {
+                        push(
+                            "profile.semantic.quick_command_name",
+                            "quick command name is too long".into(),
+                            &format!("{cptr}/name"),
+                            out,
+                        );
+                    }
+                }
+                if let Some(desc) = cmd.description.as_deref() {
+                    if desc.chars().count() > crate::model::MAX_QUICK_COMMAND_DESCRIPTION_CHARS {
+                        push(
+                            "profile.semantic.quick_command_description",
+                            "quick command description is too long".into(),
+                            &format!("{cptr}/description"),
+                            out,
+                        );
+                    }
+                }
+            }
+        }
+        match p.default_group.as_deref().map(str::trim) {
+            Some(default_group)
+                if !default_group.is_empty()
+                    && group_ids.contains(default_group) => {}
+            Some(default_group) if !default_group.is_empty() => push(
+                "profile.semantic.quick_command_default_group",
+                format!("default_group '{default_group}' does not match any command group id"),
+                "/default_group",
+                out,
+            ),
+            _ => {
+                if !p.groups.is_empty() {
+                    push(
+                        "profile.semantic.quick_command_default_group",
+                        "a kind: quick-commands Profile requires 'default_group' to reference a group id".into(),
+                        "/default_group",
+                        out,
+                    );
+                }
+            }
+        }
+    }
+
     // Keymap (docs/03 §5): known preset/actions, valid key combos, unique keys.
     if let Some(keymap) = &p.keymap {
         if let Some(preset) = &keymap.preset {
@@ -698,6 +868,159 @@ fn semantic_checks(
         }
     }
 
+}
+
+fn validate_sync(
+    kind: ProfileKind,
+    sync: &crate::model::SyncConfig,
+    out: &mut Vec<Diagnostic>,
+    push: &dyn Fn(&'static str, String, &str, &mut Vec<Diagnostic>),
+) {
+    if kind != ProfileKind::Global {
+        push(
+            "profile.semantic.sync_kind",
+            "the 'sync' section is only valid in a kind: global Profile".into(),
+            "/sync",
+            out,
+        );
+        return;
+    }
+    if let Some(folder) = sync.folder.as_deref() {
+        let trimmed = folder.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            push(
+                "profile.semantic.sync_folder_invalid",
+                "sync.folder must be a non-empty directory path".into(),
+                "/sync/folder",
+                out,
+            );
+        }
+    }
+    if let Some(webdav) = &sync.webdav {
+        let url = webdav.url.trim();
+        if let Err(message) = validate_sync_webdav_url(url) {
+            push(
+                "profile.semantic.sync_webdav_url",
+                format!("sync.webdav.url: {message}"),
+                "/sync/webdav/url",
+                out,
+            );
+        }
+        if let Some(remote_path) = webdav.remote_path.as_deref() {
+            if let Err(message) = validate_sync_remote_path(remote_path) {
+                push(
+                    "profile.semantic.sync_webdav_remote_path",
+                    format!("sync.webdav.remote_path: {message}"),
+                    "/sync/webdav/remote_path",
+                    out,
+                );
+            }
+        }
+        match webdav.password_secret.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() && !is_valid_secret_ref(raw) => {
+                // Never echo the value: a plaintext password must not be stored
+                // in global.yaml or appear in diagnostics.
+                push(
+                    "profile.semantic.sync_webdav_password_secret",
+                    "sync.webdav.password_secret must be a valid secret://<namespace>/<id>/<field> reference (stored in the OS keychain; plaintext passwords are rejected)".into(),
+                    "/sync/webdav/password_secret",
+                    out,
+                );
+            }
+            _ => {}
+        }
+    }
+    if sync.enabled {
+        match sync.mode {
+            crate::model::SyncMode::Folder => {
+                if sync
+                    .folder
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_none()
+                {
+                    push(
+                        "profile.semantic.sync_folder_required",
+                        "sync.enabled with mode 'folder' requires sync.folder".into(),
+                        "/sync/folder",
+                        out,
+                    );
+                }
+            }
+            crate::model::SyncMode::Webdav => match &sync.webdav {
+                None => push(
+                    "profile.semantic.sync_webdav_required",
+                    "sync.enabled with mode 'webdav' requires sync.webdav".into(),
+                    "/sync/webdav",
+                    out,
+                ),
+                Some(webdav) => {
+                    if webdav.url.trim().is_empty() {
+                        push(
+                            "profile.semantic.sync_webdav_url",
+                            "sync.webdav.url must be a non-empty http(s) URL".into(),
+                            "/sync/webdav/url",
+                            out,
+                        );
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// Validate a WebDAV remote sub-directory: relative, forward slashes only,
+/// no `.`/`..` segments, control characters or NUL. Empty is allowed (the
+/// remote path is optional).
+pub fn validate_sync_remote_path(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err("must be a relative path".into());
+    }
+    if trimmed.contains('\\') || trimmed.contains('\0') || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("must use forward slashes without control characters".into());
+    }
+    if trimmed.split('/').any(|seg| seg == ".." || seg == ".") {
+        return Err("must not contain '.' or '..' segments".into());
+    }
+    Ok(())
+}
+
+/// Validate a WebDAV base URL: `http://` or `https://`, non-empty host,
+/// no inline userinfo (`user:password@host` is rejected so credentials never
+/// leak into global.yaml/logs), no query or fragment.
+pub fn validate_sync_webdav_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("must not be empty".into());
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return Err("expected an http:// or https:// URL".into());
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("only http:// and https:// URLs are supported".into());
+    }
+    if rest.is_empty()
+        || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+        || rest.contains('?')
+        || rest.contains('#')
+    {
+        return Err("URL contains whitespace, query or fragment".into());
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("URL must include a host and must not embed credentials".into());
+    }
+    if authority.starts_with(':') {
+        return Err("URL must include a host".into());
+    }
+    Ok(())
 }
 
 fn validate_plugins(
@@ -1088,7 +1411,7 @@ fn validate_mcp_server(
                         "warning",
                         "profile.semantic.mcp_unknown_tool",
                         format!(
-                            "unknown MCP tool or operation '{name}' (known: terminal_status, profile_list, profile_show, profile_validate, profile_save, session_open, session_list, session_focus, session_close, session_input, session_resize, session_snapshot, session_wait, command_run)"
+                            "unknown MCP tool or operation '{name}' (see docs/06 §5.1 and crates/profile/src/operations.rs for the full catalog)"
                         ),
                         &ptr,
                         out,

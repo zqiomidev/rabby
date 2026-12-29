@@ -285,10 +285,9 @@ function Initialize-E2EEnvironment {
   $e.HomeDir = Join-Path $e.Tmp "home"
   $e.WorkDir = Join-Path $e.Tmp "work"
   $e.LogsDir = Join-Path $e.Tmp "logs"
-  # Explicit isolated data root for native command-bar state (quick_commands.json)
-  # and default data-layout probing.
+  # Explicit isolated data root for default data-layout probing.
   $e.DataDir = Join-Path $e.Tmp "data"
-  $e.QuickCommandsFile = Join-Path $e.DataDir "state\quick_commands.json"
+  $e.QuickCommandsFile = Join-Path $e.Profiles "quick-commands.yaml"
   New-Item -ItemType Directory -Force -Path $e.Profiles, $e.HomeDir, $e.WorkDir, $e.LogsDir, $e.DataDir | Out-Null
   $e.WorkNative = $e.WorkDir -replace '\\', '/'
   $e.LogsNative = $e.LogsDir -replace '\\', '/'
@@ -414,25 +413,24 @@ connection:
 "@
   Write-Utf8NoBom (Join-Path $e.Profiles "gui-local.yaml") $localYaml
   Write-Utf8NoBom (Join-Path $e.Profiles "gui-second.yaml") $secondYaml
-  # Native command-bar owns quick commands in <data-root>/state/quick_commands.json.
-  $quickDir = Split-Path -Parent $e.QuickCommandsFile
-  New-Item -ItemType Directory -Force -Path $quickDir | Out-Null
-  $quickJson = @"
-{
-  "version": 2,
-  "default_group": "default",
-  "groups": [
-    {
-      "id": "default",
-      "name": "Default",
-      "commands": [
-        { "id": "chip", "name": "Chip", "command": "echo CHIP_RESULT_%Q%" }
-      ]
-    }
-  ]
-}
+  # Quick commands are a Core-managed kind: quick-commands Profile (YAML).
+  $quickYaml = @"
+schema_version: 1
+id: quick-commands
+kind: quick-commands
+name: Quick Commands
+enabled: true
+default_group: default
+groups:
+  - id: default
+    name: Default
+    commands:
+      - id: chip
+        name: Chip
+        command: echo CHIP_RESULT_%Q%
+        enabled: true
 "@
-  Write-Utf8NoBom $e.QuickCommandsFile $quickJson
+  Write-Utf8NoBom $e.QuickCommandsFile $quickYaml
   $globalYaml = @"
 schema_version: 1
 id: global
@@ -441,6 +439,11 @@ name: Global
 # e2e-global-comment
 app:
   locale: null
+  # Keep the pre-existing "close GUI, Core stays" attach/restart checks
+  # deterministic (tray hides the window instead of exiting; the new default
+  # exit_daemon_on_gui_close=true is verified explicitly by the reconnect module).
+  close_behavior: exit
+  exit_daemon_on_gui_close: false
 workspace:
   default_profile: gui-local
 logging:
@@ -518,7 +521,7 @@ function Check([bool]$cond, [string]$msg) {
 
 function Invoke-Cli([string[]]$CliArgs, [switch]$AllowFail) {
   $e = $script:E2E
-  $out = & $e.Cli --socket $e.Socket @CliArgs 2>$null
+  $out = & $e.Cli --socket $e.Socket --json @CliArgs 2>$null
   $rc = $LASTEXITCODE
   $text = ($out -join "`n")
   if ($rc -ne 0 -and -not $AllowFail) {
