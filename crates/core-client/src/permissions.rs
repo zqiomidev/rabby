@@ -140,6 +140,9 @@ mod tests {
             "session_snapshot",
             "session_wait",
             "command_run",
+            "sftp_open", "sftp_close", "sftp_list", "sftp_mkdir", "sftp_rename",
+            "sftp_delete", "sftp_upload", "sftp_download", "sftp_transfers", "sftp_cancel",
+            "scp_upload", "scp_download",
         ] {
             let op = p.check(name).unwrap_or_else(|e| panic!("{name} denied: {e:?}"));
             assert_eq!(op.tool, name);

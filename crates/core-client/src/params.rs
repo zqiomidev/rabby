@@ -600,7 +600,8 @@ impl CommandRunParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SftpSessionParams {
-    /// Active SSH session id.
+    /// Active SSH session id. Omit to use the focused/default session (MCP).
+    #[serde(default)]
     pub session_id: String,
 }
 
@@ -615,6 +616,7 @@ impl SftpSessionParams {
 #[serde(deny_unknown_fields)]
 pub struct SftpPathParams {
     /// Active SSH session id.
+    #[serde(default)]
     pub session_id: String,
     /// POSIX remote path.
     pub path: String,
@@ -631,6 +633,7 @@ impl SftpPathParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SftpRenameParams {
+    #[serde(default)]
     pub session_id: String,
     pub from: String,
     pub to: String,
@@ -650,6 +653,7 @@ impl SftpRenameParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SftpDeleteParams {
+    #[serde(default)]
     pub session_id: String,
     pub path: String,
     #[serde(default)]
@@ -667,6 +671,7 @@ impl SftpDeleteParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SftpUploadParams {
+    #[serde(default)]
     pub session_id: String,
     pub local_paths: Vec<String>,
     pub remote_dir: String,
@@ -688,6 +693,7 @@ impl SftpUploadParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SftpDownloadParams {
+    #[serde(default)]
     pub session_id: String,
     pub remote_paths: Vec<String>,
     pub local_dir: String,
@@ -709,6 +715,7 @@ impl SftpDownloadParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SftpCancelParams {
+    #[serde(default)]
     pub session_id: String,
     pub transfer_id: String,
 }
@@ -724,6 +731,7 @@ impl SftpCancelParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScpUploadParams {
+    #[serde(default)]
     pub session_id: String,
     pub local_paths: Vec<String>,
     pub remote_target: String,
@@ -747,6 +755,7 @@ impl ScpUploadParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScpDownloadParams {
+    #[serde(default)]
     pub session_id: String,
     pub remote_paths: Vec<String>,
     pub local_target: String,

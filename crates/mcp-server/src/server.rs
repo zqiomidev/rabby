@@ -13,7 +13,9 @@ use std::sync::{Arc, RwLock};
 
 use rabby_core_client::permissions::{PermissionDenied, PermissionPolicy};
 use rabby_core_client::{
-    AsyncClient, ClientError, ProfileIdParams, ProfileSaveParams, SessionOpenParams,
+    AsyncClient, ClientError, ProfileIdParams, ProfileSaveParams, ScpDownloadParams,
+    ScpUploadParams, SessionOpenParams, SftpCancelParams, SftpDeleteParams, SftpDownloadParams,
+    SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
 use rabby_profile::McpServerSettings;
 use rabby_protocol::ClientSource;
@@ -611,6 +613,116 @@ impl McpServer {
         finish(self.do_command_run(args).await)
     }
 
+    // -- sftp / scp (SSH sessions only; docs/15) ----------------------------
+
+    #[tool(
+        name = "sftp_open",
+        description = "Open (or lazily establish) the SFTP subsystem for an SSH session and return its home directory listing. session_id defaults to the focused/default session when omitted.",
+        input_schema = schema_for::<SftpSessionParams>()
+    )]
+    async fn sftp_open(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_open(args).await)
+    }
+
+    #[tool(
+        name = "sftp_close",
+        description = "Close the SFTP connection for an SSH session and cancel its active transfers.",
+        input_schema = schema_for::<SftpSessionParams>()
+    )]
+    async fn sftp_close(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_close(args).await)
+    }
+
+    #[tool(
+        name = "sftp_list",
+        description = "List files in a remote directory over SFTP.",
+        input_schema = schema_for::<SftpPathParams>()
+    )]
+    async fn sftp_list(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_list(args).await)
+    }
+
+    #[tool(
+        name = "sftp_mkdir",
+        description = "Create a remote directory over SFTP.",
+        input_schema = schema_for::<SftpPathParams>()
+    )]
+    async fn sftp_mkdir(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_mkdir(args).await)
+    }
+
+    #[tool(
+        name = "sftp_rename",
+        description = "Rename a remote file or directory over SFTP. overwrite=true replaces an existing target.",
+        input_schema = schema_for::<SftpRenameParams>()
+    )]
+    async fn sftp_rename(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_rename(args).await)
+    }
+
+    #[tool(
+        name = "sftp_delete",
+        description = "Delete a remote file or empty directory; recursive=true deletes directories and their contents.",
+        input_schema = schema_for::<SftpDeleteParams>()
+    )]
+    async fn sftp_delete(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_delete(args).await)
+    }
+
+    #[tool(
+        name = "sftp_upload",
+        description = "Upload local files/directories into a remote directory over SFTP. Returns a transfer descriptor for progress/cancellation queries.",
+        input_schema = schema_for::<SftpUploadParams>()
+    )]
+    async fn sftp_upload(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_upload(args).await)
+    }
+
+    #[tool(
+        name = "sftp_download",
+        description = "Download remote files/directories into a local directory over SFTP. Returns a transfer descriptor.",
+        input_schema = schema_for::<SftpDownloadParams>()
+    )]
+    async fn sftp_download(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_download(args).await)
+    }
+
+    #[tool(
+        name = "sftp_transfers",
+        description = "Query active SFTP/SCP transfers for a session.",
+        input_schema = schema_for::<SftpSessionParams>()
+    )]
+    async fn sftp_transfers(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_transfers(args).await)
+    }
+
+    #[tool(
+        name = "sftp_cancel",
+        description = "Cancel a running SFTP/SCP transfer.",
+        input_schema = schema_for::<SftpCancelParams>()
+    )]
+    async fn sftp_cancel(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_sftp_cancel(args).await)
+    }
+
+    #[tool(
+        name = "scp_upload",
+        description = "Copy local files/directories to a remote POSIX target using the SCP v1 protocol (scp -t). recursive enables directory copy; preserve_times keeps mtime/mode. No GUI.",
+        input_schema = schema_for::<ScpUploadParams>()
+    )]
+    async fn scp_upload(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_scp_upload(args).await)
+    }
+
+    #[tool(
+        name = "scp_download",
+        description = "Copy remote files/directories into a local directory using the SCP v1 protocol (scp -f). recursive enables directory copy. No GUI.",
+        input_schema = schema_for::<ScpDownloadParams>()
+    )]
+    async fn scp_download(&self, args: JsonObject) -> CallToolResult {
+        finish(self.do_scp_download(args).await)
+    }
+
     // -- implementations ----------------------------------------------------
 
     async fn do_terminal_status(&self) -> Result<Value, ToolError> {
@@ -870,6 +982,97 @@ impl McpServer {
         let result = self.ctx.client().command_run(params).await?;
         dto_value(&result)
     }
+    // -- sftp / scp implementations ----------------------------------------
+
+    async fn sftp_scoped_session(
+        &self,
+        tool: &str,
+        session_id: &mut String,
+    ) -> Result<rabby_profile::McpServerSettings, ToolError> {
+        let settings = self.authorize(tool).await?;
+        if session_id.trim().is_empty() {
+            *session_id = self.resolve_session_id(None).await?;
+        }
+        self.enforce_session_allowed(&settings, session_id).await?;
+        Ok(settings)
+    }
+
+    async fn do_sftp_open(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpSessionParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_open", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().sftp_open(params).await?)
+    }
+
+    async fn do_sftp_close(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpSessionParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_close", &mut params.session_id).await?;
+        self.ctx.client().sftp_close(params).await?;
+        Ok(json!({"ok": true}))
+    }
+
+    async fn do_sftp_list(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpPathParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_list", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().sftp_list(params).await?)
+    }
+
+    async fn do_sftp_mkdir(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpPathParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_mkdir", &mut params.session_id).await?;
+        self.ctx.client().sftp_mkdir(params).await?;
+        Ok(json!({"ok": true}))
+    }
+
+    async fn do_sftp_rename(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpRenameParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_rename", &mut params.session_id).await?;
+        self.ctx.client().sftp_rename(params).await?;
+        Ok(json!({"ok": true}))
+    }
+
+    async fn do_sftp_delete(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpDeleteParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_delete", &mut params.session_id).await?;
+        self.ctx.client().sftp_delete(params).await?;
+        Ok(json!({"ok": true}))
+    }
+
+    async fn do_sftp_upload(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpUploadParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_upload", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().sftp_upload(params).await?)
+    }
+
+    async fn do_sftp_download(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpDownloadParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_download", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().sftp_download(params).await?)
+    }
+
+    async fn do_sftp_transfers(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpSessionParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_transfers", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().sftp_transfers(params).await?)
+    }
+
+    async fn do_sftp_cancel(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: SftpCancelParams = parse_args(args)?;
+        self.sftp_scoped_session("sftp_cancel", &mut params.session_id).await?;
+        self.ctx.client().sftp_cancel(params).await?;
+        Ok(json!({"ok": true}))
+    }
+
+    async fn do_scp_upload(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: ScpUploadParams = parse_args(args)?;
+        self.sftp_scoped_session("scp_upload", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().scp_upload(params).await?)
+    }
+
+    async fn do_scp_download(&self, args: JsonObject) -> Result<Value, ToolError> {
+        let mut params: ScpDownloadParams = parse_args(args)?;
+        self.sftp_scoped_session("scp_download", &mut params.session_id).await?;
+        dto_value(&self.ctx.client().scp_download(params).await?)
+    }
 }
 
 /// Run `fut` until completion or client cancellation (`notifications/cancelled`).
@@ -913,7 +1116,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn tool_router_exposes_all_sixteen_tools_with_strict_schemas() {
+    fn tool_router_exposes_all_28_tools_with_strict_schemas() {
         let router = McpServer::tool_router();
         let tools = router.list_all();
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
@@ -934,10 +1137,13 @@ mod tests {
             "session_snapshot",
             "session_wait",
             "command_run",
+            "sftp_open", "sftp_close", "sftp_list", "sftp_mkdir", "sftp_rename",
+            "sftp_delete", "sftp_upload", "sftp_download", "sftp_transfers", "sftp_cancel",
+            "scp_upload", "scp_download",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}: {names:?}");
         }
-        assert_eq!(names.len(), 16, "only the 16 catalog tools may be exposed: {names:?}");
+        assert_eq!(names.len(), 28, "only the 28 catalog tools may be exposed: {names:?}");
 
         let tool = |name: &str| {
             tools
@@ -1003,6 +1209,19 @@ mod tests {
         let run = &tool("command_run").input_schema;
         assert_eq!(required(run), vec!["profile_id", "command_id"]);
         assert!(run["properties"].get("background").is_some());
+
+        let sftp_open = &tool("sftp_open").input_schema;
+        assert_eq!(required(sftp_open), Vec::<String>::new());
+        assert!(sftp_open["properties"].get("session_id").is_some());
+        let sftp_upload = &tool("sftp_upload").input_schema;
+        assert_eq!(required(sftp_upload), vec!["local_paths", "remote_dir"]);
+        assert!(sftp_upload["properties"].get("overwrite").is_some());
+        let scp_upload = &tool("scp_upload").input_schema;
+        assert_eq!(required(scp_upload), vec!["local_paths", "remote_target"]);
+        assert!(scp_upload["properties"].get("recursive").is_some());
+        assert!(scp_upload["properties"].get("preserve_times").is_some());
+        let scp_download = &tool("scp_download").input_schema;
+        assert_eq!(required(scp_download), vec!["remote_paths", "local_target"]);
     }
 
     #[test]

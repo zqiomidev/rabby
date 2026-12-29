@@ -511,6 +511,9 @@ const REQUIRED_TOOLS: &[&str] = &[
     "session_snapshot",
     "session_wait",
     "command_run",
+    "sftp_open", "sftp_close", "sftp_list", "sftp_mkdir", "sftp_rename",
+    "sftp_delete", "sftp_upload", "sftp_download", "sftp_transfers", "sftp_cancel",
+    "scp_upload", "scp_download",
 ];
 
 // ---------------------------------------------------------------------------
@@ -606,7 +609,7 @@ async fn stdio_e2e_terminal_flow() -> Result<()> {
             "tools/list missing '{required}': {names:?}"
         );
     }
-    assert_eq!(names.len(), 16, "only the 16 catalog tools: {names:?}");
+    assert_eq!(names.len(), 28, "only the 28 catalog tools: {names:?}");
     for name in &names {
         let lower = name.to_ascii_lowercase();
         assert!(
@@ -2231,7 +2234,7 @@ async fn embedded_core_http_autostart_auth_host_origin_limits_and_tool_source() 
     .await?;
     assert_eq!(status_code(&too_large), 413, "oversized body: {too_large}");
 
-    // Real MCP client: 16 tools, session I/O with source=mcp, no token leak.
+    // Real MCP client: 28 tools, session I/O with source=mcp, no token leak.
     let client = connect_http_client(&addr, &token).await?;
     let tools = client.list_all_tools().await?;
     let names = tool_names(&tools);

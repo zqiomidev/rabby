@@ -1088,7 +1088,7 @@ fn validate_mcp_server(
                         "warning",
                         "profile.semantic.mcp_unknown_tool",
                         format!(
-                            "unknown MCP tool or operation '{name}' (known: terminal_status, profile_list, profile_show, profile_validate, profile_save, session_open, session_list, session_focus, session_close, session_input, session_resize, session_snapshot, session_wait, command_run)"
+                            "unknown MCP tool or operation '{name}' (see docs/06 §5.1 and crates/profile/src/operations.rs for the full catalog)"
                         ),
                         &ptr,
                         out,
