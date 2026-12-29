@@ -56,6 +56,9 @@ pub(in crate::gpu_app) fn theme_import_error_message(err: &ThemeImportError) -> 
             "settings.appearance.theme_import.error.io",
             &[("detail", detail.clone())],
         ),
+        ThemeImportError::MissingExtension => {
+            t("settings.appearance.theme_import.error.missing_extension")
+        }
         ThemeImportError::UnsupportedExtension(ext) => t_args(
             "settings.appearance.theme_import.error.unsupported_extension",
             &[("ext", ext.clone())],
@@ -175,6 +178,9 @@ impl GuiApp {
     /// Open the native single-file picker and start importing the chosen
     /// theme file. Cancelling the dialog returns silently.
     pub(in crate::gpu_app) fn choose_theme_import_file(&mut self, cx: &mut Context<Self>) {
+        // gpui-pre 0.3.12 `PathPromptOptions` only exposes files/directories/
+        // multiple/prompt (no extension filter), so the prompt text names the
+        // accepted extensions and the selection is validated before reading.
         let options = PathPromptOptions {
             files: true,
             directories: false,
@@ -205,6 +211,14 @@ impl GuiApp {
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_warning(t("settings.core_offline"), cx);
+            return;
+        }
+        // Selection-boundary extension check (before any file read): the native
+        // picker is not filtered, so reject unsupported names with a clear
+        // localized toast. `read_theme_import` re-checks before reading bytes.
+        if let Err(err) = crate::settings_config::ThemeImportFormat::from_path(&path) {
+            self.notice_error(theme_import_error_message(&err), cx);
+            cx.notify();
             return;
         }
         let prepared = match crate::settings_config::read_theme_import(&path, &self.theme_registry) {

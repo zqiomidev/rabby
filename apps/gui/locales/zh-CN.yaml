@@ -455,7 +455,7 @@ settings:
       cursor: "光标"
     theme_import:
       button: "导入主题"
-      prompt: "选择主题文件"
+      prompt: "选择主题文件（.yaml / .yml / .json）"
       success: "已导入主题“%{name}”"
       conflict_title: "主题已存在"
       conflict_desc: "已存在同名或同 ID 的主题“%{name}”，请选择覆盖、重命名或取消。"
@@ -467,6 +467,7 @@ settings:
         not_regular_file: "仅支持导入普通文件"
         invalid_utf8: "主题文件不是有效的 UTF-8 文本"
         io: "读取主题文件失败：%{detail}"
+        missing_extension: "文件缺少扩展名，请选择 .yaml / .yml / .json 主题文件"
         unsupported_extension: "不支持的文件类型“%{ext}”，请选择 .yaml / .yml / .json 主题文件"
         invalid_yaml: "主题 YAML 解析失败：%{detail}"
         invalid_json: "主题 JSON 解析失败：%{detail}"
