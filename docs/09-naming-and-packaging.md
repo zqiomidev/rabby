@@ -180,6 +180,7 @@ reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rabby"
 - 使用 `Swatinem/rust-cache@v2` 缓存 Cargo registry 与 target 产物（`shared-key: rabby-windows`、`cache-all-crates`、`cache-targets`、`cache-on-failure`），避免后续 tag 构建重复编译。
 - Release 资产包含 `Rabby-<version>-windows-x64-portable.zip`、`SHA256SUMS.txt`，以及 `rabby-gui.exe`、`rabby-daemon.exe`、`rabby.exe` 可执行文件；tag 含 `alpha`/`beta`/`rc`/`pre` 时自动标记为预发布（内测）。
 - 发布节奏：先推送内测 tag（如 `v0.1.0-beta.1`）验证 CI 与预发布包，稳定后再将仓库可见性调整为 public。
+- 主干保护与协作规范：`master` 分支保护只允许 PR 合并（禁止直接 push/force push/删除，管理员同样受限；启用线性历史，禁用 merge commit 合并方式）；分支命名、提交信息、CHANGELOG 与 PR 描述规范见根目录 `CONTRIBUTING.md` 与 `.github/pull_request_template.md`，PR 由 `pr-conventions` workflow 校验。
 
 ## 6. 迁移清单（已完成，零兼容）
 
