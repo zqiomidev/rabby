@@ -4,7 +4,7 @@
 //! (rightmost) as the session-action entry points.
 //!
 //! The right action segment order is strictly:
-//! `[插件更多（有插件工具栏动作时）] → [命令栏显隐] → [日志录制] → [重新连接]`.
+//! `[插件更多（有插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐] → [日志录制] → [重新连接]`.
 //! The command-bar toggle and logging segment are native GUI features (always
 //! available, calling Core's `session.logging` RPC); external plugins may still
 //! contribute pure-data status-bar segments.
@@ -416,6 +416,27 @@ impl GuiApp {
             self.settings.session_logging_enabled,
         );
         let mut plugin_segments: Vec<AnyElement> = Vec::new();
+        // SFTP file sidebar toggle (SSH sessions only). Reconnect remains the
+        // rightmost segment; this native segment precedes command-bar/recording.
+        if connection_type == ConnectionType::Ssh {
+            let sftp_active =
+                self.sftp.open && self.sftp.session_id.as_deref() == Some(session_id.as_str());
+            plugin_segments.push(status_segment(
+                &p,
+                StatusSegment::new("status-sftp", t("statusbar.sftp"))
+                    .icon("panel-right")
+                    .color(if sftp_active {
+                        p.text_primary
+                    } else {
+                        p.text_secondary
+                    })
+                    .background(sftp_active.then_some(p.bg_active))
+                    .aria_label(t("statusbar.sftp"))
+                    .tooltip(t("statusbar.sftp_tip"))
+                    .on_click(|this, _window, cx| this.sftp_toggle(cx)),
+                cx,
+            ));
+        }
         if segments.command_bar {
             plugin_segments.push(self.render_command_bar_segment(&p, cx));
         }

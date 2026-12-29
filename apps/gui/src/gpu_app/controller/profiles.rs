@@ -767,6 +767,9 @@ impl GuiApp {
             // shared-memory ring; never expected directly on the UI thread.
             Event::TerminalDeltaShm { .. } => {}
             Event::HookEvent(_) => {}
+            Event::SftpTransferProgress(transfer) => {
+                self.sftp_handle_core_event(transfer, cx);
+            }
             Event::CoreShutdown => {
                 self.notice_warning(t("notices.core_shutting_down"), cx);
             }

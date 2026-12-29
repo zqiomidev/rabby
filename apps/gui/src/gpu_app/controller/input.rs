@@ -317,6 +317,17 @@ impl GuiApp {
             }
             return;
         }
+        // SFTP inline path / mkdir / rename / confirmation owns Escape.
+        if self.sftp.input_mode != crate::gpu_app::sftp::SftpInputMode::None
+            || self.sftp.dialog.is_some()
+        {
+            if key == "escape" {
+                self.sftp_cancel_dialog(cx);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         // Serial baud selector owns the keyboard while open so keys never leak
         // into the terminal underneath.
         if self.baud_dialog.is_some() {

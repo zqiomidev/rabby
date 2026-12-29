@@ -192,6 +192,12 @@ pub enum MetricsKey {
     TooltipFontSize,
     #[serde(rename = "preview.height")]
     PreviewHeight,
+    #[serde(rename = "sftp.sidebar_width")]
+    SftpSidebarWidth,
+    #[serde(rename = "sftp.sidebar_min_width")]
+    SftpSidebarMinWidth,
+    #[serde(rename = "sftp.sidebar_max_width")]
+    SftpSidebarMaxWidth,
     #[serde(rename = "preview.padding")]
     PreviewPadding,
     #[serde(rename = "link_card.height")]
@@ -260,7 +266,7 @@ pub enum MetricsKey {
 
 impl MetricsKey {
     /// Every metrics token, in documented order (must match enum declaration order).
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 125] = [
         Self::IconSizeNav,
         Self::IconSizeInline,
         Self::IconSizeNavItem,
@@ -351,6 +357,9 @@ impl MetricsKey {
         Self::TooltipPaddingY,
         Self::TooltipFontSize,
         Self::PreviewHeight,
+        Self::SftpSidebarWidth,
+        Self::SftpSidebarMinWidth,
+        Self::SftpSidebarMaxWidth,
         Self::PreviewPadding,
         Self::LinkCardHeight,
         Self::LinkCardPaddingX,
@@ -479,6 +488,9 @@ impl MetricsKey {
             Self::TooltipPaddingY => "tooltip.padding_y",
             Self::TooltipFontSize => "tooltip.font_size",
             Self::PreviewHeight => "preview.height",
+            Self::SftpSidebarWidth => "sftp.sidebar_width",
+            Self::SftpSidebarMinWidth => "sftp.sidebar_min_width",
+            Self::SftpSidebarMaxWidth => "sftp.sidebar_max_width",
             Self::PreviewPadding => "preview.padding",
             Self::LinkCardHeight => "link_card.height",
             Self::LinkCardPaddingX => "link_card.padding_x",
@@ -616,6 +628,9 @@ impl MetricsKey {
             Self::TooltipPaddingY => 4.0,
             Self::TooltipFontSize => 13.0,
             Self::PreviewHeight => 180.0,
+            Self::SftpSidebarWidth => 320.0,
+            Self::SftpSidebarMinWidth => 240.0,
+            Self::SftpSidebarMaxWidth => 560.0,
             Self::PreviewPadding => 16.0,
             Self::LinkCardHeight => 56.0,
             Self::LinkCardPaddingX => 12.0,
@@ -711,7 +726,7 @@ mod tests {
 
     #[test]
     fn metric_count_and_lookup() {
-        assert_eq!(MetricsKey::ALL.len(), 122);
+        assert_eq!(MetricsKey::ALL.len(), 125);
         for (idx, key) in MetricsKey::ALL.into_iter().enumerate() {
             assert_eq!(key.index(), idx, "{} index mismatch", key.as_str());
             assert_eq!(MetricsKey::from_name(key.as_str()), Some(key));

@@ -185,6 +185,10 @@ impl GuiApp {
 
     pub(crate) fn handle_response(&mut self, id: u64, body: Response, cx: &mut Context<Self>) {
         let pending = self.pending.remove(&id).unwrap_or(Pending::Ignore);
+        if Self::is_sftp_pending(&pending) {
+            self.sftp_handle_response(pending, body, cx);
+            return;
+        }
         match body {
             Response::Ok => match pending {
                 Pending::SessionSubscribe { session_id } => {
@@ -306,7 +310,26 @@ impl GuiApp {
             // P0: chunked snapshots are consumed by clients that opt into
             // `session.snapshotSlice`; the GUI currently asks for one snapshot.
             Response::SnapshotSlice(_) | Response::Metrics(_) => {}
+            Response::SftpListed { .. }
+            | Response::SftpTransfer { .. }
+            | Response::SftpStaged { .. }
+            | Response::SftpTransfers { .. } => {}
         }
+    }
+
+    fn is_sftp_pending(pending: &Pending) -> bool {
+        matches!(
+            pending,
+            Pending::SftpOpen { .. }
+                | Pending::SftpList { .. }
+                | Pending::SftpMkdir { .. }
+                | Pending::SftpRename { .. }
+                | Pending::SftpDelete { .. }
+                | Pending::SftpUpload { .. }
+                | Pending::SftpDownload { .. }
+                | Pending::SftpStage { .. }
+                | Pending::SftpCancel
+        )
     }
 
     pub(crate) fn handle_error_response(
@@ -316,6 +339,10 @@ impl GuiApp {
         message: &str,
         cx: &mut Context<Self>,
     ) {
+        if Self::is_sftp_pending(&pending) {
+            self.sftp_handle_error(pending, code, message, cx);
+            return;
+        }
         match pending {
             Pending::Ignore | Pending::SettingsValidate => {}
             Pending::McpHttpStatus => {}

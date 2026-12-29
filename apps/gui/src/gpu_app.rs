@@ -23,6 +23,7 @@ mod profile_icons;
 mod quick_connect;
 mod settings;
 mod settings_view;
+mod sftp;
 mod widgets;
 mod status_bar;
 mod term_menu;
@@ -168,6 +169,23 @@ pub(super) enum Pending {
         profile_id: String,
         baud_rate: u32,
     },
+    SftpOpen { session_id: String },
+    SftpList { session_id: String, path: String },
+    SftpMkdir { session_id: String, path: String },
+    SftpRename { session_id: String, from: String, to: String },
+    SftpDelete { session_id: String, path: String },
+    SftpUpload {
+        session_id: String,
+        local_paths: Vec<String>,
+        remote_dir: String,
+    },
+    SftpDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+        local_dir: String,
+    },
+    SftpStage { session_id: String, remote_paths: Vec<String> },
+    SftpCancel,
 }
 
 pub(super) struct SessionView {
@@ -299,6 +317,7 @@ pub(super) struct TermContextMenu {
 #[derive(Clone, PartialEq)]
 pub(super) enum DragKind {
     BottomBarResize,
+    SftpSidebarResize,
     TerminalScrollbar {
         session_id: String,
         /// Track top/height in window logical pixels.
@@ -478,6 +497,10 @@ pub struct GuiApp {
     /// started with --data-plane shm; the GUI opts in per visible session.
     pub(super) data_plane_supported: bool,
     pub(super) data_plane_attached: HashSet<String>,
+
+    // SFTP file sidebar (docs/15)
+    pub(super) sftp: sftp::SftpPanelState,
+    pub(super) sftp_input: Option<Entity<InputState>>,
 }
 
 /// Whether `id` is the platform-duplicate Bash built-in hidden from
@@ -604,6 +627,8 @@ impl GuiApp {
             probe: std::sync::Arc::new(PerfProbe::from_env()),
             data_plane_supported: false,
             data_plane_attached: HashSet::new(),
+            sftp: sftp::SftpPanelState::default(),
+            sftp_input: None,
         }
     }
 
@@ -697,6 +722,8 @@ impl GuiApp {
                 .auto_grow(3, 8)
                 .placeholder(t("bottom.command_placeholder"))
         });
+        let sftp_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("sftp.path_placeholder")));
 
         app.subscriptions.push(cx.subscribe_in(
             &command_input,
@@ -732,6 +759,13 @@ impl GuiApp {
                 this.on_quick_command_event(input, event, window, cx)
             },
         ));
+        app.subscriptions.push(cx.subscribe_in(
+            &sftp_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_sftp_input_event(input, event, window, cx)
+            },
+        ));
 
         app.command_input = Some(command_input);
         app.picker_input = Some(picker_input);
@@ -739,6 +773,7 @@ impl GuiApp {
         app.term_search_entity = Some(term_search_input);
         app.quick_name_input = Some(quick_name_input);
         app.quick_command_input = Some(quick_command_input);
+        app.sftp_input = Some(sftp_input);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(
             window.appearance(),

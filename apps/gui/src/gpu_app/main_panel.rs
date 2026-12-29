@@ -47,6 +47,17 @@ impl GuiApp {
                 self.mark_settings_dirty();
                 cx.notify();
             }
+            DragKind::SftpSidebarResize => {
+                let factor = self.ui_scale_factor().max(0.01);
+                let p = self.palette();
+                let width = (self.viewport.0 - f32::from(pos.x)) / factor;
+                self.sftp.width = Some(super::sftp::clamp_width(
+                    width,
+                    p.metric(MetricsKey::SftpSidebarMinWidth),
+                    p.metric(MetricsKey::SftpSidebarMaxWidth),
+                ));
+                cx.notify();
+            }
             DragKind::TerminalScrollbar { session_id, track_top, track_height } => {
                 self.seek_terminal_scrollbar(
                     &session_id,
@@ -681,6 +692,7 @@ impl Render for GuiApp {
         // P0: declare the visible session before drawing; newly visible
         // sessions request a catch-up snapshot.
         self.sync_visible_sessions(cx);
+        self.sftp_sync_session(cx);
         // Flush pending settings input/save state and follow OS light/dark mode.
         self.apply_pending_input_sync(window, cx);
         let system_dark = matches!(
@@ -741,13 +753,19 @@ impl Render for GuiApp {
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
+        let sftp_dialog = if self.sftp.dialog.is_some() {
+            let p = self.palette();
+            super::sftp::render_sftp_dialog(self, &p, window, cx)
+        } else {
+            None
+        };
         let connection_dialogs = self.render_connection_dialogs(cx);
         let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);
         self.sync_focus_post(window, cx);
         let root_focus = self.root_focus.clone();
 
-        // Main column: terminal body + flat bottom command dock + tmux-style
-        // session status bar (status bar stays when the dock hides).
+        // Main row: terminal column + optional right-docked SFTP file sidebar;
+        // the full-width tmux-style status bar stays below both (reconnect rightmost).
         let right = div()
             .flex()
             .flex_1()
@@ -755,9 +773,22 @@ impl Render for GuiApp {
             .min_w(rp(0.0))
             .flex_col()
             .child(main)
-            .children(bottom)
+            .children(bottom);
+        let sftp_dock = super::sftp::render_sftp_dock(self, window, cx);
+        let content_row = div()
+            .flex()
+            .flex_1()
+            .min_h(rp(0.0))
+            .min_w(rp(0.0))
+            .child(right)
+            .children(sftp_dock);
+        let middle = div()
+            .flex()
+            .flex_1()
+            .min_h(rp(0.0))
+            .flex_col()
+            .child(content_row)
             .children(status_bar);
-        let middle = right;
         let column = div()
             .size_full()
             .flex()
@@ -802,6 +833,7 @@ impl Render for GuiApp {
             .children(tab_overflow_overlay)
             .children(config_dialog)
             .children(quick_dialog)
+            .children(sftp_dialog)
             .children(connection_dialogs)
             .children(connections_ui_overlays)
             .children(mcp_connections_overlay)

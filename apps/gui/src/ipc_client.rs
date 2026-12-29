@@ -272,6 +272,90 @@ impl IpcClient {
         self.send_request(Request::SessionSnapshot { session_id: session_id.to_string() })
     }
 
+    // ---- SFTP file panel (docs/15) ----
+    pub fn sftp_open(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SftpOpen { session_id: session_id.to_string() })
+    }
+
+    pub fn sftp_close(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SftpClose { session_id: session_id.to_string() })
+    }
+
+    pub fn sftp_list(&self, session_id: &str, path: &str) -> u64 {
+        self.send_request(Request::SftpList {
+            session_id: session_id.to_string(),
+            path: path.to_string(),
+        })
+    }
+
+    pub fn sftp_mkdir(&self, session_id: &str, path: &str) -> u64 {
+        self.send_request(Request::SftpMkdir {
+            session_id: session_id.to_string(),
+            path: path.to_string(),
+        })
+    }
+
+    pub fn sftp_rename(&self, session_id: &str, from: &str, to: &str, overwrite: bool) -> u64 {
+        self.send_request(Request::SftpRename {
+            session_id: session_id.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            overwrite,
+        })
+    }
+
+    pub fn sftp_delete(&self, session_id: &str, path: &str, recursive: bool) -> u64 {
+        self.send_request(Request::SftpDelete {
+            session_id: session_id.to_string(),
+            path: path.to_string(),
+            recursive,
+        })
+    }
+
+    pub fn sftp_upload(
+        &self,
+        session_id: &str,
+        local_paths: Vec<String>,
+        remote_dir: &str,
+        overwrite: bool,
+    ) -> u64 {
+        self.send_request(Request::SftpUpload {
+            session_id: session_id.to_string(),
+            local_paths,
+            remote_dir: remote_dir.to_string(),
+            overwrite,
+        })
+    }
+
+    pub fn sftp_download(
+        &self,
+        session_id: &str,
+        remote_paths: Vec<String>,
+        local_dir: &str,
+        overwrite: bool,
+    ) -> u64 {
+        self.send_request(Request::SftpDownload {
+            session_id: session_id.to_string(),
+            remote_paths,
+            local_dir: local_dir.to_string(),
+            overwrite,
+        })
+    }
+
+    pub fn sftp_stage_download(&self, session_id: &str, remote_paths: Vec<String>) -> u64 {
+        self.send_request(Request::SftpStageDownload {
+            session_id: session_id.to_string(),
+            remote_paths,
+        })
+    }
+
+    pub fn sftp_cancel(&self, session_id: &str, transfer_id: &str) -> u64 {
+        self.send_request(Request::SftpCancel {
+            session_id: session_id.to_string(),
+            transfer_id: transfer_id.to_string(),
+        })
+    }
+
     /// Fetch scrollback history above the viewport (docs/02 §6 restore).
     /// `max_lines == 0` requests the full retained history.
     pub fn session_history(&self, session_id: &str, max_lines: u32) -> u64 {
