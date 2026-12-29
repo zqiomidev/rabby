@@ -5,7 +5,7 @@ summary: "外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限�
 type: spec
 status: current
 order: 10
-updated: 2026-12-28
+updated: 2026-12-29
 related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server, 08-logging]
 ---
 
@@ -508,7 +508,7 @@ plugins:
 - **重试/持久化**：v1 为有界内存队列、至多一次（at-most-once）；插件重连后可重新订阅，不做跨重启事件重放（未来需要时作为新 capability 增加）。
 - **防循环**：事件自带来源信息；由插件操作触发的事件默认不回送给同一插件（或通过 `exclude_origin` 过滤），并限制 Hook → 操作 → 事件链的最大深度；避免无限递归。
 - **失败隔离**：插件发送/连接失败仅记录审计与状态，不阻塞 Core；后续 `hook.before_*` 拦截型 Hook 必须单独 capability、显式超时与 fail-open 策略（非关键路径不等待、绝不阻塞终端 I/O 和 GUI）。
-- **可观测**：Core 记录 Hook 订阅数、投递成功/丢弃/失败计数（不含事件载荷/秘密），CLI `core metrics` 或日志可查。
+- **可观测**：Core 记录 Hook 订阅数、投递成功/丢弃/失败计数（不含事件载荷/秘密），CLI `daemon metrics` 或日志可查。
 
 ### 7.4 v1 实际实现与限制（2026-12-25）
 
@@ -530,7 +530,7 @@ plugins:
   - `theme.updated`（`kind: theme` Profile 变化或 `global` 变化；`data: {revision}`；为可观测投影，非精确字段级 diff）
   - `workspace.updated`（`global` Profile 变化；`data: {revision}`；同上）
 - **未实现事件（如实标注）**：`command.before`/`command.after`、`profile.before_save`、`profile.validated`、`plugin.error`、`session.focus` 的关闭/回退焦点事件；拦截型 `before_*` Hook 未开放。
-- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `rabby core metrics` 可查。
+- **指标**：`system.metrics` 的 `CoreMetrics` 新增 `hook_subscriptions`、`hook_events_delivered`、`hook_events_dropped`、`hook_events_failed`（不含载荷）；CLI `rabby daemon metrics` 可查。
 - **失败隔离**：投递只写每连接有界队列，从不等待插件响应；订阅连接断开/关闭只增加失败计数并清理订阅，不影响 Core 事件循环与终端 I/O。
 
 ### 7.5 SDK 侧 Hook 实际 API（已实现）

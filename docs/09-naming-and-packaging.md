@@ -45,12 +45,14 @@ updated: 2026-12-29
 
 ## 3. `bin\rabby.exe` 行为
 
-- 完整 CLI 网关，所有常规命令经共享操作层调用 Core。
-- **Core 自动拉起**：普通 CLI 命令发现 Core 未运行时自动启动 `rabby-daemon.exe`（detached + 单实例锁 + 等 socket 就绪）；已运行则直连。
-- **MCP 例外**：`rabby mcp` 作为薄 launcher 启动 `rabby-daemon --mcp-stdio`（同源共享库 stdio 适配器），绝不启动 Core daemon/socket；Core 不存在返回 `core_unavailable` 并提示用 GUI 或 CLI 启动。
+- 完整 CLI 网关，所有常规命令经共享操作层调用 Core；Core 管理子命令统一为 `rabby daemon <status|metrics|mcp status|start|stop|restart>`（原 `core` 子命令已整体移除，无兼容别名）。
+- **输出模式**：默认输出简洁、对齐的面向人类文本（状态/列表用对齐文本或简单表、内容直接展示、错误输出可读消息到 stderr 并非零退出）；全局 `--json`（可放在子命令前后）输出结构化 `{result, data}` JSON 与 `{code, message}` 错误。`profile watch` / `session stream` 为机器事件流例外，始终输出 JSON Lines；`attach` 保持交互式文本；`--help`/`--version` 保持 clap 标准行为。
+- **每用户唯一 daemon**：同一用户只允许一个 daemon。daemon 启动即持有 `<data-root>/runtime/daemon.lock` 独占锁（与 socket 名无关，第二个 daemon 立即清晰报错并非零退出）；绑定 IPC 后原子写入 `<data-root>/runtime/daemon.json`（socket、pid、protocol_version、version、started_at_ms，无秘密），优雅退出时清理。
+- **Core 自动拉起**：普通 CLI 命令按共享 `core-client` 端点探测顺序（显式 `--socket`/`RABBY_SOCKET` → 发现文件中的存活 endpoint → 默认 per-user socket）发现 Core 未运行时自动启动 `rabby-daemon.exe`（detached + 每用户唯一 daemon 锁 + 等 socket 就绪）；已运行则直连。
+- **MCP 例外**：`rabby mcp --json`（必须显式 `--json`；不带时只打印面向人类的使用提示并退出非零）作为薄 launcher 启动 `rabby-daemon --mcp-stdio`（同源共享库 stdio 适配器），绝不启动 Core daemon/socket、不参与 daemon 锁/发现文件；Core 不存在返回 `core_unavailable` 并提示用 GUI 或 CLI 启动。
 - `rabby gui`：按 `current_exe()` 定位 `rabby-gui(.exe)`（兼容开发 target/debug|release 布局），不依赖当前目录；`RABBY_GUI` 可显式覆盖路径。
 - 环境变量/路径解析使用 `RABBY_*`（`RABBY_CORE`、`RABBY_SOCKET`、`RABBY_DATA_DIR`、`RABBY_PORTABLE`、`RABBY_STATE_DIR`、`RABBY_LOG_DIR`、`RABBY_PLUGIN_DIRS`、`RABBY_GUI`）；**无旧名兼容分支**。
-- GUI 启动同样自动拉起 Core；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态。
+- GUI 启动同样通过共享 `core-client` 端点解析/握手探测自动拉起 Core；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态。
 
 ## 4. 数据目录布局 / 默认路径
 
@@ -63,6 +65,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
   profiles/     # 用户配置 YAML（GUI “打开配置文件夹”打开此目录）
   logs/         # 调试日志与会话日志（sessions/）
   state/        # runtime-state.json（Core 运行状态快照）、quick_commands.json（原生底部命令栏快捷命令）
+  runtime/      # 每用户唯一 daemon 锁（daemon.lock）与端点发现文件（daemon.json，无秘密）
   plugins/      # 用户插件包（一级子目录为插件，含 plugin.yaml + 可执行入口或 plugin.wasm）
 ```
 
@@ -78,17 +81,17 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 
 **安装根**：`rabby-gui.exe` / `rabby-daemon.exe` 所在目录；若可执行文件位于 `<安装根>/bin/`（`bin/rabby.exe`）则取其父目录。**开发态检测**：可执行文件位于 `debug`/`release` 目录，或其祖先（≤5 层）包含 `CACHEDIR.TAG`、`.cargo-target*` 或仓库 `target/` 时按开发态识别（共享 target 位于仓库外也通过 `CACHEDIR.TAG` 识别）；开发态默认同样使用用户数据目录，不污染源码或构建目录。
 
-**可写判定**：便携判定会在安装根创建并删除临时探针文件；创建失败（Program Files/只读介质/权限受限）即回退用户数据目录。首次运行自动创建 `profiles/`、`logs/`、`state/`、`plugins/` 子目录。
+**可写判定**：便携判定会在安装根创建并删除临时探针文件；创建失败（Program Files/只读介质/权限受限）即回退用户数据目录。首次运行自动创建 `profiles/`、`logs/`、`state/`、`runtime/`、`plugins/` 子目录。
 
 **环境变量**：
 
 | 变量 | 作用 |
 | --- | --- |
-| `RABBY_DATA_DIR` | 覆盖整个数据根（`profiles/logs/state/plugins` 全部随之移动） |
+| `RABBY_DATA_DIR` | 覆盖整个数据根（`profiles/logs/state/runtime/plugins` 全部随之移动） |
 | `RABBY_PORTABLE` | `1` 请求便携模式（`<安装根>/data`）；`0` 强制用户数据目录（优先于 `.portable` 标记） |
 | `RABBY_STATE_DIR` / `--state-dir` | 仅覆盖状态目录（默认 `<data-root>/state`） |
 | `RABBY_LOG_DIR` | 仅覆盖调试/应用日志目录（优先于 `logging.app.dir` 与默认） |
-| `RABBY_SOCKET` | IPC socket / 命名管道名（不落盘在数据目录：Windows 为命名管道；Unix 为 `$XDG_RUNTIME_DIR`/`TMPDIR`/`/tmp` 下的 `rabby-<token>.sock`） |
+| `RABBY_SOCKET` | 显式覆盖 IPC socket / 命名管道名（测试/开发/高级覆盖，按原值使用，优先于发现文件与默认 socket）；默认仍为 per-user socket（Windows 命名管道 `rabby-<token>`；Unix `$XDG_RUNTIME_DIR`/`TMPDIR`/`/tmp` 下 `rabby-<token>.sock`）。同一用户唯一 daemon 由 `<data-root>/runtime/daemon.lock` 保证，与 socket 名无关 |
 | `RABBY_PLUGIN_DIRS` / `rabby-daemon --plugin-dir` | 追加插件目录 |
 | `--profile-dir` | 追加 Profile 搜索目录 |
 
@@ -96,7 +99,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 
 ### 4.2 各数据路径
 
-- IPC socket / named pipe 基名：`rabby`（仍位于 OS 运行目录/命名管道命名空间，不在数据根内）。
+- IPC socket / named pipe 基名：`rabby`（仍位于 OS 运行目录/命名管道命名空间，不在数据根内）。每条用户/数据根的唯一 daemon 锁与端点发现文件位于 `<data-root>/runtime/`；client 解析顺序为显式覆盖 → 发现文件（握手验证）→ 默认 socket。
 - 默认用户 Profile 目录：`<data-root>/profiles`（便携 `<安装根>/data/profiles`）；项目级：`.rabby/profiles`；`--profile-dir` 追加。发现顺序：内置 < 用户 < 项目 < 显式额外目录。
 - 默认插件目录（docs/10 §6.4.1）：用户 `<data-root>/plugins`；安装/系统 `<install-root>/plugins`（存在时加载）；`rabby-daemon --plugin-dir DIR`（可重复）与 `RABBY_PLUGIN_DIRS`（平台路径分隔符）追加，优先级：显式目录 → 环境变量 → 用户 → 安装目录（重复 id 取先发现者并报错）。插件启用/授权状态保存在用户 `global.yaml` 的 `plugins.entries`。
 - 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/08 §3）。

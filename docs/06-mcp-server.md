@@ -16,14 +16,14 @@ updated: 2026-12-29
 
 MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`rabby-mcp-server`，rmcp Server），本质上是 Core 的一个薄客户端，与 CLI 共用同一套操作层（见 `02-architecture.md` §2.5），禁止绕过 Core 直接读写 Profile、PTY 或文件。
 
-**唯一两种入口**：① **Streamable HTTP 内嵌 Core**：`global.mcp_server.http.auto_start: true` 时由 Core 在本进程内复用 `crates/mcp-server` 库启动 `/mcp` 监听并自连 IPC（固定 `source=mcp`）；② **stdio 由 `rabby mcp`（CLI 子命令）提供**：CLI 不链接 MCP 依赖栈，而是启动同源的 `rabby-daemon --mcp-stdio` 内部模式运行同一库的 stdio 适配器（不启动 Core daemon/socket），由 MCP Host 作为子进程拉起。不再提供独立的 `rabby-mcp-server.exe` 或外部手动 HTTP 进程。
+**唯一两种入口**：① **Streamable HTTP 内嵌 Core**：`global.mcp_server.http.auto_start: true` 时由 Core 在本进程内复用 `crates/mcp-server` 库启动 `/mcp` 监听并自连 IPC（固定 `source=mcp`）；② **stdio 由 `rabby mcp --json`（CLI 子命令，必须显式 `--json`）提供**：CLI 不链接 MCP 依赖栈，而是启动同源的 `rabby-daemon --mcp-stdio` 内部模式运行同一库的 stdio 适配器（不启动 Core daemon/socket），由 MCP Host 作为子进程拉起。不带 `--json` 的 `rabby mcp` 只打印人类可读用法提示并非零退出。不再提供独立的 `rabby-mcp-server.exe` 或外部手动 HTTP 进程。
 
   ```text
   External Agent / MCP Host
           │  MCP (stdio / Streamable HTTP)
           ▼
   ┌───────────────────────────────┐   ┌──────────────────────────────┐
-  │ rabby mcp → daemon --mcp-stdio │   │ Core 进程内 embedded HTTP      │
+  │ rabby mcp --json → daemon --mcp-stdio │   │ Core 进程内 embedded HTTP      │
   │  嵌入 crates/mcp-server 库      │   │  复用同一 rmcp 工具库 + 安全守卫 │
   └───────────────┬───────────────┘   └───────────────┬──────────────┘
                   │  共享操作层（core-client，source=mcp） │（本地 IPC 自连，source=mcp）
@@ -32,15 +32,15 @@ MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`rabby-mcp-s
   ```
 
 - **唯一身份：MCP Server。** 对外暴露 Tools（可选 Resources/Notifications），把调用转成与 CLI 完全一致的 Core 操作。
-- **GUI 设置页**：设置→MCP 提供 3 个 Tab（基本 / 访问控制 / 会话绑定），可查看服务状态并执行启动/停止/重启、查看当前认证连接（IP/时长/最近活动/请求数）与复制 JSON 配置；`rabby core status` 同样提供 `mcp_http` 状态（§4.4）。
-- **不持有运行状态。** `rabby mcp` stdio 子进程崩溃或退出不影响 Core、Session 与终端输出；嵌入式监听异常/超时/取消/超大请求被限制隔离，不得拖垮 Core 或影响终端 I/O。
+- **GUI 设置页**：设置→MCP 提供 3 个 Tab（基本 / 访问控制 / 会话绑定），可查看服务状态并执行启动/停止/重启、查看当前认证连接（IP/时长/最近活动/请求数）与复制 JSON 配置；`rabby daemon status` 同样提供 `mcp_http` 状态（§4.4）。stdio 分段预览/复制的 `mcpServers` JSON 使用 `"args": ["mcp", "--json"]`。
+- **不持有运行状态。** `rabby mcp --json` stdio 子进程崩溃或退出不影响 Core、Session 与终端输出；嵌入式监听异常/超时/取消/超大请求被限制隔离，不得拖垮 Core 或影响终端 I/O。
 - **不直接读盘。** Profile 解析、校验、继承、秘密解析全部由 Core 负责；MCP Server 只经 IPC 调用 Core；嵌入式监听同样自连 IPC（settings 由 Core 按同一 YAML 解析逻辑读取，Tool 调用仍全部经 Core RPC）。HTTP Token 与 keychain 读取除外（§4）。
 
 ## 2. 进程与架构
 
 `crates/mcp-server`（共享库）+ 两个宿主入口：
 
-1. **stdio**：`rabby mcp [--socket <sock>] [--profile <id>] [--close-on-exit] [--background]` 由 MCP Host 作为子进程拉起；CLI 转发至同目录/安装布局的 `rabby-daemon --mcp-stdio`（共享库 stdio 适配器，不启动 Core daemon），stdin/stdout 走 MCP JSON-RPC，日志写 stderr。
+1. **stdio**：`rabby mcp --json [--socket <sock>] [--profile <id>] [--close-on-exit] [--background]` 由 MCP Host 作为子进程拉起；**必须显式带 `--json`** 才会运行 stdio MCP（不带时打印人类可读用法提示并退出非零，且不启动 Core）；CLI 通过共享 `core-client` 端点解析（显式 `--socket`/`RABBY_SOCKET` → 发现文件中的唯一 daemon endpoint → 默认 per-user socket；绝不 spawn）连接已有 daemon，并转发至同目录/安装布局的 `rabby-daemon --mcp-stdio`（共享库 stdio 适配器，不启动 Core daemon/不参与 daemon 锁），stdin/stdout 走 MCP JSON-RPC，日志写 stderr。
 2. **Streamable HTTP**：由 Core 进程内嵌监听（`mcp_server.http.auto_start`）；不再提供独立 HTTP 二进制。
 3. 工具调用全部经共享操作层 `core-client` 转成 Core RPC（`source=mcp` 由适配器固定，不可伪造）。
 4. 优雅关闭：stdio 进程停止接受新调用并断开 Core（默认不关闭已打开 Session，`--close-on-exit` 才关闭）；Core 退出时停止内嵌监听并释放端口。
@@ -48,19 +48,19 @@ MCP Server 的业务实现位于共享库 **`crates/mcp-server`**（`rabby-mcp-s
 启动方式（示例）：
 
 ```bash
-# stdio（MCP Host 子进程命令；需 Core 已运行，绝不自动拉起 Core）
-rabby mcp --profile dev-server
-rabby mcp --profile dev-server --background
+# stdio（MCP Host 子进程命令；必须显式 --json；需 Core 已运行，绝不自动拉起 Core）
+rabby mcp --json --profile dev-server
+rabby mcp --json --profile dev-server --background
 
 # Streamable HTTP：在 global.yaml 配置后随软件启动
 # mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: "<64 位随机 base64 Token>" } } }
 ```
 
 - 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页「基本」页包含三张卡片：「MCP 服务」（启用开关与 HTTP 服务状态/启停合并）、「监听与认证」（监听地址与端口拆分输入，默认 127.0.0.1 / 8787，默认生成 64 位随机 Token 并在输入框内提供显隐/重新生成，防抖校验即时写回，无保存按钮）、「客户端接入」（分段切换 HTTP 常驻服务 / stdio 子进程，分别展示 `mcpServers` JSON 配置并提供「复制配置」）；「MCP 服务」启用开关会联动写回 `enabled: true`、`transports` 同时包含 `stdio` 与 `streamable-http`、`auto_start: true` 并在缺失 Token 时生成有效 64 位 Token。临时抑制自动启动可使用 `rabby-daemon --no-mcp-autostart` 或环境变量 `RABBY_NO_MCP_AUTOSTART=1`。
-- `rabby mcp --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`。
-- **后台/非聚焦模式**：`rabby --background mcp --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
-- **Core 启动边界（强约束）**：只有 GUI 与普通 CLI 命令可以在发现 Core 未运行时自动拉起 Core；`rabby mcp` 与嵌入式 HTTP 监听一律不得 spawn Core daemon/socket（`--mcp-stdio` 仅运行 stdio 适配器，不参与单实例锁、不监听 socket；内嵌监听本身随 Core 生命周期）。
-- `rabby mcp` 退出默认**不关闭**它打开的 Session；传 `--close-on-exit` 才关闭。
+- `rabby mcp --json --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`（stderr JSON，stdout 保持干净）。不带 `--json` 的 `rabby mcp` 只打印面向人类的用法提示（说明需 `rabby mcp --json` 且不会启动 Core）并退出非零。
+- **后台/非聚焦模式**：`rabby --background mcp --json --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
+- **Core 启动边界（强约束）**：只有 GUI 与普通 CLI 命令可以在发现 Core 未运行时自动拉起 Core；`rabby mcp --json` 与嵌入式 HTTP 监听一律不得 spawn Core daemon/socket（`--mcp-stdio` 仅运行 stdio 适配器，不参与单实例锁/发现文件、不监听 socket；内嵌监听本身随 Core 生命周期）。
+- `rabby mcp --json` 退出默认**不关闭**它打开的 Session；传 `--close-on-exit` 才关闭。
 - 人用无 GUI 模式可提供 `rabby attach <session|profile>`（无 GUI 实时终端交互流：snapshot + `terminalDelta` 推送、行输入转发；`--no-input` 只读），与 MCP/CLI 共用共享操作层；与 MCP 协议无关，不是 Agent 入口。
 
 ## 3. 传输
@@ -85,7 +85,7 @@ rabby mcp --profile dev-server --background
 - **Streamable HTTP**：
   - 必须配置 `mcp_server.http.auth.token_secret`：可在 GUI 设置页点击「生成」得到 64 位随机 base64 Token（384 bit CSPRNG，明文写入 `global.yaml`），或使用 `secret://` 引用（如 `secret://mcp/server/token`）；未配置 Token 时 HTTP 传输不可用（拒绝启动）。
   - 客户端请求需携带 `Authorization: Bearer <token>`。
-  - 使用 keychain 方式时可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新；GUI 设置页「客户端接入」的「复制配置」按当前 HTTP/stdio 分段复制对应 `mcpServers` JSON（HTTP 含监听地址与 Token/掩码语义，stdio 仅 `rabby mcp` 命令参数）。
+  - 使用 keychain 方式时可通过 CLI `secret set secret://mcp/server/token`（从 stdin/env 读取，不回显）生成/更新；GUI 设置页「客户端接入」的「复制配置」按当前 HTTP/stdio 分段复制对应 `mcpServers` JSON（HTTP 含监听地址与 Token/掩码语义，stdio 仅 `rabby mcp --json` 命令参数）。
   - 认证失败返回 401 且不泄露 token 是否存在等细节。
   - MCP Server 只能读取该 Token 进行校验，绝不通过任何 MCP Tool 返回 Token 或其它密钥值。
 
@@ -118,18 +118,18 @@ rabby mcp --profile dev-server --background
 - **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。GUI 点击「启动服务」时会先按启用联动补齐并持久化 `enabled` + `transports: [stdio, streamable-http]` + `http.auto_start` + 合法 Token（默认 `global.yaml` 没有 `mcp_server` 段时不会因 `mcp_transport_disabled` 失败），保存成功后再调用 `mcp.httpControl start`。
 - **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
 - **优雅退出**：Core shutdown 先停止 HTTP 监听（释放端口、等待/中止在途请求），再停止插件、保存状态并关闭会话；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
-- **与 stdio 关系**：嵌入式 HTTP 与 `rabby mcp`（`rabby-daemon --mcp-stdio`）共用 `crates/mcp-server` 的工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`crates/mcp-server/src/security.rs`），HTTP 依赖通过 `http` feature 只编入 Core/daemon，CLI 不携带 `rmcp`/`axum` 依赖栈。
+- **与 stdio 关系**：嵌入式 HTTP 与 `rabby mcp --json`（`rabby-daemon --mcp-stdio`）共用 `crates/mcp-server` 的工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`crates/mcp-server/src/security.rs`），HTTP 依赖通过 `http` feature 只编入 Core/daemon，CLI 不携带 `rmcp`/`axum` 依赖栈。
 
-### 4.4 状态、控制与当前连接（`rabby core status` / `mcp.httpStatus` / `mcp.httpControl`）
+### 4.4 状态、控制与当前连接（`rabby daemon status` / `mcp.httpStatus` / `mcp.httpControl`）
 
 - `mcp.httpStatus` 返回 `Response::McpHttpStatus` 中的一条状态（`id: "embedded"`, `transport: "streamable-http"`, `enabled`, `auto_start`, `state`(disabled/starting/connected/failed/stopped), `connected`, `bind`, `error`, `connections`）。
 - `connections` 由认证后中间件按客户端 IP + User-Agent 汇总（`remote_addr`, `duration_seconds`, `idle_seconds`, `requests`），仅内存保存、监听停止即清空，**绝不含 Token/请求体或除 User-Agent 外的请求头**。
 - `mcp.httpControl`（`action: start/stop/restart`）操作嵌入式监听并返回最新 `Response::McpHttpStatus`；绑定失败（如端口占用 `http_bind_failed`）返回 `state: failed` + 脱敏错误，由 GUI 转为可操作提示，不崩溃 Core。
-- `rabby core status` 输出 `"mcp_http"` 对象（含 `connections`），**绝不含 Token**。
+- `rabby daemon status --json` 输出 `"mcp_http"` 对象（含 `connections`），**绝不含 Token**（默认文本模式同样展示状态/连接摘要，不含 Token）。
 
 ### 4.5 实现与代码复用（分层）
 
-- Core 仅依赖 `rabby-mcp-server` **共享库**（`apps/core` → `crates/mcp-server` → `rabby-core-client` / `rabby-profile` / `rabby-secrets`，无环）；Core 不直接访问 `CoreState` 绕过操作层。CLI 的 `rabby mcp` 以薄 launcher 方式启动 daemon 的 `--mcp-stdio` 模式复用同一库，不再把 MCP 栈链接进 `rabby.exe`。
+- Core 仅依赖 `rabby-mcp-server` **共享库**（`apps/core` → `crates/mcp-server` → `rabby-core-client` / `rabby-profile` / `rabby-secrets`，无环）；Core 不直接访问 `CoreState` 绕过操作层。CLI 的 `rabby mcp --json` 以薄 launcher 方式启动 daemon 的 `--mcp-stdio` 模式复用同一库，不再把 MCP 栈链接进 `rabby.exe`。
 - 嵌入式监听使用 `ServerContext::new(core_socket, TransportMode::Http)`，工具调用经 `AsyncClient` 自连本地 IPC，固定 `ClientSource::Mcp`；参数/校验/错误码/权限/`session.input` 与 `command.run` 审计来源 `mcp` 与外部 MCP/CLI 完全一致。
 - 安全守卫、Bearer 鉴权与限额在库层共享：`resolve_runtime_config`、`build_http_router_with_config`、`start_http_listener`；嵌入式 Core HTTP 使用该实现。
 - 受控入口 `rabby-daemon --no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 仅作用于嵌入式自动启动。
@@ -149,7 +149,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 
 | Canonical operation | MCP Tool | CLI 命令 | 类型 |
 | --- | --- | --- | --- |
-| `system.status` | `terminal_status` | `core status` | 读 |
+| `system.status` | `terminal_status` | `daemon status` | 读 |
 | `profile.list` | `profile_list` | `profile list` | 读 |
 | `profile.show` | `profile_show` | `profile show` | 读 |
 | `profile.validate` | `profile_validate` | `profile validate` | 读 |
@@ -166,7 +166,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `session.wait` | `session_wait` | `session wait` | 读 |
 | `command.run` | `command_run` | `command run` | 写 |
 
-上表 16 项为 CLI 与 MCP 一致的 canonical operations；CLI 另有管理/本地命令（`core mcp <status|start|stop|restart>`、`profile create/delete/import`、`session stats/history/read/open-dir/snapshot --format/stream`、`attach`、`plugin ...`、`logs`、`gui`、`secret ...`）不属于 MCP canonical 工具目录，其中 Core 相关命令同样经 `core-client` 固定 `source=cli`，不改变上述 16 项一致的表述。
+上表 16 项为 CLI 与 MCP 一致的 canonical operations；CLI 另有管理/本地命令（`daemon mcp <status|start|stop|restart>`、`profile create/delete/import`、`session stats/history/read/open-dir/snapshot --format/stream`、`attach`、`plugin ...`、`logs`、`gui`、`secret ...`）不属于 MCP canonical 工具目录，其中 Core 相关命令同样经 `core-client` 固定 `source=cli`，不改变上述 16 项一致的表述。CLI 默认输出人类文本，`--json` 输出与 MCP 一致的 DTO/错误码 JSON。
 
 公共参数约定（CLI/ MCP 相同语义）：
 
@@ -386,12 +386,12 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 2.1 会话焦点：`session_open` 自动聚焦、`session_focus` 设置/查询、`session_list` 报告焦点、省略 `session_id`/`target=active` 跟随焦点、关闭聚焦会话回退、最后关闭清空；CLI、MCP、GUI（活动标签）行为一致，且有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.2 会话重连/录制：`session_reconnect` 保留同一 `session_id`/历史、幂等合并重复调用、失败可重试；`session_logging` 实时开关真实写入安全日志且不泄露秘密；CLI/MCP/GUI 共用 Core RPC，有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.3 后台/非聚焦模式：CLI `--background`、MCP 工具 `background` 与 `--background` 默认下，`session_open`/`session_input`/`command_run`/只读查询/关闭不改变 `focused_session_id`、不切换 GUI 活动标签/输入焦点且不抢系统焦点；`session_focus` 显式调用仍生效；CLI/MCP 参数、行为、错误码一致，Core/MCP stdio e2e 与 GUI 实机检查覆盖（GUI 探针检查 active session 保持、OS foreground 仍为 GUI 窗口）。
-3. HTTP 无 Token/错 Token 返回 401；正确 Token 成功；Token 不出现在日志/响应/`core status` 中。
+3. HTTP 无 Token/错 Token 返回 401；正确 Token 成功；Token 不出现在日志/响应/`daemon status` 中。
 3.1 嵌入式监听：`auto_start: true` 后 Core 启动/热更新即监听，真实 MCP 握手 → `tools/list`（16 工具）→ `tools/call`（含会话 I/O `source=mcp`）成功；Token 缺失/不可解析 `failed` 且 Core 不崩溃；端口占用/非法配置安全停止并记录状态；Core 退出释放端口；`--no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 可临时禁用；stdio 与外部 `--transport http` 不回归。
 3.2 HTTP 安全：IP 默认仅 loopback、CIDR allow/deny 与 deny 优先、可信代理默认不信任 XFF、Host/Origin 拒绝（400/403 不泄露策略）、请求体超限 413、并发 503、超时 408、限速 429、权限 deny 热更新生效、禁配/非法配置热停止；修改 `global.yaml` 后热启停/重绑端口/刷新规则无需重启 Core。
 4. 权限测试：默认允许读写；`deny` 覆盖 `allow`；`allow` 白名单生效；`default: deny` 生效；任何配置都无法读取密钥值。
 5. 输入工具审计 `source=mcp`，`session.input`/`command.run` 经 Core 单一入口生效；本地 PTY/SSH 真实会话验证打开、输入、wait、snapshot、resize、close。
-6. MCP Server 崩溃/退出后 Core 与 Session 保持运行，重启后可恢复调用；Core 未运行时返回 `core_unavailable`，MCP Server/`terminal mcp` 绝不 spawn Core。
+6. MCP Server 崩溃/退出后 Core 与 Session 保持运行，重启后可恢复调用；Core 未运行时返回 `core_unavailable`，MCP Server/`rabby mcp --json` 绝不 spawn Core；不带 `--json` 的 `rabby mcp` 只打印人类用法提示并非零退出。
 
 8. 启动策略测试：GUI/CLI 在 Core 未运行时自动拉起（并发多个 CLI 只产生一个 Core），Core 已运行时直连不重复启动；MCP 模式下 Core 不存在时返回 `core_unavailable` 且无 Core 进程产生。
 7. 配置诊断能发现非法 `mcp_server` 配置（如 HTTP 无 Token、非法 bind、未知工具名）。

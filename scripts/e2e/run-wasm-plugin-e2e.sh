@@ -115,7 +115,7 @@ expect_rc() { if [ "$CLI_RC" = "$1" ]; then pass "$2"; else fail "$2 (expected e
 expect_out() { case "$CLI_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1')" ;; esac; }
 expect_out_not() { case "$CLI_OUT" in *"$1"*) fail "$2 (unexpected '$1')" ;; *) pass "$2" ;; esac; }
 run_cli() {
-  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" "$@" 2>"$TMP/cli.err")"
+  CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CLI" --socket "$SOCKET" --json "$@" 2>"$TMP/cli.err")"
   CLI_RC=$?
   return 0
 }
@@ -135,7 +135,7 @@ HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CORE" \
 CORE_PID=$!
 ready=0
 for _ in $(seq 1 100); do
-  run_cli core status
+  run_cli daemon status
   if [ "$CLI_RC" = "0" ]; then ready=1; break; fi
   sleep 0.1
 done

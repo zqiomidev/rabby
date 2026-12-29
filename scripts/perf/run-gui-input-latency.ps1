@@ -206,7 +206,7 @@ function Cleanup {
 }
 
 function Invoke-Cli([string[]]$CliArgs) {
-  $out = & $Cli --socket $Socket @CliArgs 2>$null
+  $out = & $Cli --socket $Socket --json @CliArgs 2>$null
   $text = ($out -join "`n")
   if ([string]::IsNullOrWhiteSpace($text)) { return $null }
   try { return ($text | ConvertFrom-Json) } catch { return $text }
@@ -445,7 +445,7 @@ connection:
 
   # Optional shared-memory data plane check from Core metrics (when enabled).
   $coreMetrics = $null
-  try { $coreMetrics = Invoke-Cli @("core", "metrics") } catch { }
+  try { $coreMetrics = Invoke-Cli @("daemon", "metrics") } catch { }
   if ($CoreDataPlane -eq "shm") {
     $shmFrames = 0
     if ($coreMetrics -and $coreMetrics.data.shm_frames_sent) { $shmFrames = [int64]$coreMetrics.data.shm_frames_sent }
@@ -465,7 +465,7 @@ connection:
   if ($activeBefore -ne $sid) { throw "expected GUI active session $sid before background check, got $activeBefore" }
   if (-not (Ensure-Foreground)) { throw "GUI not foreground before background check" }
   $bgOpenStart = Get-EpochUs
-  $bgOutRaw = & $Cli --socket $Socket --background session open gui-perf 2>$null
+  $bgOutRaw = & $Cli --socket $Socket --json --background session open gui-perf 2>$null
   if ($LASTEXITCODE -ne 0) { throw "background CLI session open failed: $bgOutRaw" }
   $bgOut = (($bgOutRaw -join "`n") | ConvertFrom-Json)
   $sidBg = $bgOut.data.id
@@ -485,9 +485,9 @@ connection:
   if ($paintAfterOpen.session_id -ne $sid) { throw "GUI active tab switched to $($paintAfterOpen.session_id) after background open (expected $sid)" }
 
   $bgMarker = "GUI_BG_MARK_91f3"
-  $bgInputRaw = & $Cli --socket $Socket session input $sidBg --background --data "echo $bgMarker" 2>$null
+  $bgInputRaw = & $Cli --socket $Socket --json session input $sidBg --background --data "echo $bgMarker" 2>$null
   if ($LASTEXITCODE -ne 0) { throw "background CLI session input failed: $bgInputRaw" }
-  $bgWaitRaw = & $Cli --socket $Socket --background session wait $sidBg --text $bgMarker --timeout-ms 15000 --interval-ms 100 2>$null
+  $bgWaitRaw = & $Cli --socket $Socket --json --background session wait $sidBg --text $bgMarker --timeout-ms 15000 --interval-ms 100 2>$null
   if ($LASTEXITCODE -ne 0) { throw "background session did not receive input: $bgWaitRaw" }
   $focusAfterInput = Invoke-Cli @("session", "focus")
   if ($focusAfterInput.data.session_id -ne $sid) { throw "background input changed Core focus to $($focusAfterInput.data.session_id)" }
@@ -498,7 +498,7 @@ connection:
   $fgAfter = [RabbyGuiPerf]::GetForegroundWindow()
   $fgOk = ($fgAfter -eq $script:Hwnd)
   if (-not $fgOk) { throw "OS foreground window changed away from GUI after background CLI operations" }
-  $null = & $Cli --socket $Socket session close $sidBg 2>$null
+  $null = & $Cli --socket $Socket --json session close $sidBg 2>$null
   $focusAfterClose = Invoke-Cli @("session", "focus")
   if ($focusAfterClose.data.session_id -ne $sid) { throw "closing background session changed Core focus to $($focusAfterClose.data.session_id)" }
   $backgroundCheck = [pscustomobject]@{

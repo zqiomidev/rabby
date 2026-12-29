@@ -61,7 +61,7 @@ trap cleanup EXIT
 pass() { CHECKS=$((CHECKS + 1)); echo "  ok: $1"; }
 fail() { echo "  FAIL: $1" >&2; [ -f "$TMP/core.out" ] && { echo "  --- core log tail ---" >&2; tail -20 "$TMP/core.out" >&2; }; exit 1; }
 
-cli_run() { HOME="$HOME_DIR" "$CLI" --socket "$SOCK" "$@" 2>"$TMP/cli.err"; }
+cli_run() { HOME="$HOME_DIR" "$CLI" --socket "$SOCK" --json "$@" 2>"$TMP/cli.err"; }
 json_str() { printf '%s' "$1" | tr -d '\r' | grep -m1 "\"$2\"" | sed -E "s/.*\"$2\": *\"?([^\",]*)\"?,?.*/\1/"; }
 session_state() {
   local out
@@ -109,10 +109,10 @@ timeout 20 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$LAUNCH_PS1"
 CPID="$(tr -d '\r\n' < "$TMP/launch.txt")"
 printf '%s' "$CPID" | grep -Eq '^[0-9]+$' || fail "failed to launch Core: $(cat "$TMP/launch.txt")"
 for ((i = 0; i < 100; i++)); do
-  if cli_run core status >/dev/null; then break; fi
+  if cli_run daemon status >/dev/null; then break; fi
   sleep 0.2
 done
-cli_run core status >/dev/null || fail "Core not ready"
+cli_run daemon status >/dev/null || fail "Core not ready"
 
 OPEN="$(cli_run session open ssh-reconnect)"
 SID="$(json_str "$OPEN" id)"

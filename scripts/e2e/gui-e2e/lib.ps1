@@ -518,7 +518,7 @@ function Check([bool]$cond, [string]$msg) {
 
 function Invoke-Cli([string[]]$CliArgs, [switch]$AllowFail) {
   $e = $script:E2E
-  $out = & $e.Cli --socket $e.Socket @CliArgs 2>$null
+  $out = & $e.Cli --socket $e.Socket --json @CliArgs 2>$null
   $rc = $LASTEXITCODE
   $text = ($out -join "`n")
   if ($rc -ne 0 -and -not $AllowFail) {
