@@ -40,7 +40,7 @@
 ## 4. 文档与进度
 
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
-- 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。CHANGELOG 顶层按日期倒序使用 `### YYYY-MM-DD（中文摘要）`，顶层条目使用 `- **中文主题**：内容` 或 `- **中文主题**（补充）：内容`，摘要与正文统一中文；完整规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。CHANGELOG 顶层按日期倒序使用 `### YYYY-MM-DD（中文摘要）`，自 2026-12-29 起顶层条目使用 `- **中文主题**：内容` 或 `- **中文主题**（补充）：内容`，摘要与正文统一中文；完整规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
 - 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。
 - 关键规范：以 `docs/00-index.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/00-index.md`。

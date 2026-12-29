@@ -64,6 +64,7 @@ function validateChangelog(content, label = "CHANGELOG.md") {
     fail(`${label}: 首行必须为「# Changelog」`);
   }
   let previousDate = null;
+  let currentDate = null;
   let inFence = false;
   let headingCount = 0;
   for (let i = 0; i < lines.length; i += 1) {
@@ -85,8 +86,16 @@ function validateChangelog(content, label = "CHANGELOG.md") {
         fail(`${label}:${i + 1}: 日期 ${date} 晚于上一条 ${previousDate}，CHANGELOG 必须按日期倒序排列`);
       }
       previousDate = date;
-    } else if (/^- /.test(line) && !/^- \*\*[^*]+\*\*(?:（[^）]*）)?：/.test(line)) {
-      fail(`${label}:${i + 1}: 顶层条目必须使用「- **中文主题**：内容」或「- **中文主题**（补充）：内容」格式`);
+      currentDate = date;
+    } else if (/^- /.test(line)) {
+      const bold = /^- \*\*[^*]+\*\*(?:（[^）]*）)?：/.test(line);
+      const modern = currentDate === null || currentDate >= "2026-12-29";
+      if (modern && !bold) {
+        fail(`${label}:${i + 1}: 顶层条目必须使用「- **中文主题**：内容」或「- **中文主题**（补充）：内容」格式`);
+      }
+      if (!CJK_RE.test(line)) {
+        fail(`${label}:${i + 1}: 顶层条目内容必须使用中文`);
+      }
     }
   }
   if (headingCount === 0) {
