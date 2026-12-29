@@ -1,7 +1,7 @@
 ---
 id: 06-mcp-server
 title: "MCP Server"
-summary: "对外 MCP Server 的 16 个工具、stdio 与内嵌 HTTP、安全配置与权限审计"
+summary: "对外 MCP Server 的 28 个工具、stdio 与内嵌 HTTP、安全配置与权限审计"
 type: spec
 status: current
 order: 6
@@ -205,7 +205,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 
 ### 5.4 完整 MCP 工具接口
 
-所有工具结果均为 JSON；失败时 `isError=true`，正文为 `{ "code": "...", "message": "...", ...extra }`。参数 `snake_case`、未知字段直接拒绝（`invalid_argument`）。共 16 个工具，CLI 与 MCP 共用 `crates/core-client`。
+所有工具结果均为 JSON；失败时 `isError=true`，正文为 `{ "code": "...", "message": "...", ...extra }`。参数 `snake_case`、未知字段直接拒绝（`invalid_argument`）。共 28 个工具（含 10 个 `sftp_*` 与 2 个 `scp_*`），CLI 与 MCP 共用 `crates/core-client`。
 
 #### 5.4.1 会话焦点（focus）规则
 
@@ -241,6 +241,18 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `session_snapshot` | `session_id`, `format`(`text`默认/`json`), `background` | `session_id`, `seq`, `revision`, `cols`, `rows`, `cursor{row,column}`, `text`；`format=json` 额外含 `lines`/`styles`；同时返回 second text content 便于 Agent 直接读取屏幕 |
 | `session_wait` | `text*`；`session_id`, `timeout_ms`(默认10000), `interval_ms`(默认100), `background` | `matched: true`, `session_id`, `seq`, `revision`, `text`；超时 `wait_timeout`，客户端取消 `cancelled` |
 | `command_run` | `profile_id*`, `command_id*`；`args{k:v}`, `session_id`, `target`, `background` | `sent: true`, `profile_id`, `command_id`, `target`, `source: "mcp"` |
+| `sftp_open` | `session_id`（省略=默认/聚焦） | `session_id`, `path`, `files[]`（`name`, `path`, `is_dir`, `is_symlink`, `size`, `modified`, `mode`, `mode_string`） |
+| `sftp_close` | `session_id`（省略=默认/聚焦） | `ok: true` |
+| `sftp_list` | `path*`；`session_id` | `session_id`, `path`, `files[]` |
+| `sftp_mkdir` | `path*`；`session_id` | `ok: true` |
+| `sftp_rename` | `from*`, `to*`；`session_id`, `overwrite` | `ok: true` |
+| `sftp_delete` | `path*`；`session_id`, `recursive` | `ok: true` |
+| `sftp_upload` | `local_paths*`, `remote_dir*`；`session_id`, `overwrite` | `transfer`: `transfer_id`, `session_id`, `direction`, `source`, `target`, `transferred`, `total`, `state` |
+| `sftp_download` | `remote_paths*`, `local_dir*`；`session_id`, `overwrite` | `transfer`（同上） |
+| `sftp_transfers` | `session_id`（省略=默认/聚焦） | `transfers[]` |
+| `sftp_cancel` | `transfer_id*`；`session_id` | `ok: true` |
+| `scp_upload` | `local_paths*`, `remote_target*`；`session_id`, `recursive`, `preserve_times` | `transfer`（SCP v1 `scp -t`，无 GUI） |
+| `scp_download` | `remote_paths*`, `local_target*`；`session_id`, `recursive` | `transfer`（SCP v1 `scp -f`，无 GUI） |
 
 输入参数补充：
 
@@ -382,12 +394,12 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 ## 8. 验收标准
 
 1. 真实 MCP 客户端（`rmcp` 客户端或 JSON-RPC 规范握手）可完成 `initialize` → `tools/list` → `tools/call`，stdio 与 Streamable HTTP 均可工作。
-2. 16 个 canonical operations 均可经 MCP 调用并返回与 CLI 一致的结构/错误码；共享操作层测试证明参数与语义一致。
+2. 28 个 canonical operations 均可经 MCP 调用并返回与 CLI 一致的结构/错误码；共享操作层测试证明参数与语义一致。
 2.1 会话焦点：`session_open` 自动聚焦、`session_focus` 设置/查询、`session_list` 报告焦点、省略 `session_id`/`target=active` 跟随焦点、关闭聚焦会话回退、最后关闭清空；CLI、MCP、GUI（活动标签）行为一致，且有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.2 会话重连/录制：`session_reconnect` 保留同一 `session_id`/历史、幂等合并重复调用、失败可重试；`session_logging` 实时开关真实写入安全日志且不泄露秘密；CLI/MCP/GUI 共用 Core RPC，有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.3 后台/非聚焦模式：CLI `--background`、MCP 工具 `background` 与 `--background` 默认下，`session_open`/`session_input`/`command_run`/只读查询/关闭不改变 `focused_session_id`、不切换 GUI 活动标签/输入焦点且不抢系统焦点；`session_focus` 显式调用仍生效；CLI/MCP 参数、行为、错误码一致，Core/MCP stdio e2e 与 GUI 实机检查覆盖（GUI 探针检查 active session 保持、OS foreground 仍为 GUI 窗口）。
 3. HTTP 无 Token/错 Token 返回 401；正确 Token 成功；Token 不出现在日志/响应/`core status` 中。
-3.1 嵌入式监听：`auto_start: true` 后 Core 启动/热更新即监听，真实 MCP 握手 → `tools/list`（16 工具）→ `tools/call`（含会话 I/O `source=mcp`）成功；Token 缺失/不可解析 `failed` 且 Core 不崩溃；端口占用/非法配置安全停止并记录状态；Core 退出释放端口；`--no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 可临时禁用；stdio 与外部 `--transport http` 不回归。
+3.1 嵌入式监听：`auto_start: true` 后 Core 启动/热更新即监听，真实 MCP 握手 → `tools/list`（28 工具）→ `tools/call`（含会话 I/O `source=mcp`）成功；Token 缺失/不可解析 `failed` 且 Core 不崩溃；端口占用/非法配置安全停止并记录状态；Core 退出释放端口；`--no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 可临时禁用；stdio 与外部 `--transport http` 不回归。
 3.2 HTTP 安全：IP 默认仅 loopback、CIDR allow/deny 与 deny 优先、可信代理默认不信任 XFF、Host/Origin 拒绝（400/403 不泄露策略）、请求体超限 413、并发 503、超时 408、限速 429、权限 deny 热更新生效、禁配/非法配置热停止；修改 `global.yaml` 后热启停/重绑端口/刷新规则无需重启 Core。
 4. 权限测试：默认允许读写；`deny` 覆盖 `allow`；`allow` 白名单生效；`default: deny` 生效；任何配置都无法读取密钥值。
 5. 输入工具审计 `source=mcp`，`session.input`/`command.run` 经 Core 单一入口生效；本地 PTY/SSH 真实会话验证打开、输入、wait、snapshot、resize、close。

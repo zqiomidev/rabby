@@ -99,7 +99,7 @@ GUI 直连会导致：
 
 - 原生会话日志（`rabby_logging::SessionLogSink`，Core 直接持有，见 docs/08）、Core 内嵌 WASM 插件运行时（Wasmtime，仅 Core）、外部插件 Host 与 Hook 分发（docs/10）：WASM 插件为单个 `.wasm` 模块，独立 `Store` + 内存/fuel/超时限制 + trap 隔离，无 UI 贡献；外部插件由 Host 发现/校验插件目录与 Manifest，按 `global.plugins` 启停外部进程（有限退避重启、超时终止、崩溃隔离），校验 `plugin.hello` 连接权限并记录来源 `plugin` 审计；维护每个订阅连接的有界 Hook 队列、`terminal.output` 合并窗口/限流、`hook.dropped` 与来源排除/深度限制。禁止加载第三方动态库/脚本进 Core/GUI；密钥解析能力对插件/Hook 硬禁止。
 
-- SSH 会话的 SFTP 文件后端（docs/15）：`CoreState::sftp: Arc<SftpManager>` 按 `session_id` 管理独立 SFTP SSH 连接（复用 `adapter-ssh` 的 `establish_chain` 认证/known_hosts/代理/跳板链），提供 `sftp.*` RPC 与 `sftpTransferProgress` 事件，后台执行 64 KiB 分块传输、目录递归、覆盖冲突、协作取消与会话生命周期清理；秘密不进入响应/事件/staging 路径；GUI 是唯一消费方，CLI/MCP 不暴露 SFTP，插件对 `sftp.*` 一律拒绝。
+- SSH 会话的 SFTP 文件后端（docs/15）：`CoreState::sftp: Arc<SftpManager>` 按 `session_id` 管理独立 SFTP SSH 连接（复用 `adapter-ssh` 的 `establish_chain` 认证/known_hosts/代理/跳板链），提供 `sftp.*` RPC 与 `sftpTransferProgress` 事件，后台执行 64 KiB 分块传输、目录递归、覆盖冲突、协作取消与会话生命周期清理；秘密不进入响应/事件/staging 路径；GUI（`sftp.*`）、CLI（`rabby sftp` / `rabby scp`）与 MCP（`sftp_*` / `scp_*`）为消费方，插件对 `sftp.*` / `scp.*` 一律拒绝；另见 SCP v1（仅 CLI/MCP，无 GUI）。
 
 - 秘密引用解析（只把秘密注入连接层/认证校验，不返回给 GUI/CLI/MCP）。
 

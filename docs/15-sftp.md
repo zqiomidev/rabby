@@ -1,20 +1,21 @@
 ---
 id: 15-sftp
-title: "SFTP 文件侧边栏"
-summary: "仅 SSH 会话的 Core SFTP v3 后端、RPC/事件/错误码、安全与传输边界及 GUI 侧边栏与拖拽交互"
+title: "SFTP 文件侧边栏与 SCP 文件复制"
+summary: "仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令"
 type: spec
 status: current
 order: 15
 updated: 2026-12-29
-tags: [sftp, ssh, gui, transfer]
+tags: [sftp, scp, ssh, gui, cli, mcp, transfer]
 related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-design]
 ---
 
-# SFTP 文件侧边栏
+# SFTP 文件侧边栏与 SCP 文件复制
 
 ## 1. 范围与定位
 
-- SFTP 是 **GUI 文件管理体验**，后端完全由 Core 持有；CLI / MCP Server 不暴露 SFTP 工具，外部插件对 `sftp.*` RPC 一律拒绝（`plugin_decision` 返回 `Denied("sftp")`）。
+- SFTP 后端完全由 Core 持有，GUI（文件侧边栏）、CLI（`rabby sftp`）、MCP Server（`sftp_*` 工具）均为薄消费方；外部插件对 `sftp.*` / `scp.*` RPC 一律拒绝（`plugin_decision` 返回 `Denied("sftp")`），CLI/MCP 走各自来源与权限目录受控访问。
+- SCP v1（`scp -t` / `scp -f`）仅通过 CLI（`rabby scp`）与 MCP Server（`scp_upload` / `scp_download`）提供，**无 GUI 入口**；与 SFTP 共用 `establish_chain`、传输调度、进度事件与生命周期清理。
 - 仅对 `ConnectionType::Ssh` 的活跃会话可用；非 SSH 会话状态栏不显示 SFTP 按钮，GUI 不渲染侧边栏，Core 返回 `sftp_unavailable`。
 - 按 [01 产品原则](01-product-principles.md) 与 [02 架构](02-architecture.md)：Core 是唯一事实来源，GUI 是薄客户端，不持有 SSH/SFTP 连接、不读取密钥、不直接访问远程文件系统。
 
@@ -23,6 +24,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 - `russh` 固定在 `0.67.1`；`russh-sftp` 最新版要求 `russh ^0.65.1`，与其互斥，故不引入新外部依赖，而是在 `crates/adapter-ssh/src/sftp/` 实现最小 **SFTP v3**（draft-ietf-secsh-filexfer-02）客户端子集，跑在 `Channel::request_subsystem(true, "sftp")` 打开的 `ChannelStream<Msg>`（`AsyncRead + AsyncWrite`）上。
 - **独立 SSH 连接**：`SftpSession::connect` 复用 `adapter-ssh` 的 `establish_chain`（ProxyJump、proxy command、known_hosts 校验、密码/私钥/passphrase/agent/keyboard-interactive 认证），在 `spec.connect_timeout` 内建立独立 SFTP SSH 连接，不干扰终端 actor 与 reconnect 生命周期，也不共享终端 PTY channel。
 - `CoreState::sftp: Arc<SftpManager>` 按 `session_id` 缓存 `Arc<SftpSession>`；会话关闭、重连、连接丢失或 Core 优雅退出时调用 `close_session` / `close_all`，断开 SSH 连接、取消所有在途传输、删除 staging 目录。
+- SCP 不缓存会话：每次传输经 `ScpSession::connect` 复用 `establish_chain` 建立一次性 SSH 连接并 `exec` 远端 `scp` 二进制，传输结束即断开；与 SFTP 共用 `SftpManager` 的信号量、取消标志、`Event::SftpTransferProgress` 与 `sftp.cancel` / `sftp.transfers`。
 
 ## 3. SFTP v3 客户端能力
 
@@ -74,3 +76,18 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 - 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射；`rabby-core` SFTP RPC 路由、错误码、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护。
 - 未做真机 GUI e2e（并行构建冲突）；拖出下载依赖 staging 预取，存在上述平台时序限制；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。
+
+## 9. SCP v1 客户端（CLI / MCP，无 GUI）
+
+- 生态无可用的 `russh`-兼容 SCP 库（`scp` crate 全部 yanked 且非 SSH SCP；`remotefs-ssh` 同时依赖 `russh ^0.65` 与 `ssh2`/`libssh2-sys`），故在 `crates/adapter-ssh/src/scp/` 自实现 OpenSSH 传统 SCP v1 客户端：`protocol.rs`（控制行编解码、ACK、POSIX 单引号转义、路径/名称安全）、`client.rs`（`Channel::wait` 分流 stdout/stderr/exit status、64 KiB 分块、进度与取消）、`session.rs`（复用 `establish_chain` 的一次性 SSH 连接）。
+- 远端命令 `scp -[r][p]t <quoted-target>`（上传）/ `scp -[r][p]f <quoted-path>...`（下载）；控制行 `C<mode:04o> <size> <name>` / `D<mode:04o> 0 <name>` / `T<mtime> 0 <atime> 0` / `E`，ACK `0/1/2`；上传先发头等 ACK 再发 `size` 字节 + `\0` 等终态 ACK；下载先发初始 `\0` 再循环读控制行/数据并回 ACK。
+- 安全：远端路径禁止前导 `-`（选项注入）、控制字符，单引号转义；远端条目名禁止 `/`、`\`、`..`、控制字符；控制行长限 8 KiB、目录深度限 32、条目限 20000；stderr 限 16 KiB 并作为错误详情（不含秘密）。上传 `preserve_times` 时按 `-p` 发送 `T` 行并保留本地 mtime/atime/mode；下载写 `.rabby-scp` 临时文件后原子替换。
+- 稳定错误码：`scp_invalid_path`、`scp_not_found`、`scp_protocol_error`、`scp_remote_error`、`scp_connection_lost`、`scp_cancelled`、`scp_io_error`、`scp_limit_exceeded`，以及透传 `ssh_*`。依赖远端存在 `scp` 二进制，不提供覆盖冲突检测（沿用 SCP 覆盖语义）、符号链接不跟随。
+
+## 10. CLI 与 MCP 暴露
+
+- 共享操作层 `crates/core-client` 提供 `BlockingClient` / `AsyncClient` 成对的 `sftp_*` 与 `scp_*` 方法，参数结构统一定义于 `params.rs`（`snake_case`、`deny_unknown_fields`、`validate`），结果 DTO 在 `dto.rs`。
+- CLI（`apps/cli/src/main.rs`，统一输出 pretty JSON）：
+  - `rabby sftp open|close|list|mkdir|rename|delete|upload|download|transfers|cancel <session_id> ...`（`--local-path` / `--remote-path` 可重复，`--overwrite`、`--recursive`）。
+  - `rabby scp upload|download <session_id> <remote|local-target> --local-path/--remote-path ... [-r] [-p]`。
+- MCP Server（`crates/mcp-server/src/server.rs`）：`sftp_open`、`sftp_close`、`sftp_list`、`sftp_mkdir`、`sftp_rename`、`sftp_delete`、`sftp_upload`、`sftp_download`、`sftp_transfers`、`sftp_cancel`、`scp_upload`、`scp_download` 共 12 个工具，合计 28 个 canonical operations（`crates/profile/src/operations.rs`）。权限策略 `global.mcp_server.permissions` 与 `session_access` 对所有工具生效；`sftp_open`/`sftp_close`/`sftp_transfers` 可省略 `session_id` 走默认会话。
