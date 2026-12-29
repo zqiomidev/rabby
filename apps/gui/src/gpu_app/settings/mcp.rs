@@ -617,6 +617,74 @@ impl GuiApp {
 
 }
 impl GuiApp {
+    /// Prepare and persist the embedded HTTP listener configuration if needed,
+    /// then start it. Clicking "start" with a default `global.yaml` (no
+    /// `mcp_server` section) used to send `mcp.httpControl start` while the
+    /// persisted config still had no `streamable-http` transport/token, so
+    /// Core rejected it with `mcp_transport_disabled` even though the GUI
+    /// showed MCP as enabled by default. This reuses the same enable linkage
+    /// (enabled + stdio/streamable-http + auto_start + token) before starting.
+    pub(in crate::gpu_app) fn start_mcp_service(&mut self, cx: &mut Context<Self>) {
+        let Some(base) = self.mcp_live_base(cx) else {
+            return;
+        };
+        let form = self.settings_ui.mcp_form.clone();
+        let fresh_token = Self::fresh_mcp_token();
+        let (candidate, generated_token, parsed) =
+            mcp_service_toggle_candidate(&base, &form, true, &fresh_token);
+        match parsed {
+            Ok(data) => {
+                self.remove_mcp_issues(&[
+                    "enabled",
+                    "transports",
+                    "auto_start",
+                    "token_secret",
+                ]);
+                self.clear_mcp_diagnostics();
+                self.settings_ui.mcp_form.enabled = candidate.enabled;
+                self.settings_ui.mcp_form.stdio = candidate.stdio;
+                self.settings_ui.mcp_form.streamable_http = candidate.streamable_http;
+                self.settings_ui.mcp_form.auto_start = candidate.auto_start;
+                self.settings_ui.mcp_form.token_secret =
+                    candidate.token_secret.trim().to_string();
+                if generated_token.is_some() {
+                    self.settings_ui.pending_input_sync = true;
+                }
+                self.settings_ui.save_error = None;
+                let token_secret = data.token_secret.clone();
+                let next = patch_mcp_service_toggle(&base, true, token_secret.as_deref());
+                if next != base {
+                    // Persist transports/auto_start/token first; the settings
+                    // save response triggers mcp.httpControl start afterwards.
+                    self.settings_ui.mcp_start_after_save = true;
+                    self.settings_apply_patch(cx, true, move |yaml| {
+                        patch_mcp_service_toggle(yaml, true, token_secret.as_deref())
+                    });
+                    self.schedule_mcp_status_refresh(700, cx);
+                } else {
+                    self.settings_ui.mcp_start_after_save = false;
+                    self.control_mcp_service("start", cx);
+                }
+                cx.notify();
+            }
+            Err(issues) => {
+                self.remove_mcp_issues(&[
+                    "enabled",
+                    "transports",
+                    "auto_start",
+                    "bind",
+                    "token_secret",
+                ]);
+                self.settings_ui.mcp_issues.extend(issues);
+                self.settings_ui.save_error = None;
+                self.settings_ui.mcp_start_after_save = false;
+                cx.notify();
+            }
+        }
+    }
+
+}
+impl GuiApp {
     pub(in crate::gpu_app) fn control_mcp_service(
         &mut self,
         action: &'static str,

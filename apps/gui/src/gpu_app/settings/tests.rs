@@ -223,6 +223,39 @@ fn mcp_client_preview_and_copy_match_http_and_stdio_modes() {
 }
 
 #[test]
+fn mcp_start_prepares_default_global_config_before_starting() {
+    use crate::settings_config::{
+        mcp_service_toggle_candidate, parse_mcp_settings, patch_mcp_service_toggle, McpForm,
+    };
+    let base = "schema_version: 1\nid: global\nkind: global\napp:\n  locale: zh-CN\n";
+    let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
+    // Default UI form: MCP master switch reads enabled=true (schema default)
+    // while persisted global.yaml has no mcp_server section at all.
+    let default_data = parse_mcp_settings(base);
+    assert!(default_data.enabled);
+    assert!(!default_data.streamable_http);
+    assert!(!default_data.auto_start);
+    let form = McpForm::from_data(&default_data);
+    let (candidate, generated, parsed) =
+        mcp_service_toggle_candidate(base, &form, true, token);
+    let data = parsed.expect("default start preparation is valid");
+    assert_eq!(generated.as_deref(), Some(token));
+    assert!(candidate.enabled && candidate.stdio && candidate.streamable_http && candidate.auto_start);
+    let next = patch_mcp_service_toggle(base, true, data.token_secret.as_deref());
+    assert_ne!(next, base, "start must persist missing HTTP transport/token");
+    let after = parse_mcp_settings(&next);
+    assert!(after.enabled && after.stdio && after.streamable_http && after.auto_start);
+    assert_eq!(after.token_secret.as_deref(), Some(token));
+    // The patched document satisfies Core's strict MCP settings parser.
+    let value: serde_json::Value = serde_yaml::from_str(&next).expect("patched yaml json");
+    let strict = rabby_profile::parse_mcp_server_strict(&value)
+        .expect("strict parse")
+        .expect("mcp_server present");
+    assert!(strict.enabled && strict.http_enabled() && strict.auto_start());
+    assert_eq!(strict.token_secret(), Some(token));
+}
+
+#[test]
 fn mcp_redesign_removes_legacy_switches_and_keeps_every_field() {
     let view = [
         include_str!("../settings_view/appearance.rs"),
@@ -259,6 +292,7 @@ fn mcp_redesign_removes_legacy_switches_and_keeps_every_field() {
         "settings-mcp-service-start",
         "settings-mcp-service-stop",
         "settings-mcp-service-restart",
+        "start_mcp_service",
         "settings-mcp-allow-non-loopback",
         "settings-mcp-token-eye",
         "settings-mcp-token-generate",

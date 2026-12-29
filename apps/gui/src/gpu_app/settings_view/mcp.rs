@@ -173,7 +173,7 @@ impl GuiApp {
                             ..Default::default()
                         },
                         cx,
-                        |this, _window, cx| this.control_mcp_service("start", cx),
+                        |this, _window, cx| this.start_mcp_service(cx),
                     ));
                 }
                 let endpoint_row = div()
