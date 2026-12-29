@@ -5,7 +5,7 @@ summary: "Rabby 命名规范、安装布局、统一数据目录与打包分发"
 type: guide
 status: current
 order: 9
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # 命名与安装布局
@@ -172,6 +172,14 @@ reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rabby"
 ```
 
 便携验证：解压 ZIP 到临时目录，确认存在 `Rabby\.portable`，运行 `Rabby\bin\rabby.exe`（或 GUI）后检查数据创建在 `Rabby\data\` 而非 `%APPDATA%\rabby`；清理临时目录与残留进程。
+
+### 5.5 CI 与 Release 触发
+
+- `.github/workflows/ci.yml` 仅在推送 tag 时运行，普通分支 push 与 pull request 不触发；当前只覆盖 Windows x64（`windows-latest`）。
+- Windows 流水线顺序：docs 校验 → 非 GUI workspace check/test → GUI check → 构建 release 可执行文件 → 便携打包并发布 GitHub Release。
+- 使用 `Swatinem/rust-cache@v2` 缓存 Cargo registry 与 target 产物（`shared-key: rabby-windows`、`cache-all-crates`、`cache-targets`、`cache-on-failure`），避免后续 tag 构建重复编译。
+- Release 资产包含 `Rabby-<version>-windows-x64-portable.zip`、`SHA256SUMS.txt`，以及 `rabby-gui.exe`、`rabby-daemon.exe`、`rabby.exe` 可执行文件；tag 含 `alpha`/`beta`/`rc`/`pre` 时自动标记为预发布（内测）。
+- 发布节奏：先推送内测 tag（如 `v0.1.0-beta.1`）验证 CI 与预发布包，稳定后再将仓库可见性调整为 public。
 
 ## 6. 迁移清单（已完成，零兼容）
 

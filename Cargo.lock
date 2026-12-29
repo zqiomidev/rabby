@@ -7623,6 +7623,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "rabby-protocol",
+ "rustix 0.38.44",
  "serde",
  "unicode-width 0.2.3",
  "windows-sys 0.59.0",

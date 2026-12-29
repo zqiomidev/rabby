@@ -83,6 +83,10 @@ wasmtime = { version = "=32.0.1", default-features = false, features = ["craneli
 # 终端核心
 vte = "0.14"
 alacritty_terminal = "0.24"
+# alacritty_terminal 0.24.2 依赖 rustix-openpty 0.1.1，后者以 default-features=false
+# 引入 rustix 0.38 且未启用 std，导致其 fd 类型与 alacritty_terminal 期望的
+# std::os::fd::OwnedFd 不一致；在 Unix 目标显式启用 std 做特性统一。
+rustix = { version = "0.38", default-features = false, features = ["std", "termios"] }
 portable-pty = "0.9"
 unicode-width = "0.2"
 unicode-segmentation = "1"

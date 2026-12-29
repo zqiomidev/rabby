@@ -1119,13 +1119,17 @@ mod tests {
     use super::*;
 
     fn temp_dir() -> PathBuf {
+        static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "pt-store-test-{}-{}",
+            "pt-store-test-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            seq
         ))
     }
 

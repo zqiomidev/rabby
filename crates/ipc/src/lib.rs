@@ -16,14 +16,15 @@ use std::{
     task::{Context, Poll},
 };
 
-use interprocess::local_socket::{
-    tokio::Stream as TokioLocalStream, GenericFilePath, GenericNamespaced, Name, ToFsName,
-    ToNsName,
-};
+use interprocess::local_socket::{tokio::Stream as TokioLocalStream, GenericFilePath, Name, ToFsName};
+#[cfg(windows)]
+use interprocess::local_socket::{GenericNamespaced, ToNsName};
 use interprocess::local_socket::traits::{
     tokio::Stream as TokioLocalStreamTrait,
     Stream as SyncLocalStreamTrait,
 };
+#[cfg(unix)]
+use interprocess::local_socket::traits::tokio::Listener as TokioListenerTrait;
 use rabby_protocol::{Message, Request, Response, MAX_FRAME_BYTES};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -105,7 +106,6 @@ pub fn to_socket_name(raw: &str) -> io::Result<Name<'static>> {
     }
     #[cfg(unix)]
     {
-        let _ = GenericNamespaced::is_supported();
         raw.to_fs_name::<GenericFilePath>().map(Name::into_owned)
     }
 }
