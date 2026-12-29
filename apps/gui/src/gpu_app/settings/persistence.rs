@@ -3,16 +3,16 @@
 use super::*;
 
 impl GuiApp {
+    /// Switch the main content view to Settings (settings is not a tab; the
+    /// terminal tabs/sessions stay intact underneath and return on close).
     pub(in crate::gpu_app) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_ui.open {
+        if self.settings_ui.is_open() {
             if let Some(handle) = &self.root_focus {
                 window.focus(handle, cx);
             }
             return;
         }
-        let new_tab = !self.settings_ui.tab_open;
-        self.settings_ui.tab_open = true;
-        self.settings_ui.open = true;
+        self.settings_ui.show();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
@@ -21,23 +21,21 @@ impl GuiApp {
         self.bottom_menu_open = false;
         self.overflow_open = false;
         self.quick_dialog = None;
-        if new_tab {
-            if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
-                let rid = self.ipc.profile_read("global");
-                self.track(rid, Pending::GlobalRead);
-            }
-            self.sync_settings_ui_from_doc();
-            self.apply_pending_input_sync(window, cx);
-            if matches!(self.connection, ConnectionStatus::Online { .. }) {
-                let rid = self.ipc.profile_validate("global");
-                self.track(rid, Pending::SettingsValidate);
-            }
-            if self.settings_ui.page == SettingsPage::Plugins {
-                self.request_plugin_list();
-            }
-            if self.settings_ui.page == SettingsPage::Mcp {
-                self.request_mcp_status();
-            }
+        if self.global_doc.is_none() && matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_read("global");
+            self.track(rid, Pending::GlobalRead);
+        }
+        self.sync_settings_ui_from_doc();
+        self.apply_pending_input_sync(window, cx);
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_validate("global");
+            self.track(rid, Pending::SettingsValidate);
+        }
+        if self.settings_ui.page == SettingsPage::Plugins {
+            self.request_plugin_list();
+        }
+        if self.settings_ui.page == SettingsPage::Mcp {
+            self.request_mcp_status();
         }
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
@@ -47,31 +45,17 @@ impl GuiApp {
 
 }
 impl GuiApp {
-    /// Leave the settings tab without closing it (Esc returns to terminal).
+    /// Leave the Settings main view and return to the preserved terminal
+    /// surface (Esc / Ctrl+W / clicking a terminal tab). Sessions are not
+    /// reconnected and their grid/focus state stays untouched.
     pub(in crate::gpu_app) fn deactivate_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             return;
         }
-        self.settings_ui.open = false;
+        self.settings_ui.hide();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.settings_ui.mcp_connections_open = false;
-        self.settings_ui.hotkey_capture_error = None;
-        self.focus_terminal(window, cx);
-        self.settings_ui.mcp_connections_open = false;
-        cx.notify();
-    }
-
-}
-impl GuiApp {
-    pub(in crate::gpu_app) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open && !self.settings_ui.tab_open {
-            return;
-        }
-        self.settings_ui.tab_open = false;
-        self.settings_ui.open = false;
-        self.settings_ui.dropdown = None;
-        self.settings_ui.hotkey_capture = None;
         self.settings_ui.hotkey_capture_error = None;
         self.focus_terminal(window, cx);
         cx.notify();
@@ -80,8 +64,8 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(in crate::gpu_app) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_ui.open {
-            self.close_settings(window, cx);
+        if self.settings_ui.is_open() {
+            self.deactivate_settings(window, cx);
         } else {
             self.open_settings(window, cx);
         }
@@ -143,7 +127,7 @@ impl GuiApp {
 }
 impl GuiApp {
     pub(in crate::gpu_app) fn open_section(&mut self, page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             self.open_settings(window, cx);
         }
         self.set_settings_page(page, window, cx);

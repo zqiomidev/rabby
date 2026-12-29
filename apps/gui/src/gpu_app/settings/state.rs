@@ -97,12 +97,20 @@ impl SettingsField {
     }
 }
 
+/// Explicit main-content view state: the terminal surface or the settings
+/// surface. Settings is not a tab and never participates in tab overflow /
+/// persistence / restore; leaving it returns to the preserved terminal view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(in crate::gpu_app) enum MainView {
+    #[default]
+    Terminal,
+    Settings,
+}
+
 pub(in crate::gpu_app) struct SettingsUi {
-    /// Whether the settings tab is currently selected and visible.
-    pub open: bool,
-    /// Whether the settings tab exists in the tab bar (survives switching to a
-    /// terminal tab, unlike `open`).
-    pub tab_open: bool,
+    /// Current main-content view (`Terminal` by default; `Settings` while the
+    /// built-in settings surface replaces terminal content).
+    pub main_view: MainView,
     pub page: SettingsPage,
     pub dropdown: Option<SettingsDropdown>,
     /// Window-space bounds of each select trigger, used to anchor its panel.
@@ -155,10 +163,21 @@ pub(in crate::gpu_app) struct SettingsUi {
 }
 
 impl SettingsUi {
+    pub fn is_open(&self) -> bool {
+        self.main_view == MainView::Settings
+    }
+
+    pub fn show(&mut self) {
+        self.main_view = MainView::Settings;
+    }
+
+    pub fn hide(&mut self) {
+        self.main_view = MainView::Terminal;
+    }
+
     pub fn new() -> Self {
         Self {
-            open: false,
-            tab_open: false,
+            main_view: MainView::Terminal,
             page: SettingsPage::General,
             dropdown: None,
             dropdown_anchors: Rc::new(RefCell::new(HashMap::new())),

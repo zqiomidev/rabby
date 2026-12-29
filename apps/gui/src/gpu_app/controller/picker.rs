@@ -45,7 +45,7 @@ impl GuiApp {
         self.picker.close();
         self.profile_picker_open = false;
         if !self.restore_closed_layer(super::focus::FocusLayer::ProfilePicker, window, cx) {
-            if self.settings_ui.open {
+            if self.settings_ui.is_open() {
                 self.focus_root(window, cx);
             } else if self.terminal_focus.is_some() {
                 self.focus_terminal(window, cx);

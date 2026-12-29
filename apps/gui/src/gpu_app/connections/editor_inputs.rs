@@ -429,7 +429,7 @@ impl GuiApp {
     }
 
     pub(in crate::gpu_app) fn ui_inputs_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings_ui.open || self.settings_ui.page != super::super::settings::SettingsPage::Connections {
+        if !self.settings_ui.is_open() || self.settings_ui.page != super::super::settings::SettingsPage::Connections {
             return;
         }
         let specs = self.ui_input_specs();

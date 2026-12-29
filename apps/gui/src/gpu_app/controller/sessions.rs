@@ -152,7 +152,7 @@ impl GuiApp {
             }
             self.overflow_open = false;
             self.profile_picker_open = false;
-            self.settings_ui.open = false;
+            self.settings_ui.hide();
             self.settings_ui.dropdown = None;
             self.settings_ui.hotkey_capture = None;
             self.term_menu = None;
@@ -162,7 +162,7 @@ impl GuiApp {
         self.failed_open = None;
         let placeholder_id = self.create_pending_session_tab(profile_id);
         // Opening a connection always switches to the new session tab first.
-        self.settings_ui.open = false;
+        self.settings_ui.hide();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.profile_picker_open = false;
@@ -700,7 +700,7 @@ impl GuiApp {
 
     pub(crate) fn on_tab_click(&mut self, session_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.profile_picker_open = false;
-        self.settings_ui.open = false;
+        self.settings_ui.hide();
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
         self.overflow_open = false;
@@ -760,7 +760,7 @@ impl GuiApp {
         if let Some(id) = session_ids.get(index) {
             if self.tab_bar.activate(id) {
                 self.profile_picker_open = false;
-                self.settings_ui.open = false;
+                self.settings_ui.hide();
                 self.settings_ui.dropdown = None;
                 self.settings_ui.hotkey_capture = None;
                 self.settings_ui.hotkey_capture_error = None;

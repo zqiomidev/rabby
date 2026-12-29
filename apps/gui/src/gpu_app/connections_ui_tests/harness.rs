@@ -455,9 +455,9 @@ impl HeadlessConnectionsEnv {
 
     pub(super) fn open_settings_connections(&mut self, cx: &mut TestAppContext) {
         self.wait_ready(cx);
-        if !self.app_read(cx, |app, _| app.settings_ui.open) {
+        if !self.app_read(cx, |app, _| app.settings_ui.is_open()) {
             self.click(cx, "open-global");
-            self.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.open);
+            self.wait_app(cx, 8000, "settings open", |app, _| app.settings_ui.is_open());
         }
         if !self.app_read(cx, |app, _| app.settings_ui.page == SettingsPage::Connections) {
             self.click(cx, "settings-nav-connections");

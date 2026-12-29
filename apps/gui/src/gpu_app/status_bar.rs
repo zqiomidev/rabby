@@ -815,7 +815,11 @@ mod tests {
         assert!(status_widget.contains("p.metric_rem(MetricsKey::ListRowPaddingX)"));
         let topbar = include_str!("topbar.rs");
         assert!(topbar.contains("IconTier::Nav"));
-        assert!(topbar.contains("ui_icon_inline("));
+        // Top-bar right-side pills use the shared `pill_button` widget (which
+        // renders its icon via the inline icon tier); no settings-tab-only
+        // direct icon rendering remains.
+        assert!(topbar.contains("pill_button("));
+        assert!(!topbar.contains("tab-settings"));
         assert!(topbar.contains("menu_panel("));
         assert!(topbar.contains("menu_row("));
         let bottom = include_str!("bottom.rs");

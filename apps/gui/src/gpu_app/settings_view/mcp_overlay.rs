@@ -9,7 +9,7 @@ impl GuiApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.settings_ui.open || !self.settings_ui.mcp_connections_open {
+        if !self.settings_ui.is_open() || !self.settings_ui.mcp_connections_open {
             return None;
         }
         let p = self.palette();

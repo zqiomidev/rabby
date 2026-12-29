@@ -230,7 +230,7 @@ impl GuiApp {
     /// the last entry is the top-most visible layer.
     pub(in crate::gpu_app) fn active_focus_layers(&self) -> Vec<FocusLayer> {
         let mut layers = Vec::new();
-        let settings_open = self.settings_ui.open;
+        let settings_open = self.settings_ui.is_open();
 
         if !settings_open && self.bottom_bar_visible() && self.command_input.is_some() {
             layers.push(FocusLayer::CommandDock);
@@ -477,7 +477,7 @@ impl GuiApp {
                     if !self.origin_is_valid_for_top(current.as_ref(), top)
                         && !self.live_other(&current)
                     {
-                        if self.settings_ui.open {
+                        if self.settings_ui.is_open() {
                             self.focus_root(window, cx);
                         } else if self.terminal_surface_mounted() {
                             self.focus_terminal(window, cx);
@@ -547,7 +547,7 @@ impl GuiApp {
 
     fn prune_hidden_settings_overlays(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             if self.settings_ui.dropdown.is_some() {
                 self.settings_ui.dropdown = None;
                 changed = true;
@@ -720,7 +720,7 @@ impl GuiApp {
             .as_ref()
             .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
         {
-            return self.settings_ui.open
+            return self.settings_ui.is_open()
                 && self.settings_ui.page == SettingsPage::ConfigFile
                 && blocking == Some(FocusLayer::Settings);
         }

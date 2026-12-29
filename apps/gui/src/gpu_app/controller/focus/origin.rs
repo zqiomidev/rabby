@@ -200,7 +200,7 @@ impl GuiApp {
     }
 
     pub(super) fn panel_input_visible(&self, key: &str, top: Option<FocusLayer>) -> bool {
-        if !self.settings_ui.open
+        if !self.settings_ui.is_open()
             || !self.settings_ui.config_panels.inputs.contains_key(key)
         {
             return false;
@@ -291,7 +291,7 @@ impl GuiApp {
     }
 
     pub(super) fn connections_input_visible(&self, key: &str, top: Option<FocusLayer>) -> bool {
-        if !self.settings_ui.open
+        if !self.settings_ui.is_open()
             || self.settings_ui.page != SettingsPage::Connections
             || !self.connections_ui.inputs.contains_key(key)
         {
@@ -344,7 +344,7 @@ impl GuiApp {
         let Some(origin) = origin else {
             return false;
         };
-        let settings_open = self.settings_ui.open;
+        let settings_open = self.settings_ui.is_open();
         let settings_surface = settings_surface_top(top)
             || (top == Some(FocusLayer::OverflowMenu) && settings_open)
             || (top.is_none() && settings_open);
@@ -404,7 +404,7 @@ impl GuiApp {
 
     pub(super) fn focus_scope_key(&self) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.settings_ui.open.hash(&mut hasher);
+        self.settings_ui.main_view.hash(&mut hasher);
         self.settings_ui.page.id().hash(&mut hasher);
         self.settings_ui.appearance_tab.id().hash(&mut hasher);
         (self.settings_ui.color_tab == ColorSchemeTab::Light).hash(&mut hasher);
@@ -604,7 +604,7 @@ impl GuiApp {
                 | FocusLayer::BaudDialog,
             ) => self.focus_root(window, cx),
             Some(_) => {
-                if self.settings_ui.open {
+                if self.settings_ui.is_open() {
                     self.focus_root(window, cx);
                 } else if self.terminal_surface_mounted() {
                     self.focus_terminal(window, cx);

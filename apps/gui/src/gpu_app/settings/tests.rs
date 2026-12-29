@@ -3,6 +3,20 @@ use crate::i18n::t;
 use crate::settings_config::CursorShapePref;
 
 #[test]
+fn main_view_starts_on_terminal_and_toggles_without_tab_state() {
+    let mut ui = super::SettingsUi::new();
+    assert_eq!(ui.main_view, super::MainView::Terminal);
+    assert!(!ui.is_open());
+    // Opening settings flips only the main view; there is no settings tab flag.
+    ui.show();
+    assert_eq!(ui.main_view, super::MainView::Settings);
+    assert!(ui.is_open());
+    ui.hide();
+    assert_eq!(ui.main_view, super::MainView::Terminal);
+    assert!(!ui.is_open());
+}
+
+#[test]
 fn appearance_tab_ids_and_titles_are_complete() {
     assert_eq!(AppearanceTab::ALL.len(), 3);
     assert_eq!(AppearanceTab::default(), AppearanceTab::Interface);

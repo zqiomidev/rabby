@@ -289,7 +289,7 @@ impl GuiApp {
             return;
         };
         if !self.restore_closed_layer(super::focus::FocusLayer::QuickCommandDialog, window, cx) {
-            if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.open {
+            if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.is_open() {
                 self.focus_root(window, cx);
             } else if self.bottom_bar_visible() {
                 self.focus_command_input(window, cx);
@@ -381,7 +381,7 @@ impl GuiApp {
                     cx,
                 ) {
                     self.pending_focus = Some(
-                        if origin == QuickDialogOrigin::Settings || self.settings_ui.open {
+                        if origin == QuickDialogOrigin::Settings || self.settings_ui.is_open() {
                             FocusTarget::Root
                         } else if self.bottom_bar_visible() {
                             FocusTarget::Command

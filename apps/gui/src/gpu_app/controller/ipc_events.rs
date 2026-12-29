@@ -243,7 +243,7 @@ impl GuiApp {
                     None => self.absorb_session(info, true, cx),
                 }
                 self.profile_picker_open = false;
-                self.settings_ui.open = false;
+                self.settings_ui.hide();
                 self.settings_ui.dropdown = None;
                 self.settings_ui.hotkey_capture = None;
                 self.notice = None;

@@ -371,7 +371,7 @@ impl GuiApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.settings_ui.open {
+        if !self.settings_ui.is_open() {
             return None;
         }
         let kind = self.settings_ui.config_panels.dropdown.clone()?;

@@ -510,7 +510,7 @@ impl GuiApp {
     }
 
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.settings_ui.open {
+        if self.settings_ui.is_open() {
             return self.render_settings_view(window, cx);
         }
         if let Some(session_id) = self.active_session_id() {
@@ -698,7 +698,7 @@ impl Render for GuiApp {
         let vp = window.viewport_size();
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
         self.flush_pending_settings(cx);
-        let settings_open = self.settings_ui.open;
+        let settings_open = self.settings_ui.is_open();
         if !self.profile_picker_open && !settings_open {
             self.sync_terminal_size(window, &metrics);
         }
