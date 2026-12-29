@@ -1008,11 +1008,17 @@ impl TerminalGrid {
             if updated_rows + k < rows {
                 continue;
             }
-            let matches = (0..rows - k).all(|i| new[i] == old[i + k]);
+            let overlap = rows - k;
+            let matches = (0..overlap).all(|i| new[i] == old[i + k]);
             if !matches {
                 continue;
             }
-            if (0..k).all(|i| is_blank(&old[i])) {
+            // The surviving rows must contain real content: a single unchanged
+            // blank row could otherwise match an absurd shift on a full-screen
+            // repaint of a mostly blank grid (e.g. `help` output in a tall
+            // terminal), polluting local scrollback. Legitimately scrolling a
+            // blank top line off is fine because the remaining rows match.
+            if !(0..overlap).any(|i| !is_blank(&old[i + k])) {
                 continue;
             }
             shift = Some(k);
@@ -2224,5 +2230,55 @@ mod tests {
         assert_eq!(live.prepend_history(&history_with(&["c0"])), 1);
         assert_eq!(live.history_len(), 4);
         assert_eq!(texts_of(&mut live, 4), vec!["c1", "c2", "l0", "l1"]);
+    }
+
+    #[test]
+    fn scroll_capture_ignores_blank_overlap_repaint_and_keeps_blank_top_scroll() {
+        let pad = |text: &str| format!("{text:<8}");
+        let mut grid = TerminalGrid::new(8, 6);
+        grid.apply_snapshot(&snapshot(
+            vec![
+                // Row 0 stays blank (as on a freshly cleared tall screen).
+                LineDelta { row: 1, runs: vec![run(0, "prompt", 0)] },
+                LineDelta { row: 2, runs: vec![run(0, "$", 0)] },
+            ],
+            8,
+            6,
+        ))
+        .unwrap();
+
+        // Full repaint while the top blank row and prompt stay put: the single
+        // blank overlap row must not be mistaken for a 5-row scroll.
+        let first = [
+            pad(""),
+            pad("prompt"),
+            pad("$ help"),
+            pad("GNU bash"),
+            pad("These"),
+            pad("Use"),
+        ];
+        let first_refs: Vec<&str> = first.iter().map(String::as_str).collect();
+        grid.apply_delta(&full_delta(11, &first_refs)).unwrap();
+        assert_eq!(grid.history_len(), 0, "blank overlap must not fake a scroll");
+
+        // A real 1-line scroll that pushes the blank top row off is captured.
+        let second = [
+            pad("prompt"),
+            pad("$ help"),
+            pad("GNU bash"),
+            pad("These"),
+            pad("Use"),
+            pad("Type"),
+        ];
+        let second_refs: Vec<&str> = second.iter().map(String::as_str).collect();
+        grid.apply_delta(&full_delta(12, &second_refs)).unwrap();
+        assert_eq!(grid.history_len(), 1);
+        assert_eq!(grid.scroll_lines(1), 1);
+        assert_eq!(row_texts(&grid.frame())[0], "");
+        grid.scroll_to_bottom();
+        assert_eq!(
+            row_texts(&grid.frame()),
+            vec!["prompt", "$ help", "GNU bash", "These", "Use", "Type"]
+        );
     }
 }
