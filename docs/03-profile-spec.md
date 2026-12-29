@@ -601,7 +601,7 @@ Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
-- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
+- **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。GUI 对只读串口自动检测 Profile 执行「修改波特率」时不直接保存，而是将其物化为可写 `serial-<port>` 用户 Profile（已有同设备同波特率用户 Profile 时直接复用），再在原标签重开会话。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
 - **刷新与性能**：检测在 `profile.list`/`profile.read`/`resolve` 等访问时按需执行并短 TTL 缓存（默认 5 秒），避免每次请求都启动子进程；WSL 子进程每个命令有 2.5 秒超时，失败/超时/无权限/无工具/解析错误一律静默降级为空结果，不影响用户 Profile 与 Core 稳定性。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
 
 检测来源与生成规则：
@@ -630,7 +630,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 - 通用：名称、分组、图标、颜色、禁止动态标题、会话结束行为、连接后清空终端；分组弹窗（名称/父分组/图标/颜色/分组默认值）；新建模板选择器与内置模板行（SSH/Telnet/串口/原始套接字；原始套接字复用 Telnet 配置类型）；复制已有配置、隐藏/显示（黑名单）、删除、设为默认新标签页配置；列表筛选。弹窗与浮层遮罩使用 GPUI `occlude()` 阻断点击穿透，点击主页面控件不会穿透激活。
 - SSH：`通用`（连接模式直连/代理命令/跳板机/SOCKS 代理/HTTP 代理及条件字段、主机/端口、用户名、认证方式 Auto/密码/私钥/Agent/keyboard-interactive、系统钥匙串密码设置/忘记与 `secret://` 引用、私钥路径列表）、`端口`（local/remote/dynamic 转发与描述）、`高级设置`（X11 转发、Agent 转发、跳过 MoTD/Banner、复用会话、记住当前目录、终端类型、保活间隔/次数、准备超时）、`加密方法`（Ciphers/KEX/HMAC/Host key/Compression 多选）、`色彩`（配色方案下拉 → `appearance.theme`，终端按配置渲染主题）、`登录脚本`（Expect/Send 列表、Exact/Regex/Optional 菜单、新建项/删除）、`输入`（退格键模式 pass-through/ctrl-h/ctrl-?/DELETE CSI 3~）。
-- 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。
+- 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。状态栏「修改波特率」保存后原位重开串口会话；通过配置编辑器修改串口参数后点击状态栏「重新连接」时，GUI 先刷新 Profile 并比较串口传输参数：有变化则关闭旧会话并在同标签重开，未变化则原地重连并保留终端历史。
 - Telnet：`通用`（主机、端口、流处理输入模式/输入换行符/输出模式/输出换行符，默认 local-echo + crlf）、`登录脚本`、`输入`。
 - 本地终端：`通用`（命令行/argv 切换、以管理员身份运行（持久化）、工作目录+系统文件夹选择器、环境变量列表）、`色彩`；WSL：`通用`（发行版、用户名、Shell 预设/程序/参数、工作目录、环境变量）、`色彩`。
 - 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `rabby-adapter-ssh` 执行。

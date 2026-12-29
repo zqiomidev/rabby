@@ -62,7 +62,7 @@ use crate::ime_composition::TerminalImeState;
 use crate::ipc_client::{ConnectionStatus, IpcClient};
 use crate::perf_probe::PerfProbe;
 use crate::keymap::KeymapBindings;
-use crate::profile_parse::ProfileMeta;
+use crate::profile_parse::{ProfileMeta, SerialTransportConfig};
 use crate::quickbar_logic::CommandHistory;
 use crate::quick_commands::QuickCommandsStore;
 use crate::terminal_element::TerminalMetrics;
@@ -167,6 +167,22 @@ pub(super) enum Pending {
         session_id: String,
         profile_id: String,
         baud_rate: u32,
+        serial_transport: Option<SerialTransportConfig>,
+    },
+    /// Materialize a read-only auto-detected serial Profile into a writable
+    /// `serial-<port>` user Profile before reopening the active session.
+    SerialBaudCreate {
+        session_id: String,
+        profile_id: String,
+        attempt: u32,
+        draft: quick_connect::ProfileDraft,
+        baud_rate: u32,
+    },
+    /// Refresh the Profile document before a manual reconnect of a Serial
+    /// session to decide whether changed transport settings need a reopen.
+    SerialReconnectFetch {
+        session_id: String,
+        profile_id: String,
     },
 }
 
@@ -207,6 +223,10 @@ pub(super) struct SessionView {
     /// True for a client-side placeholder tab while `session.open` is in
     /// flight or after it failed (no Core session exists for this id yet).
     pub pending_open: bool,
+    /// Serial transport/middleware settings captured when this session opened;
+    /// reconnect compares against the refreshed Profile to detect edits (e.g.
+    /// baud rate) that require closing/reopening the session.
+    pub serial_transport: Option<SerialTransportConfig>,
     /// Cached GPUI shaped rows keyed by grid row version + style epoch.
     pub shape_cache: Rc<RefCell<crate::terminal_element::TerminalShapeCache>>,
     /// Incremented whenever `grid` is replaced by a fresh snapshot grid (its

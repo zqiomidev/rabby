@@ -37,7 +37,14 @@ pub enum AdapterError {
     #[error("invalid serial configuration: {0}")]
     Config(String),
     #[error("failed to open serial device '{device}': {detail}")]
-    Open { device: String, detail: String },
+    Open {
+        device: String,
+        detail: String,
+        /// True for transient share/access errors (e.g. Windows driver still
+        /// releasing the COM port right after a session close); Core retries
+        /// only these errors briefly before surfacing the failure.
+        retryable: bool,
+    },
 }
 
 impl AdapterError {
@@ -48,6 +55,47 @@ impl AdapterError {
             Self::Open { .. } => "serial_open_failed",
         }
     }
+
+    /// Whether opening should be retried after a short delay.
+    pub fn is_retryable_open(&self) -> bool {
+        matches!(self, Self::Open { retryable: true, .. })
+    }
+}
+
+/// Classify a serial open error as a transient device contention failure.
+///
+/// Windows commonly reports `ERROR_ACCESS_DENIED` (5) or
+/// `ERROR_SHARING_VIOLATION` (32) for a few milliseconds while the previous
+/// COM handle is being torn down by the driver. Messages are matched in
+/// normalized form because `serialport` loses the raw OS code and Windows
+/// localizes the description text.
+fn is_transient_open_error(err: &tokio_serial::Error) -> bool {
+    if matches!(
+        err.kind,
+        tokio_serial::ErrorKind::Io(
+            io::ErrorKind::PermissionDenied
+                | io::ErrorKind::WouldBlock
+                | io::ErrorKind::TimedOut
+                | io::ErrorKind::Interrupted
+        )
+    ) {
+        return true;
+    }
+    let detail = err.to_string().to_ascii_lowercase();
+    const MARKERS: &[&str] = &[
+        "access is denied",
+        "os error 5)",
+        "os error 32)",
+        "os error 33)",
+        "being used by another process",
+        "sharing violation",
+        "resource busy",
+        "device or resource busy",
+        "拒绝访问",
+        "另一个程序正在使用此文件",
+        "占用",
+    ];
+    MARKERS.iter().any(|marker| detail.contains(marker))
 }
 
 /// Object-safe bundle of the async stream traits used by the adapter.
@@ -83,6 +131,7 @@ impl SerialAdapter {
         let stream = builder.open_native_async().map_err(|e| AdapterError::Open {
             device: spec.device.clone(),
             detail: e.to_string(),
+            retryable: is_transient_open_error(&e),
         })?;
         #[cfg(windows)]
         apply_windows_line_settings(&stream, spec)?;
@@ -325,17 +374,35 @@ mod tests {
     fn error_codes_are_stable() {
         assert_eq!(AdapterError::NotSerial.code(), "serial_config_error");
         assert_eq!(AdapterError::Config("x".into()).code(), "serial_config_error");
-        assert_eq!(
-            AdapterError::Open {
-                device: "COM3".into(),
-                detail: "missing".into()
-            }
-            .code(),
-            "serial_open_failed"
-        );
+        let missing = AdapterError::Open {
+            device: "COM3".into(),
+            detail: "missing".into(),
+            retryable: false,
+        };
+        assert_eq!(missing.code(), "serial_open_failed");
+        assert!(!missing.is_retryable_open());
+        assert!(!is_transient_open_error(&tokio_serial::Error::new(
+            tokio_serial::ErrorKind::NoDevice,
+            "not found",
+        )));
+        let busy = AdapterError::Open {
+            device: "COM3".into(),
+            detail: "Access is denied. (os error 5)".into(),
+            retryable: true,
+        };
+        assert!(busy.is_retryable_open());
+        assert!(is_transient_open_error(&tokio_serial::Error::new(
+            tokio_serial::ErrorKind::Io(io::ErrorKind::PermissionDenied),
+            "Access is denied. (os error 5)",
+        )));
+        assert!(is_transient_open_error(&tokio_serial::Error::new(
+            tokio_serial::ErrorKind::Io(io::ErrorKind::Other),
+            "另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        )));
         let text = AdapterError::Open {
             device: "COM3".into(),
             detail: "not found".into(),
+            retryable: false,
         }
         .to_string();
         assert!(text.contains("COM3"));

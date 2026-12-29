@@ -5,7 +5,7 @@ summary: "Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界
 type: spec
 status: current
 order: 5
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 # 终端适配层
@@ -334,6 +334,10 @@ Windows 上通过：
 - 二进制数据不能强制按 UTF-8 解析：`alacritty_terminal` 是字符网格模型，无法直接展示 HEX 视图。**阶段 2 串口 MVP 只支持可打印文本模式**，对非 UTF-8 字节采用可配置替换策略（如 `lossy`）并标注；独立 HEX/二进制视图列为后续增强，需要单独的视图组件，不复用终端网格。
 
 - 同一串口不能被多个 Session 同时打开。
+
+- 打开设备遇到瞬时占用/拒绝访问（Windows `ERROR_ACCESS_DENIED`、共享冲突等，旧句柄尚未被驱动释放）时，Core 在阻塞线程有界重试（最多 5 次，线性退避 60/120/180/240 ms，总等待 600 ms），最终失败返回 `serial_open_failed` 并记录尝试次数与错误。
+
+- 重连 factory 每次重连都重新解析最新 Profile 的串口参数（baud、帧格式、`slow_send` 等）；若串口传输参数在 Active 会话期间被修改，GUI 在「重新连接」时关闭旧会话并在同标签重开（见 docs/03 §6.8），未变化时保持原地重连与历史。
 
 - 默认串口 Profile（自动检测、新建模板、快速连接）使用 `line_ending: auto`，终端 Enter 的单个 CR 原样写入设备，不做 CRLF 二次转换；用户仍可在 Profile 中显式配置 `line_ending` 覆盖。
 

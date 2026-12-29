@@ -105,6 +105,10 @@ impl GuiApp {
             cleared_on_connect: false,
             session_end_handled: false,
             pending_open: true,
+            serial_transport: self
+                .profile_meta
+                .get(profile_id)
+                .and_then(|meta| meta.serial_transport.clone()),
             shape_cache: Rc::new(RefCell::new(
                 crate::terminal_element::TerminalShapeCache::default(),
             )),
@@ -633,7 +637,10 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Request an in-place reconnect (same session id/tab/history).
+    /// Request a reconnect. Serial sessions first refresh their Profile so
+    /// transport edits (e.g. baud rate changed in the config editor) reopen
+    /// the session; unchanged Profiles still reconnect in place and keep
+    /// their terminal history.
     pub(crate) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_reconnect"), cx);
@@ -644,6 +651,30 @@ impl GuiApp {
         };
         if session.pending_open {
             self.retry_pending_session(session_id, cx);
+            return;
+        }
+        if session.info.connection_type == ConnectionType::Serial {
+            let profile_id = session.info.profile_id.clone();
+            let rid = self.ipc.profile_read(&profile_id);
+            self.track(
+                rid,
+                Pending::SerialReconnectFetch {
+                    session_id: session_id.to_string(),
+                    profile_id,
+                },
+            );
+            cx.notify();
+            return;
+        }
+        self.request_in_place_reconnect(session_id, cx);
+    }
+
+    /// Send `session.reconnect` without refreshing the Profile (same session
+    /// id/tab/history; used for non-serial sessions and unchanged serial
+    /// Profiles).
+    pub(crate) fn request_in_place_reconnect(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_reconnect"), cx);
             return;
         }
         let rid = self.ipc.session_reconnect(session_id);
@@ -807,6 +838,10 @@ impl GuiApp {
                 cleared_on_connect: false,
                 session_end_handled: false,
                 pending_open: false,
+                serial_transport: self
+                    .profile_meta
+                    .get(&profile_id)
+                    .and_then(|meta| meta.serial_transport.clone()),
                 shape_cache: Rc::new(RefCell::new(
                     crate::terminal_element::TerminalShapeCache::default(),
                 )),

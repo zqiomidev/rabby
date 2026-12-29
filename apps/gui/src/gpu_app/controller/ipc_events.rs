@@ -594,6 +594,54 @@ impl GuiApp {
                 );
                 self.pending_focus = Some(FocusTarget::Terminal);
             }
+            Pending::SerialBaudCreate {
+                session_id,
+                profile_id,
+                attempt,
+                draft,
+                baud_rate,
+            } => {
+                if code == "already_exists" && attempt < 20 {
+                    let mut existing: HashSet<String> = self
+                        .profile_summaries
+                        .iter()
+                        .map(|summary| summary.id.clone())
+                        .collect();
+                    existing.insert(profile_id);
+                    let base_id = quick_connect::ProfileDraft::base_id(&draft);
+                    let next_id =
+                        quick_connect::next_suffixed_id(&base_id, &existing, attempt + 1);
+                    let content = quick_connect::ProfileDraft::yaml_for_id(&draft, &next_id);
+                    let rid = self.ipc.profile_create(&next_id, &content);
+                    self.track(
+                        rid,
+                        Pending::SerialBaudCreate {
+                            session_id,
+                            profile_id: next_id,
+                            attempt: attempt + 1,
+                            draft,
+                            baud_rate,
+                        },
+                    );
+                } else {
+                    self.notice_error(
+                        t_args("quick.create_failed", &[("message", message.to_string())]),
+                        cx,
+                    );
+                    self.pending_focus = Some(FocusTarget::Terminal);
+                }
+            }
+            Pending::SerialReconnectFetch { session_id, .. } => {
+                // Refreshing the Profile failed: fall back to the in-place
+                // reconnect so the action still targets the existing session.
+                let rid = self.ipc.session_reconnect(&session_id);
+                self.track(
+                    rid,
+                    Pending::SessionReconnect {
+                        session_id,
+                    },
+                );
+            }
             Pending::SessionSnapshot { session_id } => {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.snapshot_in_flight = false;

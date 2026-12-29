@@ -1861,14 +1861,24 @@ impl CoreState {
         };
         let device = spec.device.clone();
         let open_spec = spec.clone();
-        let adapter = match tokio::task::spawn_blocking(move || SerialAdapter::open(&open_spec)).await {
+        let adapter = match tokio::task::spawn_blocking(move || {
+            open_with_bounded_retry(
+                SERIAL_OPEN_MAX_ATTEMPTS,
+                SerialAdapterError::is_retryable_open,
+                std::thread::sleep,
+                || SerialAdapter::open(&open_spec),
+            )
+        })
+        .await
+        {
             Ok(Ok(a)) => a,
-            Ok(Err(e)) => {
+            Ok(Err((e, attempts))) => {
                 warn!(
                     profile = %profile_id,
                     code = e.code(),
                     device = %device,
-                    "serial session open failed: {e}"
+                    attempts,
+                    "serial session open failed after {attempts} attempt(s): {e}"
                 );
                 return serial_error(e);
             }
@@ -1881,13 +1891,34 @@ impl CoreState {
         };
         let revision = self.profile_revision(profile_id);
         let reconnect = {
-            let spec = spec.clone();
+            let state = Arc::clone(self);
+            let profile_id = profile_id.to_string();
+            let fallback_spec = spec.clone();
             Self::reconnect_setup(profile, move || {
-                let spec = spec.clone();
+                let state = Arc::clone(&state);
+                let profile_id = profile_id.clone();
+                let fallback_spec = fallback_spec.clone();
                 Box::pin(async move {
-                    SerialAdapter::open(&spec)
-                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
-                        .map_err(std::io::Error::other)
+                    let spec =
+                        resolve_serial_reconnect_spec(&state.store, &profile_id, &fallback_spec);
+                    tokio::task::spawn_blocking(move || {
+                        open_with_bounded_retry(
+                            SERIAL_OPEN_MAX_ATTEMPTS,
+                            SerialAdapterError::is_retryable_open,
+                            std::thread::sleep,
+                            || SerialAdapter::open(&spec),
+                        )
+                    })
+                    .await
+                    .map_err(|join_err| {
+                        std::io::Error::other(format!("serial open task failed: {join_err}"))
+                    })?
+                    .map_err(|(e, attempts)| {
+                        std::io::Error::other(format!(
+                            "serial reconnect open failed after {attempts} attempt(s): {e}"
+                        ))
+                    })
+                    .map(|a| Box::new(a) as Box<dyn TerminalIo>)
                 }) as IoConnectFuture
             })
         };
@@ -2215,6 +2246,56 @@ fn ssh_error(e: SshAdapterError) -> Response {
 
 fn serial_error(e: SerialAdapterError) -> Response {
     error(e.code(), e.to_string())
+}
+
+/// Maximum serial open attempts for transient device contention plus the
+/// linear backoff base (60/120/180/240 ms = 600 ms total wait).
+const SERIAL_OPEN_MAX_ATTEMPTS: u32 = 5;
+const SERIAL_OPEN_RETRY_BASE_DELAY_MS: u64 = 60;
+
+fn serial_open_retry_delay(failed_attempt: u32) -> Duration {
+    Duration::from_millis(
+        SERIAL_OPEN_RETRY_BASE_DELAY_MS.saturating_mul(u64::from(failed_attempt.max(1))),
+    )
+}
+
+/// Run a blocking serial open with bounded retries for transient failures
+/// (Windows COM port briefly held by the driver after close). Returns the
+/// failed attempt count alongside the error for logging. Sleeps are injected
+/// so the policy is unit-testable; production runs this on the blocking pool.
+fn open_with_bounded_retry<T, E>(
+    max_attempts: u32,
+    retryable: impl Fn(&E) -> bool,
+    mut sleep: impl FnMut(Duration),
+    mut open: impl FnMut() -> Result<T, E>,
+) -> Result<T, (E, u32)> {
+    let max_attempts = max_attempts.max(1);
+    let mut attempt = 1;
+    loop {
+        match open() {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt < max_attempts && retryable(&err) => {
+                sleep(serial_open_retry_delay(attempt));
+                attempt += 1;
+            }
+            Err(err) => return Err((err, attempt)),
+        }
+    }
+}
+
+/// Re-resolve a Serial session's Profile for its reconnect factory so baud /
+/// framing edits saved after the session opened take effect on reconnect; the
+/// original spec is kept only as a fallback when the Profile is gone/invalid.
+fn resolve_serial_reconnect_spec(
+    store: &ProfileStore,
+    profile_id: &str,
+    fallback: &SerialSpawnSpec,
+) -> SerialSpawnSpec {
+    store
+        .resolve(profile_id)
+        .ok()
+        .and_then(|resolved| SerialSpawnSpec::from_profile(&resolved.profile).ok())
+        .unwrap_or_else(|| fallback.clone())
 }
 
 fn telnet_error(e: TelnetAdapterError) -> Response {
@@ -2776,6 +2857,88 @@ mod tests {
         assert_eq!(code, "serial_config_error");
         assert!(message.contains("baud_rate"), "unexpected message: {message}");
         assert_eq!(state.supervisor.session_count(), 0);
+    }
+
+    #[test]
+    fn bounded_serial_open_retry_retries_only_transient_errors() {
+        let mut sleeps = Vec::new();
+        let mut calls = 0;
+        let result: Result<&str, (&str, u32)> = open_with_bounded_retry(
+            4,
+            |err: &&str| *err == "busy",
+            |delay| sleeps.push(delay),
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err("busy")
+                } else {
+                    Ok("open")
+                }
+            },
+        );
+        assert_eq!(result, Ok("open"));
+        assert_eq!(calls, 3);
+        assert_eq!(
+            sleeps,
+            vec![
+                Duration::from_millis(SERIAL_OPEN_RETRY_BASE_DELAY_MS),
+                Duration::from_millis(SERIAL_OPEN_RETRY_BASE_DELAY_MS * 2),
+            ]
+        );
+
+        // Permanent errors fail immediately without sleeping.
+        let mut sleeps = Vec::new();
+        let mut calls = 0;
+        let result: Result<&str, (&str, u32)> = open_with_bounded_retry(
+            5,
+            |err: &&str| *err == "busy",
+            |delay| sleeps.push(delay),
+            || {
+                calls += 1;
+                Err("missing")
+            },
+        );
+        assert_eq!(result, Err(("missing", 1)));
+        assert_eq!(calls, 1);
+        assert!(sleeps.is_empty());
+
+        // Transient failures stop after the attempt budget.
+        let mut sleeps = Vec::new();
+        let mut calls = 0;
+        let result: Result<&str, (&str, u32)> = open_with_bounded_retry(
+            5,
+            |err: &&str| *err == "busy",
+            |delay| sleeps.push(delay),
+            || {
+                calls += 1;
+                Err("busy")
+            },
+        );
+        assert_eq!(result, Err(("busy", 5)));
+        assert_eq!(calls, 5);
+        assert_eq!(sleeps.len(), 4);
+        assert_eq!(sleeps.last().copied(), Some(Duration::from_millis(240)));
+    }
+
+    #[test]
+    fn serial_reconnect_spec_uses_latest_saved_profile() {
+        let yaml = "schema_version: 1\nid: serial-board\nkind: terminal\nconnection:\n  type: serial\n  device: COM3\n  baud_rate: 115200\n";
+        let (_dir, state) = core_state(&[("serial-board.yaml", yaml)]);
+        let resolved = state.store.resolve("serial-board").unwrap();
+        let fallback = SerialSpawnSpec::from_profile(&resolved.profile).unwrap();
+        assert_eq!(fallback.baud_rate, 115_200);
+        assert_eq!(fallback.line_ending, rabby_adapter_serial::LineEndingPolicy::Auto);
+
+        let revision = state.store.entry("serial-board").unwrap().revision;
+        let updated = yaml.replace("baud_rate: 115200", "baud_rate: 9600");
+        state.store.save("serial-board", revision, &updated).unwrap();
+        let spec = resolve_serial_reconnect_spec(&state.store, "serial-board", &fallback);
+        assert_eq!(spec.baud_rate, 9600);
+        assert_eq!(spec.device, "COM3");
+
+        // Missing/malformed Profile falls back to the spec captured at open.
+        let fallback_spec = resolve_serial_reconnect_spec(&state.store, "gone", &fallback);
+        assert_eq!(fallback_spec.baud_rate, 115_200);
     }
 
     #[tokio::test]
