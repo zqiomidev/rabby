@@ -315,6 +315,18 @@ impl GuiApp {
 
 }
 impl GuiApp {
+    pub(in crate::gpu_app) fn set_exit_daemon_on_gui_close(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_app_exit_daemon_on_gui_close(yaml, enabled)
+        });
+    }
+
+}
+impl GuiApp {
     pub(in crate::gpu_app) fn set_font_weight(&mut self, weight: u32, cx: &mut Context<Self>) {
         let weight = weight.clamp(100, 900);
         self.settings_apply_patch(cx, true, move |yaml| patch_font_weight(yaml, weight));

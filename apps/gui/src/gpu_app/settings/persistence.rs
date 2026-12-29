@@ -247,6 +247,7 @@ impl GuiApp {
         self.density = extra.density;
         self.ui_scale = extra.ui_scale;
         self.close_behavior = extra.close_behavior;
+        self.exit_daemon_on_gui_close = extra.exit_daemon_on_gui_close;
         self.terminal_ui = extra.terminal;
         self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self

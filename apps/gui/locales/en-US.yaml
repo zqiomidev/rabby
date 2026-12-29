@@ -433,6 +433,8 @@ settings:
     close_behavior_option:
       tray: "Minimize to tray"
       exit: "Exit app"
+    exit_daemon_on_gui_close: "Stop background service when exiting"
+    exit_daemon_on_gui_close_desc: "Gracefully stop the Core daemon when exiting; when off only the GUI exits and the daemon and sessions keep running"
     restore_sessions: "Restore last open sessions on startup"
     restore_sessions_desc: "When off, only the default terminal opens on startup"
     reset_defaults: "Restore default settings"

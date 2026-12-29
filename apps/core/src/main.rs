@@ -275,6 +275,14 @@ async fn main() -> Result<()> {
             _ = &mut shutdown => {
                 info!("Core shutdown signal received");
                 let closed = state.shutdown(Duration::from_millis(150)).await;
+                drop(listener);
+                info!(sessions_closed = closed, "Core stopped gracefully");
+                break;
+            }
+            _ = state.wait_for_shutdown() => {
+                info!("Core shutdown requested via system.shutdown RPC");
+                let closed = state.shutdown(Duration::from_millis(150)).await;
+                drop(listener);
                 info!(sessions_closed = closed, "Core stopped gracefully");
                 break;
             }
@@ -1387,5 +1395,80 @@ mod ipc_integration_tests {
             Response::Error { code, .. } => assert_eq!(code, "data_plane_unavailable"),
             other => panic!("attach must be rejected when disabled: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_does_not_shutdown_but_system_shutdown_rpc_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(rabby_profile_store::ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            rabby_profile_store::ProfileScope::Extra,
+        )]));
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel::<Event>(16);
+        let state = Arc::new(CoreState::new(store, supervisor, events));
+        let socket = format!(
+            "pt-core-shutdown-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let listener = IpcListener::bind(&socket).await.unwrap();
+        let serve_state = Arc::clone(&state);
+        let accept_task = tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok(conn) => {
+                        let st = Arc::clone(&serve_state);
+                        tokio::spawn(async move {
+                            serve_client(conn, st).await;
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // Normal client: hello, status, then abrupt disconnect must NOT request
+        // daemon shutdown.
+        {
+            let mut client = TestClient::connect(&socket).await;
+            assert!(matches!(
+                client
+                    .call(Request::SystemHello {
+                        client_name: "shutdown-test".into(),
+                        client_source: ClientSource::Gui,
+                        protocol_version: rabby_protocol::PROTOCOL_VERSION,
+                    })
+                    .await,
+                Response::Hello { capabilities, .. }
+                    if capabilities.iter().any(|c| c == "system.shutdown")
+            ));
+            assert!(matches!(client.call(Request::SystemStatus).await, Response::Status { .. }));
+            drop(client);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!state.shutdown_requested(), "ordinary IPC disconnect must not stop Core");
+
+        // Explicit `system.shutdown` RPC asks the main loop to stop gracefully.
+        let mut client = TestClient::connect(&socket).await;
+        assert!(matches!(
+            client
+                .call(Request::SystemHello {
+                    client_name: "shutdown-test".into(),
+                    client_source: ClientSource::Gui,
+                    protocol_version: rabby_protocol::PROTOCOL_VERSION,
+                })
+                .await,
+            Response::Hello { .. }
+        ));
+        assert!(matches!(client.call(Request::SystemShutdown).await, Response::Ok));
+        assert!(state.shutdown_requested());
+        tokio::time::timeout(Duration::from_secs(1), state.wait_for_shutdown())
+            .await
+            .expect("system.shutdown wakes the main loop");
+        accept_task.abort();
     }
 }

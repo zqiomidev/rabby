@@ -121,7 +121,7 @@ Core **不做**：
 
 GPUI 进程，负责：
 
-- 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、单实例锁、等 socket 就绪），已运行则直连；GUI 关闭不停止 Core/Session。
+- 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、单实例锁、等 socket 就绪），已运行则直连。GUI 真正退出时（`app.close_behavior: exit` 关闭窗口或托盘「退出 Rabby」）默认先经 `system.shutdown` RPC 优雅停止 Core daemon（`app.exit_daemon_on_gui_close: true`，2s 超时兜底不阻塞退出；Core 不可用/失败仅退出 GUI）；`close_behavior: tray` 隐藏到托盘不退出 GUI 也不停止 Core；关闭 `exit_daemon_on_gui_close` 后仅退出 GUI、Core 与会话继续运行。普通客户端 IPC 断开不会触发 daemon 退出。
 - **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。
 
 - 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段顺序 `[插件更多?] → [命令栏显隐] → [日志录制] → [重新连接(最右)]`）；水平/垂直分屏暂缓。
@@ -146,7 +146,7 @@ GUI **不持有**：
 
 `clap` 进程，薄客户端，负责：
 
-- `core status` / `core metrics` / `core mcp <status|start|stop|restart>`：查询 Core 状态与性能计数、查询或控制内嵌 MCP HTTP 监听（状态结构与 `core status` 的 `mcp_http` 一致，绝不含 Token）。
+- `core status` / `core metrics` / `core shutdown` / `core mcp <status|start|stop|restart>`：查询 Core 状态与性能计数、请求 Core 优雅退出（`system.shutdown`，关闭会话/收尾状态日志后退出）、查询或控制内嵌 MCP HTTP 监听（状态结构与 `core status` 的 `mcp_http` 一致，绝不含 Token）。
 
 - `profile list/validate/show/create/delete/save/watch/import`：`create/delete` 经 Core `profile.create/delete`；`import` 为本地 YAML 导入（校验 + 原子写，不连接 Core）；`save` 按文档语义经 Core 乐观锁保存。
 
@@ -389,6 +389,7 @@ GUI **不持有**：
 | --- | --- |
 | `system.hello` | 唯一握手：协议版本校验、能力列表、客户端信息 |
 | `system.status` | Core 状态、版本、运行时间 |
+| `system.shutdown` | 请求 Core 优雅退出（返回 `Ok` 后主循环停止 MCP HTTP、关闭会话并收尾日志/状态、持久化恢复快照、广播 `core.shutdown`、释放 IPC socket 后进程退出；插件连接被拒绝；普通 IPC 断开不触发退出） |
 | `profile.list` | Profile 摘要列表 |
 | `profile.read` | 原始文本、revision、来源 |
 | `profile.validate` | 语法、Schema、语义诊断 |
@@ -446,7 +447,7 @@ GUI **不持有**：
 | `terminal.titleChanged` | OSC 标题变化 |
 | `terminal.bell` | 铃声 |
 | `hookEvent` | 观察型 Hook 信封（`HookEvent`：`id/seq/name/version/emitted_at_ms/plugin_id/session_id/profile_id/data`；含 `hook.dropped`、`terminal.output`） |
-| `core.shutdown` | Core 即将退出 |
+| `core.shutdown` | Core 即将退出（`system.shutdown` 或进程退出信号触发优雅退出时广播） |
 
 `<1.0.0` 阶段不做向后/向前兼容，协议、事件与错误码按当前版本契约直接全量替换（见 `docs/10 §3`）：IPC 帧与事件严格解码，不存在宽松解码或未知事件保留映射；SDK 错误码为当前版本封闭集合，未知错误码按结构化 `internal_error`（`details.wire_code` 保留原文）拒绝。SDK 完整操作/事件覆盖与不暴露理由见 `docs/10 §4.4`。
 
@@ -578,7 +579,7 @@ GUI **不持有**：
 
 ## 10. 必须通过的架构验证
 
-1. GUI 退出后 SSH Session 继续运行，重新打开 GUI 可恢复输出。
+1. GUI 退出时默认通过 `system.shutdown` 优雅关闭 Core（会话/日志/状态收尾后 daemon 退出）；`app.exit_daemon_on_gui_close: false` 时 GUI 退出后 SSH Session 继续运行，重新打开 GUI 可恢复输出。
 
 1. CLI 与 GUI 同时看到同一个 Session，并都能输入。
 

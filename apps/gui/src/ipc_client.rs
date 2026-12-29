@@ -163,6 +163,11 @@ impl IpcClient {
         self.send_request(Request::SystemStatus)
     }
 
+    /// Request graceful Core daemon shutdown (used by the GUI exit flow).
+    pub fn system_shutdown(&self) -> u64 {
+        self.send_request(Request::SystemShutdown)
+    }
+
     pub fn profile_list(&self) -> u64 {
         self.send_request(Request::ProfileList)
     }

@@ -40,7 +40,9 @@ impl GuiApp {
             ClientEvent::Connection(status) => self.handle_connection(status, cx),
             ClientEvent::RequestError { id, message } => {
                 if let Some(pending) = self.pending.remove(&id) {
-                    if matches!(
+                    if matches!(pending, Pending::SystemShutdown) {
+                        self.finish_gui_exit(cx);
+                    } else if matches!(
                         &pending,
                         Pending::ConnectionsEditFetch { .. }
                             | Pending::ConnectionsDuplicateFetch { .. }
@@ -71,6 +73,9 @@ impl GuiApp {
         if silent_ack {
             return;
         }
+        if self.gui_exit_done {
+            return;
+        }
         self.sync_visible_sessions(cx);
         cx.notify();
     }
@@ -94,6 +99,15 @@ impl GuiApp {
                 self.bootstrap_requests();
             }
             ConnectionStatus::Offline { reason } => {
+                if self.core_exiting_for_gui {
+                    // Expected disconnect caused by our own graceful shutdown
+                    // request: finish quitting instead of showing the fatal
+                    // Core-connection dialog.
+                    self.connection = status;
+                    self.pending.clear();
+                    self.finish_gui_exit(cx);
+                    return;
+                }
                 let reason = reason.clone();
                 self.data_plane_supported = false;
                 self.data_plane_attached.clear();
@@ -194,6 +208,11 @@ impl GuiApp {
                 }
                 Pending::ConnectionsDelete { id } => {
                     self.on_connections_ui_deleted(id, cx);
+                }
+                Pending::SystemShutdown => {
+                    // Core accepted the graceful shutdown request; the daemon
+                    // completes teardown and exits on its own.
+                    self.finish_gui_exit(cx);
                 }
                 _ => {}
             },
@@ -317,6 +336,11 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         match pending {
+            Pending::SystemShutdown => {
+                // Shutdown RPC failed (or Core rejected it): do not hang the
+                // GUI exit; let the bounded timeout / offline path finish.
+                self.finish_gui_exit(cx);
+            }
             Pending::Ignore | Pending::SettingsValidate => {}
             Pending::McpHttpStatus => {}
             Pending::McpHttpControl { action } => {

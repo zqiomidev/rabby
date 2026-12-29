@@ -136,6 +136,8 @@ pub(super) enum Pending {
     PluginAction { plugin_id: String, action_id: String },
     McpHttpStatus,
     McpHttpControl { action: String },
+    /// Graceful Core daemon shutdown requested by the GUI exit flow.
+    SystemShutdown,
     /// Builtin logging `toggle-recording` action (executed by Core, fixed
     /// `source=gui`); response data carries `{recording: bool}`.
     LoggingToggle { session_id: String },
@@ -348,6 +350,16 @@ pub struct GuiApp {
     pub(super) ui_scale: f32,
     /// `app.close_behavior` (default `tray`: closing hides to the tray).
     pub(super) close_behavior: CloseBehavior,
+    /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
+    /// Core daemon when the GUI process actually exits.
+    pub(super) exit_daemon_on_gui_close: bool,
+    /// Guard: `begin_gui_exit` already started the exit sequence.
+    pub(super) gui_exit_started: bool,
+    /// Guard: Core graceful shutdown was requested by this GUI exit (suppresses
+    /// the fatal "Core connection failed" dialog on the expected disconnect).
+    pub(super) core_exiting_for_gui: bool,
+    /// Guard: `cx.quit()` was already requested.
+    pub(super) gui_exit_done: bool,
     /// Native system tray controller (Windows; `None` on other platforms or
     /// if tray initialisation failed).
     pub(super) tray: Option<crate::tray::Tray>,
@@ -521,6 +533,10 @@ impl GuiApp {
             density: UiDensity::Compact,
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Tray,
+            exit_daemon_on_gui_close: true,
+            gui_exit_started: false,
+            core_exiting_for_gui: false,
+            gui_exit_done: false,
             tray: None,
             main_hwnd: None,
             terminal_ui: TerminalUiSettings::default(),
@@ -636,7 +652,6 @@ impl GuiApp {
         app.terminal_focus = Some(cx.focus_handle());
         app.window_handle = Some(window.window_handle());
         app.main_hwnd = crate::tray::native_window_id(window);
-        #[cfg(windows)]
         {
             let close_entity = cx.weak_entity();
             window.on_window_should_close(cx, move |_window, cx| {
@@ -852,16 +867,66 @@ impl GuiApp {
         }
     }
 
-    /// Main-window close interception (Windows): `app.close_behavior: tray`
-    /// hides the window to the tray and returns `false` (do not close);
-    /// otherwise the window closes normally and the GUI exits.
+    /// Main-window close interception: `app.close_behavior: tray` hides the
+    /// window to the tray and returns `false` (GUI and daemon keep running);
+    /// otherwise the GUI exit sequence starts (optionally shutting down Core
+    /// gracefully first) and the native close is deferred until quit.
     pub(super) fn on_main_window_should_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if crate::tray::should_hide_on_close(self.close_behavior, self.tray.is_some()) {
-            self.hide_main_window_to_tray(cx);
-            false
-        } else {
-            true
+        match crate::exit_flow::main_window_close_action(
+            self.close_behavior,
+            self.tray.is_some(),
+        ) {
+            crate::exit_flow::MainWindowCloseAction::HideToTray => {
+                self.hide_main_window_to_tray(cx);
+            }
+            crate::exit_flow::MainWindowCloseAction::ExitGui => {
+                self.begin_gui_exit(cx);
+            }
         }
+        false
+    }
+
+    /// Start the real GUI exit: when `app.exit_daemon_on_gui_close` is true
+    /// and Core is online, request graceful Core shutdown (`system.shutdown`)
+    /// and wait briefly for its acknowledgement/`core.shutdown` event before
+    /// quitting; a bounded timeout guarantees the GUI never hangs if Core is
+    /// slow/unavailable. When false (or Core offline), only the GUI exits.
+    pub(super) fn begin_gui_exit(&mut self, cx: &mut Context<Self>) {
+        if self.gui_exit_started {
+            return;
+        }
+        self.gui_exit_started = true;
+        self.shutdown_tray();
+        let core_online = matches!(self.connection, ConnectionStatus::Online { .. });
+        if crate::exit_flow::should_shutdown_core_on_gui_exit(
+            self.exit_daemon_on_gui_close,
+            core_online,
+        ) {
+            self.core_exiting_for_gui = true;
+            let rid = self.ipc.system_shutdown();
+            self.track(rid, Pending::SystemShutdown);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(
+                        crate::exit_flow::DAEMON_EXIT_TIMEOUT_MS,
+                    ))
+                    .await;
+                let _ = this.update(cx, |app, cx| app.finish_gui_exit(cx));
+            })
+            .detach();
+        } else {
+            self.finish_gui_exit(cx);
+        }
+    }
+
+    /// Complete the GUI exit (idempotent): remove tray icon and quit GPUI.
+    pub(super) fn finish_gui_exit(&mut self, cx: &mut Context<Self>) {
+        if self.gui_exit_done {
+            return;
+        }
+        self.gui_exit_done = true;
+        self.shutdown_tray();
+        cx.quit();
     }
 
     fn hide_main_window_to_tray(&mut self, cx: &mut Context<Self>) {
@@ -887,11 +952,10 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Tray menu "Quit Rabby": remove the tray icon and quit the GUI process.
-    /// Core daemon lifecycle is left untouched.
+    /// Tray menu "Quit Rabby": remove the tray icon and run the GUI exit
+    /// sequence (gracefully stopping Core when enabled).
     pub(super) fn quit_from_tray(&mut self, cx: &mut Context<Self>) {
-        self.shutdown_tray();
-        cx.quit();
+        self.begin_gui_exit(cx);
     }
 
     /// Remove the tray icon and stop the tray thread (idempotent).

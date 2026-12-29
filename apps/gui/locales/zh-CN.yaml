@@ -433,6 +433,8 @@ settings:
     close_behavior_option:
       tray: "最小化到托盘"
       exit: "退出程序"
+    exit_daemon_on_gui_close: "退出程序时关闭后台服务"
+    exit_daemon_on_gui_close_desc: "退出程序时优雅停止 Core 后台服务；关闭后仅退出程序，后台服务与会话继续运行"
     restore_sessions: "启动时恢复上次打开的会话"
     restore_sessions_desc: "关闭后启动时仅打开默认终端"
     reset_defaults: "恢复默认设置"

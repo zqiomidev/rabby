@@ -87,6 +87,19 @@ impl GuiApp {
                     .render(p),
             );
         }
+        let exit_daemon = self.exit_daemon_on_gui_close;
+        integration_rows.push(
+            FormRow::new(t("settings.general.exit_daemon_on_gui_close"))
+                .description(t("settings.general.exit_daemon_on_gui_close_desc"))
+                .control(toggle_switch(
+                    "settings-general-exit-daemon",
+                    p,
+                    exit_daemon,
+                    cx,
+                    move |this, cx| this.set_exit_daemon_on_gui_close(!exit_daemon, cx),
+                ))
+                .render(p),
+        );
         if crate::shell_integration::is_supported() {
             let installed = self.shell_integration_installed;
             integration_rows.push(

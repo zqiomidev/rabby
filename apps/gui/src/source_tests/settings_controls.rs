@@ -674,21 +674,40 @@ fn windows_tray_and_close_behavior_setting_are_wired_and_localized() {
     // `app.close_behavior` schema + GUI parser/patcher + settings dropdown.
     assert!(profile_model.contains("pub enum CloseBehaviorPreference"));
     assert!(profile_model.contains("pub close_behavior: Option<CloseBehaviorPreference>"));
+    assert!(profile_model.contains("pub exit_daemon_on_gui_close: bool"));
     assert!(config.contains("pub enum CloseBehavior"));
     assert!(config.contains("pub fn patch_app_close_behavior"));
+    assert!(config.contains("pub fn patch_app_exit_daemon_on_gui_close"));
     assert!(settings.contains("set_close_behavior"));
+    assert!(settings.contains("set_exit_daemon_on_gui_close"));
     assert!(settings.contains("patch_app_close_behavior"));
+    assert!(settings.contains("patch_app_exit_daemon_on_gui_close"));
     assert!(settings.contains("SettingsDropdownKind::CloseBehavior"));
     assert!(view.contains("\"settings-general-close-behavior\""));
+    assert!(view.contains("\"settings-general-exit-daemon\""));
     assert!(view.contains("SettingsDropdownKind::CloseBehavior"));
     assert!(view.contains("close_behavior_label"));
     assert!(view.contains("settings.general.close_behavior"));
+    assert!(view.contains("settings.general.exit_daemon_on_gui_close"));
+
+    // Close/exit flow: graceful Core shutdown RPC + bounded exit sequence.
+    assert!(lib.contains("pub mod exit_flow;"));
+    assert!(app.contains("begin_gui_exit"));
+    assert!(app.contains("finish_gui_exit"));
+    assert!(app.contains("core_exiting_for_gui"));
+    assert!(app.contains("system_shutdown"));
+    let exit_flow = source("exit_flow.rs");
+    assert!(exit_flow.contains("should_shutdown_core_on_gui_exit"));
+    assert!(exit_flow.contains("main_window_close_action"));
+    assert!(exit_flow.contains("DAEMON_EXIT_TIMEOUT_MS"));
 
     for text in [zh, en] {
         for key in [
             "close_behavior:",
             "close_behavior_desc:",
             "close_behavior_option:",
+            "exit_daemon_on_gui_close:",
+            "exit_daemon_on_gui_close_desc:",
             "tray:",
             "show_window:",
             "quit_app:",

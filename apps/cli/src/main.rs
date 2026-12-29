@@ -167,6 +167,8 @@ enum CoreCommands {
     Status,
     /// Print aggregate Core transport/performance counters (bytes, frames, drops, resyncs, RSS)
     Metrics,
+    /// Gracefully shut down the Core daemon (closes sessions, flushes logs/state)
+    Shutdown,
     /// Query or control Core's embedded Streamable HTTP MCP listener
     Mcp {
         #[command(subcommand)]
@@ -600,6 +602,10 @@ fn execute(
             CoreCommands::Metrics => {
                 let metrics = client.system_metrics()?;
                 print_json(&json!({"result": "metrics", "data": metrics}))
+            }
+            CoreCommands::Shutdown => {
+                client.system_shutdown()?;
+                print_json(&json!({"result": "shutdown", "data": {"shutting_down": true}}))
             }
             CoreCommands::Mcp { command } => run_core_mcp(&mut client, command),
         },
@@ -2108,7 +2114,7 @@ mod tests {
 
         let mut cmd = Cli::command();
         let core_help = cmd.find_subcommand_mut("core").unwrap().render_help().to_string();
-        for needle in ["status", "metrics", "mcp"] {
+        for needle in ["status", "metrics", "shutdown", "mcp"] {
             assert!(core_help.contains(needle), "core help missing {needle}: {core_help}");
         }
         let core_mcp_help = Cli::command()
@@ -2358,6 +2364,11 @@ mod tests {
             }
         }
         assert!(Cli::try_parse_from(["cli", "core", "mcp", "pause"]).is_err());
+        let shutdown = Cli::try_parse_from(["cli", "core", "shutdown"]).unwrap();
+        assert!(matches!(
+            shutdown.command,
+            Commands::Core { command: CoreCommands::Shutdown }
+        ));
 
         // profile create / delete
         let cli = Cli::try_parse_from(["cli", "profile", "create", "demo", "--file", "demo.yaml"])

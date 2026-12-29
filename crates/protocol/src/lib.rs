@@ -878,6 +878,11 @@ pub enum Request {
         protocol_version: u32,
     },
     SystemStatus,
+    /// Request a graceful Core daemon shutdown. Core responds `Ok`, stops the
+    /// embedded MCP HTTP listener, persists the restore snapshot, terminates
+    /// sessions/logs, broadcasts `Event::CoreShutdown`, releases the IPC
+    /// socket and exits. Ordinary IPC disconnects never trigger shutdown.
+    SystemShutdown,
 
     ProfileList,
     ProfileRead { id: String },

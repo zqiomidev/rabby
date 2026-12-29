@@ -140,6 +140,16 @@ impl BlockingClient {
         }
     }
 
+    /// Request a graceful Core daemon shutdown (`system.shutdown`). Sends
+    /// `system.hello` first so Core audits the bound client source.
+    pub fn system_shutdown(&mut self) -> Result<(), ClientError> {
+        let _ = self.system_hello()?;
+        match self.call(Request::SystemShutdown)? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
     /// List discovered plugins with validation diagnostics, grants, runtime
     /// state and declarative contributions (`plugin.list`).
     pub fn plugin_list(&mut self) -> Result<PluginListResult, ClientError> {

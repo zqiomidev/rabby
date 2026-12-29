@@ -128,6 +128,7 @@ pub const CAPABILITIES: &[&str] = &[
     "command.run",
     "terminal.snapshot",
     "system.metrics",
+    "system.shutdown",
     // Plugin / curated capability surface (docs/10 §6.4, §7).
     "plugins.manifest-v1",
     "plugins.actions",
@@ -209,6 +210,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::SessionSubscribe { .. } => PluginDecision::Denied("session.subscribe"),
         Request::SessionSetVisible { .. } => PluginDecision::Denied("session.setVisible"),
         Request::SystemMetrics => PluginDecision::Denied("system.metrics"),
+        Request::SystemShutdown => PluginDecision::Denied("system.shutdown"),
         Request::DataPlaneAttach { .. } => PluginDecision::Denied("dataPlane.attach"),
         Request::DataPlaneDetach { .. } => PluginDecision::Denied("dataPlane.detach"),
         Request::CommandRun { .. } => PluginDecision::Denied("command.run"),
@@ -248,6 +250,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::SessionSnapshotSlice { .. } => "session.snapshot.slice",
         Request::SessionSetVisible { .. } => "session.setVisible",
         Request::SystemMetrics => "system.metrics",
+        Request::SystemShutdown => "system.shutdown",
         Request::DataPlaneAttach { .. } => "dataPlane.attach",
         Request::DataPlaneDetach { .. } => "dataPlane.detach",
         Request::CommandRun { .. } => "command.run",
@@ -312,6 +315,10 @@ pub struct CoreState {
     /// Suppresses per-event persistence once graceful shutdown has captured the
     /// final session set (so `close_all` does not overwrite it with an empty list).
     shutting_down: std::sync::atomic::AtomicBool,
+    /// Set when a client explicitly requests `system.shutdown`; the daemon
+    /// main loop watches `shutdown_notify` and performs graceful teardown.
+    shutdown_requested: std::sync::atomic::AtomicBool,
+    shutdown_notify: tokio::sync::Notify,
 }
 
 /// Outcome of restoring persisted sessions after a Core restart.
@@ -343,7 +350,29 @@ impl CoreState {
             data_plane_shm: false,
             runtime_state: None,
             shutting_down: std::sync::atomic::AtomicBool::new(false),
+            shutdown_requested: std::sync::atomic::AtomicBool::new(false),
+            shutdown_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Request graceful daemon shutdown (called by `system.shutdown`). Only an
+    /// explicit RPC reaches this path; client disconnects never do.
+    pub fn request_shutdown(&self) {
+        self.shutdown_requested
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.shutdown_notify.notify_one();
+    }
+
+    /// True once `system.shutdown` was requested.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Wait until a client requests graceful shutdown via `system.shutdown`.
+    pub async fn wait_for_shutdown(&self) {
+        self.shutdown_notify.notified().await;
     }
 
     /// Attach a configured plugin manager (Core startup / tests).
@@ -900,6 +929,10 @@ impl CoreState {
                 uptime_seconds: self.started_at.elapsed().as_secs(),
                 session_count: self.supervisor.session_count(),
             },
+            Request::SystemShutdown => {
+                self.request_shutdown();
+                Response::Ok
+            }
             Request::ProfileList => Response::Profiles(self.store.list_summaries()),
             Request::ProfileRead { id: pid } => match self.store.read_document(&pid) {
                 Ok(doc) => Response::Profile(doc),
@@ -3494,6 +3527,37 @@ mod tests {
         }
         call(&state, Request::SessionClose { session_id: info.id.clone() }).await;
         call(&state, Request::SessionClose { session_id: info2.id.clone() }).await;
+    }
+
+    #[tokio::test]
+    async fn system_shutdown_rpc_requests_graceful_shutdown_once_and_emits_event() {
+        let (_dir, state) = core_state(&[]);
+        assert!(!state.shutdown_requested());
+        // Ordinary requests never request shutdown.
+        let status = call(&state, Request::SystemStatus).await;
+        assert!(matches!(status, Response::Status { .. }));
+        assert!(!state.shutdown_requested());
+        let mut events = state.events.subscribe();
+        let response = call(&state, Request::SystemShutdown).await;
+        assert!(matches!(response, Response::Ok), "unexpected: {response:?}");
+        assert!(state.shutdown_requested());
+        // Main loop wake-up signal is observable immediately.
+        tokio::time::timeout(std::time::Duration::from_secs(1), state.wait_for_shutdown())
+            .await
+            .expect("shutdown notification triggered");
+        // Running the same graceful shutdown path closes sessions and emits
+        // `core.shutdown` before exiting.
+        let closed = state.shutdown(std::time::Duration::ZERO).await;
+        assert_eq!(closed, 0);
+        let mut saw_shutdown = false;
+        while let Ok(ev) = events.try_recv() {
+            if matches!(ev, Event::CoreShutdown) {
+                saw_shutdown = true;
+            }
+        }
+        assert!(saw_shutdown, "system.shutdown must lead to core.shutdown broadcast");
+        // Capability is advertised so clients can feature-detect the RPC.
+        assert!(state.capabilities().iter().any(|c| c == "system.shutdown"));
     }
 
     #[tokio::test]

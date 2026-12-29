@@ -1431,6 +1431,11 @@ pub struct AppConfig {
     /// system tray and keep sessions running) or `exit` (quit the GUI).
     #[serde(default)]
     pub close_behavior: Option<CloseBehaviorPreference>,
+    /// When the GUI process exits (window close with `close_behavior: exit`
+    /// or tray "Quit"), gracefully shut down the Core daemon first (default
+    /// `true`). When `false`, only the GUI exits and Core/sessions keep running.
+    #[serde(default = "default_true")]
+    pub exit_daemon_on_gui_close: bool,
 }
 
 /// Global colour scheme mode (`app.theme_mode`, docs/03 §5).
@@ -2013,7 +2018,13 @@ mod tests {
         assert!(minimal.theme_mode.is_none());
         assert!(minimal.theme_light.is_none());
         assert!(minimal.close_behavior.is_none());
+        assert!(minimal.exit_daemon_on_gui_close, "defaults to shutting down Core on GUI exit");
         assert!(!minimal.reduce_motion);
+        let daemon_off: AppConfig = serde_json::from_value(serde_json::json!({
+            "exit_daemon_on_gui_close": false
+        }))
+        .unwrap();
+        assert!(!daemon_off.exit_daemon_on_gui_close);
     }
 
     #[test]

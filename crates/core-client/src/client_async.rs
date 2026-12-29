@@ -276,6 +276,17 @@ impl AsyncClient {
         }
     }
 
+    /// Request a graceful Core daemon shutdown (`system.shutdown`). Sends
+    /// `system.hello` first so Core audits the bound client source.
+    pub async fn system_shutdown(&self) -> Result<(), ClientError> {
+        let mut conn = self.connect().await?;
+        self.hello_on(&mut conn).await?;
+        match conn.call(Request::SystemShutdown).await? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
     pub async fn profile_watch(&self) -> Result<(), ClientError> {
         let mut conn = self.connect().await?;
         match conn.call(Request::ProfileWatch).await? {
