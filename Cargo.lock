@@ -7396,6 +7396,7 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "base64 0.21.7",
+ "embed-resource",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",

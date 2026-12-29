@@ -362,3 +362,22 @@ fn picker_enter_has_single_handler_and_layout_save_is_timer_armed() {
         );
     }
 }
+
+#[test]
+fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
+    let main_src = file("src/main.rs");
+    assert!(main_src.contains("windows_subsystem = \"windows\""));
+    assert!(main_src.contains("not(test)"));
+    let build_rs = file("build.rs");
+    assert!(build_rs.contains("assets/rabby.rc"));
+    let ico = std::fs::read(manifest_dir().join("assets/rabby.ico")).expect("rabby.ico");
+    assert_eq!(&ico[..4], &[0, 0, 1, 0], "ICO header");
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    assert_eq!(count, 9, "expected 9 icon sizes in rabby.ico");
+    for size in [16u32, 20, 24, 32, 40, 48, 64, 128, 256, 512] {
+        let png = manifest_dir().join(format!("assets/icons/rabby-{size}.png"));
+        assert!(png.is_file(), "missing icon size {}", png.display());
+    }
+    let svg = file("assets/rabby.svg");
+    assert!(svg.contains("viewBox=\"0 0 1024 1024\""));
+}

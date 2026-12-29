@@ -274,6 +274,12 @@ if [ "$PORTABLE_ONLY" != "1" ]; then
     "-DOUTPUT_FILE=$NSIS_OUTPUT"
     "-DPATH_HELPER=$NSIS_HELPER"
   )
+  ICON_SOURCE="$ROOT/apps/gui/assets/rabby.ico"
+  if [ -f "$ICON_SOURCE" ]; then
+    ICON_ARG="$ICON_SOURCE"
+    if command -v cygpath >/dev/null 2>&1; then ICON_ARG="$(cygpath -w "$ICON_SOURCE")"; fi
+    DEFINES+=("-DICON_PATH=$ICON_ARG")
+  fi
   if [ -f "$INSTALL_STAGE/LICENSE" ]; then DEFINES+=("-DINCLUDE_LICENSE=1"); fi
   if [ -f "$INSTALL_STAGE/README.md" ]; then DEFINES+=("-DINCLUDE_README=1"); fi
 

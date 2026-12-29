@@ -21,7 +21,13 @@
 ;   APP_VERSION4  numeric 4-part version for VIProductVersion
 ;   APP_SIZE_KB   estimated installed size in KiB
 ;   PATH_HELPER   path to rabby-path-env.ps1
+;   ICON_PATH     path to the multi-size rabby.ico
 ;   INCLUDE_LICENSE / INCLUDE_README
+
+!ifdef ICON_PATH
+  !define MUI_ICON "${ICON_PATH}"
+  !define MUI_UNICON "${ICON_PATH}"
+!endif
 
 Unicode true
 
@@ -65,6 +71,11 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUnInstDetails show
+
+!ifdef ICON_PATH
+  Icon "${ICON_PATH}"
+  UninstallIcon "${ICON_PATH}"
+!endif
 
 VIProductVersion "${APP_VERSION4}"
 VIAddVersionKey "ProductName" "${APP_NAME}"
