@@ -356,29 +356,6 @@ impl GuiApp {
             &p,
         );
 
-        // Serial sessions expose a real "change baud rate" entry next to the
-        // endpoint info (left cluster), keeping the right action segment order
-        // and hit areas untouched for every other session type.
-        let serial_baud_action = if connection_type == ConnectionType::Serial {
-            let sid = session_id.clone();
-            let pid = profile_id.clone();
-            let baud_tip = t("statusbar.change_baud_tip");
-            Some(status_segment(
-                &p,
-                StatusSegment::new("status-baud", t("statusbar.change_baud"))
-                    .icon("gear")
-                    .color(p.text_primary)
-                    .aria_label(t("statusbar.change_baud"))
-                    .tooltip(baud_tip)
-                    .on_click(move |this, _window, cx| {
-                        this.open_active_serial_baud_dialog(&sid, &pid, cx);
-                    }),
-                cx,
-            ))
-        } else {
-            None
-        };
-
         let view = self.session_stats.get(&session_id);
         let stats = view.map(|v| v.stats).unwrap_or_default();
         let in_rate = view.map(|v| v.input_rate).unwrap_or(0.0);
@@ -446,6 +423,29 @@ impl GuiApp {
             ));
         }
 
+        // Serial sessions expose a real "change baud rate" segment in the
+        // right action cluster, immediately left of reconnect; every other
+        // session type omits it without affecting the fixed segment order.
+        let serial_baud_action = if connection_type == ConnectionType::Serial {
+            let sid = session_id.clone();
+            let pid = profile_id.clone();
+            let baud_tip = t("statusbar.change_baud_tip");
+            Some(status_segment(
+                &p,
+                StatusSegment::new("status-baud", t("statusbar.change_baud"))
+                    .icon("gear")
+                    .color(p.text_primary)
+                    .aria_label(t("statusbar.change_baud"))
+                    .tooltip(baud_tip)
+                    .on_click(move |this, _window, cx| {
+                        this.open_active_serial_baud_dialog(&sid, &pid, cx);
+                    }),
+                cx,
+            ))
+        } else {
+            None
+        };
+
         let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
         let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
         let reconnect_id = session_id.clone();
@@ -480,11 +480,11 @@ impl GuiApp {
             .font_family(mono_font())
             .child(identity)
             .child(target_seg)
-            .children(serial_baud_action)
             .child(div().flex_1().min_w(p.metric_rem(MetricsKey::SpaceXs)))
             .child(stats_group)
             .children(plugin_more)
             .children(plugin_segments)
+            .children(serial_baud_action)
             .child(reconnect)
             .into_any_element()
     }

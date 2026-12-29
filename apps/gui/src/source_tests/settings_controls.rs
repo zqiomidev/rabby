@@ -82,24 +82,28 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
 
     // Status-bar right action order is strictly plugin-more -> native
     // segments (command-bar toggle then logging) -> external plugin segments
-    // -> reconnect (rightmost).
+    // -> serial baud action (serial sessions only) -> reconnect (rightmost).
     let more_at = status_bar
         .find(".children(plugin_more)")
         .expect("plugin_more in status bar");
     let segments_at = status_bar
         .find(".children(plugin_segments)")
         .expect("plugin_segments in status bar");
+    let baud_at = status_bar
+        .find(".children(serial_baud_action)")
+        .expect("serial baud action in status bar");
     let reconnect_at = status_bar
         .find(".child(reconnect)")
         .expect("reconnect in status bar");
     assert!(
-        more_at < segments_at && segments_at < reconnect_at,
+        more_at < segments_at && segments_at < baud_at && baud_at < reconnect_at,
         "status bar action segment order"
     );
     assert!(status_bar.contains("render_command_bar_segment"));
     assert!(status_bar.contains("render_recording_segment"));
     assert!(status_bar.contains("status-dock-toggle"));
     assert!(status_bar.contains("status-recording"));
+    assert!(status_bar.contains("status-baud"));
     assert!(status_bar.contains("status-reconnect"));
     assert!(status_bar.contains("topbar.hide_command_bar"));
     assert!(status_bar.contains("topbar.show_command_bar"));
