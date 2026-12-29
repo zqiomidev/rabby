@@ -10,7 +10,7 @@ use rabby_protocol::{
 use serde_json::json;
 
 use crate::dto::{
-    source_name, CommandRunResult, HelloInfo, PluginListResult, ProfileListResult,
+    source_name, CommandRunResult, SftpListResult, SftpStagedResult, SftpTransferResult, SftpTransfersResult, HelloInfo, PluginListResult, ProfileListResult,
     ProfileSaveResult, ProfileShowResult, ProfileValidateResult, SessionCloseResult,
     SessionFocusResult, SessionInputResult, SessionListResult, SessionLoggingResult,
     ProfileImportResult, SessionOpenResult, SessionReconnectResult, SessionResizeResult, SessionSnapshotResult,
@@ -22,7 +22,8 @@ use crate::params::{
     ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
     SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
-    SessionWaitParams,
+    SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
+    SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
@@ -607,6 +608,150 @@ impl BlockingClient {
         })? {
             Response::Snapshot(snapshot) => Ok(snapshot),
             other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    // ---- SFTP file operations (docs/15; CLI + MCP) ----
+
+    pub fn sftp_open(&mut self, params: SftpSessionParams) -> Result<SftpListResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpOpen { session_id: params.session_id })? {
+            Response::SftpListed { session_id, path, files } => Ok(SftpListResult { session_id, path, files }),
+            other => Err(unexpected_response("sftpListed", &other)),
+        }
+    }
+
+    pub fn sftp_close(&mut self, params: SftpSessionParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpClose { session_id: params.session_id })? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn sftp_list(&mut self, params: SftpPathParams) -> Result<SftpListResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpList { session_id: params.session_id, path: params.path })? {
+            Response::SftpListed { session_id, path, files } => Ok(SftpListResult { session_id, path, files }),
+            other => Err(unexpected_response("sftpListed", &other)),
+        }
+    }
+
+    pub fn sftp_mkdir(&mut self, params: SftpPathParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpMkdir { session_id: params.session_id, path: params.path })? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn sftp_rename(&mut self, params: SftpRenameParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpRename {
+            session_id: params.session_id,
+            from: params.from,
+            to: params.to,
+            overwrite: params.overwrite,
+        })? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn sftp_delete(&mut self, params: SftpDeleteParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpDelete {
+            session_id: params.session_id,
+            path: params.path,
+            recursive: params.recursive,
+        })? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn sftp_upload(&mut self, params: SftpUploadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpUpload {
+            session_id: params.session_id,
+            local_paths: params.local_paths,
+            remote_dir: params.remote_dir,
+            overwrite: params.overwrite,
+        })? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
+    pub fn sftp_download(&mut self, params: SftpDownloadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpDownload {
+            session_id: params.session_id,
+            remote_paths: params.remote_paths,
+            local_dir: params.local_dir,
+            overwrite: params.overwrite,
+        })? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
+    pub fn sftp_cancel(&mut self, params: SftpCancelParams) -> Result<(), ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpCancel {
+            session_id: params.session_id,
+            transfer_id: params.transfer_id,
+        })? {
+            Response::Ok => Ok(()),
+            other => Err(unexpected_response("ok", &other)),
+        }
+    }
+
+    pub fn sftp_transfers(&mut self, params: SftpSessionParams) -> Result<SftpTransfersResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpTransfers { session_id: params.session_id })? {
+            Response::SftpTransfers { transfers } => Ok(SftpTransfersResult { transfers }),
+            other => Err(unexpected_response("sftpTransfers", &other)),
+        }
+    }
+
+    pub fn sftp_stage_download(&mut self, params: SftpDownloadParams) -> Result<SftpStagedResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SftpStageDownload {
+            session_id: params.session_id,
+            remote_paths: params.remote_paths,
+        })? {
+            Response::SftpStaged { entries } => Ok(SftpStagedResult { entries }),
+            other => Err(unexpected_response("sftpStaged", &other)),
+        }
+    }
+
+    // ---- SCP file operations (docs/15; CLI + MCP, no GUI) ----
+
+    pub fn scp_upload(&mut self, params: ScpUploadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::ScpUpload {
+            session_id: params.session_id,
+            local_paths: params.local_paths,
+            remote_target: params.remote_target,
+            recursive: params.recursive,
+            preserve_times: params.preserve_times,
+        })? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
+        }
+    }
+
+    pub fn scp_download(&mut self, params: ScpDownloadParams) -> Result<SftpTransferResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::ScpDownload {
+            session_id: params.session_id,
+            remote_paths: params.remote_paths,
+            local_target: params.local_target,
+            recursive: params.recursive,
+        })? {
+            Response::SftpTransfer { transfer } => Ok(SftpTransferResult { transfer }),
+            other => Err(unexpected_response("sftpTransfer", &other)),
         }
     }
 }

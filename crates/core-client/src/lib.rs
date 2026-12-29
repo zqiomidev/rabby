@@ -28,7 +28,8 @@ pub use dto::{
     PluginListResult, ProfileImportResult, ProfileListResult, ProfileSaveResult, ProfileShowResult,
     ProfileValidateResult, SessionCloseResult, SessionFocusResult, SessionInputResult,
     SessionListResult, SessionLoggingResult, SessionOpenResult, SessionReconnectResult,
-    SessionResizeResult, SessionSnapshotResult, SessionStatsResult, SystemStatus, WaitMatch,
+    SessionResizeResult, SessionSnapshotResult, SessionStatsResult, SftpListResult,
+    SftpStagedResult, SftpTransferResult, SftpTransfersResult, SystemStatus, WaitMatch,
 };
 pub use error::{
     response_name, unexpected_response, ClientError, CORE_UNAVAILABLE, INVALID_ARGUMENT,
@@ -46,7 +47,9 @@ pub use params::{
     ProfileImportParams, ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
     SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
     SessionReadParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
-    SessionStatsParams, SessionWaitParams, SnapshotFormat, WaitOptions,
+    SessionStatsParams, SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams,
+    SftpDeleteParams, SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams,
+    SftpUploadParams, SnapshotFormat, WaitOptions,
 };
 pub use permissions::{PermissionDenied, PermissionPolicy};
 pub use rabby_profile::{
