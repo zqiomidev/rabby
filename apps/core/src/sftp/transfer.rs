@@ -45,7 +45,7 @@ impl TransferControl {
 }
 
 /// Throttled progress emitter. Final states are always emitted immediately.
-struct Progress {
+pub(crate) struct Progress {
     info: Arc<Mutex<SftpTransferInfo>>,
     events: broadcast::Sender<Event>,
     control: Arc<TransferControl>,
@@ -53,7 +53,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(info: SftpTransferInfo, events: broadcast::Sender<Event>, control: Arc<TransferControl>) -> Self {
+    pub(crate) fn new(info: SftpTransferInfo, events: broadcast::Sender<Event>, control: Arc<TransferControl>) -> Self {
         Self {
             info: Arc::new(Mutex::new(info)),
             events,
@@ -66,7 +66,7 @@ impl Progress {
         self.info.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    fn advance(&self, bytes: u64) {
+    pub(crate) fn advance(&self, bytes: u64) {
         {
             let mut info = self.info.lock().unwrap_or_else(|p| p.into_inner());
             info.transferred = info.transferred.saturating_add(bytes);
@@ -85,7 +85,7 @@ impl Progress {
         }
     }
 
-    fn finish(&self, state: SftpTransferState, error: Option<(&'static str, String)>) {
+    pub(crate) fn finish(&self, state: SftpTransferState, error: Option<(&'static str, String)>) {
         {
             let mut info = self.info.lock().unwrap_or_else(|p| p.into_inner());
             info.state = state;
@@ -95,7 +95,7 @@ impl Progress {
         let _ = self.events.send(Event::SftpTransferProgress(self.snapshot()));
     }
 
-    fn check_cancel(&self) -> Result<(), SftpRpcError> {
+    pub(crate) fn check_cancel(&self) -> Result<(), SftpRpcError> {
         if self.control.is_cancelled() {
             return Err(SftpRpcError::new("sftp_cancelled", "transfer cancelled"));
         }
@@ -184,6 +184,115 @@ impl TransferJob {
             Ok(()) => progress.finish(SftpTransferState::Done, None),
             Err(e) => {
                 let state = if e.code == "sftp_cancelled" {
+                    SftpTransferState::Cancelled
+                } else {
+                    SftpTransferState::Error
+                };
+                progress.finish(state, Some((e.code, e.message)));
+            }
+        }
+    }
+}
+
+/// A scheduled transfer: either SFTP (over a cached session) or SCP (one-shot
+/// SSH connection). Both share cancellation, progress events and lifecycle.
+pub(crate) enum Job {
+    Sftp(TransferJob),
+    Scp(ScpJob),
+}
+
+impl Job {
+    pub(crate) async fn run(self) {
+        match self {
+            Job::Sftp(job) => job.run().await,
+            Job::Scp(job) => job.run().await,
+        }
+    }
+}
+
+/// One-shot SCP transfer job (docs/15 §SCP).
+pub(crate) struct ScpJob {
+    pub(crate) info: SftpTransferInfo,
+    pub(crate) control: Arc<TransferControl>,
+    pub(crate) events: broadcast::Sender<Event>,
+    pub(crate) spec: rabby_adapter_ssh::SshSpawnSpec,
+    pub(crate) resolver: rabby_secrets::SecretResolver,
+    pub(crate) kind: ScpJobKind,
+}
+
+pub(crate) enum ScpJobKind {
+    Upload {
+        local_paths: Vec<PathBuf>,
+        remote_target: String,
+        recursive: bool,
+        preserve_times: bool,
+    },
+    Download {
+        remote_paths: Vec<String>,
+        local_target: PathBuf,
+        recursive: bool,
+    },
+}
+
+impl ScpJob {
+    pub(crate) async fn run(self) {
+        use rabby_adapter_ssh::scp::ScpSession;
+        let progress = Arc::new(Progress::new(
+            self.info.clone(),
+            self.events.clone(),
+            Arc::clone(&self.control),
+        ));
+        let result: Result<(), SftpRpcError> = async {
+            let (sink, recursive, remote_paths) = match &self.kind {
+                ScpJobKind::Upload { remote_target, recursive, .. } => {
+                    (true, *recursive, vec![remote_target.clone()])
+                }
+                ScpJobKind::Download { remote_paths, recursive, .. } => {
+                    (false, *recursive, remote_paths.clone())
+                }
+            };
+            let mut session = ScpSession::connect(
+                &self.spec,
+                &self.resolver,
+                sink,
+                recursive,
+                matches!(self.kind, ScpJobKind::Upload { preserve_times: true, .. }),
+                &remote_paths,
+            )
+            .await
+            .map_err(map_adapter)?;
+            let out = match self.kind {
+                ScpJobKind::Upload { local_paths, recursive, preserve_times, .. } => {
+                    let on_progress: Arc<dyn Fn(u64) + Send + Sync> = {
+                        let p = Arc::clone(&progress);
+                        Arc::new(move |bytes| p.advance(bytes))
+                    };
+                    let is_cancelled: Arc<dyn Fn() -> bool + Send + Sync> = {
+                        let c = Arc::clone(&self.control);
+                        Arc::new(move || c.is_cancelled())
+                    };
+                    session.run_upload(&local_paths, recursive, preserve_times, on_progress, is_cancelled).await
+                }
+                ScpJobKind::Download { local_target, .. } => {
+                    let on_progress: Arc<dyn Fn(u64) + Send + Sync> = {
+                        let p = Arc::clone(&progress);
+                        Arc::new(move |bytes| p.advance(bytes))
+                    };
+                    let is_cancelled: Arc<dyn Fn() -> bool + Send + Sync> = {
+                        let c = Arc::clone(&self.control);
+                        Arc::new(move || c.is_cancelled())
+                    };
+                    session.run_download(&local_target, on_progress, is_cancelled).await
+                }
+            };
+            session.disconnect().await;
+            out.map_err(map_adapter)
+        }
+        .await;
+        match result {
+            Ok(()) => progress.finish(SftpTransferState::Done, None),
+            Err(e) => {
+                let state = if e.code == "scp_cancelled" || e.code == "sftp_cancelled" {
                     SftpTransferState::Cancelled
                 } else {
                     SftpTransferState::Error

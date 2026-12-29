@@ -178,6 +178,64 @@ fn sftp_requests_responses_and_events_roundtrip() {
 }
 
 #[test]
+fn scp_requests_roundtrip() {
+    let up: Message = serde_json::from_value(json!({
+        "kind": "request",
+        "id": 9,
+        "body": {
+            "method": "scpUpload",
+            "params": {
+                "session_id": "s-1",
+                "local_paths": ["C:/tmp/a.txt"],
+                "remote_target": "/home/user/a.txt",
+                "recursive": true,
+                "preserve_times": true
+            }
+        }
+    }))
+    .unwrap();
+    match &up {
+        Message::Request {
+            id: 9,
+            body: Request::ScpUpload { recursive, preserve_times, .. },
+        } => {
+            assert!(*recursive);
+            assert!(*preserve_times);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert_eq!(value(&serde_json::to_string(&up).unwrap()), json!({
+        "kind": "request",
+        "id": 9,
+        "body": {
+            "method": "scpUpload",
+            "params": {
+                "session_id": "s-1",
+                "local_paths": ["C:/tmp/a.txt"],
+                "remote_target": "/home/user/a.txt",
+                "recursive": true,
+                "preserve_times": true
+            }
+        }
+    }));
+    let down: Message = serde_json::from_value(json!({
+        "kind": "request",
+        "id": 10,
+        "body": {
+            "method": "scpDownload",
+            "params": {
+                "session_id": "s-1",
+                "remote_paths": ["/home/user/a.txt"],
+                "local_target": "C:/tmp",
+                "recursive": false
+            }
+        }
+    }))
+    .unwrap();
+    assert!(matches!(down, Message::Request { id: 10, body: Request::ScpDownload { .. } }));
+}
+
+#[test]
 fn unknown_method_and_event_are_rejected() {
     assert!(serde_json::from_value::<Message>(json!({
         "kind": "request",

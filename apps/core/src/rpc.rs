@@ -228,7 +228,9 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         | Request::SftpDownload { .. }
         | Request::SftpStageDownload { .. }
         | Request::SftpCancel { .. }
-        | Request::SftpTransfers { .. } => PluginDecision::Denied("sftp"),
+        | Request::SftpTransfers { .. }
+        | Request::ScpUpload { .. }
+        | Request::ScpDownload { .. } => PluginDecision::Denied("sftp"),
     }
 }
 
@@ -284,6 +286,8 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::SftpStageDownload { .. } => "sftp.stageDownload",
         Request::SftpCancel { .. } => "sftp.cancel",
         Request::SftpTransfers { .. } => "sftp.transfers",
+        Request::ScpUpload { .. } => "scp.upload",
+        Request::ScpDownload { .. } => "scp.download",
     }
 }
 
@@ -1419,6 +1423,28 @@ impl CoreState {
             Request::SftpTransfers { session_id } => Response::SftpTransfers {
                 transfers: self.sftp.active_transfers(&session_id),
             },
+            Request::ScpUpload { session_id, local_paths, remote_target, recursive, preserve_times } => {
+                match self.sftp_connect_spec(&session_id).await {
+                    Ok((spec, resolver)) => match self.sftp.scp_upload(
+                        &session_id, &spec, &resolver, &local_paths, &remote_target, recursive, preserve_times,
+                    ).await {
+                        Ok(transfer) => Response::SftpTransfer { transfer },
+                        Err(e) => e.into_response(),
+                    },
+                    Err(e) => e.into_response(),
+                }
+            }
+            Request::ScpDownload { session_id, remote_paths, local_target, recursive } => {
+                match self.sftp_connect_spec(&session_id).await {
+                    Ok((spec, resolver)) => match self.sftp.scp_download(
+                        &session_id, &spec, &resolver, &remote_paths, &local_target, recursive,
+                    ).await {
+                        Ok(transfer) => Response::SftpTransfer { transfer },
+                        Err(e) => e.into_response(),
+                    },
+                    Err(e) => e.into_response(),
+                }
+            }
         }
     }
 
@@ -5110,10 +5136,12 @@ mod tests {
             Request::SftpStageDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()] },
             Request::SftpCancel { session_id: "s-missing".into(), transfer_id: "t-1".into() },
             Request::SftpTransfers { session_id: "s-missing".into() },
+            Request::ScpUpload { session_id: "s-missing".into(), local_paths: vec!["C:/a".into()], remote_target: "/tmp".into(), recursive: false, preserve_times: false },
+            Request::ScpDownload { session_id: "s-missing".into(), remote_paths: vec!["/a".into()], local_target: "C:/tmp".into(), recursive: false },
         ];
         for req in requests {
             let name = audit_operation_name(&req);
-            assert!(name.starts_with("sftp."), "audit name for {name}");
+            assert!(name.starts_with("sftp.") || name.starts_with("scp."), "audit name for {name}");
             assert!(matches!(plugin_decision(&req), PluginDecision::Denied("sftp")));
             let resp = call(&state, req).await;
             if let Response::Error { code, message, .. } = resp {

@@ -1158,6 +1158,27 @@ pub enum Request {
     },
     /// Query currently active transfers for a session.
     SftpTransfers { session_id: String },
+
+    // ---- SCP file copy (SSH sessions only; docs/15) ----
+    /// Copy local files/directories to a remote path using the SCP v1 protocol.
+    /// `remote_target` is a POSIX path passed to the remote `scp -t` binary.
+    ScpUpload {
+        session_id: String,
+        local_paths: Vec<String>,
+        remote_target: String,
+        #[serde(default)]
+        recursive: bool,
+        #[serde(default)]
+        preserve_times: bool,
+    },
+    /// Copy remote files/directories into a local directory using SCP v1.
+    ScpDownload {
+        session_id: String,
+        remote_paths: Vec<String>,
+        local_target: String,
+        #[serde(default)]
+        recursive: bool,
+    },
 }
 
 /// Core -> Client responses.

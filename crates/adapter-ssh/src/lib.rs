@@ -13,6 +13,7 @@
 mod config;
 mod forward;
 mod known_hosts;
+pub mod scp;
 pub mod sftp;
 mod proxy;
 mod x11;
@@ -139,13 +140,18 @@ pub enum AdapterError {
         code: &'static str,
         message: String,
     },
+    #[error("SCP error ({code}): {message}")]
+    Scp {
+        code: &'static str,
+        message: String,
+    },
 }
 
 impl AdapterError {
     /// Stable RPC error code surfaced by `apps/core` (`session.open`, `sftp.*`).
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Sftp { code, .. } => code,
+            Self::Sftp { code, .. } | Self::Scp { code, .. } => code,
             Self::NotSsh | Self::Config(_) | Self::PassphraseRequired { .. } => "ssh_config_error",
             Self::KnownHosts(_) => "ssh_known_hosts_error",
             Self::Connect { .. } => "ssh_connect_failed",
