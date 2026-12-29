@@ -5,7 +5,7 @@
 ## 1. 项目定位（必须遵守）
 
 - **禁止考虑任何兼容（总则，优先级最高）**：产品当前**未发布**，在版本 **`< 1.0.0`** 之前，**一律禁止考虑、设计或实现任何形式的向后/向前兼容**——涵盖旧名/别名兼容、旧数据目录与配置文件迁移、keyring 服务名回退、协议/IPC/错误码兼容、插件 API 与 ID 前缀兼容、CLI 参数兼容、旧版本行为兼容等**所有兼容**。改名、改结构、改字段时直接全量替换并删除旧路径，不写兼容分支、不保留回退、不加迁移层；直到版本达到 `1.0.0` 才重新评估兼容策略。（本条优先于其余所有条款中任何暗示兼容或迁移的表述。）
-- 产品名 **Rabby**（`Cargo.toml`、crate、二进制、默认路径、keyring 服务名均已是 rabby；不做旧名兼容/别名）。品牌唯一源为 `crates/brand/src/lib.rs`（包 `rabby-brand`）静态 Rust 常量，业务代码优先引用 `rabby_brand::*` 而非散写字面量；`cargo run -p brand-tool -- check` 校验与 Cargo 元信息一致，未来整体改名执行 `cargo run -p brand-tool -- rename <NewName>` 并同步检查/提交。
+- 产品名 **Rabby**（`Cargo.toml`、crate、二进制、默认路径、keyring 服务名均已是 rabby；不做旧名兼容/别名）。品牌唯一源为 `crates/brand/src/lib.rs`（包 `rabby-brand`）静态 Rust 常量，业务代码优先引用 `rabby_brand::*` 而非散写字面量；校验与改名逻辑内置在 `rabby_brand::tool`（不保留独立 `brand-tool` target），`cargo test -p rabby-brand` 校验与 Cargo 元信息一致，未来整体改名调用 `rabby_brand::tool::rename` 并同步检查/提交。
 - 以配置文件为唯一控制面：**YAML 单格式，不支持 TOML**（`docs/03-profile-spec.md`）；用户界面统一称「配置 / 配置和连接 / 配置文件」，协议/内部数据结构沿用 `Profile` 命名。
 - **Core daemon 是唯一事实来源**；GUI / CLI / MCP Server 是薄客户端；不直接读写终端模型/PTY/SSH 连接或用户配置文件（经 Core）。
 - **MCP 身份是 MCP Server**（`docs/06-mcp-server.md`）：本产品对外暴露终端控制 Tools 供外部 Agent 调用；**不做 MCP Client**，不连接第三方 MCP Server，不做 MCP 管理面板。可选的嵌入式 Streamable HTTP 安全配置见 docs/06 §4。
@@ -107,7 +107,7 @@ bash scripts/perf/run-perf.sh
 
 ## 7. 代码规范
 
-- Rust 2021；workspace 元信息与依赖版本统一在根 `Cargo.toml` 的 `[workspace.package]` / `[workspace.dependencies]`，子 crate 使用 `*.workspace = true` 继承，禁止写死元信息。品牌名/环境变量前缀/二进制名/数据目录名/服务名不散写，统一引用 `crates/brand`（源：`crates/brand/src/lib.rs`）；改名用 `cargo run -p brand-tool -- rename <Name>`，一致性用 `cargo run -p brand-tool -- check`。
+- Rust 2021；workspace 元信息与依赖版本统一在根 `Cargo.toml` 的 `[workspace.package]` / `[workspace.dependencies]`，子 crate 使用 `*.workspace = true` 继承，禁止写死元信息。品牌名/环境变量前缀/二进制名/数据目录名/服务名不散写，统一引用 `crates/brand`（源：`crates/brand/src/lib.rs`，校验/改名逻辑在 `rabby_brand::tool`，被 CLI/Core/GUI 三个目标共用）；一致性用 `cargo test -p rabby-brand`，改调用 `rabby_brand::tool::rename`。
 - 分层依赖：`protocol` 不依赖 tokio/gpui/适配器；`profile` 不依赖 GUI；`session` 依赖 `profile`/`protocol`/`TerminalIo`，不依赖具体适配器；`cli`/`mcp-server` 经 `core-client` 调 Core，可依赖 `protocol`/`ipc`；`gui` 不依赖 `adapter-*`；`core` 是组合根。
 - 错误：库用 `thiserror`，应用用 `anyhow`；面向 CLI/MCP 的错误统一 `{code, message}`，错误码稳定可测。
 - 秘密用 `secrecy`/`SecretString`，`Debug`/日志必须脱敏；不记录完整环境变量/敏感参数。

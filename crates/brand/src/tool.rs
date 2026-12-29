@@ -1,26 +1,30 @@
 //! Brand source validation and whole-repository rename helper.
 //!
-//! `check` validates `crates/brand/src/lib.rs` against `Cargo.toml` workspace
-//! metadata. `rename <DisplayName>` rewrites the display name, slug and env
-//! prefix across text files and renames matching file paths.
+//! This module lives inside the `rabby-brand` library so the repository does
+//! not need a separate `brand-tool` binary target. `check` validates
+//! `crates/brand/src/lib.rs` against `Cargo.toml` workspace metadata;
+//! `rename` rewrites the display name, slug and env prefix across text files
+//! and renames matching file paths.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
 const BRAND_SOURCE: &str = "crates/brand/src/lib.rs";
 
-struct Brand {
-    display_name: String,
-    slug: String,
-    env_prefix: String,
-    data_dir: String,
-    repository: String,
-    homepage: String,
-    authors: String,
-    description: String,
-    keywords: String,
+/// Parsed brand constants from `crates/brand/src/lib.rs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Brand {
+    pub display_name: String,
+    pub slug: String,
+    pub env_prefix: String,
+    pub data_dir: String,
+    pub repository: String,
+    pub homepage: String,
+    pub authors: String,
+    pub description: String,
+    pub keywords: String,
 }
 
 fn const_str(text: &str, name: &str) -> Option<String> {
@@ -35,11 +39,10 @@ fn const_required(text: &str, name: &str) -> Result<String, String> {
 }
 
 impl Brand {
-    fn parse(path: &Path) -> Result<Self, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        // DESCRIPTION is written across two lines; normalize whitespace/newlines
-        // between the `=` and the string literal is not needed because all
-        // other constants are single-line and DESCRIPTION is handled below.
+    /// Parse brand constants from `crates/brand/src/lib.rs` under `root`.
+    pub fn parse(root: &Path) -> Result<Self, String> {
+        let path = root.join(BRAND_SOURCE);
+        let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         Ok(Self {
             display_name: const_required(&text, "DISPLAY_NAME")?,
             slug: const_required(&text, "SLUG")?,
@@ -53,7 +56,8 @@ impl Brand {
         })
     }
 
-    fn validate(&self) -> Result<(), String> {
+    /// Basic structural validation of the parsed brand constants.
+    pub fn validate(&self) -> Result<(), String> {
         if self.display_name.trim().is_empty() {
             return Err("display_name must not be empty".into());
         }
@@ -98,8 +102,9 @@ fn parse_description(text: &str) -> Result<String, String> {
     Ok(text[quote + 1..end].to_string())
 }
 
-fn check_cargo(brand: &Brand) -> Result<(), String> {
-    let text = fs::read_to_string("Cargo.toml").map_err(|e| format!("read Cargo.toml: {e}"))?;
+fn check_cargo(root: &Path, brand: &Brand) -> Result<(), String> {
+    let path = root.join("Cargo.toml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let expected = [
         format!("authors = [\"{}\"]", brand.authors),
         format!("repository = \"{}\"", brand.repository),
@@ -124,6 +129,26 @@ fn check_cargo(brand: &Brand) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Validate brand constants against `Cargo.toml` metadata under `root`.
+pub fn check(root: &Path) -> Result<(), String> {
+    let brand = Brand::parse(root)?;
+    brand.validate()?;
+    check_cargo(root, &brand)
+}
+
+/// Render a human-readable summary of the brand constants under `root`.
+pub fn show(root: &Path) -> Result<String, String> {
+    let brand = Brand::parse(root)?;
+    Ok(format!(
+        "display_name = {}\nslug = {}\nenv_prefix = {}\ndata_dir = {}\nrepository = {}\n",
+        brand.display_name,
+        brand.slug,
+        brand.env_prefix,
+        brand.data_dir,
+        brand.repository
+    ))
 }
 
 fn skip_dir(name: &str) -> bool {
@@ -176,7 +201,11 @@ fn replace_tokens(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
-fn rename(brand: &Brand, new_display: &str) -> Result<(), String> {
+/// Rewrite the whole repository under `root` to a new display name.
+///
+/// Returns a one-line summary of the rename result.
+pub fn rename(root: &Path, new_display: &str) -> Result<String, String> {
+    let brand = Brand::parse(root)?;
     let new_slug: String = new_display
         .chars()
         .flat_map(|c| c.to_lowercase())
@@ -198,7 +227,7 @@ fn rename(brand: &Brand, new_display: &str) -> Result<(), String> {
         pairs.push((brand.data_dir.clone(), new_slug.clone()));
     }
     let mut files = Vec::new();
-    collect_files(Path::new("."), &mut files)?;
+    collect_files(root, &mut files)?;
     let mut changed = 0usize;
     let mut renamed_paths = Vec::new();
     for path in &files {
@@ -223,42 +252,35 @@ fn rename(brand: &Brand, new_display: &str) -> Result<(), String> {
     for (from, to) in renamed_paths {
         fs::rename(&from, &to).map_err(|e| format!("rename {} -> {}: {e}", from.display(), to.display()))?;
     }
-    println!("renamed brand -> {new_display} (slug {new_slug}, env {new_env}); files changed: {changed}");
-    Ok(())
+    Ok(format!(
+        "renamed brand -> {new_display} (slug {new_slug}, env {new_env}); files changed: {changed}"
+    ))
 }
 
-fn main() {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() {
-        eprintln!("usage: brand-tool <show|check|rename <NewDisplayName>>");
-        std::process::exit(2);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .canonicalize()
+            .expect("workspace root")
     }
-    let brand = match Brand::parse(Path::new(BRAND_SOURCE)) {
-        Ok(b) => b,
-        Err(err) => {
-            eprintln!("brand-tool: {err}");
-            std::process::exit(1);
-        }
-    };
-    let result = match args.as_slice() {
-        [cmd] if cmd == "show" => {
-            println!("display_name = {}", brand.display_name);
-            println!("slug = {}", brand.slug);
-            println!("env_prefix = {}", brand.env_prefix);
-            println!("data_dir = {}", brand.data_dir);
-            println!("repository = {}", brand.repository);
-            Ok(())
-        }
-        [cmd] if cmd == "check" => brand.validate().and_then(|_| {
-            check_cargo(&brand)?;
-            println!("{BRAND_SOURCE} and Cargo.toml metadata are consistent");
-            Ok(())
-        }),
-        [cmd, name] if cmd == "rename" => rename(&brand, name),
-        _ => Err("usage: brand-tool <show|check|rename <NewDisplayName>>".into()),
-    };
-    if let Err(err) = result {
-        eprintln!("brand-tool: {err}");
-        std::process::exit(1);
+
+    #[test]
+    fn cargo_metadata_matches_brand_constants() {
+        let root = workspace_root();
+        check(&root).expect("crates/brand/src/lib.rs and Cargo.toml metadata are consistent");
+        let summary = show(&root).expect("brand summary");
+        assert!(summary.contains("display_name = Rabby"));
+        assert!(summary.contains("slug = rabby"));
+    }
+
+    #[test]
+    fn brand_constants_validate() {
+        let brand = Brand::parse(&workspace_root()).expect("brand constants");
+        brand.validate().expect("valid brand constants");
     }
 }

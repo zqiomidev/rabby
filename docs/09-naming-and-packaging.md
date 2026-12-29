@@ -15,12 +15,12 @@ updated: 2026-12-29
 产品、crate、二进制、默认路径与文档统一为 **Rabby / rabby**；不做旧名兼容、不保留别名。
 
 - 产品名：**Rabby**（CLI 命令 `rabby`）。
-- **品牌唯一源**：`crates/brand/src/lib.rs`（包 `rabby-brand`）以静态 Rust 常量定义展示名、slug、环境变量前缀、数据目录名、二进制名、环境变量名、IPC 前缀、keyring 服务名、项目配置目录与仓库地址；业务代码优先引用 `rabby_brand::*`。`tools/brand`（包 `brand-tool`）提供 `check`（校验该 Rust 品牌源与根 `Cargo.toml` 元信息一致）与 `rename <NewName>`（统一替换显示名/标识符/文件路径）。Cargo 包名、脚本与文档里的字面量由改名工具统一维护。
+- **品牌唯一源**：`crates/brand/src/lib.rs`（包 `rabby-brand`）以静态 Rust 常量定义展示名、slug、环境变量前缀、数据目录名、二进制名、环境变量名、IPC 前缀、keyring 服务名、项目配置目录与仓库地址；业务代码优先引用 `rabby_brand::*`。校验与改名逻辑内置在 `crates/brand` 的 `tool` 模块（`rabby_brand::tool::check` / `rename`），不保留独立 `brand-tool` target；`rabby-brand` 被 CLI/Core/GUI 三个应用目标共用。Cargo 包名、脚本与文档里的字面量由改名工具统一维护。
 - 所有 workspace crate 使用 `rabby-` 前缀：
   - Apps：`rabby-core`（包名，`[[bin]]` 输出 `rabby-daemon`）、`rabby-cli`（包名，输出 `rabby`）、`rabby-gui`（MCP 实现为共享库 `crates/mcp-server`，无独立可执行文件）
   - Crates：`rabby-brand`、`rabby-protocol`、`rabby-ipc`、`rabby-profile`、`rabby-profile-store`、`rabby-session`、`rabby-secrets`、`rabby-terminal-model`、`rabby-terminal-input`、`rabby-terminal-render`、`rabby-theme`、`rabby-ui-kit`、`rabby-adapter-pty`、`rabby-adapter-ssh`、`rabby-adapter-serial`、`rabby-adapter-telnet`、`rabby-adapter-wsl`、`rabby-logging`、`rabby-core-client`
 - Rust extern crate 名相应为 `rabby_*`（如 `rabby_protocol`、`rabby_ipc`、`rabby_profile`、`rabby_session`、`rabby_core_client`）；不使用依赖别名。
-- 根 `Cargo.toml` 的 `[workspace.metadata] brand = "Rabby"` 与 `[workspace.package]` 元信息必须与 `crates/brand/src/lib.rs` 一致（`cargo run -p brand-tool -- check`）；Cargo 不继承 `package.name`，因此各成员包名分别显式写为 `rabby-*`。`tools/brand`（`brand-tool`）与 `tools/docs`（`rabby-docs`）为仓库维护工具。
+- 根 `Cargo.toml` 的 `[workspace.metadata] brand = "Rabby"` 与 `[workspace.package]` 元信息必须与 `crates/brand/src/lib.rs` 一致（`cargo test -p rabby-brand`）；Cargo 不继承 `package.name`，因此各成员包名分别显式写为 `rabby-*`。`tools/docs`（`rabby-docs`）为仓库维护工具，`tools/brand` 已合并进 `crates/brand`。
 
 ## 2. 二进制与安装布局（Windows）
 

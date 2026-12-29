@@ -1,10 +1,9 @@
 # ============================================================================
 # 品牌与 Cargo 元信息
 # ----------------------------------------------------------------------------
-# 品牌唯一源：crates/brand/src/lib.rs 静态常量（整体改名用
-# `cargo run -p brand-tool -- rename <NewName>`）。
-# Cargo 包元信息仍在此 [workspace.package] 由各 crate 继承；
-# `cargo run -p brand-tool -- check` 校验两者一致。
+# 品牌唯一源：crates/brand/src/lib.rs 静态常量；校验与改名逻辑在同 crate
+# 的 tool 模块（`cargo test -p rabby-brand` 校验一致性）。
+# Cargo 包元信息仍在此 [workspace.package] 由各 crate 继承。
 # ============================================================================
 [workspace]
 resolver = "2"
@@ -14,7 +13,6 @@ members = [
     "apps/cli",
     "apps/gui",
     "tools/docs",
-    "tools/brand",
 ]
 default-members = ["crates/*", "apps/core", "apps/cli"]
 

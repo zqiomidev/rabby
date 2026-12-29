@@ -5,9 +5,11 @@
 //! identifiers and repository metadata. Runtime code should reference these
 //! constants instead of hardcoding product names or identifiers. Literal
 //! occurrences in Cargo manifests, scripts, docs and packaging are kept in
-//! sync through `brand-tool` (`check` / `rename`).
+//! sync through [`tool`] (`check` / `rename`).
 
 #![forbid(unsafe_code)]
+
+pub mod tool;
 
 pub const DISPLAY_NAME: &str = "Rabby";
 pub const SLUG: &str = "rabby";
