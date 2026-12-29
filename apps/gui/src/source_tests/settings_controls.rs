@@ -288,6 +288,8 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
                 "\"theme-import-rename\"",
                 "\"theme-import-cancel\"",
                 "choose_theme_import_file",
+                "ThemeImportFormat::from_path",
+                "MissingExtension",
                 "read_theme_import",
                 "Pending::ThemeImportSave",
                 "Pending::ThemeImportConflictFetch",

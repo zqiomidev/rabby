@@ -455,7 +455,7 @@ settings:
       cursor: "Cursor"
     theme_import:
       button: "Import theme"
-      prompt: "Choose a theme file"
+      prompt: "Choose a theme file (.yaml / .yml / .json)"
       success: "Imported theme \"%{name}\""
       conflict_title: "Theme already exists"
       conflict_desc: "A theme named or identified as \"%{name}\" already exists. Choose overwrite, rename, or cancel."
@@ -467,6 +467,7 @@ settings:
         not_regular_file: "Only regular files can be imported"
         invalid_utf8: "Theme file is not valid UTF-8 text"
         io: "Failed to read theme file: %{detail}"
+        missing_extension: "The file has no extension; choose a .yaml / .yml / .json theme file"
         unsupported_extension: "Unsupported file type \"%{ext}\"; choose a .yaml / .yml / .json theme file"
         invalid_yaml: "Invalid theme YAML: %{detail}"
         invalid_json: "Invalid theme JSON: %{detail}"

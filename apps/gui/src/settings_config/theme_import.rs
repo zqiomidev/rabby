@@ -18,6 +18,10 @@ use rabby_theme::{
 pub const MAX_THEME_IMPORT_BYTES: u64 = 1024 * 1024;
 /// Maximum Profile id length (mirrors `config_file_edit::MAX_PROFILE_ID_LEN`).
 pub const MAX_THEME_ID_LEN: usize = 128;
+/// Supported theme import extensions (lowercase, without the leading dot).
+pub const THEME_IMPORT_EXTENSIONS: &[&str] = &["yaml", "yml", "json"];
+/// Fallback display name for color-scheme files without a usable name/stem.
+pub const DEFAULT_IMPORTED_THEME_NAME: &str = "Imported Theme";
 
 /// Supported import file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,18 +31,37 @@ pub enum ThemeImportFormat {
 }
 
 impl ThemeImportFormat {
+    /// Resolve the format from a path extension (case-insensitive, trimmed).
     pub fn from_path(path: &Path) -> Result<Self, ThemeImportError> {
         let ext = path
             .extension()
             .and_then(|ext| ext.to_str())
             .map(str::trim)
             .unwrap_or("");
+        Self::from_extension(ext)
+    }
+
+    /// Resolve the format from a bare extension (`.yaml`, `YML`, `Json`, ...).
+    pub fn from_extension(extension: &str) -> Result<Self, ThemeImportError> {
+        let ext = extension.trim();
+        if ext.is_empty() {
+            return Err(ThemeImportError::MissingExtension);
+        }
         match ext.to_ascii_lowercase().as_str() {
             "yaml" | "yml" => Ok(Self::Yaml),
             "json" => Ok(Self::Json),
             _ => Err(ThemeImportError::UnsupportedExtension(ext.to_string())),
         }
     }
+}
+
+/// Whether `path` has one of the supported theme import extensions.
+///
+/// `gpui-pre` 0.3.12's `PathPromptOptions` cannot restrict the native file
+/// picker by extension, so callers validate selections with this predicate
+/// (or `ThemeImportFormat::from_path` for error details) before reading them.
+pub fn is_supported_theme_import_path(path: &Path) -> bool {
+    ThemeImportFormat::from_path(path).is_ok()
 }
 
 /// Import/validation errors (mapped to localized messages by the GUI).
@@ -48,6 +71,7 @@ pub enum ThemeImportError {
     NotRegularFile,
     InvalidUtf8,
     Io(String),
+    MissingExtension,
     UnsupportedExtension(String),
     InvalidYaml(String),
     InvalidJson(String),
@@ -109,17 +133,20 @@ pub fn read_theme_import(
     path: &Path,
     registry: &ThemeRegistry,
 ) -> Result<PreparedTheme, ThemeImportError> {
+    // Validate extension/metadata before reading bytes: the native picker has
+    // no extension filter, so unsupported or non-regular files are rejected
+    // without reading their contents.
     let meta = std::fs::symlink_metadata(path).map_err(|err| ThemeImportError::Io(err.to_string()))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(ThemeImportError::NotRegularFile);
     }
+    let format = ThemeImportFormat::from_path(path)?;
     if meta.len() > MAX_THEME_IMPORT_BYTES {
         return Err(ThemeImportError::TooLarge {
             size: meta.len(),
             max: MAX_THEME_IMPORT_BYTES,
         });
     }
-    let format = ThemeImportFormat::from_path(path)?;
     let bytes = std::fs::read(path).map_err(|err| ThemeImportError::Io(err.to_string()))?;
     if bytes.len() as u64 > MAX_THEME_IMPORT_BYTES {
         return Err(ThemeImportError::TooLarge {
@@ -232,9 +259,14 @@ fn parse_rabby_theme(
     }
 
     let schema_version = match get("schema_version") {
-        Some(v) => v
-            .as_u64()
-            .ok_or_else(|| ThemeImportError::UnsupportedSchemaVersion(0))?,
+        Some(value) => match value.as_u64() {
+            Some(version) => version,
+            None => {
+                return Err(ThemeImportError::InvalidTheme(
+                    "schema_version must be a positive integer".into(),
+                ))
+            }
+        },
         None => return Err(ThemeImportError::MissingField("schema_version".into())),
     };
     if schema_version != 1 {
@@ -275,6 +307,35 @@ fn parse_rabby_theme(
         Some(mode) => mode,
         None => infer_mode(mapping, extends.as_deref(), registry),
     };
+
+    // Validate section shapes before handing the document to `ThemeDef`: this
+    // keeps schema errors actionable (mapping/colour type) instead of falling
+    // through as generic serde/YAML type errors.
+    for key in ["tokens", "ansi", "icons", "metrics"] {
+        let Some(section) = get(key) else { continue };
+        if section.is_null() {
+            continue;
+        }
+        let Some(entries) = section.as_mapping() else {
+            return Err(ThemeImportError::InvalidTheme(format!(
+                "{key} must be a mapping"
+            )));
+        };
+        if matches!(key, "tokens" | "ansi" | "icons") {
+            for (entry_key, entry_value) in entries {
+                let Some(entry_name) = entry_key.as_str() else {
+                    return Err(ThemeImportError::InvalidTheme(format!(
+                        "{key} keys must be strings"
+                    )));
+                };
+                if !entry_value.is_string() {
+                    return Err(ThemeImportError::InvalidColor(format!(
+                        "{key}.{entry_name}: expected a hex color string"
+                    )));
+                }
+            }
+        }
+    }
 
     let mut normalized = serde_yaml::Mapping::new();
     let mut put = |key: &str, value: serde_yaml::Value| {
@@ -518,9 +579,11 @@ fn convert_color_scheme(
         Some(serde_yaml::Value::String(name)) if !name.trim().is_empty() => name.trim().to_string(),
         _ => humanize_stem(file_stem),
     };
-    if name.is_empty() {
-        return Err(ThemeImportError::MissingField("name".into()));
-    }
+    let name = if name.is_empty() {
+        DEFAULT_IMPORTED_THEME_NAME.to_string()
+    } else {
+        name
+    };
     let id = generate_theme_id(&name, file_stem);
 
     let mut background: Option<Color> = None;
@@ -668,12 +731,48 @@ fn blend(from: Color, to: Color, amount: f32) -> Color {
     Color::rgb(mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b))
 }
 
+/// Known suffix segments stripped from the right of a file name before
+/// deriving a fallback display name / theme id (`my.theme.yaml` -> `my`).
+const KNOWN_STEM_SUFFIXES: &[&str] = &["yaml", "yml", "json", "theme"];
+
+fn strip_known_stem_suffixes(stem: &str) -> &str {
+    let mut current = stem.trim();
+    loop {
+        let Some((head, ext)) = current.rsplit_once('.') else {
+            break;
+        };
+        let head = head.trim_end();
+        if head.is_empty() {
+            break;
+        }
+        let ext = ext.trim();
+        if !KNOWN_STEM_SUFFIXES
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known))
+        {
+            break;
+        }
+        current = head;
+    }
+    current
+}
+
 fn humanize_stem(stem: &str) -> String {
-    let replaced: String = stem
-        .chars()
-        .map(|ch| if ch == '-' || ch == '_' { ' ' } else { ch })
-        .collect();
-    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+    let stripped = strip_known_stem_suffixes(stem);
+    let mut out = String::new();
+    let mut pending_space = false;
+    for ch in stripped.chars() {
+        if ch.is_whitespace() || ch.is_control() || matches!(ch, '-' | '_' | '.') {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -709,7 +808,7 @@ pub fn theme_slug(raw: &str) -> String {
 pub fn generate_theme_id(name: &str, file_stem: &str) -> String {
     let mut slug = theme_slug(name);
     if slug.is_empty() {
-        slug = theme_slug(file_stem);
+        slug = theme_slug(&humanize_stem(file_stem));
     }
     if slug.is_empty() {
         slug = "theme".to_string();
@@ -758,7 +857,11 @@ pub fn unique_theme_id(base: &str, existing: &HashSet<String>) -> String {
 /// Append ` 2`, ` 3`, ... until the display name is unique (case-insensitive).
 pub fn unique_theme_name(base: &str, existing: &[String]) -> String {
     let base = base.trim();
-    let base = if base.is_empty() { "Imported Theme" } else { base };
+    let base = if base.is_empty() {
+        DEFAULT_IMPORTED_THEME_NAME
+    } else {
+        base
+    };
     let taken = |name: &str| {
         existing
             .iter()

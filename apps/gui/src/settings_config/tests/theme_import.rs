@@ -468,7 +468,7 @@ ansi:
 }
 
 #[test]
-fn extension_parsing_from_path_accepts_yaml_yml_json_only() {
+fn extension_parsing_accepts_yaml_yml_json_only() {
     assert_eq!(
         ThemeImportFormat::from_path(Path::new("a.yaml")).unwrap(),
         ThemeImportFormat::Yaml
@@ -478,9 +478,275 @@ fn extension_parsing_from_path_accepts_yaml_yml_json_only() {
         ThemeImportFormat::Yaml
     );
     assert_eq!(
-        ThemeImportFormat::from_path(Path::new("a.json")).unwrap(),
+        ThemeImportFormat::from_path(Path::new("a.Json")).unwrap(),
         ThemeImportFormat::Json
     );
-    assert!(ThemeImportFormat::from_path(Path::new("a.toml")).is_err());
-    assert!(ThemeImportFormat::from_path(Path::new("noext")).is_err());
+    assert_eq!(ThemeImportFormat::from_extension(" YML ").unwrap(), ThemeImportFormat::Yaml);
+    assert_eq!(
+        ThemeImportFormat::from_path(Path::new("My.Theme.YAML")).unwrap(),
+        ThemeImportFormat::Yaml
+    );
+    assert!(is_supported_theme_import_path(Path::new("archive.tar.json")));
+    assert!(!is_supported_theme_import_path(Path::new("a.toml")));
+    assert_eq!(
+        ThemeImportFormat::from_path(Path::new("a.toml")).unwrap_err(),
+        ThemeImportError::UnsupportedExtension("toml".into())
+    );
+    assert_eq!(
+        ThemeImportFormat::from_path(Path::new("noext")).unwrap_err(),
+        ThemeImportError::MissingExtension
+    );
+    assert_eq!(
+        ThemeImportFormat::from_path(Path::new(".yaml")).unwrap_err(),
+        ThemeImportError::MissingExtension
+    );
+    assert_eq!(THEME_IMPORT_EXTENSIONS, &["yaml", "yml", "json"]);
+}
+
+#[test]
+fn file_names_filter_and_normalize_into_legal_theme_id_and_name() {
+    let reg = registry();
+    let scheme = "background: \"#101418\"\nforeground: \"#D8DEE9\"\n";
+
+    // `.theme.yaml` chain is stripped before deriving the fallback name/id.
+    let prepared =
+        parse_theme_import(scheme, "Ocean Breeze.theme.yaml", ThemeImportFormat::Yaml, &reg)
+            .unwrap();
+    assert_eq!(prepared.name, "Ocean Breeze");
+    assert_eq!(prepared.id, "ocean-breeze");
+
+    // Multiple suffixes + uppercase extension are normalized.
+    let prepared = parse_theme_import(
+        scheme,
+        "Midnight.Deep.THEME.YAML",
+        ThemeImportFormat::Yaml,
+        &reg,
+    )
+    .unwrap();
+    assert_eq!(prepared.name, "Midnight Deep");
+    assert_eq!(prepared.id, "midnight-deep");
+
+    // Non-ASCII-only names keep a readable display name and fall back to the
+    // generic legal id; mixed names still yield an ASCII slug.
+    let prepared =
+        parse_theme_import(scheme, "护眼主题.theme.yaml", ThemeImportFormat::Yaml, &reg).unwrap();
+    assert_eq!(prepared.name, "护眼主题");
+    assert_eq!(prepared.id, "theme");
+    assert!(is_valid_theme_id(&prepared.id));
+    let prepared = parse_theme_import(
+        scheme,
+        "护眼-GitHub-Dark.yaml",
+        ThemeImportFormat::Yaml,
+        &reg,
+    )
+    .unwrap();
+    assert_eq!(prepared.name, "护眼 GitHub Dark");
+    assert_eq!(prepared.id, "github-dark");
+
+    // Punctuation-only names fall back to a non-empty legal name/id.
+    let prepared =
+        parse_theme_import(scheme, "---.yaml", ThemeImportFormat::Yaml, &reg).unwrap();
+    assert_eq!(prepared.name, "Imported Theme");
+    assert_eq!(prepared.id, "imported-theme");
+    assert!(is_valid_theme_id(&prepared.id));
+
+    // Reading from disk uses `file_stem` and rejects wrong extensions without
+    // reading file contents.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Sky Blue.Theme.YAML");
+    std::fs::write(&path, scheme).unwrap();
+    let prepared = read_theme_import(&path, &reg).unwrap();
+    assert_eq!(prepared.name, "Sky Blue");
+    assert_eq!(prepared.id, "sky-blue");
+    assert!(is_valid_theme_id(&prepared.id));
+
+    let bad_utf8_txt = dir.path().join("bad-utf8.txt");
+    std::fs::write(&bad_utf8_txt, [0xff, 0xfe]).unwrap();
+    assert_eq!(
+        read_theme_import(&bad_utf8_txt, &reg).unwrap_err(),
+        ThemeImportError::UnsupportedExtension("txt".into())
+    );
+    let no_ext = dir.path().join("theme-file");
+    std::fs::write(&no_ext, scheme).unwrap();
+    assert_eq!(
+        read_theme_import(&no_ext, &reg).unwrap_err(),
+        ThemeImportError::MissingExtension
+    );
+}
+
+#[test]
+fn rabby_theme_schema_rejects_bad_syntax_field_types_and_shapes() {
+    let reg = registry();
+    let base = "schema_version: 1\nid: x\nkind: theme\nname: X\nmode: dark\nextends: graphite-dark\n";
+
+    // YAML / JSON syntax errors never reach conversion.
+    for bad_yaml in [
+        "kind: theme\nschema_version: [unclosed\n",
+        "schema_version: 1\nid: x\nname: \"unterminated\n",
+        "---\na: 1\n---\nb: 2\n",
+        "key: : bad\n",
+    ] {
+        assert!(
+            matches!(
+                parse_theme_import(bad_yaml, "x", ThemeImportFormat::Yaml, &reg),
+                Err(ThemeImportError::InvalidYaml(_))
+            ),
+            "expected YAML syntax error for {bad_yaml:?}"
+        );
+    }
+    for bad_json in [
+        "{ not json",
+        "{\"background\": \"#000000\",}",
+        "{\"background\": \"#000000\"} trailing",
+        "",
+    ] {
+        assert!(
+            matches!(
+                parse_theme_import(bad_json, "x", ThemeImportFormat::Json, &reg),
+                Err(ThemeImportError::InvalidJson(_))
+            ),
+            "expected JSON syntax error for {bad_json:?}"
+        );
+    }
+    // Valid non-object documents are rejected as unsupported formats.
+    for scalar in ["just a string", "", "[]"] {
+        assert!(matches!(
+            parse_theme_import(scalar, "x", ThemeImportFormat::Yaml, &reg),
+            Err(ThemeImportError::UnsupportedFormat(_))
+        ));
+    }
+    assert!(matches!(
+        parse_theme_import("[]", "x", ThemeImportFormat::Json, &reg),
+        Err(ThemeImportError::UnsupportedFormat(_))
+    ));
+
+    // Field type / shape errors are reported explicitly.
+    assert_eq!(
+        parse_theme_import(
+            "schema_version: \"1\"\nid: x\nkind: theme\nname: X\nmode: dark\nextends: graphite-dark\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        )
+        .unwrap_err(),
+        ThemeImportError::InvalidTheme("schema_version must be a positive integer".into())
+    );
+    assert!(matches!(
+        parse_theme_import(
+            "schema_version: 1\nid: x\nkind: 7\nname: X\nmode: dark\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        ),
+        Err(ThemeImportError::InvalidKind(_))
+    ));
+    assert_eq!(
+        parse_theme_import(&format!("{base}tokens: []\n"), "x", ThemeImportFormat::Yaml, &reg)
+            .unwrap_err(),
+        ThemeImportError::InvalidTheme("tokens must be a mapping".into())
+    );
+    assert_eq!(
+        parse_theme_import(&format!("{base}tokens:\n  bg.canvas: 123\n"), "x", ThemeImportFormat::Yaml, &reg)
+            .unwrap_err(),
+        ThemeImportError::InvalidColor("tokens.bg.canvas: expected a hex color string".into())
+    );
+    assert_eq!(
+        parse_theme_import(&format!("{base}ansi:\n  red: true\n"), "x", ThemeImportFormat::Yaml, &reg)
+            .unwrap_err(),
+        ThemeImportError::InvalidColor("ansi.red: expected a hex color string".into())
+    );
+    assert!(matches!(
+        parse_theme_import(&format!("{base}icons:\n  shell.ssh: 12\n"), "x", ThemeImportFormat::Yaml, &reg),
+        Err(ThemeImportError::InvalidColor(_))
+    ));
+    assert!(matches!(
+        parse_theme_import(&format!("{base}metrics: []\n"), "x", ThemeImportFormat::Yaml, &reg),
+        Err(ThemeImportError::InvalidTheme(_))
+    ));
+    assert!(matches!(
+        parse_theme_import(
+            "schema_version: 1\nid: x\nkind: theme\nname: X\nmode: 1\nextends: graphite-dark\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        ),
+        Err(ThemeImportError::InvalidMode(_))
+    ));
+    assert!(matches!(
+        parse_theme_import(
+            "schema_version: 1\nid: x\nkind: theme\nname: X\nmode: dark\nextends: 1\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        ),
+        Err(ThemeImportError::InvalidTheme(_))
+    ));
+    assert_eq!(
+        parse_theme_import(
+            "schema_version: 1\nid: x\nkind: theme\nmode: dark\nextends: graphite-dark\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        )
+        .unwrap_err(),
+        ThemeImportError::MissingField("name".into())
+    );
+    assert_eq!(
+        parse_theme_import(
+            "schema_version: 1\nid: x\nkind: theme\nname: \"  \"\nmode: dark\nextends: graphite-dark\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        )
+        .unwrap_err(),
+        ThemeImportError::MissingField("name".into())
+    );
+    assert_eq!(
+        parse_theme_import(
+            "schema_version: 1\nid: 护眼\nkind: theme\nname: X\nmode: dark\nextends: graphite-dark\n",
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        )
+        .unwrap_err(),
+        ThemeImportError::InvalidId("护眼".into())
+    );
+    let too_long_id = "a".repeat(MAX_THEME_ID_LEN + 1);
+    assert!(matches!(
+        parse_theme_import(
+            &format!(
+                "schema_version: 1\nid: {too_long_id}\nkind: theme\nname: X\nmode: dark\nextends: graphite-dark\n"
+            ),
+            "x",
+            ThemeImportFormat::Yaml,
+            &reg,
+        ),
+        Err(ThemeImportError::InvalidId(_))
+    ));
+}
+
+#[test]
+fn rabby_theme_can_extend_registered_user_theme_and_keeps_color_validation() {
+    let mut reg = registry();
+    reg.register_yaml(
+        "schema_version: 1\nid: user-base\nkind: theme\nname: User Base\nmode: dark\nextends: graphite-dark\ntokens:\n  accent.primary: \"#112233\"\n",
+    )
+    .unwrap();
+    let child = "schema_version: 1\nid: user-child\nkind: theme\nname: User Child\nmode: dark\nextends: user-base\n";
+    let prepared = parse_theme_import(child, "user-child", ThemeImportFormat::Yaml, &reg).unwrap();
+    assert_eq!(
+        prepared.resolved.token(TokenKey::AccentPrimary),
+        Color::rgb(0x11, 0x22, 0x33)
+    );
+    // Parent must exist in the registry.
+    assert_eq!(
+        parse_theme_import(
+            "schema_version: 1\nid: orphan\nkind: theme\nname: Orphan\nmode: dark\nextends: missing-parent\ntokens: {}\n",
+            "orphan",
+            ThemeImportFormat::Yaml,
+            &reg,
+        )
+        .unwrap_err(),
+        ThemeImportError::MissingParent("missing-parent".into())
+    );
 }
